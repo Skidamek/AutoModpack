@@ -36,6 +36,7 @@ final class ClientScenario {
 	final ClientStorage storage;
 	final ModpackLoaderService loader;
 	private final Map<String, SelectedModpackTarget> targets = new LinkedHashMap<>();
+	private boolean gameRunning;
 
 	private ClientScenario(Path root, ClientStorage storage, ModpackLoaderService loader) {
 		this.root = root;
@@ -90,8 +91,14 @@ final class ClientScenario {
 	}
 
 	private void commit(UpdateCommit.Fresh work) throws Exception {
-		UpdateCommit.Outcome outcome = new UpdateCommit(storage).run(work);
+		UpdateCommit.Outcome outcome = new UpdateCommit(storage).gameRunning(gameRunning).run(work);
 		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
+	}
+
+	/** Whether the next commits run in a game process that keeps what it loaded at launch. */
+	ClientScenario gameRunning(boolean running) {
+		gameRunning = running;
+		return this;
 	}
 
 	ClientScenario write(String path, String content) throws Exception {

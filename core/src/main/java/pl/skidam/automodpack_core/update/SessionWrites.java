@@ -5,18 +5,32 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
- * The game-directory files an in-game commit wrote while the game kept running on what it loaded at launch. Until the
+ * The game-directory files in-game commits wrote while the game kept running on what it loaded at launch. Until the
  * next boot, whatever that game writes over them is an edit against the version it launched with, never against the
- * new one: the boot puts the written bytes back and keeps the game's bytes as an edit of the launched version. Lives in
- * {@code runtime.json}: losing it only means a stale write is taken for an edit, as it was before this record existed.
+ * new one: the boot puts the written bytes back and keeps the game's bytes as an edit of the launched version. The
+ * first in-game commit of a session saves the editable versions the game launched with, so a later commit still knows
+ * them after an earlier one moved the active pack. Lives in {@code runtime.json}: losing it only means a stale write is
+ * taken for an edit, as it was before this record existed.
  */
-public record SessionWrites(Map<String, Entry> entries) {
-	public static final SessionWrites NONE = new SessionWrites(Map.of());
+public record SessionWrites(boolean started, String pack, Map<String, Base> launched, Map<String, Entry> entries) {
+	public static final SessionWrites NONE = new SessionWrites(false, "", Map.of(), Map.of());
+
+	/** One editable version the launched game shipped. */
+	public record Base(String path, String sha1, long size) {
+		public Base {
+			path = LogicalPath.requireCanonical(path);
+			if (!HashUtils.isSha1(sha1) || size < 0) {
+				throw new IllegalArgumentException("Launched base is invalid: " + path);
+			}
+			sha1 = HashUtils.normalizeSha1(sha1);
+		}
+	}
 
 	/**
 	 * One written path: {@code pack} and the base the launched game had there ({@code baseSha1} empty when it shipped no
@@ -55,37 +69,51 @@ public record SessionWrites(Map<String, Entry> entries) {
 	}
 
 	public SessionWrites {
+		pack = pack == null || pack.isEmpty() ? "" : ModpackId.requireValid(pack);
+		Map<String, Base> byKey = new TreeMap<>();
+		for (Base base : launched.values()) byKey.put(PathFold.key(base.path()), base);
+		launched = Map.copyOf(byKey);
 		entries = Map.copyOf(entries);
+		if (!started && (!pack.isEmpty() || !launched.isEmpty() || !entries.isEmpty())) {
+			throw new IllegalArgumentException("Session writes need the launched versions first");
+		}
 	}
 
-	public static SessionWrites of(Collection<Entry> entries) {
-		Map<String, Entry> byPath = new TreeMap<>();
-		for (Entry entry : entries) byPath.put(entry.path(), entry);
-		return new SessionWrites(byPath);
+	/** The record the first in-game commit starts: what the game launched with, and nothing written yet. */
+	public static SessionWrites launched(String pack, Collection<Base> bases) {
+		Map<String, Base> byPath = new TreeMap<>();
+		for (Base base : bases) byPath.put(base.path(), base);
+		return new SessionWrites(true, pack, byPath, Map.of());
+	}
+
+	/** Whether the launched game shipped an editable version at {@code path}. */
+	public boolean launchedEditable(String path) {
+		return launched.containsKey(PathFold.key(LogicalPath.normalize(path)));
 	}
 
 	public Entry get(String path) {
 		return entries.get(LogicalPath.normalize(path));
 	}
 
+	/** True when no commit this session wrote a file; a started session may still have none. */
 	public boolean isEmpty() {
 		return entries.isEmpty();
 	}
 
 	/**
-	 * Adds one more commit's writes: a path this session already wrote keeps the base it launched with and takes the new
-	 * bytes, since the running game still holds what it loaded at launch.
+	 * Adds one more commit's writes against the launched versions: a path written again keeps its launched base and takes
+	 * the new bytes, since the running game still holds what it loaded at launch.
 	 */
-	public SessionWrites plus(Collection<Entry> writes) {
+	public SessionWrites plus(Map<String, UpdatePlan.FileState> writes) {
+		if (!started) throw new IllegalStateException("Session writes need the launched versions first");
 		Map<String, Entry> merged = new TreeMap<>(entries);
-		for (Entry write : writes) {
-			Entry first = merged.get(write.path());
+		for (Map.Entry<String, UpdatePlan.FileState> write : writes.entrySet()) {
+			String path = LogicalPath.requireCanonical(write.getKey());
+			Base base = launched.get(PathFold.key(path));
 			merged.put(
-					write.path(),
-					first == null ? write
-							: new Entry(
-									write.path(), first.pack(), first.baseSha1(), first.baseSize(), write.written()));
+					path, base == null ? new Entry(path, "", "", -1, write.getValue())
+							: new Entry(path, pack, base.sha1(), base.size(), write.getValue()));
 		}
-		return new SessionWrites(merged);
+		return new SessionWrites(true, pack, launched, merged);
 	}
 }

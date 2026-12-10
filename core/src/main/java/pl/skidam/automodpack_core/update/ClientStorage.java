@@ -426,23 +426,17 @@ public final class ClientStorage {
 		});
 	}
 
-	/** The files an in-game commit wrote that the next boot settles; none outside such a session. */
+	/** The in-game session the next boot settles: what the game launched with and what commits wrote since; none before. */
 	public SessionWrites sessionWrites() {
 		return stateFiles.readSessionWrites();
 	}
 
-	/** Adds one in-game commit's writes, keeping the launched base of every path this session already wrote. */
-	public void recordSessionWrites(Collection<SessionWrites.Entry> writes) throws IOException {
-		if (writes.isEmpty()) return;
+	/** Replaces the in-game session record; {@link SessionWrites#NONE} clears it. */
+	public void writeSessionWrites(SessionWrites session) throws IOException {
 		ClientStorageMutation.run(this, () -> {
-			stateFiles.writeSessionWrites(stateFiles.readSessionWrites().plus(writes));
+			if (!session.equals(stateFiles.readSessionWrites())) stateFiles.writeSessionWrites(session);
 			return null;
 		});
-	}
-
-	public void clearSessionWrites() throws IOException {
-		if (stateFiles.readSessionWrites().isEmpty()) return;
-		stateFiles.writeSessionWrites(SessionWrites.NONE);
 	}
 
 	/** Forgets every overlay row of one pack: the player's edits leave with the pack's history. */

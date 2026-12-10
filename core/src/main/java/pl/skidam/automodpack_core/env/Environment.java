@@ -72,15 +72,6 @@ public record Environment(
 		return phase == Phase.GAME;
 	}
 
-	public static Phase phase() {
-		return phase;
-	}
-
-	/** Test-only sibling of {@link #markGameStarted}: restores the phase a test captured before it changed it. */
-	public static void restorePhase(Phase previous) {
-		phase = previous;
-	}
-
 	/** True from the start of prelaunch until the loader entrypoints take over, including before the facts are installed. */
 	public static boolean isPrelaunching() {
 		return phase == Phase.PRELAUNCH;

@@ -20,9 +20,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
@@ -79,6 +81,7 @@ public final class UpdateCommit {
 	private final UpdateTransactionValidator validator;
 	private final Probe probe;
 	private final ForceProfile.Check forceProfile;
+	private BooleanSupplier gameRunning = Environment::gameStarted;
 	private FileCache fileCache;
 	private ValidatedSources validatedSources;
 	/** The live state captured before the first write; null when resuming after LIVE_APPLIED. */
@@ -255,6 +258,12 @@ public final class UpdateCommit {
 		this.validator = new UpdateTransactionValidator(storage);
 		this.probe = Objects.requireNonNull(probe, "probe");
 		this.forceProfile = Objects.requireNonNull(forceProfile, "forceProfile");
+	}
+
+	/** Overrides whether a game process is running on what it loaded at launch; by default the process phase answers. */
+	public UpdateCommit gameRunning(boolean running) {
+		this.gameRunning = () -> running;
+		return this;
 	}
 
 	public Outcome run(Fresh fresh) throws IOException {
@@ -548,7 +557,7 @@ public final class UpdateCommit {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			owed = applyOperations(transaction, current);
 			current.set(null);
-			if (Environment.gameStarted()) recordSessionWrites(transaction, resolved, owed);
+			if (gameRunning.getAsBoolean()) recordSessionWrites(transaction, resolved, owed);
 		}
 		if (!published) {
 			probe.reached(Step.LIVE_APPLIED);
@@ -590,24 +599,13 @@ public final class UpdateCommit {
 
 	/**
 	 * Remembers the editable game-directory files this in-game commit wrote: the running game still holds what it loaded
-	 * at launch and may write it back over them before it exits. The base is the editable version the active generation
-	 * shipped there, the one the game launched with unless an earlier commit this session moved it.
+	 * at launch and may write it back over them before it exits. The session's first commit saves the editable versions
+	 * the game launched with, the active generation before any commit of this session moved it.
 	 */
 	private void recordSessionWrites(UpdateTransaction transaction, SelectedModpackTarget resolved, List<Lock> owed)
 			throws IOException {
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> launched = new HashMap<>();
-		String launchedPack = "";
-		ModpackJsons.ModpackContentFields active = new ClientGenerationStore(storage).readActiveTarget()
-				.map(SelectedModpackTarget::flatTarget)
-				.orElse(null);
-		if (active != null && active.list != null) {
-			launchedPack = active.modpackId;
-			for (var item : active.list) {
-				if (item != null && item.editable && item.file != null && item.sha1 != null) {
-					launched.put(PathFold.key(LogicalPath.normalize(item.file)), item);
-				}
-			}
-		}
+		SessionWrites session = storage.sessionWrites();
+		if (!session.started()) session = launchedSession();
 		Set<String> target = new HashSet<>();
 		ModpackJsons.ModpackContentFields flat = resolved == null ? null : resolved.flatTarget();
 		if (flat != null && flat.list != null) {
@@ -621,19 +619,30 @@ public final class UpdateCommit {
 		for (Lock lock : owed) {
 			if (lock.operation() != null) held.add(lock.operation());
 		}
-		List<SessionWrites.Entry> writes = new ArrayList<>();
+		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
 		for (FileEdit operation : transaction.plan().operations()) {
 			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-			var base = launched.get(PathFold.key(path));
-			if (base == null && !target.contains(PathFold.key(path))) continue;
-			UpdatePlan.FileState written = operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
-					: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true);
-			writes.add(
-					base == null ? new SessionWrites.Entry(path, "", "", -1, written)
-							: new SessionWrites.Entry(path, launchedPack, base.sha1, base.size, written));
+			if (!session.launchedEditable(path) && !target.contains(PathFold.key(path))) continue;
+			writes.put(
+					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
+							: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true));
 		}
-		if (!writes.isEmpty()) storage.recordSessionWrites(writes);
+		storage.writeSessionWrites(session.plus(writes));
+	}
+
+	private SessionWrites launchedSession() throws IOException {
+		ModpackJsons.ModpackContentFields active = new ClientGenerationStore(storage).readActiveTarget()
+				.map(SelectedModpackTarget::flatTarget)
+				.orElse(null);
+		if (active == null || active.list == null) return SessionWrites.launched("", List.of());
+		List<SessionWrites.Base> bases = new ArrayList<>();
+		for (var item : active.list) {
+			if (item != null && item.editable && item.file != null && item.sha1 != null) {
+				bases.add(new SessionWrites.Base(LogicalPath.normalize(item.file), item.sha1, item.size));
+			}
+		}
+		return SessionWrites.launched(active.modpackId, bases);
 	}
 
 	/** Keeps exactly the owed rows as work in the durable plan, so a replay resumes what a held path left behind. */

@@ -558,42 +558,57 @@ public final class ClientStateFiles {
 	private static boolean isEmpty(ClientStorageJsons.ClientRuntimeFields fields) {
 		return fields.restartLoop == null && fields.stuckTransactionLoop == null
 				&& (fields.standardModsFingerprint == null || fields.standardModsFingerprint.isEmpty())
-				&& (fields.sessionWrites == null || fields.sessionWrites.isEmpty());
+				&& fields.session == null;
 	}
 
-	/** The in-game writes the next boot settles; an unusable record reads as none, as a lost one would. */
+	/** The in-game session the next boot settles; an unusable record reads as none, as a lost one would. */
 	SessionWrites readSessionWrites() {
-		List<ClientStorageJsons.SessionWriteFields> rows = readRuntimeLenient().sessionWrites;
-		if (rows == null || rows.isEmpty()) return SessionWrites.NONE;
-		List<SessionWrites.Entry> entries = new ArrayList<>(rows.size());
+		ClientStorageJsons.SessionFields fields = readRuntimeLenient().session;
+		if (fields == null) return SessionWrites.NONE;
 		try {
-			for (ClientStorageJsons.SessionWriteFields row : rows) {
-				entries.add(
-						new SessionWrites.Entry(
-								row.path, row.modpackId, row.baseSha1, row.baseSize,
-								row.deleted ? ClientOverlaySnapshot.REMOVED
-										: new UpdatePlan.FileState(row.sha1, row.size, true)));
+			List<SessionWrites.Base> launched = new ArrayList<>();
+			for (ClientStorageJsons.ClientPathRefFields row : fields.launched) {
+				launched.add(new SessionWrites.Base(row.path, row.sha1, row.size));
 			}
+			Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
+			for (ClientStorageJsons.SessionWriteFields row : fields.writes) {
+				writes.put(
+						row.path, row.deleted ? ClientOverlaySnapshot.REMOVED
+								: new UpdatePlan.FileState(row.sha1, row.size, true));
+			}
+			return SessionWrites.launched(fields.launchedModpackId, launched).plus(writes);
 		} catch (RuntimeException unusable) {
 			LOGGER.warn("Ignoring an unusable record of files written in game in {}", runtimeFile, unusable);
 			return SessionWrites.NONE;
 		}
-		return SessionWrites.of(entries);
 	}
 
-	void writeSessionWrites(SessionWrites writes) throws IOException {
-		List<ClientStorageJsons.SessionWriteFields> rows = new ArrayList<>(writes.entries().size());
-		for (SessionWrites.Entry entry : new TreeMap<>(writes.entries()).values()) {
+	void writeSessionWrites(SessionWrites session) throws IOException {
+		if (!session.started()) {
+			updateRuntime(runtime -> runtime.session = null);
+			return;
+		}
+		ClientStorageJsons.SessionFields fields = new ClientStorageJsons.SessionFields();
+		fields.launchedModpackId = session.pack();
+		List<ClientStorageJsons.ClientPathRefFields> launched = new ArrayList<>();
+		for (SessionWrites.Base base : new TreeMap<>(session.launched()).values()) {
+			ClientStorageJsons.ClientPathRefFields row = new ClientStorageJsons.ClientPathRefFields();
+			row.path = base.path();
+			row.sha1 = base.sha1();
+			row.size = base.size();
+			launched.add(row);
+		}
+		fields.launched = launched;
+		List<ClientStorageJsons.SessionWriteFields> writes = new ArrayList<>();
+		for (SessionWrites.Entry entry : new TreeMap<>(session.entries()).values()) {
 			ClientStorageJsons.SessionWriteFields row = new ClientStorageJsons.SessionWriteFields();
 			row.path = entry.path();
-			row.modpackId = entry.pack();
-			row.baseSha1 = entry.baseSha1();
-			row.baseSize = entry.baseSize();
 			row.deleted = !entry.written().regularFile();
 			row.sha1 = row.deleted ? "" : entry.written().sha1();
 			row.size = row.deleted ? -1 : entry.written().size();
-			rows.add(row);
+			writes.add(row);
 		}
-		updateRuntime(runtime -> runtime.sessionWrites = rows.isEmpty() ? null : rows);
+		fields.writes = writes;
+		updateRuntime(runtime -> runtime.session = fields);
 	}
 }

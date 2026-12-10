@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.E;
@@ -11,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,8 +30,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  */
 class InGameEditableWritesTest {
 	private static final String PACK = "packaa1";
+	private static final String OTHER = "packbb1";
 	private static Environment previousEnvironment;
-	private final Environment.Phase previousPhase = Environment.phase();
 
 	@TempDir
 	Path temporaryDirectory;
@@ -46,16 +46,11 @@ class InGameEditableWritesTest {
 		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
 	}
 
-	@AfterEach
-	void restorePhase() {
-		Environment.restorePhase(previousPhase);
-	}
-
 	@Test
 	void theGameSavingItsLaunchedCopyIsKeptAsAnEditOfThatVersionAndTheBootPutsTheUpdateBack() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1", G, "g"), E));
-		Environment.markGameStarted();
+		client.gameRunning(true);
 		client.apply(client.next(launched, files(E, "a2", G, "g"), E));
 		assertEquals("a2", client.read(E));
 		SessionWrites.Entry written = client.storage.sessionWrites().get(E);
@@ -63,7 +58,7 @@ class InGameEditableWritesTest {
 		assertEquals(sha1("a2"), written.written().sha1());
 
 		client.write(E, "a1 saved on exit");
-		Environment.restorePhase(previousPhase);
+		client.gameRunning(false);
 		ClientGenerationDiff.settleSessionWrites(client.storage);
 
 		assertEquals("a2", client.read(E), "the boot runs on the server's new file");
@@ -79,9 +74,9 @@ class InGameEditableWritesTest {
 	void anUntouchedWriteSettlesToNothing() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1"), E));
-		Environment.markGameStarted();
+		client.gameRunning(true);
 		client.apply(client.next(launched, files(E, "a2"), E));
-		Environment.restorePhase(previousPhase);
+		client.gameRunning(false);
 
 		ClientGenerationDiff.settleSessionWrites(client.storage);
 
@@ -94,7 +89,7 @@ class InGameEditableWritesTest {
 	void aSecondInGameUpdateKeepsTheGamesSaveAgainstTheLaunchedVersion() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1"), E));
-		Environment.markGameStarted();
+		client.gameRunning(true);
 		SelectedModpackTarget second = client.apply(client.next(launched, files(E, "a2"), E));
 		client.write(E, "a1 saved mid-session");
 		client.apply(client.next(second, files(E, "a3"), E));
@@ -112,12 +107,12 @@ class InGameEditableWritesTest {
 	void aRemovalWrittenInGameIsRemovedAgainAtBoot() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1", G, "g"), E));
-		Environment.markGameStarted();
+		client.gameRunning(true);
 		client.apply(client.next(launched, files(G, "g")));
 		assertNull(client.read(E));
 
 		client.write(E, "a1 saved on exit");
-		Environment.restorePhase(previousPhase);
+		client.gameRunning(false);
 		ClientGenerationDiff.settleSessionWrites(client.storage);
 
 		assertNull(client.read(E), "the update dropped the file, and the boot keeps it dropped");
@@ -129,7 +124,40 @@ class InGameEditableWritesTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1"), E));
 		client.apply(client.next(launched, files(E, "a2"), E));
+		assertFalse(client.storage.sessionWrites().started());
+	}
+
+	@Test
+	void aLaterCommitKeepsTheGamesSaveWithThePackTheGameLaunched() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.apply(client.pack(PACK, files(E, "a1"), E));
+		client.gameRunning(true);
+		// The switch leaves the identical file alone, so only the launch record still knows the game runs on this pack.
+		SelectedModpackTarget other = client.apply(client.pack(OTHER, files(E, "a1"), E));
+		client.apply(client.next(other, files(E, "b2"), E));
+		client.write(E, "a1 saved on exit");
+		client.gameRunning(false);
+		ClientGenerationDiff.settleSessionWrites(client.storage);
+
+		assertEquals("b2", client.read(E));
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+		assertTrue(client.storage.readOverlayRows(OTHER).isEmpty(), "the other pack never ran in this game");
+		assertFalse(client.storage.sessionWrites().started());
+	}
+
+	@Test
+	void aSessionThatWroteNothingIsClearedAtBoot() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1", G, "g1"), E));
+		client.gameRunning(true);
+		client.apply(client.next(launched, files(E, "a1", G, "g2"), E));
+		assertTrue(client.storage.sessionWrites().started());
 		assertTrue(client.storage.sessionWrites().isEmpty());
+		client.gameRunning(false);
+
+		ClientGenerationDiff.settleSessionWrites(client.storage);
+
+		assertFalse(client.storage.sessionWrites().started());
 	}
 
 	private static String sha1(String content) {

@@ -336,10 +336,10 @@ public final class ClientGenerationDiff {
 	 */
 	public static void settleSessionWrites(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
-		if (storage.sessionWrites().isEmpty()) return;
+		if (!storage.sessionWrites().started()) return;
 		ClientStorageMutation.run(storage, () -> {
 			SessionWrites session = storage.sessionWrites();
-			if (session.isEmpty()) return null;
+			if (!session.started()) return null;
 			Set<String> owed = new HashSet<>();
 			UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
 			if (pending != null) {
@@ -377,7 +377,7 @@ public final class ClientGenerationDiff {
 						storage, keys, ClientStateJournal.Kind.SYNC_BACK, modpackId,
 						"session-settle-" + diverged.size());
 			}
-			storage.clearSessionWrites();
+			storage.writeSessionWrites(SessionWrites.NONE);
 			return null;
 		});
 	}

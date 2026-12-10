@@ -49,15 +49,24 @@ public class ClientStorageJsons {
 		public LoopGuardFields restartLoop = null;
 		public LoopGuardFields stuckTransactionLoop = null;
 		public String standardModsFingerprint = "";
-		/** The files an in-game commit wrote while the game kept running; the next boot settles them. */
-		public List<SessionWriteFields> sessionWrites = null;
+		/** What the game launched with and the files in-game commits wrote while it kept running; the next boot settles them. */
+		public SessionFields session = null;
+	}
+
+	public static class SessionFields {
+		public String launchedModpackId = "";
+		public List<ClientPathRefFields> launched = List.of();
+		public List<SessionWriteFields> writes = List.of();
+	}
+
+	public static class ClientPathRefFields {
+		public String path = "";
+		public String sha1 = "";
+		public long size = -1;
 	}
 
 	public static class SessionWriteFields {
 		public String path = "";
-		public String modpackId = "";
-		public String baseSha1 = "";
-		public long baseSize = -1;
 		public boolean deleted = false;
 		public String sha1 = "";
 		public long size = -1;
