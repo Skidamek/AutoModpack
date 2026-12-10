@@ -14,13 +14,13 @@ With `generate-modpack-on-start` on, which is the default, the server also publi
 
 ## Check before you publish
 
-`/automodpack generate preview` shows what a publish would do, file by file, and which files are left out and why, without publishing anything. To make sure nothing changes between the preview and the publish, copy the content token it prints and run:
+`/automodpack generate preview` shows what a publish would do, file by file, and which files are left out and why, without publishing anything. To make sure nothing changes between the preview and the publish, copy the guard token it prints and run:
 
 ```
-/automodpack generate if-content <token>
+/automodpack generate if-content <guard-token>
 ```
 
-This publishes only if every file still has the same path, size, and content. The token does not cover group settings or `editable`, and it needs a version that is already published, so it cannot guard the first publish.
+This publishes only if the pack is still exactly what the preview showed: the same files, groups, group settings, and `editable` rules. It needs a version that is already published, so it cannot guard the first publish.
 
 ## Patch notes
 

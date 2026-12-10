@@ -236,6 +236,15 @@ public final class GenerationStore {
 		return locked(() -> publishLocked(candidate, notes, fileCache));
 	}
 
+	private static byte[] policyBytes(GroupManifest manifest) {
+		return ConfigTools.GSON.toJson(manifest.toFields()).getBytes(StandardCharsets.UTF_8);
+	}
+
+	/** The hash of everything a generation publishes (files, groups, categories, editable flags); equal hashes publish the same pack. */
+	public static String policySha1(GroupManifest manifest) {
+		return HashUtils.sha1(policyBytes(manifest));
+	}
+
 	private Publication publishLocked(ModpackCandidate candidate, String notes, FileCache fileCache)
 			throws IOException {
 		Current current = head().orElse(null);
@@ -243,7 +252,7 @@ public final class GenerationStore {
 		ContentTree tree = ContentTree.fromManifest(manifest);
 		String token = tree.token();
 
-		byte[] policyBytes = ConfigTools.GSON.toJson(manifest.toFields()).getBytes(StandardCharsets.UTF_8);
+		byte[] policyBytes = policyBytes(manifest);
 		String policySha1 = HashUtils.sha1(policyBytes);
 
 		OwnershipLedger ledger = OwnershipLedger.materialize(

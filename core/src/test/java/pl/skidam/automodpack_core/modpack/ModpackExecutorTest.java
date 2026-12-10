@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -88,13 +89,21 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 				assertInstanceOf(ModpackExecutor.NoChanges.class, executor.publish());
 				Files.writeString(source, "two", StandardCharsets.UTF_8);
 				ModpackExecutor.Rejected mismatch = assertInstanceOf(
-						ModpackExecutor.Rejected.class, executor.publishIfContent(rootToken, null));
+						ModpackExecutor.Rejected.class, executor.publishIfContent(ready.state().guardToken(), null));
 				assertEquals("Fresh candidate content does not match the requested guard", mismatch.detail());
 				assertNull(mismatch.cause());
-				String nextToken = assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview()).state()
-						.contentToken();
+				ModpackExecutor.CandidateState next = assertInstanceOf(
+						ModpackExecutor.PreviewReady.class, executor.preview()).state();
+				String nextToken = next.contentToken();
+				// An editable edit after the preview keeps every file byte, so only the guard token can catch it.
+				ServerConfigStore.installed().modpack.editable = Set.of("config/**");
+				assertEquals(
+						nextToken, assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview()).state()
+								.contentToken());
+				assertInstanceOf(ModpackExecutor.Rejected.class, executor.publishIfContent(next.guardToken(), null));
+				ServerConfigStore.installed().modpack.editable = Set.of();
 				ModpackExecutor.Published changed = assertInstanceOf(
-						ModpackExecutor.Published.class, executor.publishIfContent(nextToken, null));
+						ModpackExecutor.Published.class, executor.publishIfContent(next.guardToken(), null));
 				assertEquals(nextToken, changed.state().contentToken());
 				assertEquals(rootToken, changed.state().parent().orElseThrow().contentToken());
 				assertEquals(nextToken, executor.currentDocument().orElseThrow().contentToken());

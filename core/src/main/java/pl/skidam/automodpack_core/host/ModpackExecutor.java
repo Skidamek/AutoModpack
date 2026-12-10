@@ -182,11 +182,12 @@ public class ModpackExecutor {
 		return publishInternal(null, inlineNotes);
 	}
 
-	public PublishResult publishIfContent(String expectedContentToken, String inlineNotes) {
-		if (!HashUtils.isCanonicalSha1(expectedContentToken)) {
+	/** Publishes only when the fresh candidate's {@link CandidateState#guardToken} equals the one a preview printed. */
+	public PublishResult publishIfContent(String expectedGuardToken, String inlineNotes) {
+		if (!HashUtils.isCanonicalSha1(expectedGuardToken)) {
 			return new Rejected(new Refusal("Guard token must be a canonical 40-character lowercase SHA-1", null));
 		}
-		return publishInternal(expectedContentToken, inlineNotes);
+		return publishInternal(expectedGuardToken, inlineNotes);
 	}
 
 	public RevertResult revert(long targetSeq, String inlineNotes) {
@@ -279,11 +280,11 @@ public class ModpackExecutor {
 		}
 	}
 
-	private PublishResult publishInternal(String expectedContentToken, String inlineNotes) {
+	private PublishResult publishInternal(String expectedGuardToken, String inlineNotes) {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		PublishResult result = under(
 				OperationLocks.Operation.PUBLICATION, "Failed to publish modpack generation",
-				lease -> bindHosting(publishLocked(serverConfig, expectedContentToken, inlineNotes), serverConfig),
+				lease -> bindHosting(publishLocked(serverConfig, expectedGuardToken, inlineNotes), serverConfig),
 				e -> new Rejected(new Refusal(Throwables.detail(e), e)));
 		if (result instanceof PublishResult.NothingToPublish nothing) packAbsence = nothing.absence();
 		return result;
@@ -299,13 +300,13 @@ public class ModpackExecutor {
 
 	private PublishResult publishLocked(
 			ServerConfigJsons.ServerConfigFieldsV3 serverConfig,
-			String expectedContentToken,
+			String expectedGuardToken,
 			String inlineNotes) throws Exception {
 		GenerationStore.Publication publication = null;
 		CandidateState committedState = null;
 		try {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
-			if (expectedContentToken != null && current == null) {
+			if (expectedGuardToken != null && current == null) {
 				return new Rejected(
 						new Refusal("A state guard is unavailable before the root generation is published", null));
 			}
@@ -318,7 +319,7 @@ public class ModpackExecutor {
 						.between(current == null ? null : current.manifest(), candidate.manifest());
 				String token = ContentTree.tokenOf(candidate.manifest());
 				CandidateState candidateState = candidateState(current, candidate, token, diff, Optional.empty());
-				if (expectedContentToken != null && !expectedContentToken.equals(token)) {
+				if (expectedGuardToken != null && !expectedGuardToken.equals(candidateState.guardToken())) {
 					return new Rejected(
 							new Refusal("Fresh candidate content does not match the requested guard", null));
 				}
@@ -398,8 +399,8 @@ public class ModpackExecutor {
 			GenerationDiff diff,
 			Optional<GenerationPatchNotes.Source> source) {
 		return new CandidateState(
-				Optional.ofNullable(current).map(this::currentDocument), token, diff, CandidateSummary.from(candidate),
-				source);
+				Optional.ofNullable(current).map(this::currentDocument), token,
+				GenerationStore.policySha1(candidate.manifest()), diff, CandidateSummary.from(candidate), source);
 	}
 
 	private ModpackCandidate buildCandidate(
@@ -674,9 +675,14 @@ public class ModpackExecutor {
 		}
 	}
 
+	/**
+	 * A scanned candidate. {@code contentToken} names its files alone and is what history and reverts record;
+	 * {@code guardToken} names everything it would publish, so a guarded publication catches group and editable edits too.
+	 */
 	public record CandidateState(
 			Optional<PackDocument> parent,
 			String contentToken,
+			String guardToken,
 			GenerationDiff diff,
 			CandidateSummary summary,
 			Optional<GenerationPatchNotes.Source> patchNotesSource) {
@@ -684,14 +690,17 @@ public class ModpackExecutor {
 			if (!HashUtils.isCanonicalSha1(contentToken)) {
 				throw new IllegalArgumentException("Invalid candidate content token");
 			}
+			if (!HashUtils.isCanonicalSha1(guardToken)) {
+				throw new IllegalArgumentException("Invalid candidate guard token");
+			}
 		}
 
 		CandidateState withPatchNotesSource(GenerationPatchNotes.Source source) {
-			return new CandidateState(parent, contentToken, diff, summary, Optional.of(source));
+			return new CandidateState(parent, contentToken, guardToken, diff, summary, Optional.of(source));
 		}
 
 		CandidateState withoutPatchNotesSource() {
-			return new CandidateState(parent, contentToken, diff, summary, Optional.empty());
+			return new CandidateState(parent, contentToken, guardToken, diff, summary, Optional.empty());
 		}
 	}
 

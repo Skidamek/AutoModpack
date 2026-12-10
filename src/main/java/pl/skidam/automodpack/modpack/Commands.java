@@ -37,11 +37,11 @@ public class Commands {
 
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		var generateIfContentNode = literal("if-content")
-				.then(argument("content-token", StringArgument.word())
-						.executes(context -> host(context).generateIfContent(arg(context, "content-token"), null))
+				.then(argument("guard-token", StringArgument.word())
+						.executes(context -> host(context).generateIfContent(arg(context, "guard-token"), null))
 						.then(literal("notes")
 								.then(argument("notes", StringArgument.greedyString())
-										.executes(context -> host(context).generateIfContent(arg(context, "content-token"), arg(context, "notes"))))));
+										.executes(context -> host(context).generateIfContent(arg(context, "guard-token"), arg(context, "notes"))))));
 		var generateRevertNode = literal("revert")
 				.then(argument("seq", StringArgument.word())
 						.executes(context -> host(context).previewRevert(arg(context, "seq")))

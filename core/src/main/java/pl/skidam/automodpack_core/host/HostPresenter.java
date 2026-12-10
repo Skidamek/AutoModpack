@@ -169,7 +169,7 @@ final class HostPresenter {
 		detail("AutoModpack", ReplySink.Tone.GREEN, version, ReplySink.Tone.WHITE, false);
 		for (String usage : List.of(
 				"/automodpack generate [notes <text...>]", "/automodpack generate preview [notes <text...>]",
-				"/automodpack generate if-content <content-token> [notes <text...>]",
+				"/automodpack generate if-content <guard-token> [notes <text...>]",
 				"/automodpack generate revert <seq> confirm [notes <text...>]",
 				"/automodpack generate replace-notes [text...]",
 				"/automodpack generate history/storage [collect confirm]/export-http [--all] <dir>",
@@ -375,7 +375,7 @@ final class HostPresenter {
 	/** A preview answers what the scan found, so an unpublishable candidate previews truthfully and says next to itself that publishing it is refused. */
 	void preview(long start, ModpackExecutor.PreviewResult result) {
 		if (result instanceof ModpackExecutor.PreviewReady ready) {
-			headline("PREVIEW READY", start, ready.state().contentToken(), ReplySink.Tone.GREEN, false);
+			headline("PREVIEW READY", start, "guard token ", ready.state().guardToken(), ReplySink.Tone.GREEN, false);
 			generationDetails(ready.state(), true, false);
 			ready.absence()
 					.ifPresent(
@@ -394,12 +394,15 @@ final class HostPresenter {
 
 	void publication(long start, ModpackExecutor.PublishResult result) {
 		if (result instanceof ModpackExecutor.Published published) {
-			headline("PUBLISHED", start, published.state().contentToken(), ReplySink.Tone.GREEN, true);
+			headline(
+					"PUBLISHED", start, "content token ", published.state().contentToken(), ReplySink.Tone.GREEN, true);
 			generationDetails(published.state(), false, true);
 			warnings(published.warnings(), true);
 			hostingFailure(published.hostingFailure());
 		} else if (result instanceof ModpackExecutor.NoChanges noChanges) {
-			headline("NO_CHANGES", start, noChanges.state().contentToken(), ReplySink.Tone.YELLOW, true);
+			headline(
+					"NO_CHANGES", start, "content token ", noChanges.state().contentToken(), ReplySink.Tone.YELLOW,
+					true);
 			generationDetails(noChanges.state(), false, true);
 			warnings(noChanges.warnings(), true);
 			hostingFailure(noChanges.hostingFailure());
@@ -416,8 +419,8 @@ final class HostPresenter {
 
 	void reverted(long start, ModpackExecutor.Reverted reverted) {
 		headline(
-				"REVERTED to #" + reverted.targetSeq(), start, reverted.current().contentToken(), ReplySink.Tone.GREEN,
-				true);
+				"REVERTED to #" + reverted.targetSeq(), start, "content token ", reverted.current().contentToken(),
+				ReplySink.Tone.GREEN, true);
 		warnings(reverted.warnings(), true);
 		hostingFailure(reverted.hostingFailure());
 	}
@@ -479,18 +482,19 @@ final class HostPresenter {
 						ReplySink.Tone.RED, true));
 	}
 
-	/** The one-line outcome of a generation: status, elapsed time and the short content token that click-copies the full one. */
+	/** The one-line outcome of a generation: status, elapsed time and a short token that click-copies the full one. */
 	private void headline(
 			String status,
 			long start,
-			String contentToken,
+			String tokenLabel,
+			String token,
 			ReplySink.Tone statusTone,
 			boolean broadcast) {
 		List<ReplySink.Segment> segments = new ArrayList<>();
 		segments.add(ReplySink.Segment.text(status + elapsed(start), statusTone));
 		segments.add(ReplySink.Segment.text(" - ", ReplySink.Tone.WHITE));
-		segments.add(ReplySink.Segment.text("content token ", ReplySink.Tone.WHITE));
-		segments.add(ReplySink.Segment.copyable(shortToken(contentToken), ReplySink.Tone.WHITE, contentToken));
+		segments.add(ReplySink.Segment.text(tokenLabel, ReplySink.Tone.WHITE));
+		segments.add(ReplySink.Segment.copyable(shortToken(token), ReplySink.Tone.WHITE, token));
 		sink.send(segments, broadcast);
 	}
 

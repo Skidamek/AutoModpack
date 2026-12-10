@@ -381,8 +381,8 @@ public final class HostCommands {
 		return runGeneration(true, false, null, notes);
 	}
 
-	public int generateIfContent(String contentToken, String notes) {
-		return runGeneration(false, true, contentToken, notes);
+	public int generateIfContent(String guardToken, String notes) {
+		return runGeneration(false, true, guardToken, notes);
 	}
 
 	private int runGeneration(boolean preview, boolean guarded, String expectedToken, String notes) {

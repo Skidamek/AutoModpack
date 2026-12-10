@@ -10,7 +10,7 @@ All commands start with `/automodpack`, and the short form `/amp` does the same 
 | --- | --- |
 | `/automodpack generate [notes <text>]` | Publishes the pack, optionally with patch notes. Players get the new version on their next start or join. |
 | `/automodpack generate preview [notes <text>]` | Shows what a publish would change, file by file, without publishing. |
-| `/automodpack generate if-content <token> [notes <text>]` | Publishes only if the files still match the token a preview printed. |
+| `/automodpack generate if-content <guard-token> [notes <text>]` | Publishes only if the pack still matches the guard token a preview printed. |
 | `/automodpack generate history` | Lists the newest 100 versions with their number, date, changes, and the first line of their notes. |
 | `/automodpack generate revert <number>` | Shows what going back to that version would change. |
 | `/automodpack generate revert <number> confirm [notes <text>]` | Publishes that version's content as a new version, which players get like any update. |
