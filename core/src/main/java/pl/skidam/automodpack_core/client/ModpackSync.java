@@ -24,6 +24,7 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
+import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -429,7 +430,7 @@ public final class ModpackSync {
 		}
 		ClientGenerationDiff.Result observed = ClientGenerationVerdict
 				.read(storage, target, storage.clientConfig().current());
-		observed = ClientGenerationDiff.reconcile(storage, observed);
+		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		boolean identityChanged = observed.installed() == null
 				|| !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
 		boolean contentChanged = observed.installed() == null

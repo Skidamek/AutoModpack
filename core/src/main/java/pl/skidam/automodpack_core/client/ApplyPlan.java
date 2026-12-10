@@ -33,6 +33,8 @@ import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
+import pl.skidam.automodpack_core.update.ClientGenerationMods;
+import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -117,8 +119,8 @@ final class ApplyPlan {
 			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
 			if (playerFacing) acquisition.awaitSourceLookup();
 		}
-		observed = ClientGenerationDiff.reconcile(storage, observed);
-		observed = ClientGenerationDiff.afterAcquisition(storage, observed, loader);
+		observed = ClientGenerationReconcile.reconcile(storage, observed);
+		observed = ClientGenerationMods.afterAcquisition(storage, observed, loader);
 		WorkStatus.phase(WorkStatus.Phase.PREPARING);
 		return planFrom(target, localMods, observed, launcherVersionKnown);
 	}
@@ -152,7 +154,7 @@ final class ApplyPlan {
 		if (observed.active() == null || observed.installed() == null) {
 			throw new IOException("Active modpack generation state is missing");
 		}
-		ClientGenerationDiff.Result reconciled = ClientGenerationDiff.reconcile(storage, observed);
+		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(reconciled.plannedConfig()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(

@@ -20,13 +20,13 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.screen.UpdateType;
-import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.PublicationSweep;
+import pl.skidam.automodpack_core.update.SessionSettle;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
@@ -65,7 +65,7 @@ public final class BootRecovery {
 		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);
 
 		// Before the replay and its rebuild reconcile: a stale launched copy the game wrote back must not read as an edit.
-		ClientGenerationDiff.settleSessionWrites(storage);
+		SessionSettle.settle(storage);
 		recoverPendingTransaction();
 		relaunchIfScannedProjectionMoved();
 		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {

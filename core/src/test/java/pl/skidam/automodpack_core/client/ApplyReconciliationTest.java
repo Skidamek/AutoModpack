@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
+import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OverlayRows;
@@ -146,7 +147,7 @@ class ApplyReconciliationTest {
 				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationInventory
 					.plan(storage, target, storage.clientConfig().current());
-			ClientGenerationDiff.reconcile(storage, observed);
+			ClientGenerationReconcile.reconcile(storage, observed);
 		}
 	}
 

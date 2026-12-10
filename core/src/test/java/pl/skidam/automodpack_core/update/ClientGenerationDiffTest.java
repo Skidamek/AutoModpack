@@ -51,7 +51,7 @@ class ClientGenerationDiffTest {
 			FileCache.resetComputedHashCount();
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict
 					.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
+			observed = ClientGenerationReconcile.reconcile(fixture.storage(), observed);
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 			assertEquals(0, FileCache.computedHashCount(), "a warm no-op join reads no unchanged file bytes");
 		}
@@ -100,8 +100,8 @@ class ClientGenerationDiffTest {
 				var modCache = new ModFileCache(fixture.storage().modCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationInventory
 					.plan(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
-			observed = ClientGenerationDiff.afterAcquisition(fixture.storage(), observed, request -> {});
+			observed = ClientGenerationReconcile.reconcile(fixture.storage(), observed);
+			observed = ClientGenerationMods.afterAcquisition(fixture.storage(), observed, request -> {});
 			assertNotNull(observed.files().get(new FileKey(Root.GAME_DIR, "mods/player.jar")));
 			UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE));
 			assertFalse(
@@ -146,7 +146,7 @@ class ClientGenerationDiffTest {
 		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict
 					.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
+			observed = ClientGenerationReconcile.reconcile(fixture.storage(), observed);
 		}
 		assertEquals("observed config", Files.readString(fixture.storage().gamePath(CONFIG), StandardCharsets.UTF_8));
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(fixture.storage()).entries();
@@ -178,7 +178,7 @@ class ClientGenerationDiffTest {
 					.plan(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 			assertFalse(observed.drift().contains(new FileKey(Root.GAME_DIR, EDITABLE)));
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
+			observed = ClientGenerationReconcile.reconcile(fixture.storage(), observed);
 			String overlayHash = OverlayRows.edits(fixture.storage(), fixture.target().manifest().modpackId())
 					.get(EDITABLE)
 					.sha1();
@@ -374,7 +374,7 @@ class ClientGenerationDiffTest {
 	private static void warm(Fixture fixture) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationVerdict
 				.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-		ClientGenerationDiff.reconcile(fixture.storage(), observed);
+		ClientGenerationReconcile.reconcile(fixture.storage(), observed);
 	}
 
 	private static SelectedModpackTarget target(ClientStorage storage, ModpackJsons.ModpackContentFields flat)

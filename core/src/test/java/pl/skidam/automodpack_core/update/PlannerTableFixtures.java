@@ -400,8 +400,8 @@ final class PlannerTableFixtures {
 			ModFileCache mods) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.plan(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
-		observed = ClientGenerationDiff.reconcile(storage, observed);
-		return ClientGenerationDiff.afterAcquisition(storage, observed, request -> {});
+		observed = ClientGenerationReconcile.reconcile(storage, observed);
+		return ClientGenerationMods.afterAcquisition(storage, observed, request -> {});
 	}
 
 	static String hashOf(String content) {
