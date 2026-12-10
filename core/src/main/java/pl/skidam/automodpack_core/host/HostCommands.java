@@ -2,9 +2,12 @@ package pl.skidam.automodpack_core.host;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
 
@@ -14,6 +17,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.client.BootstrapConfig;
 import pl.skidam.automodpack_core.config.ConfigUtils;
+import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.json.Durable;
@@ -22,6 +26,8 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.BootstrapPin;
+import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.StoragePaths;
@@ -167,7 +173,11 @@ public final class HostCommands {
 		}
 		async("Bootstrap export", () -> {
 			try {
-				writeBootstrap(BootstrapConfig.pin(origin, requireBootstrapFingerprint(), serverName), false);
+				ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+				InetSocketAddress endpoint = BootstrapConfig
+						.resolveEndpoint(origin, config, null, config.connectionMode);
+				BootstrapPin.Decision pin = bootstrapPin(origin, endpoint, config.connectionMode);
+				writeBootstrap(BootstrapConfig.pin(origin, pin.fingerprint(), serverName), pin, false);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
 			}
@@ -200,11 +210,12 @@ public final class HostCommands {
 								() -> new IllegalArgumentException(
 										"No published modpack is available; generate the modpack first"));
 				String modpackId = ModpackId.requireValid(current.manifest().modpackId());
+				BootstrapPin.Decision pin = bootstrapPin(origin, resolvedEndpoint, resolvedMode);
 				writeBootstrap(
 						BootstrapConfig.install(
-								origin, requireBootstrapFingerprint(), modpackId, resolvedEndpoint, resolvedMode,
+								origin, pin.fingerprint(), modpackId, resolvedEndpoint, resolvedMode,
 								pins.provisioningSecret(gameDirectory), serverName),
-						true);
+						pin, true);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
 			} catch (IOException e) {
@@ -214,7 +225,10 @@ public final class HostCommands {
 		return SUCCESS;
 	}
 
-	private void writeBootstrap(ConnectionJsons.KnownHostsBootstrapFields fields, boolean install) {
+	private void writeBootstrap(
+			ConnectionJsons.KnownHostsBootstrapFields fields,
+			BootstrapPin.Decision pin,
+			boolean install) {
 		Path bootstrapPath = gameDirectory.resolve(StoragePaths.BOOTSTRAP_EXPORT_FILE).normalize();
 		try {
 			Durable.rebuildable(bootstrapPath, ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
@@ -224,23 +238,54 @@ public final class HostCommands {
 			presenter.error("Failed to write bootstrap file: " + e.getMessage());
 			return;
 		}
-		presenter.bootstrapExported(bootstrapPath.toAbsolutePath().normalize().toString(), fields.serverName, install);
+		presenter.bootstrapExported(
+				bootstrapPath.toAbsolutePath().normalize().toString(), fields.serverName, pin, install);
 	}
 
-	private String requireBootstrapFingerprint() {
-		if (ServerConfigStore.current().disableInternalTLS) {
-			throw new IllegalArgumentException("Bootstrap export requires AutoModpack TLS to be enabled");
+	/**
+	 * The pin a bootstrap file carries. This process judges the chain it serves itself; a certificate terminated in
+	 * front of it (an external endpoint, or a proxy in front of a plaintext listener) is probed at the endpoint, where
+	 * only this server's own certificate may be pinned.
+	 */
+	private BootstrapPin.Decision bootstrapPin(
+			InetSocketAddress origin,
+			InetSocketAddress endpoint,
+			ModpackConnectionMode mode) {
+		NettyServer server = Hosting.server();
+		X509Certificate[] servedChain = null;
+		String ownFingerprint = null;
+		if (server.endpointOwner() == NettyServer.EndpointOwner.BUILT_IN
+				&& !ServerConfigStore.current().disableInternalTLS) {
+			servedChain = server.certificateChain();
+			if (servedChain == null) {
+				throw new IllegalArgumentException(
+						"The host certificate is unavailable; start the AutoModpack host first");
+			}
+		} else {
+			ownFingerprint = ownFingerprint();
 		}
-		String fingerprint = Hosting.server().getCertificateFingerprint();
-		if (fingerprint != null) return fingerprint;
-		// An externally served endpoint terminates TLS in front of this process, so the certificate clients actually see
-		// belongs to that proxy - pinning this host's own pair would be a receipt for the wrong document.
-		if (Hosting.server().endpointOwner() == NettyServer.EndpointOwner.EXTERNAL) {
+		try {
+			return pins.bootstrapPin(servedChain, ownFingerprint, origin, endpoint, mode).join();
+		} catch (CompletionException e) {
+			Throwable cause = Throwables.unwrap(e);
+			if (cause instanceof IllegalArgumentException invalid) throw invalid;
 			throw new IllegalArgumentException(
-					"The advertised endpoint is served externally, so its certificate belongs to whatever terminates TLS in front of it; export that proxy's fingerprint instead of this host's");
+					"Cannot check the certificate at " + AddressHelpers.formatAddress(endpoint) + ": "
+							+ Throwables.detail(cause),
+					cause);
 		}
-		throw new IllegalArgumentException(
-				"Certificate fingerprint is unavailable; start the AutoModpack host with TLS enabled first");
+	}
+
+	/** The certificate in this server's credentials, when one exists; a front may serve it with copied key files. */
+	private String ownFingerprint() {
+		Path certificate = gameDirectory.resolve(StoragePaths.SERVER_CERT_FILE);
+		if (!Files.isRegularFile(certificate)) return null;
+		try {
+			X509Certificate[] chain = NetUtils.loadCertificateChain(certificate);
+			return chain.length == 0 ? null : NetUtils.getFingerprint(chain[0]);
+		} catch (Exception e) {
+			throw new IllegalArgumentException("Cannot read " + certificate.toAbsolutePath().normalize(), e);
+		}
 	}
 
 	public int hostAbout() {

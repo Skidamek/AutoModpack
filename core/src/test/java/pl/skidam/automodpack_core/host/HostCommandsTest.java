@@ -8,12 +8,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
@@ -33,7 +36,9 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.BootstrapPin;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 
@@ -60,6 +65,19 @@ class HostCommandsTest {
 		@Override
 		public String dnsRecord(String hostname, String fingerprint) {
 			return "test-dns-record";
+		}
+
+		@Override
+		public CompletableFuture<BootstrapPin.Decision> bootstrapPin(
+				X509Certificate[] servedChain,
+				String ownFingerprint,
+				InetSocketAddress origin,
+				InetSocketAddress endpoint,
+				ModpackConnectionMode mode) {
+			return CompletableFuture.completedFuture(
+					servedChain == null
+							? new BootstrapPin.Decision(null, "probed " + AddressHelpers.formatAddress(endpoint))
+							: new BootstrapPin.Decision(FINGERPRINT, null));
 		}
 	};
 
@@ -159,7 +177,7 @@ class HostCommandsTest {
 	}
 
 	@Test
-	void bootstrapPinAndInstallRoundTripWithHostPortOriginAndTlsRefusal() throws Exception {
+	void bootstrapPinAndInstallRoundTripPinsOnlyTheServedCertificate() throws Exception {
 		installGeneratedRole();
 		Path content = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve("main/config/example.txt");
 		Files.createDirectories(content.getParent());
@@ -189,12 +207,13 @@ class HostCommandsTest {
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, install.connectionMode);
 		assertEquals(SECRET, install.secret);
 
-		Files.deleteIfExists(export);
+		// TLS terminated in front of a plaintext listener is the front's certificate: probed at the endpoint, never this host's pin.
 		ServerConfigStore.current().disableInternalTLS = true;
 		sink.clear();
 		assertEquals(1, commands().bootstrapInstall("play.example.com:25565", null));
-		assertTrue(sink.contains("Bootstrap export requires AutoModpack TLS to be enabled"), sink.text());
-		assertFalse(Files.exists(export));
+		assertTrue(sink.contains("No certificate pin: probed play.example.com:25565"), sink.text());
+		install = ConfigTools.read(export, ConnectionJsons.KnownHostsBootstrapFields.class).orElseThrow();
+		assertNull(install.fingerprint);
 	}
 
 	@Test
@@ -260,6 +279,11 @@ class HostCommandsTest {
 		@Override
 		public String getCertificateFingerprint() {
 			return fingerprint;
+		}
+
+		@Override
+		public X509Certificate[] certificateChain() {
+			return new X509Certificate[0];
 		}
 
 		@Override

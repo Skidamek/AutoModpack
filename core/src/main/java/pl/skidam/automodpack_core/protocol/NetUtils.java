@@ -295,6 +295,18 @@ public class NetUtils {
 		}
 	}
 
+	/** Every certificate in a PEM file, leaf first as TLS presents it; empty when the file is missing. */
+	public static X509Certificate[] loadCertificateChain(Path path) throws Exception {
+		if (!Files.exists(path)) return new X509Certificate[0];
+		try (InputStream in = Files.newInputStream(path)) {
+			return CertificateFactory.getInstance("X.509")
+					.generateCertificates(in)
+					.stream()
+					.map(X509Certificate.class::cast)
+					.toArray(X509Certificate[]::new);
+		}
+	}
+
 	public static void savePrivateKey(PrivateKey key, Path path) throws Exception {
 		PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(key.getEncoded());
 		String keyPem = "-----BEGIN PRIVATE KEY-----\n" + formatBase64(keySpec.getEncoded())

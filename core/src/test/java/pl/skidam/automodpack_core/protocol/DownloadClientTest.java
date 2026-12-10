@@ -55,6 +55,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The TLS download client, its trust ladder, the deferred-decision handoff, and the lane pool bounds. */
@@ -280,6 +281,31 @@ class DownloadClientTest {
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 			}
 		}
+	}
+
+	@Test
+	void aBootstrapProbePinsOnlyThisServersOwnCertificate() throws Exception {
+		ConnectionJsons.ConnectionInfo info;
+		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
+			info = peer.connectionInfo();
+			assertEquals(
+					peer.fingerprint(),
+					BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, peer.fingerprint())
+							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)
+							.fingerprint(),
+					"the handshake proved the endpoint holds this server's key");
+			// Any other unvouched certificate may be an on-path attacker's.
+			ExecutionException refused = assertThrows(
+					ExecutionException.class,
+					() -> BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, "ab".repeat(32))
+							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			assertTrue(refused.getCause().getMessage().contains("Nothing vouches"), refused.getCause()::toString);
+		}
+		ExecutionException closed = assertThrows(
+				ExecutionException.class,
+				() -> BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+		assertFalse(closed.getCause().getMessage().contains("Nothing vouches"), closed.getCause()::toString);
 	}
 
 	@Test

@@ -18,6 +18,7 @@ import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.BootstrapPin;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
@@ -221,7 +222,7 @@ final class HostPresenter {
 				ReplySink.Tone.GRAY, false);
 	}
 
-	void bootstrapExported(String absolutePath, String serverName, boolean install) {
+	void bootstrapExported(String absolutePath, String serverName, BootstrapPin.Decision pin, boolean install) {
 		copyable(
 				"Bootstrap file exported", ReplySink.Tone.GREEN, absolutePath, absolutePath, ReplySink.Tone.YELLOW,
 				false);
@@ -230,6 +231,16 @@ final class HostPresenter {
 				"automodpack/automodpack-bootstrap.json", ReplySink.Tone.YELLOW, false);
 		if (serverName != null && !serverName.isBlank()) {
 			line("Clients will also get '" + serverName + "' added to their server list", ReplySink.Tone.GRAY, false);
+		}
+		if (pin.fingerprint() == null) {
+			line(
+					"No certificate pin: " + pin.vouchedBy() + ", so certificate renewals keep working",
+					ReplySink.Tone.GRAY, false);
+		} else {
+			line(
+					"Pins certificate " + NetUtils.shortenFingerprint(pin.fingerprint())
+							+ ". Changing the certificate locks out players who used this file.",
+					ReplySink.Tone.GRAY, false);
 		}
 		line(
 				"The exported file is not imported on this instance. Clients must already have AutoModpack installed.",

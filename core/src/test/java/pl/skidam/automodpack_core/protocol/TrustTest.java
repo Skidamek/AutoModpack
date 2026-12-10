@@ -832,6 +832,38 @@ class TrustTest {
 	}
 
 	@Test
+	void aBootstrapPinsOnlyACertificateNothingElseVouchesFor() throws Exception {
+		X509Certificate leaf = leaf(null);
+		X509Certificate[] chain = {leaf, ca};
+		String fingerprint = NetUtils.getFingerprint(leaf);
+		KeyStore anchors = trusting(ca);
+		assertNull(
+				BootstrapPin.forServedChain(chain, "127.0.0.1", "127.0.0.1", anchors)
+						.get(10, TimeUnit.SECONDS)
+						.fingerprint(),
+				"a CA chain covering origin and endpoint renews freely, so a pin would only lock players out");
+		// IP origins have no record step, so each of these falls through to the player and must be pinned.
+		assertEquals(
+				fingerprint,
+				BootstrapPin.forServedChain(chain, "127.0.0.2", "127.0.0.1", anchors)
+						.get(10, TimeUnit.SECONDS)
+						.fingerprint(),
+				"the chain does not cover the typed origin");
+		assertEquals(
+				fingerprint,
+				BootstrapPin.forServedChain(chain, "127.0.0.1", "127.0.0.3", anchors)
+						.get(10, TimeUnit.SECONDS)
+						.fingerprint(),
+				"the chain does not name the endpoint the client connects to");
+		assertEquals(
+				fingerprint,
+				BootstrapPin.forServedChain(chain, "127.0.0.1", "127.0.0.1", trusting(otherCa()))
+						.get(10, TimeUnit.SECONDS)
+						.fingerprint(),
+				"no trusted CA signed the chain");
+	}
+
+	@Test
 	void hexLetterDomainsNeverMatchAnIpSan() throws Exception {
 		X509Certificate ipv4 = withSans(new GeneralName(GeneralName.iPAddress, "1.2.3.4"));
 		X509Certificate ipv6 = withSans(new GeneralName(GeneralName.iPAddress, "2001:db8::1"));
@@ -1008,6 +1040,17 @@ class TrustTest {
 		return new JcaX509v3CertificateBuilder(
 				CA_NAME, BigInteger.valueOf(serials.incrementAndGet()), Date.from(Instant.now().minusSeconds(60)),
 				Date.from(Instant.now().plusSeconds(3600)), new X500Name("CN=127.0.0.1"), leafKeys.getPublic());
+	}
+
+	/** A CA that signed nothing here, so a store trusting only it vouches for none of these leaves. */
+	private X509Certificate otherCa() throws Exception {
+		X500Name name = new X500Name("CN=Other Test CA");
+		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+				name, BigInteger.TWO, Date.from(Instant.now().minusSeconds(60)),
+				Date.from(Instant.now().plusSeconds(3600)), name, leafKeys.getPublic());
+		builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
+		return new JcaX509CertificateConverter().getCertificate(
+				builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(leafKeys.getPrivate())));
 	}
 
 	private X509Certificate signedByCa(JcaX509v3CertificateBuilder builder) throws Exception {

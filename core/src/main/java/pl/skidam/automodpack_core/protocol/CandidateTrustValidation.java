@@ -136,67 +136,100 @@ public final class CandidateTrustValidation {
 			}
 		}
 		CertificateException deferredFailure = candidate.trustManager().getDeferredFailure(candidate.socket());
-		for (Throwable current = deferredFailure; current != null; current = current.getCause()) {
-			if (current instanceof CertificateRevokedException) return reject(candidate, revokedByCa());
-		}
-		// No deferral failure means the CAs vouched; the SAN must cover the typed origin, and a CA revocation is final.
-		if (deferredFailure == null && leafCoversOrigin(certificate, candidate.originHost())) {
-			return LeafRevocation.check(certificate, peerChain(candidate), candidate.sessionTrust()::revoke)
-					.thenCompose(status -> switch (status) {
-						case GOOD -> {
-							try {
-								candidate.sessionTrust().accept(certificate);
-								LOGGER.info(
-										"Trusting the certificate from {} because its CA chain covers the origin {}",
-										candidate.endpointHost(), candidate.originHost());
-								yield CompletableFuture.completedFuture(null);
-							} catch (CertificateException e) {
-								yield reject(
-										candidate, new IOException("Cannot fingerprint the CA-signed certificate", e));
-							}
+		return vouch(
+				certificate, peerChain(candidate), deferredFailure, candidate.originHost(), candidate.endpointHost(),
+				candidate.sessionTrust()::revoke).thenCompose(vouch -> switch (vouch.kind()) {
+					case CA ->
+						accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
+					case RECORD -> accept(
+							candidate, certificate,
+							"it matches the published DNSSEC fingerprint for " + candidate.originHost());
+					case REVOKED -> reject(candidate, revokedByCa());
+					case RECORD_MISMATCH -> {
+						try {
+							yield reject(candidate, candidate.sessionTrust().mismatch(certificate));
+						} catch (CertificateEncodingException e) {
+							yield reject(
+									candidate, new IOException("Failed to validate the DNSSEC-pinned certificate", e));
 						}
-						case REVOKED -> reject(candidate, revokedByCa());
-						case UNKNOWN -> {
-							LOGGER.warn(
-									"Cannot tell whether the CA revoked the certificate from {}; only a published record or the player can trust it",
-									candidate.endpointHost());
-							yield recordOrPlayer(candidate, certificate);
-						}
-					});
-		}
-		return recordOrPlayer(candidate, certificate);
+					}
+					case RECORD_MISCONFIGURED -> reject(
+							candidate,
+							new IOException(
+									"Invalid DNSSEC AutoModpack fingerprint for " + candidate.originHost() + ": "
+											+ vouch.detail()));
+					case NONE -> requestManualTrust(candidate, certificate);
+				});
 	}
 
 	private static CertificateRejectedException revokedByCa() {
 		return new CertificateRejectedException(CertificateRejectedException.Reason.CA_REVOCATION);
 	}
 
-	/** Whatever the CAs did not vouch for: a published DNSSEC fingerprint decides it, and without one the player does. */
-	private static CompletableFuture<Void> recordOrPlayer(Candidate candidate, X509Certificate certificate) {
-		return DnsPinResolver.resolvePinAsync(candidate.originHost()).thenCompose(result -> {
-			if (result instanceof DnsPinResolver.Authoritative authoritative) {
-				try {
-					String fingerprint = getFingerprint(certificate);
-					if (!authoritative.fingerprint().equals(fingerprint)) {
-						return reject(candidate, candidate.sessionTrust().mismatch(certificate));
-					}
-					candidate.sessionTrust().accept(certificate);
-					LOGGER.info(
-							"Trusting the certificate from {} because it matches the published DNSSEC fingerprint for {}",
-							candidate.endpointHost(), candidate.originHost());
-					return CompletableFuture.completedFuture(null);
-				} catch (CertificateException e) {
-					return reject(candidate, new IOException("Failed to validate the DNSSEC-pinned certificate", e));
-				}
+	private static CompletableFuture<Void> accept(Candidate candidate, X509Certificate certificate, String because) {
+		try {
+			candidate.sessionTrust().accept(certificate);
+		} catch (CertificateException e) {
+			return reject(candidate, new IOException("Cannot fingerprint the vouched certificate", e));
+		}
+		LOGGER.info("Trusting the certificate from {} because {}", candidate.endpointHost(), because);
+		return CompletableFuture.completedFuture(null);
+	}
+
+	/** What a ladder step after the pin concluded about a certificate nobody pinned; {@code detail} carries a misconfigured record's reason. */
+	record Vouch(Kind kind, String detail) {
+		enum Kind {
+			CA, RECORD, NONE, REVOKED, RECORD_MISMATCH, RECORD_MISCONFIGURED
+		}
+
+		static Vouch of(Kind kind) {
+			return new Vouch(kind, null);
+		}
+	}
+
+	/**
+	 * The ladder below the pin, shared by every caller that must agree with a first connection: an unrevoked CA chain
+	 * covering the typed origin, else the DNSSEC record, else nobody and the player decides. {@code caFailure} is the
+	 * JDK chain and endpoint-name verdict, null when the CAs vouched.
+	 */
+	static CompletableFuture<Vouch> vouch(
+			X509Certificate certificate,
+			X509Certificate[] presented,
+			CertificateException caFailure,
+			String originHost,
+			String endpointHost,
+			Runnable onRevoked) {
+		for (Throwable current = caFailure; current != null; current = current.getCause()) {
+			if (current instanceof CertificateRevokedException) {
+				return CompletableFuture.completedFuture(Vouch.of(Vouch.Kind.REVOKED));
 			}
+		}
+		if (caFailure != null || !leafCoversOrigin(certificate, originHost)) return record(certificate, originHost);
+		return LeafRevocation.check(certificate, presented, onRevoked).thenCompose(status -> switch (status) {
+			case GOOD -> CompletableFuture.completedFuture(Vouch.of(Vouch.Kind.CA));
+			case REVOKED -> CompletableFuture.completedFuture(Vouch.of(Vouch.Kind.REVOKED));
+			case UNKNOWN -> {
+				LOGGER.warn(
+						"Cannot tell whether the CA revoked the certificate from {}; only a published record or the player can trust it",
+						endpointHost);
+				yield record(certificate, originHost);
+			}
+		});
+	}
+
+	private static CompletableFuture<Vouch> record(X509Certificate certificate, String originHost) {
+		return DnsPinResolver.resolvePinAsync(originHost).thenApply(result -> {
 			if (result instanceof DnsPinResolver.Misconfigured misconfigured) {
-				return reject(
-						candidate,
-						new IOException(
-								"Invalid DNSSEC AutoModpack fingerprint for " + candidate.originHost() + ": "
-										+ misconfigured.reason()));
+				return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason());
 			}
-			return requestManualTrust(candidate, certificate);
+			if (!(result instanceof DnsPinResolver.Authoritative authoritative)) return Vouch.of(Vouch.Kind.NONE);
+			try {
+				return Vouch.of(
+						authoritative.fingerprint().equals(getFingerprint(certificate)) ? Vouch.Kind.RECORD
+								: Vouch.Kind.RECORD_MISMATCH);
+			} catch (CertificateEncodingException e) {
+				return Vouch.of(Vouch.Kind.RECORD_MISMATCH);
+			}
 		});
 	}
 
