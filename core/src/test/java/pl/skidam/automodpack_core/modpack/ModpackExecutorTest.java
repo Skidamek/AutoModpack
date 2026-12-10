@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +31,7 @@ import pl.skidam.automodpack_core.host.ModpackExecutor;
 import pl.skidam.automodpack_core.host.OperationLocks;
 import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
+import pl.skidam.automodpack_core.modpack.candidate.SourceChangedException;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
@@ -196,6 +198,34 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			} finally {
 				release.countDown();
 				operations.shutdownNow();
+				executor.stop();
+			}
+		}
+	}
+
+	@Test
+	void publishScansAgainWhenAnotherModRewritesAFileMidScan() throws Exception {
+		try (Runtime runtime = new Runtime(config())) {
+			Path groups = tempDir.resolve("host-modpack");
+			Path source = groups.resolve("main/config/example.txt");
+			Files.createDirectories(source.getParent());
+			Files.writeString(source, "content", StandardCharsets.UTF_8);
+			AtomicInteger scans = new AtomicInteger();
+			ModpackCandidateScanner scanner = new ModpackCandidateScanner();
+			ModpackExecutor.CandidateScan scan = request -> {
+				if (scans.incrementAndGet() == 1) throw new SourceChangedException(source);
+				return scanner.scan(request);
+			};
+			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
+			ModpackExecutor executor = new ModpackExecutor(
+					tempDir.resolve("server"), groups, tempDir.resolve("host-generations"),
+					TestExecutors.deps(
+							new GenerationStore(tempDir.resolve("host-generations"), tempDir.resolve("objects")), scan,
+							creation));
+			try {
+				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				assertEquals(2, scans.get());
+			} finally {
 				executor.stop();
 			}
 		}

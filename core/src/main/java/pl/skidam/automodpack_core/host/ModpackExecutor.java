@@ -43,6 +43,7 @@ import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
 import pl.skidam.automodpack_core.modpack.candidate.ExcludedCandidate;
 import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidate;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
+import pl.skidam.automodpack_core.modpack.candidate.SourceChangedException;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationPatchNotes;
@@ -64,6 +65,7 @@ import pl.skidam.automodpack_core.utils.Throwables;
 
 public class ModpackExecutor {
 	private static final Logger LOGGER = LogManager.getLogger(ModpackExecutor.class);
+	private static final int SOURCE_CHANGE_ATTEMPTS = 4;
 
 	private final ThreadPoolExecutor creationExecutor;
 	private final OperationLocks locks = new OperationLocks();
@@ -282,12 +284,33 @@ public class ModpackExecutor {
 
 	private PublishResult publishInternal(String expectedGuardToken, String inlineNotes) {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		PublishResult result = under(
-				OperationLocks.Operation.PUBLICATION, "Failed to publish modpack generation",
-				lease -> bindHosting(publishLocked(serverConfig, expectedGuardToken, inlineNotes), serverConfig),
-				e -> new Rejected(new Refusal(Throwables.detail(e), e)));
+		PublishResult result = null;
+		for (int attempt = 1; attempt <= SOURCE_CHANGE_ATTEMPTS; attempt++) {
+			result = under(
+					OperationLocks.Operation.PUBLICATION, "Failed to publish modpack generation",
+					lease -> bindHosting(publishLocked(serverConfig, expectedGuardToken, inlineNotes), serverConfig),
+					e -> new Rejected(new Refusal(Throwables.detail(e), e)));
+			// Mods write their configs while the server starts; a file caught mid-write settles quickly.
+			SourceChangedException changed = result instanceof Rejected rejected ? sourceChange(rejected.cause())
+					: null;
+			if (changed == null || attempt == SOURCE_CHANGE_ATTEMPTS) break;
+			LOGGER.warn("{}; scanning again", changed.getMessage());
+			try {
+				Thread.sleep(250L * attempt);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
 		if (result instanceof PublishResult.NothingToPublish nothing) packAbsence = nothing.absence();
 		return result;
+	}
+
+	private static SourceChangedException sourceChange(Throwable failure) {
+		for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+			if (cause instanceof SourceChangedException changed) return changed;
+		}
+		return null;
 	}
 
 	private void checkpointIdentity() {

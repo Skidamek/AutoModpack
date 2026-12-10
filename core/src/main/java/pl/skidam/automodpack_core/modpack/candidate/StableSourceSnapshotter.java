@@ -56,7 +56,7 @@ public final class StableSourceSnapshotter {
 			String sha1 = fileCache != null ? fileCache.getOrComputeHash(source.sourcePath())
 					: HashUtils.hashFile(source.sourcePath());
 			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath()))) {
-				throw new CandidateBuildException("Source changed while being snapshotted: " + source.sourcePath());
+				throw new SourceChangedException(source.sourcePath());
 			}
 
 			JarFacts inspection = modFileCache == null ? JarFacts.inspect(source.sourcePath(), fileCache)
@@ -87,7 +87,7 @@ public final class StableSourceSnapshotter {
 			String copiedSha1 = copyOperation.copy(source.sourcePath(), staged);
 			FileTrees.forceFile(staged);
 			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath()))) {
-				throw new CandidateBuildException("Source changed while being snapshotted: " + source.sourcePath());
+				throw new SourceChangedException(source.sourcePath());
 			}
 			long size = Files.size(staged);
 			if (size != before.size()) {
