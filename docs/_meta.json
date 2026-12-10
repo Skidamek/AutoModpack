@@ -3,8 +3,32 @@
     "name": "Quick start",
     "icon": null
   },
+  "players.mdx": {
+    "name": "For players",
+    "icon": null
+  },
+  "managing-modpacks.mdx": {
+    "name": "Managing modpacks",
+    "icon": null
+  },
   "pack-content.mdx": {
     "name": "Building the modpack",
+    "icon": null
+  },
+  "groups.mdx": {
+    "name": "Optional groups",
+    "icon": null
+  },
+  "publishing.mdx": {
+    "name": "Publishing updates",
+    "icon": null
+  },
+  "hosting.mdx": {
+    "name": "Hosting",
+    "icon": null
+  },
+  "security.mdx": {
+    "name": "Security",
     "icon": null
   },
   "configuration": {
@@ -15,24 +39,20 @@
     "name": "Commands",
     "icon": null
   },
-  "security.mdx": {
-    "name": "Security",
-    "icon": null
-  },
-  "how-it-works": {
-    "name": "How it works",
+  "troubleshooting.mdx": {
+    "name": "Troubleshooting",
     "icon": null
   },
   "compatibility": {
     "name": "Compatibility",
     "icon": null
   },
-  "upgrading-from-v4.mdx": {
-    "name": "Upgrading from v4",
+  "files-and-mod-loading.mdx": {
+    "name": "Files and mod loading",
     "icon": null
   },
-  "faq.mdx": {
-    "name": "FAQ",
+  "upgrading-from-v4.mdx": {
+    "name": "Upgrading from v4",
     "icon": null
   }
 }

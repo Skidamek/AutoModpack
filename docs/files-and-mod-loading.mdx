@@ -1,0 +1,59 @@
+# Files and mod loading
+
+AutoModpack keeps its files in an `automodpack` folder, inside the server folder on a server and inside the instance folder on a client. This page lists the files you edit, back up, or delete, and explains how pack mods load on each mod loader.
+
+## File locations
+
+| Path | What it is |
+| --- | --- |
+| `server.toml` | [Server settings](configuration/server-config). |
+| `client.toml` | [Client settings](configuration/client-config). |
+| `host-modpack/<group-id>/` | Pack files for one [group](groups), where `main` is the default group. |
+| `host-modpack/patch-notes.md` | [Patch notes](publishing) for the next publish. |
+| `host-modpack/waiting-music.ogg` | Your own [waiting music](publishing). |
+| `automodpack-bootstrap.json` | A [bootstrap file](hosting#bootstrap-files) for a client, read once on the next start and then deleted. |
+| `automodpack-bootstrap.exported.json` | A bootstrap file the server wrote for you to give to players. |
+| `credentials/certificate.crt`, `credentials/private-key.pem` | The server's certificate and key, which you replace to use your own [CA certificate](security#ca-certificate). |
+| `credentials/provisioning-secret` | The secret inside install bootstrap files. Deleting it stops every old install bootstrap file from working. |
+| `server/` | The published pack versions and their files. Keep it in your backups, because without it the next publish makes a new pack. |
+| `client/active/mods/` | The folder pack mods load from, which AutoModpack manages. |
+| `recovered/` | Files saved with **Save copy** in [Timeline & Storage](managing-modpacks#timeline-and-storage). |
+| `helper/` | Logs of updates and restart windows that ran outside the game. |
+
+AutoModpack manages everything else in `automodpack/` itself. When one of its files is damaged, it sets the file aside and writes a warning to the log.
+
+## The shared cache
+
+Downloaded files are stored once and shared between all your instances, so the same mod in two packs takes space only once.
+
+| System | Cache folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\automodpack\data` |
+| macOS | `~/Library/Application Support/automodpack/data` |
+| Linux | `~/.local/share/automodpack/data`, or `$XDG_DATA_HOME/automodpack/data` |
+
+A client uses this folder when it can write there and it is on the same drive as the instance, and otherwise keeps its cache in `automodpack/client/data/`. A dedicated server keeps its cache in `automodpack/server/data/`.
+
+To put the cache somewhere else, start the game or server with `-Dautomodpack.data.root=<folder>` or set the environment variable `AUTOMODPACK_DATA_ROOT`, and when both are set the `-D` option wins. If that folder cannot be used, the game does not start. A new folder starts empty, so move the old cache along with it.
+
+The cache also holds the certificate pins you saved (`known-hosts.json`) and each pack's server address, so keep it. If it is gone, the game starts without the pack, you join the server again to install it, and old timeline snapshots can no longer be restored. To free space, use **Clean up** in [Timeline & Storage](managing-modpacks#timeline-and-storage).
+
+## How pack mods load
+
+Pack mods load from `automodpack/client/active/mods/`, so they never mix with the player's own `mods` folder. On Forge and NeoForge, AutoModpack tells the loader about its folder before the loader looks for mods, so pack mods and the player's own mods load together. Fabric can only read one mods folder, so AutoModpack adds pack mods in a second step after Fabric has read `mods`.
+
+## What can appear in mods
+
+A few files still end up in `mods`: the AutoModpack jar you put there, mod jars the server marked [editable](pack-content#editable-files), early window mods on Forge and NeoForge, and `automodpack-generated.jar` on Fabric. Forge and NeoForge can show a loading window before AutoModpack's folder is read, so AutoModpack copies a mod that provides this window into `mods` where the loader finds it in time. A change to any of these files usually needs a restart, because the loader reads `mods` before AutoModpack can change it.
+
+## The generated jar
+
+Many Fabric mods carry other mods inside them, and Fabric reads the player's own mods first. When one of them needs a mod that only the pack has, or carries an older copy of a library the pack has in a newer version, AutoModpack copies the needed jars into `mods/automodpack-generated.jar`. AutoModpack makes, updates, and deletes this file itself, and only when a mod needs it, so leave it in place. A pack cannot ship a file with this name, and if a file with this name that AutoModpack did not make is already there, AutoModpack leaves it alone and says so in the log.
+
+## Early service mods
+
+Some Forge and NeoForge mods change how other mods load, like Sinytra Connector and mixin-booster. When they come from the pack, AutoModpack runs them from its own folder and passes every loading step to them, so they work as if they were in `mods`. A launch option such a mod reads is given as `--automodpack_early_services.<service>.<option>`, or `--automodpack_early_services_neoforge.<service>.<option>` on NeoForge before Minecraft 1.21.10, while newer NeoForge passes its normal launch options. Keep such mods in the pack, because a copy in the player's own `mods` folder cannot work together with one from the pack.
+
+## No restart on newer NeoForge
+
+On NeoForge for Minecraft 1.21.10 and newer, AutoModpack runs before NeoForge reads the `mods` folder, so changes to `mods` at game start need no restart, except changes to early window and early service mods. On other loaders and versions they do, as [restarts](players#restarts) explains.

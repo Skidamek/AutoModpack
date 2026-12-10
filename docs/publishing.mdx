@@ -1,0 +1,66 @@
+# Publishing updates
+
+Players only get your changes after you publish them. Publishing takes a snapshot of the pack as it is on disk and makes it the new version players download, and every version stays in a history, so you can go back later.
+
+## Publish a change
+
+1. Change the pack: add or remove files, or edit `server.toml`.
+2. If you edited `server.toml`, run `/automodpack config reload`.
+3. Run `/automodpack generate`.
+
+The answer is `PUBLISHED` with the number of added (`+`), changed (`~`), and removed (`-`) files, `NO_CHANGES` when the pack matches the current version, or `FAILED` with a message that names what to fix, while the old version stays live. A change to group settings, names, or descriptions also makes a new version. Players get the new version the next time they start the game or join, and it is safe to publish while they are online.
+
+With `generate-modpack-on-start` on, which is the default, the server also publishes on every start, so after a restart players get what is on disk. If the pack on disk is broken, the server stops with `Failed to generate modpack: ...`.
+
+## Check before you publish
+
+`/automodpack generate preview` shows what a publish would do, file by file, and which files are left out and why, without publishing anything. To make sure nothing changes between the preview and the publish, copy the content token it prints and run:
+
+```
+/automodpack generate if-content <token>
+```
+
+This publishes only if every file still has the same path, size, and content. The token does not cover group settings or `editable`, and it needs a version that is already published, so it cannot guard the first publish.
+
+## Patch notes
+
+Players see your notes on the update screen, the restart screen, and in **Pack history**. Write them inline with `/automodpack generate notes Added a minimap and fixed the shaders`, or in `automodpack/host-modpack/patch-notes.md` before you run `/automodpack generate`. Inline notes win over the file. Notes are only saved when the publish makes a new version, and after that AutoModpack empties the file so it is ready for next time.
+
+The file can use simple [Markdown](https://www.markdownguide.org/basic-syntax/): headings, lists, bold, italic, strikethrough, code, quotes, and links. Players see links as plain text and images as their alt text. To fix the notes of the current version without publishing again, run `/automodpack generate replace-notes <text>`, or leave out the text to use the file.
+
+## Waiting music
+
+Players hear music while the pack downloads, and without your own file they hear the track that comes with AutoModpack. To use your own, put an Ogg Vorbis file of at most 5 MiB at `automodpack/host-modpack/waiting-music.ogg` and publish. A larger file is not published, and the server log shows an error. A changed track alone answers `NO_CHANGES`, but players still get it. Make sure you have the right to share the music.
+
+## Go back to an older version
+
+1. Run `/automodpack generate history` to see the newest 100 versions and their numbers.
+2. Run `/automodpack generate revert <number>` to see what would change.
+3. Run `/automodpack generate revert <number> confirm` to do it.
+
+A revert publishes a new version with the old content, which players get like any update, and you can undo it the same way. Your files on disk stay as they are, so the next publish, or a restart with `generate-modpack-on-start` on, brings the disk version back. Fix the files on disk too.
+
+Every version keeps its files, so the history grows over time. `/automodpack generate storage` shows how much space it uses, and `/automodpack generate storage collect confirm` deletes files that only older versions use. Those versions stay in the history list, but you can no longer revert to them.
+
+## Publish errors
+
+A failed publish names the problem. The common ones:
+
+| Message | Fix |
+| --- | --- |
+| `server.toml declares no [groups.*] tables` | Add `[groups.main]` back, or run `/automodpack groups import <folder>`. |
+| `Nothing to sync: the scan found no publishable file ...` | The pack has no files. Check your `from-server` rules and the folders in `host-modpack/`. |
+| `Nothing to sync: all ... files the scan found were excluded ...` | Your `exclude` rules remove every file. Check them. |
+| `Nothing to sync: ... no group selected by default carries any of them` | All files are in groups players do not get by default. Make one of them `REQUIRED` or `RECOMMENDED`. |
+| `Group '...' references unknown category '...'` | Add the `[categories.<id>]` table, or fix the `category` value. |
+| `Category '...' has no groups` | Put a group in the category, or remove it. |
+| `Group '...' cannot use selection REQUIRED` (or `AUTOMATIC`) `in exclusive category '...'` | Use `OPTIONAL` or `RECOMMENDED` in `AT_MOST_ONE` and `EXACTLY_ONE` categories. |
+| `Group dependency cycle: ...` | Groups require each other in a circle. Remove one of the `requires` entries. |
+| `Group '...' requires missing group '...'` or `conflicts with missing group` | Fix the id in `requires` or `conflicts`, or add that group. |
+| `Group '...' cannot be selected on this platform` | No player can ever pick this group, for example because it conflicts with a `REQUIRED` group. |
+| `Path '...' differs between co-selectable groups '...' and '...'` | See [the same file in two groups](groups#the-same-file-in-two-groups). |
+| `paths '...' and '...' differ only in letter case` or `... illegal path component ...` | Rename the file so Windows and macOS can store it. |
+| `... has an invalid path` or `... is in a folder the game keeps for the player` | Remove the file, since packs cannot ship into `saves/`, `logs/`, `screenshots/`, or `crash-reports/`. |
+| `Another modpack operation is already in progress` | Wait a moment and try again. |
+
+A group with no files only gets a warning, and so does an `AUTOMATIC` group that no other group requires, since no player can ever get it. If a publish answers `HOSTING SWAP FAILED`, the new version is saved but the running modpack host still serves the old one, so run `/automodpack host restart`.

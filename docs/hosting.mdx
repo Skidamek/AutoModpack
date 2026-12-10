@@ -1,0 +1,101 @@
+# Hosting
+
+By default, players download the pack through the same port they play on, so most servers need nothing from this page. Read on when your server sits behind a proxy or tunnel, when something else should serve the pack, or when you host from a single-player world.
+
+## Where players download from
+
+Players download every mod they can from Modrinth and CurseForge, which gives mod authors their download counts and saves your upload. Your server sends the rest: configs, other files, and mods that are on neither site. When a site is very slow (under 10 MiB/s) and your server is at least 10 times faster, players take those files from your server instead, and interrupted downloads continue where they stopped.
+
+`bandwidth-limit` in `[network]` caps the modpack host's total upload speed in megabits per second, shared by all players, and `0` means no limit. Downloads from Modrinth and CurseForge do not count against it.
+
+## Connection modes
+
+`connection-mode` in the `[network]` part of `server.toml` decides how players reach the modpack host:
+
+| Mode | Port | Use it when |
+| --- | --- | --- |
+| `HOLEPUNCH` | The Minecraft port. | Almost always. It is the default and rides on the normal Minecraft connection, so you open no other port. |
+| `MAGIC` | The Minecraft port, or `bind-port` when set. | A proxy or tool in front must tell modpack traffic apart from game traffic. |
+| `HTTP` | `bind-port`. | The pack is served as plain HTTPS, for example behind a reverse proxy or tunnel, or from [static hosting](#static-hosting). |
+
+`HOLEPUNCH` ignores `bind-port`. When `MAGIC` or `HTTP` uses a `bind-port`, open that port in your firewall or router, and set `bind-address` if the listener should use only one network interface. `HTTP` without a `bind-port` starts no listener, so something else must serve the pack. After changing the mode or a port, run `/automodpack config reload` and `/automodpack host restart`.
+
+Players download from the address and port they joined. To send them elsewhere, set `advertised-host` and `advertised-port`, and with `HOLEPUNCH` keep `advertised-port` at `-1`, since nothing listens on another port.
+
+If the modpack host fails to start or you stopped it, `/automodpack host start` starts it again. While it is down in `HOLEPUNCH` mode, players are kicked with `AutoModpack modpack hosting is unavailable on the server. Ask the admin to check the server log and try again later.`
+
+## Behind a proxy or tunnel
+
+Minecraft proxies need their own setup, which [proxies](compatibility/proxies) covers for Velocity, Gate Lite, and others. When a reverse proxy or tunnel in front of the server handles TLS:
+
+1. Set `disable-internal-tls = true`, so AutoModpack sends plain data to the front and the front encrypts it for players.
+2. Set `advertised-host` and `advertised-port` to the public address of the front.
+3. If the front sends PROXY protocol headers, set `accept-proxy-protocol = true` so IP bans and `/automodpack host activity` see the real player address. This works only on a separate `bind-port`.
+
+<Callout variant="warning">
+`disable-internal-tls` leaves the connection to players unencrypted unless something in front adds TLS, and `accept-proxy-protocol` trusts whoever sends the header, so a forged one can get a banned player past an IP ban. Turn them on only behind a front you control.
+</Callout>
+
+Players then check the front's certificate instead of AutoModpack's own, which [security](security#make-the-screen-never-appear) explains. For example, with a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/):
+
+```toml
+[network]
+connection-mode = "HTTP"
+bind-port = 25570
+advertised-host = "random-name.trycloudflare.com"
+advertised-port = 443
+disable-internal-tls = true
+```
+
+Then run `cloudflared tunnel --url http://127.0.0.1:25570`.
+
+To let another machine or service serve the pack, set `modpack-host = false`, choose `MAGIC` or `HTTP`, and point `advertised-host` and `advertised-port` at that service. The server then only tells players where to go. With `HOLEPUNCH`, there is no other place to go, so players get the kick message above.
+
+## Static hosting
+
+Any web server or storage bucket that serves files over HTTPS, such as Amazon S3, Cloudflare R2, or Backblaze B2, can serve the pack.
+
+1. Set `[secrets] validate = false`, because a public folder cannot check who downloads.
+2. Run `/automodpack generate export-http <folder>`, or set `[export-http] directory` to export after every publish.
+3. Upload the folder with public read access, with the files at the root of the address rather than in a subfolder.
+4. Set `connection-mode = "HTTP"`, and set `advertised-host` and `advertised-port` to the address of the files, usually port 443.
+
+<Callout variant="warning">
+With `validate = false`, anyone who knows the address can download the pack, including players you banned.
+</Callout>
+
+By default the export leaves out the files players get from Modrinth and CurseForge. `/automodpack generate export-http --all <folder>` (with `--all` before the folder) or `[export-http] include-all = true` includes them, so players can still get a mod that a site removes. The export never deletes old files from the folder. Use your own domain for a bucket if you can, so you can set up a [CA certificate or DNS record](security#make-the-screen-never-appear).
+
+## LAN worlds
+
+AutoModpack can share a pack from a single-player world that you open to LAN, or share through e4mc or World Host. Essential's world sharing does not work, because its relay gives AutoModpack no way to connect.
+
+Open the world, then the **Open to LAN** screen, and press **Hosting**. With no installed modpack, the world shares a pack made from your instance, and **Generate** publishes it while **Preview** shows it first. With an installed modpack, the world shares that pack once you turn on **LAN sharing**, which is off by default and applies right away.
+
+**Copy pin** copies text to add to the end of the address you give friends, so their game trusts your world's certificate without asking. If hosting cannot start, **AutoModpack hosting failed** appears and the world opens without it.
+
+## Bootstrap files
+
+A bootstrap file sets up a player's game before the first join. The player puts it at `automodpack/automodpack-bootstrap.json` inside the instance (a copy at the instance root is ignored), and on the next start AutoModpack reads it once and deletes it.
+
+- `/automodpack host bootstrap install play.example.com` writes an **install bootstrap file**. It holds the server address, the pack, the download address, a certificate pin when your server needs one, and a download secret, and the next start installs the pack.
+- `/automodpack host bootstrap pin play.example.com` writes a **pin bootstrap file** with only the address and, when needed, a certificate pin. The player skips the fingerprint check but still joins to install the pack.
+
+Use the address players type, and put it in quotes when it has a port, like `"play.example.com:25566"`. Add `name My Server` at the end to also add the server to the player's list. Both commands write `automodpack/automodpack-bootstrap.exported.json` on the server and need the modpack host running, and `install` also needs a published pack. A file with a certificate pin stops working when you change the certificate, until the player removes the pin.
+
+To ship a ready instance (`.mrpack`), build an instance whose `mods` folder holds only AutoModpack, put an install bootstrap file at `automodpack/automodpack-bootstrap.json` inside it, and ship that instance. Players import it once in their launcher and are set up, with every later update arriving on its own.
+
+<Callout variant="warning">
+An install bootstrap file installs the whole pack without the review screen, and its secret lets anyone download the pack, even players who are banned or not on the whitelist. Share it only with players you trust, see [bootstrap file risks](security#bootstrap-file-risks).
+</Callout>
+
+To stop every install bootstrap file from working, delete `automodpack/credentials/provisioning-secret` on the server, and the next one you write gets a new secret.
+
+## Back up your server
+
+Keep a copy of these, all inside the server's `automodpack/` folder:
+
+- `server.toml`, with your settings and groups.
+- `host-modpack/`, with your pack files, notes, and music.
+- `credentials/`, with the certificate and key. A new certificate locks out players who saved the old one until they remove its pin.
+- `server/`, with the pack history. Without it, the next publish makes a new pack that every player installs from scratch.

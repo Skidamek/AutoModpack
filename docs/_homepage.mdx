@@ -1,11 +1,22 @@
-AutoModpack syncs the server's modpack to every player automatically. The server publishes a pack; clients verify it, download it, and follow every change you publish. Mods, configs, resource packs, and shader packs all travel the same way.
+AutoModpack gives every player the server's modpack automatically. Install it on the server and in each player's game, and players get the pack on their first join and every update after that. Mods, configs, resource packs, and shader packs all work the same way, and players get exactly the versions the server has.
 
-Start with the [quick start](docs/quick-start). It covers installing the mod on a server and connecting with a client.
+Mods download from Modrinth and CurseForge when they can, so mod authors keep their download counts. AutoModpack also checks that players connect to the real server, and shows them which mods it could not check.
 
-From there:
+## Start here
 
-- [Building the modpack](docs/pack-content) explains what gets synced and where to put your own content.
-- [Server configuration](docs/configuration/server-config) and [client configuration](docs/configuration/client-config) document every setting.
-- [Security](docs/security) explains how clients know a server is who it claims to be.
+- **Server owners**: the [quick start](docs/quick-start) sets up a server and the first player.
+- **Players**: [for players](docs/players) explains what you see when you join.
 
-Questions or problems? Join the [Discord server](https://discord.gg/hS6aMyeA9P). If the project saves you time, you can support its development on [Ko-fi](https://ko-fi.com/skidam).
+## Guides
+
+- [Building the modpack](docs/pack-content): choose which files reach players.
+- [Optional groups](docs/groups): let players pick extras like shaders.
+- [Publishing updates](docs/publishing): patch notes, previews, and going back.
+- [Hosting](docs/hosting): proxies, tunnels, LAN worlds, and static hosting.
+- [Managing modpacks](docs/managing-modpacks): update, switch, repair, and undo on the player's side.
+- [Security](docs/security): what AutoModpack checks, and what it cannot.
+- [Troubleshooting](docs/troubleshooting): what error messages mean.
+
+## Help and feedback
+
+Ask questions on the [Discord server](https://discord.gg/hS6aMyeA9P), and report bugs on the [issue tracker](https://github.com/Skidamek/AutoModpack/issues) with your Minecraft version, mod loader, and the log of the side that had the problem. Report security problems privately to the author on [Discord](https://discordapp.com/users/464522287618457631). If the project saves you time, you can support it on [Ko-fi](https://ko-fi.com/skidam).

@@ -1,0 +1,87 @@
+# Troubleshooting
+
+Find the message you see below. Each entry says what it means and who can fix it.
+
+## Join messages
+
+These show on the disconnect screen, or on an AutoModpack screen that stops the join.
+
+| Message | What it means and what to do |
+| --- | --- |
+| `[AutoModpack] Install/Update modpack to join` | Finish the install or update, restart if asked, and join again. |
+| `Install the AutoModpack mod to get this server's modpack!` | You joined without AutoModpack. Install it. The owner can change this text with `[nag] message`. |
+| `AutoModpack version mismatch. This server runs <version>, so install that version of AutoModpack for <loader> to join.` | Install it for your loader and join again. |
+| `This server does not accept your mod loader. Join with <loader>.` | The pack is for another loader. Use an instance with that loader; see [game versions](compatibility/game-versions). |
+| `You are not authorized to join this server!` | You are not whitelisted or are banned. Ask the owner. |
+| `[AutoModpack] Your client stopped this connection: the server's certificate does not match the certificate saved for this server.` | The server's certificate changed. See [certificate mismatch](security#certificate-mismatch). |
+| `[AutoModpack] Certificate verification was dismissed. Reconnect and verify the certificate to join.` | You closed the certificate check. Join again and compare the fingerprint. |
+| `[AutoModpack] Join cancelled.` | You pressed **Back** on an AutoModpack screen. Join again. |
+| `AutoModpack is generating modpack. Please wait a moment and try again.` | The server is publishing. Join again soon. |
+| `AutoModpack modpack hosting is unavailable on the server. Ask the admin to check the server log and try again later.`<br />`[AutoModpack] Host server error. Please contact server administrator to check the server logs!` | Server owner: check the log, download address, and any proxy. See [hosting](hosting). |
+| `[AutoModpack] The modpack login check failed on the server. Ask the administrator to check the server log.`<br />`[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log.`<br />`[AutoModpack] Your modpack verification response was unreadable. Reconnect, and if it repeats ask the server administrator to check the server log.` | Join again; if it repeats, send the server log to the owner. |
+| `This server's modpack needs AutoModpack <version>. You have <version>.` | Install the version it names, then start the game again, or press **Join without it** when the server allows it. |
+| `This server uses a different AutoModpack protocol (v<number>). Update AutoModpack to <version> to join.` | Your AutoModpack cannot sync with this server. Install the version it names and join again. |
+| `This host did not advertise a reachable modpack endpoint.` | The server has no address your game can reach. Server owner: set the address; see [hosting](hosting). |
+| `This server's modpack has no files you can install. Ask the server operator to check the server's modpack groups.` | The pack selects no files for your game. Server owner: check the groups and platforms. |
+| Minecraft's "took too long to log in" | Your game did not answer AutoModpack during login for 10 minutes. Join again. |
+
+## Something went wrong
+
+When something fails on your side, AutoModpack shows **Something went wrong** with a category, plus **Open logs** and **Copy details** for when you ask for help.
+
+| Category | What it means and what to do |
+| --- | --- |
+| Connection | AutoModpack could not reach the server's modpack host. Check your internet, and if it repeats, tell the server owner. |
+| Server content | The server's pack is broken or has nothing to install. Tell the server owner. |
+| Local storage | AutoModpack could not write its files. Check that the disk is not full and that no other program is using the instance folder. |
+| Update | The update could not be installed. Try again, or try [repair](managing-modpacks#repair). |
+| Invalid local data | AutoModpack's own files in your instance are damaged. Try [repair](managing-modpacks#repair). |
+| Security | A pinned address you typed is incomplete, so paste the whole address the server owner gave you. |
+| Unexpected error | A bug. Report it with the copied details, see [get help](#get-help). |
+
+Two errors on this screen name their cause directly. `This world uses Essential's relay, which does not allow AutoModpack to open a download lane.` means the host should share the world with e4mc or World Host instead. `This server requires an AutoModpack login secret, but its login queries never reached your client (a proxy may be blocking custom login packets).` means a proxy in front of the server blocks what AutoModpack needs, which the owner fixes as described in [proxies](compatibility/proxies).
+
+## Restart messages
+
+When an update at game start needs one more restart, a small window shows **Restart the game to play.** Press **OK** and start the game again. The same text appears on the restart screen in game, where **Close game** closes Minecraft so you can start it again, see [restarts](players#restarts).
+
+If the window says `Some files are still open, so AutoModpack could not finish.`, another program is using a pack file. Close programs that might use the instance folder, like an antivirus scan or a file explorer window, and start the game again, and AutoModpack finishes the update then.
+
+The restart screen lists why a restart is needed:
+
+| Reason | Meaning |
+| --- | --- |
+| Your local mods were kept on the instance timeline | Your own mods were moved out of the `mods` folder, as you chose. |
+| Mods were copied into the standard mods directory | Some mods must sit in `mods` to work, so AutoModpack put them there. |
+| Nested mods were unpacked into the standard mods directory | A mod that other mods need was copied out, see [the generated jar](files-and-mod-loading#the-generated-jar). |
+| Duplicate mods were removed | Your copy of a mod the pack also has was moved to Timeline & Storage. |
+| Mods that do not belong to the modpack were removed from the standard mods directory | Mods the pack no longer has were taken out of `mods`. |
+| The mod loader version changed | The pack needs another loader version. |
+| The launcher modloader changed | The pack needs another mod loader. |
+| The launcher Minecraft version changed | The pack needs another Minecraft version. |
+| Set this instance to Minecraft ... in your launcher before the next start | AutoModpack cannot switch your launcher, so change the version there yourself. |
+| Your group selection changed | You picked different optional groups. |
+| The selected modpack changed | A different pack is now active, which includes every first install. |
+
+## Other messages
+
+| Message | What it means and what to do |
+| --- | --- |
+| **Restart might fix this** | An update changed files the running game has not loaded. Restart and join again. |
+| **Modpack not loaded** | The pack needs another Minecraft version or loader. Switch this instance in your launcher. |
+| **AutoModpack hosting failed** | Your LAN world could not share the pack. It still opens. See [LAN worlds](hosting#lan-worlds). |
+| **AutoModpack update not finished** | A program kept a file open for several starts. Close it, or send the logs to the author. |
+| **Modpack not synced** | You said no to an update, pressed **Stop syncing**, or restored an older version. See [detached packs](players#detached-packs). |
+
+## The game does not start
+
+The crash report names the reason:
+
+- `Invalid configuration server.toml at line 12:5 (...)` (or `client.toml`): a typo in the config. Fix that line. If you delete it, you get a fresh file with default settings.
+- `Failed to generate modpack: ...`: the pack has a problem. See [publish errors](publishing#publish-errors).
+
+## Get help
+
+When you ask for help, send `logs/latest.log` from the game or server folder. If an update finished outside the game, also send `automodpack/helper/last-helper-run.log`, and for problems with the restart window, `automodpack/helper/last-gui-run.log`.
+
+Ask on [Discord](https://discord.gg/hS6aMyeA9P), or open an issue on [GitHub](https://github.com/Skidamek/AutoModpack/issues). Include the Minecraft version, the loader, and the log of the failing side.

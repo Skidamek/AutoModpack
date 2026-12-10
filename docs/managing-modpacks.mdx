@@ -1,0 +1,66 @@
+# Managing modpacks
+
+AutoModpack has in-game screens to update, switch, repair, and remove the packs in your instance, and to undo changes.
+
+## Open the Modpacks screen
+
+Press **Modpacks** at the top of the multiplayer screen, or select AutoModpack in your mod list (Mod Menu on Fabric) and press its config button. The **Modpacks** button hides when the window is very narrow or when `show-modpack-settings-button` is `false` in the [client configuration](configuration/client-config).
+
+The screen lists every pack in this instance with the server it came from. The active pack is green and marked **Active**, and a [detached](players#detached-packs) pack is yellow and marked **Detached**. Selecting a pack opens its Modpack Settings without activating it, and the bottom row opens **Timeline & Storage** and **Pinned mods**.
+
+## Modpack Settings
+
+The top card shows the pack's status, Minecraft version, mod loader, size, and server, and hovering over it shows the pack id and version.
+
+| Button | What it does |
+| --- | --- |
+| **Update** | Checks the server for a new version and installs it, or shows **Up to date**. |
+| **Activate** | Makes this pack the active one. |
+| **Pack groups** | Opens [Group Selection](players#choose-optional-groups), when the pack has optional groups. |
+| **Pack files** | Lists every file in the pack. |
+| **Pack history** | Shows the versions the server published, see [pack history](#pack-history). |
+| **Repair** | Checks the active pack's files and fixes them, see [repair](#repair). |
+| **Stop syncing** | Keeps every file as it is and stops installing updates, which detaches the active pack. |
+| **Resume syncing** | Installs the server's current version and follows the server again. |
+| **Trust modpack** / **Untrust modpack** | Turns [trust](security#mods-not-on-modrinth-or-curseforge) for this pack on or off. |
+| **Deactivate** | Turns the active pack off and puts back the files it replaced, while keeping it installed so you can activate it later. |
+| **Remove** | Deletes the pack and its files from this instance and puts back the files it replaced. Timeline snapshots stay. |
+
+**Deactivate**, **Remove**, updates that change files, and sometimes **Activate** first show a review of what will change, where **Review files** lists every file. The music button next to **Back** plays the pack's waiting music.
+
+## Pack history
+
+**Pack history** lists every version the server published, newest first, with its date, patch notes, and changes. For the active pack, **Current** marks the version you have, **You had this** marks older versions whose files are still on your computer, and **Not kept on this computer** marks versions you can no longer restore.
+
+Selecting a **You had this** version offers **Restore version**, which installs it again from files on your computer without the server. The pack is then detached, so the next start does not update it again, until you press **Resume syncing**.
+
+## Repair
+
+**Repair** reads every file of the active pack from disk, compares it with what the pack should have, and shows how many files are missing or damaged and how many it can fix without the server.
+
+- **Keep changes in ...** appears for each editable file you changed. Keep it ticked to keep your change, or untick it to get the pack's version back, with yours kept in Timeline & Storage.
+- **Keep N existing mod files** appears when your `mods` folder has mods that are not part of the pack, and unticked moves them to Timeline & Storage.
+- **Update and finish repair** appears when some files must come from the server, and repairs first before downloading the rest.
+
+## Timeline and storage
+
+**Timeline & Storage** is a history of the files AutoModpack manages in your instance. It saves a snapshot before and after every install, update, repair, and removal, and whenever it finds those files changed outside AutoModpack. Your worlds, screenshots, and other files AutoModpack never touched are outside it.
+
+Each row says what happened and when. **Current** is the state you are in now, with **Sync off** added while the pack is detached, **Restorable** snapshots can be brought back, **Files gone** ones lost some of their files, and **Update pending** means an unfinished update blocks restoring until it finishes.
+
+- **Restore snapshot** puts the files back as they were in the selected snapshot, using only files on your computer, and detaches the pack. Press it twice to confirm.
+- **Files...** shows a snapshot's files. **Restore file** puts one file back when the active pack does not use it or it is editable, and **Save copy** saves it to `automodpack/recovered/`.
+- **Forget older** deletes every snapshot older than the selected one. Press it twice to confirm.
+
+The bar at the top shows how much space the cache uses and how many snapshots there are. **Clean up** deletes cached files that only old pack versions use, so those versions can no longer be restored from **Pack history**, and **Verify** checks the cached files for damage. **Auto-prune** cleans up after each update on its own, keeping the newest 10 snapshots and everything from the last 30 days, which `auto-prune-days` changes. AutoModpack shares this cache between your instances when it can, see [the shared cache](files-and-mod-loading#the-shared-cache).
+
+## Pinned mods
+
+Pin a mod to always use your own copy instead of the pack's, for example a newer version of a performance mod.
+
+1. Put your jar in the instance's `mods` folder.
+2. Open **Modpacks**, then **Pinned mods**.
+3. Tick the mod in the list, or type its mod id and press **Add**. The id can also be one a mod provides.
+4. Restart the game.
+
+AutoModpack still downloads the pack's copy but does not load it. A pin applies to every pack in this instance, and a pinned id without a matching jar in `mods` shows **not in mods folder** and does nothing. A pin can break a pack that needs its own version of the mod. To unpin, untick the mod and restart.

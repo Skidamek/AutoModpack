@@ -1,95 +1,31 @@
 # Upgrading from v4
 
-This page lists what changes when a server or a player moves from AutoModpack v4.0.x to v5. v4.0.6 is the last v4 release.
+Upgrade the server and every player together: a v4 client cannot download from a v5 server, and a v5 client cannot download from a v4 server. Players install v5 by hand.
 
-## Before you upgrade
+v5 uses one jar for every Minecraft version and loader. Change any download page or script that points at a version-specific v4 file to the v5 jar.
 
-A v4 client cannot download a pack from a v5 server, and a v5 client cannot download a pack from a v4 server. Upgrade the server and every player together.
+## Config and keys
 
-v5 supports these Minecraft versions:
+On the first start, AutoModpack converts a v4 config to `server.toml` or `client.toml` and renames the old file to end in `.backup`. These v4 keys are gone, with their replacements:
 
-| Loader | Minecraft versions |
-| --- | --- |
-| Fabric | 1.18.2, 1.19.2, 1.20.1, 1.21.1, 1.21.4, 1.21.5, 1.21.8, 1.21.10, 1.21.11, 26.1, 26.2, 26.3, 26.4 |
-| Forge | 1.18.2, 1.19.2, 1.20.1 |
-| NeoForge | 1.21.1, 1.21.4, 1.21.5, 1.21.8, 1.21.10, 1.21.11, 26.1, 26.2, 26.3, 26.4 |
+- `acceptedLoaders`: the server accepts its own loader while `advertise-versions-to-sync` is on, and any loader when it is off.
+- `forceCopyFilesToStandardLocation`, `nonModpackFilesToDelete`, `updateIpsOnEveryStart`: the server decides which files to copy and delete.
+- `selectedModpack`, `installedModpacks`: AutoModpack keeps this in its own files.
+- `allowRemoteNonModpackDeletions`: AutoModpack only deletes files it installed.
+- A mod jar's `overrides-automodpack-client.json` is no longer read; use an [install bootstrap file](hosting#bootstrap-files) for a ready setup.
 
-v5 does not support 1.19.4, 1.20.4, 1.20.6, or 1.21.3. If your server runs one of these versions, stay on v4 or update the game.
+## What players see once
 
-## One jar for every version
-
-v4 had a separate jar for each Minecraft version and loader. v5 has one jar, `automodpack-<version>.jar`, for all supported versions and loaders. If a download page or a script points at a version-specific v4 file, change it to the single v5 file.
-
-## Configuration files
-
-v5 uses TOML files with new names:
-
-| | v4.0.x | v5 |
-| --- | --- | --- |
-| Server | `automodpack/automodpack-server.json` | `automodpack/server.toml` |
-| Client | `automodpack/automodpack-client.json` | `automodpack/client.toml` |
-
-You do not convert the files by hand. On the first start, AutoModpack reads the old JSON file once, writes the new `.toml` file, and renames the old file to `.backup`. After that, AutoModpack reads only the `.toml` file. Your values move to the new keys in the tables below. For each key in the new files, see [server configuration](configuration/server-config) and [client configuration](configuration/client-config).
-
-### Server keys
-
-| v4.0.x key | v5 key | Change |
-| --- | --- | --- |
-| `modpackName` | `modpack.name` | Moved to `[modpack]` |
-| `modpackHost` | `modpack-host` | Renamed |
-| `generateModpackOnStart` | `generate-modpack-on-start` | Renamed |
-| `syncedFiles` | `groups.main.from-server` | Moved to the `main` group. A leading `/` is removed. A `!` rule stays in `from-server` |
-| `allowEditsInFiles` | `modpack.editable` | Moved to `[modpack]` |
-| `autoExcludeUnnecessaryFiles` | `modpack.exclude` | Removed. Unless it was `false`, the junk file patterns go into `modpack.exclude` |
-| `autoExcludeServerSideMods` | `modpack.auto-exclude-server-side-mods` | `false` becomes `DISABLED`. `true` becomes `METADATA` |
-| `requireAutoModpackOnClient` | `require-modpack` | Renamed |
-| `nagUnModdedClients` | `nag.enabled` | Moved to `[nag]` |
-| `nagMessage` | `nag.message` | Moved to `[nag]` |
-| `nagClickableMessage` | `nag.clickable-message` | Moved to `[nag]` |
-| `nagClickableLink` | `nag.clickable-link` | Moved to `[nag]` |
-| `bindAddress` | `network.bind-address` | Moved to `[network]` |
-| `bindPort` | `network.bind-port` | Moved to `[network]` |
-| `addressToSend` | `network.advertised-host` | Moved to `[network]` |
-| `portToSend` | `network.advertised-port` | Moved to `[network]` |
-| `disableInternalTLS` | `network.disable-internal-tls` | Moved to `[network]` |
-| `requireMagicPackets` | `network.connection-mode` | `false` with a set `bindPort` becomes `HTTP`. All other values become `HOLEPUNCH` |
-| `bandwidthLimit` | `network.bandwidth-limit` | Moved to `[network]` |
-| `validateSecrets` | `secrets.validate` | Moved to `[secrets]` |
-| `secretLifetime` | `secrets.lifetime-hours` | Moved to `[secrets]` |
-| `selfUpdater` | `self-updater` | Renamed |
-| `acceptedLoaders` | none | Removed. The server accepts its own loader while `advertise-versions-to-sync` is `true`, and any loader when it is `false` |
-| `forceCopyFilesToStandardLocation` | none | Removed |
-| `nonModpackFilesToDelete` | none | Removed. The server decides which files to delete |
-| `updateIpsOnEveryStart` | none | Removed |
-
-### Client keys
-
-| v4.0.x key | v5 key | Change |
-| --- | --- | --- |
-| `updateSelectedModpackOnLaunch` | `update-selected-modpack-on-launch` | Renamed |
-| `selfUpdater` | `self-updater` | Renamed |
-| `syncAutoModpackVersion` | `sync-automodpack-version` | Renamed |
-| `syncLoaderVersion` | `sync-versions` | Renamed |
-| `playMusic` | `play-music` | Renamed |
-| `selectedModpack`, `installedModpacks` | none | Removed. AutoModpack keeps this data in its own files |
-| `allowRemoteNonModpackDeletions` | none | Removed. AutoModpack deletes a file only when it delivered that file |
-
-v5 does not read the override file `overrides-automodpack-client.json` inside a mod jar. To give players a ready-made setup, use a [bootstrap file](how-it-works/files-on-disk#bootstrap).
-
-## What players do once
-
-v5 does not copy some v4 data. On the first join after the upgrade, each player sees these changes:
-
-1. AutoModpack asks the player to trust the server again. v5 does not read the v4 list of known hosts. For the ways to skip this prompt, see [Security](security).
-2. AutoModpack downloads the full pack again. v5 does not use the old `automodpack/modpacks/` folder.
-3. The server gives the player a new download secret. v5 does not read the v4 secrets.
+On the first join after the upgrade, players download the whole pack again and get a new download secret, and they may need to check the server's certificate again, since v5 makes a new certificate in `automodpack/credentials/`. [Security](security#make-the-screen-never-appear) shows how to spare them that check.
 
 ## Old files
 
-v5 does not delete the old v4 files or move them. On each start, AutoModpack writes one warning to the log. The warning lists each entry in `automodpack/` that v5 does not use, with its size. You can delete these entries, for example `automodpack/modpacks/`, `automodpack/.private/`, and the `.backup` configuration files.
-
-v5 does not use the v4 server certificate in `automodpack/.private/`. On the first start, v5 makes a new certificate in `automodpack/credentials/`.
+v5 does not delete or move v4 files. Each start lists the entries in `automodpack/` that v5 does not use, with their sizes, and you can delete them.
 
 ## Commands
 
-`/automodpack host connections` is now `/automodpack host activity`. v5 also adds commands for groups, generations, bootstrap files, and certificate fingerprints. For the full list, see [Commands](commands).
+`/automodpack host connections` became `/automodpack host activity`. [Commands](commands) has the full list.
+
+## Versions
+
+If your server runs a Minecraft version that [game versions](compatibility/game-versions) does not list, stay on v4.

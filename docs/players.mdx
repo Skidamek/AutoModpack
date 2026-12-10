@@ -1,0 +1,134 @@
+# For players
+
+AutoModpack installs a server's modpack for you and keeps it up to date. Install one mod, join the server, and AutoModpack does the rest.
+
+## Install
+
+1. Download AutoModpack from [Modrinth](https://modrinth.com/mod/automodpack) or [CurseForge](https://www.curseforge.com/minecraft/mc-mods/automodpack). One file works for every supported Minecraft version and mod loader.
+2. Make a new instance with the Minecraft version and mod loader the server uses.
+3. Put the AutoModpack jar in the instance's `mods` folder.
+4. Start the game and join the server.
+
+Use a new, empty instance for each server if you can.
+
+## Your first join
+
+### If the pack is optional
+
+Some servers let you play without their pack. You then see **Modpack offered**: **Sync modpack** installs it, **Join without it** plays without it, and **Back** cancels the join.
+
+### Checking the server
+
+You may see **Certificate verification**, which checks that you reach the real server and not an impostor. Ask the server owner for the fingerprint, paste it in, and press **Verify**, and the screen does not come back for that server. [Security](security) explains the screen and how owners can make it never appear.
+
+### Set up this modpack
+
+**Set up this modpack** shows the pack, its server, the number of files, and the download size, followed by:
+
+- How many mod files were found on Modrinth and CurseForge.
+- A red warning for mod files on neither site, which could be private, edited, or malicious. **Download** stays locked for 10 seconds so you can read the list.
+- **Keep N existing mod files** starts unticked, so mods already in your `mods` folder move to [Timeline & Storage](managing-modpacks#timeline-and-storage). Tick it to keep them in place; they can conflict with the pack.
+- **Trust this modpack from now on** lets unverified mods install at game start. See [mods not on Modrinth or CurseForge](security#mods-not-on-modrinth-or-curseforge).
+
+**Download** installs the pack, **Customize** picks [optional groups](#choose-optional-groups), and **Do not download** cancels.
+
+### Download
+
+The download screen shows the files, the progress, and the time left. Music plays while you wait, the music button next to **Cancel** turns it off, and **Cancel** stops the download.
+
+## Restarts
+
+Minecraft cannot load new mods while it runs. After a download, **Close game** closes Minecraft so you can start it again from your launcher, while **Back to game** returns to the server list without loading the new mods. If only configs or other files changed, the restart is optional.
+
+- At game start, updates install before mods load, so most need no restart. A restart is needed when the Minecraft version or mod loader changes, or when mods in `mods` change (rare, because pack mods load from AutoModpack's own folder). On NeoForge for Minecraft 1.21.10 and newer, `mods` changes need no restart either, except early window and early service mods.
+- In game, any mod change needs a restart, and a change to other files, like configs, only recommends one.
+
+The restart screen lists reasons under **Restart needed because:** when there are any. If a join fails after you skip a restart, **Restart might fix this** reminds you.
+
+## Updates
+
+At the next game start, AutoModpack installs the server's update before Minecraft loads. If files changed, the title screen shows **Pack updated while starting**.
+
+These cases wait for a join instead:
+
+- The first install, unless the server gave you an install bootstrap file.
+- The update has mods not on Modrinth or CurseForge, and you do not trust the pack.
+- The update needs a different Minecraft version or mod loader that AutoModpack cannot switch.
+- You turned off `update-selected-modpack-on-launch`.
+- The pack is [detached](#detached-packs).
+
+When the server cannot be reached, or its certificate is not trusted yet or changed, the game starts with the files you have.
+
+When you join with an older pack, AutoModpack updates it before you get in. An update that changes none of your files installs without a screen, and one that changes files first shows **Review update** with what will change. **Back** on that screen cancels the join and [detaches](#detached-packs) the pack.
+
+### With launch updates off
+
+With `update-selected-modpack-on-launch = false` in the [client configuration](configuration/client-config), the game starts with exactly the files on disk, and AutoModpack leaves the server, your changed files, and everything else alone until you join. That helps when you look for a broken mod by removing mods one at a time.
+
+### Files held open and crashes
+
+A program like an antivirus scan can hold a file open during an update. AutoModpack installs everything else and finishes the rest on the next start. If the update stays blocked for several launches, the game runs the installed files and shows **AutoModpack update not finished**. A crash during an update is safe too: the next start finishes it before Minecraft loads anything.
+
+## Detached packs
+
+A pack is detached after you press **Back** on an update, press **Stop syncing**, or restore an older version. It keeps your files exactly as they are and installs no updates until you bring it back.
+
+When you join with a detached pack, **Modpack not synced** asks what to do. **Continue** joins with your files, which can fail or crash if the server expects others, and **Sync now** installs the server's current pack and follows the server again. **Resume syncing** in [Modpack Settings](managing-modpacks#modpack-settings) does the same.
+
+## Choose optional groups
+
+Some packs have optional groups, like a shader pack or extra mods. Open **Group Selection** with **Customize** on the first install, or from **Modpacks**, the pack, then **Pack groups**.
+
+- Tick the groups you want. **Required** groups are always included.
+- **Choose one** groups take exactly one choice; **Choose at most one** also offers **None**.
+- Dependencies are added for you and show **Required by: ...**; conflicts show **Conflicts with: ...**, and picking one turns the other off.
+- **OS** picks the platform for groups that differ by system; AutoModpack detects Windows, Linux, and macOS.
+- **Defaults** restores the server's choice.
+
+Your choice stays for later updates, and the update screen names new groups.
+
+## Your own mods
+
+Mods you put in the `mods` folder yourself keep loading next to the pack, which keeps its own mods in a separate folder. When you have your own copy of a mod the pack also has, the pack's copy wins and yours moves to Timeline & Storage. The update screen warns you first when this happens on a join, and an update at game start reports it afterwards.
+
+To use your own copy, [pin it](managing-modpacks#pinned-mods).
+
+Editable files, usually `options.txt` and the `config` folder, keep your changes until the server changes that file. Other pack files you change are put back on the next start or join, with your version kept in Timeline & Storage.
+
+## What AutoModpack removes
+
+AutoModpack removes only files it installed that you did not change, plus your own copy of a pack mod unless you pinned it. It keeps everything it removes or replaces in [Timeline & Storage](managing-modpacks#timeline-and-storage).
+
+When the server removes a file from the pack, you lose it on the next update, and if you put it back by hand, AutoModpack leaves it alone.
+
+A pack cannot put files in `saves`, `screenshots`, or `logs`, and AutoModpack only adds a small `automodpack-world.json` to each world to remember its pack.
+
+## A different version
+
+The server and your game must match on Minecraft version and mod loader.
+
+- **Different AutoModpack version**: with `sync-automodpack-version` on, the game downloads the server's version, newer or older, and restarts. A required pack does this without asking; when Modrinth has no build, the join stops until you install the version it needs. An optional pack shows **Different AutoModpack version** on the first join when the two versions cannot work together, with **Update AutoModpack** or **Join without it**.
+- **Different Minecraft version** or **Different mod loader**: **Switch version** changes the instance for you on [launchers that allow it](compatibility/launchers), and **Install anyway** installs the pack now so you can switch the instance yourself.
+
+If you start the game on the wrong version for your pack, the pack does not load, and **Modpack not loaded** names the version to switch to. [Game versions](compatibility/game-versions) has more.
+
+## Single-player worlds
+
+You see **Different Modpack** when the world's pack is no longer active, is another pack, or is newer than the pack in your instance:
+
+- **Back up & load** saves a backup first; untick **Back up world before loading** to get **Continue Anyway**, which opens without one.
+- **Switch pack** or **Switch Version** restores the world's pack from files on your computer and stops syncing until you resume. The button is grey when those files are gone.
+- **Back** returns to the world list.
+
+The check is a best guess, so back up worlds you care about.
+
+## Playing on more than one server
+
+One instance can hold several packs, but only one is active. Joining a second server installs and switches to its pack. [Managing modpacks](managing-modpacks) shows how to switch, turn off, or remove packs.
+
+## Stop using AutoModpack
+
+1. Open **Modpacks**, select the pack, and press **Deactivate** or **Remove**, which puts back the files the pack replaced.
+2. Close the game and delete the AutoModpack jar from `mods`.
+
+If you only delete the jar, the pack's mods stop loading, but its configs and other files stay in your instance.

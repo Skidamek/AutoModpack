@@ -1,0 +1,87 @@
+# Optional groups
+
+A group is one part of the modpack. A new server has one group, `main`, which every player gets, and you can add more for content players choose themselves, like a shader bundle, a set of performance mods, or mods for one operating system. Players pick on the **Group Selection** screen, their choice stays for later updates, and they only download the groups in their selection.
+
+## Add a group
+
+1. Make a folder for it, like `automodpack/host-modpack/shaders/`, and put the files in it laid out like the player's game folder, for example `shaders/shaderpacks/MyShader.zip`.
+2. Declare the group in `server.toml`, or run `/automodpack groups import shaders` to add the table for you:
+
+   ```toml
+   [groups.shaders]
+   name = "Shaders"
+   description = "A shader pack. Needs a good graphics card."
+   ```
+
+3. Run `/automodpack config reload`, then `/automodpack generate`.
+
+The folder name is the group id, made of lowercase letters, digits, `_`, and `-`. Players' choices are saved by id, so keep it the same and change `name` when you want a different label. [Server configuration](configuration/server-config#group-and-category-ids) has the full id rules, and a group can also take files from the server folder with `from-server`, as described in [building the modpack](pack-content).
+
+## Selection
+
+`selection` decides whether a player gets the group:
+
+| Value | Meaning |
+| --- | --- |
+| `REQUIRED` | Every player gets it, and nobody can turn it off. |
+| `RECOMMENDED` | On by default, and players can turn it off. |
+| `OPTIONAL` | Off by default, and players can turn it on. This is the default. |
+| `AUTOMATIC` | Players see no switch for it, and get it only when a group they picked `requires` it. Use it for shared libraries. |
+
+## Groups that need or exclude each other
+
+`requires` lists groups that come with this one. When a player picks the group, the required groups are installed too, even `OPTIONAL` or `AUTOMATIC` ones, and this works through several levels. `conflicts` lists groups that cannot be installed together with this one; write it on one side only, and picking one turns the other off.
+
+```toml
+[groups.distant-horizons]
+name = "Distant Horizons"
+requires = ["dh-lib"]
+conflicts = ["bobby"]
+
+[groups.dh-lib]
+selection = "AUTOMATIC"
+
+[groups.bobby]
+name = "Bobby"
+```
+
+A group cannot require itself, and groups that require each other in a circle make the publish fail.
+
+## Categories
+
+A category puts groups under one heading on the player's screen and can limit the choice:
+
+```toml
+[categories.shaders]
+name = "Shaders"
+description = "Pick one shader pack, or none."
+pick = "AT_MOST_ONE"
+
+[groups.complementary]
+category = "shaders"
+
+[groups.bsl]
+category = "shaders"
+```
+
+`pick` is `ANY` (any number, the default), `AT_MOST_ONE` (one or none), or `EXACTLY_ONE` (exactly one). In the last two, at most one group can be `RECOMMENDED`, and it is the one picked by default; with `EXACTLY_ONE` and no `RECOMMENDED` group, the first group is picked. `REQUIRED` and `AUTOMATIC` groups cannot be in these categories.
+
+## Platforms
+
+`compatible-platforms` limits a group to some operating systems, and a group with platforms is never installed elsewhere, even when it is `REQUIRED`:
+
+```toml
+[groups.windows-fixes]
+selection = "REQUIRED"
+compatible-platforms = ["windows"]
+```
+
+AutoModpack detects `windows`, `linux`, and `macos` on its own. You can also use your own names, like `steamdeck`, which players pick by hand from the **OS** list on the group screen. That list only shows when at least one group sets platforms.
+
+## The same file in two groups
+
+Two groups can have a file at the same path only when no player can get both, because they are in the same `AT_MOST_ONE` or `EXACTLY_ONE` category, one `conflicts` with the other, or their platforms do not overlap. The same file with the same content and `editable` setting is always fine. In every other case the publish fails and names the path and both groups.
+
+## Remove a group
+
+Delete its `[groups.<id>]` table from `server.toml`, reload the config, and publish, and players who had the group lose its files on their next update. Deleting only the folder leaves the group in place, and `/automodpack groups` marks groups whose folder is missing or empty.

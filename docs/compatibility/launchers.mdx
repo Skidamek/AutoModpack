@@ -1,20 +1,11 @@
-Most launchers work as-is. Custom clients that replace the game's loading pipeline are the ones that break. Known status:
+# Launchers
 
-| Launcher | Compatibility | Notes |
-| --- | --- | --- |
-| Pandora | Recommended | Sandboxing on all platforms and automatic version switching |
-| Prism / MultiMC and forks | Works | Automatic version switching |
+Every launcher works, because AutoModpack runs inside the game. Pandora and the Modrinth App are recommended, because they can run the game in a sandbox that limits what the game, and every mod in it, can reach on your computer. That matters when a server sends you mods you did not pick yourself.
 
-All other launchers should just work unless they are heavily modified or don't follow standards like lunar, feather or other "clients".
+## Switching versions
 
-## Version sync and switching
+When a server's pack needs another Minecraft version or mod loader, AutoModpack can change the instance for you in Prism Launcher, MultiMC, their forks, and Pandora with its sandbox off. Press **Switch version** and start the game again. AutoModpack first looks the version up online, so switching needs an internet connection. If it cannot find the Minecraft version, it changes nothing, and if it cannot find the loader version, it leaves the mod loader as it is.
 
-The server can publish the versions a pack needs: the modloader type, the modloader version, and the Minecraft version. Publishing is controlled by `advertise-versions-to-sync` in the [server config](../configuration/server-config)
+In other launchers, and in Pandora with its sandbox on, the game cannot reach the instance settings. AutoModpack then installs the pack and names the Minecraft version and mod loader to set in your launcher before the next start. A different version of the same mod loader, like Fabric Loader 0.16 on a 0.17 server, is switched in the launchers above, and other launchers keep their own.
 
-AutoModpack applies that metadata on Prism, MultiMC forks, and Pandora. A pack switch that needs a different Minecraft version or a different modloader rewrites the instance files, and the launcher picks the change up on the next game launch. Prism and MultiMC forks write `mmc-pack.json`. Pandora writes `info_v1.json`. Sandboxed Pandora instances keep their game files outside the instance folder and are not detected, so use a non-sandboxed instance if you need version switching - not recommended.
-
-Before writing instance files, AutoModpack asks the Prism meta server whether it knows the target versions. That is the client-side check that the version exists. If the pack needs a different Minecraft version and Prism does not know it, the pack is not applied. If only the loader type or loader version is unknown there, the pack files still sync and the launcher files are left alone. A switch from Forge or NeoForge to Fabric can need a second restart so Fabric can build `mods/automodpack-generated.jar`. Server owners can stop publishing version metadata with `advertise-versions-to-sync: false`. Players can turn off automatic switching per instance with `sync-versions: false` in the [client config](../configuration/client-config). With it off, a pack that needs a different Minecraft version or modloader is handled like on other launchers: the pack installs, and you set the versions in the launcher yourself.
-
-On every other launcher, a pack that needs different versions is not applied at launch. The log names the skip. Join the server in-game instead: the review screen warns that you must switch the instance yourself, the pack files sync, and the restart screen names the Minecraft version and loader to set before the next start. If the server needs a different Minecraft version or modloader, you get the choice described in [game versions](game-versions#version-mismatch-discovery).
-
-If the installed pack needs a different Minecraft version or modloader than the one the game started with, AutoModpack does not load the pack for that start. The game starts without it, and a notice on the main menu names the pack and the versions it needs. Switch the instance in your launcher, and the pack loads on the next start.
+To turn switching off, players set `sync-versions = false` in the [client configuration](../configuration/client-config), and server owners set `advertise-versions-to-sync = false` in the [server configuration](../configuration/server-config).

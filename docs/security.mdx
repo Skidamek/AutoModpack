@@ -1,148 +1,105 @@
 # Security
 
-Security != Safety. This page makes sure the connection between server and a client is secure, it doesn't make client safe from downloading malicious mods containing malware!
+Mods are programs that run on your computer, so it matters which server they come from, and an address alone does not prove that. A domain can expire and be bought by someone else, a host can give an old IP address to a new customer, and someone on the same network can redirect your connection. Any of them could then send you malware under your server's name.
 
-## How clients verify a server
+To stop that, each server has a certificate and a private key that never leaves the server. Before it downloads anything, AutoModpack checks that the server holds the key for the address you typed. When you confirm a server yourself, AutoModpack also remembers its certificate (a certificate pin), so a different one on that address later is caught. This proves where the pack comes from. Whether the pack is safe is up to its owner, and a hacked server keeps its key, so the check keeps passing for whoever took it over. Only join servers whose owners you trust.
 
-The server's identity is the Minecraft hostname the player typed, for example `play.example.com`. SRV records, server transfers, and the advertised modpack endpoint only route the TCP connection. The pin and the AMP1 record are always anchored to the Minecraft address the player typed, and a CA signature is checked twice: the TLS layer validates it for the endpoint's name, and the trust ladder additionally requires the chain to cover the address the player typed.
+## On the verification screen
 
-The download endpoint is advertised over the Minecraft login, a channel that authenticates the player to the server but never the server to the player: on an offline-mode server, or on the network between player and server, an interceptor can advertise their own endpoint, and a public authority can sign a certificate for that endpoint's name. The name a CA signature vouches for is therefore chosen by whoever advertises the endpoint, so a CA signature alone is not trust here. Trust comes from one of two out-of-band anchors: a DNSSEC-signed DNS record the operator publishes, or a pin the player confirmed once.
+**Certificate verification** appears when nothing vouches for the server's certificate yet. That is normal for a new server, because AutoModpack makes its own certificate on the first start, and it does not mean the server is fake. Owners can use one of the setups below so players never see it.
 
-| Method | Best for | Client stores | Certificate rotation |
-| --- | --- | --- | --- |
-| DNSSEC AMP1 | Servers with a DNSSEC-enabled domain; recommended | Nothing; the record is checked whenever no CA chain covers the address | Update the DNS record; clients follow on their next connect |
-| CA signed certificate | Servers with domain lacking DNSSEC support | Nothing | Replace the certificate files; clients follow on their next connect |
-| Pinned join address | Servers without a domain | A pin for the address | Distribute a new pinned address |
-| Manual verification | Not recommended, worst UX | A pin for the address, after the player accepts once | The pin holds until a player removes it, or the operator hands out a new pinned address |
+- **Verify**: ask the owner to run `/automodpack host fingerprint`, paste the full fingerprint into **Full fingerprint**, and press **Verify**. Only a matching fingerprint goes through, so get it from a place you trust, like the server's Discord. A fingerprint grants no access, so it is safe to share.
+- **Skip**: a **Security risk** screen asks you to type `I accept the risk` and unlocks after 10 seconds. Skipping trusts whatever answered without checking it.
 
-The client verifies in this order:
+Both choices save a certificate pin for that address, shared by all your instances, so the screen does not return. To remove a pin, select the server in the multiplayer menu, press **Edit**, and press **Certificate pin (click twice)** twice.
 
-1. A saved pin is law. The presented certificate must match it exactly, on every connection. A changed certificate fails on the spot, and nothing recovers a pin: not a CA chain, not a record, not a prompt. The player removes the pin by hand, or the operator hands out a new pinned join address.
-2. With no pin, a CA-signed certificate whose chain validates for the endpoint's name and also covers the typed hostname trusts silently, with no record lookup at all. This is the direct-deployment case, where origin and endpoint share a name and one ordinary certificate covers both.
-3. With no pin and no covering CA chain, the DNSSEC AMP1 record for the Minecraft hostname is looked up. A matching record trusts the certificate silently; a contradicting or malformed record fails; the verdict is never stored, so record deployments follow rotation on their own.
-4. With no pin, no covering CA chain, and no record, the first connection asks the player to verify the fingerprint or take the explicit risk path. Either decision saves a pin, and rule 1 covers every connection after that.
+## Make the screen never appear
 
-A renewal, a move to a new host, or a new proxy front changes the certificate the same way an impostor does. Record deployments recover by updating the record, because a record verdict is never stored as a pin. Everyone else holds pins, and each rotation is re-verified by the player's hand, exactly as an impostor would have to be.
+Each setup lets players trust your server without the screen. Pick the one that fits what you have:
 
-### CA-signed certificates
+| Your situation | Setup | What to keep in mind |
+| --- | --- | --- |
+| No domain, a raw IP address, or a tunnel in front | [Pinned address](#pinned-address) | A new certificate means handing out a new address. |
+| A domain with DNSSEC | [DNS record](#dns-record) | You update one record whenever the certificate changes. |
+| A domain without DNSSEC | [CA certificate](#ca-certificate) | Free certificates renew every few months, so automate it. |
+| You ship a ready instance (`.mrpack`) | [Bootstrap file](hosting#bootstrap-files) | It holds a download secret, see [bootstrap file risks](#bootstrap-file-risks). |
 
-Two shapes exist. On a direct deployment, origin and endpoint share a name, and a certificate a public authority signed for that name covers the typed hostname: the first connection trusts silently, because the CA's vouch is anchored to the address the player typed. On a tunnel or reverse-proxy front, the same rule applies: the front's certificate trusts silently only when its CA-signed chain also covers the typed hostname. A front whose certificate names only itself proves nothing about the address the player typed, so only a published record or the player's confirmation can trust that first contact. For fronts a CA does not cover, a published AMP1 record verifies them silently on every connection.
+If you can do only one thing, share the pinned address from `/automodpack invite <address>`, because it works for every server, including the self-signed certificate AutoModpack makes on the first start.
 
-A certificate listed in Mozilla OneCRL never counts as a CA vouch. A saved pin or a published AMP1 record still decides pack TLS; all other outbound HTTPS rejects a listed certificate outright. The jar carries a snapshot of that list, which a weekly workflow (`.github/workflows/onecrl.yml`) refreshes through a pull request once the core tests pass; the repository needs the Actions setting "Allow GitHub Actions to create and approve pull requests" for that. A background fetch from Mozilla overlays it when the on-disk cache is older than six hours.
+### Pinned address
 
-Before a CA-signed certificate is trusted silently, AutoModpack also checks it against the CRL at the certificate's http CRL distribution point, fetched through the same six-hour cache and kept until the CRL's `nextUpdate` when a refetch fails. A certificate its CA revoked is rejected with no prompt. When the CRL cannot be fetched or checked within a few seconds, the certificate gets no silent trust and goes to the AMP1 record and then the player prompt instead. A certificate that names no http CRL distribution point (OCSP-only or short-lived certificates) has no CRL to check, so its CA vouch alone still trusts it silently. The check does not cover pinned hosts, AMP1 or prompt trust, or other outbound HTTPS. A CRL older than the cached one is refused, so anyone on the plain-http path can replay an older CRL that has not yet expired only to a client that has not seen a newer one.
+A pinned address is a normal address with the certificate fingerprint at the end, like `play.example.com#amp1=<fingerprint>`. Get it with `/automodpack invite play.example.com` and share it where your players trust it. When a player adds it in **Add Server** or **Edit Server**, AutoModpack saves the certificate pin and keeps the plain address in the server list, while **Direct Connection** uses the pin for that one join. Other mods can add their own `#key=value` parts next to it.
 
-Put the full chain in `automodpack/credentials/certificate.crt` and the private key in `automodpack/credentials/private-key.pem` in [PKCS#8 PEM format](https://netty.io/wiki/sslcontextbuilder-and-private-key.html). Without these files, AutoModpack generates a self-signed certificate on first start, valid for 100 years. Current clients never check a self-signed certificate's dates: a pin, a DNS record, or the player trusts the certificate itself, so a one-year certificate from an earlier build keeps working, and players on an older AutoModpack that still checks expiry only need to update. If only `private-key.pem` exists, AutoModpack keeps that key and issues a new self-signed certificate for it; if only `certificate.crt` exists, the server refuses to start. Regenerating the pair yourself changes the certificate, which locks out every player who pinned the old one until they remove the pin or get a new pinned join address; only a published AMP1 record follows the change on its own.
+### DNS record
 
-One way to obtain a certificate is [Certbot](https://eff-certbot.readthedocs.io/en/stable/install.html):
+If your domain is signed with [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the fingerprint in DNS. Players then trust the server without storing anything, so a new certificate only needs an updated record.
+
+1. Run `/automodpack host fingerprint dns play.example.com` with the hostname players type, without a port. With an SRV record, use the public name that owns it.
+2. Add exactly one TXT record like the one it prints, at any DNSSEC provider, for example the free [deSEC](https://desec.io/):
+
+   ```
+   _automodpack.play.example.com. IN TXT "v=amp1;fp=<fingerprint>"
+   ```
+
+Players read the record over secure DNS from Cloudflare and Quad9, and every resolver that answers must confirm DNSSEC and agree. A record naming another certificate, or a broken one, stops the connection, and a missing record falls through to the verification screen. Players remember a match for up to 5 minutes and a missing record for up to 30 seconds, or less if the record's TTL is shorter, so update the record before you change the certificate.
+
+Behind a tunnel or reverse proxy that handles TLS, players see the front's certificate, so read its fingerprint yourself and update the record whenever the front rotates it:
 
 ```bash
-certbot certonly --manual --preferred-challenges dns -d <minecraft-server-domain>
+openssl s_client -connect <tunnel-host>:443 -servername <tunnel-host> </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
 ```
+
+### CA certificate
+
+A certificate from a public authority such as [Let's Encrypt](https://letsencrypt.org/) is trusted when its names (SAN entries) cover the address players type. A wildcard covers one level, so `*.example.com` covers `play.example.com` but not `example.com` or `a.b.example.com`, and an IP address entry covers players who join by that IP.
+
+1. Put the full chain in `automodpack/credentials/certificate.crt` (Certbot's `fullchain.pem`).
+2. Put the private key in `automodpack/credentials/private-key.pem` in PKCS#8 PEM format (Certbot's `privkey.pem`).
+3. Run `/automodpack host restart`.
 
 <Callout variant="warning">
-Read the documentation of any tool before running its commands. Use `fullchain.pem` as `certificate.crt` and `privkey.pem` as `private-key.pem`. Anyone holding the private key can impersonate your server. A new `private-key.pem` is owner-only: `600` on Linux and macOS, and an owner-only ACL on Windows. If you copied an existing key in, lock it down yourself:
-
-```bash
-chmod 600 automodpack/credentials/private-key.pem
-```
-
-```powershell
-icacls automodpack\credentials\private-key.pem /inheritance:r /grant:r "$($env:USERNAME):F"
-```
+Anyone with the private key can pose as your server, so keep it readable only by you, for example with `chmod 600`.
 </Callout>
 
-### DNSSEC AMP1
+A revoked certificate is refused, and one whose revocation status cannot be checked falls back to the DNS record or the verification screen. With only a key, AutoModpack makes a self-signed certificate for it, and with only a certificate, the modpack host does not start. A tunnel's certificate names the tunnel instead of your address, so behind a tunnel use a pinned address or a DNS record.
 
-If you control a DNSSEC-signed domain, publish the certificate's fingerprint in DNS. Clients look the fingerprint up on every first contact that no CA chain has already vouched for: self-signed servers, and tunnel fronts whose certificate names the front instead of your address. The first connection is trusted silently, no prompts, nothing is stored, and a rotated certificate that matches the refreshed record is followed automatically. Answers are cached for a few seconds, so a rotation is followed on the next connection after the cache passes. A player who once verified by hand holds a pin instead, and a pin never consults the record. This is the rotation story for tunnel fronts whose certificate you do not control.
+## How the check works
 
-Run:
+The server's identity is the address the player typed, and SRV records, server transfers, and the download address only decide where the connection goes. On every connection, AutoModpack stops at the first of these that answers:
 
-```
-/automodpack host fingerprint dns <minecraft-hostname>
-```
+1. **A saved certificate pin** must match exactly, and nothing overrides it.
+2. **A CA certificate** whose names cover the typed address is trusted.
+3. **A DNS record** that matches is trusted, and one naming another certificate stops the connection.
+4. **The player** decides on the verification screen, and the answer becomes a pin.
 
-Use the hostname players type into Minecraft, including the public name that owns any SRV record. The command prints a record like:
-
-```dns
-_automodpack.play.example.com. IN TXT "v=amp1;fp=<certificate-sha256>"
-```
-
-Publish exactly one AMP1 record in the DNSSEC-signed zone. Any DNSSEC-capable provider works; [deSEC](https://desec.io/) is a free managed option if yours has none. When TLS terminates somewhere else - a tunnel, a reverse proxy - the embedded server never sees the certificate, so fingerprint the front-end's leaf certificate yourself:
-
-```bash
-openssl s_client -connect <tunnel-host>:443 -servername <tunnel-host> 2>/dev/null | openssl x509 -fingerprint -sha256
-```
-
-A front-end that rotates its certificates (managed tunnels do) needs the record updated with each rotation; until then, connections fail closed.
-
-Clients resolve the record over DNS-over-HTTPS through Cloudflare and Quad9. The certificate is accepted when a resolver confirms DNSSEC validation, every resolver that answers agrees on the record, and the fingerprint matches the presented certificate. One unreachable resolver does not block the check (Quad9, for example, does not serve France). A mismatch or a malformed record fails. A missing or unreachable record falls through to the manual prompt; the CA check has already had its say by the time the record is consulted. A pinned origin never consults the record: its pin is law.
-
-When the certificate changes, update the `fp` value and wait out DNS caching before deploying it.
-
-### Pinned join addresses
-
-For a copy-paste flow, generate an authenticated join address:
-
-```
-/automodpack invite <minecraft-address>
-```
-
-It prints the pinned address together with the plain one. When TLS terminates in front of the built-in host, whether through `disable-internal-tls` or an externally served endpoint, it prints only the plain address and names the certificate clients actually verify.
-
-The pinned form appends the fingerprint to a normal address:
-
-```
-play.example.com:25565#amp1=<certificate-sha256>
-```
-
-A client that imports this address saves the fingerprint as a pin for the origin and the plain address in its server list, so removing AutoModpack leaves a working vanilla entry. The pin is exact: the presented leaf certificate must match, and nothing overrides it. A CA chain, a published DNSSEC record, and the player's own first-contact consent all stop at the pin. Rotating the certificate means distributing a new pinned join address, or the player removes the pin by hand and re-verifies like a first connection.
-
-The pin protects only as far as the channel you distribute it through. Metadata from other mods can coexist as further `#key=value` segments in any order; AutoModpack removes only its own `amp1` segment:
-
-```
-play.example.com:25565#amp1=<fingerprint>#othermod1=<value>
-play.example.com:25565#othermod1=<value>#amp1=<fingerprint>
-```
-
-### Manual verification
-
-When no CA chain covers the typed hostname and no record applies, the first connection shows the fingerprint the endpoint presents. Players compare it against a fingerprint you share out of band - the screen has a field to paste it into - then accept. Skipping is possible and is marked as the risky choice; an accepted or skipped decision is saved as a pin for that `host:port` and enforced from then on.
-
-Print the current fingerprint with:
-
-```
-/automodpack host fingerprint
-```
-
-A fingerprint is public verification data, closer to a serial number than to a password. Sharing it lets players verify you; it grants no access to anything.
-
-### Why this matters
-
-Without this type verification users are vulnerable to Man-In-The-Middle attacks, meaning a user might think they are connecting and downloading modpack from server X while a malicious actor is sitting between the user and the server X, quietly passing their own maliciously crafted modpack instead of original. This however does not protect users from a genuine server providing a maliciously crafted modpack or the server itself getting stolen from original authors.
+Only **Verify**, **Skip**, adding a pinned address, and importing a bootstrap file write a certificate pin, and a bootstrap import replaces any pin the address had.
 
 ## Certificate mismatch
 
-A saved pin says: this address serves exactly this certificate. When the server presents any other certificate, the client stops the connection and shows the certificate mismatch screen with both fingerprints. There is no bypass on that screen, and no modpack is downloaded.
+When a saved certificate pin does not match, AutoModpack shows **Certificate mismatch** with both fingerprints and downloads nothing. Either the certificate changed (a renewal, a new host, a new proxy) or someone else answers on that address, and only the owner can tell you which, so ask through a channel you trust. If the change is real, use the owner's new pinned address, or remove the old pin as described [above](#on-the-verification-screen) and check again. Pins outlive renewals, so on a server with a CA certificate or DNS record, players who once used a pin must remove it after the certificate changes.
 
-Only two things can cause a mismatch: the certificate on the server changed, or something else answers on that address. A renewal, a move to a new host, or a new proxy changes the certificate; so does an impostor. The two fingerprints on the screen cannot tell you which happened - the server operator can.
-
-Ask the operator about the change through a channel you trust. If the change is real, there are two recoveries: the operator hands out a new pinned join address, or you remove the pin yourself. To remove it, select the server in the multiplayer menu, press Edit, press the Certificate pin button twice, and reconnect, verifying the new certificate like a first connection. A published DNS record cannot recover a pin. Until the operator confirms the change, leave the pin in place, because it is what stops an impostor from serving you mods from that address.
+When an installed pack is offered from a different address, **New server address** asks first. Press **Refuse** unless you expected the move, because a fake server looks the same. **Allow** remembers the address for this pack, and the certificate check still runs on every connection.
 
 ## Mods not on Modrinth or CurseForge
 
-AutoModpack looks up every mod jar on Modrinth and CurseForge. A jar found there downloads from their servers. A jar not found there can be a custom build, an edited mod, or malware, and AutoModpack cannot tell which. Unless you trust the pack, an update that brings such a jar waits until you join the server, where the game shows a warning screen with a short countdown.
+AutoModpack looks up every mod jar on Modrinth and CurseForge and downloads the ones it finds from there. Those sites scan uploads for malware but can miss some, and configs, scripts, and other files always come from the server unchecked.
 
-You can trust a pack on that screen. Later updates of that pack then skip the warning, and with `update-selected-modpack-on-launch` on those jars install when the game starts. Trust covers one pack only, and it never skips the certificate checks above. You can take it back in the pack's **Modpack Settings**. The [client config](configuration/client-config#trusting-a-modpack) page has the full table.
+A mod found on neither site can be a private mod, an edited mod, or malware. Before installing one, AutoModpack shows a red warning with the list and locks **Download** or **Update** for 10 seconds. The warning also appears when Modrinth or CurseForge cannot be reached, with a line saying so, so try again later if you expected a clean pack.
 
-## Download authorization
+**Trust this modpack from now on** lets later updates of that pack install at game start without the warning. Trust covers only that pack and never skips the certificate checks, and it ends 90 days after the last update this computer installed, or sooner with **Untrust modpack** in [Modpack Settings](managing-modpacks#modpack-settings). For extra safety, run the game in the sandbox that Pandora and the Modrinth App offer (see [launchers](compatibility/launchers)).
 
-Verification proves the server to the player. Authorization is the reverse: the server proving a downloader is a real player.
+## Download access
 
-When a player connects and `validate-secrets` is on, the server issues a random download secret through the login handshake. Every modpack request carries that secret as an `Authorization: Bearer` header, and the built-in host rejects requests without a valid one, so only players who passed the Minecraft login, the whitelist, and any bans can pull the pack. Each connection invalidates the previous secret, and `secret-lifetime` caps how long one stays valid.
+By default, only players who can join your server can download the pack. At login the server gives each player a download secret, which lasts `[secrets] lifetime-hours` (14 days by default) or until their next login. Downloads also pass the whitelist and bans, so a banned player's new downloads stop within 30 seconds, while a running download finishes. Keep `online-mode=true` in `server.properties`, because in offline mode anyone can log in with any name.
 
-`/advertise` is the one intentionally public route: when internal TLS is enabled on the built-in host, it answers over the game port with only high-level metadata (pack name, ID, file count, total size, target Minecraft/loader version, connection route, and whether downloads need a login secret) so clients on the wrong Minecraft version can offer a version switch or a manual install. It never serves pack files, file lists, or secrets.
+With `[secrets] validate = false`, anyone who knows the address can download the pack, which [static hosting](hosting#static-hosting) needs. Anyone can also ask the server for the pack's name, file count, size, and required Minecraft version and loader, so players on the wrong version see what to switch to, but never for files or secrets.
 
-A static host of an exported contract tree cannot check any header, so it is public by nature: exporting refuses while `validate-secrets` is on.
+## Bootstrap file risks
 
-A standalone host process (running outside a Minecraft server) has no login to issue secrets, so a fresh standalone configuration defaults `validate-secrets` to `false` and holds a provisioning secret in `automodpack/credentials/provisioning-secret` for bootstrap installs instead. Both settings are described in the [server config](configuration/server-config#network-and-hosting); the provisioning secret is described with the [bootstrap files](how-it-works/files-on-disk#bootstrap).
+A [bootstrap file](hosting#bootstrap-files) makes trust decisions for the player, so it is only as trustworthy as the channel it came through. One from an attacker points the game at the attacker's server, the same way a pinned address from an attacker would.
+
+An install bootstrap file also installs the whole pack at the next start without the review screen, including mods on neither Modrinth nor CurseForge, and the pack starts as trusted. Its download secret skips login, the whitelist, and bans, and never expires, so treat the file like a password. To revoke every install bootstrap file, delete `automodpack/credentials/provisioning-secret` on the server, and the old secret stops working within a second.
+
+## Can a server run code on my computer?
+
+Yes, through its mods. AutoModpack only reads the downloaded jars as files, but the mod loader runs the pack's mods when the game starts, exactly like mods you installed by hand.

@@ -1,17 +1,13 @@
-Most Minecraft proxies drop the early login packets AutoModpack uses, so a standard proxy setup breaks the modpack connection. The proxy has to forward those packets.
+# Proxies
 
-| Proxy | Status | Setup |
-| --- | --- | --- |
-| [Velocity](https://papermc.io/software/velocity/) | Works | Needs a patch plugin and MAGIC |
-| [Gate Lite](https://gate.minekube.com/guide/lite) | Works | Port configuration |
-| Gate | Fails | |
-| Waterfall | Fails | |
-| BungeeCord | Fails | |
+AutoModpack sends its own messages during the Minecraft login, so a proxy in front must forward Minecraft's login plugin messages. A proxy that drops them blocks the pack.
 
-## Velocity
+| Proxy | Setup |
+| --- | --- |
+| [Velocity](https://papermc.io/software/velocity/) | Install the [AutoModpack Velocity plugin](https://modrinth.com/plugin/automodpackvelocity) and its LoginPhaseProxy dependency on the proxy, and set `connection-mode = "MAGIC"` on the backend. |
+| [Gate Lite](https://gate.minekube.com/guide/lite) | Forwards the login messages by itself. |
+| Any other proxy | Must forward login plugin messages. |
 
-Velocity does not forward the packets on its own. Install the official [AutoModpack Velocity plugin](https://modrinth.com/plugin/automodpackvelocity) and set `connection-mode` to `MAGIC`.
+Players download from the address in `advertised-host` and `advertised-port`, or from the address they joined when those are empty. That address must reach the backend server in the [connection mode](../hosting#connection-modes) you use.
 
-## Gate Lite
-
-Gate Lite forwards the packets out of the box. What needs care is routing: the client dials the advertised endpoint, controlled by `advertised-endpoint-host` and `advertised-endpoint-port`, and that route has to reach the backend in a shape the selected [connection mode](../how-it-works/hosting) accepts. It does not have to match the backend's `bind-address` or `bind-port`.
+If a proxy cannot forward the messages, `[secrets] validate = false` lets players download without the login, but then anyone who knows the address can download the pack.

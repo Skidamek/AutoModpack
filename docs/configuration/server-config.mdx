@@ -1,92 +1,102 @@
 # Server configuration
 
-AutoModpack creates `automodpack/server.toml` on the first start. Comments and formatting stay intact when AutoModpack updates the file.
+The server settings live in `automodpack/server.toml`, which AutoModpack creates on the first start. The file uses [TOML](https://toml.io/en/), and AutoModpack keeps your comments and formatting when it changes the file.
 
-Apply edits with `/automodpack config reload` or a restart. If you change `[network]` settings, run `/automodpack host restart`.
+After an edit, run `/automodpack config reload`. Most settings apply right away, but `modpack-host`, `connection-mode`, `bind-address`, `bind-port`, `disable-internal-tls`, and `bandwidth-limit` also need `/automodpack host restart`, and the reload tells you when that is the case. If the file has a syntax error, the server stops on start and the crash report names the line and column. Keys AutoModpack does not know are ignored with a warning in the log.
 
 ## General
 
 | Setting | Default | What it does |
-|---|---|---|
-| `modpack-host` | `true` | Runs the built-in download host. Set `false` to serve through a proxy or external host. |
-| `generate-modpack-on-start` | `true` | Publishes a new generation on startup when pack files changed. |
-| `require-modpack` | `true` | Kicks players without AutoModpack. Set `false` to make the pack optional. |
-| `advertise-versions-to-sync` | `true` | Sends Minecraft and loader versions so supported launchers can switch automatically. A required pack asks players on another modloader to switch first. Set `false` to make the pack files only: players on any modloader can sync it, and no launcher switches versions. |
-| `self-updater` | `false` | Updates AutoModpack on the server from Modrinth. |
+| --- | --- | --- |
+| `modpack-host` | `true` | Runs the built-in modpack host. Set it to `false` only when something else serves the pack, see [hosting](../hosting). |
+| `generate-modpack-on-start` | `true` | Publishes the pack on every server start, making a new version only when something changed. If the pack is broken, the server stops with `Failed to generate modpack: ...`. |
+| `require-modpack` | `true` | Players must have AutoModpack and the current pack to join. With `false`, players without AutoModpack can join, and players with it are asked whether they want the pack. While the server has no pack to give, players on the server's mod loader can join. |
+| `self-updater` | `false` | Updates AutoModpack on the server from Modrinth when a newer stable release exists. |
+| `advertise-versions-to-sync` | `true` | Tells players which Minecraft version, mod loader, and loader version the pack needs, so [supported launchers](../compatibility/launchers) can switch the instance for them. While it is on and the pack is required, the server accepts only its own mod loader. With `false`, the server sends only the files, and players on any loader can sync. |
 
-## Modpack, categories, and groups
+## Modpack
 
-`[modpack]` holds pack-wide defaults. `[categories.<id>]` defines optional UI sections and exclusive radio picks. `[groups.<id>]` maps 1:1 to `automodpack/host-modpack/<id>/`.
-
-The file is the complete description: a key you leave out takes its documented default, and a `[groups.<id>]` table you leave out declares no group. A config with no groups ships nothing, so generation refuses and names the repair. A fresh config always declares `[groups.main]`; if you deleted it, add it back or run `/automodpack groups import <folder>`.
-
-IDs use lowercase letters, digits, `_`, and `-` (up to 64 characters). Keep IDs stable because saved player choices, `requires`, `conflicts`, and folder names reference them. Changing `name` only changes the label in the UI.
-
-To add groups from folders you created under `automodpack/host-modpack/`, run `/automodpack groups import`. Deleting a folder does not remove its group; delete the `[groups.<id>]` table in `server.toml` and run `/automodpack generate`. See [building the modpack](../pack-content).
-
-### Pack-wide `[modpack]`
+`[modpack]` holds the rules for the whole pack, which [building the modpack](../pack-content) explains.
 
 | Setting | Default | What it does |
-|---|---|---|
-| `name` | `""` | Modpack name shown to players. |
-| `auto-exclude-server-side-mods` | `"METADATA"` | `DISABLED`, `METADATA`, or `PLATFORMS`. Drops dedicated-server jars on a best-effort basis. |
-| `exclude` | `["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}"]` | Glob rules excluded from every group unless negated with `!`. |
-| `editable` | `["options.txt", "config/**"]` | Glob rules for files where player edits survive updates until the server changes the file. |
+| --- | --- | --- |
+| `name` | `""` | The pack name players see. |
+| `auto-exclude-server-side-mods` | `"METADATA"` | Leaves out mods that only run on a dedicated server: `DISABLED`, `METADATA`, or `PLATFORMS`. See [server-only mods](../pack-content#server-only-mods). |
+| `exclude` | `["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**"]` | Files that never reach players. Your own list replaces this one, so keep these rules when you add yours. |
+| `editable` | `["options.txt", "config/**"]` | Files players may change, and their changes survive updates until you change the same file. |
 
-### Categories `[categories.<id>]`
+## Groups
 
-| Setting | Default | What it does |
-|---|---|---|
-| `name` | `""` | Section header in the UI. Blank uses `<id>`. |
-| `description` | `""` | Short line under the header. |
-| `pick` | `"ANY"` | `ANY` (checkboxes), `AT_MOST_ONE` (radio buttons with `None`), or `EXACTLY_ONE` (radio buttons, one required). |
-
-`REQUIRED` and `AUTOMATIC` groups cannot sit in an exclusive category.
-
-### Groups `[groups.<id>]`
+Each `[groups.<id>]` table declares one group, whose files come from `automodpack/host-modpack/<id>/` and from its `from-server` rules. A folder without a table is not a group, and the pack needs at least one group, so a fresh file has `[groups.main]` with `selection = "REQUIRED"` and `from-server = ["mods/*.jar", "kubejs/**", "emotes/*"]`. [Optional groups](../groups) shows how to use them. A key you leave out takes its default.
 
 | Setting | Default | What it does |
-|---|---|---|
-| `name` | `""` | Label in the UI. Blank uses `<id>`. |
-| `description` | `""` | Short description shown on the card. |
-| `category` | `""` | Optional `[categories.<id>]` section ID. |
-| `selection` | `"OPTIONAL"` (`"REQUIRED"` on `main`) | `REQUIRED` (always installs), `RECOMMENDED` (on by default), `OPTIONAL` (off by default), or `AUTOMATIC` (installs only when required by a selected group). |
-| `requires` | `[]` | Group IDs that install whenever this group is selected. |
-| `conflicts` | `[]` | Group IDs that cannot install with this group. Declaring one side is enough. |
-| `compatible-platforms` | `[]` | Platform names such as `windows`, `linux`, `macos`, or custom names like `steamdeck`. Empty allows all platforms. A `REQUIRED` group for other platforms is skipped. |
-| `auto-exclude-server-side-mods` | inherits `[modpack]` | Optional per-group override (`DISABLED`, `METADATA`, or `PLATFORMS`). |
-| `from-server` | `["mods/*.jar", "kubejs/**", "emotes/*"]` on `main` | Globs pulled from the server root into this group. |
-| `exclude` | `["kubejs/server_scripts/**"]` on `main` | Extra exclusions or `!` exceptions over `modpack.exclude`. |
-| `editable` | `[]` | Extra editable rules or `!` exceptions over `modpack.editable`. |
+| --- | --- | --- |
+| `name` | `""` | The label players see. When empty, players see the id. |
+| `description` | `""` | One line of text under the name. |
+| `category` | `""` | The id of the `[categories.<id>]` table this group belongs to. |
+| `selection` | `"OPTIONAL"` | `REQUIRED`, `RECOMMENDED`, `OPTIONAL`, or `AUTOMATIC`, see [selection](../groups#selection). |
+| `requires` | `[]` | Group ids that are installed together with this group. |
+| `conflicts` | `[]` | Group ids that cannot be installed together with this group. Write it on one side only. |
+| `compatible-platforms` | `[]` | The platforms this group installs on, such as `windows`, `linux`, or `macos`. Empty means every platform. |
+| `auto-exclude-server-side-mods` | the `[modpack]` value | Changes the server-only mod setting for this group alone. |
+| `from-server` | `[]` | Rules that copy files from the server folder into this group. |
+| `exclude` | `[]` | More files to leave out, on top of `[modpack] exclude`. |
+| `editable` | `[]` | More editable files, on top of `[modpack] editable`. |
 
-Glob rules use `/` relative to the game root (`*` matches one folder, `**` matches recursively, `!` negates inside its own list). `exclude` and `editable` never add files on their own.
+## Categories
 
-## Network and hosting
-
-| Setting | Default | What it does |
-|---|---|---|
-| `network.connection-mode` | `"HOLEPUNCH"` | `HOLEPUNCH` (shares Minecraft port), `MAGIC` (shares port or uses `bind-port`), or `HTTP` (uses `bind-port`). See [hosting](../how-it-works/hosting). |
-| `network.bind-address` | `""` | Local bind address for a dedicated listener. Empty binds all interfaces. |
-| `network.bind-port` | `-1` | Dedicated listener port when the connection mode uses one. |
-| `network.advertised-host` | `""` | Public host sent to clients. Empty uses the server address the player joined. |
-| `network.advertised-port` | `-1` | Public port sent to clients. `-1` uses the joined port. |
-| `network.bandwidth-limit` | `0` | Per-client upload cap in MiB/s. `0` is unlimited. |
-| `network.disable-internal-tls` | `false` | Disables built-in TLS. Enable only behind an external TLS terminator. |
-| `network.accept-proxy-protocol` | `false` | Reads HAProxy PROXY protocol headers on dedicated listeners. Enable only behind a trusted proxy. |
-| `secrets.validate` | `true` | Requires a login-issued secret for pack downloads. Standalone hosts default to `false`. |
-| `secrets.lifetime-hours` | `336` | Secret validity in hours (14 days). |
-| `export-http.directory` | `""` | Exports the static HTTPS pack tree (`head`, `journal`, `objects/`) here after each publish. |
-| `export-http.include-all` | `false` | Includes files also hosted on Modrinth or CurseForge in the static export. |
-
-## Un-modded clients
-
-When `require-modpack` is `false`, players without AutoModpack can join and see a chat prompt:
+A `[categories.<id>]` table puts groups under one heading on the player's group screen and can limit how many of them a player picks. A category needs at least one group, and `REQUIRED` or `AUTOMATIC` groups cannot be in an `AT_MOST_ONE` or `EXACTLY_ONE` category.
 
 | Setting | Default | What it does |
-|---|---|---|
-| `nag.enabled` | `true` | Sends the chat prompt to un-modded players. |
-| `nag.message` | `Install the AutoModpack mod to get this server's modpack!` | Prompt text. |
-| `nag.clickable-message` | `Click here to get the AutoModpack!` | Clickable link label. |
-| `nag.clickable-link` | AutoModpack on Modrinth | URL opened on click. |
+| --- | --- | --- |
+| `name` | `""` | The heading players see. When empty, players see the id. |
+| `description` | `""` | One line of text under the heading. |
+| `pick` | `"ANY"` | `ANY` lets players pick any number, `AT_MOST_ONE` one or none, and `EXACTLY_ONE` exactly one. |
 
-Players on a different AutoModpack version are asked whether to update when the modpack is optional. On a server that requires the modpack, they are updated automatically when their `sync-automodpack-version` setting allows it. When no matching build exists, an optional server lets them join without the modpack, and a required server tells them which version to install. Servers older than 5.0.0-rc.8 let these players join without the modpack when it is optional.
+## Group and category ids
+
+Ids use lowercase letters, digits, `_`, and `-`, start with a letter or a digit, and are at most 64 characters long. Names that Windows reserves, like `con` or `nul`, are refused. Keep ids the same over time, because players' choices, `requires`, `conflicts`, and folder names all refer to them, and change `name` when you want players to see a different label.
+
+## Network
+
+`[network]` decides how players download the pack, and [hosting](../hosting) walks through the common setups.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `connection-mode` | `"HOLEPUNCH"` | `HOLEPUNCH`, `MAGIC`, or `HTTP`, see [connection modes](../hosting#connection-modes). |
+| `bind-address` | `""` | The local address for a separate modpack port. Empty listens on all addresses. |
+| `bind-port` | `-1` | A separate port for the modpack. `-1` uses the Minecraft port, and in `HTTP` mode it opens no port at all. `HOLEPUNCH` always uses the Minecraft port. |
+| `advertised-host` | `""` | The address players download from. Empty uses the address the player joined. |
+| `advertised-port` | `-1` | The port players download from. `-1` uses the port the player joined. |
+| `disable-internal-tls` | `false` | Turns off AutoModpack's own encryption. Players always connect with TLS, so turn this on only when a proxy or tunnel in front adds TLS for them. |
+| `accept-proxy-protocol` | `false` | Reads the player's real address from a PROXY protocol header, so IP bans and `/automodpack host activity` see it. It works only on a separate `bind-port`, and only behind a proxy you trust, because a forged header can get a banned player past an IP ban. |
+| `bandwidth-limit` | `0` | The total upload speed of the modpack host in megabits per second, shared by all players. `0` means no limit. |
+
+## Secrets
+
+`[secrets]` decides who may download the pack, see [download access](../security#download-access).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `validate` | `true` | Only players who logged in to this server and pass the whitelist and bans can download, plus anyone with an [install bootstrap file](../hosting#bootstrap-files). With `false`, anyone who knows the address can download the pack. |
+| `lifetime-hours` | `336` | How long a player's download secret stays valid, in hours (336 hours is 14 days). A new login gives the player a new secret. |
+
+## Players without AutoModpack
+
+`[nag]` sends a chat message to players who join without AutoModpack, which helps when `require-modpack` is `false`.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `enabled` | `true` | Sends the message. |
+| `message` | `Install the AutoModpack mod to get this server's modpack!` | The message text. When the pack is required, players without AutoModpack see it as the kick reason. |
+| `clickable-message` | `Click here to get the AutoModpack!` | The text of the link line. |
+| `clickable-link` | `https://modrinth.com/project/automodpack` | The page the link opens, also added to the version mismatch kick message. |
+
+## Static export
+
+`[export-http]` copies the pack to a folder after every publish, so a web server or storage bucket can serve it, see [static hosting](../hosting#static-hosting). The export runs only while `[secrets] validate` is `false`, because a public folder cannot check who downloads.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `directory` | `""` | The folder to write to. Empty turns the export off, and a relative path starts at the server folder. |
+| `include-all` | `false` | Also copies the files players download from Modrinth and CurseForge. |

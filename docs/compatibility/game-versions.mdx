@@ -1,24 +1,29 @@
-AutoModpack ships one jar that covers every supported game version. The release page lists the exact files and game versions of the current release.
+# Game versions
+
+AutoModpack ships one jar for every supported Minecraft version and mod loader, and it detects which one it runs on when the game starts.
 
 ## Supported versions
 
-| Minecraft | Loaders |
+| Minecraft | Mod loaders |
 | --- | --- |
-| 1.18.2, 1.19.2, 1.20.1 | Fabric, Forge |
-| 1.21.1, 1.21.4, 1.21.5, 1.21.8, 1.21.10, 1.21.11 | Fabric, NeoForge |
+| 1.18, 1.18.1, 1.18.2 | Fabric, Forge |
+| 1.19, 1.19.1, 1.19.2 | Fabric, Forge |
+| 1.20, 1.20.1 | Fabric, Forge |
+| 1.21, 1.21.1 | Fabric, NeoForge |
+| 1.21.4 | Fabric, NeoForge |
+| 1.21.5 | Fabric, NeoForge |
+| 1.21.6, 1.21.7, 1.21.8 | Fabric, NeoForge |
+| 1.21.10 | Fabric, NeoForge |
+| 1.21.11 | Fabric, NeoForge |
 | 26.1, 26.2, 26.3, 26.4 | Fabric, NeoForge |
 
-A server and its clients must run the same Minecraft version, as always. The AutoModpack jar itself is the same file everywhere; it detects the loader and game version at startup.
+## Joining a server on another version
 
-## Version mismatch discovery
+The pack loads only on the exact Minecraft version and mod loader the server uses. Some versions can join each other's servers, like 1.20 and 1.20.1, but the pack still needs the server's exact version, so always match it.
 
-When you join an AutoModpack server while running a different Minecraft version, the client detects the protocol mismatch, checks the server's game-port `/advertise` endpoint (when the server uses built-in TLS), verifies the server certificate, and shows the target Minecraft and loader versions.
+When a player joins on another version, AutoModpack asks the server what its pack needs and offers to switch, as [for players](../players#a-different-version) shows. For server owners, two things change what players get:
 
-- On [supported launchers](launchers), **Switch version** switches the instance version for you. Close the game and start it again from your launcher, and the pack installs on that launch.
-- On other launchers, or with `sync-versions: false` in the [client config](../configuration/client-config), **Install anyway** installs the pack now. Set the instance to the shown versions in your launcher before the next start. The button is missing when the server requires a login secret and you have not joined it before. Then switch the instance by hand first and join again.
+- The server answers that question while `modpack-host` is on and `disable-internal-tls` is off, which is the default. Otherwise players see Minecraft's usual version error.
+- **Install anyway** installs the pack before the instance is switched, which needs a download secret from an earlier join. With `[secrets] validate` on, the button appears only for players who joined before, so a new player switches the instance first and then joins.
 
-The same choice appears when the server runs your Minecraft version but requires its modpack and uses a different modloader. Here **Install anyway** works even when the server requires a login secret, because you already logged in.
-
-Before you confirm, the review screen says when the pack switches the instance to another Minecraft version or modloader, or when you must switch it yourself.
-
-AutoModpack never loads an installed pack on the wrong Minecraft version or modloader. If you start the game on other versions than the pack needs, the game starts without the pack, and a notice on the main menu names the versions to switch to.
+[Launchers](launchers) lists which launchers switch versions for players.

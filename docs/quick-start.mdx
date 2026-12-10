@@ -1,39 +1,41 @@
 # Quick start
 
-AutoModpack keeps every player's game in sync with the server's modpack. Install the mod on both sides. After that, clients download the pack on their first connection and follow every change you publish.
+This guide sets up a server with AutoModpack and connects the first player.
 
-## 1. Install
+## 1. Set up the server
 
-1. Download AutoModpack from [Modrinth](https://modrinth.com/mod/automodpack) or [CurseForge](https://www.curseforge.com/minecraft/mc-mods/automodpack). The release ships one jar that works on every supported Minecraft version and loader.
-2. Put the jar in the `mods` folder of the server, and in the `mods` folder of every client.
-3. Back up anything valuable in the client instance first to make sure AutoModpack doesn't mess something up.
-4. Start the server once. AutoModpack publishes the first generation of the pack using default config.
+1. Download AutoModpack from [Modrinth](https://modrinth.com/mod/automodpack) or [CurseForge](https://www.curseforge.com/minecraft/mc-mods/automodpack). One jar works for every supported Minecraft version and mod loader.
+2. Put the jar in the server's `mods` folder.
+3. Start the server.
 
-By default the pack contains every jar in the server's `mods` folder. The files `options.txt` and `config/**` are marked editable, so players can change them locally. To keep a server mod off clients, or to add client-only mods, see [which files reach clients](pack-content#which-files-reach-clients). [Building the modpack](pack-content) explains how all of that is decided.
+AutoModpack now publishes the pack. By default it contains the mods from the server's `mods` folder except mods that only work on a server, the `kubejs` folder except `kubejs/server_scripts`, and the files directly in `emotes`. Players download it through the normal Minecraft port, so you open no new port.
 
-Before inviting players, connect once with a client that has only AutoModpack installed. If that works, the setup is proven and any future problem points at pack content.
+## 2. Join with a player
 
-## 2. Connect
+1. Make a new instance with the same Minecraft version and mod loader as the server.
+2. Put only the AutoModpack jar in its `mods` folder.
+3. Start the game and join the server.
+4. If **Certificate verification** appears, run `/automodpack host fingerprint` on the server, paste the full fingerprint, and press **Verify**. To spare your players this screen, see [make the screen never appear](security#make-the-screen-never-appear).
+5. On **Set up this modpack**, press **Download**.
+6. When it finishes, press **Close game**, start the game again, and join.
 
-1. Join the server as usual. Before anything is downloaded, AutoModpack verifies the server's identity: a pinned join address, a CA-signed certificate, or a DNSSEC-published fingerprint passes on its own, and anything else shows the certificate fingerprint and asks. The methods are compared in [security](security).
-2. Confirm the installation prompt. The confirm screen shows how many mod files were matched on Modrinth or CurseForge; jars matched on neither are clearly listed and ask for an explicit risk acknowledgement before the download starts. On a server with `require-modpack` off, the prompt asks first whether you want the pack; declining joins without it.
-3. Restart the game and connect again. The pack is loaded.
+If this works with only AutoModpack installed, your setup is right, and any later problem is about the pack's content.
 
-From then on, clients update during launch. Most changes apply before the game loads anything; the mod asks for a restart only when files in the standard `mods` folder (99% mods load from projection so need no restart) or the loader version change. [Client updates](how-it-works/client-updates) explains when a restart is needed and what happens while you are already in-game.
+[For players](players) explains what players see on the first join and after updates.
 
-## 3. Add your own content
+## 3. Add client-only mods
 
-Everything under `automodpack/host-modpack/main/` on the server ships with the pack, even when the server itself has no such file. This is where client-side-only mods go:
+Some mods only run on the player's side, like minimaps or shader loaders, so they do not belong in the server's `mods` folder. Put them here instead:
 
 ```
-automodpack/host-modpack/main/mods/sodium-extra.jar
+automodpack/host-modpack/main/mods/
 ```
 
-Run `/automodpack generate` after changing anything, and players receive the new version on their next connection. Optional groups that players can turn on and off, file rules, and editable files are all covered in [building the modpack](pack-content).
+Then run `/automodpack generate` in the server console, and players get the new mods on their next start or join. Every file in `automodpack/host-modpack/main/` reaches players at the same path in their game folder, so resource packs go in `automodpack/host-modpack/main/resourcepacks/`, and so on.
 
-## Where to go next
+## Next steps
 
-- [Building the modpack](pack-content): file rules, groups, editable files.
-- [Server configuration](configuration/server-config): every server setting.
-- [Commands](commands): publishing, hosting, certificates, rollbacks.
-- [FAQ](faq): common questions and troubleshooting.
+- [Building the modpack](pack-content): choose which files reach players.
+- [Optional groups](groups): let players pick extras like shaders.
+- [Publishing updates](publishing): patch notes, previews, and going back to an older version.
+- [Hosting](hosting): proxies, tunnels, LAN worlds, and static hosting.

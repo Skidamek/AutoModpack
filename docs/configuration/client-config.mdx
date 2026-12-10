@@ -1,38 +1,17 @@
 # Client configuration
 
-`automodpack/client.toml` in the game directory of the instance. The file is created on the first start with defaults.
+The player settings live in `automodpack/client.toml` inside the instance folder, which AutoModpack creates on the first start and keeps your comments in. Most players never need to open it, because the [in-game screens](../managing-modpacks) cover the common cases. Restart the game after you edit it.
 
-The file is standard TOML: comments start with `#` and options are `key = value`. Comments and formatting are preserved when AutoModpack updates the file.
+## Settings
 
-## Editing the file
-
-| Setting | Default | Description |
-|---|---|---|
-| `update-selected-modpack-on-launch` | `true` | Fetches and applies the selected pack during launch, before the game loads it. When false, launch loads the current state and contacts the server only when you join. See [client updates](../how-it-works/client-updates). |
-| `self-updater` | `false` | Checks Modrinth on its own for AutoModpack updates. Turning this off does not affect modpack installs. |
-| `sync-automodpack-version` | `true` | Matches the AutoModpack version the server runs, updating or downgrading from Modrinth as needed. On a server where the modpack is optional, this happens only after you accept the modpack offer. |
-| `sync-versions` | `true` | Lets AutoModpack switch the launcher instance to the versions the server publishes (loader, loader version, and Minecraft version). Applies on Prism, MultiMC forks, and Pandora; see [launcher compatibility](../compatibility/launchers#version-sync-and-switching). |
-| `play-music` | `true` | Plays music while a download runs in-game. |
-| `show-modpack-settings-button` | `true` | Shows the "Modpacks" button on the multiplayer screen. It opens the installed-pack list, where players manage the pack and pick optional [groups](server-config#groups). |
-| `auto-prune-storage` | `true` | Automatically prunes old instance timeline snapshots and unreachable cached files after updates or removals. Can also be toggled in **Timeline & Storage**. |
-| `auto-prune-days` | `30` | Days to keep timeline snapshots before auto-pruning (always keeps at least the last 10 snapshots). |
-| `pinned-mod-ids` | `[]` | Mod ids this instance always loads from its own `mods` folder. See below. |
-
-## Trusting a modpack
-
-When an update from a pack you have not trusted brings mod jars that are not on Modrinth or CurseForge, AutoModpack does not install it while the game starts. It waits until you join the server and shows a warning screen with a short countdown. On that screen you can tick **Trust this modpack from now on**. Trust is saved for that one pack.
-
-What later updates do depends on trust and on `update-selected-modpack-on-launch`:
-
-| | Launch setting on | Launch setting off |
-|---|---|---|
-| Not trusted | Updates with only Modrinth and CurseForge mods install when the game starts. Other updates wait for the warning screen when you join. | Updates wait until you join. Updates with other mods show the warning screen. |
-| Trusted | Updates install when the game starts. A first install or a manual version switch still asks you first. After a launch install that changed or removed files, a **Pack updated while starting** button on the title screen opens what changed. | Updates wait until you join and install without the warning. |
-
-Trust lasts 90 days past the last update this computer installed. After 90 days without one, the pack is untrusted on its next check or update, even if the server kept updating while you were away. This way a dead server or a lost domain cannot later slip in jars that bypass the warning screen. Tick the box on the warning screen to trust it again. To stop trusting a pack, open its **Modpack Settings** and press **Untrust modpack**. A pack installed from an install [bootstrap file](../how-it-works/files-on-disk#bootstrap), made with `/automodpack host bootstrap install`, starts out trusted.
-
-## Pinned mods
-
-A player who wants to run their own version of a mod adds its id to `pinned-mod-ids`. AutoModpack still syncs the pack's copy into the managed storage but does not load it, so the instance's own jar wins.
-
-Matching covers `modId` and `provides`. A pin with no matching jar does nothing. The pack may genuinely need the version it ships, so a pin can break a pack; that is between the player and the pack. Restart to apply changes.
+| Setting (default) | What it does |
+| --- | --- |
+| `update-selected-modpack-on-launch` (`true`) | Checks for updates at every game start and installs them before the game loads. `false` updates on join instead. See [updates](../players#updates). |
+| `self-updater` (`false`) | Updates AutoModpack from Modrinth to a newer stable release while no pack is active. |
+| `sync-automodpack-version` (`true`) | Installs the AutoModpack version the server runs, newer or older, from Modrinth. |
+| `sync-versions` (`true`) | Switches the instance to the Minecraft version and mod loader the pack needs on [some launchers](../compatibility/launchers). |
+| `play-music` (`true`) | Plays music during a download. The music button on the download screen also turns it off. |
+| `show-modpack-settings-button` (`true`) | Shows the **Modpacks** button on the multiplayer screen. The config button in your mod list opens the same screen. |
+| `auto-prune-storage` (`true`) | Deletes old timeline snapshots and unused cached files after an update, deactivation, or removal. **Timeline & Storage** has the same switch. |
+| `auto-prune-days` (`30`) | Deletes snapshots older than this many days, always keeping the newest 10. |
+| `pinned-mod-ids` (`[]`) | Mod ids this instance loads from its own `mods` folder. See [pinned mods](../managing-modpacks#pinned-mods). |

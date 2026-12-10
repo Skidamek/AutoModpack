@@ -1,47 +1,57 @@
 # Commands
 
- Assume all commands below are prefixed with `/automodpack`, `/amp` is a shorthand for `/automodpack`. Commands run on the server console or in-game with operator permission level 3.
+All commands start with `/automodpack`, and the short form `/amp` does the same thing, in the server console or in game. `/automodpack` alone shows the version and a short list of commands, and anyone can run it. Every other command needs operator level 3, the same level as `/ban`. Most commands run in the background, so the answer can take a moment, and results of publishes, reverts, and hosting changes are also shown to the other operators.
 
 ## Publishing
 
-- `generate` - Publishes a new generation when the pack files or rules changed. A changed `waiting-music.ogg` is published too, even when the pack content is otherwise the same.
-- `generate notes <text...>` - Publishes a generation with patch notes.
-- `generate preview [notes <text...>]` - Builds the next generation and reports what would change, without publishing.
-- `generate if-content <content-token> [notes <text...>]` - Publishes only while the content still matches the given token, so a scripted publish cannot race a manual change.
-- `generate history` - Prints the newest hundred journal entries with sequence number, date, change summary, and patch notes.
-- `generate revert <seq>` - Previews a rollback to journal sequence `<seq>`.
-- `generate revert <seq> confirm [notes <text...>]` - Publishes the selected old state as a new generation.
-- `generate replace-notes [<text...>]` - Replaces the patch notes of the current generation without publishing a new one. Without `<text...>` it reads and clears the same `patch-notes.md` file. Empty notes are refused.
-- `generate storage` - Reports how many bytes the journal and the object store hold.
-- `generate export-http [--all] <directory>` - Writes the URL-contract tree (`head`, `journal`, `objects/<sha1>`) as byte-for-byte copies of the hosted files, ready for any static HTTPS host. Objects Modrinth or CurseForge still serve themselves are left out; `--all` keeps every object in the tree. The command reports what was exported, omitted, and unresolvable. Works in every connection mode and never deletes anything from the directory.
-- `generate storage collect confirm` - Deletes every object the current generation does not serve. Older generations stay listed in the journal but can no longer be restored.
+[Publishing updates](publishing) explains these in more detail.
 
-Patch notes for the next publish can also be written to `automodpack/host-modpack/patch-notes.md`; the file is read and cleared when a generation publishes. Publishing, rollbacks, and storage are explained in [generations](how-it-works/generations).
-
-## Hosting
-
-- `host` - Hosting status.
-- `host start`, `stop`, `restart` - Control the modpack host.
-- `host activity` - Shows modpack request activity since startup: totals, recent transfers, in-flight downloads; hover for per-player stats.
-- `host fingerprint` - Prints the [certificate fingerprint](security#how-clients-verify-a-server) of the modpack host.
-- `host fingerprint dns <minecraft-hostname>` - Prints a DNSSEC record that lets clients verify a self-signed certificate automatically.
-- `host bootstrap pin <origin> [name <server-name>]` - Writes `automodpack/automodpack-bootstrap.exported.json` with a certificate pin when clients need one, for distributing to clients. The optional server name also adds the pack to the client's server list.
-- `host bootstrap install <origin> [endpoint <endpoint> <connection-mode>] [name <server-name>]` - Writes an install export with the published pack, a provisioning secret, and the endpoint clients download from. Put an address with a port in quotes, for example `host bootstrap install "play.example.com:25565"`.
-
-Without an explicit `endpoint`, the export advertises `advertised-endpoint-host` and `advertised-endpoint-port` when they are set. Otherwise the host is the origin, and the port follows the connection mode: HOLEPUNCH uses the Minecraft port, MAGIC uses `bind-port` when set and the Minecraft port otherwise, and HTTP requires `bind-port`. An explicit `endpoint` always wins.
-
-Both bootstrap exports contain trust data or a provisioning secret. Treat them like credentials; anyone holding one can provision themselves onto your pack. See [bootstrap files](how-it-works/files-on-disk#bootstrap) for how clients import them.
-
-## Inviting players
-
-- `invite <minecraft-address>` - Prints copyable join addresses for players. With local TLS it prints the pinned AutoModpack address, the plain Minecraft address, and the `host bootstrap install` command for one-file setup. When `disable-internal-tls` is on, it prints the plain address and says there is no AutoModpack fingerprint to pin. When the advertised endpoint is served by a reverse proxy or tunnel, it prints the plain address and says clients verify against that front-end's certificate.
-
-## Configuration
-
-- `config reload` - Reloads the server config. When connection settings changed, it tells you to run `host restart` to apply them.
+| Command | What it does |
+| --- | --- |
+| `/automodpack generate [notes <text>]` | Publishes the pack, optionally with patch notes. Players get the new version on their next start or join. |
+| `/automodpack generate preview [notes <text>]` | Shows what a publish would change, file by file, without publishing. |
+| `/automodpack generate if-content <token> [notes <text>]` | Publishes only if the files still match the token a preview printed. |
+| `/automodpack generate history` | Lists the newest 100 versions with their number, date, changes, and the first line of their notes. |
+| `/automodpack generate revert <number>` | Shows what going back to that version would change. |
+| `/automodpack generate revert <number> confirm [notes <text>]` | Publishes that version's content as a new version, which players get like any update. |
+| `/automodpack generate replace-notes [<text>]` | Replaces the notes of the current version. Without text, it uses `automodpack/host-modpack/patch-notes.md`. |
+| `/automodpack generate storage` | Shows how much disk space the published versions use. |
+| `/automodpack generate storage collect confirm` | Deletes files that only older versions use. Those versions stay in the history, but you can no longer revert to them. |
+| `/automodpack generate export-http [--all] <folder>` | Copies the pack to a folder a web server can serve, see [static hosting](hosting#static-hosting). `--all` goes before the folder and also copies the files players get from Modrinth and CurseForge. It runs only while `[secrets] validate` is `false`. |
 
 ## Groups
 
-- `groups` - Lists configured categories and groups with their selection modes, dependencies, and published file counts and sizes.
-- `groups <group-id>` - Shows one group's settings, category, dependencies, file rules, and published files.
-- `groups import [folder]` - Creates `[groups.<id>]` entries in `server.toml` for undeclared non-empty directories under `automodpack/host-modpack/`. Pass `folder` to import one directory. Deleting a folder later does not remove the group; remove its `[groups.<id>]` block from `server.toml` and run `generate`.
+| Command | What it does |
+| --- | --- |
+| `/automodpack groups` | Lists all groups and categories with their selection, platforms, file count, and size, and marks groups whose folder is missing or empty. |
+| `/automodpack groups <id>` | Shows one group in full: its settings, `requires`, `conflicts`, rules, and every published file. |
+| `/automodpack groups import [<folder>]` | Adds a `[groups.<id>]` table to `server.toml` for every folder in `automodpack/host-modpack/` that has files but no group, or for the one folder you name, even when it is empty. |
+
+`groups import` reloads the config but does not publish, so run `/automodpack generate` after it. To remove a group, delete its table from `server.toml` and publish.
+
+## Hosting
+
+| Command | What it does |
+| --- | --- |
+| `/automodpack host` | Shows whether the modpack host is running. |
+| `/automodpack host start` | Starts the modpack host, for example after it failed or after `stop`. |
+| `/automodpack host stop` | Stops the modpack host, and players cannot download until you start it again. |
+| `/automodpack host restart` | Restarts the modpack host, which applies changed connection settings. |
+| `/automodpack host activity` | Shows recent downloads: requests, data sent, players, and running transfers. |
+| `/automodpack host fingerprint` | Shows the fingerprint of the server's certificate, which players use on the verification screen. |
+| `/automodpack host fingerprint dns <hostname>` | Prints the [DNS record](security#dns-record) for the hostname players type, without a port. |
+| `/automodpack invite <address>` | Prints a [pinned address](security#pinned-address), the join address with the fingerprint built in. |
+| `/automodpack host bootstrap pin <address>` | Writes a pin bootstrap file, see [bootstrap files](hosting#bootstrap-files). |
+| `/automodpack host bootstrap install <address>` | Writes an install bootstrap file, which sets up a player's game and installs the pack on the next start. |
+
+The fingerprint commands and `invite` need the modpack host running with its own TLS. With `disable-internal-tls`, or when something else serves the pack, `invite` prints only the plain address.
+
+Put an address with a port in quotes, like `"play.example.com:25566"`. Both `bootstrap` commands accept `name <server name>` at the end, and `bootstrap install` also accepts `endpoint "<host:port>" <mode>` before it, which sets the download address and its [connection mode](hosting#connection-modes). [Bootstrap files](hosting#bootstrap-files) explains the rest.
+
+## Config
+
+`/automodpack config reload` reads `server.toml` again and tells you when a changed setting also needs `/automodpack host restart`.
+
+## In single player and LAN
+
+In a single-player world, the commands work when cheats are on. To share a pack from a world, the **Hosting** button on the **Open to LAN** screen is easier, see [LAN worlds](hosting#lan-worlds).
