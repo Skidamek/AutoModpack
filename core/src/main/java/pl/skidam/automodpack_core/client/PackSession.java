@@ -369,7 +369,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	// --- the preload launch apply: decide, apply, and own the restart tail ---
 
 	/** Applies the selected pack during launch, then closes the session, as every launch exit did. */
-	void applyLaunch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) {
+	void applyLaunch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) throws Exception {
 		try {
 			launch(applyFirstInstall, offline, needsWork);
 		} finally {
@@ -377,7 +377,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 	}
 
-	private void launch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) {
+	private void launch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) throws Exception {
 		try {
 			LaunchDecision decision = decideLaunch(applyFirstInstall, offline, needsWork);
 			if (decision.action() == ApplyPolicy.LaunchAction.APPLY) {
@@ -400,21 +400,13 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			UpdateRecovery.handoffToHelper(e);
 			new ReLauncher(UpdateType.UPDATE, apply.lastChangelogs()).restart(true);
 		} catch (MissingGenerationContentException e) {
-			try {
-				BootRecovery.forgetUnresolvableModpack(storage, e);
-			} catch (IOException recoveryFailure) {
-				recoveryFailure.addSuppressed(e);
-				PreloadErrors.error(LOGGER, LAUNCH_FAILURE, recoveryFailure);
-			}
+			BootRecovery.forgetUnresolvableModpack(storage, e);
 		} catch (Exception e) {
 			PreloadErrors.error(LOGGER, LAUNCH_FAILURE, e);
-		} finally {
-			try {
-				projectionLoader.loadSelectedActiveProjection();
-			} catch (Exception e) {
-				PreloadErrors.error(LOGGER, "Failed to load the active modpack projection after launch apply", e);
-			}
 		}
+		// A failed apply keeps the previous projection, so the game still boots with it. A projection that cannot load
+		// crashes the boot, as it does when no apply ran.
+		projectionLoader.loadSelectedActiveProjection();
 	}
 
 	/**
