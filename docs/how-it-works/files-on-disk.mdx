@@ -10,6 +10,10 @@ The one-shot client drop-in is `~/automodpack/automodpack-bootstrap.json`. Put a
 
 `/automodpack host bootstrap pin` and `/automodpack host bootstrap install` write `~/automodpack/automodpack-bootstrap.exported.json`. Copy that file to clients as `automodpack-bootstrap.json`. It is never imported by the instance that wrote it, so running the command on a logical server does not reroute the same instance. An install export contains a provisioning secret, so treat it like a credential.
 
+The export adds a certificate pin only when a player's first connection would otherwise ask them to confirm the fingerprint. When the certificate is signed by a public authority for the address players type, or a published [AMP1 record](../security#dnssec-amp1) matches it, the file has no pin, so certificate renewals keep working. When AutoModpack TLS is terminated by a reverse proxy or tunnel, the export connects to the advertised endpoint and checks the certificate it presents there. If no public authority or AMP1 record vouches for that certificate, the export pins it only when it is the server's own certificate from `automodpack/credentials/certificate.crt`. Any other certificate is refused, because the server cannot prove the certificate it saw is the real one. The command tells you which case applied.
+
+A pin is enforced on every later connection. If you change a pinned certificate, every player who imported the file is locked out until they remove the pin or import a new file. The `fingerprint` field is optional in a file you write by hand: without it, the first connection follows the normal [verification order](../security#how-clients-verify-a-server), and the player confirms the fingerprint when they join if nothing else vouches for the server.
+
 ## You edit these
 
 | Path | Role |
