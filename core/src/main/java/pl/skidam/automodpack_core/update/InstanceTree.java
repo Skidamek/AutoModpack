@@ -18,7 +18,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -219,22 +218,41 @@ public final class InstanceTree {
 		if (fields.files == null || fields.tombstones == null || removed == null) {
 			throw new IllegalArgumentException("Snapshot tree is incomplete");
 		}
-		Map<Key, TrackedFile> files = new HashMap<>();
-		for (TrackedFile file : base) files.put(file.key(), file);
-		for (ClientStorageJsons.FileKeyFields gone : removed) {
-			if (gone == null) throw new IllegalArgumentException("Snapshot removes a missing row");
-			Key key = new Key(root(gone.root), gone.overlayPackId, present(gone.path));
-			if (files.remove(key) == null) {
-				throw new IllegalArgumentException("Snapshot removes a row its parent does not track: " + key.path());
+		// The parent is sorted and unique and a line names few rows, so one merge walk replaces re-keying and re-sorting
+		// every parent row. Receipt (TimelineScaleBenchTest): reading 60 snapshots of 4,000 rows went from 192 to 25 ms.
+		List<Key> gone = new ArrayList<>(removed.size());
+		for (ClientStorageJsons.FileKeyFields row : removed) {
+			if (row == null) throw new IllegalArgumentException("Snapshot removes a missing row");
+			gone.add(new Key(root(row.root), row.overlayPackId, present(row.path)));
+		}
+		gone.sort(Key.ORDER);
+		List<TrackedFile> rows = new ArrayList<>(fields.files.size());
+		for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.files) rows.add(tracked(row));
+		rows.sort(FILE_ORDER);
+		for (int index = 1; index < rows.size(); index++) {
+			if (FILE_ORDER.compare(rows.get(index - 1), rows.get(index)) == 0) {
+				throw new IllegalArgumentException("Snapshot repeats a row: " + rows.get(index).path());
 			}
 		}
-		Set<Key> written = new HashSet<>();
-		for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.files) {
-			TrackedFile file = tracked(row);
-			if (!written.add(file.key())) throw new IllegalArgumentException("Snapshot repeats a row: " + file.path());
-			files.put(file.key(), file);
+		List<TrackedFile> merged = new ArrayList<>(base.size() + rows.size());
+		int nextGone = 0;
+		int nextRow = 0;
+		for (TrackedFile file : base) {
+			while (nextRow < rows.size() && FILE_ORDER.compare(rows.get(nextRow), file) < 0) {
+				merged.add(rows.get(nextRow++));
+			}
+			if (nextGone < gone.size() && compare(gone.get(nextGone), file) < 0) throw untracked(gone.get(nextGone));
+			boolean dropped = nextGone < gone.size() && compare(gone.get(nextGone), file) == 0;
+			if (dropped) nextGone++;
+			if (nextRow < rows.size() && FILE_ORDER.compare(rows.get(nextRow), file) == 0) {
+				merged.add(rows.get(nextRow++));
+			} else if (!dropped) {
+				merged.add(file);
+			}
 		}
-		InstanceTree tree = of(identity(fields), new ArrayList<>(files.values()));
+		while (nextRow < rows.size()) merged.add(rows.get(nextRow++));
+		if (nextGone < gone.size()) throw untracked(gone.get(nextGone));
+		InstanceTree tree = new InstanceTree(null, identity(fields), List.copyOf(merged));
 		if (proven) {
 			tree.sha1 = recordedSha1;
 			return tree;
@@ -243,6 +261,17 @@ public final class InstanceTree {
 			throw new IllegalArgumentException("Snapshot tree does not match its recorded hash " + recordedSha1);
 		}
 		return tree;
+	}
+
+	private static int compare(Key key, TrackedFile file) {
+		int byRoot = Integer.compare(key.root().ordinal(), file.root().ordinal());
+		if (byRoot != 0) return byRoot;
+		int byPack = key.overlayPackId().compareTo(file.overlayPackId());
+		return byPack != 0 ? byPack : key.path().compareTo(file.path());
+	}
+
+	private static IllegalArgumentException untracked(Key key) {
+		return new IllegalArgumentException("Snapshot removes a row its parent does not track: " + key.path());
 	}
 
 	/**

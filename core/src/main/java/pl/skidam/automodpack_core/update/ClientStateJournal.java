@@ -112,8 +112,8 @@ public final class ClientStateJournal {
 
 	/**
 	 * Under the mutation lock, one operation reads the timeline once and shares that instance: its own writes keep it
-	 * current, and the lock keeps every other writer out. Receipt: one update opened it 7 times, and reading a 40-snapshot
-	 * timeline of 3,000-row trees costs ~220 ms.
+	 * current, and the lock keeps every other writer out. Receipt (TimelineScaleBenchTest): one update opened it 7 times,
+	 * and reading a 60-snapshot timeline of 4,000-row trees costs ~25 ms.
 	 */
 	public static ClientStateJournal open(ClientStorage storage) throws IOException {
 		ClientStateJournal held = ClientStorageMutation.held(storage, ClientStateJournal.class);
@@ -421,12 +421,24 @@ public final class ClientStateJournal {
 		return entries;
 	}
 
-	/** The root of the timeline's own bytes: every file hash every snapshot still names. */
+	/**
+	 * The root of the timeline's own bytes: every file hash every snapshot still names. Under the lock, the proven copy is
+	 * kept for the rest of the hold: an apply publishes its receipt before its first write and again after its snapshot,
+	 * and its snapshot reads the timeline too. Receipt (TimelineScaleBenchTest, 60 snapshots of 4,000 files): with the
+	 * fold merging each line, an apply went from 695 to 145 ms.
+	 */
 	static GcRoot root(ClientStorage storage) {
 		return retained -> {
+			ClientStateJournal held = ClientStorageMutation.held(storage, ClientStateJournal.class);
+			if (held == null || held.writeFailed) {
+				Path file = storage.stateHistoryJournalFile();
+				held = new ClientStateJournal(file, log(file), readForCollection(file));
+				ClientStorageMutation.keep(storage, ClientStateJournal.class, held);
+			}
+			List<Snapshot> snapshots = held.entries();
 			// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
 			Map<String, Long> pinned = new HashMap<>();
-			for (Snapshot snapshot : readForCollection(storage.stateHistoryJournalFile())) {
+			for (Snapshot snapshot : snapshots) {
 				for (TrackedFile file : snapshot.tree().files()) {
 					Long known = pinned.get(file.sha1());
 					if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
