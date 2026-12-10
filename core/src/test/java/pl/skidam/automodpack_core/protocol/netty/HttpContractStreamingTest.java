@@ -2,6 +2,9 @@ package pl.skidam.automodpack_core.protocol.netty;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -9,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -17,14 +21,17 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
+import io.airlift.compress.zstd.ZstdCompressor;
+import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.embedded.EmbeddedChannel;
 
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.WireCodec;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** Streaming identity bodies, held pipelines and dropped clients. */
+/** Streaming identity and zstd bodies, held pipelines and dropped clients. */
 class HttpContractStreamingTest extends HttpContractFixtures {
 	@Test
 	void aPipelinedRequestWaitsForTheStreamingIdentityBodyToFinish() throws Exception {
@@ -207,5 +214,50 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		}
 		assertFalse(channel.isActive(), "the stall fuse must close the connection");
 		readers.shutdownNow();
+	}
+
+	@Test
+	void aZstdTakeStreamsOneIndependentFramePerWrite() throws Exception {
+		// Incompressible bytes in one client-sized take: the stream encoder held all of it back and sent one 4 MiB write.
+		byte[] body = new byte[NetUtils.WIRE_CHUNK_BYTES];
+		new Random(7).nextBytes(body);
+		Path object = tempDir.resolve("zstd.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		EmbeddedChannel channel = new EmbeddedChannel(
+				new HttpContractHandler(serverWithObject(hash, object, body.length), Runnable::run, false));
+		channels.add(channel);
+		String take = request("/objects/" + hash, "Accept-Encoding: zstd", "Range: bytes=0-" + (body.length - 1));
+		channel.writeInbound(Unpooled.wrappedBuffer(take.getBytes(StandardCharsets.UTF_8)));
+		settle(channel);
+
+		ByteArrayOutputStream wire = new ByteArrayOutputStream();
+		int bodyWrites = -1;
+		// One slice's worst-case frame plus its chunk size line, CRLF and the final chunk.
+		int writeBound = new ZstdCompressor().maxCompressedLength(NetUtils.STREAM_WRITE_BYTES) + 16;
+		Object message;
+		while ((message = channel.readOutbound()) != null) {
+			ByteBuf write = (ByteBuf) message;
+			try {
+				if (bodyWrites >= 0) {
+					assertTrue(
+							write.readableBytes() <= writeBound,
+							"a zstd write must carry one slice, got " + write.readableBytes() + " bytes");
+				}
+				bodyWrites++;
+				byte[] bytes = new byte[write.readableBytes()];
+				write.readBytes(bytes);
+				wire.writeBytes(bytes);
+			} finally {
+				write.release();
+			}
+		}
+		byte[] response = wire.toByteArray();
+		assertTrue(headOf(response).startsWith("HTTP/1.1 206 Partial Content\r\n"), headOf(response));
+		assertTrue(headOf(response).contains("Content-Encoding: zstd\r\n"), headOf(response));
+		assertEquals(body.length / NetUtils.STREAM_WRITE_BYTES, bodyWrites, "one write per slice");
+		try (InputStream decoded = WireCodec.ZSTD.unwrap(new ByteArrayInputStream(deframe(response)))) {
+			assertArrayEquals(body, decoded.readAllBytes(), "the client decoder reads the frames back to back");
+		}
 	}
 }

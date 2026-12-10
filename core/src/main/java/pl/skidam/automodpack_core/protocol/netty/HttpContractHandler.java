@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import io.airlift.compress.zstd.ZstdCompressor;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
@@ -59,10 +60,19 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	// The cap on heads held while a body streams: the client's whole 2048-request pipeline at ~250 bytes each fits.
 	private static final int MAX_HELD_REQUEST_BYTES = 512 * 1024;
 
-	// One input chunk plus one output frame is a response's resident encoding state.
+	// One input chunk plus one output frame is a gzip response's resident encoding state.
 	private static final int COMPRESS_INPUT_CHUNK = 256 * 1024;
-	private static final ThreadLocal<byte[]> COMPRESS_INPUT_BUFFERS = ThreadLocal
-			.withInitial(() -> new byte[COMPRESS_INPUT_CHUNK]);
+	// zstd sends each write's slice as one independent frame; RFC 8878 decoders read frames back to back (aircompressor
+	// 2.0.3, 2.0.3-1 and 2.0.3-2 all decode 97 sliced jars). The stream encoder held back ~4 MiB of input, so a 4 MiB
+	// take left as one write that outlived the stall fuse on slow uplinks. Receipt over those 96 MiB, warm, one thread:
+	// ratio 1.0695x to 1.0657x, 360 vs 332 MB/s on pure-Java 17, ~1.1 GB/s through the fork's native libzstd on Java
+	// 22+, whose first call prints a restricted-method warning unless the JVM runs with
+	// --enable-native-access=ALL-UNNAMED.
+	private static final ZstdCompressor ZSTD_SLICES = new ZstdCompressor();
+	private static final ThreadLocal<byte[]> SLICE_INPUT_BUFFERS = ThreadLocal
+			.withInitial(() -> new byte[STREAM_WRITE_BYTES]);
+	private static final ThreadLocal<byte[]> SLICE_FRAME_BUFFERS = ThreadLocal
+			.withInitial(() -> new byte[ZSTD_SLICES.maxCompressedLength(STREAM_WRITE_BYTES)]);
 	private static final long FUSE_TICK_SECONDS = 15;
 	// A keep-alive lane can outlive a ban or whitelist change; re-running the server-thread player check every 30 s bounds that window without a hop per request.
 	private static final long PLAYER_RECHECK_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(30);
@@ -349,7 +359,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		// Plain negotiation: a known offer encodes the body; no header, an unknown or q-zeroed offer, or HTTP/1.0 means
 		// identity. The resume contract stays in Content-Range. Receipt: zstd -3 over 183 real jars (188 MiB) gives
-		// 1.16x (gzip 1.13x), worth ~14% of served bytes, while compression CPU (~500 MB/s) far outruns any drain.
+		// 1.16x (gzip 1.13x), worth ~14% of served bytes, while zstd slices (~360 MB/s per reader on pure-Java 17)
+		// outrun a gigabit drain.
 		WireCodec codec = head.http11() && head.acceptEncoding() != null ? WireCodec.negotiate(head.acceptEncoding())
 				: null;
 		if (head.method().equals("HEAD")) {
@@ -405,7 +416,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		if (codec == null) {
 			body = Unpooled.wrappedBuffer(document.raw(), (int) offset, (int) length);
 		} else {
-			body = chunkedFrame(ctx, document.encoded(codec));
+			byte[] encoded = document.encoded(codec);
+			body = chunkFrame(ctx, encoded, encoded.length, true);
 		}
 		tracker.complete(span, statusNumber(status), body.readableBytes());
 		ByteBuf headBuf = responseHead(
@@ -418,15 +430,24 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		return false;
 	}
 
-	/** One cached compressed body as a single chunk, so an encoded document response needs no compressor state. */
-	private static ByteBuf chunkedFrame(ChannelHandlerContext ctx, byte[] encoded) {
-		byte[] sizeLine = (Integer.toHexString(encoded.length) + "\r\n").getBytes(StandardCharsets.US_ASCII);
-		ByteBuf frame = ctx.alloc().buffer(sizeLine.length + encoded.length + CRLF.length + FINAL_CHUNK.length);
+	/** One HTTP chunk carrying {@code length} encoded bytes, closed by the final chunk when it ends the body. */
+	private static ByteBuf chunkFrame(ChannelHandlerContext ctx, byte[] encoded, int length, boolean last) {
+		byte[] sizeLine = (Integer.toHexString(length) + "\r\n").getBytes(StandardCharsets.US_ASCII);
+		ByteBuf frame = ctx.alloc().buffer(sizeLine.length + length + CRLF.length + (last ? FINAL_CHUNK.length : 0));
 		frame.writeBytes(sizeLine);
-		frame.writeBytes(encoded);
+		frame.writeBytes(encoded, 0, length);
 		frame.writeBytes(CRLF);
-		frame.writeBytes(FINAL_CHUNK);
+		if (last) frame.writeBytes(FINAL_CHUNK);
 		return frame;
+	}
+
+	private static void readFully(FileChannel channel, byte[] target, int length, long position) throws IOException {
+		ByteBuffer buffer = ByteBuffer.wrap(target, 0, length);
+		while (buffer.hasRemaining()) {
+			if (channel.read(buffer, position + buffer.position()) < 0) {
+				throw new IOException("File ended before the response was fully streamed");
+			}
+		}
 	}
 
 	record RequestHead(
@@ -574,7 +595,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		// Both cross threads: the open and the close run off the loop, and the loop aborts a stream a read task drives.
 		private volatile FileChannel file; // opened off the loop before the head is promised
-		private volatile OutputStream compressor; // the codec's stream: read tasks write it while reading, the loop closes it when idle
+		private volatile OutputStream compressor; // gzip's stream: read tasks write it while reading, the loop closes it when idle
 		private ExposedByteArrayOutputStream frames; // its sink, drained on every emitted frame; read tasks only
 		private long flushed; // compressed wire bytes emitted so far; read tasks only
 		private long fileRemaining; // loop mirror of the file bytes left
@@ -737,16 +758,28 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 					consumed = chunk;
 					last = remaining == chunk;
 					wireBytes = chunk;
+				} else if (codec == WireCodec.ZSTD) {
+					int chunk = (int) Math.min((long) STREAM_WRITE_BYTES, remaining);
+					byte[] input = SLICE_INPUT_BUFFERS.get();
+					readFully(channel, input, chunk, position);
+					byte[] frame = SLICE_FRAME_BUFFERS.get();
+					int frameLength = ZSTD_SLICES.compress(input, 0, chunk, frame, 0, frame.length);
+					consumed = chunk;
+					last = remaining == chunk;
+					flushed += frameLength;
+					tracker.progress(span, flushed);
+					out = chunkFrame(ctx, frame, frameLength, last);
+					wireBytes = out.readableBytes();
 				} else {
 					if (compressor == null) {
-						// One continuous zstd stream per response: size small files tightly so 2 KiB configs do not allocate 512 KiB.
+						// One continuous gzip stream per response: size small files tightly so 2 KiB configs do not allocate 512 KiB.
 						int initialCapacity = (int) Math.max(4096, Math.min(remaining + 1024, STREAM_WRITE_BYTES));
 						frames = new ExposedByteArrayOutputStream(initialCapacity);
 						compressor = codec.wrap(frames);
 					}
 					consumed = 0;
 					last = false;
-					byte[] inputChunk = COMPRESS_INPUT_BUFFERS.get();
+					byte[] inputChunk = SLICE_INPUT_BUFFERS.get();
 					do {
 						int chunk = (int) Math.min((long) COMPRESS_INPUT_CHUNK, remaining - consumed);
 						ByteBuffer input = ByteBuffer.wrap(inputChunk, 0, chunk);
@@ -762,14 +795,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 					} while (!last && frames.size() < STREAM_WRITE_BYTES);
 					int frameLength = frames.size();
 					flushed += frameLength;
-					byte[] sizeLine = (Integer.toHexString(frameLength) + "\r\n").getBytes(StandardCharsets.US_ASCII);
-					wireBytes = sizeLine.length + frameLength + CRLF.length + (last ? FINAL_CHUNK.length : 0);
-					// Copy directly from the internal buffer into one pooled Netty ByteBuf, avoiding frames.toByteArray().
-					out = ctx.alloc().buffer((int) wireBytes);
-					out.writeBytes(sizeLine);
-					out.writeBytes(frames.buffer(), 0, frameLength);
-					out.writeBytes(CRLF);
-					if (last) out.writeBytes(FINAL_CHUNK);
+					out = chunkFrame(ctx, frames.buffer(), frameLength, last);
+					wireBytes = out.readableBytes();
 					frames.reset();
 				}
 				ByteBuf finalOut = out;
