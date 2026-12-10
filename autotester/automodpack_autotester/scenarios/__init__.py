@@ -92,7 +92,7 @@ def list_scenarios() -> list[ScenarioSpec]:
 
 
 def _load_all() -> None:
-    from . import atlas, characterize, compat, edge, faults, gate, groups, offline, release, transport  # noqa: F401
+    from . import atlas, characterize, compat, edge, faults, gate, groups, offline, release, transport, upgrade  # noqa: F401
 
 
 # --- Shared AutoModpack UI / sync flow helpers ---
