@@ -295,7 +295,6 @@ public final class OfflineRepair {
 		}
 		rows.sort(
 				Comparator.comparingInt((UpdatePlan.FileEdit file) -> file.root().ordinal())
-						.thenComparing(UpdatePlan.FileEdit::overlayPackId)
 						.thenComparing(UpdatePlan.FileEdit::relativePath));
 		return new RepairWork(List.copyOf(rows), repairedCas, repairedFiles, resets, archived);
 	}

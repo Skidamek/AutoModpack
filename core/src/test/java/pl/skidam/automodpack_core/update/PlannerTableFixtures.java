@@ -337,12 +337,6 @@ final class PlannerTableFixtures {
 		return files;
 	}
 
-	static Map<FileKey, FileState> withoutOverlays(Map<FileKey, FileState> files) {
-		Map<FileKey, FileState> filtered = new LinkedHashMap<>();
-		files.forEach((key, value) -> { if (key.root() != Root.OVERLAY) filtered.put(key, value); });
-		return filtered;
-	}
-
 	static SelectedModpackTarget target(ClientStorage storage, Map<String, String> files, SelectedModpackTarget parent)
 			throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();

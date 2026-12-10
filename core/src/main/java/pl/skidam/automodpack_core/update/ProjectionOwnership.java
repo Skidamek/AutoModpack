@@ -84,7 +84,7 @@ public final class ProjectionOwnership {
 		}
 		unprotectProjection();
 		InstanceTree.TrackedFile bundle = target
-				.file(UpdatePlan.Root.GAME_DIR, "", ModpackPathPolicy.generatedBundlePath());
+				.file(UpdatePlan.Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath());
 		storage.writeActiveState(
 				new ActivePointer(
 						document, applied,

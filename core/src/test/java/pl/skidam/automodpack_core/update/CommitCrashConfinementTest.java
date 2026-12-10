@@ -94,8 +94,8 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 								Root.PROJECTION, "config/kept.txt", OperationType.INSTALL_OBJECT, kept,
 								bytes("kept\n").length, null),
 						PlanRows.operation(
-								Root.OVERLAY, "config/example-client.toml", OperationType.DELETE, null, -1, null)),
-				finalState(kept, PlanRows.projected(Root.OVERLAY, "config/example-client.toml", false, null, -1)));
+								Root.GAME_DIR, "config/example-client.toml", OperationType.DELETE, null, -1, null)),
+				finalState(kept, PlanRows.projected(Root.GAME_DIR, "config/example-client.toml", false, null, -1)));
 		IOException refused = assertThrows(IOException.class, () -> commit(storage, plan, target));
 		assertTrue(refused.getMessage().contains("no baseline"), refused.getMessage());
 		assertFalse(Files.exists(storage.activeDirectory()));
@@ -114,7 +114,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 						PlanRows.operation(
 								Root.PROJECTION, "config/kept.txt", OperationType.INSTALL_OBJECT, kept,
 								keptBytes.length, null)),
-				finalState(kept, PlanRows.projected(Root.OVERLAY, "config/kept.txt", false, null, -1)));
+				finalState(kept, PlanRows.projected(Root.GAME_DIR, "config/kept.txt", false, null, -1)));
 		OverlayRows.removeLegacy(storage, PACK, "config/stale.toml");
 		OverlayRows.removeLegacy(storage, PACK, "config/kept.txt");
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));

@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -408,17 +407,11 @@ class CrashAndMonotonicityPropertyTest {
 					context + " FileEdit model " + triple);
 
 			String path = "config/triple-" + triple + ".toml";
-			FileKey packA = new FileKey(Root.OVERLAY, "pack-a", path);
-			FileKey packB = new FileKey(Root.OVERLAY, "pack-b", path);
-			FileKey emptyPack = new FileKey(Root.OVERLAY, null, path);
-			FileKey emptyPackText = new FileKey(Root.OVERLAY, "", path);
-			assertNotEquals(packA, packB, context + ": two overlay packs never share a key");
-			assertEquals(2, Set.of(packA, packB).size(), context + ": distinct overlay keys stay distinct in a set");
-			assertEquals(emptyPack, emptyPackText, context + ": a null pack id is the empty pack id");
-			assertEquals(emptyPack.hashCode(), emptyPackText.hashCode(), context + ": equal keys share a hash");
-			assertNotEquals(packA, emptyPack, context + ": a named overlay pack is not the empty pack");
-			assertEqualityLaws(packA, packB, new FileKey(Root.GAME_DIR, path), context + " FileKey triple " + triple);
-			assertEqualityLaws(emptyPack, emptyPackText, packA, context + " FileKey equal triple " + triple);
+			FileKey game = new FileKey(Root.GAME_DIR, path);
+			FileKey projection = new FileKey(Root.PROJECTION, path);
+			assertNotEquals(game, projection, context + ": two roots never share a key");
+			assertEqualityLaws(
+					game, new FileKey(Root.GAME_DIR, path), projection, context + " FileKey triple " + triple);
 		}
 	}
 
@@ -462,10 +455,9 @@ class CrashAndMonotonicityPropertyTest {
 	}
 
 	private static FileEdit randomEdit(SplittableRandom random) {
-		Root root = Root.values()[random.nextInt(Root.values().length)];
-		String packId = root == Root.OVERLAY ? "pack-" + random.nextInt(3) : "";
+		Root root = random.nextBoolean() ? Root.GAME_DIR : Root.PROJECTION;
 		return new FileEdit(
-				root, packId, randomPath(random), random.nextBoolean() ? randomContent(random) : null,
+				root, randomPath(random), random.nextBoolean() ? randomContent(random) : null,
 				random.nextBoolean() ? randomContent(random) : null, random.nextBoolean() ? Boolean.TRUE : null,
 				UpdatePlan.PreservationProof.values()[random.nextInt(UpdatePlan.PreservationProof.values().length)],
 				random.nextBoolean() ? Boolean.TRUE : null, random.nextBoolean() ? Boolean.TRUE : null);
@@ -474,8 +466,7 @@ class CrashAndMonotonicityPropertyTest {
 	/** Same identity fields, different everything else: this row must equal its source. */
 	private static FileEdit twin(FileEdit edit, SplittableRandom random) {
 		return new FileEdit(
-				edit.root(), edit.overlayPackId(), edit.relativePath(),
-				random.nextBoolean() ? randomContent(random) : null,
+				edit.root(), edit.relativePath(), random.nextBoolean() ? randomContent(random) : null,
 				edit.after() == null ? null : new Content(edit.after().sha1(), edit.after().size()),
 				random.nextBoolean() ? Boolean.TRUE : Boolean.FALSE,
 				random.nextBoolean() ? UpdatePlan.PreservationProof.SERVER_LEDGER : null,
@@ -484,19 +475,15 @@ class CrashAndMonotonicityPropertyTest {
 
 	/** One identity field changes, so this row must never equal its source. */
 	private static FileEdit mutant(FileEdit edit, SplittableRandom random) {
-		return switch (random.nextInt(4)) {
+		return switch (random.nextInt(3)) {
 			case 0 -> new FileEdit(
-					edit.root() == Root.GAME_DIR ? Root.OVERLAY : Root.GAME_DIR, edit.overlayPackId(),
-					edit.relativePath(), null, edit.after(), null, null, null, null);
-			case 1 -> new FileEdit(
-					edit.root(), edit.overlayPackId() + "-other", edit.relativePath(), null, edit.after(), null, null,
-					null, null);
-			case 2 -> new FileEdit(
-					edit.root(), edit.overlayPackId(), edit.relativePath() + "-other", null, edit.after(), null, null,
-					null, null);
+					edit.root() == Root.GAME_DIR ? Root.PROJECTION : Root.GAME_DIR, edit.relativePath(), null,
+					edit.after(), null, null, null, null);
+			case 1 ->
+				new FileEdit(edit.root(), edit.relativePath() + "-other", null, edit.after(), null, null, null, null);
 			default -> new FileEdit(
-					edit.root(), edit.overlayPackId(), edit.relativePath(), null,
-					differentContent(edit.after(), random), null, null, null, null);
+					edit.root(), edit.relativePath(), null, differentContent(edit.after(), random), null, null, null,
+					null);
 		};
 	}
 
@@ -508,8 +495,7 @@ class CrashAndMonotonicityPropertyTest {
 	}
 
 	private static boolean editModel(FileEdit first, FileEdit second) {
-		return first.root() == second.root() && first.overlayPackId().equals(second.overlayPackId())
-				&& Objects.equals(first.relativePath(), second.relativePath())
+		return first.root() == second.root() && Objects.equals(first.relativePath(), second.relativePath())
 				&& Objects.equals(first.after(), second.after());
 	}
 

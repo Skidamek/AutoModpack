@@ -63,7 +63,7 @@ final class UpdateTransactionValidator {
 				if (drift.overlay()) throw new IOException("Client editable overlay changed after planning");
 				if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) requireSamePinnedIdentity(transaction);
 			}
-			validateFinalState(transaction.plan().files(), transaction.plan().modpackId());
+			validateFinalState(transaction.plan().files());
 			validateOperations(transaction, fileCache, sources);
 			requireDeleteBaselines(transaction);
 		} catch (IOException e) {
@@ -216,23 +216,18 @@ final class UpdateTransactionValidator {
 		}
 	}
 
-	private static String overlayPackId(Root root, String explicitPackId, String planModpackId) {
-		if (root != Root.OVERLAY) return "";
-		return explicitPackId != null && !explicitPackId.isEmpty() ? explicitPackId : planModpackId;
-	}
-
-	private void validateFinalState(List<FileEdit> entries, String modpackId) throws IOException {
+	private void validateFinalState(List<FileEdit> entries) throws IOException {
 		Set<Path> physicalTargets = new HashSet<>();
 		InstanceTree.Key previous = null;
 		for (FileEdit entry : entries) {
 			if (entry == null || entry.root() == null) throw new IOException("Incomplete projected final-state entry");
+			if (entry.root() == Root.OVERLAY) throw new IOException("A plan carries an overlay row");
 			String relative = normalizeOperationPath(entry.relativePath());
-			String overlayPack = overlayPackId(entry.root(), entry.overlayPackId(), modpackId);
-			Path physicalTarget = validateRootAndPath(entry.root(), relative, overlayPack);
+			Path physicalTarget = validateRootAndPath(entry.root(), relative);
 			if (!physicalTargets.add(physicalTarget)) {
 				throw new IOException("Projected entries alias the same physical target");
 			}
-			InstanceTree.Key key = new InstanceTree.Key(entry.root(), overlayPack, relative);
+			InstanceTree.Key key = new InstanceTree.Key(entry.root(), "", relative);
 			if (previous != null && InstanceTree.Key.ORDER.compare(previous, key) >= 0) {
 				throw new IOException("Projected final state is not uniquely ordered");
 			}
@@ -251,8 +246,8 @@ final class UpdateTransactionValidator {
 		return root == Root.GAME_DIR ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED;
 	}
 
-	Path validateRootAndPath(Root root, String relativePath, String currentModpackId) throws IOException {
-		Path rootDirectory = storage.root(root, currentModpackId).toAbsolutePath().normalize();
+	Path validateRootAndPath(Root root, String relativePath) throws IOException {
+		Path rootDirectory = storage.root(root).toAbsolutePath().normalize();
 		FileTrees.Confinement confinement = pathPass.computeIfAbsent(
 				rootDirectory, directory -> FileTrees.Confinement.under(
 						directory, rootTrust(root), root == Root.GAME_DIR ? storage.playerRedirects() : Set.of()));

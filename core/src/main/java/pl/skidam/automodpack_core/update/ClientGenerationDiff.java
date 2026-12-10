@@ -673,8 +673,7 @@ public final class ClientGenerationDiff {
 				FileKey spelling = spellings.get(index);
 				for (FileKey first : spellings.subList(0, index)) {
 					if (sameFiles.containsKey(first)) continue;
-					if (PathFold.sameFile(
-							storage.root(first.root(), modpackId), first.relativePath(), spelling.relativePath())) {
+					if (PathFold.sameFile(storage.root(first.root()), first.relativePath(), spelling.relativePath())) {
 						sameFiles.put(spelling, first);
 						break;
 					}

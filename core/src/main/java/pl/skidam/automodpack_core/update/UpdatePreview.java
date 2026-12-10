@@ -101,7 +101,7 @@ public final class UpdatePreview {
 		List<ChangeSet.Change> changes = new ArrayList<>();
 		for (UpdatePlan.FileEdit file : decision.files()) {
 			if (file.after() == null) continue;
-			String location = file.root().name() + (file.overlayPackId().isEmpty() ? "" : ":" + file.overlayPackId());
+			String location = file.root().name();
 			changes.add(
 					new ChangeSet.Change(
 							file.relativePath(), ChangeSet.Kind.PRESERVED,

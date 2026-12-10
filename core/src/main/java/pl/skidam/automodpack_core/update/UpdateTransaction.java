@@ -68,6 +68,11 @@ public final class UpdateTransaction {
 		if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan))) {
 			throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
 		}
+		UpdatePlan current = transaction.plan.withoutLegacyOverlayRows();
+		if (current != transaction.plan) {
+			transaction.plan = current;
+			transaction.planDigest = planDigest(current);
+		}
 		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
 			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null
 					|| transaction.restoreSeq < 1) {

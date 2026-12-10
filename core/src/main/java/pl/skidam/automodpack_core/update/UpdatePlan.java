@@ -139,6 +139,15 @@ public final class UpdatePlan {
 		return files.stream().anyMatch(FileEdit::hasWork);
 	}
 
+	/** The plan without the overlay rows an rc.7 journal still names: they are the player's and no apply writes them. */
+	UpdatePlan withoutLegacyOverlayRows() {
+		if (files.stream().noneMatch(file -> file.root() == Root.OVERLAY)) return this;
+		List<FileEdit> kept = files.stream().filter(file -> file.root() != Root.OVERLAY).toList();
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
+		return new UpdatePlan(
+				modpackId, packTarget(), kept, plannedClientConfig, restartReasons, conflicts, consequences);
+	}
+
 	UpdatePlan withOperations(List<FileEdit> remaining) {
 		Set<FileKey> owed = remaining.stream().map(FileEdit::key).collect(Collectors.toSet());
 		List<FileEdit> kept = new ArrayList<>(files.size());
@@ -192,7 +201,6 @@ public final class UpdatePlan {
 				.filter(file -> file.after() != null)
 				.sorted(
 						Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
-								.thenComparing(FileEdit::overlayPackId)
 								.thenComparing(FileEdit::relativePath))
 				.toList();
 	}
@@ -243,7 +251,13 @@ public final class UpdatePlan {
 	}
 
 	public enum Root {
-		PROJECTION, OVERLAY, GAME_DIR
+		PROJECTION,
+		/**
+		 * Only parsed: rc.7 plans and timeline snapshots name overlay rows, and their hashes cover them. A journal drops
+		 * these rows as it is read, and nothing writes them. Goes with the next journal and timeline schema version.
+		 */
+		OVERLAY,
+		GAME_DIR
 	}
 
 	public enum OperationType {
@@ -399,9 +413,9 @@ public final class UpdatePlan {
 	public static final class FileEdit {
 		public static final Comparator<FileEdit> ORDER = Comparator.comparing((FileEdit file) -> file.after() == null)
 				.thenComparingInt(file -> file.root().ordinal())
-				.thenComparing(FileEdit::overlayPackId)
 				.thenComparing(FileEdit::relativePath);
 		private Root root;
+		/** Only parsed: an rc.7 overlay row's pack, kept so that journal's plan digest still verifies. */
 		private String overlayPackId;
 		private String relativePath;
 		private Content before;
@@ -422,7 +436,7 @@ public final class UpdatePlan {
 			this(root, "", relativePath, before, after, beforeKnown, preservation, generatedCopy, landed);
 		}
 
-		public FileEdit(Root root, String overlayPackId, String relativePath, Content before, Content after,
+		private FileEdit(Root root, String overlayPackId, String relativePath, Content before, Content after,
 				Boolean beforeKnown, PreservationProof preservation, Boolean generatedCopy, Boolean landed) {
 			this.root = root;
 			this.overlayPackId = overlayPackId == null || overlayPackId.isEmpty() ? null : overlayPackId;
@@ -442,10 +456,6 @@ public final class UpdatePlan {
 
 		public Root root() {
 			return root;
-		}
-
-		public String overlayPackId() {
-			return overlayPackId == null ? "" : overlayPackId;
 		}
 
 		public String relativePath() {
@@ -477,7 +487,7 @@ public final class UpdatePlan {
 		}
 
 		public FileKey key() {
-			return new FileKey(root, overlayPackId(), relativePath);
+			return new FileKey(root, relativePath);
 		}
 
 		public boolean hasWork() {
@@ -522,28 +532,19 @@ public final class UpdatePlan {
 		public boolean equals(Object object) {
 			if (this == object) return true;
 			if (!(object instanceof FileEdit other)) return false;
-			return root == other.root && Objects.equals(overlayPackId(), other.overlayPackId())
-					&& Objects.equals(relativePath, other.relativePath) && Objects.equals(after, other.after);
+			return root == other.root && Objects.equals(relativePath, other.relativePath)
+					&& Objects.equals(after, other.after);
 		}
 
 		@Override
 		public int hashCode() {
-			return Objects.hash(root, overlayPackId(), relativePath, after);
+			return Objects.hash(root, relativePath, after);
 		}
 	}
 
-	public record FileKey(Root root, String overlayPackId, String relativePath) {
+	public record FileKey(Root root, String relativePath) {
 		public static final Comparator<FileKey> ORDER = Comparator.comparing((FileKey key) -> key.root().ordinal())
-				.thenComparing(FileKey::overlayPackId)
 				.thenComparing(FileKey::relativePath);
-
-		public FileKey {
-			overlayPackId = overlayPackId == null ? "" : overlayPackId;
-		}
-
-		public FileKey(Root root, String relativePath) {
-			this(root, "", relativePath);
-		}
 	}
 
 	public record FileState(String sha1, long size, boolean regularFile) {}

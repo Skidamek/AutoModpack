@@ -51,6 +51,10 @@ public final class InstanceTree {
 			.thenComparing(TrackedFile::path);
 	private static final Comparator<Tombstone> TOMBSTONE_ORDER = Comparator.comparing(Tombstone::modpackId);
 
+	/**
+	 * One tracked file. {@code overlayPackId} is only parsed: rc.7 snapshots recorded overlay rows, and the snapshot hash
+	 * covers them; {@link #instanceFiles()} leaves them out. Goes with the next timeline schema version.
+	 */
 	public record TrackedFile(Root root, String overlayPackId, String path, String sha1, long size) {
 		public TrackedFile {
 			Objects.requireNonNull(root, "root");
@@ -72,7 +76,7 @@ public final class InstanceTree {
 		}
 	}
 
-	/** Where a tracked file lives: the root, the pack owning an overlay row, and the root-relative path. */
+	/** Where a tracked file lives: the root and the root-relative path; the pack is set only on an rc.7 overlay row. */
 	public record Key(Root root, String overlayPackId, String path) {
 		public static final Comparator<Key> ORDER = Comparator.comparing((Key key) -> key.root().ordinal())
 				.thenComparing(Key::overlayPackId)
@@ -167,16 +171,16 @@ public final class InstanceTree {
 		return files;
 	}
 
+	/** Where every instance file sits. */
 	public Set<Key> keys() {
 		Set<Key> keys = new TreeSet<>(Key.ORDER);
-		for (TrackedFile file : files) keys.add(file.key());
+		for (TrackedFile file : instanceFiles()) keys.add(file.key());
 		return keys;
 	}
 
-	public TrackedFile file(Root root, String overlayPackId, String path) {
-		String pack = overlayPackId == null ? "" : overlayPackId;
-		return files.stream()
-				.filter(file -> file.root() == root && file.overlayPackId().equals(pack) && file.path().equals(path))
+	public TrackedFile file(Root root, String path) {
+		return instanceFiles().stream()
+				.filter(file -> file.root() == root && file.path().equals(path))
 				.findFirst()
 				.orElse(null);
 	}
@@ -325,9 +329,8 @@ public final class InstanceTree {
 				if (file.root() == Root.PROJECTION) {
 					publishedProjection.put(LogicalPath.normalize(file.relativePath()), file);
 				} else if (file.hasWork() && file.after() != null) {
-					String overlayPackId = file.root() == Root.OVERLAY ? published.modpackId() : "";
 					publishedLiveInstalls
-							.put(new Key(file.root(), overlayPackId, LogicalPath.normalize(file.relativePath())), file);
+							.put(new Key(file.root(), "", LogicalPath.normalize(file.relativePath())), file);
 				}
 			}
 		}
@@ -348,9 +351,6 @@ public final class InstanceTree {
 		Map<String, Object> objectKeys = new HashMap<>();
 		List<TrackedFile> files = new ArrayList<>();
 		for (Key key : paths) {
-			// Overlay rows are the player's intent store, not instance state: the live files they shaped are tracked, and
-			// rows only ever change through reconcile, so the timeline neither records nor restores them.
-			if (key.root() == Root.OVERLAY) continue;
 			if (key.root() == Root.PROJECTION) {
 				UpdatePlan.FileEdit projected = publishedProjection.get(key.path());
 				if (projected != null) {
@@ -375,7 +375,7 @@ public final class InstanceTree {
 					continue;
 				}
 			}
-			Path disk = storage.rootedPath(key.root(), key.overlayPackId(), key.path());
+			Path disk = storage.rootedPath(key.root(), key.path());
 			if (!Files.isRegularFile(disk, LinkOption.NOFOLLOW_LINKS) || isRunningModJar(disk)) continue;
 			long size = Files.size(disk);
 			UpdatePlan.FileEdit installed = publishedLiveInstalls.get(key);

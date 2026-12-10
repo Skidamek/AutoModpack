@@ -305,9 +305,8 @@ public final class PackWorkspace {
 		return StateHistory.restoreFile(storage(), seq, root, path);
 	}
 
-	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String overlayPackId, String path)
-			throws IOException {
-		return StateHistory.saveFileCopy(storage(), seq, root, overlayPackId, path);
+	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String path) throws IOException {
+		return StateHistory.saveFileCopy(storage(), seq, root, path);
 	}
 
 	/** Checkouts one snapshot and builds the changelog the restart screen shows; the UI owns the screen decision. */

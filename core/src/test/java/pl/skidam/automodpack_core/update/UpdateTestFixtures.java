@@ -138,9 +138,8 @@ final class UpdateTestFixtures {
 			rows.put(
 					operation.key(),
 					new UpdatePlan.FileEdit(
-							operation.root(), operation.overlayPackId(), operation.relativePath(), operation.before(),
-							operation.after(), operation.beforeKnown(),
-							existing == null ? null : existing.preservation(),
+							operation.root(), operation.relativePath(), operation.before(), operation.after(),
+							operation.beforeKnown(), existing == null ? null : existing.preservation(),
 							existing == null ? null : existing.generatedCopy(), null));
 		}
 		for (UpdatePlan.FileEdit preservation : preservations) {
@@ -150,9 +149,8 @@ final class UpdateTestFixtures {
 				rows.put(
 						preservation.key(),
 						new UpdatePlan.FileEdit(
-								existing.root(), existing.overlayPackId(), existing.relativePath(), existing.before(),
-								existing.after(), existing.beforeKnown(), preservation.preservation(),
-								existing.generatedCopy(), null));
+								existing.root(), existing.relativePath(), existing.before(), existing.after(),
+								existing.beforeKnown(), preservation.preservation(), existing.generatedCopy(), null));
 			}
 		}
 		for (UpdatePlan.NestedCopy copy : generatedCopies) {
@@ -162,7 +160,7 @@ final class UpdateTestFixtures {
 			rows.put(
 					key,
 					new UpdatePlan.FileEdit(
-							key.root(), "", key.relativePath(), existing == null ? content : existing.before(), content,
+							key.root(), key.relativePath(), existing == null ? content : existing.before(), content,
 							existing == null ? Boolean.TRUE : existing.beforeKnown(),
 							existing == null ? null : existing.preservation(), Boolean.TRUE, null));
 		}
@@ -170,7 +168,6 @@ final class UpdateTestFixtures {
 				.stream()
 				.sorted(
 						Comparator.comparingInt((UpdatePlan.FileEdit row) -> row.root().ordinal())
-								.thenComparing(UpdatePlan.FileEdit::overlayPackId)
 								.thenComparing(UpdatePlan.FileEdit::relativePath))
 				.toList();
 		return new UpdatePlan(modpackId, packTarget, ordered, config, restartReasons, conflicts, consequences);

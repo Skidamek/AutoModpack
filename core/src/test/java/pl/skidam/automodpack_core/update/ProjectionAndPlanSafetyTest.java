@@ -9,15 +9,14 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
-import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /** The invariants behind a clean legacy cleanup and a plan row's identity. */
@@ -66,18 +65,24 @@ class ProjectionAndPlanSafetyTest {
 	}
 
 	@Test
-	void overlayRowsFromDifferentPacksHaveDistinctKeysAndSurviveWithOperations() {
-		Content after = new Content("1".repeat(40), 3);
-		FileEdit packA = new FileEdit(
-				Root.OVERLAY, "packA", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
-		FileEdit packB = new FileEdit(
-				Root.OVERLAY, "packB", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
-		assertNotEquals(packA.key(), packB.key());
+	void anRc7JournalVerifiesWithItsOverlayRowsAndDropsThemAsItIsRead() {
+		FileEdit overlay = ConfigTools.COMPACT.fromJson(
+				"{\"root\":\"OVERLAY\",\"overlayPackId\":\"abc1234\",\"relativePath\":\"config/a.toml\","
+						+ "\"after\":{\"sha1\":\"" + "1".repeat(40) + "\",\"size\":3}}",
+				FileEdit.class);
+		FileEdit live = new FileEdit(
+				Root.GAME_DIR, "config/a.toml", null, new Content("2".repeat(40), 4), Boolean.TRUE, null, null, null);
+		UpdatePlan rc7 = UpdatePlan.forTimelineRestore("abc1234", List.of(overlay, live), Set.of(), ChangeSet.empty());
+		String persisted = ConfigTools.COMPACT.toJson(UpdateTransaction.createTimelineRestore(rc7, 1, "3".repeat(40)));
+		assertTrue(persisted.contains("\"overlayPackId\":\"abc1234\""), "the rc.7 digest covers the overlay row");
 
-		UpdatePlan plan = UpdatePlan.forTimelineRestore("abc1234", List.of(packA, packB), Set.of(), ChangeSet.empty());
-		UpdatePlan remaining = plan.withOperations(List.of(packA, packB));
-		Set<FileKey> keys = remaining.files().stream().map(FileEdit::key).collect(Collectors.toSet());
-		assertEquals(Set.of(packA.key(), packB.key()), keys);
+		UpdateTransaction read = UpdateTransaction
+				.validated(ConfigTools.COMPACT.fromJson(persisted, UpdateTransaction.class));
+
+		assertEquals(List.of(live), read.plan().files());
+		UpdateTransaction reread = UpdateTransaction
+				.validated(ConfigTools.COMPACT.fromJson(ConfigTools.COMPACT.toJson(read), UpdateTransaction.class));
+		assertEquals(read.planDigest, reread.planDigest, "the journal written back verifies without the rows");
 	}
 
 	@Test
@@ -108,14 +113,14 @@ class ProjectionAndPlanSafetyTest {
 		Content after = new Content("3".repeat(40), 2);
 		FileEdit row = new FileEdit(Root.GAME_DIR, "config/a.toml", null, after, Boolean.TRUE, null, null, null);
 		FileEdit same = new FileEdit(Root.GAME_DIR, "config/a.toml", null, after, Boolean.TRUE, null, null, null);
-		FileEdit otherPack = new FileEdit(
-				Root.OVERLAY, "packA", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
+		FileEdit otherRoot = new FileEdit(
+				Root.PROJECTION, "config/a.toml", null, after, Boolean.TRUE, null, null, null);
 		FileEdit otherAfter = new FileEdit(
 				Root.GAME_DIR, "config/a.toml", null, new Content("4".repeat(40), 2), Boolean.TRUE, null, null, null);
 
 		assertEquals(row, same);
 		assertEquals(row.hashCode(), same.hashCode());
-		assertNotEquals(row, otherPack);
+		assertNotEquals(row, otherRoot);
 		assertNotEquals(row, otherAfter);
 		assertTrue(new HashSet<>(List.of(row, same)).contains(row));
 	}

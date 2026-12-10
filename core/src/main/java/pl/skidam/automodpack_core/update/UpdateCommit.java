@@ -446,7 +446,7 @@ public final class UpdateCommit {
 		if (operation == null) return null;
 		try {
 			return FileTrees.resolveConfined(
-					storage.root(operation.root(), overlayPackId(operation, transaction)),
+					storage.root(operation.root()),
 					UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()), "Operation target",
 					UpdateTransactionValidator.rootTrust(operation.root()),
 					operation.root() == Root.GAME_DIR ? storage.playerRedirects() : Set.of());
@@ -714,10 +714,6 @@ public final class UpdateCommit {
 	private void capturePinnedBytes(UpdateTransaction transaction) throws IOException {
 		Map<FileEdit, InFlight> states = new IdentityHashMap<>();
 		for (FileEdit operation : transaction.plan().operations()) {
-			if (operation.root() == Root.OVERLAY) {
-				states.put(operation, InFlight.DESTINATION);
-				continue;
-			}
 			Path live = resolve(operation, transaction);
 			InFlight state = inFlight(live, operation);
 			if (state == InFlight.DRIFT) {
@@ -775,7 +771,7 @@ public final class UpdateCommit {
 				Set<Path> batchTargets = new LinkedHashSet<>();
 				while (index < operations.size()) {
 					FileEdit op = operations.get(index);
-					if (op.operation() != OperationType.INSTALL_OBJECT || op.root() == Root.OVERLAY) break;
+					if (op.operation() != OperationType.INSTALL_OBJECT) break;
 					Path target = resolve(op, transaction);
 					if (!batchTargets.add(target)) break;
 					InFlight prior = preChecked == null ? null : preChecked.get(op);
@@ -804,8 +800,6 @@ public final class UpdateCommit {
 				FileEdit operation = operations.get(index);
 				WorkStatus.progress(index + 1, operations.size());
 				current.set(operation);
-				// Overlay rows are the player's and no plan writes them; a journal from an older version still names some.
-				if (operation.root() == Root.OVERLAY) continue;
 				Path target = resolve(operation, transaction);
 				try {
 					InFlight prior = preChecked == null ? null : preChecked.get(operation);
@@ -817,9 +811,8 @@ public final class UpdateCommit {
 						probe.beforeWrite(target);
 						Files.delete(target);
 						if (target.getParent() != null) touchedDirectories.add(target.getParent());
-						FileTrees.pruneEmptyAncestors(
-								target, storage.root(operation.root(), overlayPackId(operation, transaction)));
-						proofs.removed(operation.root(), overlayPackId(operation, transaction), target);
+						FileTrees.pruneEmptyAncestors(target, storage.root(operation.root()));
+						proofs.removed(operation.root(), target);
 						probe.afterRemoval(target);
 						String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
 						if (operation.root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path)) {
@@ -1111,13 +1104,8 @@ public final class UpdateCommit {
 		return rows;
 	}
 
-	static String overlayPackId(FileEdit operation, UpdateTransaction transaction) {
-		if (operation.root() != Root.OVERLAY) return transaction.plan().modpackId();
-		return !operation.overlayPackId().isEmpty() ? operation.overlayPackId() : transaction.plan().modpackId();
-	}
-
 	private Path resolve(FileEdit operation, UpdateTransaction transaction) throws IOException {
-		Path rootPath = storage.root(operation.root(), overlayPackId(operation, transaction));
+		Path rootPath = storage.root(operation.root());
 		return proofs.under(operation.root(), rootPath)
 				.resolve(
 						UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()),
@@ -1139,8 +1127,8 @@ public final class UpdateCommit {
 							root == Root.GAME_DIR ? playerRedirects : Set.of()));
 		}
 
-		private void removed(Root root, String packId, Path target) {
-			FileTrees.Confinement confinement = byRoot.get(storage.root(root, packId).toAbsolutePath().normalize());
+		private void removed(Root root, Path target) {
+			FileTrees.Confinement confinement = byRoot.get(storage.root(root).toAbsolutePath().normalize());
 			if (confinement != null) confinement.invalidate(target);
 		}
 	}

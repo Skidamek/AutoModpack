@@ -572,7 +572,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private void saveFileFromBrowser(ChangeBrowserScreen browser, long seq, TrackedFile file) {
 		if (file == null || isScreenClosed()) return;
 		task(() -> {
-			controller.workspace().saveStateFileCopy(seq, file.root(), file.overlayPackId(), file.path());
+			controller.workspace().saveStateFileCopy(seq, file.root(), file.path());
 			return null;
 		}, ignored -> {
 			resultKey = "automodpack.stateHistory.savedTo";

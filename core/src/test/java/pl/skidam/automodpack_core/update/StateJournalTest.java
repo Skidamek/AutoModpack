@@ -174,7 +174,7 @@ class StateJournalTest {
 		assertFalse(storage.readActiveState().detached);
 		Files.writeString(restored, "changed by hand", StandardCharsets.UTF_8);
 		assertThrows(Exception.class, () -> StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "oldmods/player.jar"));
-		Path copy = StateHistory.saveFileCopy(storage, 1, Root.GAME_DIR, "", "oldmods/player.jar");
+		Path copy = StateHistory.saveFileCopy(storage, 1, Root.GAME_DIR, "oldmods/player.jar");
 		assertEquals("player-mod", Files.readString(copy, StandardCharsets.UTF_8));
 	}
 

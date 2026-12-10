@@ -744,7 +744,6 @@ class PlannerTableTest {
 									new UpdatePlanner.SelectionContext("old1234", previous), config())
 									.withTargetOverlay(overlay(target, Map.of(path, state(editedOld, 6)))));
 				}, plan -> {
-					assertTrue(plan.operations().stream().noneMatch(op -> op.root() == Root.OVERLAY));
 					assertTrue(
 							plan.operations()
 									.stream()

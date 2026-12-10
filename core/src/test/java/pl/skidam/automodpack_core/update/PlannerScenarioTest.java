@@ -23,7 +23,6 @@ import static pl.skidam.automodpack_core.update.PlannerTableFixtures.state;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.tombstone;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.with;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.withNoItems;
-import static pl.skidam.automodpack_core.update.PlannerTableFixtures.withoutOverlays;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -94,13 +93,13 @@ class PlannerScenarioTest {
 		Map<FileKey, FileState> afterA = projectedFiles(first);
 		UpdatePlan second = UpdatePlanner.plan(
 				new UpdatePlanner.Input(
-						a, b, withoutOverlays(afterA), Set.of(),
+						a, b, afterA, Set.of(),
 						List.of(mod("mods/shared.jar", sharedB, "shared"), mod("mods/b.jar", bOnly, "b")),
 						List.of(mod("mods/local.jar", local, "local")), List.of(), List.of(),
 						new UpdatePlanner.SelectionContext("packaa1", a, aOverlay), config()));
 		UpdatePlan third = UpdatePlanner.plan(
 				new UpdatePlanner.Input(
-						b, a, withoutOverlays(projectedFiles(second)), Set.of(),
+						b, a, projectedFiles(second), Set.of(),
 						List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")),
 						List.of(mod("mods/local.jar", local, "local")), List.of(), List.of(),
 						new UpdatePlanner.SelectionContext("packbb1", b), config()).withTargetOverlay(aOverlay));
@@ -127,7 +126,6 @@ class PlannerScenarioTest {
 						.anyMatch(
 								file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar")
 										&& file.after() != null));
-		assertTrue(third.operations().stream().noneMatch(op -> op.root() == Root.OVERLAY));
 		assertTrue(
 				third.operations()
 						.stream()
@@ -225,7 +223,6 @@ class PlannerScenarioTest {
 						installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(),
 						new UpdatePlanner.SelectionContext(installed.modpackId, installed, rows), config(),
 						ExistingMods.NONE).withTargetOverlay(rows));
-		assertTrue(plan.operations().stream().noneMatch(op -> op.root() == Root.OVERLAY));
 		assertTrue(
 				plan.operations()
 						.stream()
@@ -244,7 +241,7 @@ class PlannerScenarioTest {
 
 	@Test
 	void onlyAPathAbsentBeforeThePlanLosesItsBaselineFreeDelete() {
-		FileKey tombstone = new FileKey(Root.OVERLAY, "config/a.toml");
+		FileKey tombstone = new FileKey(Root.GAME_DIR, "config/a.toml");
 		FileKey missing = new FileKey(Root.GAME_DIR, "config/b.toml");
 		FileKey unhashed = new FileKey(Root.GAME_DIR, "config/c.toml");
 		UpdatePlanner.PlanningSession session = new UpdatePlanner.PlanningSession(
@@ -257,23 +254,18 @@ class PlannerScenarioTest {
 
 	@Test
 	void everyPlanOnTopOfAnOwedOneInheritsTheDeletesOnlyItsJournalStillNames() {
-		String kept = "config/kept.toml", duplicate = "mods/duplicate.jar", legacyOverlay = "config/other-pack.toml";
+		String kept = "config/kept.toml", duplicate = "mods/duplicate.jar";
 		ModpackJsons.ModpackContentFields previous = with(kept, item(kept, T, 4, false), present(kept, T, 4));
 		ModpackJsons.ModpackContentFields target = with(kept, item(kept, T, 4, false), present(kept, T, 4));
 		UpdatePlanner.Owed owed = new UpdatePlanner.Owed(
 				target.modpackId,
 				List.of(PlanRows.operation(Root.GAME_DIR, duplicate, OperationType.DELETE, null, -1, X)));
-		// An rc.7 journal could still owe an overlay row delete; rows are the player's, so no plan inherits it.
-		UpdatePlanner.Owed legacy = new UpdatePlanner.Owed(
-				target.modpackId,
-				List.of(PlanRows.operation(Root.OVERLAY, legacyOverlay, OperationType.DELETE, null, -1, X)));
 		Map<FileKey, FileState> files = new LinkedHashMap<>(
 				Map.of(new FileKey(Root.PROJECTION, kept), state(T, 4), new FileKey(Root.GAME_DIR, kept), state(T, 4)));
 		files.put(new FileKey(Root.GAME_DIR, duplicate), state(X, 4));
 		UpdatePlan update = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
 		UpdatePlan removal = UpdatePlanner.planRemoval(
 				new UpdatePlanner.RemovalInput(previous, Map.of(), files, Set.of(), config(), owed, Map.of(), null));
-		UpdatePlan legacyOwed = UpdatePlanner.plan(stackedInput(previous, target, files, legacy));
 		files.put(new FileKey(Root.GAME_DIR, duplicate), state(T, 4));
 		UpdatePlan playerReplacedIt = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
 		for (UpdatePlan plan : List.of(update, removal)) {
@@ -285,9 +277,6 @@ class PlannerScenarioTest {
 											&& op.operation() == OperationType.DELETE
 											&& X.equals(op.expectedExistingHash())));
 		}
-		assertTrue(
-				legacyOwed.operations().stream().noneMatch(op -> op.relativePath().equals(legacyOverlay)),
-				"an owed overlay row operation is never inherited");
 		assertTrue(playerReplacedIt.operations().stream().noneMatch(op -> op.relativePath().equals(duplicate)));
 	}
 }

@@ -229,8 +229,7 @@ public final class StateHistory {
 
 	private static ChangeSet.Change changeOf(TrackedFile before, TrackedFile after, ChangeSet.Kind kind) {
 		TrackedFile present = after == null ? before : after;
-		String location = present.root().name()
-				+ (present.overlayPackId().isEmpty() ? "" : ":" + present.overlayPackId());
+		String location = present.root().name();
 		ChangeSet.Occurrence occurrence = new ChangeSet.Occurrence(
 				location, present.path(), present.size(), before == null ? null : before.size(),
 				before == null ? null : before.sha1(), after == null ? null : after.sha1(), null, List.of(), List.of());
@@ -397,7 +396,7 @@ public final class StateHistory {
 			Set<Key> targetKeys = new HashSet<>();
 			List<FileEdit> files = new ArrayList<>();
 			for (TrackedFile file : target.instanceFiles()) {
-				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) {
+				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.path()))) {
 					continue;
 				}
 				targetKeys.add(file.key());
@@ -405,22 +404,21 @@ public final class StateHistory {
 				Content before = current == null ? null : new Content(current.sha1(), current.size());
 				files.add(
 						new FileEdit(
-								file.root(), file.overlayPackId(), file.path(), before,
-								new Content(file.sha1(), file.size()), Boolean.TRUE, null, null, null));
+								file.root(), file.path(), before, new Content(file.sha1(), file.size()), Boolean.TRUE,
+								null, null, null));
 			}
 			for (TrackedFile file : live.instanceFiles()) {
 				if (file.root() == Root.PROJECTION || targetKeys.contains(file.key())) continue;
-				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) {
+				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.path()))) {
 					continue;
 				}
 				files.add(
 						new FileEdit(
-								file.root(), file.overlayPackId(), file.path(), new Content(file.sha1(), file.size()),
-								null, Boolean.TRUE, null, null, null));
+								file.root(), file.path(), new Content(file.sha1(), file.size()), null, Boolean.TRUE,
+								null, null, null));
 			}
 			files.sort(
 					Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
-							.thenComparing(FileEdit::overlayPackId)
 							.thenComparing(FileEdit::relativePath));
 			UpdatePlan plan = UpdatePlan.forTimelineRestore(
 					target.identity().activeModpackId(), files, Set.of(), changesBetween(live, target));
@@ -522,7 +520,7 @@ public final class StateHistory {
 			if (gate == FileGate.PROTECTED) {
 				throw new IOException("The running AutoModpack jar cannot be restored over");
 			}
-			TrackedFile file = requireFile(tree, root, "", path);
+			TrackedFile file = requireFile(tree, root, path);
 			Path destination = storage.gamePath(path);
 			if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)
 					&& FileIntegrity.matchesNamed(destination, file.size(), file.sha1(), cache)) {
@@ -539,12 +537,11 @@ public final class StateHistory {
 		});
 	}
 
-	public static Path saveFileCopy(ClientStorage storage, long seq, Root root, String overlayPackId, String path)
-			throws IOException {
+	public static Path saveFileCopy(ClientStorage storage, long seq, Root root, String path) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			FileCache cache = storage.identity().files;
 			InstanceTree tree = ClientStateJournal.open(storage).require(seq).tree();
-			TrackedFile file = requireFile(tree, root, overlayPackId, path);
+			TrackedFile file = requireFile(tree, root, path);
 			Path destination = RecoveredFiles.destination(storage, path, file.sha1());
 			copyWithoutOverwrite(
 					storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
@@ -614,16 +611,9 @@ public final class StateHistory {
 	static Set<Key> planPaths(UpdatePlan plan) {
 		Set<Key> paths = new TreeSet<>(Key.ORDER);
 		for (FileEdit file : plan.files()) {
-			paths.add(plannedKey(plan, file.root(), file.overlayPackId(), file.relativePath()));
+			paths.add(new Key(file.root(), "", file.relativePath()));
 		}
 		return paths;
-	}
-
-	private static Key plannedKey(UpdatePlan plan, Root root, String explicitPackId, String relativePath) {
-		if (root != Root.OVERLAY) return new Key(root, "", relativePath);
-		return new Key(
-				root, explicitPackId != null && !explicitPackId.isEmpty() ? explicitPackId : plan.modpackId(),
-				relativePath);
 	}
 
 	/** {@code constrainedRoot} is the game directory: the player may have relocated it, every path inside stays checked. */
@@ -668,13 +658,12 @@ public final class StateHistory {
 	 */
 	private static void acquireTreeBlobs(ClientStorage storage, InstanceTree tree, FileCache cache) throws IOException {
 		Set<String> hashes = new HashSet<>();
-		for (TrackedFile file : tree.files()) hashes.add(file.sha1());
+		for (TrackedFile file : tree.instanceFiles()) hashes.add(file.sha1());
 		ClientObjectStore.leaseForPlan(storage, hashes);
-		for (TrackedFile file : tree.files()) {
+		for (TrackedFile file : tree.instanceFiles()) {
 			Path object = storage.objectFile(file.sha1());
 			if (FileIntegrity.matchesNamed(object, file.size(), file.sha1(), cache)) continue;
-			if (file.root() == Root.OVERLAY) throw new IOException("Cannot pin instance tree file: " + file.path());
-			Path live = storage.rootedPath(file.root(), file.overlayPackId(), file.path());
+			Path live = storage.rootedPath(file.root(), file.path());
 			if (!FileIntegrity.matchesNamed(live, file.size(), file.sha1(), cache)) {
 				throw new IOException("Cannot pin instance tree file: " + file.path());
 			}
@@ -699,7 +688,7 @@ public final class StateHistory {
 	private static boolean alreadyMovedTowardPlan(InstanceTree live, InstanceTree head, UpdatePlan plan) {
 		Map<Key, FileEdit> projected = new HashMap<>();
 		for (FileEdit file : plan.files()) {
-			projected.put(plannedKey(plan, file.root(), file.overlayPackId(), file.relativePath()), file);
+			projected.put(new Key(file.root(), "", file.relativePath()), file);
 		}
 		Map<Key, TrackedFile> liveFiles = new HashMap<>();
 		for (TrackedFile file : live.instanceFiles()) liveFiles.put(file.key(), file);
@@ -723,9 +712,8 @@ public final class StateHistory {
 		return toChangeSet(diff(before, after, Map.of(), false), null);
 	}
 
-	private static TrackedFile requireFile(InstanceTree tree, Root root, String overlayPackId, String path)
-			throws IOException {
-		TrackedFile file = tree.file(root, overlayPackId, path);
+	private static TrackedFile requireFile(InstanceTree tree, Root root, String path) throws IOException {
+		TrackedFile file = tree.file(root, path);
 		if (file == null) throw new IOException("Instance tree does not track " + path);
 		return file;
 	}

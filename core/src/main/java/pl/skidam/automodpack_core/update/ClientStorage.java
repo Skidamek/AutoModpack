@@ -186,21 +186,21 @@ public final class ClientStorage {
 		return resolveLogical(activeDirectory, logicalPath);
 	}
 
-	/** The one physical root directory of an update-plan root; overlay rows are state refs, so they share one virtual root. */
-	public Path root(Root root, String modpackId) {
+	/** The one physical root directory of an update-plan root. */
+	public Path root(Root root) {
 		return switch (root) {
 			case PROJECTION -> activeDirectory;
-			case OVERLAY -> clientDirectory.resolve("overlay-state");
 			case GAME_DIR -> gameDirectory;
+			case OVERLAY -> throw new IllegalArgumentException("Overlay rows have no files on disk");
 		};
 	}
 
-	/** The one physical file location of a root-relative logical path for the given modpack. */
-	public Path rootedPath(Root root, String modpackId, String logicalPath) {
+	/** The one physical file location of a root-relative logical path. */
+	public Path rootedPath(Root root, String logicalPath) {
 		return switch (root) {
 			case GAME_DIR -> gamePath(logicalPath);
-			case OVERLAY -> root(Root.OVERLAY, modpackId).resolve(LogicalPath.normalize(logicalPath)).normalize();
 			case PROJECTION -> activePath(logicalPath);
+			case OVERLAY -> throw new IllegalArgumentException("Overlay rows have no files on disk");
 		};
 	}
 
