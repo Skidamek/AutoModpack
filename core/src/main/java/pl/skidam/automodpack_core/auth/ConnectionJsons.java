@@ -116,6 +116,8 @@ public class ConnectionJsons {
 		public ConnectionInfo connection;
 		public Map<String, Secrets.Secret> secrets = new HashMap<>();
 		public Boolean allowUnverifiedLaunchWrites;
+		/** When {@code allowUnverifiedLaunchWrites} lapses; absent in records written before the lease, which never lapse until the next update stamps them. */
+		public Long trustedUntilMillis;
 		public Boolean unseenLaunchApply;
 	}
 

@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -24,13 +25,28 @@ public final class LaunchApplyState {
 
 	private LaunchApplyState() {}
 
-	/** Stored absence reads as refused, and an unreadable record refuses too: an automatic apply never guesses a yes. */
+	/**
+	 * Trust lasts this long past the last update this computer committed, so a pack silent for that long (a dead server,
+	 * a lapsed domain) cannot later push unverified jars into a launch unseen. Receipt: an expired gTLD name returns to
+	 * registration about 80 days after expiry (up to 45 days auto-renew grace, 30 days redemption, 5 days pending
+	 * delete), so the lease runs out before a takeover of a domain that expired with the last update can serve a pack.
+	 */
+	static final Duration TRUST_LEASE = Duration.ofDays(90);
+
+	/**
+	 * Stored absence reads as refused, and an unreadable record refuses too: an automatic apply never guesses a yes. A
+	 * lapsed lease untrusts the pack here, where every trust decision reads it.
+	 */
 	public static boolean allowsUnverifiedLaunchWrites(ClientStorage storage, String modpackId) {
 		try {
-			return ConnectionStore.read(storage, modpackId).allowUnverifiedLaunchWrites == Boolean.TRUE;
+			ConnectionJsons.ConnectionRecordFields fields = ConnectionStore.read(storage, modpackId);
+			if (fields.allowUnverifiedLaunchWrites != Boolean.TRUE) return false;
+			if (!leaseLapsed(fields)) return true;
+			ConnectionStore.update(storage, modpackId, latest -> untrustIfLapsed(latest, modpackId));
+			return false;
 		} catch (IOException e) {
 			LOGGER.warn(
-					"The launch-consent record of {} is unreadable; unverified jars stay refused for launch applies",
+					"The launch-consent record of {} is unreadable or could not be updated; unverified jars stay refused for launch applies",
 					modpackId, e);
 			return false;
 		}
@@ -40,12 +56,45 @@ public final class LaunchApplyState {
 	public static void setAllowsUnverifiedLaunchWrites(ClientStorage storage, String modpackId, boolean allowed) {
 		try {
 			ModpackId.requireValid(modpackId);
-			ConnectionStore.update(
-					storage, modpackId,
-					fields -> fields.allowUnverifiedLaunchWrites = allowed ? Boolean.TRUE : Boolean.FALSE);
+			ConnectionStore.update(storage, modpackId, fields -> {
+				fields.allowUnverifiedLaunchWrites = allowed ? Boolean.TRUE : Boolean.FALSE;
+				if (allowed) fields.trustedUntilMillis = leaseEnd();
+			});
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("The launch-consent record of {} could not be saved", modpackId, e);
 		}
+	}
+
+	/**
+	 * Every committed update renews the trust lease, except one that lands after the lease ran out: a commit that never
+	 * read trust (a join commit with no unverified jar) must not carry a lapsed trust into the next launch.
+	 */
+	static void renewTrustLease(ClientStorage storage, String modpackId) {
+		try {
+			ConnectionStore.update(storage, modpackId, fields -> {
+				if (!untrustIfLapsed(fields, modpackId)) fields.trustedUntilMillis = leaseEnd();
+			});
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The trust lease of {} could not be renewed", modpackId, e);
+		}
+	}
+
+	private static boolean untrustIfLapsed(ConnectionJsons.ConnectionRecordFields fields, String modpackId) {
+		if (fields.allowUnverifiedLaunchWrites != Boolean.TRUE || !leaseLapsed(fields)) return false;
+		LOGGER.warn(
+				"Untrusting modpack {}: no update in {} days; unverified jars wait for the in-game warning again",
+				modpackId, TRUST_LEASE.toDays());
+		fields.allowUnverifiedLaunchWrites = Boolean.FALSE;
+		return true;
+	}
+
+	/** Records written before the lease carry no end and never lapse until an update stamps them. */
+	private static boolean leaseLapsed(ConnectionJsons.ConnectionRecordFields fields) {
+		return fields.trustedUntilMillis != null && System.currentTimeMillis() > fields.trustedUntilMillis;
+	}
+
+	private static long leaseEnd() {
+		return System.currentTimeMillis() + TRUST_LEASE.toMillis();
 	}
 
 	/** Marks that a launch apply changed this pack and the player has not seen its history yet. */

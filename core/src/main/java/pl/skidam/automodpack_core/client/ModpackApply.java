@@ -433,6 +433,7 @@ public final class ModpackApply implements AutoCloseable {
 		Boolean allowed = plan.launchWritesUnverified;
 		plan.launchWritesUnverified = null;
 		if (allowed != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId, allowed);
+		LaunchApplyState.renewTrustLease(storage, modpackId);
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		reconcileStaging();
 		return new Applied(

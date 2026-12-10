@@ -292,6 +292,58 @@ class LaunchSyncTest {
 	}
 
 	@Test
+	void trustLapsesNinetyDaysAfterTheLastUpdateUntilTheNextCommitRenewsIt() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+			ModpackApply.Prepared prepared = apply
+					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
+			long before = System.currentTimeMillis();
+			apply.apply(apply.consent(prepared, new ModpackApply.Consent(false, true)));
+			long until = ConnectionStore.read(world.storage(), PACK).trustedUntilMillis;
+			assertTrue(until >= before + LaunchApplyState.TRUST_LEASE.toMillis(), "the commit starts the lease");
+		}
+
+		ConnectionStore.update(world.storage(), PACK, fields -> fields.trustedUntilMillis = null);
+		assertTrue(
+				LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK),
+				"a record from before the lease keeps its trust until an update stamps it");
+
+		ConnectionStore
+				.update(world.storage(), PACK, fields -> fields.trustedUntilMillis = System.currentTimeMillis() - 1);
+		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK));
+		assertEquals(
+				Boolean.FALSE, ConnectionStore.read(world.storage(), PACK).allowUnverifiedLaunchWrites,
+				"a lapsed lease untrusts the pack, visibly");
+
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), PACK, true);
+		assertTrue(
+				LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK),
+				"trusting again starts a fresh lease");
+	}
+
+	@Test
+	void anUpdateCommittedAfterTheLeaseRanOutDoesNotRenewTheLapsedTrust() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
+		try (ModpackApply apply = ModpackApply
+				.open(installed, world.storage(), null, null, null, false, world.loader())) {
+			ModpackApply.Prepared prepared = apply
+					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
+			apply.apply(apply.consent(prepared, new ModpackApply.Consent(false, true)));
+		}
+		ConnectionStore
+				.update(world.storage(), PACK, fields -> fields.trustedUntilMillis = System.currentTimeMillis() - 1);
+
+		// A join commit with no unverified jar never reads trust before it commits.
+		install(world, target(world, installed, files(CONFIG, "next"), "1.20.1"));
+
+		assertFalse(
+				LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK),
+				"an update from whoever holds the address now must not extend a lapsed trust");
+	}
+
+	@Test
 	void launchRestartTypeNamesASelectionChangeAsSelect() {
 		assertEquals(
 				UpdateType.SELECT, ApplyPolicy

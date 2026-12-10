@@ -29,7 +29,7 @@ What later updates do depends on trust and on `update-selected-modpack-on-launch
 | Not trusted | Updates with only Modrinth and CurseForge mods install when the game starts. Other updates wait for the warning screen when you join. | Updates wait until you join. Updates with other mods show the warning screen. |
 | Trusted | Updates install when the game starts. A first install or a manual version switch still asks you first. After a launch install that changed or removed files, a **Pack updated while starting** button on the title screen opens what changed. | Updates wait until you join and install without the warning. |
 
-To stop trusting a pack, open its **Modpack Settings** and press **Untrust modpack**. A pack installed from an install [bootstrap file](../how-it-works/files-on-disk#bootstrap), made with `/automodpack host bootstrap install`, starts out trusted.
+Trust lasts 90 days past the last update this computer installed. After 90 days without one, the pack is untrusted on its next check or update, even if the server kept updating while you were away. This way a dead server or a lost domain cannot later slip in jars that bypass the warning screen. Tick the box on the warning screen to trust it again. To stop trusting a pack, open its **Modpack Settings** and press **Untrust modpack**. A pack installed from an install [bootstrap file](../how-it-works/files-on-disk#bootstrap), made with `/automodpack host bootstrap install`, starts out trusted.
 
 ## Pinned mods
 
