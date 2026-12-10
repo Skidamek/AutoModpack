@@ -556,7 +556,7 @@
   "automodpack.worldGuard.action.backupAndContinue": "Back up & sail",
   "automodpack.worldGuard.action.continueAnyway": "Carry On Anyway",
   "automodpack.worldGuard.action.switchPack": "Switch pack",
-  "automodpack.worldGuard.action.switchVersion": "Switch Version",
+  "automodpack.worldGuard.action.switchVersion": "Switch version",
   "automodpack.worldGuard.switchUnavailable": "Files for this modpack version ain't cached on this vessel.",
   "automodpack.worldGuard.switchDetachedHint": "Switches offline without auto-updatin' the modpack.",
   "automodpack.worldGuard.backingUp": "Backin' up the world...",

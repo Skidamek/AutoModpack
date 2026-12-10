@@ -556,7 +556,7 @@
   "automodpack.worldGuard.action.backupAndContinue": "Back up & load",
   "automodpack.worldGuard.action.continueAnyway": "Continue Anyway",
   "automodpack.worldGuard.action.switchPack": "Switch pack",
-  "automodpack.worldGuard.action.switchVersion": "Switch Version",
+  "automodpack.worldGuard.action.switchVersion": "Switch version",
   "automodpack.worldGuard.switchUnavailable": "Files for this modpack version are not cached on this computer.",
   "automodpack.worldGuard.switchDetachedHint": "Switches offline without auto-updating the modpack.",
   "automodpack.worldGuard.backingUp": "Backing up world...",
