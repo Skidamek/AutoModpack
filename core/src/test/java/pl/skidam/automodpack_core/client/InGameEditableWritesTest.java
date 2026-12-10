@@ -18,8 +18,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.OverlayRows;
-import pl.skidam.automodpack_core.update.SessionSettle;
 import pl.skidam.automodpack_core.update.SessionWrites;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -59,7 +59,7 @@ class InGameEditableWritesTest {
 
 		client.write(E, "a1 saved on exit");
 		client.gameRunning(false);
-		SessionSettle.settle(client.storage);
+		InGameSession.settle(client.storage);
 
 		assertEquals("a2", client.read(E), "the boot runs on the server's new file");
 		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
@@ -78,7 +78,7 @@ class InGameEditableWritesTest {
 		client.apply(client.next(launched, files(E, "a2"), E));
 		client.gameRunning(false);
 
-		SessionSettle.settle(client.storage);
+		InGameSession.settle(client.storage);
 
 		assertEquals("a2", client.read(E));
 		assertTrue(client.storage.readOverlayRows(PACK).isEmpty());
@@ -113,7 +113,7 @@ class InGameEditableWritesTest {
 
 		client.write(E, "a1 saved on exit");
 		client.gameRunning(false);
-		SessionSettle.settle(client.storage);
+		InGameSession.settle(client.storage);
 
 		assertNull(client.read(E), "the update dropped the file, and the boot keeps it dropped");
 		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
@@ -137,7 +137,7 @@ class InGameEditableWritesTest {
 		client.apply(client.next(other, files(E, "b2"), E));
 		client.write(E, "a1 saved on exit");
 		client.gameRunning(false);
-		SessionSettle.settle(client.storage);
+		InGameSession.settle(client.storage);
 
 		assertEquals("b2", client.read(E));
 		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
@@ -155,7 +155,7 @@ class InGameEditableWritesTest {
 		assertTrue(client.storage.sessionWrites().isEmpty());
 		client.gameRunning(false);
 
-		SessionSettle.settle(client.storage);
+		InGameSession.settle(client.storage);
 
 		assertFalse(client.storage.sessionWrites().started());
 	}

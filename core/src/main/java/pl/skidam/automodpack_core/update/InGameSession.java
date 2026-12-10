@@ -4,11 +4,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 import org.apache.logging.log4j.LogManager;
@@ -18,19 +21,70 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
+import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
- * The boot's first step after a session that applied updates in game: whatever the still-running game wrote over the
- * files those commits wrote is an edit of the version it launched with ({@link SessionWrites}).
+ * The updates applied while the game keeps running on what it loaded at launch ({@link SessionWrites}): each in-game
+ * commit records the editable files it wrote, and the next boot settles whatever the game wrote back over them as an
+ * edit of the version it launched with.
  */
-public final class SessionSettle {
-	private static final Logger LOGGER = LogManager.getLogger(SessionSettle.class);
+public final class InGameSession {
+	private static final Logger LOGGER = LogManager.getLogger(InGameSession.class);
 
-	private SessionSettle() {}
+	private InGameSession() {}
+
+	/**
+	 * Remembers the editable game-directory files this in-game commit wrote: the running game still holds what it loaded
+	 * at launch and may write it back over them before it exits. The session's first commit saves the editable versions
+	 * the game launched with, the active generation before any commit of this session moved it.
+	 */
+	static void recordWrites(
+			ClientStorage storage,
+			UpdateTransaction transaction,
+			SelectedModpackTarget resolved,
+			Set<FileEdit> held) throws IOException {
+		SessionWrites session = storage.sessionWrites();
+		if (!session.started()) session = launchedSession(storage);
+		Set<String> target = new HashSet<>();
+		ModpackJsons.ModpackContentFields flat = resolved == null ? null : resolved.flatTarget();
+		if (flat != null && flat.list != null) {
+			for (var item : flat.list) {
+				if (item != null && item.editable && item.file != null) {
+					target.add(PathFold.key(LogicalPath.normalize(item.file)));
+				}
+			}
+		}
+		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
+		for (FileEdit operation : transaction.plan().operations()) {
+			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
+			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
+			if (!session.launchedEditable(path) && !target.contains(PathFold.key(path))) continue;
+			writes.put(
+					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
+							: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true));
+		}
+		storage.writeSessionWrites(session.plus(writes));
+	}
+
+	private static SessionWrites launchedSession(ClientStorage storage) throws IOException {
+		ModpackJsons.ModpackContentFields active = new ClientGenerationStore(storage).readActiveTarget()
+				.map(SelectedModpackTarget::flatTarget)
+				.orElse(null);
+		if (active == null || active.list == null) return SessionWrites.launched("", List.of());
+		List<SessionWrites.Base> bases = new ArrayList<>();
+		for (var item : active.list) {
+			if (item != null && item.editable && item.file != null && item.sha1 != null) {
+				bases.add(new SessionWrites.Base(LogicalPath.normalize(item.file), item.sha1, item.size));
+			}
+		}
+		return SessionWrites.launched(active.modpackId, bases);
+	}
 
 	/**
 	 * The boot's first step after a session whose in-game commits wrote editable files: the game that kept running may

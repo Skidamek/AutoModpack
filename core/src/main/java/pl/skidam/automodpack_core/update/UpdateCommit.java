@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -20,7 +19,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -37,15 +35,12 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
-import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -557,7 +552,13 @@ public final class UpdateCommit {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			owed = applyOperations(transaction, current);
 			current.set(null);
-			if (gameRunning.getAsBoolean()) recordSessionWrites(transaction, resolved, owed);
+			if (gameRunning.getAsBoolean()) {
+				Set<FileEdit> held = Collections.newSetFromMap(new IdentityHashMap<>());
+				for (Lock lock : owed) {
+					if (lock.operation() != null) held.add(lock.operation());
+				}
+				InGameSession.recordWrites(storage, transaction, resolved, held);
+			}
 		}
 		if (!published) {
 			probe.reached(Step.LIVE_APPLIED);
@@ -595,54 +596,6 @@ public final class UpdateCommit {
 		finalizeModpackState(transaction, preserveNewerSelection, resolved);
 		probe.reached(Step.FINALIZED);
 		return List.of();
-	}
-
-	/**
-	 * Remembers the editable game-directory files this in-game commit wrote: the running game still holds what it loaded
-	 * at launch and may write it back over them before it exits. The session's first commit saves the editable versions
-	 * the game launched with, the active generation before any commit of this session moved it.
-	 */
-	private void recordSessionWrites(UpdateTransaction transaction, SelectedModpackTarget resolved, List<Lock> owed)
-			throws IOException {
-		SessionWrites session = storage.sessionWrites();
-		if (!session.started()) session = launchedSession();
-		Set<String> target = new HashSet<>();
-		ModpackJsons.ModpackContentFields flat = resolved == null ? null : resolved.flatTarget();
-		if (flat != null && flat.list != null) {
-			for (var item : flat.list) {
-				if (item != null && item.editable && item.file != null) {
-					target.add(PathFold.key(LogicalPath.normalize(item.file)));
-				}
-			}
-		}
-		Set<FileEdit> held = Collections.newSetFromMap(new IdentityHashMap<>());
-		for (Lock lock : owed) {
-			if (lock.operation() != null) held.add(lock.operation());
-		}
-		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
-		for (FileEdit operation : transaction.plan().operations()) {
-			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
-			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-			if (!session.launchedEditable(path) && !target.contains(PathFold.key(path))) continue;
-			writes.put(
-					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
-							: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true));
-		}
-		storage.writeSessionWrites(session.plus(writes));
-	}
-
-	private SessionWrites launchedSession() throws IOException {
-		ModpackJsons.ModpackContentFields active = new ClientGenerationStore(storage).readActiveTarget()
-				.map(SelectedModpackTarget::flatTarget)
-				.orElse(null);
-		if (active == null || active.list == null) return SessionWrites.launched("", List.of());
-		List<SessionWrites.Base> bases = new ArrayList<>();
-		for (var item : active.list) {
-			if (item != null && item.editable && item.file != null && item.sha1 != null) {
-				bases.add(new SessionWrites.Base(LogicalPath.normalize(item.file), item.sha1, item.size));
-			}
-		}
-		return SessionWrites.launched(active.modpackId, bases);
 	}
 
 	/** Keeps exactly the owed rows as work in the durable plan, so a replay resumes what a held path left behind. */

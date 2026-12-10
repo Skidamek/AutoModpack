@@ -258,7 +258,7 @@ class PlannerScenarioTest {
 		FileKey tombstone = new FileKey(Root.GAME_DIR, "config/a.toml");
 		FileKey missing = new FileKey(Root.GAME_DIR, "config/b.toml");
 		FileKey unhashed = new FileKey(Root.GAME_DIR, "config/c.toml");
-		UpdatePlanner.PlanningSession session = new UpdatePlanner.PlanningSession(
+		PlanningSession session = new PlanningSession(
 				Map.of(tombstone, new FileState(null, -1, false), unhashed, new FileState(null, 4, true)), Map.of());
 		for (FileKey key : List.of(tombstone, missing, unhashed)) session.delete(key, null);
 		assertEquals(
