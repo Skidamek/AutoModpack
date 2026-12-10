@@ -18,6 +18,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.update.RelayHosting;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
  * The publisher half of a process, fixed for one world session. Startup, commands, the handshake and bootstrap ask
@@ -110,6 +111,7 @@ public final class HostRole {
 		if (ServerConfigStore.current().generateModpackOnStart) {
 			if (!integrated) LOGGER.info("Generating modpack...");
 			var generation = executor.publish();
+			requireServed(generation);
 			if (generation instanceof ModpackExecutor.Published) {
 				LOGGER.info("Modpack generation completed! took {}ms", System.currentTimeMillis() - start);
 			} else if (generation instanceof ModpackExecutor.NoChanges) {
@@ -124,6 +126,7 @@ public final class HostRole {
 		} else {
 			LOGGER.info("Loading last modpack...");
 			var generation = executor.loadLast();
+			requireServed(generation);
 			if (generation instanceof ModpackExecutor.Loaded loaded) {
 				LOGGER.info(
 						"Modpack loaded at content {}! took {}ms", loaded.current().contentToken(),
@@ -133,6 +136,15 @@ public final class HostRole {
 			} else if (generation instanceof ModpackExecutor.Rejected rejected) {
 				throw new IllegalStateException("Failed to load modpack: " + rejected.detail(), rejected.cause());
 			}
+		}
+	}
+
+	/** A generation the host could not take on leaves nothing to serve, so the start fails with the cause instead of a host that never starts. */
+	private static void requireServed(Object generation) {
+		if (!(generation instanceof ModpackExecutor.CommittedOutcome committed)) return;
+		Throwable failure = committed.hostingSwapFailure();
+		if (failure != null) {
+			throw new IllegalStateException("Failed to serve the modpack: " + Throwables.detail(failure), failure);
 		}
 	}
 

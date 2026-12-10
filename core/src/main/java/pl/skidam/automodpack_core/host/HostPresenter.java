@@ -473,12 +473,12 @@ final class HostPresenter {
 		}
 	}
 
-	/** The generation is committed, but the live host may still serve the previous view; only an explicit restart rebinds it. */
+	/** The generation is committed, but the live host still serves the previous view; the next publish, even an unchanged one, retries the swap. */
 	void hostingFailure(Optional<Throwable> failure) {
 		failure.ifPresent(
 				cause -> line(
 						"HOSTING SWAP FAILED: " + Throwables.detail(cause)
-								+ ". The generation is committed; run /automodpack host restart to rebind hosting.",
+								+ ". The new version is saved, but players still get the previous one. Fix the cause, then run /automodpack generate again.",
 						ReplySink.Tone.RED, true));
 	}
 

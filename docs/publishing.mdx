@@ -63,4 +63,4 @@ A failed publish names the problem. The common ones:
 | `... has an invalid path` or `... is in a folder the game keeps for the player` | Remove the file, since packs cannot ship into `saves/`, `logs/`, `screenshots/`, or `crash-reports/`. |
 | `Another modpack operation is already in progress` | Wait a moment and try again. |
 
-A group with no files only gets a warning, and so does an `AUTOMATIC` group that no other group requires, since no player can ever get it. If a publish answers `HOSTING SWAP FAILED`, the new version is saved but the running modpack host still serves the old one, so run `/automodpack host restart`.
+A group with no files only gets a warning, and so does an `AUTOMATIC` group that no other group requires, since no player can ever get it. If a publish answers `HOSTING SWAP FAILED`, the new version is saved, but the modpack host could not read its files, so players still get the old one. Fix the cause the message names, such as a full disk or wrong file permissions, then run `/automodpack generate` again.

@@ -79,6 +79,7 @@ The crash report names the reason:
 
 - `Invalid configuration server.toml at line 12:5 (...)` (or `client.toml`): a typo in the config. Fix that line. If you delete it, you get a fresh file with default settings.
 - `Failed to generate modpack: ...`: the pack has a problem. See [publish errors](publishing#publish-errors).
+- `Failed to serve the modpack: ...`: the server saved the pack but could not read it back, for example because of a full disk or wrong file permissions. Fix that and start the server again.
 
 ## Get help
 
