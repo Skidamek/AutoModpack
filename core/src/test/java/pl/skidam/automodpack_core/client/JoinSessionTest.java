@@ -260,13 +260,31 @@ class JoinSessionTest {
 	}
 
 	@Test
+	void aSilentCommitThatNeedsReviewFallsBackToTheReviewedUpdate() throws Exception {
+		SelectedModpackTarget target = installed("base");
+		Path projection = storage.activeDirectory().resolve(FILE);
+		ImmutableFiles.deleteIfExists(projection);
+		Files.writeString(projection, "damaged", StandardCharsets.UTF_8);
+		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
+		updaters.silentResult = PackSession.SilentOutcome.NEEDS_REVIEW;
+
+		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
+		JoinOutcome outcome = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, outcome);
+		assertEquals(1, updaters.only().silent);
+		assertEquals(1, updaters.only().updates, "the same updater runs the reviewed update");
+		assertEquals(0, updaters.only().closes, "the handed-back session stays open for the reviewed update");
+	}
+
+	@Test
 	void silentCorrectionNeverBypassesUnverifiedJarGateOrTrust() throws Exception {
 		SelectedModpackTarget target = installed("base");
 		Path projection = storage.activeDirectory().resolve(FILE);
 		ImmutableFiles.deleteIfExists(projection);
 		Files.writeString(projection, "damaged", StandardCharsets.UTF_8);
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
-		updaters.silentResult = false;
+		updaters.silentResult = PackSession.SilentOutcome.UPDATING;
 
 		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
 		JoinOutcome refused = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
@@ -277,7 +295,7 @@ class JoinSessionTest {
 		assertEquals(1, prompts.disconnects);
 
 		prompts.reset();
-		updaters.silentResult = true;
+		updaters.silentResult = PackSession.SilentOutcome.CONTINUE;
 		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
 		JoinOutcome applied = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
@@ -486,7 +504,7 @@ class JoinSessionTest {
 	/** Records every updater the ladder creates and the transport ownership it receives. */
 	private static final class RecordingUpdaters implements JoinSession.UpdaterFactory {
 		final List<RecordingUpdater> created = new ArrayList<>();
-		boolean silentResult = true;
+		PackSession.SilentOutcome silentResult = PackSession.SilentOutcome.CONTINUE;
 		boolean throwOnCreate;
 
 		@Override
@@ -512,20 +530,20 @@ class JoinSessionTest {
 
 	private static final class RecordingUpdater implements JoinSession.JoinUpdater {
 		final PackTransport transport;
-		private final boolean silentResult;
+		private final PackSession.SilentOutcome silentResult;
 		int silent;
 		int updates;
 		int attaches;
 		int cancels;
 		int closes;
 
-		private RecordingUpdater(PackTransport transport, boolean silentResult) {
+		private RecordingUpdater(PackTransport transport, PackSession.SilentOutcome silentResult) {
 			this.transport = transport;
 			this.silentResult = silentResult;
 		}
 
 		@Override
-		public boolean processSilentUpdate() {
+		public PackSession.SilentOutcome processSilentUpdate() {
 			silent++;
 			return silentResult;
 		}

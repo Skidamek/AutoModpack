@@ -112,6 +112,21 @@ public final class TestPacks {
 			Set<String> editable,
 			SelectedModpackTarget parent,
 			Instant created) throws Exception {
+		return generation(storage, modpackId, loader, loaderVersion, mcVersion, files, editable, parent, created, null);
+	}
+
+	/** As above, with the main group's description: a policy field, so changing it alone keeps the content token. */
+	public static SelectedModpackTarget generation(
+			ClientStorage storage,
+			String modpackId,
+			String loader,
+			String loaderVersion,
+			String mcVersion,
+			Map<String, String> files,
+			Set<String> editable,
+			SelectedModpackTarget parent,
+			Instant created,
+			String description) throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
 		for (var entry : files.entrySet()) {
 			byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
@@ -131,6 +146,7 @@ public final class TestPacks {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.files = groupFiles;
+		if (description != null) group.description = description;
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
 		PackDocument document;

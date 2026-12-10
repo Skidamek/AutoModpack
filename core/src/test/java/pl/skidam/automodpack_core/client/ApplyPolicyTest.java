@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.io.IOException;
@@ -632,7 +633,7 @@ class ApplyPolicyTest {
 	// --- ModpackSync.Verdict.silentCorrection: only a drifted projection corrects silently ---
 
 	private enum VerdictScenario {
-		FRESH, UNCHANGED, PROJECTION_DRIFT, NEW_GENERATION, MISSING_PROJECTION, EDITABLE_DRIFT
+		FRESH, UNCHANGED, PROJECTION_DRIFT, NEW_GENERATION, POLICY_ONLY_GENERATION, MISSING_PROJECTION, EDITABLE_DRIFT
 	}
 
 	private record VerdictRow(
@@ -657,6 +658,9 @@ class ApplyPolicyTest {
 				new VerdictRow(
 						"a new generation is not a silent correction", VerdictScenario.NEW_GENERATION, true, false,
 						false, false),
+				new VerdictRow(
+						"a republish that changes none of this client's files commits silently",
+						VerdictScenario.POLICY_ONLY_GENERATION, true, false, false, true),
 				new VerdictRow(
 						"a missing projection is not a silent correction", VerdictScenario.MISSING_PROJECTION, true,
 						false, true, false),
@@ -684,6 +688,13 @@ class ApplyPolicyTest {
 			case NEW_GENERATION -> {
 				install(world, base);
 				target = target(world, base, files(CONFIG, "base", ADDED, "added"), "1.20.1");
+			}
+			case POLICY_ONLY_GENERATION -> {
+				install(world, base);
+				target = TestPacks.generation(
+						world.storage(), PACK, "fabric", "0.16.0", "1.20.1", files(CONFIG, "base"), Set.of(), base,
+						base.document().createdAt().plusSeconds(1), "renamed");
+				assertNotEquals(base.document().policySha1(), target.document().policySha1());
 			}
 			case MISSING_PROJECTION -> {
 				install(world, base);

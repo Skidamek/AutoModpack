@@ -127,13 +127,19 @@ final class ApplyPolicy {
 		return UpdateType.UPDATE;
 	}
 
-	/** Only a drifted projection of an unchanged generation corrects silently; any new content or config needs a screen. */
-	static boolean silentCorrection(
-			boolean needsWork,
-			boolean projectionChanged,
-			boolean contentChanged,
-			boolean configChanged,
-			boolean pending) {
-		return needsWork && projectionChanged && !contentChanged && !configChanged && !pending;
+	/**
+	 * Whether a join commits inside the login: the work keeps this client's selected files and config, as a drifted
+	 * projection or a republish that changes nothing here does. Changed files need a screen, and
+	 * {@link #reviewsNewGeneration} still sends a login plan to one when it finds anything to review.
+	 */
+	static boolean silentCorrection(boolean needsWork, boolean filesChanged, boolean configChanged, boolean pending) {
+		return needsWork && !filesChanged && !configChanged && !pending;
+	}
+
+	/** A login plan that moves to another generation and has something to review; a write-back of the installed one never does. */
+	static boolean reviewsNewGeneration(ModpackApply.Prepared plan) {
+		ModpackJsons.ModpackContentFields installed = plan.installed();
+		boolean sameGeneration = installed != null && PackTarget.fromFlat(installed).equals(plan.plan().packTarget());
+		return !sameGeneration && needsReview(plan);
 	}
 }

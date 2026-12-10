@@ -57,7 +57,7 @@ public final class JoinSession {
 	}
 
 	interface JoinUpdater extends AutoCloseable {
-		boolean processSilentUpdate();
+		PackSession.SilentOutcome processSilentUpdate();
 
 		PackSession.UpdateOutcome processModpackUpdate(boolean showWaitingScreen);
 
@@ -465,14 +465,15 @@ public final class JoinSession {
 			throw e;
 		}
 		if (verdict.silentCorrection()) {
-			LOGGER.info("Projection files changed outside AutoModpack; writing them back without an update screen");
-			boolean applied = updater.processSilentUpdate();
-			if (applied) {
+			PackSession.SilentOutcome silent = updater.processSilentUpdate();
+			if (silent == PackSession.SilentOutcome.CONTINUE) {
 				if (alreadyDisconnected) attempt.prompts.multiplayer();
 				return alreadyDisconnected ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTINUE;
 			}
-			if (!alreadyDisconnected) attempt.prompts.disconnect();
-			return JoinOutcome.UPDATE_REQUIRED;
+			if (silent == PackSession.SilentOutcome.UPDATING) {
+				if (!alreadyDisconnected) attempt.prompts.disconnect();
+				return JoinOutcome.UPDATE_REQUIRED;
+			}
 		}
 		if (!alreadyDisconnected) {
 			LOGGER.info("Modpack update required; leaving the connecting screen");

@@ -423,6 +423,43 @@ class LaunchSyncTest {
 	}
 
 	@Test
+	void aRepublishThatChangesNoFilesCommitsInsideTheLogin() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
+		world.client().apply(installed);
+		// A server upgrade or a group rename republishes the same files under a new policy.
+		SelectedModpackTarget next = TestPacks.generation(
+				world.storage(), PACK, "fabric", "0.16.0", "1.20.1", files(CONFIG, "base"), Set.of(), installed,
+				TestPacks.CREATED.plusSeconds(1), "renamed");
+		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
+		assertTrue(sync.verdict(next, connection()).silentCorrection());
+
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
+			assertEquals(PackSession.SilentOutcome.CONTINUE, updater.processSilentUpdate());
+		}
+
+		assertEquals(next.document().policySha1(), world.storage().readActiveState().manifestSha1);
+		assertFalse(sync.verdict(next, connection()).needsWork(), "the next join has nothing left to do");
+	}
+
+	@Test
+	void aLoginCommitHandsBackAVersionSwitchForReview() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
+		world.client().apply(installed);
+		SelectedModpackTarget next = target(world, installed, files(CONFIG, "base"), "1.20.2");
+		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(next, connection()).silentCorrection());
+
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
+			assertEquals(PackSession.SilentOutcome.NEEDS_REVIEW, updater.processSilentUpdate());
+		}
+
+		assertEquals(installed.document().policySha1(), world.storage().readActiveState().manifestSha1);
+	}
+
+	@Test
 	void aNewGenerationAtJoinIsNotSilent() throws Exception {
 		World world = world();
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");

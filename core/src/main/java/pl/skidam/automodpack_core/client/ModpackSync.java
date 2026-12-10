@@ -433,15 +433,17 @@ public final class ModpackSync {
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		boolean identityChanged = observed.installed() == null
 				|| !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
-		boolean contentChanged = observed.installed() == null
+		// The selected files this client publishes, not the content token: a republish can change the token or the
+		// policy while this client's files stay the same.
+		boolean filesChanged = observed.installed() == null
 				|| !observed.installed().modpackId.equals(target.flatTarget().modpackId)
-				|| !observed.installed().contentToken.equals(target.flatTarget().contentToken);
+				|| !observed.targetItems().equals(observed.installedItems());
 		boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
 		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE
 				&& observed.projectionChanged();
 		boolean needsWork = projectionChanged || identityChanged || configChanged;
-		boolean silent = ApplyPolicy.silentCorrection(
-				needsWork, projectionChanged, contentChanged, configChanged, observed.pending().pending() != null);
+		boolean silent = ApplyPolicy
+				.silentCorrection(needsWork, filesChanged, configChanged, observed.pending().pending() != null);
 		return new Verdict(needsWork, false, false, silent);
 	}
 }

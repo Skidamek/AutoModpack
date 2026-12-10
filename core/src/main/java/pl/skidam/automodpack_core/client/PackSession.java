@@ -340,14 +340,28 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 	}
 
+	/** What a commit inside the login did. */
+	public enum SilentOutcome {
+		/** Committed; the login continues. */
+		CONTINUE,
+		/** A demanded restart or a failure owns the screen; the connection is updating. */
+		UPDATING,
+		/** Nothing was committed and the session stays open: the plan needs the reviewed update. */
+		NEEDS_REVIEW
+	}
+
 	/**
-	 * Silently writes back a projection the committed generation no longer matches, with no update screen. Returns true
-	 * only when the apply finished and the login can continue; a demanded restart or a failure owns the screen and the
-	 * caller must treat the connection as updating.
+	 * Commits with no update screen: a write-back of a drifted projection, or a new generation that changes nothing the
+	 * player would review. A plan that does need review is handed back uncommitted.
 	 */
-	public boolean processSilentUpdate() {
+	public SilentOutcome processSilentUpdate() {
+		boolean handedBack = false;
 		try {
 			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, false);
+			if (ApplyPolicy.reviewsNewGeneration(prepared)) {
+				handedBack = true;
+				return SilentOutcome.NEEDS_REVIEW;
+			}
 			Outcome outcome = runCommit(() -> {
 				if (!allowsUnverified(prepared, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT)) {
 					throw new IllegalStateException(
@@ -355,14 +369,14 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				}
 				return apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 			}, true, UpdateType.UPDATE, e -> false);
-			if (outcome.result() != Result.NO_RESTART) return false;
-			LOGGER.info("Wrote back the projection without an update screen");
-			return true;
+			if (outcome.result() != Result.NO_RESTART) return SilentOutcome.UPDATING;
+			LOGGER.info("Committed the modpack without an update screen");
+			return SilentOutcome.CONTINUE;
 		} catch (Exception e) {
 			showUpdateFailure(e);
-			return false;
+			return SilentOutcome.UPDATING;
 		} finally {
-			close();
+			if (!handedBack) close();
 		}
 	}
 
