@@ -215,21 +215,24 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "mods/server-sodium.jar", "mod", false, serverHash, serverBytes.length);
 		UpdatePlan plan = UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						null, target.flatTarget(),
-						Map.of(
-								new UpdatePlan.FileKey(Root.GAME_DIR, "mods/local-sodium.jar"),
-								new UpdatePlan.FileState(localHash, localBytes.length, true)),
-						Set.of(),
-						List.of(
-								new UpdatePlan.ModInfo(
-										"mods/server-sodium.jar", serverHash, serverBytes.length, "1.0.0",
-										Set.of("sodium"), Set.of())),
-						List.of(
-								new UpdatePlan.ModInfo(
-										"mods/local-sodium.jar", localHash, localBytes.length, "1.0.0",
-										Set.of("sodium"), Set.of())),
-						List.of(), List.of(), null, clientConfig()));
+				UpdatePlanner.Input
+						.builder(
+								null, target.flatTarget(),
+								Map.of(
+										new UpdatePlan.FileKey(Root.GAME_DIR, "mods/local-sodium.jar"),
+										new UpdatePlan.FileState(localHash, localBytes.length, true)))
+						.targetMods(
+								List.of(
+										new UpdatePlan.ModInfo(
+												"mods/server-sodium.jar", serverHash, serverBytes.length, "1.0.0",
+												Set.of("sodium"), Set.of())))
+						.standardMods(
+								List.of(
+										new UpdatePlan.ModInfo(
+												"mods/local-sodium.jar", localHash, localBytes.length, "1.0.0",
+												Set.of("sodium"), Set.of())))
+						.plannedClientConfig(clientConfig())
+						.build());
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertFalse(Files.exists(local));
@@ -249,13 +252,15 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "mods/shared.jar", "mod", false, serverHash, serverBytes.length);
 		UpdatePlan plan = UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						null, target.flatTarget(),
-						Map.of(
-								new UpdatePlan.FileKey(Root.GAME_DIR, "mods/shared.jar"),
-								new UpdatePlan.FileState(localHash, localBytes.length, true)),
-						Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(),
-						ExistingMods.archive(Set.of("mods/shared.jar"))));
+				UpdatePlanner.Input
+						.builder(
+								null, target.flatTarget(),
+								Map.of(
+										new UpdatePlan.FileKey(Root.GAME_DIR, "mods/shared.jar"),
+										new UpdatePlan.FileState(localHash, localBytes.length, true)))
+						.plannedClientConfig(clientConfig())
+						.existingMods(ExistingMods.archive(Set.of("mods/shared.jar")))
+						.build());
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertFalse(Files.exists(local));
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/shared.jar"), serverBytes.length, serverHash));
@@ -290,12 +295,14 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		UpdatePlan.FileState keepState = new UpdatePlan.FileState(keepHash, keepBytes.length, true);
 		UpdatePlan.FileState goneState = new UpdatePlan.FileState(goneHash, goneBytes.length, true);
 		UpdatePlan first = UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						installed.flatTarget(), next.flatTarget(),
-						Map.of(
-								new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
-								new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
-						Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+				UpdatePlanner.Input
+						.builder(
+								installed.flatTarget(), next.flatTarget(),
+								Map.of(
+										new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
+										new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState))
+						.plannedClientConfig(clientConfig())
+						.build());
 		assertTrue(
 				first.files()
 						.stream()
@@ -304,10 +311,12 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 										&& op.relativePath().equals("mods/gone.jar")));
 		ImmutableFiles.deleteIfExists(storage.activePath("mods/gone.jar"));
 		UpdatePlan rebuilt = UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						installed.flatTarget(), next.flatTarget(),
-						Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState), Set.of(),
-						List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+				UpdatePlanner.Input
+						.builder(
+								installed.flatTarget(), next.flatTarget(),
+								Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState))
+						.plannedClientConfig(clientConfig())
+						.build());
 		assertTrue(first.sameOutcome(rebuilt));
 	}
 
@@ -327,12 +336,14 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		UpdatePlan.FileState keepState = new UpdatePlan.FileState(keepHash, keepBytes.length, true);
 		UpdatePlan.FileState goneState = new UpdatePlan.FileState(goneHash, goneBytes.length, true);
 		UpdatePlan first = UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						installed.flatTarget(), installed.flatTarget(),
-						Map.of(
-								new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
-								new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
-						Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+				UpdatePlanner.Input
+						.builder(
+								installed.flatTarget(), installed.flatTarget(),
+								Map.of(
+										new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
+										new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState))
+						.plannedClientConfig(clientConfig())
+						.build());
 		assertTrue(
 				first.files()
 						.stream()
@@ -341,10 +352,12 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 										&& op.relativePath().equals("mods/gone.jar")));
 		Files.delete(storage.activePath("mods/gone.jar"));
 		UpdatePlan rebuilt = UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						installed.flatTarget(), installed.flatTarget(),
-						Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState), Set.of(),
-						List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+				UpdatePlanner.Input
+						.builder(
+								installed.flatTarget(), installed.flatTarget(),
+								Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState))
+						.plannedClientConfig(clientConfig())
+						.build());
 		assertNotEquals(first.files(), rebuilt.files());
 		assertTrue(first.sameOutcome(rebuilt));
 	}
@@ -449,9 +462,10 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				installed.manifest().modpackId(), installed.flatTarget(), ClientOverlaySnapshot.EMPTY, baseline,
 				Set.of(baselineHash), Set.of());
 		UpdatePlan switchPlan = UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						installed.flatTarget(), target.flatTarget(), files, Set.of(), List.of(), List.of(), List.of(),
-						List.of(), selection, clientConfig()));
+				UpdatePlanner.Input.builder(installed.flatTarget(), target.flatTarget(), files)
+						.selection(selection)
+						.plannedClientConfig(clientConfig())
+						.build());
 
 		FileEdit preserved = PlanRows.preservations(switchPlan).get(0);
 		assertEquals(restoredPath, preserved.relativePath());
@@ -494,8 +508,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				new UpdatePlan.FileState(hash, bytes.length, true),
 				new UpdatePlan.FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()),
 				new UpdatePlan.FileState(generatedHash, generatedBytes.length, true));
-		UpdatePlan removal = UpdatePlanner.planRemoval(
-				new UpdatePlanner.RemovalInput(target.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
+		UpdatePlan removal = UpdatePlanner
+				.planRemoval(UpdatePlanner.RemovalInput.builder(target.flatTarget(), files, clientConfig()).build());
 		assertEquals(
 				List.of(
 						PlanRows.preservation(
@@ -540,8 +554,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				new UpdatePlan.FileState(removedHash, removedBytes.length, true),
 				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/committed-removal.jar"),
 				new UpdatePlan.FileState(removedHash, removedBytes.length, true));
-		UpdatePlan removal = UpdatePlanner.planRemoval(
-				new UpdatePlanner.RemovalInput(removed.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
+		UpdatePlan removal = UpdatePlanner
+				.planRemoval(UpdatePlanner.RemovalInput.builder(removed.flatTarget(), files, clientConfig()).build());
 		storage.selections().put(removedId, expected);
 		OverlayRows.putLegacy(storage, removedId, "config/removed-state.txt", removedHash, removedBytes.length);
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(
@@ -613,8 +627,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				new UpdatePlan.FileKey(Root.PROJECTION, managedPath),
 				new UpdatePlan.FileState(hash, bytes.length, true), new UpdatePlan.FileKey(Root.GAME_DIR, managedPath),
 				new UpdatePlan.FileState(hash, bytes.length, true));
-		UpdatePlan deactivation = UpdatePlanner.planRemoval(
-				new UpdatePlanner.RemovalInput(target.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
+		UpdatePlan deactivation = UpdatePlanner
+				.planRemoval(UpdatePlanner.RemovalInput.builder(target.flatTarget(), files, clientConfig()).build());
 
 		assertInstanceOf(
 				UpdateCommit.Applied.class, commits

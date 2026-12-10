@@ -94,51 +94,114 @@ public final class UpdatePlanner {
 			targetOverlay = targetOverlay == null ? ClientOverlaySnapshot.EMPTY : targetOverlay;
 		}
 
-		/** The same input answered by the player's rows for the target pack. */
-		public Input withTargetOverlay(ClientOverlaySnapshot overlay) {
-			return new Input(
-					installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-					previousNestedCopies, nestedCandidates, selection, plannedClientConfig, existingMods, owed,
-					sameFiles, targetItems, installedItems, overlay);
+		/** An input for planning {@code targetManifest} over {@code files}; every other field starts empty. */
+		public static Builder builder(
+				ModpackContentFields installedManifest,
+				ModpackContentFields targetManifest,
+				Map<FileKey, FileState> files) {
+			return new Builder(installedManifest, targetManifest, files);
 		}
 
-		public Input(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
-				Map<FileKey, FileState> files, Set<String> forceCopyServicePaths, List<ModInfo> targetMods,
-				List<ModInfo> standardMods, List<NestedCopy> previousNestedCopies,
-				List<NestedCandidate> nestedCandidates, SelectionContext selection,
-				ClientConfigFieldsV3 plannedClientConfig) {
-			this(installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-					previousNestedCopies, nestedCandidates, selection, plannedClientConfig, ExistingMods.NONE);
-		}
+		/** Names each optional planner fact, so two of the same type can never swap places. */
+		public static final class Builder {
+			private final ModpackContentFields installedManifest;
+			private final ModpackContentFields targetManifest;
+			private final Map<FileKey, FileState> files;
+			private Set<String> forceCopyServicePaths = Set.of();
+			private List<ModInfo> targetMods = List.of();
+			private List<ModInfo> standardMods = List.of();
+			private List<NestedCopy> previousNestedCopies = List.of();
+			private List<NestedCandidate> nestedCandidates = List.of();
+			private SelectionContext selection;
+			private ClientConfigFieldsV3 plannedClientConfig;
+			private ExistingMods existingMods = ExistingMods.NONE;
+			private Owed owed = Owed.NOTHING;
+			private Map<FileKey, FileKey> sameFiles = Map.of();
+			private Map<String, ModpackContentItem> targetItems;
+			private Map<String, ModpackContentItem> installedItems;
+			private ClientOverlaySnapshot targetOverlay = ClientOverlaySnapshot.EMPTY;
 
-		public Input(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
-				Map<FileKey, FileState> files, Set<String> forceCopyServicePaths, List<ModInfo> targetMods,
-				List<ModInfo> standardMods, List<NestedCopy> previousNestedCopies,
-				List<NestedCandidate> nestedCandidates, SelectionContext selection,
-				ClientConfigFieldsV3 plannedClientConfig, ExistingMods existingMods) {
-			this(installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-					previousNestedCopies, nestedCandidates, selection, plannedClientConfig, existingMods, Owed.NOTHING);
-		}
+			private Builder(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
+					Map<FileKey, FileState> files) {
+				this.installedManifest = installedManifest;
+				this.targetManifest = targetManifest;
+				this.files = files;
+			}
 
-		public Input(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
-				Map<FileKey, FileState> files, Set<String> forceCopyServicePaths, List<ModInfo> targetMods,
-				List<ModInfo> standardMods, List<NestedCopy> previousNestedCopies,
-				List<NestedCandidate> nestedCandidates, SelectionContext selection,
-				ClientConfigFieldsV3 plannedClientConfig, ExistingMods existingMods, Owed owed) {
-			this(installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-					previousNestedCopies, nestedCandidates, selection, plannedClientConfig, existingMods, owed,
-					Map.of());
-		}
+			public Builder forceCopyServicePaths(Set<String> paths) {
+				this.forceCopyServicePaths = paths;
+				return this;
+			}
 
-		public Input(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
-				Map<FileKey, FileState> files, Set<String> forceCopyServicePaths, List<ModInfo> targetMods,
-				List<ModInfo> standardMods, List<NestedCopy> previousNestedCopies,
-				List<NestedCandidate> nestedCandidates, SelectionContext selection,
-				ClientConfigFieldsV3 plannedClientConfig, ExistingMods existingMods, Owed owed,
-				Map<FileKey, FileKey> sameFiles) {
-			this(installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-					previousNestedCopies, nestedCandidates, selection, plannedClientConfig, existingMods, owed,
-					sameFiles, null, null, null);
+			public Builder targetMods(List<ModInfo> mods) {
+				this.targetMods = mods;
+				return this;
+			}
+
+			public Builder standardMods(List<ModInfo> mods) {
+				this.standardMods = mods;
+				return this;
+			}
+
+			public Builder previousNestedCopies(List<NestedCopy> copies) {
+				this.previousNestedCopies = copies;
+				return this;
+			}
+
+			public Builder nestedCandidates(List<NestedCandidate> candidates) {
+				this.nestedCandidates = candidates;
+				return this;
+			}
+
+			public Builder selection(SelectionContext selection) {
+				this.selection = selection;
+				return this;
+			}
+
+			public Builder plannedClientConfig(ClientConfigFieldsV3 config) {
+				this.plannedClientConfig = config;
+				return this;
+			}
+
+			public Builder existingMods(ExistingMods existingMods) {
+				this.existingMods = existingMods;
+				return this;
+			}
+
+			public Builder owed(Owed owed) {
+				this.owed = owed;
+				return this;
+			}
+
+			public Builder sameFiles(Map<FileKey, FileKey> sameFiles) {
+				this.sameFiles = sameFiles;
+				return this;
+			}
+
+			/** The target manifest's items by path, when the caller already sorted them; null sorts them again. */
+			public Builder targetItems(Map<String, ModpackContentItem> items) {
+				this.targetItems = items;
+				return this;
+			}
+
+			/** The installed manifest's items by path, when the caller already sorted them; null sorts them again. */
+			public Builder installedItems(Map<String, ModpackContentItem> items) {
+				this.installedItems = items;
+				return this;
+			}
+
+			/** The player's rows for the target pack, which answer its editable files. */
+			public Builder targetOverlay(ClientOverlaySnapshot overlay) {
+				this.targetOverlay = overlay;
+				return this;
+			}
+
+			public Input build() {
+				return new Input(
+						installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
+						previousNestedCopies, nestedCandidates, selection, plannedClientConfig, existingMods, owed,
+						sameFiles, targetItems, installedItems, targetOverlay);
+			}
 		}
 	}
 
@@ -218,13 +281,6 @@ public final class UpdatePlanner {
 			Owed owed,
 			Map<FileKey, FileKey> sameFiles,
 			ClientOverlaySnapshot installedOverlay) {
-		public RemovalInput(ModpackContentFields installedManifest, Map<String, InstanceTree.TrackedFile> priorGameDir,
-				Map<FileKey, FileState> files, Set<String> availableBaselineObjects,
-				ClientConfigFieldsV3 plannedClientConfig) {
-			this(installedManifest, priorGameDir, files, availableBaselineObjects, plannedClientConfig, Owed.NOTHING,
-					Map.of(), null);
-		}
-
 		public RemovalInput {
 			installedOverlay = installedOverlay == null ? ClientOverlaySnapshot.EMPTY : installedOverlay;
 			owed = owed == null ? Owed.NOTHING : owed;
@@ -232,6 +288,60 @@ public final class UpdatePlanner {
 			priorGameDir = Map.copyOf(priorGameDir == null ? Map.of() : priorGameDir);
 			files = Collections.unmodifiableMap(new LinkedHashMap<>(files));
 			availableBaselineObjects = lowercase(availableBaselineObjects);
+		}
+
+		/** A removal of {@code installedManifest} over {@code files}; every other field starts empty. */
+		public static Builder builder(
+				ModpackContentFields installedManifest,
+				Map<FileKey, FileState> files,
+				ClientConfigFieldsV3 plannedClientConfig) {
+			return new Builder(installedManifest, files, plannedClientConfig);
+		}
+
+		public static final class Builder {
+			private final ModpackContentFields installedManifest;
+			private final Map<FileKey, FileState> files;
+			private final ClientConfigFieldsV3 plannedClientConfig;
+			private Map<String, InstanceTree.TrackedFile> priorGameDir = Map.of();
+			private Set<String> availableBaselineObjects = Set.of();
+			private Owed owed = Owed.NOTHING;
+			private Map<FileKey, FileKey> sameFiles = Map.of();
+			private ClientOverlaySnapshot installedOverlay = ClientOverlaySnapshot.EMPTY;
+
+			private Builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files,
+					ClientConfigFieldsV3 plannedClientConfig) {
+				this.installedManifest = installedManifest;
+				this.files = files;
+				this.plannedClientConfig = plannedClientConfig;
+			}
+
+			/** The player's own game-directory files from before the pack held each path, and which of their bytes CAS still has. */
+			public Builder baseline(Map<String, InstanceTree.TrackedFile> priorGameDir, Set<String> availableObjects) {
+				this.priorGameDir = priorGameDir;
+				this.availableBaselineObjects = availableObjects;
+				return this;
+			}
+
+			public Builder owed(Owed owed) {
+				this.owed = owed;
+				return this;
+			}
+
+			public Builder sameFiles(Map<FileKey, FileKey> sameFiles) {
+				this.sameFiles = sameFiles;
+				return this;
+			}
+
+			public Builder installedOverlay(ClientOverlaySnapshot overlay) {
+				this.installedOverlay = overlay;
+				return this;
+			}
+
+			public RemovalInput build() {
+				return new RemovalInput(
+						installedManifest, priorGameDir, files, availableBaselineObjects, plannedClientConfig, owed,
+						sameFiles, installedOverlay);
+			}
 		}
 	}
 
@@ -391,7 +501,6 @@ public final class UpdatePlanner {
 	 */
 	private static void inheritOwed(Owed owed, Set<String> shipped, Predicate<String> pinned, PlanningSession session) {
 		for (FileEdit operation : owed.operations()) {
-			// Overlay rows are recorded by reconcile, never by plans; an older journal's overlay step carries nothing.
 			if (operation.after() != null || operation.expectedExistingHash() == null
 					|| operation.root() != Root.GAME_DIR) {
 				continue;
@@ -402,7 +511,7 @@ public final class UpdatePlanner {
 			if (state == null || !state.regularFile() || !hashesEqual(state.sha1(), operation.expectedExistingHash())) {
 				continue;
 			}
-			if (key.root() == Root.GAME_DIR && pinned.test(key.relativePath())) continue;
+			if (pinned.test(key.relativePath())) continue;
 			session.delete(key, state.sha1());
 			noteStandardModsMutation(key, true, session);
 		}

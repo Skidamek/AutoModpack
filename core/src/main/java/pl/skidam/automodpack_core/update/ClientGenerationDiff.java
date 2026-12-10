@@ -219,17 +219,31 @@ public final class ClientGenerationDiff {
 		public UpdatePlanner.Input plannerInput(
 				ClientConfigJsons.ClientConfigFieldsV3 planned,
 				ExistingMods existingMods) {
-			return new UpdatePlanner.Input(
-					installed, target, files, mods.forceCopyServices(), mods.targetMods(), mods.standardMods(),
-					previousCopies, mods.nestedCandidates(), selection, planned, existingMods, pending.owed(),
-					sameFiles, targetItems, installedItems, overlay);
+			return UpdatePlanner.Input.builder(installed, target, files)
+					.forceCopyServicePaths(mods.forceCopyServices())
+					.targetMods(mods.targetMods())
+					.standardMods(mods.standardMods())
+					.previousNestedCopies(previousCopies)
+					.nestedCandidates(mods.nestedCandidates())
+					.selection(selection)
+					.plannedClientConfig(planned)
+					.existingMods(existingMods)
+					.owed(pending.owed())
+					.sameFiles(sameFiles)
+					.targetItems(targetItems)
+					.installedItems(installedItems)
+					.targetOverlay(overlay)
+					.build();
 		}
 
 		/** Assembles the removal planner input; the baseline was observed before reconcile, as removal requires. */
 		public UpdatePlanner.RemovalInput removalInput(ClientConfigJsons.ClientConfigFieldsV3 planned) {
-			return new UpdatePlanner.RemovalInput(
-					installed, baseline.priorGameDir(), files, baseline.availableObjectHashes(), planned,
-					pending.owed(), sameFiles, installedOverlay);
+			return UpdatePlanner.RemovalInput.builder(installed, files, planned)
+					.baseline(baseline.priorGameDir(), baseline.availableObjectHashes())
+					.owed(pending.owed())
+					.sameFiles(sameFiles)
+					.installedOverlay(installedOverlay)
+					.build();
 		}
 	}
 

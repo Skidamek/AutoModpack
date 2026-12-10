@@ -226,8 +226,7 @@ final class PlannerTableFixtures {
 			ModpackJsons.ModpackContentFields installed,
 			ModpackJsons.ModpackContentFields target,
 			Map<FileKey, FileState> files) {
-		return new UpdatePlanner.Input(
-				installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config());
+		return UpdatePlanner.Input.builder(installed, target, files).plannedClientConfig(config()).build();
 	}
 
 	static UpdatePlan planWithGeneratedCopies(
@@ -236,9 +235,11 @@ final class PlannerTableFixtures {
 			List<NestedCopy> previous,
 			List<NestedCopy> generated) {
 		return UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						null, target, files, Set.of(), List.of(), List.of(), previous,
-						generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList(), null, config()));
+				UpdatePlanner.Input.builder(null, target, files)
+						.previousNestedCopies(previous)
+						.nestedCandidates(generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList())
+						.plannedClientConfig(config())
+						.build());
 	}
 
 	static UpdatePlanner.Input stackedInput(
@@ -246,9 +247,11 @@ final class PlannerTableFixtures {
 			ModpackJsons.ModpackContentFields target,
 			Map<FileKey, FileState> files,
 			UpdatePlanner.Owed owed) {
-		return new UpdatePlanner.Input(
-				previous, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(),
-				new UpdatePlanner.SelectionContext(target.modpackId, previous), config(), ExistingMods.NONE, owed);
+		return UpdatePlanner.Input.builder(previous, target, files)
+				.selection(new UpdatePlanner.SelectionContext(target.modpackId, previous))
+				.plannedClientConfig(config())
+				.owed(owed)
+				.build();
 	}
 
 	static UpdatePlan caseFoldPlan(String targetHash, boolean oneFile) {
@@ -267,9 +270,10 @@ final class PlannerTableFixtures {
 				? Map.of(new FileKey(Root.GAME_DIR, after), new FileKey(Root.GAME_DIR, before))
 				: Map.of();
 		return UpdatePlanner.plan(
-				new UpdatePlanner.Input(
-						installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config(),
-						ExistingMods.NONE, UpdatePlanner.Owed.NOTHING, sameFiles));
+				UpdatePlanner.Input.builder(installed, target, files)
+						.plannedClientConfig(config())
+						.sameFiles(sameFiles)
+						.build());
 	}
 
 	static List<FileEdit> gameOps(UpdatePlan plan) {
