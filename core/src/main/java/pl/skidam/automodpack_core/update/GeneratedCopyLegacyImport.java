@@ -145,9 +145,8 @@ final class GeneratedCopyLegacyImport {
 		if (fields.entries.size() > 1) {
 			throw new IllegalArgumentException("Legacy generated-copy state holds more than one copy");
 		}
-		if (fields.entries.isEmpty()) {
-			return new Entry(fields.modpackId, fields.contentToken, fields.selectionDigest, "", -1);
-		}
+		// rc.7 records a generation that generated no copy with no entries; there is nothing to import.
+		if (fields.entries.isEmpty()) return null;
 		Rc7EntryFields entry = fields.entries.get(0);
 		if (entry == null) throw new IllegalArgumentException("Generated-copy state contains a null entry");
 		LogicalPath.requireCanonical(entry.logicalPath);

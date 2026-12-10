@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,6 +62,36 @@ class ClientGeneratedBundlePointerTest {
 		assertEquals(activeBundle, active.bundleSha1);
 		assertEquals(1, active.bundleSize);
 		assertFalse(Files.exists(sidecar), "the rebuildable legacy sidecar is removed after one import");
+	}
+
+	@Test
+	void anRc7SidecarWithCopylessGenerationsImportsWithoutSettingItAside() throws Exception {
+		Path game = temporaryDirectory.resolve("game");
+		Path data = temporaryDirectory.resolve("data");
+		ClientStorage storage = TestDataRoot.open(game, data);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
+		String bundle = HashUtils.sha1("active-bundle");
+		Path sidecar = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE);
+		// rc.7 writes a state with no entries for every generation that generated no copy.
+		String copyless = "{\"schemaVersion\":1,\"modpackId\":\"" + target.manifest().modpackId()
+				+ "\",\"contentToken\":\"" + HashUtils.sha1("older-generation") + "\",\"selectionDigest\":\""
+				+ HashUtils.sha1("selection") + "\",\"entries\":[]}";
+		Files.writeString(
+				sidecar,
+				"{\"schemaVersion\":1,\"states\":[" + copyless + ","
+						+ entry(target.manifest().modpackId(), target.packTarget().contentToken(), bundle, 1) + "]}",
+				StandardCharsets.UTF_8);
+
+		ClientStorage.forget(game);
+		ClientStorage reopened = TestDataRoot.open(game, data);
+
+		assertEquals(bundle, reopened.readActiveState().bundleSha1);
+		assertFalse(Files.exists(sidecar));
+		try (Stream<Path> files = Files.list(sidecar.getParent())) {
+			assertEquals(List.of(), files.filter(file -> file.getFileName().toString().contains(".corrupt-")).toList());
+		}
 	}
 
 	@Test
