@@ -21,12 +21,15 @@ from .mods import _fetch
 from .process import ManagedProcess, PortReservation
 
 _USER_AGENT = "automodpack-autotester"
-_DEFAULTS = {"version": "4.3.1", "build": 45, "loginPhaseProxy": "0.2.0-beta"}
+_DEFAULTS = {"version": "4.3.1", "build": 45, "loginPhaseProxy": "1.0.0", "automodpackVelocity": "1.0.0"}
+# Velocity 4.3.1 refuses 26.4's protocol, and 4.3.2 has only snapshot builds so far.
+_SNAPSHOT_FROM = (26, 4)
+_SNAPSHOT = {"version": "4.3.2-SNAPSHOT", "build": 59}
 
 
-def _settings(settings: dict) -> dict:
-    """Settings velocity.*, with $AUTOMODPACK_VELOCITY_VERSION and $AUTOMODPACK_VELOCITY_BUILD overriding the pinned build."""
-    cfg = {**_DEFAULTS, **(settings.get("velocity") or {})}
+def _settings(settings: dict, minecraft: tuple[int, ...] = ()) -> dict:
+    """Settings velocity.* over the build pinned for ``minecraft``, with $AUTOMODPACK_VELOCITY_VERSION and $AUTOMODPACK_VELOCITY_BUILD overriding both."""
+    cfg = {**_DEFAULTS, **(_SNAPSHOT if minecraft >= _SNAPSHOT_FROM else {}), **(settings.get("velocity") or {})}
     if os.environ.get("AUTOMODPACK_VELOCITY_VERSION"):
         cfg["version"] = os.environ["AUTOMODPACK_VELOCITY_VERSION"]
         cfg["build"] = int(os.environ["AUTOMODPACK_VELOCITY_BUILD"])
@@ -34,8 +37,8 @@ def _settings(settings: dict) -> dict:
     return cfg
 
 
-def velocity_version(settings: dict) -> tuple[int, ...]:
-    return tuple(int(part) for part in re.findall(r"\d+", _settings(settings)["version"])[:3])
+def velocity_version(settings: dict, minecraft: tuple[int, ...]) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", _settings(settings, minecraft)["version"])[:3])
 
 
 def _json(url: str) -> object:
@@ -44,8 +47,8 @@ def _json(url: str) -> object:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def velocity_jar(settings: dict) -> Path:
-    cfg = _settings(settings)
+def velocity_jar(settings: dict, minecraft: tuple[int, ...]) -> Path:
+    cfg = _settings(settings, minecraft)
     dest = shared_cache_root() / "velocity" / f"velocity-{cfg['version']}-{cfg['build']}.jar"
     dest.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(dest) + ".lock"):
@@ -67,26 +70,18 @@ def velocity_jar(settings: dict) -> Path:
 
 
 def login_phase_proxy_jar(settings: dict) -> Path:
-    """$AUTOMODPACK_LOGINPHASEPROXY_JAR, a sibling LoginPhaseProxy checkout's build, or the Modrinth release in velocity.loginPhaseProxy."""
+    """$AUTOMODPACK_LOGINPHASEPROXY_JAR, or the Modrinth release in velocity.loginPhaseProxy."""
     configured = os.environ.get("AUTOMODPACK_LOGINPHASEPROXY_JAR")
     if configured:
         path = Path(configured).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError(f"LoginPhaseProxy jar not found: {path}")
         return path
-    built = sorted((REPO_ROOT.parent / "LoginPhaseProxy" / "build" / "libs").glob("LoginPhaseProxy-*.jar"), key=lambda p: p.stat().st_mtime)
-    if built:
-        return built[-1]
     wanted = _settings(settings)["loginPhaseProxy"]
-    if wanted == "0.2.0-beta":
-        # 0.2.0-beta releases the held login on any packet, so backend login queries miss the client.
-        raise FileNotFoundError("LoginPhaseProxy 0.2.0-beta lacks the login gate fix: build a sibling ../LoginPhaseProxy checkout or set $AUTOMODPACK_LOGINPHASEPROXY_JAR")
-    versions = _json("https://api.modrinth.com/v2/project/loginphaseproxy/version")
-    for version in versions:
-        if version.get("version_number") == wanted:
-            file = next(f for f in version["files"] if f.get("primary")) if any(f.get("primary") for f in version["files"]) else version["files"][0]
-            return _fetch(file["url"], file["hashes"]["sha512"], file["filename"], 180.0)
-    raise FileNotFoundError(f"LoginPhaseProxy {wanted} is not on Modrinth")
+    jar = modrinth_jar("loginphaseproxy", loader="velocity", version=wanted)
+    if jar is None:
+        raise FileNotFoundError(f"LoginPhaseProxy {wanted} is not on Modrinth")
+    return jar
 
 
 def modrinth_jar(project: str, *, loader: str, minecraft: str | None = None, version: str | None = None) -> Path | None:
@@ -114,18 +109,20 @@ PCF_CONFIG = "[forwarding]\nenabled = false\n"
 
 
 def plugin_jar(settings: dict) -> Path:
-    """The AutoModpack Velocity jar under test: settings velocity.plugin, $AUTOMODPACK_VELOCITY_PLUGIN, or a sibling checkout's build."""
-    configured = _settings(settings).get("plugin") or os.environ.get("AUTOMODPACK_VELOCITY_PLUGIN")
+    """The AutoModpack Velocity jar under test: settings velocity.plugin, $AUTOMODPACK_VELOCITY_PLUGIN, or the Modrinth release in velocity.automodpackVelocity."""
+    cfg = _settings(settings)
+    configured = cfg.get("plugin") or os.environ.get("AUTOMODPACK_VELOCITY_PLUGIN")
     if configured:
         path = Path(configured).expanduser()
         path = path if path.is_absolute() else (REPO_ROOT / path)
         if not path.is_file():
             raise FileNotFoundError(f"AutoModpack Velocity plugin not found: {path}")
         return path.resolve()
-    built = sorted((REPO_ROOT.parent / "AutoModpackVelocity" / "build" / "libs").glob("AutoModpackVelocity-*.jar"), key=lambda p: p.stat().st_mtime)
-    if not built:
-        raise FileNotFoundError("Build AutoModpackVelocity next to this repo, or set AUTOMODPACK_VELOCITY_PLUGIN")
-    return built[-1]
+    wanted = cfg["automodpackVelocity"]
+    jar = modrinth_jar("automodpackvelocity", loader="velocity", version=wanted)
+    if jar is None:
+        raise FileNotFoundError(f"AutoModpack Velocity {wanted} is not on Modrinth")
+    return jar
 
 
 class VelocityProxy:
@@ -134,6 +131,7 @@ class VelocityProxy:
     def __init__(
         self,
         settings: dict,
+        minecraft: tuple[int, ...],
         proxy_dir: Path,
         servers: dict[str, int],
         *,
@@ -145,6 +143,7 @@ class VelocityProxy:
         secret: str | None = None,
     ):
         self.settings = settings
+        self.minecraft = minecraft
         self.plugins = plugins
         self.files = files or {}
         self.forwarding = forwarding
@@ -209,11 +208,11 @@ enabled = false
 
     def start(self) -> None:
         self._prepare()
-        java_exe = java_bin(self.settings, int(_settings(self.settings)["java"]))
+        java_exe = java_bin(self.settings, int(_settings(self.settings, self.minecraft)["java"]))
         env = dict(os.environ)
         env.pop("JAVA_TOOL_OPTIONS", None)
         self._ports.release()
-        self._proc = ManagedProcess([java_exe, "-Xmx512M", "-Dvelocity.packet-decode-logging=true", "-jar", str(velocity_jar(self.settings))], cwd=self.proxy_dir, env=env, log_path=self.log_path, console=True)
+        self._proc = ManagedProcess([java_exe, "-Xmx512M", "-Dvelocity.packet-decode-logging=true", "-jar", str(velocity_jar(self.settings, self.minecraft))], cwd=self.proxy_dir, env=env, log_path=self.log_path, console=True)
         self._proc.start()
 
     def command(self, line: str) -> None:

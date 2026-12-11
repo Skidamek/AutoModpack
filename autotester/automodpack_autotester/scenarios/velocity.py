@@ -67,7 +67,8 @@ def velocity_limboapi(case: TestCase) -> None:
     "velocity-neovelocity",
     description="velocity-holepunch with a NeoForge backend taking modern forwarding through NeoVelocity",
     groups=("velocity",),
-    loaders=("neoforge",),
+    # NeoVelocity's last releases cover 1.21 to 1.21.11; it has none for 26.x.
+    targets=("1.21.11-neoforge", "1.21.10-neoforge", "1.21.8-neoforge", "1.21.5-neoforge", "1.21.4-neoforge", "1.21.1-neoforge"),
 )
 def velocity_neovelocity(case: TestCase) -> None:
     jar = modrinth_jar("neovelocity", loader="neoforge", minecraft=case.target.minecraft)
@@ -155,7 +156,7 @@ def velocity_lobby_first(case: TestCase) -> None:
             lobby.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
 
         with case.step("start Velocity with the lobby first in the try list"):
-            proxy = VelocityProxy(case.settings, case.case_dir / "velocity", {"lobby": lobby.game_port, "modded": case.server.game_port}, try_order=["lobby"])
+            proxy = VelocityProxy(case.settings, minecraft_version(case.target), case.case_dir / "velocity", {"lobby": lobby.game_port, "modded": case.server.game_port}, try_order=["lobby"])
             proxy.start()
             proxy.wait_ready()
             address = f"{proxy.host}:{proxy.port}"
@@ -222,7 +223,7 @@ def _velocity_switch(case: TestCase, *, proxy_plugins: tuple = (), reconnects: b
             third.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
 
         with case.step("start Velocity with LoginPhaseProxy and AutoModpack Velocity"):
-            proxy = VelocityProxy(case.settings, case.case_dir / "velocity", {"first": case.server.game_port, "second": second.game_port, "third": third.game_port}, try_order=["first"], plugins=proxy_plugins)
+            proxy = VelocityProxy(case.settings, minecraft_version(case.target), case.case_dir / "velocity", {"first": case.server.game_port, "second": second.game_port, "third": third.game_port}, try_order=["first"], plugins=proxy_plugins)
             proxy.start()
             proxy.wait_ready()
             assert "Can't create plugin" not in proxy.logs(), "a proxy plugin failed to load on this Velocity"
@@ -297,7 +298,7 @@ def _velocity_switch(case: TestCase, *, proxy_plugins: tuple = (), reconnects: b
 # build for 26.4 (which needs Velocity 4.3.2), and a LimboFilter build for both.
 LIMBOAPI = "a8134b3"
 LIMBOAPI_26_4 = "81c1d04"
-LIMBOFILTER = "7d96b5b"
+LIMBOFILTER = "486fd84"
 # Ambassador's last release; it covers Forge 1.13 to 1.20.1.
 AMBASSADOR = "1.4.5"
 # Every new player takes the falling check only (no captcha), and must reconnect after passing it.
@@ -316,7 +317,7 @@ def _ambassador():
 
 
 def _limboapi(case: TestCase):
-    version = LIMBOAPI_26_4 if velocity_version(case.settings) >= (4, 3, 2) else LIMBOAPI
+    version = LIMBOAPI_26_4 if velocity_version(case.settings, minecraft_version(case.target)) >= (4, 3, 2) else LIMBOAPI
     return modrinth_jar("limboapi", loader="velocity", version=version)
 
 
@@ -375,6 +376,7 @@ def _velocity_holepunch(
         with case.step("start Velocity with LoginPhaseProxy and AutoModpack Velocity"):
             proxy = VelocityProxy(
                 case.settings,
+                minecraft_version(case.target),
                 case.case_dir / "velocity",
                 {"backend": case.server.game_port, "plain": plain.game_port},
                 try_order=["backend"],
