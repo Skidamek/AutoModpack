@@ -50,6 +50,7 @@ _EXPECTED_CHURN = (
     "config/fml.toml",
     "config/forge-client.toml",
     "config/forge-common.toml",
+    "config/forge-resource-caching.toml",
     "automodpack/.clock",
     "automodpack/file-cache.bin",
     "automodpack/mod-cache.bin",

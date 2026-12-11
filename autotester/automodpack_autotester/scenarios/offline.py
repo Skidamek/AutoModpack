@@ -48,8 +48,13 @@ def offline_mod_fixture(case: TestCase) -> None:
 HOSTING_UI_FILE = "automodpack/host-modpack/main/config/hosting-ui.txt"
 
 
-def _token_line(gui: dict) -> str:
-    return next((line for e in (gui.get("other") or ()) for line in str(e.get("text") or "").splitlines() if line.startswith("Content token:")), "")
+HOST_JOURNAL = "automodpack/server/journal.jsonl"
+
+
+def _host_content_token(client) -> str:
+    """The content token of the newest generation this instance hosts; the screen draws its outcome line outside any widget."""
+    lines = (client.read_game_file(HOST_JOURNAL) or "").splitlines()
+    return str(json.loads(lines[-1]).get("contentToken") or "") if lines else ""
 
 
 def _click_first(bridge, labels: tuple[str, ...], *, timeout: float = 30.0) -> str:
@@ -112,13 +117,13 @@ def hosting_ui(case: TestCase) -> None:
         bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
         bridge.screenshot("hosting_screen")
         bridge.assert_layout_clean()
-        before = _token_line(bridge.gui())
+        before = _host_content_token(client)
         if not before:
             raise AssertionError("opening the world must generate the seeded pack")
         client.write_game_file(HOSTING_UI_FILE, b"changed by the hosting-ui scenario\n")
         bridge.click(Selector(role="button", text="Generate", enabled=True))
         bridge.wait_until(
-            lambda g: g if select_elements(g, Selector(role="button", text="Generate", enabled=True)) and _token_line(g) not in ("", before) else None,
+            lambda g: g if select_elements(g, Selector(role="button", text="Generate", enabled=True)) and _host_content_token(client) not in ("", before) else None,
             timeout=180.0,
             desc="Generate in a running world publishes a new content token",
         )

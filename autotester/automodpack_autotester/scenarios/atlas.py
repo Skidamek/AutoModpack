@@ -379,7 +379,7 @@ def atlas_version_switch(case: TestCase) -> None:
             case.server.stop(force=False)
 
         with case.step("capture the preload mismatch toast and the inactive pack page"):
-            _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=False)
+            _rewrite_installed_mc_version(client.game_dir, case.target, deactivate=False)
             client.start(fast_timers=case.fast_timers, render=True)
             bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
             bridge.wait_screen("TitleScreen")
@@ -390,7 +390,7 @@ def atlas_version_switch(case: TestCase) -> None:
             client.stop(force=False)
 
         with case.step("activate without launcher metadata: manual switch preview"):
-            _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=True)
+            _rewrite_installed_mc_version(client.game_dir, case.target, deactivate=True)
             client.start(fast_timers=case.fast_timers, render=True)
             bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
             _open_settings(bridge)

@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 from ..bridge import BridgeClient, Selector, select_elements
+from ..config import Target
 from ..harness import TestCase
 from . import scenario, wait_for_tls_fingerprint
 
@@ -339,11 +340,8 @@ def ui_gallery(case: TestCase) -> None:
         bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
         bridge.click(Selector(role="button", key="automodpack.pinnedMods.button", enabled=True), timeout=15.0)
         bridge.wait_screen("PinnedModsScreen", timeout=30.0)
-        # Pinned Mods lists the player's own mods/ jars. Forge loads the pack from AutoModpack's storage, so its list is legitimately empty.
-        if case.target.loader == "forge":
-            time.sleep(1.0)
-        else:
-            bridge.wait_until(lambda g: len(_row_texts(g)) > 0, timeout=20.0, desc="pinned mods loaded")
+        # Pinned Mods lists the player's own mods/ jars; pack mods load from AutoModpack's storage, so the list is empty here. Add unlocks once it loads.
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.pinnedMods.add", enabled=True)) or None, timeout=20.0, desc="pinned mods loaded")
         bridge.assert_layout_clean()
         if render:
             time.sleep(0.25)
@@ -448,7 +446,9 @@ def ui_gallery(case: TestCase) -> None:
         client2.stop(force=False)
 
 
-def _rewrite_installed_mc_version(game_dir: Path, target_mc: str, *, deactivate: bool = False) -> None:
+def _rewrite_installed_mc_version(game_dir: Path, target: Target, *, deactivate: bool = False) -> None:
+    """Make the installed pack claim a Minecraft version that ``target`` never accepts."""
+    target_mc = "1.19.2" if target.minecraft == "1.20.1" else "1.20.1"
     client_dir = game_dir / "automodpack" / "client"
     state_path = client_dir / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -519,7 +519,7 @@ def version_mismatch_ui(case: TestCase) -> None:
         case.server.stop(force=False)
 
     with case.step("relaunch with mismatched active mcVersion and screenshot main-menu toast"):
-        _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=False)
+        _rewrite_installed_mc_version(client.game_dir, case.target, deactivate=False)
         client.start(fast_timers=case.fast_timers, render=render)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         assert "skipping launch sync and modpack load" in client.game_log() or "skipping modpack load" in client.game_log(), (
@@ -531,7 +531,7 @@ def version_mismatch_ui(case: TestCase) -> None:
         client.stop(force=False)
 
     with case.step("activate incompatible pack without launcher metadata and screenshot manual switch banner"):
-        _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=True)
+        _rewrite_installed_mc_version(client.game_dir, case.target, deactivate=True)
         client.start(fast_timers=case.fast_timers, render=render)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         bridge.click(Selector(role="button", key="menu.multiplayer", enabled=True), timeout=15.0)

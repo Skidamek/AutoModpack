@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 import threading
 import time
 
@@ -22,7 +23,8 @@ from . import (
 @scenario("fault-mid-transfer-drop", description="Drop TCP stream mid-transfer via FaultProxy and verify client recovery", groups=("faults",))
 def fault_mid_transfer_drop(case: TestCase) -> None:
     marker_rel = "config/amp-fault-marker.txt"
-    payload = "X" * 65536
+    # Random hex stays ~32 KiB compressed, so the transfer itself crosses drop_after_bytes; repeated bytes compress below it.
+    payload = secrets.token_hex(32768)
 
     with case.step("stage server with 64KiB payload behind a fault proxy on the modpack endpoint"):
         proxy_bind = "0.0.0.0" if case.provider.capabilities.name == "windows-vm" else "127.0.0.1"
