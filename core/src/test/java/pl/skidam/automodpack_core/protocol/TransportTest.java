@@ -214,12 +214,10 @@ class TransportTest {
 	}
 
 	@Test
-	void markerConstantIsTenBytesAndDefensivelyCopied() {
-		byte[] first = ServerHolepunchBridge.markerConstant();
-		assertEquals(10, first.length);
-		byte original = first[0];
-		first[0] = (byte) ~original;
-		assertEquals(original, ServerHolepunchBridge.markerConstant()[0]);
+	void holepunchMarkerIsPinnedForProxies() {
+		assertEquals(
+				"3bffee6de5610acd1036", ServerHolepunchBridge.marker().hex(),
+				"the Velocity plugin routes logins sealed under this exact marker");
 	}
 
 	@Test

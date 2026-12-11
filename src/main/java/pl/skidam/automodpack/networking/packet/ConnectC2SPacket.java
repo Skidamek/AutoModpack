@@ -67,26 +67,26 @@ public class ConnectC2SPacket {
 			WireJsons.ConnectHeader header,
 			ModPackets.ConnectionAttempt attempt) {
 		ClientStorage storage = ClientStorage.open(GameDirectory.current());
-		JoinVersionPolicy.Contract contract = header.contract() == WireJsons.Contract.MATCH
+		JoinVersionPolicy.Contract contract = header.match() == WireJsons.Contract.MATCH
 				? JoinVersionPolicy.Contract.MATCH
 				: JoinVersionPolicy.Contract.MISMATCH;
-		boolean required = header.require();
+		boolean required = header.required();
 		boolean syncedHere = attempt != null && attempt.origin() != null
 				&& JoinVersionPolicy.syncedFromOrigin(storage, attempt.origin());
 		boolean versionDiffers = JoinVersionPolicy.versionDiffers(
-				header.amVersion(), header.mcVersion(), Environment.current().modVersion(),
+				header.version(), header.mcVersion(), Environment.current().modVersion(),
 				Environment.current().mcVersion());
 		JoinVersionPolicy.Action action = JoinVersionPolicy.decide(contract, required, syncedHere, versionDiffers);
 
 		if (contract == JoinVersionPolicy.Contract.MISMATCH) {
 			if (required) {
 				LOGGER.warn(
-						"AutoModpack wire contract mismatch. Server: v{}, Client: v{}. Action: {}", header.v(),
+						"AutoModpack wire contract mismatch. Server: v{}, Client: v{}. Action: {}", header.contract(),
 						WireJsons.WIRE_CONTRACT_VERSION, action);
 			} else {
 				LOGGER.warn(
 						"This server runs AutoModpack {} (wire contract v{}), which cannot sync with this client (v{}). The modpack is optional there. Action: {}",
-						header.amVersion(), header.v(), WireJsons.WIRE_CONTRACT_VERSION, action);
+						header.version(), header.contract(), WireJsons.WIRE_CONTRACT_VERSION, action);
 			}
 		}
 
@@ -106,18 +106,18 @@ public class ConnectC2SPacket {
 			}
 		}
 
-		WireJsons.ConnectDataFields connect;
+		WireJsons.ConnectFields connect;
 		try {
-			connect = WireJsons.ConnectDataFields.fromJson(json);
+			connect = WireJsons.ConnectFields.fromJson(json);
 		} catch (Exception e) {
 			LOGGER.error("Error parsing AutoModpack connect packet", e);
 			return respond(LoginUpdateResponse.HOST_ERROR);
 		}
 
 		String loader = Environment.current().loader();
-		if (connect.accepts != null && !connect.accepts.contains(loader)) {
-			LOGGER.warn("Loader mismatch. Server accepts: {}; Client: {}", connect.accepts, loader);
-			if (!connect.require) return respond(LoginUpdateResponse.CONTINUE);
+		if (connect.loader != null && !connect.loader.equals(loader)) {
+			LOGGER.warn("Loader mismatch. Server: {}; Client: {}", connect.loader, loader);
+			if (!connect.required) return respond(LoginUpdateResponse.CONTINUE);
 			return loaderMismatchOffer(handler, connect, attempt);
 		}
 
@@ -135,14 +135,10 @@ public class ConnectC2SPacket {
 
 	private static CompletableFuture<FriendlyByteBuf> continueConnect(
 			ClientHandshakePacketListenerImpl handler,
-			WireJsons.ConnectDataFields connect,
+			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt connectionAttempt,
 			ClientStorage storage,
 			Supplier<Boolean> versionSync) {
-		if (connect.generating) {
-			return respond(LoginUpdateResponse.GENERATING);
-		}
-
 		if (connect.route == null) {
 			return respond(LoginUpdateResponse.CONTINUE);
 		}
@@ -184,7 +180,7 @@ public class ConnectC2SPacket {
 			return respond(LoginUpdateResponse.HOST_ERROR);
 		}
 
-		return JoinAdapter.reconcile(handler, connectionInfo, connect.secret, storage, connect.require, versionSync)
+		return JoinAdapter.reconcile(handler, connectionInfo, connect.secret, storage, connect.required, versionSync)
 				.thenApply(ConnectC2SPacket::buildResponse);
 	}
 
@@ -205,7 +201,7 @@ public class ConnectC2SPacket {
 	 */
 	private static CompletableFuture<FriendlyByteBuf> loaderMismatchOffer(
 			ClientHandshakePacketListenerImpl handler,
-			WireJsons.ConnectDataFields connect,
+			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt attempt) {
 		if (attempt == null || !ScreenManager.hasScreen()) return respond(LoginUpdateResponse.LOADER_MISMATCH);
 		ConnectionJsons.ConnectionInfo connectionInfo = offerConnection(handler, connect, attempt);
@@ -219,9 +215,9 @@ public class ConnectC2SPacket {
 
 	private static ConnectionJsons.ConnectionInfo offerConnection(
 			ClientHandshakePacketListenerImpl handler,
-			WireJsons.ConnectDataFields connect,
+			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt attempt) {
-		if (connect.generating || connect.route == null || connect.route.mode == null) return null;
+		if (connect.route == null || connect.route.mode == null) return null;
 		if (AdvertiseFetcher.isEssentialRelayHost(attempt.origin())
 				&& (connect.route.host == null || connect.route.host.isBlank())) {
 			return null;
@@ -256,7 +252,7 @@ public class ConnectC2SPacket {
 	}
 
 	private static boolean installIfFound(ClientHandshakePacketListenerImpl handler, WireJsons.ConnectHeader header) {
-		Optional<ModrinthAPI> build = findServerBuild(header.amVersion(), header.mcVersion(), false);
+		Optional<ModrinthAPI> build = findServerBuild(header.version(), header.mcVersion(), false);
 		if (build.isEmpty()) return false;
 		installServerBuild(handler, build.get());
 		return true;
@@ -270,7 +266,7 @@ public class ConnectC2SPacket {
 					installIfFound(handler, header) ? LoginUpdateResponse.UPDATE_REQUIRED
 							: LoginUpdateResponse.CONTRACT_MISMATCH);
 		}
-		Optional<ModrinthAPI> build = findServerBuild(header.amVersion(), header.mcVersion(), true);
+		Optional<ModrinthAPI> build = findServerBuild(header.version(), header.mcVersion(), true);
 		CompletableFuture<FriendlyByteBuf> answered = new CompletableFuture<>();
 		AtomicBoolean claimed = new AtomicBoolean();
 		Runnable update = () -> {
@@ -305,7 +301,7 @@ public class ConnectC2SPacket {
 			});
 		};
 		ScreenManager.versionOffer(
-				header.amVersion(), Environment.current().modVersion(), build.isPresent(), update, joinWithout, cancel);
+				header.version(), Environment.current().modVersion(), build.isPresent(), update, joinWithout, cancel);
 		return answered;
 	}
 

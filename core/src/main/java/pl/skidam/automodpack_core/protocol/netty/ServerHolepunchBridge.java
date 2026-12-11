@@ -28,6 +28,7 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.TlsRecordCamouflage;
 import pl.skidam.mcholepunch.HolepunchConnection;
+import pl.skidam.mcholepunch.Marker;
 import pl.skidam.mcholepunch.server.netty.NettyChannelRegistry;
 
 /** Bridges holepunch takeovers into the HTTP contract, wrapped in the transport-era camouflage handlers. */
@@ -39,9 +40,9 @@ public final class ServerHolepunchBridge {
 
 	private ServerHolepunchBridge() {}
 
-	/** AutoModpack's 80-bit mcholepunch routing constant, isolating its login claims from other deployments. */
-	public static byte[] markerConstant() {
-		return NetUtils.holepunchMarkerConstant();
+	/** AutoModpack's mcholepunch marker, isolating its login claims from other deployments. */
+	public static Marker marker() {
+		return NetUtils.HOLEPUNCH_MARKER;
 	}
 
 	/**

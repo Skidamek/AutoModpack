@@ -127,6 +127,7 @@ public final class JoinSession {
 			ConnectionJsons.ConnectionInfo stored = originConnection.connection();
 			ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(
 					origin, stored.endpoint, stored.connectionMode, expectedFingerprint);
+			connectionInfo.marker = stored.marker;
 			Secrets.Secret secret = ConnectionStore.getClientSecret(storage, modpackId, origin);
 			LOGGER.info(
 					"AutoModpack server queries did not arrive this join; self-checking modpack {} against the stored connection",

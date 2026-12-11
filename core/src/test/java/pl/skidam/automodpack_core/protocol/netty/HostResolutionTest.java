@@ -11,6 +11,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.Gson;
+
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 
@@ -22,7 +24,6 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
-import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.HostAdvertisement;
@@ -49,26 +50,24 @@ class HostResolutionTest extends HttpContractFixtures {
 		String response = drain(channel);
 		assertTrue(response.startsWith("HTTP/1.1 200 OK\r\n"), response);
 		var parsed = WireJsons.AdvertiseFields.fromJson(bodyOf(response));
-		assertEquals(WireJsons.WIRE_CONTRACT_VERSION, parsed.v);
+		assertEquals(WireJsons.WIRE_CONTRACT_VERSION, parsed.contract);
 		assertNotNull(parsed.pack);
-		assertEquals("testpk1", parsed.pack.id);
-		assertEquals("Test Pack", parsed.pack.name);
-		assertEquals("1.21.1", parsed.target.mc);
+		assertEquals("testpk1", parsed.pack.modpackId);
+		assertEquals("Test Pack", parsed.pack.modpackName);
 		channel.writeInbound(
 				Unpooled.copiedBuffer("GET /head HTTP/1.1\r\nHost: localhost\r\n\r\n", StandardCharsets.UTF_8));
 		assertTrue(drain(channel).startsWith("HTTP/1.1 404 Not Found\r\n"));
 	}
 
 	@Test
-	void hostAdvertisementClearsRouteOnAbsenceAndCountsDefaultVariantOnly() throws Exception {
+	void hostAdvertisementHasNoPackOrRouteWithoutACatalogueAndCountsDefaultVariantOnly() throws Exception {
 		ServerConfigJsons.ServerConfigFieldsV3 cfg = new ServerConfigJsons.ServerConfigFieldsV3();
 		cfg.modpackHost = true;
 		cfg.connectionMode = ModpackConnectionMode.HOLEPUNCH;
 		ServerConfigStore.install(cfg);
-		WireJsons.AdvertiseFields absent = HostAdvertisement.build(null, null);
+		WireJsons.AdvertiseFields absent = HostAdvertisement.build(null);
 		assertNull(absent.pack);
 		assertNull(absent.route);
-		assertEquals(PackAbsence.Kind.NEVER_PUBLISHED, absent.absence);
 		Path headFile = tempDir.resolve("variant-head.json");
 		GenerationJsons.HeadDocumentFields head = head("gen-2", "abc1234", "Variant Pack");
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields core = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
@@ -87,18 +86,33 @@ class HostResolutionTest extends HttpContractFixtures {
 		head.policy.groups = groups;
 		Files.writeString(headFile, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
 		GenerationHosting variant = hosting(headFile, head.policy, head.contentToken);
-		WireJsons.AdvertiseFields ad = HostAdvertisement.build(variant, null);
+		WireJsons.AdvertiseFields ad = HostAdvertisement.build(variant);
 		assertNotNull(ad.pack);
 		assertNotNull(ad.route);
 		assertEquals(1, ad.pack.files);
-		assertEquals(100L, ad.pack.bytes);
-		cfg.modpackHost = false;
-		assertNull(HostAdvertisement.build(variant, null).route);
-		head.policy.mcVersion = null;
-		head.policy.loader = null;
-		head.policy.loaderVersion = null;
-		Files.writeString(headFile, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
-		assertNull(HostAdvertisement.build(hosting(headFile, head.policy, head.contentToken), null).target);
+		assertEquals(100L, ad.pack.size);
+	}
+
+	@Test
+	void aProxyAssignedMarkerSurvivesResolveAndStorage() {
+		InetSocketAddress origin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		WireJsons.RouteFields route = new WireJsons.RouteFields(ModpackConnectionMode.HOLEPUNCH, null, null);
+		assertNull(AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, route).marker);
+		route.marker = "00112233445566778899";
+		ConnectionJsons.ConnectionInfo resolved = AdvertiseFetcher
+				.resolveAdvertisedConnection(origin, origin, null, route);
+		assertEquals("00112233445566778899", resolved.marker);
+		Gson gson = ConfigTools.GSON;
+		assertEquals(
+				"00112233445566778899",
+				gson.fromJson(gson.toJson(resolved), ConnectionJsons.ConnectionInfo.class).marker);
+		assertFalse(
+				gson.toJson(new ConnectionJsons.ConnectionInfo(origin, origin, ModpackConnectionMode.HOLEPUNCH, null))
+						.contains("marker"));
+		route.marker = "not hex";
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, route));
 	}
 
 	@Test

@@ -13,6 +13,7 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.WireJsons;
+import pl.skidam.mcholepunch.Marker;
 
 /** Fetches GET /advertise over a holepunch TLS lane using the standard trust ladder. */
 public final class AdvertiseFetcher {
@@ -41,12 +42,17 @@ public final class AdvertiseFetcher {
 			throw new IllegalArgumentException("Invalid modpack endpoint port: " + effectivePort);
 		}
 		InetSocketAddress endpoint = AddressHelpers.format(effectiveHost, effectivePort);
-		return new ConnectionJsons.ConnectionInfo(origin, endpoint, route.mode, expectedFingerprint);
+		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
+				origin, endpoint, route.mode, expectedFingerprint);
+		if (route.marker != null) connection.marker = Marker.fromHex(route.marker).hex();
+		return connection;
 	}
 
+	// The fetched route keeps marker (null for AutoModpack's own) so a per-server proxy reaches the server that answered.
 	public static CompletableFuture<WireJsons.AdvertiseFields> fetchAsync(
 			InetSocketAddress origin,
-			String expectedFingerprint) {
+			String expectedFingerprint,
+			String marker) {
 		if (origin == null) {
 			return CompletableFuture.failedFuture(new IllegalArgumentException("Origin address is missing"));
 		}
@@ -57,6 +63,7 @@ public final class AdvertiseFetcher {
 
 		ConnectionJsons.ConnectionInfo probeInfo = new ConnectionJsons.ConnectionInfo(
 				origin, origin, ModpackConnectionMode.HOLEPUNCH, expectedFingerprint);
+		probeInfo.marker = marker;
 		return DownloadClient
 				.createAsync(probeInfo, null, ManifestFetcher.manualValidationCallbackAsync(probeInfo, true))
 				.thenCompose(transport -> {
@@ -64,9 +71,12 @@ public final class AdvertiseFetcher {
 					return transport
 							.downloadDocument(
 									ContractRoutes.ADVERTISE_KEY.getBytes(StandardCharsets.UTF_8), null, null, buffer)
-							.thenApply(
-									fetch -> WireJsons.AdvertiseFields
-											.fromJson(buffer.toString(StandardCharsets.UTF_8)))
+							.thenApply(fetch -> {
+								WireJsons.AdvertiseFields ad = WireJsons.AdvertiseFields
+										.fromJson(buffer.toString(StandardCharsets.UTF_8));
+								if (ad != null && ad.route != null) ad.route.marker = marker;
+								return ad;
+							})
 							.whenComplete((ad, error) -> transport.close());
 				});
 	}

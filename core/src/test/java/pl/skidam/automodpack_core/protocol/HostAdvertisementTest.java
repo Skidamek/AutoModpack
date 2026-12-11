@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
@@ -20,7 +21,6 @@ import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 
-/** The public advertisement's auth flag and its target fallback for files-only packs. */
 class HostAdvertisementTest {
 	private ServerConfigJsons.ServerConfigFieldsV3 previousConfig;
 	private Environment previousEnvironment;
@@ -38,44 +38,43 @@ class HostAdvertisementTest {
 	}
 
 	@Test
-	void authRequiredFollowsValidateSecretsAndIsOffWithoutAConfig() {
+	void secretRequiredFollowsValidateSecretsAndIsOffWithoutAConfig() {
 		TestEnvironment.swap("fabric", "1.21.1", "5.0.0-rc.8", "0.16.10");
 		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
 		ServerConfigStore.install(config);
-		assertTrue(HostAdvertisement.build(null, null).authRequired);
+		assertTrue(HostAdvertisement.build(null).secretRequired);
 
 		config.validateSecrets = false;
-		assertFalse(HostAdvertisement.build(null, null).authRequired);
+		assertFalse(HostAdvertisement.build(null).secretRequired);
 
 		ServerConfigStore.install(null);
-		assertFalse(HostAdvertisement.build(null, null).authRequired, "there is no config that could require auth");
+		assertFalse(HostAdvertisement.build(null).secretRequired, "there is no config that could require a secret");
 	}
 
 	@Test
-	void blankManifestVersionsFallBackToTheRunningServerTarget() {
+	void loaderIsAdvertisedOnlyWhileVersionsAreSynced() {
 		TestEnvironment.swap("fabric", "1.21.1", "5.0.0-rc.8", "0.16.10");
 		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
-		config.advertiseVersionsToSync = false;
 		ServerConfigStore.install(config);
 
-		WireJsons.AdvertiseFields ad = HostAdvertisement.build(hosting(null, null, null), null);
-		assertEquals("1.21.1", ad.target.mc);
-		assertEquals("fabric", ad.target.loader);
-		assertEquals("0.16.10", ad.target.loaderVersion);
+		WireJsons.AdvertiseFields ad = HostAdvertisement.build(hosting());
+		assertEquals("1.21.1", ad.mcVersion);
+		assertEquals("fabric", ad.loader);
+		assertEquals("0.16.10", ad.loaderVersion);
+		assertEquals("abc1234", ad.pack.modpackId);
 
-		ad = HostAdvertisement.build(hosting("1.21.4", "neoforge", "21.1.80"), null);
-		assertEquals("1.21.4", ad.target.mc, "manifest versions win when the pack advertises them");
-		assertEquals("neoforge", ad.target.loader);
-		assertEquals("21.1.80", ad.target.loaderVersion);
+		config.advertiseVersionsToSync = false;
+		ad = HostAdvertisement.build(hosting());
+		assertEquals(
+				"1.21.1", ad.mcVersion, "the frozen header keeps the host version for same-version AutoModpack sync");
+		assertNull(ad.loader, "a files-only pack never asks the client to switch loaders");
+		assertNull(ad.loaderVersion);
 	}
 
-	private static GenerationHosting hosting(String mcVersion, String loader, String loaderVersion) {
+	private static GenerationHosting hosting() {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
 		fields.modpackName = "My Pack";
-		fields.mcVersion = mcVersion;
-		fields.loader = loader;
-		fields.loaderVersion = loaderVersion;
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.files = Map.of();

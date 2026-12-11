@@ -35,6 +35,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.HostAdvertisement;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.protocol.netty.ServerHolepunchBridge;
@@ -103,11 +104,17 @@ public class ConnectS2CPacket {
 			GameProfile profile,
 			String playerName) {
 		boolean generating = Hosting.executor().isGenerating();
-		boolean nothingToServeHere = nothingToServeHere();
+		// A required pack mid-publish would hand out the previous generation to a server whose mods may already differ.
+		if (generating && ServerConfigStore.current().requireModpack) {
+			disconnect(
+					handler,
+					VersionedText.literal("AutoModpack is generating modpack. Please wait a moment and try again."));
+			return;
+		}
 
 		WireJsons.RouteFields route = null;
 		Secrets.Secret secret = null;
-		if (!generating && !nothingToServeHere) {
+		if (!generating && !nothingToServeHere()) {
 			if (ServerConfigStore.current().connectionMode == ModpackConnectionMode.HOLEPUNCH
 					&& !ServerHolepunchBridge.isRegistered()) {
 				LOGGER.error(
@@ -125,13 +132,16 @@ public class ConnectS2CPacket {
 			route = WireJsons.RouteFields.fromServerConfig(ServerConfigStore.current());
 		}
 
-		WireJsons.ConnectDataFields connectData = new WireJsons.ConnectDataFields(
-				Environment.current().modVersion(), Environment.current().mcVersion(), Environment.current().loader(),
-				Environment.current().loaderVersion(), ConfigUtils.acceptedLoaders(ServerConfigStore.current()),
-				ServerConfigStore.current().requireModpack, generating, route, secret);
+		WireJsons.ConnectFields connect = new WireJsons.ConnectFields();
+		HostAdvertisement.describeHost(connect);
+		NettyServer host = Hosting.serverOrNull();
+		WireJsons.AdvertiseFields hosted = host == null ? null : host.advertisement();
+		connect.pack = hosted == null ? null : hosted.pack;
+		connect.route = route;
+		connect.secret = secret;
 
 		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-		buf.writeUtf(connectData.toJson(), Short.MAX_VALUE);
+		buf.writeUtf(connect.toJson(), Short.MAX_VALUE);
 		addon.sendQuery(LoginChannel.CONNECT, buf);
 	}
 
@@ -236,9 +246,6 @@ public class ConnectS2CPacket {
 						VersionedText.literal(
 								"This server does not accept your mod loader. Join with "
 										+ Environment.current().loader() + "."));
-				case GENERATING -> disconnect(
-						handler, VersionedText
-								.literal("AutoModpack is generating modpack. Please wait a moment and try again."));
 				default -> {
 					disconnect(
 							handler, VersionedText.literal(

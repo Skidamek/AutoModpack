@@ -11,8 +11,7 @@ public enum LoginUpdateResponse {
 	CLIENT_DECLINED(JoinOutcome.CLIENT_DECLINED),
 	JOIN_CANCELLED(JoinOutcome.JOIN_CANCELLED),
 	CONTRACT_MISMATCH(JoinOutcome.CONTRACT_MISMATCH),
-	LOADER_MISMATCH(JoinOutcome.LOADER_MISMATCH),
-	GENERATING(JoinOutcome.GENERATING);
+	LOADER_MISMATCH(JoinOutcome.LOADER_MISMATCH);
 
 	private final JoinOutcome outcome;
 

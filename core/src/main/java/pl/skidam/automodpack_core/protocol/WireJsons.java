@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.protocol;
 
-import java.util.Set;
-
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -9,7 +7,6 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
-import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 
 public final class WireJsons {
@@ -21,6 +18,8 @@ public final class WireJsons {
 		public ModpackConnectionMode mode;
 		public String host;
 		public Integer port;
+		/** Hex mcholepunch marker HOLEPUNCH lanes seal under; only a proxy routing per server sets it, null means AutoModpack's own. */
+		public String marker;
 
 		public RouteFields() {}
 
@@ -38,33 +37,20 @@ public final class WireJsons {
 		}
 	}
 
-	public static class TargetFields {
-		public String mc;
-		public String loader;
-		public String loaderVersion;
-
-		public TargetFields() {}
-
-		public TargetFields(String mc, String loader, String loaderVersion) {
-			this.mc = mc;
-			this.loader = loader;
-			this.loaderVersion = loaderVersion;
-		}
-	}
-
+	/** Names match the manifest's; {@code size} is in bytes like manifest items. */
 	public static class PackSummaryFields {
-		public String id;
-		public String name;
+		public String modpackId;
+		public String modpackName;
 		public int files;
-		public long bytes;
+		public long size;
 
 		public PackSummaryFields() {}
 
-		public PackSummaryFields(String id, String name, int files, long bytes) {
-			this.id = id;
-			this.name = name;
+		public PackSummaryFields(String modpackId, String modpackName, int files, long size) {
+			this.modpackId = modpackId;
+			this.modpackName = modpackName;
 			this.files = files;
-			this.bytes = bytes;
+			this.size = size;
 		}
 	}
 
@@ -74,22 +60,22 @@ public final class WireJsons {
 	}
 
 	/**
-	 * The part of a connect packet every contract keeps: {@code v}, {@code require}, {@code amVersion} and {@code mcVersion}
-	 * never change name or type, so a client can decide what to do with a packet it cannot otherwise read.
-	 * Read by hand, never through Gson, so it survives any change to the rest of the packet.
+	 * The part of every contract that never changes name or type: {@code contract}, {@code required}, {@code version}
+	 * and {@code mcVersion}, so a client can decide what to do with a packet it cannot otherwise read. Read by hand,
+	 * never through Gson, so it survives any change to the rest of the packet.
 	 */
-	public record ConnectHeader(int v, boolean require, String amVersion, String mcVersion) {
-		/** Throws when {@code json} is not a JSON object; a missing or mistyped {@code require} counts as required. */
+	public record ConnectHeader(int contract, boolean required, String version, String mcVersion) {
+		/** Throws when {@code json} is not a JSON object; a missing or mistyped {@code required} counts as required. */
 		public static ConnectHeader read(String json) {
 			JsonObject object = JsonParser.parseString(json).getAsJsonObject();
 			return new ConnectHeader(
-					intOr(object, "v", -1), booleanOr(object, "require", true), stringOr(object, "amVersion"),
+					intOr(object, "contract", -1), booleanOr(object, "required", true), stringOr(object, "version"),
 					stringOr(object, "mcVersion"));
 		}
 
-		public Contract contract() {
-			if (v == WIRE_CONTRACT_VERSION) return Contract.MATCH;
-			return require ? Contract.MISMATCH_REQUIRED : Contract.MISMATCH_OPTIONAL;
+		public Contract match() {
+			if (contract == WIRE_CONTRACT_VERSION) return Contract.MATCH;
+			return required ? Contract.MISMATCH_REQUIRED : Contract.MISMATCH_OPTIONAL;
 		}
 
 		private static int intOr(JsonObject object, String key, int fallback) {
@@ -113,65 +99,25 @@ public final class WireJsons {
 		}
 	}
 
-	public static class ConnectDataFields {
+	/**
+	 * What a host says about itself, served by GET /advertise. Top level describes the host; {@code pack} is null when
+	 * there is nothing to sync; {@code loader} fields are null when the host does not advertise versions to sync.
+	 */
+	public static class AdvertiseFields {
 		/** Frozen across contracts, see {@link ConnectHeader}. */
-		public int v = WIRE_CONTRACT_VERSION;
-		public String amVersion;
+		public int contract = WIRE_CONTRACT_VERSION;
+		/** The host's running AutoModpack version. Frozen. */
+		public String version;
+		/** The host's Minecraft version. Frozen. */
 		public String mcVersion;
-		/** The host's loader and loader version, so a same-Minecraft mismatch can name the exact target to switch to. */
 		public String loader;
 		public String loaderVersion;
-		/** Null accepts any loader; a set accepts only its members. */
-		public Set<String> accepts;
-		/** Frozen across contracts, see {@link ConnectHeader}. */
-		public boolean require;
-		public boolean generating;
-		public RouteFields route;
-		public Secrets.Secret secret;
-
-		public ConnectDataFields() {}
-
-		public ConnectDataFields(String amVersion, String mcVersion, Set<String> accepts, boolean require,
-				boolean generating, RouteFields route, Secrets.Secret secret) {
-			this(amVersion, mcVersion, null, null, accepts, require, generating, route, secret);
-		}
-
-		public ConnectDataFields(String amVersion, String mcVersion, String loader, String loaderVersion,
-				Set<String> accepts, boolean require, boolean generating, RouteFields route, Secrets.Secret secret) {
-			this.v = WIRE_CONTRACT_VERSION;
-			this.amVersion = amVersion;
-			this.mcVersion = mcVersion;
-			this.loader = loader;
-			this.loaderVersion = loaderVersion;
-			this.accepts = accepts;
-			this.require = require;
-			this.generating = generating;
-			this.route = route;
-			this.secret = secret;
-		}
-
-		public String toJson() {
-			return ConfigTools.COMPACT.toJson(this);
-		}
-
-		public static ConnectDataFields fromJson(String json) {
-			return ConfigTools.parse(json, ConnectDataFields.class);
-		}
-	}
-
-	public static class AdvertiseFields {
-		public int v = WIRE_CONTRACT_VERSION;
-		public String amVersion;
-		public PackSummaryFields pack;
-		public PackAbsence.Kind absence;
-		public TargetFields target;
-		public boolean require;
+		/** Frozen. */
+		public boolean required;
 		/** True when downloading needs a login-issued secret. */
-		public boolean authRequired;
+		public boolean secretRequired;
+		public PackSummaryFields pack;
 		public RouteFields route;
-		public String generation;
-
-		public AdvertiseFields() {}
 
 		public String toJson() {
 			return ConfigTools.COMPACT.toJson(this);
@@ -179,6 +125,15 @@ public final class WireJsons {
 
 		public static AdvertiseFields fromJson(String json) {
 			return ConfigTools.parse(json, AdvertiseFields.class);
+		}
+	}
+
+	/** The login query: the advertisement plus what only a login can carry. */
+	public static class ConnectFields extends AdvertiseFields {
+		public Secrets.Secret secret;
+
+		public static ConnectFields fromJson(String json) {
+			return ConfigTools.parse(json, ConnectFields.class);
 		}
 	}
 }

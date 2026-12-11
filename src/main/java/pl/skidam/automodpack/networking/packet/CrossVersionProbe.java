@@ -106,45 +106,45 @@ public final class CrossVersionProbe {
 			ModPackets.ConnectionAttempt attempt,
 			String originKey,
 			Screen originalDisconnectScreen) {
-		AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint()).whenComplete((ad, error) -> {
-			if (error != null || ad == null) {
-				Throwable cause = Throwables.unwrap(error);
-				if (CertificateTrustCancelledException.is(cause)) {
-					ScreenManager.clientThread(ScreenImpl::multiplayer);
-					return;
-				}
-				if (cause instanceof CertificatePinMismatchException) {
-					failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY);
-					return;
-				}
-				LOGGER.debug(
-						"Advertisement probe for {} returned no AutoModpack host: {}", originKey,
-						cause == null ? "null" : cause.getMessage());
-				ScreenManager.clientThread(() -> ScreenImpl.setScreen(originalDisconnectScreen));
-				return;
-			}
-			presentOffer(attempt, ad, originalDisconnectScreen);
-		});
+		AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint(), storedMarker(attempt))
+				.whenComplete((ad, error) -> {
+					if (error != null || ad == null) {
+						Throwable cause = Throwables.unwrap(error);
+						if (CertificateTrustCancelledException.is(cause)) {
+							ScreenManager.clientThread(ScreenImpl::multiplayer);
+							return;
+						}
+						if (cause instanceof CertificatePinMismatchException) {
+							failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY);
+							return;
+						}
+						LOGGER.debug(
+								"Advertisement probe for {} returned no AutoModpack host: {}", originKey,
+								cause == null ? "null" : cause.getMessage());
+						ScreenManager.clientThread(() -> ScreenImpl.setScreen(originalDisconnectScreen));
+						return;
+					}
+					presentOffer(attempt, ad, originalDisconnectScreen);
+				});
 	}
 
 	private static void presentOffer(
 			ModPackets.ConnectionAttempt attempt,
 			WireJsons.AdvertiseFields ad,
 			Screen originalDisconnectScreen) {
-		if (ad.v != WireJsons.WIRE_CONTRACT_VERSION) {
-			String targetVersion = ad.amVersion == null || ad.amVersion.isBlank() ? "the server's version"
-					: ad.amVersion;
+		if (ad.contract != WireJsons.WIRE_CONTRACT_VERSION) {
+			String targetVersion = ad.version == null || ad.version.isBlank() ? "the server's version" : ad.version;
 			List<String> paragraphs = List
-					.of(VersionedText.str("automodpack.crossVersion.contractMismatch", ad.v, targetVersion));
+					.of(VersionedText.str("automodpack.crossVersion.contractMismatch", ad.contract, targetVersion));
 			ScreenManager
 					.show(Prompts.crossVersion("automodpack.crossVersion.contractMismatchTitle", paragraphs, false))
 					.thenAccept(answer -> ScreenImpl.setScreen(originalDisconnectScreen));
 			return;
 		}
 
-		String serverMc = ad.target == null ? null : ad.target.mc;
-		String serverLoader = ad.target == null ? null : ad.target.loader;
-		String serverLoaderVersion = ad.target == null ? null : ad.target.loaderVersion;
+		String serverMc = ad.mcVersion;
+		String serverLoader = ad.loader;
+		String serverLoaderVersion = ad.loaderVersion;
 		String currentMc = Environment.current().mcVersion();
 		String currentLoader = Environment.current().loader();
 
@@ -155,17 +155,17 @@ public final class CrossVersionProbe {
 				LauncherVersionSwapper.detect(GameDirectory.current()), PrismMeta::isVersionResolvable);
 
 		// Same-version host whose login queries were swallowed by a proxy: sync directly via advertised route if reachable.
-		if (!plan.required() && !plan.refused() && ad.route != null && ad.pack != null && ad.absence == null) {
+		if (!plan.required() && !plan.refused() && ad.route != null && ad.pack != null) {
 			trySameVersionInstall(attempt, ad);
 			return;
 		}
 
 		List<String> paragraphs = new ArrayList<>();
-		if (ad.pack != null && ad.pack.name != null && !ad.pack.name.isBlank()) {
+		if (ad.pack != null && ad.pack.modpackName != null && !ad.pack.modpackName.isBlank()) {
 			paragraphs.add(
 					VersionedText.str(
-							"automodpack.crossVersion.pack", ad.pack.name, ad.pack.files,
-							ByteFormat.formatSize(ad.pack.bytes)));
+							"automodpack.crossVersion.pack", ad.pack.modpackName, ad.pack.files,
+							ByteFormat.formatSize(ad.pack.size)));
 		} else {
 			paragraphs.add(VersionedText.str("automodpack.crossVersion.noPack"));
 		}
@@ -179,7 +179,7 @@ public final class CrossVersionProbe {
 		}
 
 		String activeId = ClientStorage.current().activeModpackId();
-		if (!activeId.isBlank() && (ad.pack == null || !activeId.equals(ad.pack.id))) {
+		if (!activeId.isBlank() && (ad.pack == null || !activeId.equals(ad.pack.modpackId))) {
 			paragraphs.add(VersionedText.str("automodpack.crossVersion.instanceWarning"));
 		}
 
@@ -188,8 +188,9 @@ public final class CrossVersionProbe {
 		if (plan.refused()) {
 			paragraphs.add(plan.refusedReason());
 		} else if (plan.manual()) {
-			Secrets.Secret storedSecret = installableAdvertisedPack(ad) ? storedSecret(ad.pack.id, attempt) : null;
-			if (installableAdvertisedPack(ad) && (!ad.authRequired || storedSecret != null)) {
+			Secrets.Secret storedSecret = installableAdvertisedPack(ad) ? storedSecret(ad.pack.modpackId, attempt)
+					: null;
+			if (installableAdvertisedPack(ad) && (!ad.secretRequired || storedSecret != null)) {
 				paragraphs.add(VersionedText.str("automodpack.crossVersion.manualInstall", targetDesc));
 				onInstall = () -> installAdvertised(attempt, ad, storedSecret);
 			} else {
@@ -227,14 +228,10 @@ public final class CrossVersionProbe {
 	 */
 	static void presentLoaderMismatchOffer(
 			ModPackets.ConnectionAttempt attempt,
-			WireJsons.ConnectDataFields connect,
+			WireJsons.ConnectFields connect,
 			ConnectionJsons.ConnectionInfo connectionInfo) {
 		String serverMc = connect.mcVersion;
 		String serverLoader = connect.loader;
-		if ((serverLoader == null || serverLoader.isBlank()) && connect.accepts != null
-				&& connect.accepts.size() == 1) {
-			serverLoader = connect.accepts.iterator().next();
-		}
 		String serverLoaderVersion = connect.loaderVersion;
 		String currentMc = Environment.current().mcVersion();
 		String currentLoader = Environment.current().loader();
@@ -258,7 +255,7 @@ public final class CrossVersionProbe {
 		} else if (plan.manual()) {
 			if (connectionInfo != null && connectionInfo.isComplete()) {
 				paragraphs.add(VersionedText.str("automodpack.crossVersion.manualInstall", targetDesc));
-				onInstall = () -> install(connectionInfo, connect.secret, connect.require);
+				onInstall = () -> install(connectionInfo, connect.secret, connect.required);
 			} else {
 				paragraphs.add(VersionedText.str("automodpack.crossVersion.manual", targetDesc));
 			}
@@ -290,7 +287,19 @@ public final class CrossVersionProbe {
 	}
 
 	private static boolean installableAdvertisedPack(WireJsons.AdvertiseFields ad) {
-		return ad.route != null && ad.pack != null && ad.absence == null && ModpackId.isValid(ad.pack.id);
+		return ad.route != null && ad.pack != null && ModpackId.isValid(ad.pack.modpackId);
+	}
+
+	/** The marker a proxy assigned this origin's server on an earlier join; null probes under AutoModpack's own. */
+	private static String storedMarker(ModPackets.ConnectionAttempt attempt) {
+		try {
+			ConnectionStore.OriginConnection stored = ConnectionStore
+					.connectionForOrigin(ClientStorage.open(GameDirectory.current()), attempt.origin());
+			return stored == null ? null : stored.connection().marker;
+		} catch (Exception e) {
+			LOGGER.warn("Cannot read the stored connection for {}", attempt.origin(), e);
+			return null;
+		}
 	}
 
 	private static Secrets.Secret storedSecret(String modpackId, ModPackets.ConnectionAttempt attempt) {
@@ -318,7 +327,7 @@ public final class CrossVersionProbe {
 							"automodpack.error.connection", FailureCategory.CONNECTION);
 					return;
 				}
-				install(connectionInfo, storedSecret, ad.require);
+				install(connectionInfo, storedSecret, ad.required);
 			} catch (Exception e) {
 				failure(e, "automodpack.error.connection", FailureCategory.CONNECTION);
 			}
@@ -371,10 +380,10 @@ public final class CrossVersionProbe {
 				return;
 			}
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
-			Secrets.Secret storedSecret = ModpackId.isValid(ad.pack.id)
-					? ConnectionStore.getClientSecret(storage, ad.pack.id, attempt.origin())
+			Secrets.Secret storedSecret = ModpackId.isValid(ad.pack.modpackId)
+					? ConnectionStore.getClientSecret(storage, ad.pack.modpackId, attempt.origin())
 					: null;
-			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require, null)
+			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.required, null)
 					.whenComplete((response, error) -> {
 						if (error != null) {
 							Throwable cause = Throwables.unwrap(error);
@@ -406,12 +415,12 @@ public final class CrossVersionProbe {
 			try {
 				LauncherVersionSwapper.apply(launcherSwitch, GameDirectory.current());
 				ClientStorage storage = ClientStorage.open(GameDirectory.current());
-				if (ad.pack != null && ModpackId.isValid(ad.pack.id) && ad.route != null) {
+				if (ad.pack != null && ModpackId.isValid(ad.pack.modpackId) && ad.route != null) {
 					ConnectionJsons.ConnectionInfo resolved = AdvertiseFetcher.resolveAdvertisedConnection(
 							attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
 					if (resolved != null && resolved.isComplete()) {
-						ConnectionStore.saveConnection(storage, ad.pack.id, resolved);
-						storage.writePendingInstall(ad.pack.id);
+						ConnectionStore.saveConnection(storage, ad.pack.modpackId, resolved);
+						storage.writePendingInstall(ad.pack.modpackId);
 					}
 				}
 				ScreenManager.restart(UpdateType.SELECT, null);

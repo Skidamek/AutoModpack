@@ -1,85 +1,50 @@
 package pl.skidam.automodpack_core.protocol;
 
-import java.nio.charset.StandardCharsets;
-
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
-import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 
-/** Builds the pre-serialized host advertisement served by GET /advertise. */
+/** Builds the host advertisement served by GET /advertise and the host half of the login query. */
 public final class HostAdvertisement {
 	private HostAdvertisement() {}
 
-	public static byte[] buildBytes(GenerationHosting hosting, PackAbsence absence) {
-		WireJsons.AdvertiseFields ad = build(hosting, absence);
-		return ad.toJson().getBytes(StandardCharsets.UTF_8);
-	}
-
-	public static WireJsons.AdvertiseFields build(GenerationHosting hosting, PackAbsence absence) {
-		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.installed();
-		Environment env = Environment.installed();
+	public static WireJsons.AdvertiseFields build(GenerationHosting hosting) {
 		WireJsons.AdvertiseFields ad = new WireJsons.AdvertiseFields();
-		ad.v = WireJsons.WIRE_CONTRACT_VERSION;
-		ad.amVersion = env == null ? null : env.modVersion();
-		ad.require = config != null && config.requireModpack;
-		ad.authRequired = config != null && config.validateSecrets;
-
+		describeHost(ad);
 		GenerationHosting.HostedCatalogue catalogue = hosting == null ? null : hosting.catalogue();
-		if (catalogue == null) {
-			ad.pack = null;
-			ad.route = null;
-			if (absence != null) {
-				ad.absence = absence.kind();
-			} else if (hosting == null) {
-				ad.absence = PackAbsence.Kind.NEVER_PUBLISHED;
-			} else {
-				ad.absence = PackAbsence.Kind.HOST_UNAVAILABLE;
-			}
-			ad.target = currentServerTarget();
-			return ad;
-		}
+		if (catalogue == null) return ad;
 
 		GroupManifest manifest = catalogue.manifest();
 		ModpackJsons.ModpackContentFields composed = SelectedModpackTarget.composeDefault(manifest, null);
-		long totalBytes = 0L;
+		long size = 0L;
 		for (var item : composed.list) {
-			if (item != null) totalBytes += Math.max(0L, item.size);
+			if (item != null) size += Math.max(0L, item.size);
 		}
-		ad.route = config != null && config.modpackHost ? WireJsons.RouteFields.fromServerConfig(config) : null;
 		ad.pack = new WireJsons.PackSummaryFields(
-				manifest.modpackId(), manifest.modpackName(), composed.list.size(), totalBytes);
-		ad.absence = null;
-		ad.generation = catalogue.contentToken();
-		boolean hasTarget = !isBlank(manifest.mcVersion()) || !isBlank(manifest.loader())
-				|| !isBlank(manifest.loaderVersion());
-		ad.target = hasTarget
-				? new WireJsons.TargetFields(
-						nullIfBlank(manifest.mcVersion()), nullIfBlank(manifest.loader()),
-						nullIfBlank(manifest.loaderVersion()))
-				: currentServerTarget();
+				manifest.modpackId(), manifest.modpackName(), composed.list.size(), size);
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.installed();
+		ad.route = config == null ? null : WireJsons.RouteFields.fromServerConfig(config);
 		return ad;
 	}
 
-	private static WireJsons.TargetFields currentServerTarget() {
+	/** Fills the top level from the running host, so it never goes stale across a config reload. */
+	public static void describeHost(WireJsons.AdvertiseFields ad) {
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.installed();
 		Environment env = Environment.installed();
-		if (env == null) return null;
-		String mc = nullIfBlank(env.mcVersion());
-		String loader = nullIfBlank(env.loader());
-		String loaderVersion = nullIfBlank(env.loaderVersion());
-		if (mc == null && loader == null && loaderVersion == null) return null;
-		return new WireJsons.TargetFields(mc, loader, loaderVersion);
-	}
-
-	private static boolean isBlank(String value) {
-		return value == null || value.isBlank();
+		ad.version = env == null ? null : env.modVersion();
+		ad.mcVersion = env == null ? null : nullIfBlank(env.mcVersion());
+		boolean advertiseVersions = config == null || config.advertiseVersionsToSync;
+		ad.loader = env == null || !advertiseVersions ? null : nullIfBlank(env.loader());
+		ad.loaderVersion = env == null || !advertiseVersions ? null : nullIfBlank(env.loaderVersion());
+		ad.required = config != null && config.requireModpack;
+		ad.secretRequired = config != null && config.validateSecrets;
 	}
 
 	private static String nullIfBlank(String value) {
-		return isBlank(value) ? null : value;
+		return value == null || value.isBlank() ? null : value;
 	}
 }

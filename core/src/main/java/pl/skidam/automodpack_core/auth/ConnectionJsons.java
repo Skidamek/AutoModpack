@@ -20,6 +20,7 @@ import com.google.gson.annotations.SerializedName;
 
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.mcholepunch.Marker;
 
 public class ConnectionJsons {
 
@@ -30,6 +31,7 @@ public class ConnectionJsons {
 		@SerializedName(value = "endpoint", alternate = "hostAddress")
 		public InetSocketAddress endpoint; // server-advertised AutoModpack route; not an authenticated identity
 		public ModpackConnectionMode connectionMode;
+		public String marker; // hex mcholepunch marker a proxy assigned this pack's server; null seals HOLEPUNCH lanes under AutoModpack's own
 		public List<String> approvedOrigins; // formatted origins the player allowed to serve this pack; origin always stays among them
 		public transient String expectedFingerprint; // runtime-only exact certificate pin bound to origin
 
@@ -70,6 +72,7 @@ public class ConnectionJsons {
 					object.addProperty("endpoint", AddressHelpers.formatAddress(source.endpoint));
 				}
 				object.add("connectionMode", context.serialize(source.connectionMode));
+				if (source.marker != null) object.addProperty("marker", source.marker);
 				if (!source.approvedOrigins().isEmpty()) {
 					JsonArray approved = new JsonArray();
 					source.approvedOrigins().forEach(approved::add);
@@ -91,6 +94,10 @@ public class ConnectionJsons {
 							? ModpackConnectionMode.HOLEPUNCH
 							: context.deserialize(modeElement, ModpackConnectionMode.class);
 					ConnectionInfo connection = new ConnectionInfo(origin, endpoint, connectionMode, null);
+					JsonElement marker = object.get("marker");
+					if (marker != null && marker.isJsonPrimitive()) {
+						connection.marker = Marker.fromHex(marker.getAsString()).hex();
+					}
 					JsonElement approved = object.get("approvedOrigins");
 					if (approved != null && approved.isJsonArray()) {
 						for (JsonElement element : approved.getAsJsonArray()) {

@@ -9,8 +9,7 @@ public enum JoinOutcome {
 	CLIENT_DECLINED((byte) 4),
 	JOIN_CANCELLED((byte) 5),
 	CONTRACT_MISMATCH((byte) 6),
-	LOADER_MISMATCH((byte) 7),
-	GENERATING((byte) 8);
+	LOADER_MISMATCH((byte) 7);
 
 	private final byte code;
 

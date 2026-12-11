@@ -33,6 +33,7 @@ import pl.skidam.mcholepunch.HolepunchClient;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.HolepunchOptions;
 import pl.skidam.mcholepunch.HolepunchRoute;
+import pl.skidam.mcholepunch.Marker;
 
 /** One lane's way onto an endpoint: resolve the route, open the transport, magic handshake, TLS, trust ladder. */
 final class LaneConnector {
@@ -206,11 +207,11 @@ final class LaneConnector {
 		}
 	}
 
-	private static HolepunchOptions holepunchOptions() {
+	private static HolepunchOptions holepunchOptions(String marker) {
 		HolepunchOptions.Builder builder = HolepunchOptions.builder()
 				.connectTimeout(NETWORK_TIMEOUT)
 				.negotiationTimeout(NETWORK_TIMEOUT)
-				.markerConstant(NetUtils.holepunchMarkerConstant());
+				.marker(marker == null ? NetUtils.HOLEPUNCH_MARKER : Marker.fromHex(marker));
 		if (Environment.current().platform() == ModPlatform.FORGE) {
 			builder.handshakeHostSuffix(HolepunchOptions.FORGE_FML3_HANDSHAKE_HOST_SUFFIX);
 		}
@@ -241,7 +242,7 @@ final class LaneConnector {
 		HolepunchSocket socket = new HolepunchSocket();
 		try {
 			HolepunchConnection connection = HolepunchClient
-					.connect(route, protocolVersion, socket.handler(), holepunchOptions())
+					.connect(route, protocolVersion, socket.handler(), holepunchOptions(connectionInfo.marker))
 					.toCompletableFuture()
 					.get(NETWORK_TIMEOUT.plus(NETWORK_TIMEOUT).toSeconds(), TimeUnit.SECONDS);
 			socket.setConnection(connection);

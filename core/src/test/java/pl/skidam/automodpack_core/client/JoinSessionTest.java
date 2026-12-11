@@ -98,7 +98,6 @@ class JoinSessionTest {
 		assertEquals((byte) 5, JoinOutcome.JOIN_CANCELLED.code());
 		assertEquals((byte) 6, JoinOutcome.CONTRACT_MISMATCH.code());
 		assertEquals((byte) 7, JoinOutcome.LOADER_MISMATCH.code());
-		assertEquals((byte) 8, JoinOutcome.GENERATING.code());
 		assertEquals(JoinOutcome.HOST_ERROR, JoinOutcome.fromCode((byte) 42));
 	}
 

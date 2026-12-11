@@ -5,6 +5,7 @@ import static pl.skidam.automodpack_core.storage.StoragePaths.*;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -48,12 +49,12 @@ import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
-import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.HostAdvertisement;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Threads;
 
@@ -65,7 +66,7 @@ public class NettyServer {
 	private ScheduledExecutorService trafficExecutor;
 	private volatile GenerationHosting hosting = new GenerationHosting(Map.of());
 	private volatile CachedDocuments documents = CachedDocuments.EMPTY;
-	private volatile byte[] advertisePayload;
+	private volatile Advertisement advertisement;
 	private MultithreadEventLoopGroup eventLoopGroup;
 	private ExecutorService diskReads;
 	private ChannelFuture serverChannel;
@@ -131,18 +132,31 @@ public class NettyServer {
 		// generation nor pay for a disk read or a compressor. A hosted document that cannot be read throws here while
 		// the previous generation still serves, instead of degrading the new one to 404.
 		CachedDocuments cached = CachedDocuments.load(hosting);
-		byte[] advertisement = HostAdvertisement.buildBytes(hosting, null);
+		Advertisement advertisement = Advertisement.of(HostAdvertisement.build(hosting));
 		this.hosting = hosting;
 		this.documents = cached;
-		this.advertisePayload = advertisement;
+		this.advertisement = advertisement;
 	}
 
-	public void updateAbsenceAdvertisement(PackAbsence absence) {
-		this.advertisePayload = HostAdvertisement.buildBytes(null, absence);
+	public void clearAdvertisement() {
+		this.advertisement = Advertisement.of(HostAdvertisement.build(null));
 	}
 
 	public byte[] advertisePayload() {
-		return advertisePayload;
+		Advertisement current = advertisement;
+		return current == null ? null : current.bytes();
+	}
+
+	// Shared: callers must not mutate it.
+	public WireJsons.AdvertiseFields advertisement() {
+		Advertisement current = advertisement;
+		return current == null ? null : current.fields();
+	}
+
+	private record Advertisement(WireJsons.AdvertiseFields fields, byte[] bytes) {
+		static Advertisement of(WireJsons.AdvertiseFields fields) {
+			return new Advertisement(fields, fields.toJson().getBytes(StandardCharsets.UTF_8));
+		}
 	}
 
 	/** The reserved document as cached for this hosting snapshot; null when the generation does not serve it. */

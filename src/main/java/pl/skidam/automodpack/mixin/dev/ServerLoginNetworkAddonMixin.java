@@ -27,9 +27,9 @@ public class ServerLoginNetworkAddonMixin {
 			return;
 		}
 		JsonObject json = JsonParser.parseString(buf.readUtf(Short.MAX_VALUE)).getAsJsonObject();
-		json.addProperty("v", Integer.parseInt(contract));
+		json.addProperty("contract", Integer.parseInt(contract));
 		String amVersion = System.getProperty("automodpack.autotest.amVersion");
-		if (amVersion != null) json.addProperty("amVersion", amVersion);
+		if (amVersion != null) json.addProperty("version", amVersion);
 		FriendlyByteBuf rewritten = new FriendlyByteBuf(Unpooled.buffer());
 		rewritten.writeUtf(json.toString(), Short.MAX_VALUE);
 		original.call(channel, rewritten);

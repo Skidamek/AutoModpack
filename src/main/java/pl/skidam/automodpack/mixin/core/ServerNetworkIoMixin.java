@@ -33,7 +33,7 @@ public abstract class ServerNetworkIoMixin {
 			/*?} else {*/
 			/*KeyPair loginKey = Common.server.getKeyPair();
 			*//*?}*/
-			NettyLoginClaimHandler.install(channel.pipeline(), loginKey, ServerHolepunchBridge.markerConstant(), Common.server.usesAuthentication());
+			NettyLoginClaimHandler.install(channel.pipeline(), loginKey, ServerHolepunchBridge.marker(), Common.server.usesAuthentication());
 		}
 	}
 }
