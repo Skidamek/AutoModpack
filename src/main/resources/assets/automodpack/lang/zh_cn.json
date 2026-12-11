@@ -214,7 +214,7 @@
   "automodpack.originChange.title": "新服务器地址",
   "automodpack.originChange.installed": "整合包 %s 由以下地址提供：%s",
   "automodpack.originChange.nowServed": "你现在从 %s 加入，这个地址不在列表中。",
-  "automodpack.originChange.explain": "服务器经常迁移，或为同一个整合包使用多个地址。这也可能意味着有人在模仿该服务器。如果你没有预料到这种情况，请拒绝，并通过你信任的渠道向服务器管理员询问。",
+  "automodpack.originChange.explain": "服务器有时会迁移到新地址，或使用多个地址。但请注意：这也可能意味着有人在冒充原服务器的整合包。如果你没有预料到这种情况，请拒绝，并通过你信任的渠道向服务器管理员询问。",
   "automodpack.originChange.remember": "允许后将记住该整合包的此地址。AutoModpack 不会再询问。",
   "automodpack.originChange.allow": "允许",
   "automodpack.originChange.refuse": "拒绝",

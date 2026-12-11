@@ -214,7 +214,7 @@
   "automodpack.originChange.title": "Új szervercím",
   "automodpack.originChange.installed": "A(z) %s modpack a következő címekről van telepítve: %s",
   "automodpack.originChange.nowServed": "Éppen a(z) %s címről csatlakozol, ami nem szerepel a listán.",
-  "automodpack.originChange.explain": "A szerverek gyakran költöznek, vagy több címet használnak ugyanahhoz a modpackhoz. Azt is jelentheti, hogy valaki utánozza a szervert. Ha nem vártad ezt, utasítsd el, és kérdezd meg a szerver üzemeltetőjét egy olyan csatornán, amiben megbízol.",
+  "automodpack.originChange.explain": "Előfordul, hogy egy szerver új címre költözik, vagy több címet használ. De légy óvatos: azt is jelentheti, hogy valaki az eredeti szerver modpackját utánozza. Ha nem vártad ezt, utasítsd el, és kérdezd meg a szerver üzemeltetőjét egy olyan csatornán, amiben megbízol.",
   "automodpack.originChange.remember": "Ha engedélyezed, ez a cím meg lesz jegyezve ehhez a modpackhoz. Az AutoModpack többet nem fog kérdezni.",
   "automodpack.originChange.allow": "Engedélyezés",
   "automodpack.originChange.refuse": "Elutasítás",

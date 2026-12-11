@@ -224,7 +224,7 @@
   "automodpack.originChange.title": "Nowy adres serwera",
   "automodpack.originChange.installed": "Modpak %s je serwowany z: %s",
   "automodpack.originChange.nowServed": "Wchodzisz teroz z %s, ktōrego niy ma na tyj liśće.",
-  "automodpack.originChange.explain": "Serwery czyosto sie przenoszōm abo używajōm wiela adresōw do jednygo modpaka. Może tyż znaczyć, iże ktoś udajŏ serwer. Jak niy spodziewołeś sie tygo, ôdmij i spytaj administratōra serwera przez kanał, ktōremu ufasz.",
+  "automodpack.originChange.explain": "Czasym serwer przenosi sie pod nowy adres abo używŏ wiyncyj niż jednygo. Ale uważej: może tyż znaczyć, iże ktoś udajŏ modpack ôryginalnygo serwera. Jak niy spodziewołeś sie tygo, ôdmij i spytaj administratōra serwera przez kanał, ktōremu ufasz.",
   "automodpack.originChange.remember": "Jak zezwolisz, tyn adres zostōnie zapamiyntany dlŏ tego modpaka. AutoModpack niy zapytŏ wiyncyj.",
   "automodpack.originChange.allow": "Zezwōl",
   "automodpack.originChange.refuse": "Ôdmij",

@@ -214,7 +214,7 @@
   "automodpack.originChange.title": "New server address",
   "automodpack.originChange.installed": "The modpack %s is set up from: %s",
   "automodpack.originChange.nowServed": "You are joining from %s, which is not on that list.",
-  "automodpack.originChange.explain": "Servers often move, or run several addresses for one modpack. It can also mean someone is imitating the server. If you did not expect this, refuse and ask the server operator through a channel you trust.",
+  "automodpack.originChange.explain": "Sometimes a server moves to a new address or uses more than one. Be careful though: this can also mean someone is imitating the original server modpack. If you did not expect this, refuse and ask the server operator through a channel you trust.",
   "automodpack.originChange.remember": "Allowing remembers this address for this modpack. AutoModpack will not ask again.",
   "automodpack.originChange.allow": "Allow",
   "automodpack.originChange.refuse": "Refuse",

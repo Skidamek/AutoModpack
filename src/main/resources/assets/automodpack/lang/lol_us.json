@@ -214,7 +214,7 @@
   "automodpack.originChange.title": "nu servr adres",
   "automodpack.originChange.installed": "da modpak %s iz set up frum: %s",
   "automodpack.originChange.nowServed": "u joinin frum %s, wich iz not on dat list.",
-  "automodpack.originChange.explain": "servrz often mov, or uz multipl adresz 4 wun modpak. it can also mean som1 iz pretendin 2 be da servr. if u didnt expect dis, say no and ask da servr hooman thru a channel u trust.",
+  "automodpack.originChange.explain": "sumtimez a servr movz 2 a new adresz or uzez moar than wun. but b careful: it can also mean som1 iz pretendin 2 be da original servr modpak. if u didnt expect dis, say no and ask da servr hooman thru a channel u trust.",
   "automodpack.originChange.remember": "if u say yus, da adres iz remembrd 4 dis modpak. automodpak wont ask agen.",
   "automodpack.originChange.allow": "YUS",
   "automodpack.originChange.refuse": "NOPE",

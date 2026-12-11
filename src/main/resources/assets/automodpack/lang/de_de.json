@@ -214,7 +214,7 @@
   "automodpack.originChange.title": "Neue Serveradresse",
   "automodpack.originChange.installed": "Das Modpack %s wird bereitgestellt über: %s",
   "automodpack.originChange.nowServed": "Du verbindest dich gerade mit %s, was nicht auf dieser Liste steht.",
-  "automodpack.originChange.explain": "Server ziehen oft um oder betreiben mehrere Adressen für ein Modpack. Es kann auch bedeuten, dass jemand den Server imitiert. Wenn du das nicht erwartet hast, lehne ab und frag den Serverbetreiber über einen Kanal, dem du vertraust.",
+  "automodpack.originChange.explain": "Manchmal zieht ein Server auf eine neue Adresse um oder nutzt mehr als eine. Sei trotzdem vorsichtig: Es kann auch bedeuten, dass jemand das Modpack des ursprünglichen Servers imitiert. Wenn du das nicht erwartet hast, lehne ab und frag den Serverbetreiber über einen Kanal, dem du vertraust.",
   "automodpack.originChange.remember": "Wenn du zulässt, wird diese Adresse für dieses Modpack gemerkt. AutoModpack fragt nicht mehr.",
   "automodpack.originChange.allow": "Zulassen",
   "automodpack.originChange.refuse": "Ablehnen",

@@ -214,7 +214,7 @@
   "automodpack.originChange.title": "新伺服器地址",
   "automodpack.originChange.installed": "模組包 %s 由以下地址提供：%s",
   "automodpack.originChange.nowServed": "你現在從 %s 加入，這個地址不在列表中。",
-  "automodpack.originChange.explain": "伺服器經常遷移，或為同一個模組包使用多個地址。這也可能表示有人在模仿該伺服器。如果你沒有預料到這種情況，請拒絕，並透過你信任的管道向伺服器營運者詢問。",
+  "automodpack.originChange.explain": "伺服器有時會遷移到新地址，或使用多個地址。但請小心：這也可能表示有人在冒充原伺服器的模組包。如果你沒有預料到這種情況，請拒絕，並透過你信任的管道向伺服器營運者詢問。",
   "automodpack.originChange.remember": "允許後將記住該模組包的此地址。AutoModpack 不會再詢問。",
   "automodpack.originChange.allow": "允許",
   "automodpack.originChange.refuse": "拒絕",
