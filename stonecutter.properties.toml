@@ -1,8 +1,8 @@
 ["26.4-fabric"]
-deps.modmenu = "22.0.0-beta.2"
+deps.modmenu = "22.0.0-rc.1"
 
 ["26.4-neoforge"]
-deps.neoforge = "26.4.0.0-beta"
+deps.neoforge = "26.4.0.19-beta"
 
 ["26.4"]
 deps.minecraft = "26.4"
