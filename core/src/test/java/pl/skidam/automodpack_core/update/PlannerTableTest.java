@@ -309,6 +309,48 @@ class PlannerTableTest {
 											op -> op.root() == Root.GAME_DIR
 													&& (op.relativePath().equals("mods/local.jar")
 															|| op.relativePath().equals("mods/server.jar"))));
+				}), new Case("a pinned live jar keeps the player's copy of what it depends on", () -> {
+					PlanInputs pinned = config();
+					pinned.pinnedModIds = List.of("hotwire");
+					String api = "4444444444444444444444444444444444444444";
+					ModpackJsons.ModpackContentFields target = with(
+							"mods/hotwire.jar", item("mods/hotwire.jar", T, 9, false), "mods/fabric-api.jar",
+							item("mods/fabric-api.jar", X, 7, false), present("mods/hotwire.jar", T, 9),
+							present("mods/fabric-api.jar", X, 7));
+					return UpdatePlanner.plan(
+							UpdatePlanner.Input.builder(
+									null, target,
+									files(
+											Map.of(
+													new FileKey(Root.PROJECTION, "mods/hotwire.jar"), state(T, 9),
+													new FileKey(Root.PROJECTION, "mods/fabric-api.jar"), state(X, 7),
+													new FileKey(Root.GAME_DIR, "mods/local-hotwire.jar"), state(O, 8),
+													new FileKey(Root.GAME_DIR, "mods/local-fabric-api.jar"),
+													state(api, 6))))
+									.targetMods(
+											List.of(
+													mod("mods/hotwire.jar", T, "hotwire", "fabric-api"),
+													mod("mods/fabric-api.jar", X, "fabric-api")))
+									.standardMods(
+											List.of(
+													mod("mods/local-hotwire.jar", O, "hotwire", "fabric-api"),
+													mod("mods/local-fabric-api.jar", api, "fabric-api")))
+									.planInputs(pinned)
+									.build());
+				}, plan -> {
+					Set<String> standard = new HashSet<>(Set.of("mods/local-hotwire.jar", "mods/local-fabric-api.jar"));
+					for (var file : plan.files()) {
+						if (file.root() != Root.GAME_DIR || !file.hasWork()) continue;
+						if (file.after() == null) {
+							standard.remove(file.relativePath());
+						} else {
+							standard.add(file.relativePath());
+						}
+					}
+					assertTrue(standard.contains("mods/local-hotwire.jar"), "the pinned jar stays: " + standard);
+					assertTrue(
+							standard.stream().anyMatch(path -> path.contains("fabric-api")),
+							"the pinned jar's dependency stays in the mods folder: " + standard);
 				}), new Case("a pinned live jar survives the pack dropping the mod", () -> {
 					PlanInputs pinned = config();
 					pinned.pinnedModIds = List.of("sodium");

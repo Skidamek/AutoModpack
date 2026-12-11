@@ -823,7 +823,9 @@ public final class UpdatePlanner {
 		}
 		Set<ModInfo> keep = new HashSet<>();
 		for (ModInfo standard : sortedStandard) {
-			if (!duplicates.containsKey(standard)) addDependencies(standard, sortedStandard, keep);
+			if (!duplicates.containsKey(standard) || PinnedMods.matches(listedPins, standard.ids())) {
+				addDependencies(standard, sortedStandard, keep);
+			}
 		}
 		Set<String> idsToKeep = keep.stream().flatMap(mod -> mod.ids().stream()).collect(Collectors.toSet());
 		for (var duplicate : duplicates.entrySet()) {
