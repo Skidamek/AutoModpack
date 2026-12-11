@@ -35,7 +35,7 @@ class HostResolutionTest extends HttpContractFixtures {
 	void advertiseIsPublicAndAdvertiseOnlyRefusesHead() throws Exception {
 		ServerConfigJsons.ServerConfigFieldsV3 cfg = new ServerConfigJsons.ServerConfigFieldsV3();
 		cfg.validateSecrets = true;
-		cfg.requireModpack = true;
+		cfg.requireAutoModpack = true;
 		cfg.modpackHost = true;
 		ServerConfigStore.install(cfg);
 		Path headFile = tempDir.resolve("head.json");

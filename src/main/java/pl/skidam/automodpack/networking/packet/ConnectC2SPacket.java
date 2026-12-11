@@ -12,17 +12,17 @@ import org.apache.logging.log4j.Logger;
 
 import io.netty.buffer.Unpooled;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
 import net.minecraft.network.FriendlyByteBuf;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.mixin.core.ClientLoginNetworkHandlerAccessor;
+import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack.networking.client.ClientLoginDisconnect;
+import pl.skidam.automodpack.networking.client.JoinListener;
 import pl.skidam.automodpack.networking.content.HandshakePacket;
-import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
+import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.client.JoinVersionPolicy;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.SelfUpdater;
@@ -42,18 +42,21 @@ public class ConnectC2SPacket {
 
 	public static CompletableFuture<FriendlyByteBuf> receive(
 			Minecraft client,
-			ClientHandshakePacketListenerImpl handler,
+			JoinListener handler,
 			FriendlyByteBuf buf) {
-		ModPackets.markLoginQueryArrived();
 		String json;
 		WireJsons.ConnectHeader header;
 		try {
 			json = buf.readUtf(Short.MAX_VALUE);
 			header = WireJsons.ConnectHeader.read(json);
 		} catch (Exception e) {
+			ModPackets.markLoginQueryArrived();
 			LOGGER.error("Error parsing AutoModpack connect packet", e);
-			return respond(LoginUpdateResponse.HOST_ERROR);
+			return leave(handler);
 		}
+		// A proxy's probe says nothing about the server, so the join still counts as one without a connect query.
+		if (header.probe()) return respond(JoinOutcome.CONTINUE);
+		ModPackets.markLoginQueryArrived();
 
 		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();
 		return CompletableFuture
@@ -62,7 +65,7 @@ public class ConnectC2SPacket {
 	}
 
 	private static CompletableFuture<FriendlyByteBuf> handleConnect(
-			ClientHandshakePacketListenerImpl handler,
+			JoinListener handler,
 			String json,
 			WireJsons.ConnectHeader header,
 			ModPackets.ConnectionAttempt attempt) {
@@ -96,11 +99,10 @@ public class ConnectC2SPacket {
 			}
 			case SYNC_VERSION_OR_REFUSE, SYNC_VERSION_OR_JOIN_WITHOUT -> {
 				return respond(
-						installIfFound(handler, header) ? LoginUpdateResponse.UPDATE_REQUIRED
-								: LoginUpdateResponse.CONTRACT_MISMATCH);
+						installIfFound(handler, header) ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTRACT_MISMATCH);
 			}
 			case JOIN_WITHOUT -> {
-				return respond(LoginUpdateResponse.CONTRACT_MISMATCH);
+				return respond(JoinOutcome.CONTRACT_MISMATCH);
 			}
 			case JOIN, SYNC_VERSION_OR_JOIN -> {
 			}
@@ -111,47 +113,54 @@ public class ConnectC2SPacket {
 			connect = WireJsons.ConnectFields.fromJson(json);
 		} catch (Exception e) {
 			LOGGER.error("Error parsing AutoModpack connect packet", e);
-			return respond(LoginUpdateResponse.HOST_ERROR);
+			return leave(handler);
 		}
 
 		String loader = Environment.current().loader();
 		if (connect.loader != null && !connect.loader.equals(loader)) {
 			LOGGER.warn("Loader mismatch. Server: {}; Client: {}", connect.loader, loader);
-			if (!connect.required) return respond(LoginUpdateResponse.CONTINUE);
+			if (!connect.required) return respond(JoinOutcome.CONTINUE);
 			return loaderMismatchOffer(handler, connect, attempt);
 		}
 
 		if (action == JoinVersionPolicy.Action.SYNC_VERSION_OR_JOIN && installIfFound(handler, header)) {
-			return respond(LoginUpdateResponse.UPDATE_REQUIRED);
+			return respond(JoinOutcome.UPDATE_REQUIRED);
 		}
 
 		return continueConnect(
 				handler, connect, attempt, storage, versionDiffers ? () -> installIfFound(handler, header) : null);
 	}
 
-	private static CompletableFuture<FriendlyByteBuf> respond(LoginUpdateResponse response) {
+	private static CompletableFuture<FriendlyByteBuf> leave(JoinListener handler) {
+		ClientLoginDisconnect.disconnect(
+				handler, VersionedText.literal(
+						"[AutoModpack] This server sent unusable modpack connection details. Ask the server administrator to check its AutoModpack setup."));
+		return respond(JoinOutcome.HOST_ERROR);
+	}
+
+	private static CompletableFuture<FriendlyByteBuf> respond(JoinOutcome response) {
 		return CompletableFuture.completedFuture(buildResponse(response));
 	}
 
 	private static CompletableFuture<FriendlyByteBuf> continueConnect(
-			ClientHandshakePacketListenerImpl handler,
+			JoinListener handler,
 			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt connectionAttempt,
 			ClientStorage storage,
 			Supplier<Boolean> versionSync) {
 		if (connect.route == null) {
-			return respond(LoginUpdateResponse.CONTINUE);
+			return respond(JoinOutcome.CONTINUE);
 		}
 
 		if (connect.route.mode == null) {
 			LOGGER.error("Server did not provide an AutoModpack connection mode");
-			return respond(LoginUpdateResponse.HOST_ERROR);
+			return leave(handler);
 		}
 
 		if (connectionAttempt == null) {
 			LOGGER.error(
 					"Server address is null! Something gone very wrong! Please report this issue! https://github.com/Skidamek/AutoModpack/issues");
-			return respond(LoginUpdateResponse.HOST_ERROR);
+			return leave(handler);
 		}
 
 		if (AdvertiseFetcher.isEssentialRelayHost(connectionAttempt.origin())
@@ -166,7 +175,7 @@ public class ConnectC2SPacket {
 									"Essential world hosting relay does not expose a reachable AutoModpack endpoint"),
 							"automodpack.error.essentialRelay", FailureCategory.CONNECTION,
 							FailureDestination.MULTIPLAYER, null));
-			return respond(LoginUpdateResponse.HOST_ERROR);
+			return respond(JoinOutcome.HOST_ERROR);
 		}
 
 		ConnectionJsons.ConnectionInfo connectionInfo;
@@ -177,7 +186,7 @@ public class ConnectC2SPacket {
 					connectionInfo.endpoint.getPort());
 		} catch (Exception e) {
 			LOGGER.error("Error preparing AutoModpack endpoint from connect packet", e);
-			return respond(LoginUpdateResponse.HOST_ERROR);
+			return leave(handler);
 		}
 
 		return JoinAdapter.reconcile(handler, connectionInfo, connect.secret, storage, connect.required, versionSync)
@@ -185,10 +194,10 @@ public class ConnectC2SPacket {
 	}
 
 	private static ConnectionJsons.ConnectionInfo resolveConnection(
-			ClientHandshakePacketListenerImpl handler,
+			JoinListener handler,
 			WireJsons.RouteFields route,
 			ModPackets.ConnectionAttempt connectionAttempt) throws Exception {
-		var remoteAddress = ((ClientLoginNetworkHandlerAccessor) handler).getConnection().getRemoteAddress();
+		var remoteAddress = handler.automodpack$connection().getRemoteAddress();
 		InetSocketAddress connectedAddress = remoteAddress instanceof InetSocketAddress inetAddress ? inetAddress
 				: connectionAttempt.origin();
 		return AdvertiseFetcher.resolveAdvertisedConnection(
@@ -200,21 +209,21 @@ public class ConnectC2SPacket {
 	 * offered the switch, or a manual install through the secret this login already issued.
 	 */
 	private static CompletableFuture<FriendlyByteBuf> loaderMismatchOffer(
-			ClientHandshakePacketListenerImpl handler,
+			JoinListener handler,
 			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt attempt) {
-		if (attempt == null || !ScreenManager.hasScreen()) return respond(LoginUpdateResponse.LOADER_MISMATCH);
+		if (attempt == null || !ScreenManager.hasScreen()) return respond(JoinOutcome.LOADER_MISMATCH);
 		ConnectionJsons.ConnectionInfo connectionInfo = offerConnection(handler, connect, attempt);
-		// The server kicks a cancelled join; its disconnect screen must not replace the offer.
-		ClientLoginDisconnect.expectServerDisconnect(handler);
+		// The offer replaces the connecting screen, so the join ends here without a disconnect screen.
+		ClientLoginDisconnect.closeKeepingScreen(handler);
 		ScreenManager.waiting();
 		ModpackUpdater.executor()
 				.execute(() -> CrossVersionProbe.presentLoaderMismatchOffer(attempt, connect, connectionInfo));
-		return respond(LoginUpdateResponse.JOIN_CANCELLED);
+		return respond(JoinOutcome.JOIN_CANCELLED);
 	}
 
 	private static ConnectionJsons.ConnectionInfo offerConnection(
-			ClientHandshakePacketListenerImpl handler,
+			JoinListener handler,
 			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt attempt) {
 		if (connect.route == null || connect.route.mode == null) return null;
@@ -245,26 +254,23 @@ public class ConnectC2SPacket {
 		return SelfUpdater.findUpdate(advertised, explicitOptIn);
 	}
 
-	private static void installServerBuild(ClientHandshakePacketListenerImpl handler, ModrinthAPI build) {
+	private static void installServerBuild(JoinListener handler, ModrinthAPI build) {
 		ScreenManager.waiting();
 		ClientLoginDisconnect.disconnect(handler);
 		SelfUpdater.installModVersion(build);
 	}
 
-	private static boolean installIfFound(ClientHandshakePacketListenerImpl handler, WireJsons.ConnectHeader header) {
+	private static boolean installIfFound(JoinListener handler, WireJsons.ConnectHeader header) {
 		Optional<ModrinthAPI> build = findServerBuild(header.version(), header.mcVersion(), false);
 		if (build.isEmpty()) return false;
 		installServerBuild(handler, build.get());
 		return true;
 	}
 
-	private static CompletableFuture<FriendlyByteBuf> shortOffer(
-			ClientHandshakePacketListenerImpl handler,
-			WireJsons.ConnectHeader header) {
+	private static CompletableFuture<FriendlyByteBuf> shortOffer(JoinListener handler, WireJsons.ConnectHeader header) {
 		if (!ScreenManager.hasScreen()) {
 			return respond(
-					installIfFound(handler, header) ? LoginUpdateResponse.UPDATE_REQUIRED
-							: LoginUpdateResponse.CONTRACT_MISMATCH);
+					installIfFound(handler, header) ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTRACT_MISMATCH);
 		}
 		Optional<ModrinthAPI> build = findServerBuild(header.version(), header.mcVersion(), true);
 		CompletableFuture<FriendlyByteBuf> answered = new CompletableFuture<>();
@@ -274,11 +280,11 @@ public class ConnectC2SPacket {
 			ModpackUpdater.executor().execute(() -> {
 				try {
 					if (build.isEmpty()) {
-						answered.complete(buildResponse(LoginUpdateResponse.CONTRACT_MISMATCH));
+						answered.complete(buildResponse(JoinOutcome.CONTRACT_MISMATCH));
 						return;
 					}
 					installServerBuild(handler, build.get());
-					answered.complete(buildResponse(LoginUpdateResponse.UPDATE_REQUIRED));
+					answered.complete(buildResponse(JoinOutcome.UPDATE_REQUIRED));
 				} catch (Throwable t) {
 					answered.completeExceptionally(t);
 				}
@@ -288,14 +294,14 @@ public class ConnectC2SPacket {
 			if (!claimed.compareAndSet(false, true)) return;
 			ModpackUpdater.executor().execute(() -> {
 				LOGGER.info("Joining without the pack across the AutoModpack version mismatch");
-				answered.complete(buildResponse(LoginUpdateResponse.CONTRACT_MISMATCH));
+				answered.complete(buildResponse(JoinOutcome.CONTRACT_MISMATCH));
 			});
 		};
 		Runnable cancel = () -> {
 			if (!claimed.compareAndSet(false, true)) return;
 			ModpackUpdater.executor().execute(() -> {
 				// The answer must flush before the channel closes, or the server never records the cancellation.
-				answered.complete(buildResponse(LoginUpdateResponse.JOIN_CANCELLED));
+				answered.complete(buildResponse(JoinOutcome.JOIN_CANCELLED));
 				ClientLoginDisconnect.disconnect(handler);
 				ScreenImpl.multiplayer();
 			});
@@ -305,7 +311,7 @@ public class ConnectC2SPacket {
 		return answered;
 	}
 
-	private static FriendlyByteBuf buildResponse(LoginUpdateResponse result) {
+	private static FriendlyByteBuf buildResponse(JoinOutcome result) {
 		FriendlyByteBuf response = new FriendlyByteBuf(Unpooled.buffer(1));
 		response.writeByte(result.code());
 		return response;

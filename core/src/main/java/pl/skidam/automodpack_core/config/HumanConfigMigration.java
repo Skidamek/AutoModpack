@@ -86,7 +86,7 @@ public final class HumanConfigMigration {
 			ServerConfigJsons.ServerConfigFieldsV3 config) {
 		String name = string(json.get("modpackName"));
 		if (name != null) config.modpack.name = name;
-		config.requireModpack = bool(json, "requireAutoModpackOnClient", config.requireModpack);
+		config.requireAutoModpack = bool(json, "requireAutoModpackOnClient", config.requireAutoModpack);
 		String address = string(json.get("addressToSend"));
 		if (address != null) config.advertisedEndpointHost = address;
 		config.advertisedEndpointPort = integer(json, "portToSend", config.advertisedEndpointPort);

@@ -24,11 +24,11 @@ import pl.skidam.automodpack.mixin.core.ServerLoginNetworkHandlerAccessor;
 import pl.skidam.automodpack.modpack.GameHelpers;
 import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.content.HandshakePacket;
-import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
 import pl.skidam.automodpack.networking.server.ModdedClientFlag;
 import pl.skidam.automodpack.networking.server.ServerLoginNetworkAddon;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.auth.SecretsStore;
+import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.config.ConfigUtils;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
@@ -105,7 +105,7 @@ public class ConnectS2CPacket {
 			String playerName) {
 		boolean generating = Hosting.executor().isGenerating();
 		// A required pack mid-publish would hand out the previous generation to a server whose mods may already differ.
-		if (generating && ServerConfigStore.current().requireModpack) {
+		if (generating && ServerConfigStore.current().requireAutoModpack) {
 			disconnect(
 					handler,
 					VersionedText.literal("AutoModpack is generating modpack. Please wait a moment and try again."));
@@ -196,43 +196,10 @@ public class ConnectS2CPacket {
 				return;
 			}
 
-			LoginUpdateResponse clientResponse = LoginUpdateResponse.fromCode(buf.readByte());
-			switch (clientResponse) {
-				case CONTINUE -> LOGGER.debug("{} has installed whole modpack", playerName);
-				case UPDATE_REQUIRED -> {
-					String fingerprint = Hosting.server().getCertificateFingerprint();
-					if (fingerprint == null) LOGGER.warn("{} has not installed modpack", playerName);
-					else {
-						LOGGER.warn(
-								"{} has not installed modpack. Certificate fingerprint: {}", playerName, fingerprint);
-					}
-					disconnect(handler, VersionedText.literal("[AutoModpack] Install/Update modpack to join"));
-				}
-				case CLIENT_REJECTED -> {
-					String fingerprint = Hosting.server().getCertificateFingerprint();
-					if (fingerprint == null) {
-						LOGGER.warn(
-								"{} refused this server's certificate: it does not match the fingerprint pinned on their client.",
-								playerName);
-					} else {
-						LOGGER.warn(
-								"{} refused this server's certificate: it does not match the fingerprint pinned on their client. Current server certificate fingerprint: {}.",
-								playerName, fingerprint);
-					}
-					disconnect(
-							handler, VersionedText.literal(
-									"[AutoModpack] Your client stopped this connection: the server's certificate does not match the certificate saved for this server."));
-				}
-				case CLIENT_DECLINED -> {
-					LOGGER.warn("{} dismissed the certificate verification prompt", playerName);
-					disconnect(
-							handler, VersionedText.literal(
-									"[AutoModpack] Certificate verification was dismissed. Reconnect and verify the certificate to join."));
-				}
-				case JOIN_CANCELLED -> {
-					LOGGER.info("{} cancelled the join during the optional modpack offer", playerName);
-					disconnect(handler, VersionedText.literal("[AutoModpack] Join cancelled."));
-				}
+			// The client ends every join it does not take itself, with its own screen; only the requireAutoModpack and loader gates kick here.
+			JoinOutcome outcome = JoinOutcome.fromCode(buf.readByte());
+			switch (outcome) {
+				case CONTINUE -> LOGGER.debug("{} is joining", playerName);
 				case CONTRACT_MISMATCH -> {
 					if (modpackRequired()) disconnect(handler, versionMismatchReason());
 					else {
@@ -246,21 +213,13 @@ public class ConnectS2CPacket {
 						VersionedText.literal(
 								"This server does not accept your mod loader. Join with "
 										+ Environment.current().loader() + "."));
-				default -> {
-					disconnect(
-							handler, VersionedText.literal(
-									"[AutoModpack] Host server error. Please contact server administrator to check the server logs!"));
-					LOGGER.error(
-							"AutoModpack connection failed. Check the advertised endpoint and server configuration.");
-					if (ServerConfigStore.current().disableInternalTLS) {
-						LOGGER.warn(
-								"Internal TLS termination is disabled; clients still use TLS and a compatible terminator must forward decrypted traffic to AutoModpack.");
-					}
-					LOGGER.warn(
-							"Verify advertisedEndpointHost and advertisedEndpointPort, including any proxy or external routing configuration.");
-					String fingerprint = Hosting.server().getCertificateFingerprint();
-					if (fingerprint != null) LOGGER.warn("Server certificate fingerprint: {}", fingerprint);
-				}
+				case CLIENT_REJECTED -> LOGGER.warn(
+						"{} refused this server's certificate: it does not match the fingerprint pinned on their client. Current server certificate fingerprint: {}.",
+						playerName, Hosting.server().getCertificateFingerprint());
+				case HOST_ERROR -> LOGGER.warn(
+						"{} could not sync from this server's AutoModpack endpoint. Verify advertisedEndpointHost and advertisedEndpointPort, including any proxy or external routing configuration.",
+						playerName);
+				default -> LOGGER.info("{} left the join: {}", playerName, outcome);
 			}
 		} catch (Exception e) {
 			LOGGER.error("Error while handling AutoModpack connect response", e);
@@ -322,7 +281,7 @@ public class ConnectS2CPacket {
 	}
 
 	private static boolean modpackRequired() {
-		return ServerConfigStore.current().requireModpack && !nothingToServeHere();
+		return ServerConfigStore.current().requireAutoModpack && !nothingToServeHere();
 	}
 
 	private static boolean nothingToServeHere() {

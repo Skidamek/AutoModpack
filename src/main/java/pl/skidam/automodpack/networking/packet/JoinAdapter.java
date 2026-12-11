@@ -7,14 +7,13 @@ import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
-
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack.networking.client.ClientLoginDisconnect;
-import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
+import pl.skidam.automodpack.networking.client.JoinListener;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
+import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.client.JoinPrompts;
 import pl.skidam.automodpack_core.client.JoinSession;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
@@ -30,20 +29,19 @@ public final class JoinAdapter {
 
 	private JoinAdapter() {}
 
-	static CompletableFuture<LoginUpdateResponse> reconcile(
-			ClientHandshakePacketListenerImpl handler,
+	static CompletableFuture<JoinOutcome> reconcile(
+			JoinListener handler,
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret,
 			ClientStorage storage,
-			boolean requireModpack,
+			boolean requireAutoModpack,
 			Supplier<Boolean> versionSync) {
 		return new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler))
-				.reconcile(connectionInfo, secret, requireModpack, versionSync)
-				.thenApply(LoginUpdateResponse::fromOutcome);
+				.reconcile(connectionInfo, secret, requireAutoModpack, versionSync);
 	}
 
 	/** Join-time fallback for AutoModpack server queries a proxy swallowed: the client self-checks against its stored connection to this origin. */
-	public static void selfCheck(ClientHandshakePacketListenerImpl handler) {
+	public static void selfCheck(JoinListener handler) {
 		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();
 		if (attempt == null) return;
 		ModpackUpdater.executor().execute(() -> {
@@ -61,7 +59,7 @@ public final class JoinAdapter {
 		});
 	}
 
-	private record McPrompts(ClientHandshakePacketListenerImpl handler) implements JoinPrompts {
+	private record McPrompts(JoinListener handler) implements JoinPrompts {
 		@Override
 		public void repairSelection(
 				GenerationJsons.HeadDocumentFields fields,

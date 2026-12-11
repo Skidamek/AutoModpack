@@ -56,7 +56,7 @@ public class ClientLoginNetworkAddon {
 		}
 		FriendlyByteBuf buf = new FriendlyByteBuf(payload.slice());
 		try {
-			CompletableFuture<FriendlyByteBuf> future = ConnectC2SPacket.receive(this.client, this.handler, buf);
+			CompletableFuture<FriendlyByteBuf> future = ConnectC2SPacket.receive(this.client, (JoinListener) this.handler, buf);
 			future.whenComplete((resultBuf, throwable) -> {
 				if (throwable != null) LOGGER.error("Failed to handle login query in channel \"{}\"", channel, throwable);
 				sendResponse(queryId, channel, resultBuf == null || throwable != null ? new FriendlyByteBuf(Unpooled.buffer()) : resultBuf);

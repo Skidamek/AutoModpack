@@ -301,7 +301,7 @@ class ConfigMigrationGoldenTest {
 
 			modpack-host = true
 			generate-modpack-on-start = false
-			require-modpack = true
+			require-automodpack = true
 			self-updater = true
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = false
@@ -369,7 +369,7 @@ class ConfigMigrationGoldenTest {
 
 			modpack-host = true
 			generate-modpack-on-start = false
-			require-modpack = true
+			require-automodpack = true
 			self-updater = true
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = false
@@ -442,7 +442,7 @@ class ConfigMigrationGoldenTest {
 
 			modpack-host = true
 			generate-modpack-on-start = true
-			require-modpack = true
+			require-automodpack = true
 			self-updater = false
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = true

@@ -62,7 +62,7 @@ class LegacyConfigMigrationTest {
 				Set.of("mods/*.jar", "kubejs/**", "!kubejs/server_scripts/**"),
 				config.modpack.groups.get("main").fromServer);
 		assertEquals(Set.of("options.txt", "config/**"), config.modpack.editable);
-		assertTrue(config.requireModpack);
+		assertTrue(config.requireAutoModpack);
 		assertEquals("play.example.com", config.advertisedEndpointHost);
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, config.connectionMode);
 		assertTrue(config.modpack.exclude.contains("**/.*"));

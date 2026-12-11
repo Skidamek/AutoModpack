@@ -38,7 +38,11 @@ public abstract class ConnectScreenMixin {
 	@WrapMethod(method = "startConnecting")
 	private static void onStartConnecting(Screen parent, Minecraft client, ServerAddress address, ServerData info, boolean quickPlay, TransferState transferState,
 			Operation<Void> original) {
-		if (transferState != null && ModPackets.getConnectionAttempt() != null) {
+		if (transferState != null) {
+			// A transfer target is its own origin: its own saved trust, never the pin of the server list entry it left.
+			var target = AddressHelpers.format(address.getHost(), address.getPort());
+			var targetTrust = CertificateTrustStore.get(target);
+			ModPackets.setConnectionAttempt(new ModPackets.ConnectionAttempt(target, targetTrust == null ? null : targetTrust.fingerprint));
 			original.call(parent, client, address, info, quickPlay, transferState);
 			return;
 		}

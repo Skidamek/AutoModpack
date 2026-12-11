@@ -10,7 +10,7 @@ After an edit, run `/automodpack config reload`. Most settings apply right away,
 | --- | --- | --- |
 | `modpack-host` | `true` | Runs the built-in modpack host. Set it to `false` only when something else serves the pack, see [hosting](../hosting). |
 | `generate-modpack-on-start` | `true` | Publishes the pack on every server start, making a new version only when something changed. If the pack is broken, the server stops with `Failed to generate modpack: ...`. |
-| `require-modpack` | `true` | Players must have AutoModpack and the current pack to join. With `false`, players without AutoModpack can join, and players with it are asked whether they want the pack. While the server has no pack to give, players on the server's mod loader can join. |
+| `require-automodpack` | `true` | Players need a compatible version of AutoModpack to join, and AutoModpack installs or updates the server's pack before they get in. A player with a [detached](../players#detached-packs) pack joins with their own files. With `false`, players without AutoModpack can join, and players with it are asked whether they want the pack. While the server has no pack to give, players on the server's mod loader can join. |
 | `self-updater` | `false` | Updates AutoModpack on the server from Modrinth when a newer stable release exists. |
 | `advertise-versions-to-sync` | `true` | Tells players which Minecraft version, mod loader, and loader version the pack needs, so [supported launchers](../compatibility/launchers) can switch the instance for them. While it is on and the pack is required, the server accepts only its own mod loader. With `false`, the server sends only the files, and players on any loader can sync. |
 
@@ -83,7 +83,7 @@ Ids use lowercase letters, digits, `_`, and `-`, start with a letter or a digit,
 
 ## Players without AutoModpack
 
-`[nag]` sends a chat message to players who join without AutoModpack, which helps when `require-modpack` is `false`.
+`[nag]` sends a chat message to players who join without AutoModpack, which helps when `require-automodpack` is `false`.
 
 | Setting | Default | What it does |
 | --- | --- | --- |

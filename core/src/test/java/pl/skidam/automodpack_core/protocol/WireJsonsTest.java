@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.protocol;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +41,12 @@ class WireJsonsTest {
 		assertFalse(header.required());
 		assertEquals("5.0.0", header.version());
 		assertEquals("1.21.1", header.mcVersion());
+	}
+
+	@Test
+	void aProxyProbeIsReadInAnyContract() {
+		assertTrue(WireJsons.ConnectHeader.read("{\"probe\":true}").probe());
+		assertFalse(WireJsons.ConnectHeader.read(FUTURE_OPTIONAL).probe());
 	}
 
 	@Test

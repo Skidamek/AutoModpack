@@ -158,11 +158,14 @@ class JoinSessionTest {
 		ConnectionJsons.ConnectionInfo newOrigin = connection("new.example", "new-endpoint.example");
 
 		fetcher.reply(fetched(target, newOrigin, secret(), new CountingTransport()));
-		JoinOutcome first = session.reconcile(newOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		CompletableFuture<JoinOutcome> first = session.reconcile(newOrigin, secret(), true, null);
 
-		assertEquals(JoinOutcome.UPDATE_REQUIRED, first);
+		assertTrue(prompts.originLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS));
 		assertEquals(1, prompts.originChanges, "an origin outside the approved set asks the player");
 		assertEquals(AddressHelpers.formatAddress(newOrigin.origin), prompts.newOrigin);
+		prompts.originRefused.run();
+		assertEquals(JoinOutcome.JOIN_CANCELLED, first.get(AWAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(1, prompts.disconnects, "a refused origin closes the join once it has answered");
 
 		ConnectionJsons.ConnectionInfo approved = connection("stored.example", "stored-endpoint.example");
 		approved.approveOrigin(AddressHelpers.formatAddress(newOrigin.origin));
@@ -359,7 +362,7 @@ class JoinSessionTest {
 	}
 
 	@Test
-	void alreadyDisconnectedJoinRoutesToMultiplayerOnSuccessAndFailure() throws Exception {
+	void approvedOriginContinuesTheLiveJoinOnSuccessAndFailure() throws Exception {
 		SelectedModpackTarget target = installed("base");
 		ConnectionJsons.ConnectionInfo storedOrigin = connection("stored.example", "stored-endpoint.example");
 		ConnectionStore.saveConnection(storage, PACK, storedOrigin);
@@ -367,16 +370,15 @@ class JoinSessionTest {
 
 		CountingTransport successTransport = new CountingTransport();
 		fetcher.reply(fetched(target, newOrigin, secret(), successTransport));
-		JoinOutcome success = session.reconcile(newOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		CompletableFuture<JoinOutcome> success = session.reconcile(newOrigin, secret(), true, null);
 
-		assertEquals(JoinOutcome.UPDATE_REQUIRED, success);
-		assertEquals(1, prompts.disconnects);
+		assertTrue(prompts.originLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(0, prompts.disconnects, "the join waits on the origin answer");
 		prompts.originAllowed.run();
 
-		assertTrue(
-				prompts.multiplayerLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS),
-				"an already-disconnected success returns to multiplayer");
-		assertEquals(1, prompts.multiplayers);
+		assertEquals(JoinOutcome.CONTINUE, success.get(AWAIT_SECONDS, TimeUnit.SECONDS), "an approved origin joins");
+		assertEquals(0, prompts.disconnects);
+		assertEquals(0, prompts.multiplayers);
 		assertEquals(0, prompts.failures);
 		assertEquals(1, successTransport.closes);
 
@@ -394,18 +396,14 @@ class JoinSessionTest {
 		CountingTransport failureTransport = new CountingTransport();
 		failingFetcher.reply(fetched(failingTarget, failingOrigin, new Secrets.Secret("", 1L), failureTransport));
 
-		JoinOutcome failure = failingSession.reconcile(failingOrigin, secret(), true, null)
-				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
-		assertEquals(JoinOutcome.UPDATE_REQUIRED, failure);
-		assertEquals(1, failingPrompts.disconnects);
-
+		CompletableFuture<JoinOutcome> failure = failingSession.reconcile(failingOrigin, secret(), true, null);
+		assertTrue(failingPrompts.originLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS));
 		failingPrompts.originAllowed.run();
 
-		assertTrue(
-				failingPrompts.failureLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS),
-				"an already-disconnected failure shows its failure screen");
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, failure.get(AWAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(1, failingPrompts.failures, "a failure after the approval shows its failure screen");
 		assertEquals(FailureDestination.MULTIPLAYER, failingPrompts.lastFailure.returnDestination());
-		assertEquals(1, failingPrompts.disconnects, "already disconnected means no second disconnect");
+		assertEquals(1, failingPrompts.disconnects);
 		assertEquals(0, failingPrompts.multiplayers);
 		assertEquals(1, failureTransport.closes);
 	}
@@ -593,6 +591,7 @@ class JoinSessionTest {
 		boolean throwOnWait;
 		CountDownLatch multiplayerLatch = new CountDownLatch(1);
 		CountDownLatch failureLatch = new CountDownLatch(1);
+		CountDownLatch originLatch = new CountDownLatch(1);
 
 		void reset() {
 			offers = 0;
@@ -615,6 +614,7 @@ class JoinSessionTest {
 			throwOnWait = false;
 			multiplayerLatch = new CountDownLatch(1);
 			failureLatch = new CountDownLatch(1);
+			originLatch = new CountDownLatch(1);
 		}
 
 		@Override
@@ -641,6 +641,7 @@ class JoinSessionTest {
 			this.newOrigin = newOrigin;
 			originAllowed = allowed;
 			originRefused = refused;
+			originLatch.countDown();
 		}
 
 		@Override

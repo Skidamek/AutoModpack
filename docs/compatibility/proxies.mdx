@@ -4,7 +4,7 @@ AutoModpack sends its own messages during the Minecraft login, so a proxy in fro
 
 | Proxy | Setup |
 | --- | --- |
-| [Velocity](https://papermc.io/software/velocity/) | Install the [AutoModpack Velocity plugin](https://modrinth.com/plugin/automodpackvelocity) and its LoginPhaseProxy dependency on the proxy, and set `connection-mode = "MAGIC"` on the backend. |
+| [Velocity](https://papermc.io/software/velocity/) | Install the [AutoModpack Velocity plugin](https://modrinth.com/plugin/automodpackvelocity) and its LoginPhaseProxy dependency on the proxy. With the default `HOLEPUNCH` mode, the plugin passes each download through the proxy port to the right backend, and the backends need no change. With `MAGIC` or `HTTP`, set `advertised-host` and `advertised-port` on each backend to an address players can reach directly. |
 | [Gate Lite](https://gate.minekube.com/guide/lite) | Forwards the login messages by itself. |
 | Any other proxy | Must forward login plugin messages. |
 

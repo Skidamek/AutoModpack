@@ -99,8 +99,8 @@ public final class TomlConfigs {
 					SERVER_DEFAULTS, null, "generate-modpack-on-start", camel("generateModpackOnStart"), null,
 					(c, v) -> c.generateModpackOnStart = v, c -> c.generateModpackOnStart),
 			boolField(
-					SERVER_DEFAULTS, null, "require-modpack", camel("requireModpack"), null,
-					(c, v) -> c.requireModpack = v, c -> c.requireModpack),
+					SERVER_DEFAULTS, null, "require-automodpack", camel("requireModpack"), null,
+					(c, v) -> c.requireAutoModpack = v, c -> c.requireAutoModpack),
 			boolField(
 					SERVER_DEFAULTS, null, "self-updater", camel("selfUpdater"), null, (c, v) -> c.selfUpdater = v,
 					c -> c.selfUpdater),

@@ -65,7 +65,7 @@ A revoked certificate is refused, and one whose revocation status cannot be chec
 
 ## How the check works
 
-The server's identity is the address the player typed, and SRV records, server transfers, and the download address only decide where the connection goes. On every connection, AutoModpack stops at the first of these that answers:
+The server's identity is the address the player typed or, after a server transfer, the address the transfer named. SRV records and the download address only decide where the connection goes. On every connection, AutoModpack stops at the first of these that answers:
 
 1. **A saved certificate pin** must match exactly, and nothing overrides it.
 2. **A CA certificate** whose names cover the typed address is trusted.

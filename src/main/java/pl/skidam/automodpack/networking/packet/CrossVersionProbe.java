@@ -16,11 +16,11 @@ import net.minecraft.client.gui.screens.Screen;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.networking.ModPackets;
-import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.ConnectionStore;
+import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
@@ -346,7 +346,7 @@ public final class CrossVersionProbe {
 								failure(
 										Throwables.unwrap(error), "automodpack.error.connection",
 										FailureCategory.CONNECTION);
-							} else if (response == LoginUpdateResponse.CONTINUE) {
+							} else if (response == JoinOutcome.CONTINUE) {
 								// Already installed and current: nothing to apply, and this game still cannot join.
 								ScreenManager.clientThread(ScreenImpl::multiplayer);
 							}
@@ -393,7 +393,7 @@ public final class CrossVersionProbe {
 							} else {
 								failure(cause, "automodpack.error.connection", FailureCategory.CONNECTION);
 							}
-						} else if (response == LoginUpdateResponse.CONTINUE) {
+						} else if (response == JoinOutcome.CONTINUE) {
 							ScreenManager.clientThread(
 									() -> failure(
 											new IOException(

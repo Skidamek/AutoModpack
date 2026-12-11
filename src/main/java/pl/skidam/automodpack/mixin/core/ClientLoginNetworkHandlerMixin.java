@@ -20,6 +20,7 @@ import net.minecraft.client.gui.Gui;
 /*?}*/
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
+import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
 /*? if >=26.4 {*/
 import net.minecraft.network.protocol.login.ClientboundSetupCompressionPacket;
@@ -34,15 +35,18 @@ import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
 
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack.networking.client.ClientLoginNetworkAddon;
-import pl.skidam.automodpack.networking.client.IntentionalDisconnectControl;
+import pl.skidam.automodpack.networking.client.JoinListener;
 import pl.skidam.automodpack.networking.packet.CrossVersionProbe;
 import pl.skidam.automodpack.networking.packet.JoinAdapter;
 
 @Mixin(value = ClientHandshakePacketListenerImpl.class, priority = 300)
-public class ClientLoginNetworkHandlerMixin implements IntentionalDisconnectControl {
+public class ClientLoginNetworkHandlerMixin implements JoinListener {
 	@Shadow
 	@Final
 	private Minecraft minecraft;
+	@Shadow
+	@Final
+	private Connection connection;
 	@Unique
 	private ClientLoginNetworkAddon autoModpack$addon;
 	@Unique
@@ -96,7 +100,12 @@ public class ClientLoginNetworkHandlerMixin implements IntentionalDisconnectCont
 	@Unique
 	private void autoModpack$selfCheck() {
 		if (ModPackets.loginQueryArrived() || !autoModpack$selfCheckFired.compareAndSet(false, true)) return;
-		JoinAdapter.selfCheck((ClientHandshakePacketListenerImpl) (Object) this);
+		JoinAdapter.selfCheck(this);
+	}
+
+	@Override
+	public Connection automodpack$connection() {
+		return connection;
 	}
 
 	@Override

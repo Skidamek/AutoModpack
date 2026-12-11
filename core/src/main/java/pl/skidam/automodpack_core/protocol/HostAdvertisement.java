@@ -8,7 +8,6 @@ import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 
-/** Builds the host advertisement served by GET /advertise and the host half of the login query. */
 public final class HostAdvertisement {
 	private HostAdvertisement() {}
 
@@ -31,7 +30,6 @@ public final class HostAdvertisement {
 		return ad;
 	}
 
-	/** Fills the top level from the running host, so it never goes stale across a config reload. */
 	public static void describeHost(WireJsons.AdvertiseFields ad) {
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.installed();
 		Environment env = Environment.installed();
@@ -40,7 +38,7 @@ public final class HostAdvertisement {
 		boolean advertiseVersions = config == null || config.advertiseVersionsToSync;
 		ad.loader = env == null || !advertiseVersions ? null : nullIfBlank(env.loader());
 		ad.loaderVersion = env == null || !advertiseVersions ? null : nullIfBlank(env.loaderVersion());
-		ad.required = config != null && config.requireModpack;
+		ad.required = config != null && config.requireAutoModpack;
 		ad.secretRequired = config != null && config.validateSecrets;
 	}
 

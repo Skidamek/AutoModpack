@@ -17,7 +17,7 @@ public class ServerConfigJsons {
 		public boolean modpackHost = true;
 		public boolean generateModpackOnStart = true;
 		public ModpackFields modpack = ModpackFields.withMainGroup();
-		public boolean requireModpack = true;
+		public boolean requireAutoModpack = true;
 		public boolean nagUnModdedClients = true;
 		public String nagMessage = "Install the AutoModpack mod to get this server's modpack!";
 		public String nagClickableMessage = "Click here to get the AutoModpack!";

@@ -18,7 +18,7 @@ public final class WireJsons {
 		public ModpackConnectionMode mode;
 		public String host;
 		public Integer port;
-		/** Hex mcholepunch marker HOLEPUNCH lanes seal under; only a proxy routing per server sets it, null means AutoModpack's own. */
+		// Hex marker the HOLEPUNCH lanes seal under; null means AutoModpack's own.
 		public String marker;
 
 		public RouteFields() {}
@@ -59,18 +59,14 @@ public final class WireJsons {
 		MATCH, MISMATCH_OPTIONAL, MISMATCH_REQUIRED
 	}
 
-	/**
-	 * The part of every contract that never changes name or type: {@code contract}, {@code required}, {@code version}
-	 * and {@code mcVersion}, so a client can decide what to do with a packet it cannot otherwise read. Read by hand,
-	 * never through Gson, so it survives any change to the rest of the packet.
-	 */
-	public record ConnectHeader(int contract, boolean required, String version, String mcVersion) {
+	// Frozen keys, read by hand so any contract can parse them; a probe is a proxy asking only whether AutoModpack is installed.
+	public record ConnectHeader(int contract, boolean required, String version, String mcVersion, boolean probe) {
 		/** Throws when {@code json} is not a JSON object; a missing or mistyped {@code required} counts as required. */
 		public static ConnectHeader read(String json) {
 			JsonObject object = JsonParser.parseString(json).getAsJsonObject();
 			return new ConnectHeader(
 					intOr(object, "contract", -1), booleanOr(object, "required", true), stringOr(object, "version"),
-					stringOr(object, "mcVersion"));
+					stringOr(object, "mcVersion"), booleanOr(object, "probe", false));
 		}
 
 		public Contract match() {
@@ -99,16 +95,13 @@ public final class WireJsons {
 		}
 	}
 
-	/**
-	 * What a host says about itself, served by GET /advertise. Top level describes the host; {@code pack} is null when
-	 * there is nothing to sync; {@code loader} fields are null when the host does not advertise versions to sync.
-	 */
+	// pack is null when there is nothing to sync; loader fields are null when the host does not advertise versions.
 	public static class AdvertiseFields {
 		/** Frozen across contracts, see {@link ConnectHeader}. */
 		public int contract = WIRE_CONTRACT_VERSION;
-		/** The host's running AutoModpack version. Frozen. */
+		// Frozen.
 		public String version;
-		/** The host's Minecraft version. Frozen. */
+		// Frozen.
 		public String mcVersion;
 		public String loader;
 		public String loaderVersion;

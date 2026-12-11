@@ -108,9 +108,9 @@ public final class JoinSession {
 	public CompletableFuture<JoinOutcome> reconcile(
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret,
-			boolean requireModpack,
+			boolean requireAutoModpack,
 			Supplier<Boolean> versionSync) {
-		return reconcile(connectionInfo, secret, requireModpack, false, prompts, versionSync);
+		return reconcile(connectionInfo, secret, requireAutoModpack, false, prompts, versionSync);
 	}
 
 	/** Join-time fallback for AutoModpack server queries a proxy swallowed: the client self-checks against its stored connection to this origin. */
@@ -145,12 +145,12 @@ public final class JoinSession {
 	private CompletableFuture<JoinOutcome> reconcile(
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret,
-			boolean requireModpack,
+			boolean requireAutoModpack,
 			boolean selfCheck,
 			JoinPrompts activePrompts,
 			Supplier<Boolean> versionSync) {
 		Attempt attempt = new Attempt(new ModpackSync(storage, loader), activePrompts, selfCheck);
-		if (!selfCheck && !requireModpack && !JoinVersionPolicy.syncedFromOrigin(storage, connectionInfo.origin)) {
+		if (!selfCheck && !requireAutoModpack && !JoinVersionPolicy.syncedFromOrigin(storage, connectionInfo.origin)) {
 			return offerModpack(attempt, connectionInfo, secret, versionSync);
 		}
 		return fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE);
@@ -215,7 +215,8 @@ public final class JoinSession {
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret,
 			Resumed resumed) {
-		return fetcher.fetch(connectionInfo, secret, storage.activeModpackId()).thenComposeAsync(fetched -> {
+		CompletableFuture<JoinOutcome> answered = new CompletableFuture<>();
+		fetcher.fetch(connectionInfo, secret, storage.activeModpackId()).thenComposeAsync(fetched -> {
 			SelectionIntent savedSelection = null;
 			SelectedModpackTarget selectedTarget;
 			try {
@@ -243,14 +244,29 @@ public final class JoinSession {
 
 			return suppliesNothing(selectedTarget) ? resolveWhatToInstall(attempt, fetched, savedSelection)
 					: continueReconcile(attempt, fetched, selectedTarget, resumed);
-		}, PackSession.executor()).exceptionally(e -> {
+		}, PackSession.executor()).whenComplete((outcome, e) -> {
+			if (e == null) {
+				answered.complete(outcome);
+				return;
+			}
 			Throwable failure = Throwables.unwrap(e);
-			if (attempt.selfCheck) return selfCheckStop("the reconcile ladder failed", failure);
+			if (attempt.selfCheck) {
+				answered.complete(selfCheckStop("the reconcile ladder failed", failure));
+				return;
+			}
+			// The answer must flush before the channel closes, or the server never learns why the client left.
+			try {
+				answered.complete(
+						presentReconcileFailure(
+								attempt, failure,
+								failure instanceof ModpackSync.FetchFailure fetch ? fetch.state() : null,
+								connectionInfo));
+			} catch (Throwable t) {
+				answered.completeExceptionally(t);
+			}
 			attempt.prompts.disconnect();
-			return presentReconcileFailure(
-					attempt, failure, failure instanceof ModpackSync.FetchFailure fetch ? fetch.state() : null,
-					connectionInfo);
 		});
+		return answered;
 	}
 
 	/**
@@ -399,8 +415,7 @@ public final class JoinSession {
 		ConnectionJsons.ConnectionInfo stored = storedConnection(serverModpackContent.modpackId);
 		if (!resumed.originApproved && stored != null && stored.origin != null
 				&& !stored.isApprovedOrigin(fetched.connection().origin)) {
-			return CompletableFuture
-					.completedFuture(offerOriginChange(attempt, fetched, selectedTarget, resumed, stored));
+			return offerOriginChange(attempt, fetched, selectedTarget, resumed, stored);
 		}
 		try {
 			ConnectionStore.saveConnection(storage, serverModpackContent.modpackId, fetched.connection());
@@ -535,6 +550,7 @@ public final class JoinSession {
 					fetched.close();
 					presentFailure(attempt, e, "automodpack.error.update", FailureCategory.UPDATE);
 					answered.complete(JoinOutcome.UPDATE_REQUIRED);
+					if (!alreadyDisconnected) attempt.prompts.disconnect();
 				}
 			});
 		};
@@ -569,27 +585,29 @@ public final class JoinSession {
 	}
 
 	/**
-	 * A new address serving an installed pack can be a sibling server, a migration or an impostor; the player decides
-	 * once and the approval set makes it stick. Only the login query reaches this prompt: the self-check joins the very
-	 * origin the stored record names, and a record keeps its own origin approved, so its approval always holds.
+	 * A new address serving an installed pack can be a sibling server, a migration, a transfer target or an impostor;
+	 * the player decides once and the approval set makes it stick. The join waits on the answer, so an approval goes on
+	 * into the server it was made for. Only the login query reaches this prompt: the self-check joins the very origin
+	 * the stored record names, and a record keeps its own origin approved, so its approval always holds.
 	 */
-	private JoinOutcome offerOriginChange(
+	private CompletableFuture<JoinOutcome> offerOriginChange(
 			Attempt attempt,
 			ModpackSync.Fetched fetched,
 			SelectedModpackTarget selectedTarget,
 			Resumed resumed,
 			ConnectionJsons.ConnectionInfo stored) {
-		if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
 		if (!attempt.prompts.hasScreen()) {
 			LOGGER.warn(
 					"No screen available, refusing the changed origin for modpack {}",
 					selectedTarget.flatTarget().modpackId);
 			fetched.close();
-			return JoinOutcome.UPDATE_REQUIRED;
+			if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
+			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
 		}
 		String modpackName = displayName(selectedTarget);
 		List<String> approved = new ArrayList<>(stored.approvedOrigins());
 		if (approved.isEmpty() && stored.origin != null) approved.add(AddressHelpers.formatAddress(stored.origin));
+		CompletableFuture<JoinOutcome> answered = new CompletableFuture<>();
 		AtomicBoolean claimed = new AtomicBoolean();
 		attempt.prompts.originChange(
 				modpackName, String.join(", ", approved), AddressHelpers.formatAddress(fetched.connection().origin),
@@ -597,17 +615,28 @@ public final class JoinSession {
 					if (!claimed.compareAndSet(false, true)) return;
 					PackSession.executor()
 							.execute(
-									() -> continueReconcile(attempt, fetched, selectedTarget, Resumed.AFTER_ORIGIN)
+									() -> continueReconcile(
+											attempt, fetched, selectedTarget,
+											new Resumed(resumed.alreadyDisconnected, true))
 											.whenComplete((outcome, error) -> {
-												if (error != null) {
-													LOGGER.warn("The approved origin continuation failed", error);
+												if (error == null) {
+													answered.complete(outcome);
+													return;
 												}
+												LOGGER.warn("The approved origin continuation failed", error);
+												answered.completeExceptionally(error);
+												if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
 											}));
 				}, () -> {
 					if (!claimed.compareAndSet(false, true)) return;
-					fetched.close();
-					attempt.prompts.multiplayer();
+					PackSession.executor().execute(() -> {
+						fetched.close();
+						// The answer must flush before the channel closes, or the server never records the cancellation.
+						answered.complete(JoinOutcome.JOIN_CANCELLED);
+						if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
+						attempt.prompts.multiplayer();
+					});
 				});
-		return JoinOutcome.UPDATE_REQUIRED;
+		return answered;
 	}
 }
