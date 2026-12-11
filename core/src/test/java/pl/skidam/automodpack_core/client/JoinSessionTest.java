@@ -165,7 +165,8 @@ class JoinSessionTest {
 		assertEquals(AddressHelpers.formatAddress(newOrigin.origin), prompts.newOrigin);
 		prompts.originRefused.run();
 		assertEquals(JoinOutcome.JOIN_CANCELLED, first.get(AWAIT_SECONDS, TimeUnit.SECONDS));
-		assertEquals(1, prompts.disconnects, "a refused origin closes the join once it has answered");
+		// The answer completes before the channel closes, so the disconnect lands just after it.
+		await(() -> prompts.disconnects == 1);
 
 		ConnectionJsons.ConnectionInfo approved = connection("stored.example", "stored-endpoint.example");
 		approved.approveOrigin(AddressHelpers.formatAddress(newOrigin.origin));
@@ -577,7 +578,7 @@ class JoinSessionTest {
 		int repairs;
 		int waits;
 		int failures;
-		int disconnects;
+		volatile int disconnects;
 		int multiplayers;
 		String newOrigin;
 		FailureRequest lastFailure;
