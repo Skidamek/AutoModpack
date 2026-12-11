@@ -10,7 +10,7 @@ from pathlib import Path
 from ..bridge import BridgeClient, Selector, select_elements
 from ..config import Target
 from ..harness import TestCase
-from . import scenario, wait_for_tls_fingerprint
+from . import rcon_generate, scenario, wait_for_tls_fingerprint
 
 
 def _stage_group_file(server_dir: Path, group_id: str, text: str) -> None:
@@ -197,9 +197,7 @@ def groups_ui(case: TestCase) -> None:
         _stage_group_file(case.server.server_dir, "win_only", "win-only\n")
         _stage_group_file(case.server.server_dir, "win_core", "win-core\n")
         assert case.server.rcon("automodpack config reload").returncode == 0
-        assert case.server.rcon("automodpack generate").returncode == 0
-        # Generation runs off the command thread and refuses connections while it runs, so wait for its report.
-        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        rcon_generate(case)
 
         bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
         bridge.wait_screen("PackConfirmScreen", timeout=60.0)
@@ -353,8 +351,7 @@ def ui_gallery(case: TestCase) -> None:
 
     with case.step("publish v2 and screenshot UpdatePreviewScreen"):
         _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
-        assert case.server.rcon("automodpack generate").returncode == 0
-        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        rcon_generate(case)
         bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
         bridge.wait_until(
             lambda s: s.get("screenName") in ("UpdatePreviewScreen", "FingerprintVerificationScreen"),
@@ -427,8 +424,7 @@ def ui_gallery(case: TestCase) -> None:
             jar_path.parent.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(jar_path, "w") as zf:
                 zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Test-Mod: {idx}\n")
-        assert case.server.rcon("automodpack generate").returncode == 0
-        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        rcon_generate(case)
         client2 = case.client("fresh-unverified")
         for idx in range(1, 3):
             local_jar = client2.game_dir / "mods" / f"player-local-mod-{idx}.jar"

@@ -13,6 +13,7 @@ from ..mod_fixtures import valid_mod_jar_bytes
 from . import (
     UPDATE_JOURNAL_REL,
     accept_certificate_and_confirm,
+    rcon_generate,
     scenario,
     start_through_restart,
     wait_for_client_file,
@@ -255,9 +256,7 @@ def windows_held_boot_replay(case: TestCase) -> None:
     with case.step("publish v2 replacing the pack-owned live jar and the marker"):
         case.stage_server_mod(mod_filename, {"modId": "amp_held_live", "version": "2.0.0", "marker": "v2"})
         case.stage_server_file(marker_rel, v2_marker)
-        result = case.server.rcon("automodpack generate")
-        assert result.returncode == 0, f"RCON generate failed: {result.output}"
-        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        rcon_generate(case)
 
     with case.step("hold the live jar from a reader process, join, and see the update defer naming it"):
         reader = client.hold_file_for_reading(f"mods/{mod_filename}")

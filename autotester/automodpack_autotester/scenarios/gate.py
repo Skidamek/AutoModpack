@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..harness import TestCase
-from . import accept_certificate_and_confirm, scenario, wait_for_client_file
+from . import accept_certificate_and_confirm, rcon_generate, scenario, wait_for_client_file
 
 
 @scenario("gate", description="Release gate: initial sync, live generation update, file deletion, RCON GC", groups=("release",))
@@ -30,8 +30,7 @@ def release_gate(case: TestCase) -> None:
     with case.step("publish generation v2 on server"):
         case.stage_server_file(marker_rel, "gen-v2\n")
         (case.server.server_dir / removable_rel).unlink(missing_ok=True)
-        res = case.server.rcon("automodpack generate")
-        assert res.returncode == 0, f"RCON generate failed: {res.output}"
+        rcon_generate(case)
 
     with case.step("relaunch client and verify v2 update"):
         client.stop(force=False)

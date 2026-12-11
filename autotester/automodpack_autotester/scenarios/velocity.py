@@ -22,6 +22,7 @@ from ..velocity import (
 from . import (
     accept_certificate_and_confirm,
     minecraft_version,
+    rcon_generate,
     scenario,
     start_through_restart,
     wait_for_client_file,
@@ -262,10 +263,7 @@ def _velocity_switch(case: TestCase, *, proxy_plugins: tuple = (), reconnects: b
 
         with case.step("switching back after the pack changed installs the change"):
             case.stage_server_file(marker_rel, "switch-v2\n")
-            res = case.server.rcon("automodpack generate")
-            assert res.returncode == 0, f"RCON generate failed: {res.output}"
-            # The command returns before the pack is built, and a login during the build is refused.
-            case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+            rcon_generate(case)
             switch("first")
             bridge.wait_until(lambda s: not s.get("inWorld"), timeout=60.0, use_gui=False, desc="leave the world for the switch")
             accept_certificate_and_confirm(case, bridge, check_layout=False)
@@ -425,8 +423,7 @@ def _velocity_holepunch(
 
         with case.step("publish an update and fetch it over the backend's marker"):
             case.stage_server_file(marker_rel, "velocity-v2\n")
-            res = case.server.rcon("automodpack generate")
-            assert res.returncode == 0, f"RCON generate failed: {res.output}"
+            rcon_generate(case)
             client.stop(force=False)
             bridge, _ = start_through_restart(case, client)
             bridge.connect(address)

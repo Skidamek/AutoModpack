@@ -7,7 +7,7 @@ import time
 from ..bridge import Selector, select_elements
 from ..harness import TestCase
 from ..mods import resolve_mod
-from . import accept_certificate_and_confirm, scenario, wait_for_client_file, wait_for_tls_fingerprint
+from . import accept_certificate_and_confirm, rcon_generate, scenario, wait_for_client_file, wait_for_tls_fingerprint
 
 
 @scenario(
@@ -112,8 +112,7 @@ def restart_deletion(case: TestCase) -> None:
         case.stage_server_file(keep_rel, "keep-v2\n")
         (case.server.server_dir / doomed_rel).unlink(missing_ok=True)
         (case.server.server_dir / "mods" / "amp-doomed-mod.jar").unlink(missing_ok=True)
-        res = case.server.rcon("automodpack generate")
-        assert res.returncode == 0, f"RCON generate failed: {res.output}"
+        rcon_generate(case)
 
     with case.step("relaunch, apply v2, restart again, and verify doomed file stays gone"):
         client.stop(force=False)

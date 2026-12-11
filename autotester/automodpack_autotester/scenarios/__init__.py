@@ -16,6 +16,22 @@ def minecraft_version(target: Target) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", target.minecraft)[:3])
 
 
+_GENERATE_OUTCOME = re.compile(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)")
+
+
+def rcon_generate(case: TestCase, *, timeout: float = 120.0) -> None:
+    """Runs `automodpack generate` over RCON and waits for this run's outcome line, not an earlier generate's.
+
+    The command returns before the pack is built, and the server refuses logins while it builds."""
+    seen = len(_GENERATE_OUTCOME.findall(case.server.logs(tail=1_000_000)))
+    result = case.server.rcon("automodpack generate")
+    assert result.returncode == 0, f"RCON generate failed: {result.output}"
+    deadline = time.monotonic() + timeout
+    while len(_GENERATE_OUTCOME.findall(case.server.logs(tail=1_000_000))) <= seen:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"automodpack generate reported no outcome within {timeout:.0f}s\n--- log tail ---\n{case.server.logs(50)}")
+        time.sleep(0.05)
+
 @dataclass(frozen=True)
 class ScenarioSpec:
     id: str

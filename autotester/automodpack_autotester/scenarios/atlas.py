@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import atlas
 from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
-from . import scenario, wait_for_tls_fingerprint
+from . import rcon_generate, scenario, wait_for_tls_fingerprint
 from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
 from .offline import _click_first
 
@@ -76,11 +76,6 @@ def _stage_pack(case: TestCase) -> None:
     case.configure_server(connection_mode="HOLEPUNCH", overrides=json.loads(json.dumps(GROUPS)))
     for gid in GROUP_IDS:
         _stage_group_file(case.server.server_dir, gid, f"{gid}-content\n")
-
-
-def _publish(case: TestCase) -> None:
-    assert case.server.rcon("automodpack generate").returncode == 0
-    case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
 
 
 def _boot_with_server(case: TestCase, client_name: str = "default", *, fast_timers: bool = True):
@@ -205,7 +200,7 @@ def atlas_install(case: TestCase) -> None:
             mods = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods"
             for idx in range(1, 9):
                 _unverified_jar(mods / f"custom-pack-mod-{idx:02d}.jar", f"pack-{idx}")
-            _publish(case)
+            rcon_generate(case)
             fresh = case.client("unverified")
             clients.append(fresh)
             for idx in range(1, 3):
@@ -270,7 +265,7 @@ def atlas_manage(case: TestCase) -> None:
             _stage_group_file(case.server.server_dir, "sky", "sky-content\n")
             assert case.server.rcon("automodpack config reload").returncode == 0
             (case.server.server_dir / "automodpack" / "host-modpack" / "patch-notes.md").write_text(PATCH_NOTES, encoding="utf-8")
-            _publish(case)
+            rcon_generate(case)
             bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
             _after_fingerprint(bridge, fp, ("UpdatePreviewScreen",))
             _shoot(bridge, "update-preview")
@@ -350,7 +345,7 @@ def atlas_manage(case: TestCase) -> None:
         with case.step("publish an unverified jar and capture the gated update confirm, then the trusted update preview"):
             _unverified_jar(case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "custom-pack-mod-01.jar", "update")
             (case.server.server_dir / "automodpack" / "host-modpack" / "patch-notes.md").write_text(PATCH_NOTES, encoding="utf-8")
-            _publish(case)
+            rcon_generate(case)
             bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
             _after_fingerprint(bridge, fp, ("PackConfirmScreen", "UpdatePreviewScreen"))
             _shoot(bridge, "pack-confirm-update-unverified")

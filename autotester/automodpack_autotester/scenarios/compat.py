@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..harness import TestCase
 from ..mod_fixtures import valid_mod_jar_bytes
-from . import accept_certificate_and_confirm, scenario, wait_for_client_file
+from . import accept_certificate_and_confirm, rcon_generate, scenario, wait_for_client_file
 
 
 @scenario(
@@ -68,8 +68,7 @@ def dependency_driven_copy(case: TestCase) -> None:
         )
         client.write_game_file("mods/nesteddep-user-1.0.0.jar", user_mod)
         case.stage_server_file(marker_rel, "v2\n")
-        res = case.server.rcon("automodpack generate")
-        assert res.returncode == 0, f"RCON generate failed: {res.output}"
+        rcon_generate(case)
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         accept_certificate_and_confirm(case, bridge, check_layout=False)
         wait_for_client_file(client, marker_rel, expected_text="v2\n", timeout=120.0)
@@ -113,8 +112,7 @@ def neoforge_preload_mods_no_restart(case: TestCase) -> None:
     with case.step("publish v2 removing the mod (ledger entry) and place that jar in client standard mods/"):
         doomed_server_path.unlink(missing_ok=True)
         case.stage_server_file(marker_rel, "v2\n")
-        res = case.server.rcon("automodpack generate")
-        assert res.returncode == 0, f"RCON generate failed: {res.output}"
+        rcon_generate(case)
         client.write_game_file("mods/amp-ledger-doomed.jar", doomed_bytes)
 
     with case.step("boot client once and verify ledger mod is deleted in preload without lock, load, or restart"):

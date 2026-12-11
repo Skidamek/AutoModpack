@@ -12,6 +12,7 @@ from ..harness import TestCase
 from . import (
     UPDATE_JOURNAL_REL,
     accept_certificate_and_confirm,
+    rcon_generate,
     scenario,
     start_through_restart,
     wait_for_client_file,
@@ -213,8 +214,7 @@ def preload_first_install(case: TestCase) -> None:
         case.stage_server_mod(mod_filename, {"modId": "amp_preload_fx", "version": "1.0.0", "marker": "v1"})
         case.server.start()
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
-        assert case.server.rcon("automodpack generate").returncode == 0
-        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        rcon_generate(case)
         fingerprint = wait_for_tls_fingerprint(case)
         projection = json.loads((case.server.server_dir / "automodpack" / "server" / "current-projection.json").read_text(encoding="utf-8"))
         secret = (case.server.server_dir / "automodpack" / "credentials" / "provisioning-secret").read_text(encoding="utf-8").strip()
@@ -277,9 +277,7 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
         case.stage_server_file(marker_rel, "v2\n")
         for index in range(bulk_count):
             case.stage_server_file(bulk_rel.format(index), f"v2-{index}\n")
-        result = case.server.rcon("automodpack generate")
-        assert result.returncode == 0, f"RCON generate failed: {result.output}"
-        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        rcon_generate(case)
 
     with case.step("start the v2 apply and SIGKILL once the apply journal is live"):
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
