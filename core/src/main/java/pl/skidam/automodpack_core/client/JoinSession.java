@@ -2,8 +2,6 @@ package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -413,8 +411,7 @@ public final class JoinSession {
 			Resumed resumed) {
 		ModpackJsons.ModpackContentFields serverModpackContent = selectedTarget.flatTarget();
 		ConnectionJsons.ConnectionInfo stored = storedConnection(serverModpackContent.modpackId);
-		if (!resumed.originApproved && stored != null && stored.origin != null
-				&& !stored.isApprovedOrigin(fetched.connection().origin)) {
+		if (!resumed.originApproved && OriginApproval.needed(stored, fetched.connection().origin)) {
 			return offerOriginChange(attempt, fetched, selectedTarget, resumed, stored);
 		}
 		try {
@@ -605,13 +602,11 @@ public final class JoinSession {
 			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
 		}
 		String modpackName = displayName(selectedTarget);
-		List<String> approved = new ArrayList<>(stored.approvedOrigins());
-		if (approved.isEmpty() && stored.origin != null) approved.add(AddressHelpers.formatAddress(stored.origin));
 		CompletableFuture<JoinOutcome> answered = new CompletableFuture<>();
 		AtomicBoolean claimed = new AtomicBoolean();
 		attempt.prompts.originChange(
-				modpackName, String.join(", ", approved), AddressHelpers.formatAddress(fetched.connection().origin),
-				() -> {
+				modpackName, OriginApproval.approvedList(stored),
+				AddressHelpers.formatAddress(fetched.connection().origin), () -> {
 					if (!claimed.compareAndSet(false, true)) return;
 					PackSession.executor()
 							.execute(

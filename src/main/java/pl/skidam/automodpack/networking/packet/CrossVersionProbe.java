@@ -24,6 +24,7 @@ import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.ConnectionStore;
 import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.OriginApproval;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
@@ -431,6 +432,7 @@ public final class CrossVersionProbe {
 		}
 	}
 
+	/** Asks before the switch writes anything when the advertised pack is installed from another address; a refusal changes nothing. */
 	private static void applySwitch(
 			ModPackets.ConnectionAttempt attempt,
 			WireJsons.AdvertiseFields ad,
@@ -438,21 +440,52 @@ public final class CrossVersionProbe {
 		ScreenManager.waiting();
 		ModpackUpdater.executor().execute(() -> {
 			try {
-				LauncherVersionSwapper.apply(launcherSwitch, GameDirectory.current());
-				ClientStorage storage = ClientStorage.open(GameDirectory.current());
-				if (ad.pack != null && ModpackId.isValid(ad.pack.modpackId) && ad.route != null) {
-					ConnectionJsons.ConnectionInfo resolved = AdvertiseFetcher.resolveAdvertisedConnection(
-							attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
-					if (resolved != null && resolved.isComplete()) {
-						ConnectionStore.saveConnection(storage, ad.pack.modpackId, resolved);
-						storage.writePendingInstall(ad.pack.modpackId);
-					}
+				ConnectionJsons.ConnectionInfo resolved = installableAdvertisedPack(ad)
+						? AdvertiseFetcher.resolveAdvertisedConnection(
+								attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route)
+						: null;
+				if (resolved == null || !resolved.isComplete()) {
+					switchAndStage(launcherSwitch, null, null);
+					return;
 				}
-				ScreenManager.restart(UpdateType.SELECT, null);
+				String modpackId = ad.pack.modpackId;
+				ConnectionJsons.ConnectionInfo stored = ConnectionStore
+						.getConnection(ClientStorage.open(GameDirectory.current()), modpackId);
+				if (!OriginApproval.needed(stored, resolved.origin)) {
+					switchAndStage(launcherSwitch, modpackId, resolved);
+					return;
+				}
+				String modpackName = ad.pack.modpackName == null || ad.pack.modpackName.isBlank() ? modpackId
+						: ad.pack.modpackName;
+				ScreenManager.originChange(
+						modpackName, OriginApproval.approvedList(stored), AddressHelpers.formatAddress(resolved.origin),
+						() -> {
+							ScreenManager.waiting();
+							ModpackUpdater.executor()
+									.execute(() -> switchAndStage(launcherSwitch, modpackId, resolved));
+						}, ScreenImpl::multiplayer);
 			} catch (Exception e) {
 				failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
 			}
 		});
+	}
+
+	/** Switches the launcher, stages the pack's install for the next launch when there is one, and restarts. */
+	private static void switchAndStage(
+			LauncherVersionSwapper.Switch launcherSwitch,
+			String modpackId,
+			ConnectionJsons.ConnectionInfo connection) {
+		try {
+			LauncherVersionSwapper.apply(launcherSwitch, GameDirectory.current());
+			if (connection != null) {
+				ClientStorage storage = ClientStorage.open(GameDirectory.current());
+				ConnectionStore.saveConnection(storage, modpackId, connection);
+				storage.writePendingInstall(modpackId);
+			}
+			ScreenManager.restart(UpdateType.SELECT, null);
+		} catch (Exception e) {
+			failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
+		}
 	}
 
 	private static void failure(Throwable cause, String messageKey, FailureCategory category) {
