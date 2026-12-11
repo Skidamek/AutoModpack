@@ -50,7 +50,7 @@ automodpack:
   config:
     modpack-host: true
     generate-modpack-on-start: true
-    require-modpack: true
+    require-automodpack: true
     self-updater: false
     nag:
       enabled: false

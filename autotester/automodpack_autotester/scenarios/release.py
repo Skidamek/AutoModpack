@@ -184,6 +184,7 @@ _RC7 = {
     "url": "https://cdn.modrinth.com/data/k68glP2e/versions/s49Ma0rZ/automodpack-5.0.0-rc.7.jar",
     "sha512": "29aeedfac5b4dec1f62d4ccba574c34aaccbe0f5b7be81c4a046c8c59b77eff9207c99d4dda372df753bb19fe1bc5479d8cc9186f6737b83c97cae92445f9ff1",
 }
+# rc.7 names the key require-modpack in its server.conf.
 _REQUIRE = re.compile(r'(require-modpack"?\s*[:=]\s*)(true|false)')
 
 
@@ -248,7 +249,7 @@ _FUTURE_SERVER = ["-Dautomodpack.autotest.wireContract=999", "-Dautomodpack.auto
 )
 def future_contract_server(case: TestCase) -> None:
     timeouts = case.settings["timeouts"]
-    case.configure_server(overrides={"require-modpack": False})
+    case.configure_server(overrides={"require-automodpack": False})
     case.stage_server_mod("amp-future-mod.jar", {"modId": "amp_future_mod", "version": "1.0.0", "marker": "future"})
     render = case.provider.capabilities.rendered_ui
     client = case.client("default")
@@ -285,7 +286,7 @@ def future_contract_server(case: TestCase) -> None:
 
     with case.step("a required future server refuses"):
         case.server.stop(force=False)
-        case.configure_server(overrides={"require-modpack": True})
+        case.configure_server(overrides={"require-automodpack": True})
         case.server.start(extra_jvm_args=_FUTURE_SERVER)
         case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
         client.start(fast_timers=case.fast_timers)

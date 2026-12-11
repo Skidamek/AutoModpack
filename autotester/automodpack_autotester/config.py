@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tomllib
 import zipfile
 from dataclasses import dataclass
@@ -71,6 +72,12 @@ class Target:
     forge_version: str | None = None
     neoforge_version: str | None = None
     artifact_pattern: str = "automodpack-*.jar"
+
+    @property
+    def needs_render(self) -> bool:
+        """26.4 renders through a backend that needs a real OpenGL context, so HeadlessMC's stub LWJGL cannot start it."""
+        major, minor = (int(part) for part in re.findall(r"\d+", self.minecraft)[:2])
+        return (major, minor) >= (26, 4)
 
     @property
     def has_early_window(self) -> bool:

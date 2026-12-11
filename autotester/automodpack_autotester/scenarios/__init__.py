@@ -12,6 +12,10 @@ from ..harness import TestCase
 from ..provider import Capabilities
 
 
+def minecraft_version(target: Target) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", target.minecraft)[:3])
+
+
 @dataclass(frozen=True)
 class ScenarioSpec:
     id: str
@@ -21,9 +25,12 @@ class ScenarioSpec:
     requires_windows_ntfs: bool = False
     loaders: tuple[str, ...] = ()
     targets: tuple[str, ...] = ()
+    min_minecraft: tuple[int, ...] = ()
 
     def matches_target(self, target: Target) -> bool:
         if self.loaders and target.loader not in self.loaders:
+            return False
+        if self.min_minecraft and minecraft_version(target) < self.min_minecraft:
             return False
         if self.targets and target.id not in self.targets:
             return False
@@ -46,6 +53,7 @@ def scenario(
     requires_windows_ntfs: bool = False,
     loaders: tuple[str, ...] = (),
     targets: tuple[str, ...] = (),
+    min_minecraft: tuple[int, ...] = (),
 ):
     def _wrap(fn: Callable[[TestCase], None]) -> Callable[[TestCase], None]:
         REGISTRY[scenario_id] = ScenarioSpec(
@@ -56,6 +64,7 @@ def scenario(
             requires_windows_ntfs=requires_windows_ntfs,
             loaders=loaders,
             targets=targets,
+            min_minecraft=min_minecraft,
         )
         return fn
 
@@ -92,7 +101,7 @@ def list_scenarios() -> list[ScenarioSpec]:
 
 
 def _load_all() -> None:
-    from . import atlas, characterize, compat, edge, faults, gate, groups, offline, release, transport, upgrade  # noqa: F401
+    from . import atlas, characterize, compat, edge, faults, gate, groups, offline, release, transfer, transport, upgrade, velocity  # noqa: F401
 
 
 # --- Shared AutoModpack UI / sync flow helpers ---
@@ -100,20 +109,31 @@ def _load_all() -> None:
 _FINGERPRINT_RE = re.compile(r"AutoModpack host certificate fingerprint:\s*([0-9a-fA-F]{64})")
 
 
-def wait_for_tls_fingerprint(case: TestCase, timeout: float = 90.0) -> str:
-    match = case.server.wait_for_log(_FINGERPRINT_RE.pattern, timeout=timeout)
+def wait_for_tls_fingerprint(case: TestCase, timeout: float = 90.0, server=None) -> str:
+    match = (server or case.server).wait_for_log(_FINGERPRINT_RE.pattern, timeout=timeout)
     return match.group(1).lower()
 
 
-def accept_certificate_and_confirm(case: TestCase, bridge: BridgeClient, *, check_layout: bool = True, timeout: float = 60.0) -> None:
-    """Walk through FingerprintVerificationScreen, UpdatePreviewScreen, and PackConfirmScreen."""
-    fingerprint: str | None = None
+def _has_button(gui: dict, key: str) -> bool:
+    return any(key in ({b.get("key")} | set(b.get("keys") or ())) for b in (gui.get("buttons") or ()))
+
+
+def accept_certificate_and_confirm(case: TestCase, bridge: BridgeClient, *, check_layout: bool = True, timeout: float = 60.0, fingerprint: str | None = None, allow_new_origin: bool = False) -> None:
+    """Walk through FingerprintVerificationScreen, UpdatePreviewScreen, and PackConfirmScreen, up to a world or a restart prompt.
+
+    ``fingerprint`` defaults to the case server's; ``allow_new_origin`` also allows an installed pack served from a new address.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         st = bridge.state()
         name = st.get("screenName") or ""
-        if st.get("inWorld"):
+        if st.get("inWorld") or name == "Restart":
             return
+        if allow_new_origin and _has_button(bridge.gui(), "automodpack.originChange.allow"):
+            bridge.click(Selector(role="button", key="automodpack.originChange.allow", enabled=True), timeout=10.0)
+            allow_new_origin = False  # One answer: the prompt can still be listed for a frame after the click.
+            bridge.wait_until(lambda g: not _has_button(g, "automodpack.originChange.allow"), timeout=20.0, desc="leave the new-address prompt")
+            continue
         if name == "FingerprintVerificationScreen":
             if check_layout:
                 bridge.assert_layout_clean()

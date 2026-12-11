@@ -181,20 +181,31 @@ final class AutoTestTransport {
 	static <T> String onMain(ThrowingSupplier<T> supplier) throws Exception {
 		Minecraft c = Minecraft.getInstance();
 		CompletableFuture<T> f = new CompletableFuture<>();
-		c.execute(() -> {
+		AtomicBoolean started = new AtomicBoolean();
+		Runnable task = () -> {
+			if (!started.compareAndSet(false, true)) return;
 			try {
 				f.complete(supplier.get());
-			} catch (Exception e) {
+			} catch (Throwable e) {
+				// An Error left uncaught would surface as a bogus main-thread timeout.
 				f.completeExceptionally(e);
 			}
-		});
-		try {
-			T result = f.get(MAIN_THREAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-			return result instanceof String string ? string : String.valueOf(result);
-		} catch (TimeoutException e) {
-			return err(
-					"main_thread_timeout",
-					"Minecraft main thread did not respond within " + MAIN_THREAD_TIMEOUT_SECONDS + "s");
+		};
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MAIN_THREAD_TIMEOUT_SECONDS);
+		c.execute(task);
+		while (true) {
+			try {
+				T result = f.get(1, TimeUnit.SECONDS);
+				return result instanceof String string ? string : String.valueOf(result);
+			} catch (TimeoutException e) {
+				if (System.nanoTime() > deadline) {
+					return err(
+							"main_thread_timeout",
+							"Minecraft main thread did not respond within " + MAIN_THREAD_TIMEOUT_SECONDS + "s");
+				}
+				// Minecraft.disconnect drops every queued task, a pending bridge call included.
+				if (!started.get()) c.execute(task);
+			}
 		}
 	}
 

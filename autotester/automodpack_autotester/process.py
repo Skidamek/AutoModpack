@@ -76,8 +76,9 @@ class LogTailer:
 class ManagedProcess:
     """Subprocess isolated in its own process group with clean tree kill (SIGKILL or TerminateProcess)."""
 
-    def __init__(self, argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path):
+    def __init__(self, argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path, console: bool = False):
         self.argv = argv
+        self.console = console
         self.cwd = cwd
         self.env = env
         self.log_path = log_path
@@ -93,13 +94,19 @@ class ManagedProcess:
             "env": self.env,
             "stdout": self._log_handle,
             "stderr": subprocess.STDOUT,
-            "stdin": subprocess.DEVNULL,
+            "stdin": subprocess.PIPE if self.console else subprocess.DEVNULL,
         }
         if sys.platform.startswith("win"):
             kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
             kwargs["start_new_session"] = True
         self._proc = subprocess.Popen(self.argv, **kwargs)
+
+    def send_line(self, line: str) -> None:
+        """Types a line into the console of a process started with ``console=True``."""
+        assert self._proc is not None and self._proc.stdin is not None, "process has no console"
+        self._proc.stdin.write(f"{line}\n".encode())
+        self._proc.stdin.flush()
 
     @property
     def pid(self) -> int | None:

@@ -195,6 +195,7 @@ class LocalClient:
         state_file = self.game_dir / "automodpack" / "autotest" / "bridge-state.json"
         state_file.unlink(missing_ok=True)
 
+        render = render or self.target.needs_render
         self._render = render
         width, height = resolution or ((1280, 720) if render else (854, 480))
         mc_cache, home, cfg_root = self._prepare(xvfb_check=render, gui_scale=2 if render else None)
