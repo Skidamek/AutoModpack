@@ -218,7 +218,7 @@ public class ConnectC2SPacket {
 		ClientLoginDisconnect.closeKeepingScreen(handler);
 		ScreenManager.waiting();
 		ModpackUpdater.executor()
-				.execute(() -> CrossVersionProbe.presentLoaderMismatchOffer(attempt, connect, connectionInfo));
+				.execute(() -> CrossVersionProbe.presentLoaderMismatchOffer(attempt, connect.secret, connectionInfo));
 		return respond(JoinOutcome.JOIN_CANCELLED);
 	}
 

@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -106,26 +108,36 @@ public final class CrossVersionProbe {
 			ModPackets.ConnectionAttempt attempt,
 			String originKey,
 			Screen originalDisconnectScreen) {
-		AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint(), storedMarker(attempt))
-				.whenComplete((ad, error) -> {
-					if (error != null || ad == null) {
-						Throwable cause = Throwables.unwrap(error);
-						if (CertificateTrustCancelledException.is(cause)) {
-							ScreenManager.clientThread(ScreenImpl::multiplayer);
-							return;
-						}
-						if (cause instanceof CertificatePinMismatchException) {
-							failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY);
-							return;
-						}
-						LOGGER.debug(
-								"Advertisement probe for {} returned no AutoModpack host: {}", originKey,
-								cause == null ? "null" : cause.getMessage());
-						ScreenManager.clientThread(() -> ScreenImpl.setScreen(originalDisconnectScreen));
-						return;
-					}
-					presentOffer(attempt, ad, originalDisconnectScreen);
+		whenAdvertised(
+				AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint(), storedMarker(attempt)),
+				ad -> presentOffer(attempt, ad, originalDisconnectScreen), cause -> {
+					LOGGER.debug(
+							"Advertisement probe for {} returned no AutoModpack host: {}", originKey,
+							cause.getMessage());
+					ScreenManager.clientThread(() -> ScreenImpl.setScreen(originalDisconnectScreen));
 				});
+	}
+
+	/** Settles a fetch under the trust ladder: a cancelled trust prompt returns to the server list, a changed pin fails as a security error, and any other failure goes to {@code unreachable}. */
+	private static void whenAdvertised(
+			CompletableFuture<WireJsons.AdvertiseFields> fetch,
+			Consumer<WireJsons.AdvertiseFields> advertised,
+			Consumer<Throwable> unreachable) {
+		fetch.whenComplete((ad, error) -> {
+			if (error == null && ad != null) {
+				advertised.accept(ad);
+				return;
+			}
+			Throwable cause = error == null ? new IOException("Server sent an empty advertisement")
+					: Throwables.unwrap(error);
+			if (CertificateTrustCancelledException.is(cause)) {
+				ScreenManager.clientThread(ScreenImpl::multiplayer);
+			} else if (cause instanceof CertificatePinMismatchException) {
+				failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY);
+			} else {
+				unreachable.accept(cause);
+			}
+		});
 	}
 
 	private static void presentOffer(
@@ -224,15 +236,28 @@ public final class CrossVersionProbe {
 	/**
 	 * A required pack this client's loader cannot run on the same Minecraft version: switch the launcher's loader and
 	 * relaunch where the launcher allows it, or install the pack now with the secret this login already issued and let
-	 * the player switch the loader by hand.
+	 * the player switch the loader by hand. Minecraft never proves the server's identity, so the login only triggers
+	 * the offer: its versions come from the advertisement fetched under the origin's trust ladder.
 	 */
 	static void presentLoaderMismatchOffer(
 			ModPackets.ConnectionAttempt attempt,
-			WireJsons.ConnectFields connect,
+			Secrets.Secret loginSecret,
 			ConnectionJsons.ConnectionInfo connectionInfo) {
-		String serverMc = connect.mcVersion;
-		String serverLoader = connect.loader;
-		String serverLoaderVersion = connect.loaderVersion;
+		CompletableFuture<WireJsons.AdvertiseFields> fetch = connectionInfo != null && connectionInfo.isComplete()
+				? AdvertiseFetcher.fetchAsync(connectionInfo)
+				: AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint(), storedMarker(attempt));
+		whenAdvertised(
+				fetch, ad -> presentVerifiedLoaderMismatchOffer(ad, loginSecret, connectionInfo),
+				cause -> failure(cause, "automodpack.error.connection", FailureCategory.CONNECTION));
+	}
+
+	private static void presentVerifiedLoaderMismatchOffer(
+			WireJsons.AdvertiseFields ad,
+			Secrets.Secret loginSecret,
+			ConnectionJsons.ConnectionInfo connectionInfo) {
+		String serverMc = ad.mcVersion;
+		String serverLoader = ad.loader;
+		String serverLoaderVersion = ad.loaderVersion;
 		String currentMc = Environment.current().mcVersion();
 		String currentLoader = Environment.current().loader();
 
@@ -255,7 +280,7 @@ public final class CrossVersionProbe {
 		} else if (plan.manual()) {
 			if (connectionInfo != null && connectionInfo.isComplete()) {
 				paragraphs.add(VersionedText.str("automodpack.crossVersion.manualInstall", targetDesc));
-				onInstall = () -> install(connectionInfo, connect.secret, connect.required);
+				onInstall = () -> install(connectionInfo, loginSecret, ad.required);
 			} else {
 				paragraphs.add(VersionedText.str("automodpack.crossVersion.manual", targetDesc));
 			}

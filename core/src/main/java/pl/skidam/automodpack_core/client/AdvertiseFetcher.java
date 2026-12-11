@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.mcholepunch.Marker;
 
-/** Fetches GET /advertise over a holepunch TLS lane using the standard trust ladder. */
+/** Fetches GET /advertise over a TLS lane under the standard trust ladder. */
 public final class AdvertiseFetcher {
 	private static final int MAX_ADVERTISE_BYTES = 64 * 1024;
 	private static final String ESSENTIAL_RELAY_SUFFIX = ".essential-sps";
@@ -56,16 +56,20 @@ public final class AdvertiseFetcher {
 		if (origin == null) {
 			return CompletableFuture.failedFuture(new IllegalArgumentException("Origin address is missing"));
 		}
-		if (isEssentialRelayHost(origin)) {
-			return CompletableFuture.failedFuture(
-					new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"));
-		}
-
 		ConnectionJsons.ConnectionInfo probeInfo = new ConnectionJsons.ConnectionInfo(
 				origin, origin, ModpackConnectionMode.HOLEPUNCH, expectedFingerprint);
 		probeInfo.marker = marker;
+		return fetchAsync(probeInfo);
+	}
+
+	/** Fetches the advertisement from {@code connection}'s endpoint under its origin's trust ladder. */
+	public static CompletableFuture<WireJsons.AdvertiseFields> fetchAsync(ConnectionJsons.ConnectionInfo connection) {
+		if (isEssentialRelayHost(connection.origin)) {
+			return CompletableFuture.failedFuture(
+					new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"));
+		}
 		return DownloadClient
-				.createAsync(probeInfo, null, ManifestFetcher.manualValidationCallbackAsync(probeInfo, true))
+				.createAsync(connection, null, ManifestFetcher.manualValidationCallbackAsync(connection, true))
 				.thenCompose(transport -> {
 					BoundedByteArrayOutputStream buffer = new BoundedByteArrayOutputStream(MAX_ADVERTISE_BYTES);
 					return transport
@@ -74,7 +78,7 @@ public final class AdvertiseFetcher {
 							.thenApply(fetch -> {
 								WireJsons.AdvertiseFields ad = WireJsons.AdvertiseFields
 										.fromJson(buffer.toString(StandardCharsets.UTF_8));
-								if (ad != null && ad.route != null) ad.route.marker = marker;
+								if (ad != null && ad.route != null) ad.route.marker = connection.marker;
 								return ad;
 							})
 							.whenComplete((ad, error) -> transport.close());
