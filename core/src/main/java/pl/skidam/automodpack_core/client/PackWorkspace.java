@@ -450,8 +450,7 @@ public final class PackWorkspace {
 
 	/** The forget-this-pack preview: a removal plan over the installed record with no operations of its own. */
 	public static UpdatePreview removalPreview(String modpackId, PackDocument record, ChangeSet changes) {
-		UpdatePlan plan = new UpdatePlan(
-				modpackId, PackTarget.from(record), List.of(), null, Set.of(), List.of(), changes);
+		UpdatePlan plan = new UpdatePlan(modpackId, PackTarget.from(record), List.of(), Set.of(), List.of(), changes);
 		return UpdatePreview.create(plan, null, UpdatePreview.Mode.REMOVAL).withFeatureManifest(record.manifest());
 	}
 

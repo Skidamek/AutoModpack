@@ -26,7 +26,6 @@ import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.UpdateRecovery;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -570,9 +569,9 @@ class TransactionTest {
 
 		UpdatePlan planWithOperation(FileEdit operation) {
 			return UpdateTestFixtures.plan(
-					plan.modpackId(), plan.packTarget(), List.of(operation), plan.files(), plan.plannedClientConfig(),
-					plan.restartReasons(), PlanRows.preservations(plan), PlanRows.baselineCaptures(plan),
-					plan.conflicts(), plan.generatedCopies(), plan.consequences());
+					plan.modpackId(), plan.packTarget(), List.of(operation), plan.files(), plan.restartReasons(),
+					PlanRows.preservations(plan), PlanRows.baselineCaptures(plan), plan.conflicts(),
+					plan.generatedCopies(), plan.consequences());
 		}
 	}
 
@@ -582,8 +581,8 @@ class TransactionTest {
 		UpdateTransaction transaction = fixture.transaction();
 		UpdatePlan plan = fixture.plan;
 		transaction.plan = UpdateTestFixtures.plan(
-				plan.modpackId(), plan.packTarget(), plan.operations(), plan.files(), plan.plannedClientConfig(),
-				plan.restartReasons(), List.of(), List.of(), List.of(), plan.generatedCopies(), plan.consequences());
+				plan.modpackId(), plan.packTarget(), plan.operations(), plan.files(), plan.restartReasons(), List.of(),
+				List.of(), List.of(), plan.generatedCopies(), plan.consequences());
 		new UpdateJournal(fixture.storage).write(transaction);
 		UpdateCommit.Outcome outcome = UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null));
 		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
@@ -640,8 +639,8 @@ class TransactionTest {
 		UpdatePlan mutated = UpdateTestFixtures.plan(
 				plan.modpackId(), plan.packTarget(),
 				List.of(PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.DELETE, null, -1, null)), withoutConfig,
-				plan.plannedClientConfig(), plan.restartReasons(), PlanRows.preservations(plan),
-				PlanRows.baselineCaptures(plan), plan.conflicts(), plan.generatedCopies(), plan.consequences());
+				plan.restartReasons(), PlanRows.preservations(plan), PlanRows.baselineCaptures(plan), plan.conflicts(),
+				plan.generatedCopies(), plan.consequences());
 		new UpdateJournal(fixture.storage)
 				.write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
 		IOException refused = assertThrows(
@@ -896,15 +895,13 @@ class TransactionTest {
 	void generatedCopiesArePartOfTheApprovedOutcome() {
 		UpdatePlan.NestedCopy first = new UpdatePlan.NestedCopy("mods/b.jar", "2".repeat(40), 2);
 		UpdatePlan.NestedCopy second = new UpdatePlan.NestedCopy("mods/a.jar", "1".repeat(40), 1);
-		UpdatePlan approved = outcomePlan(
-				List.of(), List.of(), new ClientConfigJsons.ClientConfigFieldsV3(), ChangeSet.empty(),
-				List.of(first, second));
+		UpdatePlan approved = outcomePlan(List.of(), List.of(), ChangeSet.empty(), List.of(first, second));
 		UpdatePlan reordered = outcomePlan(
-				List.of(), List.of(), new ClientConfigJsons.ClientConfigFieldsV3(), ChangeSet.empty(),
+				List.of(), List.of(), ChangeSet.empty(),
 				List.of(new UpdatePlan.NestedCopy("mods/a.jar", "1".repeat(40), 1), first));
 		assertTrue(approved.sameOutcome(reordered));
 		UpdatePlan drifted = outcomePlan(
-				List.of(), List.of(), new ClientConfigJsons.ClientConfigFieldsV3(), ChangeSet.empty(),
+				List.of(), List.of(), ChangeSet.empty(),
 				List.of(new UpdatePlan.NestedCopy("mods/c.jar", "1".repeat(40), 1)));
 		assertFalse(approved.sameOutcome(drifted));
 	}
@@ -920,43 +917,26 @@ class TransactionTest {
 		assertFalse(reviewed.sameOutcome(drifted));
 	}
 
-	@Test
-	void aDriftedPlannedClientConfigIsNotTheSameOutcome() {
-		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3();
-		config.playMusic = false;
-		UpdatePlan reviewed = outcomePlan(
-				List.of(outcomeOperation("mods/a.jar", "1".repeat(40))), List.of(),
-				new ClientConfigJsons.ClientConfigFieldsV3(), ChangeSet.empty(), List.of());
-		UpdatePlan drifted = outcomePlan(
-				List.of(outcomeOperation("mods/a.jar", "1".repeat(40))), List.of(), config, ChangeSet.empty(),
-				List.of());
-		assertFalse(reviewed.sameOutcome(drifted));
-	}
-
 	private static UpdatePlan outcomePlan(List<FileEdit> operations) {
-		return outcomePlan(
-				operations, List.of(), new ClientConfigJsons.ClientConfigFieldsV3(), ChangeSet.empty(), List.of());
+		return outcomePlan(operations, List.of(), ChangeSet.empty(), List.of());
 	}
 
 	private static UpdatePlan outcomePlan(List<FileEdit> operations, List<FileEdit> projected) {
-		return outcomePlan(
-				operations, projected, new ClientConfigJsons.ClientConfigFieldsV3(), ChangeSet.empty(), List.of());
+		return outcomePlan(operations, projected, ChangeSet.empty(), List.of());
 	}
 
 	private static UpdatePlan outcomePlan(List<FileEdit> operations, List<FileEdit> projected, ChangeSet consequences) {
-		return outcomePlan(
-				operations, projected, new ClientConfigJsons.ClientConfigFieldsV3(), consequences, List.of());
+		return outcomePlan(operations, projected, consequences, List.of());
 	}
 
 	private static UpdatePlan outcomePlan(
 			List<FileEdit> operations,
 			List<FileEdit> projected,
-			ClientConfigJsons.ClientConfigFieldsV3 config,
 			ChangeSet consequences,
 			List<UpdatePlan.NestedCopy> generatedCopies) {
 		return UpdateTestFixtures.plan(
 				"packaa1", new PackTarget("packaa1", "a".repeat(40), "b".repeat(40), "c".repeat(40)), operations,
-				projected, config, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(), List.of(),
+				projected, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(), List.of(),
 				generatedCopies, consequences);
 	}
 

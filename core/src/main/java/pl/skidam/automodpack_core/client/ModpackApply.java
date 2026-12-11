@@ -396,19 +396,14 @@ public final class ModpackApply implements AutoCloseable {
 		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ProjectionOwnership(storage).declareDetached(modpackId);
 		recordChangelogs(plan, plan.update);
 		storage.selections().put(modpackId, target.selection().intent());
-		UpdatePlan committed = storage.clientConfig().critical(writer -> {
-			UpdatePlan applied = new UpdateCommit(storage)
-					.run(
-							new UpdateCommit.Fresh(
-									() -> commitPlanObjects(plan, plan.update),
-									plan.update.plannedAgainst().supersedes(),
-									cause -> commitPlanObjects(plan, replan(plan, cause))))
-					.requireApplied()
-					.transaction()
-					.plan();
-			writer.land(applied.plannedClientConfig());
-			return applied;
-		});
+		UpdatePlan committed = new UpdateCommit(storage)
+				.run(
+						new UpdateCommit.Fresh(
+								() -> commitPlanObjects(plan, plan.update), plan.update.plannedAgainst().supersedes(),
+								cause -> commitPlanObjects(plan, replan(plan, cause))))
+				.requireApplied()
+				.transaction()
+				.plan();
 		// The transaction is committed and its journal retired, so these are bookkeeping tails: a failure must warn,
 		// not invert a durable commit into a reported failure.
 		if (connectionInfo != null && connectionInfo.isComplete()) {
@@ -445,16 +440,14 @@ public final class ModpackApply implements AutoCloseable {
 		String modpackId = plan.removal.installed().modpackId;
 		if (remove) storage.selections().remove(modpackId);
 		UpdatePreview appliedPreview = removalPreview(plan);
-		UpdateCommit.Outcome outcome = storage.clientConfig().critical(writer -> {
-			UpdateCommit.Outcome result = new UpdateCommit(storage).run(
-					new UpdateCommit.Fresh(
-							() -> UpdateCommit.Built.of(
-									ApplyPlan.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
-							plan.removal.plannedAgainst().supersedes(), null));
-			writer.land(plan.removal.plannedConfig());
-			return result;
-		});
-		outcome.requireApplied();
+		new UpdateCommit(storage)
+				.run(
+						new UpdateCommit.Fresh(
+								() -> UpdateCommit.Built.of(
+										ApplyPlan
+												.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
+								plan.removal.plannedAgainst().supersedes(), null))
+				.requireApplied();
 		prune("The modpack was " + (remove ? "removed" : "deactivated") + ", but automatic storage pruning failed");
 		plan.changelogs.replaceWith(appliedPreview);
 		LaunchApplyState.recordStandardModsFingerprint(storage);

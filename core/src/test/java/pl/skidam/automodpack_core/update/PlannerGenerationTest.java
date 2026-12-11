@@ -50,7 +50,7 @@ class PlannerGenerationTest {
 		try (FileCache cache = new FileCache(storage.fileCacheFile());
 				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			observed = read(storage, next, cache, mods);
-			plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE));
+			plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE));
 		}
 		assertTrue(
 				plan.files()
@@ -95,7 +95,7 @@ class PlannerGenerationTest {
 												.create(
 														plan, next, observed.overlay().digest(),
 														new PlannedAgainst(
-																observed.expectedConfig(),
+																observed.planInputs(),
 																observed.installed() == null ? null
 																		: observed.installed().ownershipLedger)),
 										next),
@@ -110,10 +110,7 @@ class PlannerGenerationTest {
 		try (FileCache cache = new FileCache(storage.fileCacheFile());
 				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			ClientGenerationDiff.Result current = read(storage, next, cache, mods);
-			assertTrue(
-					UpdatePlanner.plan(current.plannerInput(current.plannedConfig(), ExistingMods.NONE))
-							.operations()
-							.isEmpty());
+			assertTrue(UpdatePlanner.plan(current.plannerInput(ExistingMods.NONE)).operations().isEmpty());
 		}
 	}
 
@@ -128,10 +125,7 @@ class PlannerGenerationTest {
 			read(storage, target, cache, mods);
 			FileCache.resetComputedHashCount();
 			ClientGenerationDiff.Result observed = read(storage, target, cache, mods);
-			assertTrue(
-					UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE))
-							.operations()
-							.isEmpty());
+			assertTrue(UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE)).operations().isEmpty());
 			assertEquals(0, FileCache.computedHashCount());
 		}
 	}

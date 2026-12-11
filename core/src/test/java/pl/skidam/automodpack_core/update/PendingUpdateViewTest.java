@@ -15,8 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
@@ -61,9 +59,9 @@ class PendingUpdateViewTest {
 				List.of(
 						PlanRows.projected(Root.PROJECTION, MOD, true, modHash, mod.length),
 						PlanRows.projected(Root.GAME_DIR, CONFIG, true, configHash, config.length)),
-				new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK),
-				List.of(), List.of(PlanRows.baseline(Root.GAME_DIR, CONFIG, configHash, config.length, false)),
-				List.of(), List.of(), ChangeSet.empty());
+				Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(),
+				List.of(PlanRows.baseline(Root.GAME_DIR, CONFIG, configHash, config.length, false)), List.of(),
+				List.of(), ChangeSet.empty());
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		UpdateJournal journal = new UpdateJournal(storage);
 		journal.write(transaction);
@@ -91,28 +89,4 @@ class PendingUpdateViewTest {
 		assertTrue(published.owed().operations().isEmpty());
 	}
 
-	@Test
-	void theLogicalConfigRebasesOnlySettingsThePlayerDidNotChange() throws Exception {
-		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		byte[] mod = "logical mod".getBytes(StandardCharsets.UTF_8);
-		String hash = UpdateTestFixtures.store(storage, mod);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, MOD, "mod", false, hash, mod.length);
-		ClientConfigJsons.ClientConfigFieldsV3 current = new ClientConfigJsons.ClientConfigFieldsV3();
-		UpdatePlan plan = UpdateTestFixtures.plan(
-				target, current,
-				List.of(PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, mod.length, null)),
-				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, hash, mod.length)));
-		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
-		transaction.plan().plannedClientConfig().syncVersions = false;
-		transaction.expectedClientConfig = new ClientConfigJsons.ClientConfigFieldsV3(current);
-		current.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class);
-		new UpdateJournal(storage).write(transaction);
-
-		ClientConfigJsons.ClientConfigFieldsV3 logical = PendingUpdateView.observe(storage)
-				.logicalConfig(current, current);
-
-		assertFalse(logical.syncVersions, "the planned value wins while its precondition still matches");
-		assertFalse(logical.playMusic, "the player's later edit wins over the stale plan");
-	}
 }

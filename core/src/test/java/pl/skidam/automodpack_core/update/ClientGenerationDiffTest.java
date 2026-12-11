@@ -103,7 +103,7 @@ class ClientGenerationDiffTest {
 			observed = ClientGenerationReconcile.reconcile(fixture.storage(), observed);
 			observed = ClientGenerationMods.afterAcquisition(fixture.storage(), observed, request -> {});
 			assertNotNull(observed.files().get(new FileKey(Root.GAME_DIR, "mods/player.jar")));
-			UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE));
+			UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE));
 			assertFalse(
 					plan.operations()
 							.stream()

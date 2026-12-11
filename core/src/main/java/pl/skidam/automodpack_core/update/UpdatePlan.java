@@ -14,7 +14,6 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -39,7 +38,6 @@ public final class UpdatePlan {
 	private String policySha1;
 	private String ledgerDigest;
 	private List<FileEdit> files;
-	private ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig;
 	private Set<RestartReason> restartReasons;
 	private List<Conflict> conflicts;
 	private ChangeSet consequences;
@@ -47,8 +45,7 @@ public final class UpdatePlan {
 
 	public UpdatePlan() {}
 
-	public UpdatePlan(String modpackId, PackTarget packTarget, List<FileEdit> files,
-			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Set<RestartReason> restartReasons,
+	public UpdatePlan(String modpackId, PackTarget packTarget, List<FileEdit> files, Set<RestartReason> restartReasons,
 			List<Conflict> conflicts, ChangeSet consequences) {
 		this.packTarget = Objects.requireNonNull(packTarget, "packTarget");
 		if (modpackId != null && !modpackId.equals(packTarget.modpackId())) {
@@ -58,7 +55,7 @@ public final class UpdatePlan {
 		this.contentToken = packTarget.contentToken();
 		this.policySha1 = packTarget.policySha1();
 		this.ledgerDigest = packTarget.ledgerDigest();
-		initCommon(files, plannedClientConfig, restartReasons, conflicts, consequences);
+		initCommon(files, restartReasons, conflicts, consequences);
 	}
 
 	private UpdatePlan(String modpackId, List<FileEdit> files, Set<RestartReason> restartReasons,
@@ -67,7 +64,7 @@ public final class UpdatePlan {
 		this.contentToken = "";
 		this.policySha1 = "";
 		this.ledgerDigest = "";
-		initCommon(files, null, restartReasons, List.of(), consequences);
+		initCommon(files, restartReasons, List.of(), consequences);
 	}
 
 	public static UpdatePlan forTimelineRestore(
@@ -80,7 +77,6 @@ public final class UpdatePlan {
 
 	private void initCommon(
 			List<FileEdit> files,
-			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig,
 			Set<RestartReason> restartReasons,
 			List<Conflict> conflicts,
 			ChangeSet consequences) {
@@ -88,7 +84,6 @@ public final class UpdatePlan {
 		List<FileEdit> validated = new ArrayList<>(files.size());
 		for (FileEdit file : files) validated.add(Objects.requireNonNull(file, "file edit").validated());
 		this.files = List.copyOf(validated);
-		this.plannedClientConfig = plannedClientConfig;
 		this.restartReasons = stableSet(restartReasons);
 		this.conflicts = List.copyOf(conflicts);
 		this.consequences = Objects.requireNonNull(consequences, "reconciliation consequences").validated();
@@ -97,8 +92,8 @@ public final class UpdatePlan {
 	public UpdatePlan validated() {
 		if (hasPackTarget()) {
 			return new UpdatePlan(
-					modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), files,
-					plannedClientConfig, restartReasons, conflicts, consequences);
+					modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), files, restartReasons,
+					conflicts, consequences);
 		}
 		return new UpdatePlan(modpackId, files, restartReasons, consequences);
 	}
@@ -130,10 +125,6 @@ public final class UpdatePlan {
 				.toList();
 	}
 
-	public ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig() {
-		return plannedClientConfig;
-	}
-
 	/** Whether this plan moves any bytes at all, including a projection-only generation advance. */
 	public boolean hasWork() {
 		return files.stream().anyMatch(FileEdit::hasWork);
@@ -144,8 +135,7 @@ public final class UpdatePlan {
 		if (files.stream().noneMatch(file -> file.root() == Root.OVERLAY)) return this;
 		List<FileEdit> kept = files.stream().filter(file -> file.root() != Root.OVERLAY).toList();
 		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
-		return new UpdatePlan(
-				modpackId, packTarget(), kept, plannedClientConfig, restartReasons, conflicts, consequences);
+		return new UpdatePlan(modpackId, packTarget(), kept, restartReasons, conflicts, consequences);
 	}
 
 	UpdatePlan withOperations(List<FileEdit> remaining) {
@@ -162,8 +152,7 @@ public final class UpdatePlan {
 		List<Conflict> owedConflicts = conflicts.stream()
 				.filter(conflict -> owedGamePaths.contains(conflict.sourcePath()))
 				.toList();
-		return new UpdatePlan(
-				modpackId, packTarget(), kept, plannedClientConfig, restartReasons, owedConflicts, consequences);
+		return new UpdatePlan(modpackId, packTarget(), kept, restartReasons, owedConflicts, consequences);
 	}
 
 	public Set<RestartReason> restartReasons() {
@@ -186,13 +175,12 @@ public final class UpdatePlan {
 		return consequences;
 	}
 
-	/** Whether a rebuilt plan still means the same approved outcome: target generation, destination files, generated copies, and planned config. */
+	/** Whether a rebuilt plan still means the same approved outcome: target generation, destination files, and generated copies. */
 	public boolean sameOutcome(UpdatePlan candidate) {
 		Objects.requireNonNull(candidate, "candidate plan");
 		return modpackId().equals(candidate.modpackId()) && Objects.equals(packTarget(), candidate.packTarget())
 				&& destination().equals(candidate.destination())
-				&& generatedCopies().equals(candidate.generatedCopies())
-				&& Objects.equals(plannedClientConfig(), candidate.plannedClientConfig());
+				&& generatedCopies().equals(candidate.generatedCopies());
 	}
 
 	/** The approved destinations that remain, never leftover absent rows from already-applied deletes. */
@@ -210,7 +198,7 @@ public final class UpdatePlan {
 		if (!reasons.add(Objects.requireNonNull(reason, "restart reason"))) return this;
 		ChangeSet updated = consequences.withEffects(List.of(ChangeSet.Effect.restart(reason.name())));
 		if (!hasPackTarget()) return new UpdatePlan(modpackId, files, reasons, updated);
-		return new UpdatePlan(modpackId, packTarget(), files, plannedClientConfig, reasons, conflicts, updated);
+		return new UpdatePlan(modpackId, packTarget(), files, reasons, conflicts, updated);
 	}
 
 	public UpdatePlan withRestartReasons(Collection<RestartReason> reasons) {
@@ -222,8 +210,7 @@ public final class UpdatePlan {
 		ChangeSet updated = plan.consequences
 				.withEffects(List.of(new ChangeSet.Effect(LAUNCHER_SWITCH, launcherSwitch.versions().encode())));
 		if (!hasPackTarget()) return new UpdatePlan(modpackId, files, plan.restartReasons, updated);
-		return new UpdatePlan(
-				modpackId, packTarget(), files, plannedClientConfig, plan.restartReasons, conflicts, updated);
+		return new UpdatePlan(modpackId, packTarget(), files, plan.restartReasons, conflicts, updated);
 	}
 
 	public LauncherVersionSwapper.Switch launcherSwitch(ModpackJsons.ModpackContentFields target) {

@@ -11,7 +11,6 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -247,14 +246,6 @@ public final class BootRecovery {
 		UpdateCommit.Outcome outcome = settled.outcome();
 		UpdateTransaction deferred = settled.transaction();
 		UpdateRecovery.clearDeferredGuard(storage);
-		if (deferred.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			storage.clientConfig()
-					.adopt(
-							TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-									.orElseThrow(
-											() -> new ConfigTools.ConfigException(
-													"Recovered client config is missing")));
-		}
 		LOGGER.info("Recovered update transaction {}", deferred.transactionId);
 		// The journal is retired, so this relaunch into what the loader should have scanned cannot repeat.
 		if (outcome instanceof UpdateCommit.Applied applied && applied.scannedFilesChanged()) {

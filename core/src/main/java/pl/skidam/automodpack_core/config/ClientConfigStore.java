@@ -11,8 +11,7 @@ import pl.skidam.automodpack_core.json.ConfigTools;
  * One instance's client config document: the current copy, the lock that serializes its read-modify-write, and the
  * durable file behind it.
  * A caller derives a new document from {@link #current()} and hands it to {@link #commit}, which writes and lands it as
- * one step, so a landing can never silently discard a concurrent one. The engine persists through its own transaction
- * and only needs the landing, which is what {@link #critical} holds the lock for.
+ * one step, so a landing can never silently discard a concurrent one.
  */
 public final class ClientConfigStore {
 	private final Path file;
@@ -52,29 +51,6 @@ public final class ClientConfigStore {
 			current = landed;
 			return landed;
 		}
-	}
-
-	/**
-	 * The engine's larger durable write: the caller owns persistence (the transaction commit writes the document), so the
-	 * lock only has to keep a concurrent preference save out of the landing.
-	 */
-	public <T> T critical(CriticalSection<T> body) throws Exception {
-		synchronized (lock) {
-			return body.run(this::land);
-		}
-	}
-
-	public interface Writer {
-		/** Lands an already-persisted document. */
-		void land(ClientConfigFieldsV3 document);
-	}
-
-	public interface CriticalSection<T> {
-		T run(Writer writer) throws Exception;
-	}
-
-	private void land(ClientConfigFieldsV3 document) {
-		current = document;
 	}
 
 	private void write(ClientConfigFieldsV3 document) {

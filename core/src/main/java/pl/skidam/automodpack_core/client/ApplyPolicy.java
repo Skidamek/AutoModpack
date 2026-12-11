@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import java.util.Objects;
 import java.util.Set;
 
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -34,10 +33,7 @@ final class ApplyPolicy {
 	static boolean needsReview(ModpackApply.Prepared plan) {
 		if (plan.installKind() == InstallKind.FIRST_INSTALL) return true;
 		boolean impact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty()
-				|| !plan.plan().restartReasons().isEmpty()
-				|| !Objects.equals(
-						plan.plan().plannedClientConfig(),
-						plan.update() == null ? null : plan.update().logicalConfig());
+				|| !plan.plan().restartReasons().isEmpty();
 		ModpackJsons.ModpackContentFields installed = plan.installed();
 		if (installed != null && !impact) return false;
 		return installed == null || !PackTarget.fromFlat(installed).equals(plan.plan().packTarget()) || impact;
@@ -132,8 +128,8 @@ final class ApplyPolicy {
 	 * projection or a republish that changes nothing here does. Changed files need a screen, and
 	 * {@link #reviewsNewGeneration} still sends a login plan to one when it finds anything to review.
 	 */
-	static boolean silentCorrection(boolean needsWork, boolean filesChanged, boolean configChanged, boolean pending) {
-		return needsWork && !filesChanged && !configChanged && !pending;
+	static boolean silentCorrection(boolean needsWork, boolean filesChanged, boolean pending) {
+		return needsWork && !filesChanged && !pending;
 	}
 
 	/** A login plan that moves to another generation and has something to review; a write-back of the installed one never does. */

@@ -81,7 +81,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 				.prepare(advanced, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		assertEquals(installed.packTarget().contentToken(), target.packTarget().contentToken());
 		UpdatePlan plan = UpdateTestFixtures.plan(
-				target, clientConfig(), List.of(),
+				target, List.of(),
 				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
@@ -106,7 +106,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		SelectedModpackTarget target = SelectedModpackTarget
 				.prepare(advancedDocument, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		UpdatePlan plan = UpdateTestFixtures.plan(
-				target, clientConfig(), List.of(),
+				target, List.of(),
 				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 
@@ -136,8 +136,8 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 				List.of(
 						PlanRows.projected(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
 						PlanRows.projected(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
-				clientConfig(), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(),
-				List.of(generated), ChangeSet.empty());
+				Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated),
+				ChangeSet.empty());
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertEquals(nestedHash, storage.activeBundle().sha1());
@@ -168,8 +168,8 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 				List.of(
 						PlanRows.projected(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
 						PlanRows.projected(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
-				clientConfig(), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(),
-				List.of(generated), ChangeSet.empty());
+				Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated),
+				ChangeSet.empty());
 		Files.createDirectories(storage.modsDirectory().resolve("nested.jar"));
 
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, plan, target));
@@ -206,7 +206,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "mods/existing.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(
-				target, clientConfig(), List.of(),
+				target, List.of(),
 				List.of(PlanRows.projected(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)));
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
@@ -228,7 +228,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "mods/existing.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(
-				target, clientConfig(), List.of(),
+				target, List.of(),
 				List.of(PlanRows.projected(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)));
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
@@ -247,7 +247,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		SelectedModpackTarget installed = twoFileTarget(
 				storage, "mods/keep.jar", "mods/gone.jar", keepHash, keepBytes.length, goneHash, goneBytes.length);
 		UpdatePlan installedPlan = UpdateTestFixtures.plan(
-				installed, clientConfig(),
+				installed,
 				List.of(
 						PlanRows.operation(
 								Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash,
@@ -268,7 +268,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 					storage, installed, "mods/keep.jar", keepHash, keepBytes.length,
 					Instant.parse("2026-01-02T00:00:00Z"));
 			UpdatePlan update = UpdateTestFixtures.plan(
-					next, clientConfig(),
+					next,
 					List.of(
 							PlanRows.operation(
 									Root.PROJECTION, "mods/gone.jar", OperationType.DELETE, null, -1, goneHash)),
@@ -294,7 +294,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		SelectedModpackTarget target = twoFileTarget(
 				storage, "mods/keep.jar", CONFIG, modHash, modBytes.length, cfgHash, cfgBytes.length);
 		UpdatePlan initial = UpdateTestFixtures.plan(
-				target, clientConfig(),
+				target,
 				List.of(
 						PlanRows.operation(
 								Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, cfgHash, cfgBytes.length, null),
@@ -313,7 +313,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		Files.write(storage.gamePath(CONFIG), drifted);
 		String driftedHash = HashUtils.sha1(drifted);
 		UpdatePlan repairLive = UpdateTestFixtures.plan(
-				target, clientConfig(),
+				target,
 				List.of(
 						PlanRows.operation(
 								Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, cfgHash, cfgBytes.length,

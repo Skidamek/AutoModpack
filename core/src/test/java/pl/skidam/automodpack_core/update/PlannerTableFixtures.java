@@ -214,8 +214,8 @@ final class PlannerTableFixtures {
 		return new LinkedHashMap<>(values);
 	}
 
-	static ClientConfigJsons.ClientConfigFieldsV3 config() {
-		return new ClientConfigJsons.ClientConfigFieldsV3();
+	static PlanInputs config() {
+		return new PlanInputs();
 	}
 
 	static UpdatePlanner.Input input(ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files) {
@@ -226,7 +226,7 @@ final class PlannerTableFixtures {
 			ModpackJsons.ModpackContentFields installed,
 			ModpackJsons.ModpackContentFields target,
 			Map<FileKey, FileState> files) {
-		return UpdatePlanner.Input.builder(installed, target, files).plannedClientConfig(config()).build();
+		return UpdatePlanner.Input.builder(installed, target, files).planInputs(config()).build();
 	}
 
 	static UpdatePlan planWithGeneratedCopies(
@@ -238,7 +238,7 @@ final class PlannerTableFixtures {
 				UpdatePlanner.Input.builder(null, target, files)
 						.previousNestedCopies(previous)
 						.nestedCandidates(generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList())
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.build());
 	}
 
@@ -249,7 +249,7 @@ final class PlannerTableFixtures {
 			UpdatePlanner.Owed owed) {
 		return UpdatePlanner.Input.builder(previous, target, files)
 				.selection(new UpdatePlanner.SelectionContext(target.modpackId, previous))
-				.plannedClientConfig(config())
+				.planInputs(config())
 				.owed(owed)
 				.build();
 	}
@@ -271,7 +271,7 @@ final class PlannerTableFixtures {
 				: Map.of();
 		return UpdatePlanner.plan(
 				UpdatePlanner.Input.builder(installed, target, files)
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.sameFiles(sameFiles)
 						.build());
 	}

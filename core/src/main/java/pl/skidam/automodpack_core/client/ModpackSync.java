@@ -439,12 +439,10 @@ public final class ModpackSync {
 		boolean filesChanged = observed.installed() == null
 				|| !observed.installed().modpackId.equals(target.flatTarget().modpackId)
 				|| !observed.targetItems().equals(observed.installedItems());
-		boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
 		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE
 				&& observed.projectionChanged();
-		boolean needsWork = projectionChanged || identityChanged || configChanged;
-		boolean silent = ApplyPolicy
-				.silentCorrection(needsWork, filesChanged, configChanged, observed.pending().pending() != null);
+		boolean needsWork = projectionChanged || identityChanged;
+		boolean silent = ApplyPolicy.silentCorrection(needsWork, filesChanged, observed.pending().pending() != null);
 		return new Verdict(needsWork, false, false, silent);
 	}
 }

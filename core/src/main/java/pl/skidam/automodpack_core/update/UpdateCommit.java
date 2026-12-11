@@ -28,8 +28,6 @@ import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
@@ -38,7 +36,6 @@ import pl.skidam.automodpack_core.fs.ForceProfile;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
@@ -367,7 +364,6 @@ public final class UpdateCommit {
 		AtomicReference<FileEdit> current = new AtomicReference<>();
 		preChecked = null;
 		proofs = new ExecutionProofs(storage.playerRedirects());
-		boolean preserveNewerSelection = track.cursor.started() && drift.selection();
 		UpdatePlan reviewed = transaction.plan();
 		List<Lock> locks;
 		try {
@@ -383,7 +379,7 @@ public final class UpdateCommit {
 			} else {
 				resolved = validator.resolvedTarget(transaction, validator.targetDocument(transaction));
 			}
-			locks = applyModpackTransaction(transaction, current, track, preserveNewerSelection, resolved, drift);
+			locks = applyModpackTransaction(transaction, current, track, resolved, drift);
 			if (locks.isEmpty()) {
 				transaction.plan = reviewed;
 				transaction.planDigest = UpdateTransaction.planDigest(reviewed);
@@ -532,7 +528,6 @@ public final class UpdateCommit {
 			UpdateTransaction transaction,
 			AtomicReference<FileEdit> current,
 			PhaseTrack track,
-			boolean preserveNewerSelection,
 			SelectedModpackTarget resolved,
 			MutableInputDrift drift) throws IOException {
 		if (!track.cursor.started()) {
@@ -593,7 +588,7 @@ public final class UpdateCommit {
 		WorkStatus.phase(WorkStatus.Phase.FINISHING);
 		List<Lock> held = convergeProjection(transaction);
 		if (!held.isEmpty()) return held;
-		finalizeModpackState(transaction, preserveNewerSelection, resolved);
+		finalizeModpackState(transaction, resolved);
 		probe.reached(Step.FINALIZED);
 		return List.of();
 	}
@@ -608,10 +603,8 @@ public final class UpdateCommit {
 		transaction.planDigest = UpdateTransaction.planDigest(transaction.plan());
 	}
 
-	private void finalizeModpackState(
-			UpdateTransaction transaction,
-			boolean preserveNewerSelection,
-			SelectedModpackTarget resolved) throws IOException {
+	private void finalizeModpackState(UpdateTransaction transaction, SelectedModpackTarget resolved)
+			throws IOException {
 		storage.clearPendingInstall();
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
 			applyLauncherSwitch(transaction, null);
@@ -621,7 +614,7 @@ public final class UpdateCommit {
 			if (ownership.reconcileActiveClaim(target)) ownership.reconcile();
 			return;
 		}
-		completeModpackState(transaction, preserveNewerSelection, resolved);
+		completeModpackState(transaction, resolved);
 	}
 
 	private void recordResult(
@@ -862,24 +855,9 @@ public final class UpdateCommit {
 		}
 	}
 
-	/** Finishes the state writes the commit's FINALIZED phase authorizes: client config rebase, launcher switch, active pointer. */
-	private void completeModpackState(
-			UpdateTransaction transaction,
-			boolean preserveNewerSelection,
-			SelectedModpackTarget resolved) throws IOException {
-		if (transaction.plan().plannedClientConfig() != null && !preserveNewerSelection) {
-			try {
-				ClientConfigJsons.ClientConfigFieldsV3 stored = TomlConfigs
-						.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-						.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
-				TomlConfigs.save(
-						storage.clientConfigFile(),
-						stored.rebase(transaction.expectedClientConfig, transaction.plan().plannedClientConfig()),
-						ClientConfigJsons.ClientConfigFieldsV3.class);
-			} catch (IOException e) {
-				throw new ConfigTools.ConfigException("Failed to save client configuration", e);
-			}
-		}
+	/** Finishes the state writes the commit's FINALIZED phase authorizes: launcher switch, active pointer. */
+	private void completeModpackState(UpdateTransaction transaction, SelectedModpackTarget resolved)
+			throws IOException {
 		applyLauncherSwitch(transaction, resolved);
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
 			storage.writeActiveState(

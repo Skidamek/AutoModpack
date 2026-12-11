@@ -48,7 +48,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -177,7 +176,7 @@ class PlannerTableTest {
 									.builder(
 											null, withNoItems(),
 											files(Map.of(new FileKey(Root.GAME_DIR, path), state(O, 8))))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.existingMods(ExistingMods.archive(Set.of(path)))
 									.build());
 				}, plan -> {
@@ -200,7 +199,7 @@ class PlannerTableTest {
 						"archive consent for a path that vanished plans nothing",
 						() -> UpdatePlanner.plan(
 								UpdatePlanner.Input.builder(null, withNoItems(), Map.of())
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.existingMods(ExistingMods.archive(Set.of("mods/local.jar")))
 										.build()),
 						plan -> {
@@ -214,7 +213,7 @@ class PlannerTableTest {
 									.builder(
 											null, with(path, item(path, T, 9, false), present(path, T, 9)),
 											files(Map.of(new FileKey(Root.GAME_DIR, path), state(O, 8))))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.existingMods(ExistingMods.archive(Set.of(path)))
 									.build());
 				}, plan -> {
@@ -243,7 +242,7 @@ class PlannerTableTest {
 									.builder(
 											packManifest("oldpack", Map.of()), packManifest("newpack", Map.of()),
 											files(Map.of(new FileKey(Root.GAME_DIR, path), state(O, 8))))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.existingMods(ExistingMods.archive(Set.of(path)))
 									.build());
 				}, plan -> {
@@ -261,7 +260,7 @@ class PlannerTableTest {
 													&& op.operation() == OperationType.DELETE
 													&& O.equals(op.expectedExistingHash())));
 				}), new Case("first-install consent skips a pinned live mod", () -> {
-					ClientConfigJsons.ClientConfigFieldsV3 pinned = config();
+					PlanInputs pinned = config();
 					pinned.pinnedModIds = List.of("controlify");
 					return UpdatePlanner.plan(
 							UpdatePlanner.Input
@@ -269,7 +268,7 @@ class PlannerTableTest {
 											null, withNoItems(),
 											files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8))))
 									.standardMods(List.of(mod("mods/local.jar", O, "controlify")))
-									.plannedClientConfig(pinned)
+									.planInputs(pinned)
 									.existingMods(ExistingMods.archive(Set.of("mods/local.jar")))
 									.build());
 				}, plan -> {
@@ -284,7 +283,7 @@ class PlannerTableTest {
 
 				// ---- pins and duplicate resolution ----
 				new Case("a pinned live jar is not deleted on a same-id duplicate", () -> {
-					ClientConfigJsons.ClientConfigFieldsV3 pinned = config();
+					PlanInputs pinned = config();
 					pinned.pinnedModIds = List.of("sodium");
 					ModpackJsons.ModpackContentFields target = with(
 							"mods/server.jar", item("mods/server.jar", T, 9, false), present("mods/server.jar", T, 9));
@@ -299,7 +298,7 @@ class PlannerTableTest {
 															state(O, 8))))
 									.targetMods(List.of(mod("mods/server.jar", T, "sodium")))
 									.standardMods(List.of(mod("mods/local.jar", O, "sodium")))
-									.plannedClientConfig(pinned)
+									.planInputs(pinned)
 									.build());
 				}, plan -> {
 					assertTrue(plan.conflicts().isEmpty());
@@ -311,7 +310,7 @@ class PlannerTableTest {
 													&& (op.relativePath().equals("mods/local.jar")
 															|| op.relativePath().equals("mods/server.jar"))));
 				}), new Case("a pinned live jar survives the pack dropping the mod", () -> {
-					ClientConfigJsons.ClientConfigFieldsV3 pinned = config();
+					PlanInputs pinned = config();
 					pinned.pinnedModIds = List.of("sodium");
 					return UpdatePlanner.plan(
 							UpdatePlanner.Input
@@ -326,7 +325,7 @@ class PlannerTableTest {
 															state(O, 8), new FileKey(Root.GAME_DIR, "mods/server.jar"),
 															state(O, 8))))
 									.standardMods(List.of(mod("mods/server.jar", O, "sodium")))
-									.plannedClientConfig(pinned)
+									.planInputs(pinned)
 									.build());
 				}, plan -> {
 					assertTrue(
@@ -350,7 +349,7 @@ class PlannerTableTest {
 													&& file.relativePath().equals("mods/server.jar")
 													&& file.after() != null));
 				}), new Case("a pinned edited live jar survives the pack dropping the mod", () -> {
-					ClientConfigJsons.ClientConfigFieldsV3 pinned = config();
+					PlanInputs pinned = config();
 					pinned.pinnedModIds = List.of("sodium");
 					ModpackJsons.ModpackContentFields installed = with(
 							"mods/server.jar", item("mods/server.jar", O, 8, true), present("mods/server.jar", O, 8));
@@ -368,7 +367,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													installed.modpackId, installed,
 													overlay(installed, Map.of("mods/server.jar", state(X, 8)))))
-									.plannedClientConfig(pinned)
+									.planInputs(pinned)
 									.build());
 				}, plan -> {
 					assertTrue(
@@ -401,7 +400,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													installed.modpackId, installed,
 													overlay(installed, Map.of("mods/server.jar", state(X, 8)))))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.build());
 				}, plan -> assertTrue(
 						plan.operations()
@@ -411,7 +410,7 @@ class PlannerTableTest {
 												&& op.operation() == OperationType.DELETE
 												&& X.equals(op.expectedExistingHash())))),
 				new Case("a fresh client keeps a pinned jar that matches a server tombstone", () -> {
-					ClientConfigJsons.ClientConfigFieldsV3 pinned = config();
+					PlanInputs pinned = config();
 					pinned.pinnedModIds = List.of("sodium");
 					return UpdatePlanner.plan(
 							UpdatePlanner.Input
@@ -419,7 +418,7 @@ class PlannerTableTest {
 											null, withNoItems(tombstone("mods/removed.jar", O, 8)),
 											files(Map.of(new FileKey(Root.GAME_DIR, "mods/removed.jar"), state(O, 8))))
 									.standardMods(List.of(mod("mods/removed.jar", O, "sodium")))
-									.plannedClientConfig(pinned)
+									.planInputs(pinned)
 									.build());
 				}, plan -> {
 					assertTrue(
@@ -444,7 +443,7 @@ class PlannerTableTest {
 														new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8))))
 										.targetMods(List.of(mod("mods/server.jar", T, "sodium")))
 										.standardMods(List.of(mod("mods/local.jar", O, "sodium")))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertEquals(1, plan.conflicts().size());
@@ -471,7 +470,7 @@ class PlannerTableTest {
 														new FileKey(Root.GAME_DIR, "mods/server.jar"), state(T, 9))))
 										.targetMods(List.of(mod("mods/server.jar", T, "sodium")))
 										.standardMods(List.of(mod("mods/server.jar", T, "sodium")))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertTrue(plan.conflicts().isEmpty());
@@ -504,7 +503,7 @@ class PlannerTableTest {
 												List.of(
 														mod("mods/shared.jar", T, "shared"),
 														mod("mods/provider.jar", X, "provider", "shared")))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertEquals(1, plan.conflicts().size());
@@ -538,7 +537,7 @@ class PlannerTableTest {
 														modVersion("mods/old-pack.jar", O, "sodium", "1.0.0"),
 														modVersion("mods/new-pack.jar", T, "sodium", "2.0.0")))
 										.standardMods(List.of(mod("mods/local.jar", X, "sodium")))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertEquals(1, plan.conflicts().size());
@@ -568,7 +567,7 @@ class PlannerTableTest {
 														mod("mods/automodpack-from-pack.jar", T, "automodpack"),
 														mod("mods/other.jar", X, "other")))
 										.standardMods(List.of(mod("mods/automodpack-running.jar", O, "automodpack")))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertTrue(
@@ -605,7 +604,7 @@ class PlannerTableTest {
 																state(T, 9))))
 										.targetMods(
 												List.of(mod("mods/automodpack-from-pack.jar", T, "automodpack_mod")))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertTrue(
@@ -743,7 +742,7 @@ class PlannerTableTest {
 					Map<FileKey, FileState> files = Map.of(new FileKey(Root.GAME_DIR, path), state(X, 4));
 					return UpdatePlanner.plan(
 							UpdatePlanner.Input.builder(null, target, files)
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.targetOverlay(overlay(target, Map.of(path, ClientOverlaySnapshot.REMOVED)))
 									.build());
 				}, plan -> {
@@ -758,7 +757,7 @@ class PlannerTableTest {
 							new OwnershipLedger.Entry[0]);
 					UpdatePlan withoutLive = UpdatePlanner.plan(
 							UpdatePlanner.Input.builder(null, target, Map.of())
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.targetOverlay(
 											overlay(
 													target,
@@ -784,7 +783,7 @@ class PlannerTableTest {
 															new FileKey(Root.PROJECTION, path),
 															state(editedTarget, 7))))
 									.selection(new UpdatePlanner.SelectionContext("old1234", previous))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.targetOverlay(overlay(target, Map.of(path, state(editedOld, 6))))
 									.build());
 				}, plan -> {
@@ -813,7 +812,7 @@ class PlannerTableTest {
 												List.of(
 														mod("mods/edit.jar", T, "edit"),
 														mod("mods/locked.jar", X, "locked")))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertTrue(
@@ -845,7 +844,7 @@ class PlannerTableTest {
 									.targetMods(List.of(mod(path, O, "edit")))
 									.standardMods(List.of(mod(path, X, "edit")))
 									.selection(new UpdatePlanner.SelectionContext(PACK, installed))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.targetOverlay(overlay(installed, Map.of(path, state(X, 9))))
 									.build());
 				}, plan -> {
@@ -980,7 +979,7 @@ class PlannerTableTest {
 																Set.of(
 																		new NestedConflicts.Collider(
 																				"mods/local.jar", O)))))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							assertTrue(
@@ -1020,7 +1019,7 @@ class PlannerTableTest {
 																				"mods/local.jar", O),
 																		new NestedConflicts.Collider(
 																				"mods/other.jar", X)))))
-										.plannedClientConfig(config())
+										.planInputs(config())
 										.build()),
 						plan -> {
 							FileEdit install = plan.operations()
@@ -1048,8 +1047,8 @@ class PlannerTableTest {
 													new FileKey(Root.GAME_DIR, "mods/root.jar"), state(T, 9),
 													new FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()),
 													state(X, 8), new FileKey(Root.GAME_DIR, "mods/local.jar"),
-													state(T, 9))),
-									config()).build());
+													state(T, 9))))
+									.build());
 				}, plan -> {
 					FileEdit bundle = plan.operations()
 							.stream()
@@ -1088,8 +1087,8 @@ class PlannerTableTest {
 													new FileKey(Root.PROJECTION, "mods/root.jar"), state(T, 9),
 													new FileKey(Root.GAME_DIR, "mods/root.jar"), state(T, 9),
 													new FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()),
-													state(O, 8))),
-									config()).build());
+													state(O, 8))))
+									.build());
 				}, plan -> {
 					FileEdit operation = plan.operations()
 							.stream()
@@ -1111,8 +1110,7 @@ class PlannerTableTest {
 											files(
 													Map.of(
 															new FileKey(Root.PROJECTION, path), state(T, 9),
-															new FileKey(Root.GAME_DIR, path), state(T, 9))),
-											config())
+															new FileKey(Root.GAME_DIR, path), state(T, 9))))
 									.build());
 				}, plan -> assertTrue(
 						plan.operations()
@@ -1138,8 +1136,7 @@ class PlannerTableTest {
 													Map.of(
 															new FileKey(Root.PROJECTION, path), state(T, 9),
 															new FileKey(Root.GAME_DIR, path),
-															state("5".repeat(40), 6))),
-											config())
+															state("5".repeat(40), 6))))
 									.baseline(baseline, Set.of())
 									.installedOverlay(overlay(installed, Map.of(path, state("5".repeat(40), 6))))
 									.build());
@@ -1167,7 +1164,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													installed.modpackId, installed, ClientOverlaySnapshot.EMPTY,
 													baseline, Set.of(O), Set.of(path)))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.build());
 				}, plan -> {
 					assertTrue(
@@ -1194,7 +1191,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													installed.modpackId, installed, ClientOverlaySnapshot.EMPTY,
 													baseline, Set.of(baselineHash), Set.of(path)))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.build());
 				}, plan -> {
 					assertEquals(List.of(), PlanRows.preservations(plan));
@@ -1225,7 +1222,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													installed.modpackId, installed, ClientOverlaySnapshot.EMPTY,
 													baseline, Set.of(baselineHash), Set.of()))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.build());
 				}, plan -> {
 					assertEquals(
@@ -1258,7 +1255,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													installed.modpackId, installed, ClientOverlaySnapshot.EMPTY,
 													baseline, Set.of(baselineHash), Set.of()))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.build());
 				}, plan -> assertEquals(
 						OperationType.DELETE,
@@ -1289,7 +1286,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													installed.modpackId, installed, ClientOverlaySnapshot.EMPTY,
 													baseline, Set.of(baselineHash), Set.of()))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.build());
 				}, plan -> assertEquals(
 						OperationType.DELETE,
@@ -1413,7 +1410,7 @@ class PlannerTableTest {
 											new UpdatePlanner.SelectionContext(
 													"aaa1111", a, ClientOverlaySnapshot.EMPTY, originals,
 													Set.of(O, "8".repeat(40)), Set.of()))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.build());
 				}, plan -> {
 					assertDelete(plan, "mods/shared.jar");
@@ -1432,7 +1429,7 @@ class PlannerTableTest {
 															new FileKey(Root.GAME_DIR, "config/Foo.toml"), state(O, 8),
 															new FileKey(Root.GAME_DIR, "config/foo.toml"),
 															state(O, 8))))
-									.plannedClientConfig(config())
+									.planInputs(config())
 									.sameFiles(
 											Map.of(
 													new FileKey(Root.GAME_DIR, "config/Foo.toml"),
@@ -1446,7 +1443,7 @@ class PlannerTableTest {
 					assertTrue(PlanRows.preservations(plan).isEmpty());
 				}), new Case("pinned jars are kept on every sync", () -> {
 					ModpackJsons.ModpackContentFields target = pack("abc1234", tombstone("mods/sodium.jar", O, 8));
-					ClientConfigJsons.ClientConfigFieldsV3 pinned = config();
+					PlanInputs pinned = config();
 					pinned.pinnedModIds = List.of("sodium");
 					List<ModInfo> standard = List.of(mod("mods/sodium.jar", O, "sodium"));
 					UpdatePlan fresh = UpdatePlanner.plan(
@@ -1455,7 +1452,7 @@ class PlannerTableTest {
 											null, target,
 											files(Map.of(new FileKey(Root.GAME_DIR, "mods/sodium.jar"), state(O, 8))))
 									.standardMods(standard)
-									.plannedClientConfig(pinned)
+									.planInputs(pinned)
 									.build());
 					UpdatePlan installed = UpdatePlanner.plan(
 							UpdatePlanner.Input
@@ -1463,7 +1460,7 @@ class PlannerTableTest {
 											pack("abc1234", present("mods/sodium.jar", O, 8)), target,
 											files(Map.of(new FileKey(Root.GAME_DIR, "mods/sodium.jar"), state(O, 8))))
 									.standardMods(standard)
-									.plannedClientConfig(pinned)
+									.planInputs(pinned)
 									.build());
 					return installed;
 				}, plan -> assertTrue(op(plan, "mods/sodium.jar").isEmpty())),
@@ -1569,8 +1566,7 @@ class PlannerTableTest {
 													Map.of(
 															new FileKey(Root.PROJECTION, "config/kept.json"),
 															state(O, 7), new FileKey(Root.GAME_DIR, "config/kept.json"),
-															state(O, 7))),
-											config())
+															state(O, 7))))
 									.baseline(baseline, Set.of(O))
 									.build());
 				}, decision -> {
@@ -1728,8 +1724,8 @@ class PlannerTableTest {
 							present("config/caf\u00e9.toml", T, 9));
 					Map<FileKey, FileState> files = new TreeMap<>(FileKey.ORDER);
 					files.put(new FileKey(Root.GAME_DIR, "config/cafe\u0301.toml"), state(O, 9));
-					return UpdatePlanner.plan(
-							UpdatePlanner.Input.builder(null, target, files).plannedClientConfig(config()).build());
+					return UpdatePlanner
+							.plan(UpdatePlanner.Input.builder(null, target, files).planInputs(config()).build());
 				}, plan -> assertEquals(
 						List.of(
 								PlanRows.operation(
@@ -1747,7 +1743,7 @@ class PlannerTableTest {
 							files.put(new FileKey(Root.GAME_DIR, "config/Foo.toml"), state(O, 9));
 							files.put(new FileKey(Root.GAME_DIR, "config/foo.toml"), state(O, 9));
 							return UpdatePlanner.planRemoval(
-									UpdatePlanner.RemovalInput.builder(installed, files, config())
+									UpdatePlanner.RemovalInput.builder(installed, files)
 											.baseline(
 													Map.of(
 															"config/foo.toml",

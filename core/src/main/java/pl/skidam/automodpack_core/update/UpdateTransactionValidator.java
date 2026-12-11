@@ -10,8 +10,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -57,9 +55,6 @@ final class UpdateTransactionValidator {
 				ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			} else {
 				ModpackId.requireValid(transaction.plan().modpackId());
-				if (transaction.plan().plannedClientConfig() == null) {
-					throw new IOException("Planned client config is missing");
-				}
 				if (drift.overlay()) throw new IOException("Client editable overlay changed after planning");
 				if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) requireSamePinnedIdentity(transaction);
 			}
@@ -125,14 +120,9 @@ final class UpdateTransactionValidator {
 		return !Objects.equals(transaction.overlayDigest, storage.overlayDigest(transaction.plan().modpackId()));
 	}
 
-	private boolean configurationChanged(UpdateTransaction transaction) throws IOException {
-		if (transaction.expectedClientConfig == null) return true;
-		ClientConfigJsons.ClientConfigFieldsV3 current = TomlConfigs
-				.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
-		if (current.equals(transaction.expectedClientConfig)) return false;
-		return transaction.plan().plannedClientConfig() == null
-				|| !current.equals(transaction.plan().plannedClientConfig());
+	/** Only the settings the plan read count: a preference saved while the update runs is not drift. */
+	private boolean configurationChanged(UpdateTransaction transaction) {
+		return !Objects.equals(transaction.planInputs, PlanInputs.of(storage.clientConfig().current()));
 	}
 
 	private boolean selectionChanged(UpdateTransaction transaction) throws IOException {

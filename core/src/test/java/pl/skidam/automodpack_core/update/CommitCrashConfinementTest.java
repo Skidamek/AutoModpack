@@ -265,7 +265,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 										new UpdatePlan.FileKey(Root.GAME_DIR, preservedPath),
 										new UpdatePlan.FileState(stagedHash, stagedBytes.length, true)))
 						.selection(new UpdatePlanner.SelectionContext(installed.modpackId, installed))
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.build());
 		assertEquals(
 				List.of(

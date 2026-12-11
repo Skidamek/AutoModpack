@@ -62,31 +62,6 @@ public class ClientConfigJsons {
 			return copy;
 		}
 
-		/** Reapplies a pending plan only to settings that the user has not changed since planning. */
-		public ClientConfigFieldsV3 rebase(ClientConfigFieldsV3 expected, ClientConfigFieldsV3 planned) {
-			Objects.requireNonNull(expected, "expected config");
-			Objects.requireNonNull(planned, "planned config");
-			ClientConfigFieldsV3 rebased = new ClientConfigFieldsV3(this);
-			if (updateSelectedModpackOnLaunch == expected.updateSelectedModpackOnLaunch) {
-				rebased.updateSelectedModpackOnLaunch = planned.updateSelectedModpackOnLaunch;
-			}
-			if (selfUpdater == expected.selfUpdater) rebased.selfUpdater = planned.selfUpdater;
-			if (syncAutoModpackVersion == expected.syncAutoModpackVersion) {
-				rebased.syncAutoModpackVersion = planned.syncAutoModpackVersion;
-			}
-			if (syncVersions == expected.syncVersions) rebased.syncVersions = planned.syncVersions;
-			if (playMusic == expected.playMusic) rebased.playMusic = planned.playMusic;
-			if (showModpackSettingsButton == expected.showModpackSettingsButton) {
-				rebased.showModpackSettingsButton = planned.showModpackSettingsButton;
-			}
-			if (autoPruneStorage == expected.autoPruneStorage) rebased.autoPruneStorage = planned.autoPruneStorage;
-			if (autoPruneDays == expected.autoPruneDays) rebased.autoPruneDays = planned.autoPruneDays;
-			if (Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(expected.pinnedModIds))) {
-				rebased.pinnedModIds = new ArrayList<>(PinnedMods.normalize(planned.pinnedModIds));
-			}
-			return rebased;
-		}
-
 		@Override
 		public boolean equals(Object object) {
 			if (this == object) return true;

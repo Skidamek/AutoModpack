@@ -26,7 +26,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -160,9 +159,7 @@ public final class ClientGenerationDiff {
 			ModpackJsons.ModpackContentFields target,
 			ModpackJsons.ModpackContentFields installed,
 			ClientStorageJsons.ClientGenerationStateFields active,
-			ClientConfigJsons.ClientConfigFieldsV3 expectedConfig,
-			ClientConfigJsons.ClientConfigFieldsV3 logicalConfig,
-			ClientConfigJsons.ClientConfigFieldsV3 plannedConfig,
+			PlanInputs planInputs,
 			PendingUpdateView pending,
 			Map<FileKey, FileState> files,
 			Map<FileKey, FileKey> sameFiles,
@@ -191,12 +188,7 @@ public final class ClientGenerationDiff {
 			mods = mods == null ? ModCensus.EMPTY : mods;
 			previousCopies = List.copyOf(previousCopies == null ? List.of() : previousCopies);
 			baseline = baseline == null ? Baseline.EMPTY : baseline;
-			expectedConfig = expectedConfig == null ? new ClientConfigJsons.ClientConfigFieldsV3()
-					: new ClientConfigJsons.ClientConfigFieldsV3(expectedConfig);
-			logicalConfig = logicalConfig == null ? new ClientConfigJsons.ClientConfigFieldsV3()
-					: new ClientConfigJsons.ClientConfigFieldsV3(logicalConfig);
-			plannedConfig = plannedConfig == null ? new ClientConfigJsons.ClientConfigFieldsV3()
-					: new ClientConfigJsons.ClientConfigFieldsV3(plannedConfig);
+			planInputs = planInputs == null ? new PlanInputs() : planInputs;
 		}
 
 		/** An observation with only its identity set; every other part starts empty. */
@@ -218,9 +210,7 @@ public final class ClientGenerationDiff {
 		/** This observation with every part kept, for a later step that replaces a few by name. */
 		Builder toBuilder() {
 			Builder builder = builder(verdict, target, installed, active, pending);
-			builder.expectedConfig = expectedConfig;
-			builder.logicalConfig = logicalConfig;
-			builder.plannedConfig = plannedConfig;
+			builder.planInputs = planInputs;
 			builder.files = files;
 			builder.sameFiles = sameFiles;
 			builder.targetItems = targetItems;
@@ -243,9 +233,7 @@ public final class ClientGenerationDiff {
 			private ModpackJsons.ModpackContentFields installed;
 			private ClientStorageJsons.ClientGenerationStateFields active;
 			private PendingUpdateView pending;
-			private ClientConfigJsons.ClientConfigFieldsV3 expectedConfig;
-			private ClientConfigJsons.ClientConfigFieldsV3 logicalConfig;
-			private ClientConfigJsons.ClientConfigFieldsV3 plannedConfig;
+			private PlanInputs planInputs;
 			private Map<FileKey, FileState> files;
 			private Map<FileKey, FileKey> sameFiles;
 			private Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems;
@@ -262,13 +250,8 @@ public final class ClientGenerationDiff {
 
 			private Builder() {}
 
-			Builder configs(
-					ClientConfigJsons.ClientConfigFieldsV3 expected,
-					ClientConfigJsons.ClientConfigFieldsV3 logical,
-					ClientConfigJsons.ClientConfigFieldsV3 planned) {
-				this.expectedConfig = expected;
-				this.logicalConfig = logical;
-				this.plannedConfig = planned;
+			Builder planInputs(PlanInputs planInputs) {
+				this.planInputs = planInputs;
 				return this;
 			}
 
@@ -334,16 +317,14 @@ public final class ClientGenerationDiff {
 
 			Result build() {
 				return new Result(
-						verdict, target, installed, active, expectedConfig, logicalConfig, plannedConfig, pending,
-						files, sameFiles, targetItems, installedItems, drift, objects, mods, overlay, installedOverlay,
-						previousCopies, selection, baseline, projectionChanged);
+						verdict, target, installed, active, planInputs, pending, files, sameFiles, targetItems,
+						installedItems, drift, objects, mods, overlay, installedOverlay, previousCopies, selection,
+						baseline, projectionChanged);
 			}
 		}
 
 		/** Assembles the pure planner input from this one observation; the caller adds switch consequences and file-slot checks. */
-		public UpdatePlanner.Input plannerInput(
-				ClientConfigJsons.ClientConfigFieldsV3 planned,
-				ExistingMods existingMods) {
+		public UpdatePlanner.Input plannerInput(ExistingMods existingMods) {
 			return UpdatePlanner.Input.builder(installed, target, files)
 					.forceCopyServicePaths(mods.forceCopyServices())
 					.targetMods(mods.targetMods())
@@ -351,7 +332,7 @@ public final class ClientGenerationDiff {
 					.previousNestedCopies(previousCopies)
 					.nestedCandidates(mods.nestedCandidates())
 					.selection(selection)
-					.plannedClientConfig(planned)
+					.planInputs(planInputs)
 					.existingMods(existingMods)
 					.owed(pending.owed())
 					.sameFiles(sameFiles)
@@ -362,8 +343,8 @@ public final class ClientGenerationDiff {
 		}
 
 		/** Assembles the removal planner input; the baseline was observed before reconcile, as removal requires. */
-		public UpdatePlanner.RemovalInput removalInput(ClientConfigJsons.ClientConfigFieldsV3 planned) {
-			return UpdatePlanner.RemovalInput.builder(installed, files, planned)
+		public UpdatePlanner.RemovalInput removalInput() {
+			return UpdatePlanner.RemovalInput.builder(installed, files)
 					.baseline(baseline.priorGameDir(), baseline.availableObjectHashes())
 					.owed(pending.owed())
 					.sameFiles(sameFiles)
@@ -510,36 +491,27 @@ public final class ClientGenerationDiff {
 			Mode mode) throws IOException {
 		Objects.requireNonNull(storage, "storage");
 		FileCache cache = storage.identity().files;
-		ClientConfigJsons.ClientConfigFieldsV3 config = currentConfig == null
-				? new ClientConfigJsons.ClientConfigFieldsV3()
-				: new ClientConfigJsons.ClientConfigFieldsV3(currentConfig);
+		PlanInputs planInputs = PlanInputs.of(currentConfig);
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
 		ModpackJsons.ModpackContentFields committed = committed(
 				storage, active, mode == Mode.OBJECTS || mode == Mode.VERDICT);
 		ModpackJsons.ModpackContentFields target = selectedTarget == null ? null : selectedTarget.flatTarget();
 		ModpackJsons.ModpackContentFields installed = pending.installed(committed);
-		ClientConfigJsons.ClientConfigFieldsV3 expectedConfig = TomlConfigs
-				.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
-		ClientConfigJsons.ClientConfigFieldsV3 logicalConfig = pending.logicalConfig(config, expectedConfig);
-		ClientConfigJsons.ClientConfigFieldsV3 plannedConfig = new ClientConfigJsons.ClientConfigFieldsV3(
-				logicalConfig);
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = target == null ? Map.of()
 				: publishedItems(target);
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> installedItems = publishedItems(installed);
 		Map<FileKey, FileState> files = new LinkedHashMap<>();
 		if (mode == Mode.OBJECTS) {
 			return Result.builder(Verdict.CURRENT, target, installed, active, pending)
-					.configs(expectedConfig, logicalConfig, plannedConfig)
+					.planInputs(planInputs)
 					.items(targetItems, installedItems)
 					.objects(census(storage, targetItems, installedItems, Baseline.EMPTY, Set.of(), pending))
 					.build();
 		}
 		if (mode == Mode.VERDICT) {
 			return verdict(
-					storage, cache, target, installed, active, expectedConfig, logicalConfig, plannedConfig, pending,
-					targetItems, installedItems, files);
+					storage, cache, target, installed, active, planInputs, pending, targetItems, installedItems, files);
 		}
 
 		for (var entry : readProjection(storage, active, installed, pending).entrySet()) {
@@ -618,7 +590,7 @@ public final class ClientGenerationDiff {
 					baseline.availableObjectHashes(), deselected);
 		}
 		return Result.builder(Verdict.CURRENT, target, installed, active, pending)
-				.configs(expectedConfig, logicalConfig, plannedConfig)
+				.planInputs(planInputs)
 				.items(targetItems, installedItems)
 				.files(files)
 				.drift(drift)
@@ -637,9 +609,7 @@ public final class ClientGenerationDiff {
 			ModpackJsons.ModpackContentFields target,
 			ModpackJsons.ModpackContentFields installed,
 			ClientStorageJsons.ClientGenerationStateFields active,
-			ClientConfigJsons.ClientConfigFieldsV3 expectedConfig,
-			ClientConfigJsons.ClientConfigFieldsV3 logicalConfig,
-			ClientConfigJsons.ClientConfigFieldsV3 plannedConfig,
+			PlanInputs planInputs,
 			PendingUpdateView pending,
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems,
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> installedItems,
@@ -661,7 +631,7 @@ public final class ClientGenerationDiff {
 		Verdict verdict = projectionPresent ? evaluate(active, target, files, projection) : Verdict.UPDATE;
 		boolean projectionChanged = verdict == Verdict.UPDATE && tokenMatches(installed, target);
 		return Result.builder(verdict, target, installed, active, pending)
-				.configs(expectedConfig, logicalConfig, plannedConfig)
+				.planInputs(planInputs)
 				.items(targetItems, installedItems)
 				.files(files)
 				.drift(drift(installedItems, files))

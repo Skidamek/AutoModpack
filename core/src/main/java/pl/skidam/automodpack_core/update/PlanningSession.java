@@ -16,7 +16,6 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
@@ -196,7 +195,6 @@ final class PlanningSession {
 	UpdatePlan finalState(
 			String modpackId,
 			PackTarget packTarget,
-			ClientConfigFieldsV3 plannedClientConfig,
 			Map<FileKey, FileState> originalFiles,
 			Map<String, ModpackContentItem> targetItems,
 			OwnershipLedger ledger,
@@ -220,7 +218,7 @@ final class PlanningSession {
 				})
 				.toList();
 		return new UpdatePlan(
-				modpackId, packTarget, rows, plannedClientConfig, restartReasons,
+				modpackId, packTarget, rows, restartReasons,
 				conflicts.stream().sorted(Comparator.comparing(Conflict::conflictId)).toList(), consequences(
 						work(), originalFiles, targetItems, ledger, restartReasons, removal, priorGameDir, this::file));
 	}

@@ -33,7 +33,7 @@ class ModpackUpdateCheckTest {
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "config/durw/cache.db", "config", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(
-				target, new ClientConfigJsons.ClientConfigFieldsV3(),
+				target,
 				List.of(
 						PlanRows.operation(
 								Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash,

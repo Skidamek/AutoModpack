@@ -10,8 +10,6 @@ import java.util.Map;
 import java.util.Set;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.fs.ForceProfile;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -87,11 +85,10 @@ final class UpdateTestFixtures {
 
 	static UpdatePlan plan(
 			SelectedModpackTarget target,
-			ClientConfigJsons.ClientConfigFieldsV3 config,
 			List<? extends UpdatePlan.FileEdit> operations,
 			List<? extends UpdatePlan.FileEdit> finalState) {
 		return plan(
-				target.manifest().modpackId(), target.packTarget(), operations, finalState, config,
+				target.manifest().modpackId(), target.packTarget(), operations, finalState,
 				Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(), List.of(), List.of(),
 				ChangeSet.empty());
 	}
@@ -99,15 +96,7 @@ final class UpdateTestFixtures {
 	static UpdatePlan plan(
 			SelectedModpackTarget target,
 			List<? extends UpdatePlan.FileEdit> operations,
-			List<? extends UpdatePlan.FileEdit> finalState) {
-		return plan(target, new ClientConfigJsons.ClientConfigFieldsV3(), operations, finalState);
-	}
-
-	static UpdatePlan plan(
-			SelectedModpackTarget target,
-			List<? extends UpdatePlan.FileEdit> operations,
 			List<? extends UpdatePlan.FileEdit> finalState,
-			ClientConfigJsons.ClientConfigFieldsV3 config,
 			Set<UpdatePlan.RestartReason> restartReasons,
 			List<? extends UpdatePlan.FileEdit> preservations,
 			List<? extends UpdatePlan.FileEdit> baselineCaptures,
@@ -115,7 +104,7 @@ final class UpdateTestFixtures {
 			List<UpdatePlan.NestedCopy> generatedCopies,
 			ChangeSet consequences) {
 		return plan(
-				target.manifest().modpackId(), target.packTarget(), operations, finalState, config, restartReasons,
+				target.manifest().modpackId(), target.packTarget(), operations, finalState, restartReasons,
 				preservations, baselineCaptures, conflicts, generatedCopies, consequences);
 	}
 
@@ -124,7 +113,6 @@ final class UpdateTestFixtures {
 			PackTarget packTarget,
 			List<? extends UpdatePlan.FileEdit> operations,
 			List<? extends UpdatePlan.FileEdit> finalState,
-			ClientConfigJsons.ClientConfigFieldsV3 config,
 			Set<UpdatePlan.RestartReason> restartReasons,
 			List<? extends UpdatePlan.FileEdit> preservations,
 			List<? extends UpdatePlan.FileEdit> baselineCaptures,
@@ -170,7 +158,7 @@ final class UpdateTestFixtures {
 						Comparator.comparingInt((UpdatePlan.FileEdit row) -> row.root().ordinal())
 								.thenComparing(UpdatePlan.FileEdit::relativePath))
 				.toList();
-		return new UpdatePlan(modpackId, packTarget, ordered, config, restartReasons, conflicts, consequences);
+		return new UpdatePlan(modpackId, packTarget, ordered, restartReasons, conflicts, consequences);
 	}
 
 	static SelectedModpackTarget target(
@@ -219,13 +207,10 @@ final class UpdateTestFixtures {
 			UpdatePlan plan,
 			SelectedModpackTarget target,
 			GenerationJsons.OwnershipLedgerFields installedLedger) throws IOException {
-		ClientConfigJsons.ClientConfigFieldsV3 expected = TomlConfigs
-				.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 		// Every real commit is a consent moment: the fixture records the desire the same way before the transaction.
 		storage.selections().put(target.manifest().modpackId(), target.selection().intent());
 		return UpdateTransaction.create(
 				plan, target, storage.overlayDigest(target.manifest().modpackId()),
-				new PlannedAgainst(expected, installedLedger));
+				new PlannedAgainst(PlanInputs.of(storage.clientConfig().current()), installedLedger));
 	}
 }

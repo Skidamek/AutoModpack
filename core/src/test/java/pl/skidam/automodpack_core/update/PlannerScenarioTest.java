@@ -60,7 +60,7 @@ class PlannerScenarioTest {
 						.builder(
 								installed, target,
 								files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8))))
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.existingMods(ExistingMods.archive(Set.of("mods/local.jar")))
 						.build());
 	}
@@ -92,7 +92,7 @@ class PlannerScenarioTest {
 				UpdatePlanner.Input.builder(null, a, initial)
 						.targetMods(List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")))
 						.standardMods(List.of(mod("mods/local.jar", local, "local")))
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.build());
 		Map<FileKey, FileState> afterA = projectedFiles(first);
 		UpdatePlan second = UpdatePlanner.plan(
@@ -100,14 +100,14 @@ class PlannerScenarioTest {
 						.targetMods(List.of(mod("mods/shared.jar", sharedB, "shared"), mod("mods/b.jar", bOnly, "b")))
 						.standardMods(List.of(mod("mods/local.jar", local, "local")))
 						.selection(new UpdatePlanner.SelectionContext("packaa1", a, aOverlay))
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.build());
 		UpdatePlan third = UpdatePlanner.plan(
 				UpdatePlanner.Input.builder(b, a, projectedFiles(second))
 						.targetMods(List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")))
 						.standardMods(List.of(mod("mods/local.jar", local, "local")))
 						.selection(new UpdatePlanner.SelectionContext("packbb1", b))
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.targetOverlay(aOverlay)
 						.build());
 
@@ -192,7 +192,7 @@ class PlannerScenarioTest {
 						.targetMods(List.of(mod("mods/server.jar", T, "r")))
 						.standardMods(List.of(mod("mods/local.jar", O, "r")))
 						.nestedCandidates(List.of(candidate))
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.build());
 		assertTrue(dropped.conflicts().stream().anyMatch(conflict -> conflict.sourcePath().equals("mods/local.jar")));
 		assertTrue(dropped.operations().stream().noneMatch(op -> op.relativePath().equals("mods/provider.jar")));
@@ -203,7 +203,7 @@ class PlannerScenarioTest {
 						.targetMods(List.of(mod("mods/other.jar", X, "unrelated")))
 						.standardMods(List.of(mod("mods/local.jar", O, "r")))
 						.nestedCandidates(List.of(candidate))
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.build());
 		FileEdit install = kept.operations()
 				.stream()
@@ -234,7 +234,7 @@ class PlannerScenarioTest {
 		UpdatePlan plan = UpdatePlanner.plan(
 				UpdatePlanner.Input.builder(installed, target, files)
 						.selection(new UpdatePlanner.SelectionContext(installed.modpackId, installed, rows))
-						.plannedClientConfig(config())
+						.planInputs(config())
 						.targetOverlay(rows)
 						.build());
 		assertTrue(
@@ -279,7 +279,7 @@ class PlannerScenarioTest {
 		files.put(new FileKey(Root.GAME_DIR, duplicate), state(X, 4));
 		UpdatePlan update = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
 		UpdatePlan removal = UpdatePlanner
-				.planRemoval(UpdatePlanner.RemovalInput.builder(previous, files, config()).owed(owed).build());
+				.planRemoval(UpdatePlanner.RemovalInput.builder(previous, files).owed(owed).build());
 		files.put(new FileKey(Root.GAME_DIR, duplicate), state(T, 4));
 		UpdatePlan playerReplacedIt = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
 		for (UpdatePlan plan : List.of(update, removal)) {

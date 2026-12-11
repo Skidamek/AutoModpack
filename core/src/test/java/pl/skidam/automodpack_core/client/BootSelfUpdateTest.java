@@ -26,8 +26,6 @@ import org.junit.jupiter.api.io.TempDir;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.Durable;
@@ -44,6 +42,7 @@ import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
+import pl.skidam.automodpack_core.update.PlanInputs;
 import pl.skidam.automodpack_core.update.PlanRows;
 import pl.skidam.automodpack_core.update.PlannedAgainst;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
@@ -143,14 +142,11 @@ class BootSelfUpdateTest {
 							PlanRows.operation(
 									UpdatePlan.Root.PROJECTION, "config/a.txt", UpdatePlan.OperationType.INSTALL_OBJECT,
 									hash, 5L, null)),
-					new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK),
-					List.of(), ChangeSet.empty());
-			ClientConfigJsons.ClientConfigFieldsV3 expectedConfig = TomlConfigs
-					.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-					.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
+					Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), ChangeSet.empty());
 			new UpdateJournal(storage).write(
 					UpdateTransaction.create(
-							plan, target, storage.overlayDigest(modpackId), new PlannedAgainst(expectedConfig, null)));
+							plan, target, storage.overlayDigest(modpackId),
+							new PlannedAgainst(PlanInputs.of(storage.clientConfig().current()), null)));
 
 			storage.selections().remove(modpackId);
 			BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();

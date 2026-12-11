@@ -18,8 +18,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -214,13 +212,10 @@ public final class OfflineRepair {
 	/** One durable REPAIR transaction: the pinned generation, the plan's exact rows, and the current player choices. */
 	private void commitRepair(Analysis current, List<UpdatePlan.FileEdit> rows) throws IOException {
 		SelectedModpackTarget target = current.prepared().request().activeTarget();
-		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs
-				.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 		UpdatePlan plan = new UpdatePlan(
-				current.prepared().modpackId(), target.packTarget(), rows, config, Set.of(), List.of(),
-				ChangeSet.empty());
-		PlannedAgainst plannedAgainst = new PlannedAgainst(config, target.document().ownershipLedger().toFields());
+				current.prepared().modpackId(), target.packTarget(), rows, Set.of(), List.of(), ChangeSet.empty());
+		PlannedAgainst plannedAgainst = new PlannedAgainst(
+				PlanInputs.of(storage.clientConfig().current()), target.document().ownershipLedger().toFields());
 		String overlayDigest = storage.overlayDigest(target.manifest().modpackId());
 		UpdateTransaction transaction = UpdateTransaction.createRepair(plan, target, overlayDigest, plannedAgainst);
 		new UpdateCommit(storage, probe).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null))

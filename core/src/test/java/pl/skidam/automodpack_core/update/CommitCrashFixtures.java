@@ -111,8 +111,17 @@ abstract class CommitCrashFixtures {
 		return new UpdateCommit(storage);
 	}
 
-	static ClientConfigJsons.ClientConfigFieldsV3 clientConfig() {
-		return new ClientConfigJsons.ClientConfigFieldsV3();
+	static PlanInputs planInputs() {
+		return new PlanInputs();
+	}
+
+	/** Changes a setting the plan reads the way the settings screens save one: in memory and on disk. */
+	static void changePlanInputs(ClientStorage storage) {
+		storage.clientConfig().commit(current -> {
+			ClientConfigJsons.ClientConfigFieldsV3 changed = new ClientConfigJsons.ClientConfigFieldsV3(current);
+			changed.syncVersions = !changed.syncVersions;
+			return changed;
+		});
 	}
 
 	static String store(ClientStorage storage, byte[] bytes) throws Exception {

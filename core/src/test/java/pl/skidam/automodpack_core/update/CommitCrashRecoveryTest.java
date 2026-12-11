@@ -20,8 +20,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -214,7 +212,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 								Root.PROJECTION, "config/durw/cache.db", true, expectedHash, expectedBytes.length),
 						PlanRows.projected(
 								Root.GAME_DIR, "config/durw/cache.db", true, expectedHash, expectedBytes.length)),
-				clientConfig(), Set.of(), List.of(),
+				Set.of(), List.of(),
 				List.of(
 						PlanRows.baseline(
 								Root.GAME_DIR, "config/durw/cache.db", plannedHash, plannedBytes.length, false)),
@@ -319,7 +317,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 								Root.PROJECTION, "config/locked.bin", true, expectedHash, expectedBytes.length),
 						PlanRows.projected(
 								Root.GAME_DIR, "config/locked.bin", true, expectedHash, expectedBytes.length)),
-				clientConfig(), Set.of(), List.of(),
+				Set.of(), List.of(),
 				List.of(PlanRows.baseline(Root.GAME_DIR, "config/locked.bin", plannedHash, plannedBytes.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
@@ -449,10 +447,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 				.target(storage, "mods/refused.jar", "mod", false, hash, bytes.length);
 		UpdateTransaction pending = UpdateTestFixtures
 				.createTransaction(storage, projectionPlan(target, "mods/refused.jar", bytes), target);
-		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(
-				pending.expectedClientConfig);
-		newer.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class);
+		changePlanInputs(storage);
 		new UpdateJournal(storage).write(pending);
 		AtomicInteger rebuilds = new AtomicInteger();
 
@@ -485,10 +480,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		UpdatePlan stillDriftedPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, null);
 		UpdatePlan settledPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, playerHash);
 		UpdateTransaction pending = UpdateTestFixtures.createTransaction(storage, pendingPlan, target);
-		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(
-				pending.expectedClientConfig);
-		newer.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class);
+		changePlanInputs(storage);
 		new UpdateJournal(storage).write(pending);
 		AtomicInteger rebuilds = new AtomicInteger();
 
@@ -538,7 +530,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 								Root.GAME_DIR, "config/first.properties", true, configHash, configBytes.length),
 						PlanRows.projected(
 								Root.GAME_DIR, "config/later.properties", true, laterHash, laterBytes.length)),
-				clientConfig(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(),
+				Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(),
 				List.of(
 						PlanRows.baseline(Root.GAME_DIR, "config/first.properties", "", -1, true),
 						PlanRows.baseline(
@@ -554,7 +546,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 			byte[] expectedBytes,
 			String playerHash) {
 		return UpdateTestFixtures.plan(
-				target, clientConfig(), List
+				target, List
 						.of(
 								PlanRows.operation(
 										Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash,

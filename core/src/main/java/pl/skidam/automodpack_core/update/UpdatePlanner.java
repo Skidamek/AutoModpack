@@ -21,7 +21,6 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
 import pl.skidam.automodpack_core.loader.PinnedMods;
@@ -59,7 +58,7 @@ public final class UpdatePlanner {
 			List<NestedCopy> previousNestedCopies,
 			List<NestedCandidate> nestedCandidates,
 			SelectionContext selection,
-			ClientConfigFieldsV3 plannedClientConfig,
+			PlanInputs planInputs,
 			ExistingMods existingMods,
 			Owed owed,
 			Map<FileKey, FileKey> sameFiles,
@@ -108,7 +107,7 @@ public final class UpdatePlanner {
 			private List<NestedCopy> previousNestedCopies = List.of();
 			private List<NestedCandidate> nestedCandidates = List.of();
 			private SelectionContext selection;
-			private ClientConfigFieldsV3 plannedClientConfig;
+			private PlanInputs planInputs;
 			private ExistingMods existingMods = ExistingMods.NONE;
 			private Owed owed = Owed.NOTHING;
 			private Map<FileKey, FileKey> sameFiles = Map.of();
@@ -153,8 +152,8 @@ public final class UpdatePlanner {
 				return this;
 			}
 
-			public Builder plannedClientConfig(ClientConfigFieldsV3 config) {
-				this.plannedClientConfig = config;
+			public Builder planInputs(PlanInputs inputs) {
+				this.planInputs = inputs;
 				return this;
 			}
 
@@ -194,8 +193,8 @@ public final class UpdatePlanner {
 			public Input build() {
 				return new Input(
 						installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-						previousNestedCopies, nestedCandidates, selection, plannedClientConfig, existingMods, owed,
-						sameFiles, targetItems, installedItems, targetOverlay);
+						previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, owed, sameFiles,
+						targetItems, installedItems, targetOverlay);
 			}
 		}
 	}
@@ -272,7 +271,6 @@ public final class UpdatePlanner {
 			Map<String, InstanceTree.TrackedFile> priorGameDir,
 			Map<FileKey, FileState> files,
 			Set<String> availableBaselineObjects,
-			ClientConfigFieldsV3 plannedClientConfig,
 			Owed owed,
 			Map<FileKey, FileKey> sameFiles,
 			ClientOverlaySnapshot installedOverlay) {
@@ -286,28 +284,22 @@ public final class UpdatePlanner {
 		}
 
 		/** A removal of {@code installedManifest} over {@code files}; every other field starts empty. */
-		public static Builder builder(
-				ModpackContentFields installedManifest,
-				Map<FileKey, FileState> files,
-				ClientConfigFieldsV3 plannedClientConfig) {
-			return new Builder(installedManifest, files, plannedClientConfig);
+		public static Builder builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files) {
+			return new Builder(installedManifest, files);
 		}
 
 		public static final class Builder {
 			private final ModpackContentFields installedManifest;
 			private final Map<FileKey, FileState> files;
-			private final ClientConfigFieldsV3 plannedClientConfig;
 			private Map<String, InstanceTree.TrackedFile> priorGameDir = Map.of();
 			private Set<String> availableBaselineObjects = Set.of();
 			private Owed owed = Owed.NOTHING;
 			private Map<FileKey, FileKey> sameFiles = Map.of();
 			private ClientOverlaySnapshot installedOverlay = ClientOverlaySnapshot.EMPTY;
 
-			private Builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files,
-					ClientConfigFieldsV3 plannedClientConfig) {
+			private Builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files) {
 				this.installedManifest = installedManifest;
 				this.files = files;
-				this.plannedClientConfig = plannedClientConfig;
 			}
 
 			/** The player's own game-directory files from before the pack held each path, and which of their bytes CAS still has. */
@@ -334,8 +326,8 @@ public final class UpdatePlanner {
 
 			public RemovalInput build() {
 				return new RemovalInput(
-						installedManifest, priorGameDir, files, availableBaselineObjects, plannedClientConfig, owed,
-						sameFiles, installedOverlay);
+						installedManifest, priorGameDir, files, availableBaselineObjects, owed, sameFiles,
+						installedOverlay);
 			}
 		}
 	}
@@ -349,7 +341,6 @@ public final class UpdatePlanner {
 		if (!installed.modpackId.equals(ledger.modpackId())) {
 			throw new IllegalArgumentException("Removal ledger modpack ID does not match installed modpack");
 		}
-		if (input.plannedClientConfig() == null) throw new IllegalArgumentException("Removal client config is missing");
 		PlanningSession session = new PlanningSession(input.files(), input.sameFiles());
 		Function<String, InstanceTree.TrackedFile> priorGameDir = session.byFile(input.priorGameDir());
 		session.restart(RestartReason.SELECTED_MODPACK);
@@ -399,7 +390,7 @@ public final class UpdatePlanner {
 		}
 		inheritOwed(input.owed(), Set.of(), path -> false, session);
 		return session.finalState(
-				installed.modpackId, packTarget, input.plannedClientConfig(), input.files(),
+				installed.modpackId, packTarget, input.files(),
 				installed.list == null ? Map.of() : sortedItems(installed.list), ledger, true, priorGameDir);
 	}
 
@@ -484,9 +475,8 @@ public final class UpdatePlanner {
 		inheritOwed(
 				input.owed(), targetItems.keySet(), path -> pinnedLiveMod(listedPins, standardModsByPath, path),
 				session);
-		return session.finalState(
-				target.modpackId, packTarget, input.plannedClientConfig(), input.files(), targetItems, ledger, false,
-				path -> null);
+		return session
+				.finalState(target.modpackId, packTarget, input.files(), targetItems, ledger, false, path -> null);
 	}
 
 	/**
@@ -945,8 +935,7 @@ public final class UpdatePlanner {
 	}
 
 	private static Set<String> listedPins(Input input) {
-		return input.plannedClientConfig() == null ? Set.of()
-				: PinnedMods.index(input.plannedClientConfig().pinnedModIds);
+		return input.planInputs() == null ? Set.of() : PinnedMods.index(input.planInputs().pinnedModIds);
 	}
 
 	private static Set<String> lowercase(Collection<String> values) {

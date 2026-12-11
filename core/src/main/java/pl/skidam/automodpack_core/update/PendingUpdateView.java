@@ -13,7 +13,6 @@ import java.util.TreeSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -157,25 +156,6 @@ public final class PendingUpdateView {
 	public LauncherVersionSwapper.Switch owedLauncherSwitch(ModpackJsons.ModpackContentFields target) {
 		UpdateTransaction pending = pending();
 		return !started() || pending == null ? null : pending.plan().launcherSwitch(target);
-	}
-
-	/**
-	 * Rebases the persisted settings on the pending transaction. Planned values win only while their preconditions still
-	 * match, so edits made while the game stayed open cannot be reverted.
-	 */
-	public ClientConfigJsons.ClientConfigFieldsV3 logicalConfig(
-			ClientConfigJsons.ClientConfigFieldsV3 current,
-			ClientConfigJsons.ClientConfigFieldsV3 persisted) throws IOException {
-		Objects.requireNonNull(current, "current config");
-		Objects.requireNonNull(persisted, "persisted config");
-		UpdateTransaction pending = pending();
-		if (pending == null || pending.plan().plannedClientConfig() == null) {
-			return new ClientConfigJsons.ClientConfigFieldsV3(current);
-		}
-		if (pending.expectedClientConfig == null) {
-			throw new IOException("Pending client configuration precondition is missing");
-		}
-		return persisted.rebase(pending.expectedClientConfig, pending.plan().plannedClientConfig());
 	}
 
 	private static UpdatePlan.FileState state(UpdatePlan.Content content) {

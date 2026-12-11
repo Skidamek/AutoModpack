@@ -14,7 +14,6 @@ import java.util.TreeSet;
 import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
@@ -59,15 +58,14 @@ final class ApplyPlan {
 		void awaitSourceLookup() throws InterruptedException;
 	}
 
-	/** The built plan plus the observed state and ownership proofs the commit needs; {@code installed}/{@code logicalConfig} are the review's inputs. */
+	/** The built plan plus the observed state and ownership proofs the commit needs; {@code installed} is the review's input. */
 	record PreparedPlan(
 			UpdatePlan plan,
 			Map<FileKey, FileState> originalFiles,
 			Map<String, FileState> unownedLocalMods,
 			String overlayDigest,
 			PlannedAgainst plannedAgainst,
-			ModpackJsons.ModpackContentFields installed,
-			ClientConfigJsons.ClientConfigFieldsV3 logicalConfig) {
+			ModpackJsons.ModpackContentFields installed) {
 		PreparedPlan {
 			originalFiles = Map.copyOf(originalFiles);
 			unownedLocalMods = Map.copyOf(unownedLocalMods);
@@ -82,13 +80,11 @@ final class ApplyPlan {
 			UpdatePlan plan,
 			ModpackJsons.ModpackContentFields installed,
 			SelectionIntent expectedPriorIntent,
-			ClientConfigJsons.ClientConfigFieldsV3 plannedConfig,
 			PlannedAgainst plannedAgainst,
 			GroupSelection selection) {
 		Removal {
 			Objects.requireNonNull(plan, "plan");
 			Objects.requireNonNull(installed, "installed");
-			Objects.requireNonNull(plannedConfig, "plannedConfig");
 			plannedAgainst = Objects.requireNonNull(plannedAgainst, "plannedAgainst");
 		}
 	}
@@ -130,11 +126,11 @@ final class ApplyPlan {
 			ExistingMods localMods,
 			ClientGenerationDiff.Result observed,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
-		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), localMods));
+		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(localMods));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
 				plan, LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.pending(),
-				observed.installed(), observed.logicalConfig().syncVersions, launcherVersionKnown);
+				observed.installed(), observed.planInputs().syncVersions, launcherVersionKnown);
 		return new PreparedPlan(
 				plan, observed.files(),
 				UnownedLocalMods.of(
@@ -142,10 +138,10 @@ final class ApplyPlan {
 						storage.clientConfig().current()),
 				observed.overlay().digest(),
 				new PlannedAgainst(
-						observed.expectedConfig(),
+						observed.planInputs(),
 						observed.installed() == null ? null : observed.installed().ownershipLedger,
 						observed.pending().transactionId()),
-				observed.installed(), observed.logicalConfig());
+				observed.installed());
 	}
 
 	Removal prepareRemoval() throws Exception {
@@ -155,17 +151,17 @@ final class ApplyPlan {
 			throw new IOException("Active modpack generation state is missing");
 		}
 		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
-		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(reconciled.plannedConfig()));
+		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput());
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
-				plan, null, reconciled.pending(), reconciled.installed(), reconciled.logicalConfig().syncVersions,
+				plan, null, reconciled.pending(), reconciled.installed(), reconciled.planInputs().syncVersions,
 				PrismMeta::isVersionResolvable);
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId)
 				.orElse(null);
 		return new Removal(
-				plan, reconciled.installed(), prior, reconciled.plannedConfig(),
+				plan, reconciled.installed(), prior,
 				new PlannedAgainst(
-						reconciled.expectedConfig(), reconciled.installed().ownershipLedger,
+						reconciled.planInputs(), reconciled.installed().ownershipLedger,
 						reconciled.pending().transactionId()),
 				removalSelection(reconciled.installed(), prior));
 	}

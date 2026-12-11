@@ -3,6 +3,8 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -16,11 +18,16 @@ import java.nio.file.NotDirectoryException;
 import java.nio.file.NotLinkException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
@@ -45,27 +52,66 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * Pending-update views, planner outcome compatibility, and the durable client state around a commit.
  */
 class CommitCrashClientStateTest extends CommitCrashFixtures {
-	@Test
-	void clientConfigurationDriftRequestsAReplanWithoutOverwritingTheNewSettings() throws Exception {
+	/**
+	 * Every client setting, flipped the way a settings screen saves it between planning and commit: a setting the plan
+	 * reads asks for a replan, any other is a preference that neither blocks the commit nor gets reverted by it.
+	 */
+	@ParameterizedTest
+	@MethodSource("clientSettings")
+	void aSettingSavedAfterPlanningBlocksTheCommitOnlyWhenThePlanReadsIt(String setting) throws Exception {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("config-drift");
 		String hash = store(storage, bytes);
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "mods/config-drift.jar", "mod", false, hash, bytes.length);
-		UpdatePlan plan = projectionPlan(target, "mods/config-drift.jar", bytes);
-		ClientConfigJsons.ClientConfigFieldsV3 expected = new ClientConfigJsons.ClientConfigFieldsV3();
-		TomlConfigs.save(storage.clientConfigFile(), expected, ClientConfigJsons.ClientConfigFieldsV3.class);
-		UpdateTransaction transaction = UpdateTransaction.create(
-				plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, null));
-		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(expected);
-		newer.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class);
+		UpdateTransaction transaction = UpdateTestFixtures
+				.createTransaction(storage, projectionPlan(target, "mods/config-drift.jar", bytes), target);
+		Field field = ClientConfigJsons.ClientConfigFieldsV3.class.getField(setting);
+		ClientConfigJsons.ClientConfigFieldsV3 saved = storage.clientConfig().commit(current -> {
+			ClientConfigJsons.ClientConfigFieldsV3 changed = new ClientConfigJsons.ClientConfigFieldsV3(current);
+			flip(field, changed);
+			return changed;
+		});
 
-		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, transaction, target));
-		assertFalse(
-				TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-						.orElseThrow().playMusic);
-		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
+		UpdateCommit.Outcome outcome = commit(storage, transaction, target);
+
+		boolean planInput = !PlanInputs.of(saved).equals(transaction.planInputs);
+		assertEquals(Set.of("pinnedModIds", "syncVersions").contains(setting), planInput, setting);
+		if (planInput) {
+			assertInstanceOf(UpdateCommit.ReplanRequired.class, outcome, setting);
+			assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
+		} else {
+			assertInstanceOf(UpdateCommit.Applied.class, outcome, setting);
+			assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		}
+		assertEquals(saved, storage.clientConfig().current(), setting);
+		assertEquals(
+				saved, TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+						.orElseThrow(),
+				setting);
+	}
+
+	static Stream<String> clientSettings() {
+		return Arrays.stream(ClientConfigJsons.ClientConfigFieldsV3.class.getFields())
+				.filter(field -> !Modifier.isStatic(field.getModifiers()))
+				.map(Field::getName);
+	}
+
+	private static void flip(Field field, ClientConfigJsons.ClientConfigFieldsV3 config) {
+		Class<?> type = field.getType();
+		try {
+			if (type == boolean.class) {
+				field.setBoolean(config, !field.getBoolean(config));
+			} else if (type == int.class) {
+				field.setInt(config, field.getInt(config) + 1);
+			} else if (type == List.class) {
+				field.set(config, new ArrayList<>(List.of("sodium")));
+			} else {
+				fail("No flip for client setting " + field.getName() + " of type " + type);
+			}
+		} catch (IllegalAccessException e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	@Test
@@ -143,31 +189,6 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void usesPendingPlannedSelectionAsTheLogicalConfigurationBase() throws Exception {
-		ClientStorage storage = storage();
-		byte[] bytes = bytes("pending-selection");
-		String hash = store(storage, bytes);
-		ModpackJsons.CompleteModpackContentFields fields = UpdateTestFixtures
-				.fields("mods/pending-selection.jar", "mod", false, hash, bytes.length);
-		fields.modpackId = "def5678";
-		PackDocument record = TestPacks.document(GroupManifestValidator.validate(fields));
-		TestPacks.stageGeneration(storage, record);
-		SelectedModpackTarget target = SelectedModpackTarget
-				.prepare(record, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		UpdatePlan plan = projectionPlan(target, "mods/pending-selection.jar", bytes);
-		plan.plannedClientConfig().syncVersions = false;
-		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
-		ClientConfigJsons.ClientConfigFieldsV3 current = new ClientConfigJsons.ClientConfigFieldsV3();
-		transaction.expectedClientConfig = new ClientConfigJsons.ClientConfigFieldsV3(current);
-		current.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class);
-		new UpdateJournal(storage).write(transaction);
-
-		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current, current).syncVersions);
-		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current, current).playMusic);
-	}
-
-	@Test
 	void oneProjectionObservationAnswersEveryQuestionAboutTheSameJournal() throws Exception {
 		ClientStorage storage = storage();
 		byte[] liveBytes = bytes("observed-projection");
@@ -231,7 +252,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 										new UpdatePlan.ModInfo(
 												"mods/local-sodium.jar", localHash, localBytes.length, "1.0.0",
 												Set.of("sodium"), Set.of())))
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.build());
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
@@ -258,7 +279,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 								Map.of(
 										new UpdatePlan.FileKey(Root.GAME_DIR, "mods/shared.jar"),
 										new UpdatePlan.FileState(localHash, localBytes.length, true)))
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.existingMods(ExistingMods.archive(Set.of("mods/shared.jar")))
 						.build());
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
@@ -277,7 +298,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		SelectedModpackTarget installed = twoFileTarget(
 				storage, "mods/keep.jar", "mods/gone.jar", keepHash, keepBytes.length, goneHash, goneBytes.length);
 		UpdatePlan installedPlan = UpdateTestFixtures.plan(
-				installed, clientConfig(),
+				installed,
 				List.of(
 						PlanRows.operation(
 								Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash,
@@ -301,7 +322,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 								Map.of(
 										new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
 										new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState))
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.build());
 		assertTrue(
 				first.files()
@@ -315,7 +336,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 						.builder(
 								installed.flatTarget(), next.flatTarget(),
 								Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState))
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.build());
 		assertTrue(first.sameOutcome(rebuilt));
 	}
@@ -342,7 +363,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 								Map.of(
 										new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
 										new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState))
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.build());
 		assertTrue(
 				first.files()
@@ -356,7 +377,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 						.builder(
 								installed.flatTarget(), installed.flatTarget(),
 								Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState))
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.build());
 		assertNotEquals(first.files(), rebuilt.files());
 		assertTrue(first.sameOutcome(rebuilt));
@@ -416,7 +437,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 
 		assertInstanceOf(
 				UpdateCommit.Applied.class,
-				commit(storage, UpdateTestFixtures.plan(target, clientConfig(), operations, finalState), target));
+				commit(storage, UpdateTestFixtures.plan(target, operations, finalState), target));
 		Path live = storage.gameDirectory().resolve("config/settings.json");
 		assertEquals(
 				editedHash,
@@ -464,7 +485,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		UpdatePlan switchPlan = UpdatePlanner.plan(
 				UpdatePlanner.Input.builder(installed.flatTarget(), target.flatTarget(), files)
 						.selection(selection)
-						.plannedClientConfig(clientConfig())
+						.planInputs(planInputs())
 						.build());
 
 		FileEdit preserved = PlanRows.preservations(switchPlan).get(0);
@@ -509,7 +530,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				new UpdatePlan.FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()),
 				new UpdatePlan.FileState(generatedHash, generatedBytes.length, true));
 		UpdatePlan removal = UpdatePlanner
-				.planRemoval(UpdatePlanner.RemovalInput.builder(target.flatTarget(), files, clientConfig()).build());
+				.planRemoval(UpdatePlanner.RemovalInput.builder(target.flatTarget(), files).build());
 		assertEquals(
 				List.of(
 						PlanRows.preservation(
@@ -518,7 +539,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				PlanRows.preservations(removal));
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(
 				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(target.manifest().modpackId()),
-				new PlannedAgainst(clientConfig(), target.flatTarget().ownershipLedger));
+				new PlannedAgainst(planInputs(), target.flatTarget().ownershipLedger));
 		storage.selections().remove(target.manifest().modpackId());
 		ImmutableFiles.deleteIfExists(storage.objectFile(hash));
 
@@ -555,12 +576,12 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/committed-removal.jar"),
 				new UpdatePlan.FileState(removedHash, removedBytes.length, true));
 		UpdatePlan removal = UpdatePlanner
-				.planRemoval(UpdatePlanner.RemovalInput.builder(removed.flatTarget(), files, clientConfig()).build());
+				.planRemoval(UpdatePlanner.RemovalInput.builder(removed.flatTarget(), files).build());
 		storage.selections().put(removedId, expected);
 		OverlayRows.putLegacy(storage, removedId, "config/removed-state.txt", removedHash, removedBytes.length);
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(
 				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(removedId),
-				new PlannedAgainst(clientConfig(), removed.flatTarget().ownershipLedger));
+				new PlannedAgainst(planInputs(), removed.flatTarget().ownershipLedger));
 		Path connection = storage.connectionFile(removedId);
 		Files.createDirectories(connection.getParent());
 		Files.writeString(connection, "{}", StandardCharsets.UTF_8);
@@ -628,7 +649,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				new UpdatePlan.FileState(hash, bytes.length, true), new UpdatePlan.FileKey(Root.GAME_DIR, managedPath),
 				new UpdatePlan.FileState(hash, bytes.length, true));
 		UpdatePlan deactivation = UpdatePlanner
-				.planRemoval(UpdatePlanner.RemovalInput.builder(target.flatTarget(), files, clientConfig()).build());
+				.planRemoval(UpdatePlanner.RemovalInput.builder(target.flatTarget(), files).build());
 
 		assertInstanceOf(
 				UpdateCommit.Applied.class, commits
@@ -639,7 +660,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 														deactivation, ClientPlatform.LINUX, expected,
 														storage.overlayDigest(target.manifest().modpackId()),
 														new PlannedAgainst(
-																clientConfig(), target.flatTarget().ownershipLedger))),
+																planInputs(), target.flatTarget().ownershipLedger))),
 										null)));
 		assertFalse(Files.exists(live));
 		assertFalse(Files.exists(live.getParent()));

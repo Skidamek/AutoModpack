@@ -20,7 +20,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.stream.JsonWriter;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -44,7 +43,7 @@ public final class UpdateTransaction {
 	public String overlayDigest;
 	/** The seal of {@link #plan} as written; a new-version journal whose seal does not match its plan is set aside. */
 	public String planDigest;
-	public ClientConfigJsons.ClientConfigFieldsV3 expectedClientConfig;
+	public PlanInputs planInputs;
 	public GenerationJsons.OwnershipLedgerFields ownershipLedger;
 	public GenerationJsons.OwnershipLedgerFields expectedInstalledLedger;
 	public String stateKind = "";
@@ -184,7 +183,7 @@ public final class UpdateTransaction {
 		transaction.expectedPriorSelection = SelectionJsons.SelectionFields.from(prior);
 		transaction.targetSelection = SelectionJsons.SelectionFields.from(targetIntent);
 		transaction.overlayDigest = overlayDigest == null ? "" : overlayDigest;
-		transaction.expectedClientConfig = plannedAgainst.clientConfig();
+		transaction.planInputs = plannedAgainst.planInputs();
 		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
 		transaction.plan = plan;
 		transaction.planDigest = planDigest(plan);
