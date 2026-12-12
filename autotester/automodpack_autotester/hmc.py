@@ -173,6 +173,8 @@ def hmc_env(mc_cache: Path, java_home: Path, config_root: Path) -> dict[str, str
         env["XDG_CONFIG_HOME"] = str(config_root)
         env["HOME"] = str(config_root)
         env["XDG_DATA_HOME"] = str(config_root / ".local" / "share")
+        # HeadlessMC rewrites natives in its cache on every launch, so parallel clients sharing one crash on 1.18.2.
+        env["XDG_CACHE_HOME"] = str(config_root / ".cache")
         env["LANG"] = "C.UTF-8"
         env["LC_ALL"] = "C.UTF-8"
         env["PATH"] = f"{java_home / 'bin'}:{env.get('PATH', '')}"
