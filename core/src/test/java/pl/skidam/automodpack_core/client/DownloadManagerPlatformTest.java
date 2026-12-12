@@ -29,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
@@ -200,7 +201,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		int before = manager.availablePermits();
 		List<Path> held = PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), sha1));
 		assertFalse(held.isEmpty(), "the verified object must be held for the batch before the join");
-		for (Path file : held) Files.delete(file);
+		// An SSD store forces and seals the held object in the background, so it may already be read-only here.
+		for (Path file : held) assertTrue(ImmutableFiles.deleteIfExists(file));
 
 		manager.joinAll();
 
