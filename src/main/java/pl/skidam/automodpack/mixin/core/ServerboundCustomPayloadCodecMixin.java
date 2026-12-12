@@ -11,12 +11,18 @@ import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
 
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+/*? if neoforge {*/
+/*import net.minecraft.network.ConnectionProtocol;
+import net.minecraft.network.protocol.PacketFlow;
+*//*?}*/
 
 import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
 /*?}*/
@@ -32,11 +38,14 @@ public class ServerboundCustomPayloadCodecMixin {
 
 	@Shadow @Final private static int MAX_PAYLOAD_SIZE;
 
-	@ModifyArg(method = "<clinit>", at = @At(value = "INVOKE", target = CODEC), index = 1)
-	private static List<CustomPacketPayload.TypeAndCodec<?, ?>> automodpack$addConnect(List<CustomPacketPayload.TypeAndCodec<?, ?>> codecs) {
+	@WrapOperation(method = "<clinit>", at = @At(value = "INVOKE", target = CODEC))
+	private static StreamCodec<?, ?> automodpack$addConnect(CustomPacketPayload.FallbackProvider<?> fallback,
+			List<CustomPacketPayload.TypeAndCodec<?, ?>> codecs,
+			/*? if neoforge {*/ /*ConnectionProtocol protocol, PacketFlow flow, *//*?}*/
+			Operation<StreamCodec<?, ?>> original) {
 		List<CustomPacketPayload.TypeAndCodec<?, ?>> all = new ArrayList<>(codecs);
 		all.add(ConfigConnectPayload.codec(MAX_PAYLOAD_SIZE));
-		return all;
+		return original.call(fallback, all /*? if neoforge {*/ /*, protocol, flow *//*?}*/);
 	}
 	/*?}*/
 }
