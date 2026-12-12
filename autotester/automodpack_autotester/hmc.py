@@ -191,6 +191,7 @@ def ensure_profile_prepared(target: Target, settings: dict, java_home: Path, tim
         if receipt.is_file():
             try:
                 if json.loads(receipt.read_text(encoding="utf-8")) == identity and (mc_cache / "versions").is_dir():
+                    ensure_asset_index(mc_cache, target.minecraft)
                     return mc_cache
             except (OSError, json.JSONDecodeError):
                 pass
@@ -202,5 +203,23 @@ def ensure_profile_prepared(target: Target, settings: dict, java_home: Path, tim
         res = subprocess.run(argv, cwd=str(mc_cache), env=env, capture_output=True, text=True, timeout=timeout)
         if res.returncode != 0:
             raise RuntimeError(f"HeadlessMC install failed for {target.id} (code={res.returncode}):\n{res.stdout}\n{res.stderr}")
+        ensure_asset_index(mc_cache, target.minecraft)
         receipt.write_text(json.dumps(identity, indent=2), encoding="utf-8")
         return mc_cache
+
+
+def ensure_asset_index(mc_cache: Path, minecraft: str) -> None:
+    """Place the verified asset index before any launch: HeadlessMC fetches it inside `launch` and parses whatever file exists, so parallel first launches read each other's half-written index."""
+    meta = json.loads((mc_cache / "versions" / minecraft / f"{minecraft}.json").read_text(encoding="utf-8"))["assetIndex"]
+    index = mc_cache / "assets" / "indexes" / f"{meta['id']}.json"
+    if index.is_file() and hashlib.sha1(index.read_bytes()).hexdigest() == meta["sha1"]:
+        return
+    with urllib.request.urlopen(meta["url"], timeout=180) as resp:
+        data = resp.read()
+    got = hashlib.sha1(data).hexdigest()
+    if got != meta["sha1"]:
+        raise ValueError(f"SHA-1 mismatch for {meta['url']}: expected {meta['sha1']}, got {got}")
+    index.parent.mkdir(parents=True, exist_ok=True)
+    tmp = index.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(index)
