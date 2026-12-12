@@ -161,6 +161,11 @@ def test_log_tailer_incremental_and_port_reservation(tmp_path: Path):
     res = PortReservation(3)
     assert len(set(res.ports)) == 3
     res.release()
+    # Released ports stay below the ephemeral range and are never handed out again, so nothing can take them before the server binds.
+    again = PortReservation(3)
+    assert not set(again.ports) & set(res.ports)
+    assert all(20000 <= port < 32768 for port in res.ports + again.ports)
+    again.release()
 
 
 def test_static_https_host_serves_files(tmp_path: Path):

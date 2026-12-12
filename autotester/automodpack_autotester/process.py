@@ -2,29 +2,47 @@
 from __future__ import annotations
 
 import os
+import random
 import re
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 
+# A server binds its ports tens of seconds after release (after world gen), so they sit below every OS's ephemeral range
+# (Linux 32768+, macOS and Windows 49152+): a client bridge's port-0 bind or any outbound socket once took one in that window.
+_RESERVABLE_PORTS = range(20000, 32768)
+_PORTS_LOCK = threading.Lock()
+_PORTS_HANDED_OUT: set[int] = set()
+
+
 class PortReservation:
-    """Holds bound loopback TCP sockets until handed off to a launching server."""
+    """Holds bound loopback TCP sockets until handed off to a launching server; no port is handed out twice per run."""
 
     def __init__(self, count: int):
         self._sockets: list[socket.socket] = []
-        try:
-            for _ in range(count):
+        with _PORTS_LOCK:
+            for port in random.sample(_RESERVABLE_PORTS, len(_RESERVABLE_PORTS)):
+                if len(self._sockets) == count:
+                    break
+                if port in _PORTS_HANDED_OUT:
+                    continue
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                s.bind(("127.0.0.1", 0))
-                s.listen(1)
+                try:
+                    s.bind(("127.0.0.1", port))
+                    s.listen(1)
+                except OSError:
+                    s.close()
+                    continue
+                _PORTS_HANDED_OUT.add(port)
                 self._sockets.append(s)
-        except Exception:
+        if len(self._sockets) < count:
             self.release()
-            raise
+            raise RuntimeError(f"no {count} free loopback ports in {_RESERVABLE_PORTS.start}..{_RESERVABLE_PORTS.stop - 1}")
         self.ports: list[int] = [int(s.getsockname()[1]) for s in self._sockets]
 
     def release(self) -> None:
