@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.loader;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.bytes;
@@ -77,6 +78,18 @@ class ImplManifestTest {
 						&& thrown.getMessage().contains("ambiguous"));
 		assertThrows(IllegalStateException.class, () -> manifest.entryFor("fabric", "26.1.1.5"));
 		assertEquals("26.1-fabric", manifest.entryFor("fabric", "26.1").id());
+	}
+
+	@Test
+	void coversAnswersWhatEntryForWouldMountWithoutCrashing() {
+		ImplManifest manifest = parse(manifestJson());
+
+		assertTrue(manifest.covers("fabric", "26.1.2"));
+		assertTrue(manifest.covers("fabric", "1.20"));
+		assertFalse(manifest.covers("neoforge", "26.1"));
+		assertFalse(manifest.covers("fabric", "26.2"));
+		assertFalse(manifest.covers("fabric", "25w14a"), "a snapshot name never resolves to an impl");
+		assertFalse(parse(ambiguousManifestJson()).covers("fabric", "26.1.1"), "entryFor crashes on ambiguity");
 	}
 
 	@Test

@@ -144,11 +144,7 @@ public final class ImplManifest {
 	 * manifest and crashes the same way.
 	 */
 	public Entry entryFor(String loader, String mcVersion) {
-		List<String> version = components(mcVersion);
-		List<Entry> matches = entries.stream()
-				.filter(entry -> entry.id().endsWith("-" + loader))
-				.filter(entry -> entry.covers().stream().anyMatch(cover -> coverMatches(cover, version)))
-				.toList();
+		List<Entry> matches = matching(loader, mcVersion);
 		if (matches.isEmpty()) {
 			throw new IllegalStateException(
 					"This AutoModpack jar carries no impl for Minecraft " + mcVersion + " on " + loader + "; covered: "
@@ -161,6 +157,19 @@ public final class ImplManifest {
 							+ " - ambiguous impl selection; covered: " + coverage());
 		}
 		return matches.get(0);
+	}
+
+	/** Whether {@link #entryFor} would mount an impl for this loader and Minecraft version instead of crashing. */
+	public boolean covers(String loader, String mcVersion) {
+		return TargetId.usableMcVersion(mcVersion) && matching(loader, mcVersion).size() == 1;
+	}
+
+	private List<Entry> matching(String loader, String mcVersion) {
+		List<String> version = components(mcVersion);
+		return entries.stream()
+				.filter(entry -> entry.id().endsWith("-" + loader))
+				.filter(entry -> entry.covers().stream().anyMatch(cover -> coverMatches(cover, version)))
+				.toList();
 	}
 
 	/** The dot-separated numeric prefix of {@code version} - the {@code -suffix} of a pre-release is dropped. */

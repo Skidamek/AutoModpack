@@ -30,6 +30,7 @@ import org.apache.logging.log4j.Logger;
 
 import io.airlift.compress.zstd.ZstdInputStream;
 
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -106,6 +107,19 @@ public final class ImplStore {
 			throw new IllegalStateException("AutoModpack cannot tell client from server before mounting the impl jar");
 		}
 		return select(outerClass, loader, EarlyLaunchEnvironment.MC_VERSION, client);
+	}
+
+	/**
+	 * Whether the running jar would mount an impl for this loader and Minecraft version, asked before a launcher switch
+	 * writes versions the next boot would crash on in {@link ImplManifest#entryFor}. A development run boots only its
+	 * own target.
+	 */
+	public static boolean runningJarCovers(String loader, String mcVersion) throws IOException {
+		Environment environment = Environment.current();
+		if (environment.development()) {
+			return loader.equals(environment.loader()) && mcVersion.equals(environment.mcVersion());
+		}
+		return readHeader(environment.thisModJar()).covers(loader, mcVersion);
 	}
 
 	/**

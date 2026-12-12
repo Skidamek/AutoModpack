@@ -20,6 +20,7 @@ import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
+import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -188,8 +189,8 @@ final class ApplyPlan {
 				|| launcherVersionKnown.test(uid, version);
 		LauncherVersionSwapper.SwitchPlan switchPlan = LauncherVersionSwapper.planSwitch(
 				target.loader(), target.loaderVersion(), target.mcVersion(), syncVersions, loaderType,
-				Environment.current().mcVersion(), LauncherVersionSwapper.detect(storage.gameDirectory()),
-				versionKnown);
+				Environment.current().mcVersion(), LauncherVersionSwapper.detect(storage.gameDirectory()), versionKnown,
+				ImplStore::runningJarCovers);
 		if (switchPlan.refused()) throw new IOException(switchPlan.refusedReason());
 		if (!switchPlan.required()) return plan;
 		if (switchPlan.manual()) return plan.withRestartReason(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);

@@ -27,7 +27,7 @@ public final class TargetId {
 		if (loader == null || !LOADERS.contains(loader)) {
 			throw new IllegalStateException("Cannot determine the AutoModpack loader id, got: " + loader);
 		}
-		if (mcVersion == null || !MC_VERSION_SHAPE.matcher(mcVersion).matches()) {
+		if (!usableMcVersion(mcVersion)) {
 			throw new IllegalStateException(
 					"Cannot determine the AutoModpack target id: unusable Minecraft version " + mcVersion
 							+ " for loader " + loader);
@@ -35,6 +35,11 @@ public final class TargetId {
 		String id = mcVersion.toLowerCase(Locale.ROOT) + "-" + loader;
 		if (ANNOUNCED.compareAndSet(false, true)) LOGGER.info("AutoModpack target: {}", id);
 		return id;
+	}
+
+	/** Whether {@code mcVersion} has the release shape impl selection can resolve; a snapshot name never does. */
+	static boolean usableMcVersion(String mcVersion) {
+		return mcVersion != null && MC_VERSION_SHAPE.matcher(mcVersion).matches();
 	}
 
 	private TargetId() {}

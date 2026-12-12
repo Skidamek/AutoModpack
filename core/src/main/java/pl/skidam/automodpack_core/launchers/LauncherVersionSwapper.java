@@ -125,14 +125,50 @@ public class LauncherVersionSwapper {
 			"fabric", "net.fabricmc.fabric-loader", "quilt", "org.quiltmc.quilt-loader", "forge", "net.minecraftforge",
 			"neoforge", "net.neoforged");
 
+	/** Whether the AutoModpack jar the next boot runs carries an impl for a loader and Minecraft version. */
+	@FunctionalInterface
+	public interface Coverage {
+		boolean covers(String loader, String mcVersion) throws IOException;
+	}
+
 	/**
 	 * Decides what launcher-metadata work the target pack demands of this client. The axes come from the detected
 	 * launcher's own records; without launcher metadata (vanilla launcher and other unmanaged clients), or with
 	 * version syncing disabled, only the fatal axes are compared, and the pack goes manual: the player sets the
 	 * versions in the launcher by hand. A pack that publishes no version metadata at all is files-only: no switch
-	 * and no refusal.
+	 * and no refusal. A Minecraft version or loader type this jar carries no impl for refuses, manual or not: the
+	 * next boot would crash before AutoModpack could undo the switch.
 	 */
 	public static SwitchPlan planSwitch(
+			String serverLoader,
+			String serverLoaderVersion,
+			String serverMcVersion,
+			boolean syncVersions,
+			String clientLoader,
+			String clientMcVersion,
+			LauncherAdapter adapter,
+			BiPredicate<String, String> versionKnown,
+			Coverage coverage) {
+		SwitchPlan plan = launcherPlan(
+				serverLoader, serverLoaderVersion, serverMcVersion, syncVersions, clientLoader, clientMcVersion,
+				adapter, versionKnown);
+		if (plan.refused() || !plan.axes().contains(Axis.GAME_VERSION) && !plan.axes().contains(Axis.LOADER_TYPE)) {
+			return plan;
+		}
+		String loader = (blank(serverLoader) ? clientLoader : serverLoader).toLowerCase(Locale.ROOT);
+		String mcVersion = blank(serverMcVersion) ? clientMcVersion : serverMcVersion;
+		try {
+			if (coverage.covers(loader, mcVersion)) return plan;
+		} catch (IOException e) {
+			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, e.getMessage());
+		}
+		return new SwitchPlan(
+				EnumSet.noneOf(Axis.class), false,
+				"This AutoModpack build cannot start Minecraft " + mcVersion + " on " + loader
+						+ ", so this switch refuses rather than leave a game that crashes on launch; update AutoModpack first");
+	}
+
+	private static SwitchPlan launcherPlan(
 			String serverLoader,
 			String serverLoaderVersion,
 			String serverMcVersion,

@@ -102,8 +102,7 @@ class HostCommandsTest {
 		System.setProperty(
 				StoragePaths.DATA_ROOT_PROPERTY, gameDirectory.resolve("data").toAbsolutePath().normalize().toString());
 		TestEnvironment.swap(
-				EnvironmentType.SERVER, ModPlatform.FABRIC, "test", "test", "test", "test",
-				Path.of("automodpack-test.jar"));
+				EnvironmentType.SERVER, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
 
 		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
 		config.validateSecrets = false;

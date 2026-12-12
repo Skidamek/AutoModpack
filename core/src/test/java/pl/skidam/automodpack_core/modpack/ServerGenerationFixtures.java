@@ -327,8 +327,7 @@ class ServerGenerationFixtures {
 		final String previousDataRoot = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
 		Runtime(ServerConfigJsons.ServerConfigFieldsV3 config) {
 			ServerConfigStore.install(config);
-			TestEnvironment
-					.swap(null, ModPlatform.FABRIC, "test", "test", "test", "test", Path.of("automodpack-test.jar"));
+			TestEnvironment.swap(null, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
 			System.setProperty(
 					StoragePaths.DATA_ROOT_PROPERTY, tempDir.resolve("data").toAbsolutePath().normalize().toString());
 		}

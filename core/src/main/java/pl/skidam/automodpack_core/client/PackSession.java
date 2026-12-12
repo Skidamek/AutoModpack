@@ -21,6 +21,7 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
+import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -864,7 +865,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
 				advertised.loader(), advertised.loaderVersion(), advertised.mcVersion(), syncVersions,
 				Environment.current().loader(), Environment.current().mcVersion(),
-				LauncherVersionSwapper.detect(storage.gameDirectory()), (uid, version) -> true);
+				LauncherVersionSwapper.detect(storage.gameDirectory()), (uid, version) -> true,
+				ImplStore::runningJarCovers);
 		if (plan.refused() || !plan.required()) return VersionSwitchNotice.NONE;
 		if (plan.manual()) return VersionSwitchNotice.MANUAL;
 		boolean fatal = plan.axes().contains(LauncherVersionSwapper.Axis.GAME_VERSION)

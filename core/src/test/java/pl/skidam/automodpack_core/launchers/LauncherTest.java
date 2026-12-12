@@ -117,7 +117,7 @@ class LauncherTest {
 					case ALL -> true;
 					case MINECRAFT -> "net.minecraft".equals(uid);
 					case NOT_MINECRAFT -> !"net.minecraft".equals(uid);
-				});
+				}, (loader, mcVersion) -> true);
 
 		assertEquals(c.refused(), plan.refused(), c.name());
 		if (!c.refused()) {
@@ -125,6 +125,47 @@ class LauncherTest {
 			assertEquals(c.manual(), plan.manual(), c.name());
 			assertEquals(!c.axes().isEmpty(), plan.required(), c.name());
 		}
+	}
+
+	@Test
+	void switchToAGameThisJarCannotStartRefuses() throws IOException {
+		Path mmcPack = dir.resolve("mmc-pack.json");
+		Files.writeString(mmcPack, mmcPack("1.21.1", "net.fabricmc.fabric-loader", "0.16.14"));
+		MultiMCMeta prism = new MultiMCMeta(mmcPack);
+		List<String> asked = new ArrayList<>();
+		LauncherVersionSwapper.Coverage only1211Fabric = (loader, mcVersion) -> {
+			asked.add(mcVersion + "-" + loader);
+			return "fabric".equals(loader) && "1.21.1".equals(mcVersion);
+		};
+
+		LauncherVersionSwapper.SwitchPlan automatic = LauncherVersionSwapper.planSwitch(
+				"NeoForge", "21.11.45", "1.21.11", true, "fabric", "1.21.1", prism, (uid, version) -> true,
+				only1211Fabric);
+		assertTrue(automatic.refused());
+		assertTrue(automatic.refusedReason().contains("1.21.11 on neoforge"), automatic.refusedReason());
+
+		LauncherVersionSwapper.SwitchPlan manual = LauncherVersionSwapper.planSwitch(
+				"fabric", "0.16.14", "26.4", true, "fabric", "1.21.1", null, (uid, version) -> true, only1211Fabric);
+		assertTrue(manual.refused(), "a manual switch still leaves the player a jar that cannot start");
+
+		LauncherVersionSwapper.SwitchPlan loaderOnly = LauncherVersionSwapper
+				.planSwitch("neoforge", "", "", true, "fabric", "1.21.1", null, (uid, version) -> true, only1211Fabric);
+		assertTrue(loaderOnly.refused(), "a blank advertised version is the running one");
+		assertEquals(List.of("1.21.11-neoforge", "26.4-fabric", "1.21.1-neoforge"), asked);
+
+		LauncherVersionSwapper.SwitchPlan bump = LauncherVersionSwapper.planSwitch(
+				"fabric", "0.17.0", "1.21.1", true, "fabric", "1.21.1", prism, (uid, version) -> true,
+				(loader, mcVersion) -> {
+					throw new AssertionError("a loader version bump keeps the impl and must not ask");
+				});
+		assertEquals(EnumSet.of(Axis.LOADER_VERSION), bump.axes());
+
+		LauncherVersionSwapper.SwitchPlan unreadable = LauncherVersionSwapper.planSwitch(
+				"fabric", "0.16.14", "26.4", true, "fabric", "1.21.1", prism, (uid, version) -> true,
+				(loader, mcVersion) -> {
+					throw new IOException("jar unreadable");
+				});
+		assertEquals("jar unreadable", unreadable.refusedReason());
 	}
 
 	// --- disabled version syncing behaves like a launcher without metadata ---
@@ -190,7 +231,7 @@ class LauncherTest {
 
 		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
 				c.loader(), c.loaderVersion(), c.mcVersion(), false, c.currentLoader(), c.currentMc(), adapter,
-				(uid, version) -> true);
+				(uid, version) -> true, (loader, mcVersion) -> true);
 
 		assertFalse(plan.refused(), c.name());
 		assertEquals(c.axes(), plan.axes(), c.name());
