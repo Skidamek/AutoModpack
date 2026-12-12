@@ -660,6 +660,11 @@ class TrustAndJoinPropertyTest {
 		} else {
 			boolean disconnectedForWork = schedule == OfferSchedule.ACCEPT_AND_FETCH
 					|| schedule == OfferSchedule.NO_SCREEN;
+			// The failure path answers before it disconnects so the answer flushes first, so the latch is the ordering edge.
+			if (disconnectedForWork) {
+				assertTrue(
+						prompts.disconnectLatch.await(1, TimeUnit.SECONDS), "the failure disconnects for " + schedule);
+			}
 			assertEquals(disconnectedForWork ? 1 : 0, prompts.disconnects, "disconnects for schedule " + schedule);
 			assertEquals(0, prompts.multiplayers, "no other schedule returns to multiplayer");
 		}
@@ -690,6 +695,7 @@ class TrustAndJoinPropertyTest {
 		int disconnects;
 		int multiplayers;
 		final CountDownLatch multiplayerLatch = new CountDownLatch(1);
+		final CountDownLatch disconnectLatch = new CountDownLatch(1);
 		Runnable offerSync;
 		Runnable offerJoinWithout;
 		Runnable offerCancel;
@@ -734,6 +740,7 @@ class TrustAndJoinPropertyTest {
 		@Override
 		public void disconnect() {
 			disconnects++;
+			disconnectLatch.countDown();
 		}
 	}
 }
