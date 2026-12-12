@@ -28,6 +28,7 @@
   ],
   "accessWidener" : "automodpack.accesswidener",
   "depends": {
+    "automodpack": "*",
     "fabricloader": ">=0.16.1",
     "minecraft": "${minecraft}"
   },
