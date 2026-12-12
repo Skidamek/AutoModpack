@@ -465,6 +465,7 @@
   "automodpack.preload.errors": "AutoModpack hit these errors. The game log has the details:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack not loaded",
   "automodpack.preload.versionMismatch.toast.description": "%s needs %s. Switch this instance in your launcher.",
+  "automodpack.preload.unsupportedGame": "This AutoModpack version does not run on Minecraft %s. Check for an AutoModpack update or use a different Minecraft version.",
   "automodpack.management.timelineAndStorage": "Timeline & Storage",
   "automodpack.packManager.badgeActive": "Active",
   "automodpack.packManager.badgeDetached": "Detached",

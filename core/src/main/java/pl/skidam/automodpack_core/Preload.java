@@ -17,6 +17,7 @@ import pl.skidam.automodpack_core.config.ConfigUtils;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.LoaderManagerService;
 import pl.skidam.automodpack_core.loader.LoaderServices;
@@ -112,6 +113,10 @@ public class Preload {
 			return;
 		}
 		new ModpackSync(storage, modpackLoader).launch(trustedBootstrapApply, bootAsIs);
+		// The sync self-updates only toward its pack's server; a jar that still has no impl for this game tries the
+		// newest build that has one before the mount site reports the missing impl through the loader.
+		Environment environment = Environment.current();
+		if (!ImplStore.runningJarCovers(environment.loader(), environment.mcVersion())) SelfUpdater.update();
 	}
 
 	private void initializeEnvironment(LoaderManagerService loaderManager, ModpackLoaderService modpackLoader) {

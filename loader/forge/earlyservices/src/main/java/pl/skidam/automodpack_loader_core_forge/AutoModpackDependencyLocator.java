@@ -33,6 +33,7 @@ public class AutoModpackDependencyLocator extends AbstractJarFileDependencyLocat
 	public List<IModFile> scanMods(Iterable<IModFile> loadedMods) {
 		List<IModFile> out = new ArrayList<>(1);
 		try {
+			MissingImpl.throwIfUncovered(AutoModpackDependencyLocator.class);
 			out.add(createMod(ImplStore.select(AutoModpackDependencyLocator.class, "forge")).file());
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);

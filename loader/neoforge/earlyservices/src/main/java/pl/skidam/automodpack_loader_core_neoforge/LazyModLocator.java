@@ -26,6 +26,7 @@ public class LazyModLocator implements IDependencyLocator {
 		if (!GenerationProbes.NEOFORGE_EARLYSERVICES) return;
 
 		try {
+			if (MissingImpl.reportIfUncovered(LazyModLocator.class, pipeline)) return;
 			Path implJar = ImplStore.select(LazyModLocator.class, "neoforge");
 			IModFile modFile = pipeline.readModFile(JarContents.ofPath(implJar), ModFileDiscoveryAttributes.DEFAULT);
 			if (modFile != null) pipeline.addModFile(modFile);

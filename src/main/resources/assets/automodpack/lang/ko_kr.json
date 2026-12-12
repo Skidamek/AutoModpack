@@ -465,6 +465,7 @@
   "automodpack.preload.errors": "AutoModpack에서 다음 오류가 발생했습니다. 자세한 내용은 게임 로그에 있습니다:",
   "automodpack.preload.versionMismatch.toast.title": "모드팩을 불러오지 않음",
   "automodpack.preload.versionMismatch.toast.description": "%s에는 %s이(가) 필요합니다. 런처에서 이 인스턴스를 전환하세요.",
+  "automodpack.preload.unsupportedGame": "이 AutoModpack 버전은 Minecraft %s에서 실행되지 않습니다. AutoModpack 업데이트를 확인하거나 다른 Minecraft 버전을 사용하세요.",
   "automodpack.management.timelineAndStorage": "타임라인 및 저장소",
   "automodpack.packManager.badgeActive": "활성",
   "automodpack.packManager.badgeDetached": "분리됨",

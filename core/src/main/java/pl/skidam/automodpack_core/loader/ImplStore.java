@@ -122,6 +122,11 @@ public final class ImplStore {
 		return readHeader(environment.thisModJar()).covers(loader, mcVersion);
 	}
 
+	/** Whether {@link #select} would mount an impl; a mount site that gets false reports through its loader's own error. */
+	public static boolean covers(Class<?> outerClass, String loader, String mcVersion) throws IOException {
+		return readHeader(JarUtils.getJarPath(outerClass)).covers(loader, mcVersion);
+	}
+
 	/**
 	 * The warm-boot path: only a present stamp pays for reading the tiny header, and a hit never touches the manifest.
 	 * The header owns version resolution even here, so a version this jar does not cover still crashes instead of

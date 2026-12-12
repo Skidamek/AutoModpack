@@ -62,6 +62,7 @@ public class AutoModpackModLocator extends AbstractJarFileModLocator {
 		if (LEGACY_IMPL_MOUNT == null) return List.of();
 		List<IModFile> out = new ArrayList<>();
 		try {
+			MissingImpl.throwIfUncovered(AutoModpackModLocator.class);
 			out.add(LEGACY_IMPL_MOUNT.apply(ImplStore.select(AutoModpackModLocator.class, "forge")));
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
