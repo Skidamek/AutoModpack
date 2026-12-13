@@ -5,12 +5,6 @@ Drop AutoModpack into your server's `mods` folder and your friends' `mods` folde
 No custom launcher. No extra port to open. No pack hosting account. Just Minecraft.
 
 <p align="center">
-    <a href="https://modrinth.com/mod/automodpack"><img src="https://img.shields.io/modrinth/dt/k68glP2e?logo=modrinth&label=&style=flat&color=242629" alt="Modrinth Downloads"></a>
-    <a href="https://www.curseforge.com/minecraft/mc-mods/automodpack"><img src="http://cf.way2muchnoise.eu/639211.svg" alt="CurseForge Downloads"></a>
-    <a href="https://github.com/Skidamek/AutoModpack/releases"><img src="https://img.shields.io/github/downloads/skidamek/automodpack/total?style=round&logo=github" alt="GitHub Total Downloads"></a>
-</p>
-
-<p align="center">
     <img src="https://raw.githubusercontent.com/Skidamek/AutoModpack/main/.github/assets/first-join.gif" alt="AutoModpack first-join flow: verify server certificate, review modpack, download, and restart" width="760">
 </p>
 
