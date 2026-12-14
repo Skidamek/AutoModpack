@@ -4,12 +4,15 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import javax.sound.sampled.AudioFormat;
 
@@ -27,28 +30,41 @@ import net.minecraft.client.sounds.JOrbisAudioStream;
 /*?}*/
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
 import net.minecraft.sounds.SoundSource;
 
+import pl.skidam.automodpack_core.audio.NoteBlockSynth;
 import pl.skidam.automodpack_core.client.WaitingMusic;
-import pl.skidam.automodpack_core.utils.Assets;
 
 /**
- * The waiting-music loop, decoded straight from our jar with Minecraft's own vorbis decoder and played through OpenAL
- * on a private device and context - the same LWJGL natives and driver path the game's own sound engine uses, so music
- * works wherever the game's music does (a javax sound line was the fragile link: game-bundled JVMs and PipeWire/Pulse
- * Linux stacks left it silent). Deliberately not the vanilla sound engine: playing through it needed FAPI's registry
- * module, and a server-pushed resource pack could override the sound definition or the ogg itself. Everything here,
- * including context creation and teardown, runs on one daemon thread because AL contexts are thread-local; the gui
- * thread only starts and stops it, so playMusic() never stutters the frame. In-game only - the decoder classes do not
- * exist during preload.
+ * The waiting-music loop, playing the server's custom track or, when none is available, the bundled note block score
+ * rendered from vanilla note block samples by {@link NoteBlockSynth}. Custom tracks are decoded with Minecraft's own
+ * vorbis decoder and everything plays through OpenAL on a private device and context - the same LWJGL natives and
+ * driver path the game's own sound engine uses, so music works wherever the game's music does (a javax sound line was
+ * the fragile link: game-bundled JVMs and PipeWire/Pulse Linux stacks left it silent). Deliberately not the vanilla
+ * sound engine: playing through it needed FAPI's registry module, and a server-pushed resource pack could override the
+ * sound definition or the ogg itself; the bundled score reads its instruments straight from the vanilla pack for the
+ * same reason. Everything here, including context creation and teardown, runs on one daemon thread because AL contexts
+ * are thread-local; the gui thread only starts and stops it, so playMusic() never stutters the frame. In-game only -
+ * the decoder classes do not exist during preload.
  */
 public class AudioManager {
 	private static final Logger LOGGER = LogManager.getLogger(AudioManager.class);
 
-	private static final String MUSIC_PATH = "/assets/automodpack/sounds/music/waiting.ogg";
+	/** Vanilla note block resources under assets/minecraft, by instrument name. */
+	private static final Map<String, String> VANILLA_INSTRUMENT_PATHS = Map.of(
+			"bass", "sounds/note/bassattack.ogg",
+			"harp", "sounds/note/harp2.ogg",
+			"pling", "sounds/note/pling.ogg",
+			"bell", "sounds/note/bell.ogg",
+			"didgeridoo", "sounds/note/didgeridoo.ogg",
+			"bit", "sounds/note/bit.ogg",
+			"hat", "sounds/note/hat.ogg",
+			"snare", "sounds/note/snare.ogg");
 	/** The old sound-engine instance played at a fixed 0.25 gain; the slider scaling keeps that ceiling. */
 	private static final float GAIN_SCALE = 0.25f;
-	/** The decoded-PCM chunk one AL buffer carries; the bundled 32kHz stereo s16 ogg decodes to 128000 bytes/s, so one chunk is about 0.5s of audio. */
+	/** The decoded-PCM chunk one AL buffer carries; the bundled 32kHz stereo s16 output is 128000 bytes/s, so one chunk is about 0.5s of audio. */
 	private static final int WRITE_CHUNK = 1 << 16;
 	/** Buffers kept queued ahead of the source; 4 chunks is about one second of audio, plenty of slack for the 50ms feed cadence. */
 	private static final int BUFFER_COUNT = 4;
@@ -59,6 +75,8 @@ public class AudioManager {
 
 	private static final Object LOCK = new Object();
 	private static volatile Loop PLAYER;
+	/** The rendered bundled note block PCM; rendered once, then reused on every screen open. */
+	private static volatile byte[] CACHED_BUNDLED_PCM;
 
 
 	private AudioManager() {}
@@ -303,7 +321,7 @@ public class AudioManager {
 			}
 		}
 
-		/** Maps the decoded format onto OpenAL's s16 constants; the bundled ogg is 32kHz stereo s16 little-endian, which AL takes natively. */
+		/** Maps the decoded format onto OpenAL's s16 constants; the bundled output is 32kHz stereo s16 little-endian, which AL takes natively. */
 		private int openAlFormat(AudioFormat format) {
 			if (format == null) return AL10.AL_NONE;
 			if (format.getSampleSizeInBits() != 16 || (format.getChannels() != 1 && format.getChannels() != 2)) {
@@ -313,7 +331,7 @@ public class AudioManager {
 			return format.getChannels() == 1 ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16;
 		}
 
-		/** Decodes the whole ogg through Minecraft's vorbis decoder; the PCM stays resident so looping never re-decodes. A null path is the bundled asset. */
+		/** Decodes the whole ogg through Minecraft's vorbis decoder; the PCM stays resident so looping never re-decodes. A null path means the bundled note block score. */
 		private byte[] decode(Path custom) {
 			if (custom != null) {
 				try (InputStream input = Files.newInputStream(custom)) {
@@ -323,12 +341,133 @@ public class AudioManager {
 					LOGGER.error("Failed to decode the custom waiting music {}; falling back to the bundled track", custom, e);
 				}
 			}
-			try (InputStream input = Assets.stream(MUSIC_PATH)) {
-				return decodeStream(input, MUSIC_PATH);
+			return decodeBundled();
+		}
+
+		/** Renders the bundled note block score from the vanilla samples once, caching the PCM so later opens are instant. */
+		private byte[] decodeBundled() {
+			byte[] cached = CACHED_BUNDLED_PCM;
+			if (cached != null) {
+				this.format = bundledFormat();
+				return cached;
+			}
+			try {
+				Map<String, NoteBlockSynth.Sample> samples = new LinkedHashMap<>();
+				for (String instrument : NoteBlockSynth.REQUIRED_INSTRUMENTS) {
+					if (stopped) return null;
+					String path = VANILLA_INSTRUMENT_PATHS.get(instrument);
+					if (path == null) throw new IOException("No vanilla note block asset for instrument " + instrument);
+					NoteBlockSynth.Sample sample = decodeVanillaSample(instrument, path);
+					if (sample == null) return null;
+					samples.put(instrument, sample);
+				}
+				byte[] pcm = NoteBlockSynth.renderDefault(samples);
+				if (pcm == null || pcm.length == 0) throw new IOException("The bundled note block score rendered to no audio");
+				this.format = bundledFormat();
+				CACHED_BUNDLED_PCM = pcm;
+				return pcm;
 			} catch (Exception e) {
-				LOGGER.error("Failed to decode the bundled waiting music from {}", MUSIC_PATH, e);
+				if (stopped) return null;
+				LOGGER.warn("Failed to render the bundled note block waiting music; skipping it", e);
 				return null;
 			}
+		}
+
+		private static AudioFormat bundledFormat() {
+			return new AudioFormat(NoteBlockSynth.OUTPUT_SAMPLE_RATE, 16, 2, true, false);
+		}
+
+		/** Decodes one vanilla note block ogg through Minecraft's vorbis decoder into mono float samples in [-1, 1]. */
+		private NoteBlockSynth.Sample decodeVanillaSample(String instrument, String path) throws Exception {
+			InputStream input = openVanillaSample(path);
+			if (input == null) throw new IOException("Vanilla note block instrument " + instrument + " is missing (" + path + ")");
+			try (InputStream in = input; AudioStream stream = openStream(in)) {
+				AudioFormat format = stream.getFormat();
+				int channels = format.getChannels();
+				if (format.getSampleSizeInBits() != 16 || channels < 1) {
+					throw new IOException("Unsupported vanilla note block audio format for " + instrument + ": " + format);
+				}
+				ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+				while (!stopped) {
+					ByteBuffer chunk = stream.read(WRITE_CHUNK);
+					if (chunk == null || !chunk.hasRemaining()) break;
+					byte[] bytes = new byte[chunk.remaining()];
+					chunk.get(bytes);
+					pcm.write(bytes);
+				}
+				if (stopped) return null;
+				byte[] bytes = pcm.toByteArray();
+				int frameSize = channels * 2;
+				int frames = bytes.length / frameSize;
+				if (frames == 0) throw new IOException("Vanilla note block instrument " + instrument + " decoded to no audio");
+				float[] samples = new float[frames];
+				boolean bigEndian = format.isBigEndian();
+				for (int frame = 0; frame < frames; frame++) {
+					float sum = 0.0f;
+					int base = frame * frameSize;
+					for (int channel = 0; channel < channels; channel++) {
+						int offset = base + channel * 2;
+						int low = bytes[offset] & 0xFF;
+						int high = bytes[offset + 1] & 0xFF;
+						short value = bigEndian ? (short) ((low << 8) | high) : (short) (low | (high << 8));
+						sum += value / 32768.0f;
+					}
+					samples[frame] = sum / channels;
+				}
+				return new NoteBlockSynth.Sample(samples, (int) format.getSampleRate());
+			}
+		}
+
+		/** Opens one vanilla note block sample, preferring the vanilla pack so server resource packs cannot override it. */
+		private static InputStream openVanillaSample(String path) throws IOException {
+			Identifier id = sampleId(path);
+			/*? if >=1.20.1 {*/
+			InputStream fromVanilla = openFromVanillaPack(id);
+			if (fromVanilla != null) return fromVanilla;
+			/*?}*/
+			return openFromResourceManager(id);
+		}
+
+		/*? if >=26.3 {*/
+		private static InputStream openFromVanillaPack(Identifier id) throws IOException {
+			var vanilla = Minecraft.getInstance().getVanillaPackResources();
+			if (vanilla == null) return null;
+			var supplier = vanilla.fullResources().getResource(PackType.CLIENT_RESOURCES, id);
+			return supplier == null ? null : supplier.get();
+		}
+		/*?} else if >=1.20.1 {*/
+		/*private static InputStream openFromVanillaPack(Identifier id) throws IOException {
+			var vanilla = Minecraft.getInstance().getVanillaPackResources();
+			if (vanilla == null) return null;
+			var supplier = vanilla.getResource(PackType.CLIENT_RESOURCES, id);
+			return supplier == null ? null : supplier.get();
+		}
+		*//*?}*/
+
+		/*? if >=1.19.2 {*/
+		private static InputStream openFromResourceManager(Identifier id) throws IOException {
+			try {
+				return Minecraft.getInstance().getResourceManager().open(id);
+			} catch (FileNotFoundException e) {
+				return null;
+			}
+		}
+		/*?} else {*/
+		/*private static InputStream openFromResourceManager(Identifier id) throws IOException {
+			var resource = Minecraft.getInstance().getResourceManager().getResource(id);
+			return resource == null ? null : resource.getInputStream();
+		}
+		*//*?}*/
+
+		@SuppressWarnings("removal")
+		private static Identifier sampleId(String path) throws IOException {
+			/*? if >=1.19.2 {*/
+			Identifier id = Identifier.tryBuild("minecraft", path);
+			/*?} else {*/
+			/*Identifier id = new Identifier("minecraft", path);
+			*//*?}*/
+			if (id == null) throw new IOException("Invalid vanilla note block resource location: minecraft:" + path);
+			return id;
 		}
 
 		/** Decodes one ogg source to resident PCM; null with the failure logged means this source has no usable audio. */

@@ -120,6 +120,9 @@ abstract class OneJarAuditTask : DefaultTask() {
                 if (entry.name.startsWith(LANG_DIRECTORY_PREFIX) && entry.name.endsWith(".json")) {
                     throw GradleException("Loose locale file ${entry.name} must not ship: the one jar carries $LANG_BUNDLE_ENTRY instead")
                 }
+                if (entry.name == LEGACY_WAITING_MUSIC_PATH) {
+                    throw GradleException("${jarFile.name} must not ship legacy $LEGACY_WAITING_MUSIC_PATH")
+                }
                 if (entry.name == WAITING_MUSIC_PATH) musicSize = entry.size
                 val compressedSize = entry.compressedSize.coerceAtLeast(0)
                 groupedSizes.merge(groupName(entry.name), compressedSize) { current, added -> current + added }
@@ -223,7 +226,8 @@ abstract class OneJarAuditTask : DefaultTask() {
 
     private companion object {
         const val JARJAR_PREFIX = "META-INF/jarjar/"
-        const val WAITING_MUSIC_PATH = "assets/automodpack/sounds/music/waiting.ogg"
+        const val WAITING_MUSIC_PATH = "assets/automodpack/sounds/music/waiting.nb"
+        const val LEGACY_WAITING_MUSIC_PATH = "assets/automodpack/sounds/music/waiting.ogg"
 
         /** Every work bundled into the jar (ours and the relocated ones) ships its license text; the shadow excludes strip dependency META-INF/LICENSE* noise, so a drift here fails the audit instead of distributing an unlicensed bundle. */
         val LICENSE_ENTRIES =

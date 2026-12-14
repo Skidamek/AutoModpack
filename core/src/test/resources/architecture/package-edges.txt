@@ -12,6 +12,7 @@
 <root> -> storage
 <root> -> update
 <root> -> utils
+audio -> utils
 auth -> config
 auth -> fs
 auth -> json

@@ -320,8 +320,8 @@ val auditOneJarTask =
 		// The size tripwire; the measured receipts that justify the budget live on OneJarAuditTask.
 		maxJarBytes.set(5L * 1024 * 1024)
 		enforceReleaseSizeBudget.set(automodpackBuildMode.map { it != "autotest" })
-		// The waiting loop is the transcribed note-block bossa nova, 288252 bytes as packaged (24 kHz stereo Vorbis q1); 1 MiB leaves it headroom and still trips on accidental full songs.
-		maxMusicBytes.set(1024L * 1024)
+		// The waiting loop is the note-block score, checked as waiting.nb; 32 KiB leaves it headroom and still trips on accidental full songs.
+		maxMusicBytes.set(32L * 1024)
 		// The packed locale catalog, 22 locales in one compact zstd-20 archive; the tripwire catches a drift back to loose JSON.
 		maxLangBytes.set(148_000L)
 	}
