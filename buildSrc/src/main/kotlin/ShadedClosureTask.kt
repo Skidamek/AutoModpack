@@ -31,6 +31,11 @@ abstract class ShadedClosureTask : DefaultTask() {
     @get:Classpath
     abstract val library: ConfigurableFileCollection
 
+    /** Compiled classes that replace same-named library classes while the closure is walked and written. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val stubs: ConfigurableFileCollection
+
     /** Internal-name prefix of the library's classes, for example `org/bouncycastle/`. */
     @get:Input
     abstract val packagePrefix: Property<String>
@@ -47,8 +52,9 @@ abstract class ShadedClosureTask : DefaultTask() {
         out.deleteRecursively()
         out.mkdirs()
 
+        val stubClasses = stubClasses()
         val queue = ArrayDeque<String>()
-        roots.asFileTree.matching { include("**/*.class") }.forEach { file -> referencedNames(file.readBytes(), reference).forEach(queue::add) }
+        roots.asFileTree.matching { include("**/*.class") }.files.sortedBy { it.absolutePath }.forEach { file -> referencedNames(file.readBytes(), reference).forEach(queue::add) }
         if (queue.isEmpty()) throw GradleException("No class under ${roots.files} references $prefix; drop the ${jar.name} closure instead of shipping an empty one")
 
         val kept = sortedSetOf<String>()
@@ -56,9 +62,8 @@ abstract class ShadedClosureTask : DefaultTask() {
             while (queue.isNotEmpty()) {
                 val name = queue.removeFirst()
                 if (name in kept) continue
-                val entry = zip.getEntry("$name.class") ?: continue
+                val bytes = stubClasses[name] ?: zip.getEntry("$name.class")?.let { zip.getInputStream(it).use { stream -> stream.readBytes() } } ?: continue
                 kept += name
-                val bytes = zip.getInputStream(entry).use { it.readBytes() }
                 if (REFLECTION.any { latin1(bytes).contains(it) }) throw GradleException("$name in ${jar.name} loads classes reflectively; a constant-pool closure cannot see that edge")
                 File(out, "$name.class").apply { parentFile.mkdirs() }.writeBytes(bytes)
                 referencedNames(bytes, reference).filterNot(kept::contains).forEach(queue::add)
@@ -66,6 +71,18 @@ abstract class ShadedClosureTask : DefaultTask() {
         }
         if (kept.isEmpty()) throw GradleException("${jar.name} holds none of the $prefix classes our code references")
         println("Shaded closure of ${jar.name}: ${kept.size} classes under $prefix")
+    }
+
+    private fun stubClasses(): Map<String, ByteArray> {
+        val result = sortedMapOf<String, ByteArray>()
+        for (directory in stubs.files) {
+            if (!directory.isDirectory) throw GradleException("Shaded closure stub input $directory is not a directory")
+            directory.walkTopDown().filter { it.isFile && it.extension == "class" }.forEach { file ->
+                val name = file.relativeTo(directory).invariantSeparatorsPath.removeSuffix(".class")
+                if (result.put(name, file.readBytes()) != null) throw GradleException("Shaded closure stub $name appears more than once")
+            }
+        }
+        return result
     }
 
     /** Class names live in CONSTANT_Utf8 entries as plain ASCII, delimited by non-identifier length and tag bytes. */

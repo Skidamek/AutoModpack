@@ -98,7 +98,7 @@ tasks.named<ShadowJar>("shadowJar") {
 	}
 
 	// Only the Bouncy Castle classes core reaches, relocated so they never meet another mod's or the server's bcprov.
-	from(project(":core").tasks.named("bcMldsaClosure"))
+	from(project(":core").tasks.named("bcMldsaClosureShrink"))
 
 	val reloc = "amp_libs"
 	relocate("org.bouncycastle", "$reloc.org.bouncycastle")

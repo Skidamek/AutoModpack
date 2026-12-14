@@ -80,10 +80,9 @@ abstract class ShadedClosureAuditTask : DefaultTask() {
 }
 
 /**
- * Receipt (BC 1.85, Dec 2026): the ML-DSA-65 closure is 287 classes, 293093 compressed bytes in the server jar and
- * 291960 in the optimized universal jar, which grew 2492651 -> 2854745 bytes in all. Generate, sign and verify load
- * 59 of them (-verbose:class); the rest are branches the constant-pool closure must keep (CryptoServicesRegistrar's
- * default parameters pull in ASN.1 and EC math). The bound sits a third past the measurement, so only a library bump
- * or a wider reach into bcprov trips it.
+ * Receipt (BC 1.85, Dec 2026): the ML-DSA-65 closure is 36 classes, 30189 compressed bytes in the server jar and 29755
+ * in the optimized universal jar. The CryptoServicesRegistrar stub cuts the dead ASN.1 and EC math, and the
+ * shrink-only ProGuard pass drops the remaining unreachable classes without optimizing or renaming the ML-DSA math.
+ * The bound sits well past the measurement, so only a library bump or a wider reach into bcprov trips it.
  */
-const val BOUNCY_CASTLE_CLOSURE_TRIPWIRE_BYTES = 400_000L
+const val BOUNCY_CASTLE_CLOSURE_TRIPWIRE_BYTES = 50_000L
