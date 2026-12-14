@@ -167,8 +167,7 @@ tasks.named("pitest") {
 }
 
 // The Bouncy Castle classes core's compiled code can reach, the only part of bcprov either shipped jar carries.
-// CryptoServicesRegistrar is replaced by the minimal stub so the closure does not drag in ASN.1 and EC math, then
-// ProGuard shrinks the result to the ML-DSA-65 API core calls without optimizing or renaming any kept class.
+// CryptoServicesRegistrar is replaced by the minimal stub so the closure does not drag in ASN.1 and EC math.
 val bcMldsaClosure =
 	tasks.register<ShadedClosureTask>("bcMldsaClosure") {
 		roots.from(sourceSets.main.map { it.output.classesDirs })
@@ -178,28 +177,12 @@ val bcMldsaClosure =
 		output.set(layout.buildDirectory.dir("shaded-closure/bouncycastle"))
 	}
 
-val bcMldsaClosureShrink =
-	tasks.register<ShadedClosureShrinkTask>("bcMldsaClosureShrink") {
-		closure.set(bcMldsaClosure.flatMap { it.output })
-		keepRules.set(layout.projectDirectory.file("proguard/bc-mldsa.pro"))
-		libraryJars.from(
-			javaToolchains
-				.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }
-				.map {
-					it.metadata.installationPath
-						.file("jmods/java.base.jmod")
-						.asFile
-				},
-		)
-		output.set(layout.buildDirectory.dir("shaded-closure/bouncycastle-shrunk"))
-	}
-
 // Configure the ShadowJar task
 tasks.named<ShadowJar>("shadowJar") {
 	archiveBaseName.set("automodpack-server")
 	configurations = listOf(project.configurations.compileClasspath.get())
 	dependencies { exclude(dependency("org.bouncycastle:bcprov-jdk18on:.*")) }
-	from(bcMldsaClosureShrink)
+	from(bcMldsaClosure)
 	// Also rewrites Netty's optional BC hooks, which stay unused because TLS uses the JDK.
 	relocate("org.bouncycastle", "amp_libs.org.bouncycastle")
 	duplicatesStrategy = DuplicatesStrategy.INCLUDE

@@ -261,7 +261,7 @@ val modId = project.property("mod.id").toString()
 // the missing file instead of packing stale bytes.
 fun optimizedImplJar(target: String) = layout.projectDirectory.file("versions/$target/build/libs-optimized/$modName-mc$target-$modVersion-optimized.jar")
 
-fun optimizedOuterJar() = layout.projectDirectory.file("loader/universal/build/libs/$modId-loader-universal-$modVersion-optimized.jar")
+fun universalOuterJar() = layout.projectDirectory.file("loader/universal/build/libs/$modId-loader-universal-$modVersion.jar")
 
 val packLangBundle =
 	tasks.register<PackLangBundleTask>("packLangBundle") {
@@ -278,7 +278,7 @@ val oneJarTask =
 		description = "Packs the optimized universal outer and every selected target's optimized impl jar into the one published jar."
 		buildMode.set(automodpackBuildMode)
 		zstdVersion.set(versionProperty("versionZstdJni"))
-		outerJar.set(optimizedOuterJar())
+		outerJar.set(universalOuterJar())
 		implJars.set(providers.provider { selectedTargets.associateWith { target -> optimizedImplJar(target).asFile.absolutePath } })
 		implJarFiles.setFrom(selectedTargets.map { optimizedImplJar(it) })
 		// The Minecraft versions each target covers (its group's publish_versions, exact or ~
@@ -303,7 +303,7 @@ val oneJarTask =
 			},
 		)
 		oneJar.set(layout.projectDirectory.file("merged/$modName-$modVersion.jar"))
-		dependsOn(":loader-universal:optimizeUniversalJar")
+		dependsOn(":loader-universal:shadowJar")
 		dependsOn(selectedTargets.map { ":$it:optimizeModJar" })
 		if (automodpackBuildMode.get() == "autotest") {
 			dependsOn(":autotest-fixtures:build")

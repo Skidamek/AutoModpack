@@ -23,8 +23,6 @@ dependencies {
 	implementation("com.github.luben:zstd-jni:${version("versionZstdJni")}")
 	// Pure-Java Zopfli for optimal standard DEFLATE on the outer jar
 	implementation("com.github.luccappellaro:jzopfli:${version("versionJzopfli")}")
-	// Shrink-only pass over the shaded Bouncy Castle closure
-	implementation("com.guardsquare:proguard-base:${version("versionProguard")}")
 	// Constant-pool normalization and debug attribute stripping for impl classes in the one jar
 	implementation("org.ow2.asm:asm:${version("versionAsm")}")
 	// The same decoder the runtime uses, so the build proves the solid is decodable by the client
