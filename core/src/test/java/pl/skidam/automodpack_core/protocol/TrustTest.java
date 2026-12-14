@@ -91,8 +91,8 @@ class TrustTest {
 				Date.from(Instant.now().plusSeconds(86_400)), CA_NAME, caKeys.getPublic());
 		builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
 		builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
-		ca = new JcaX509CertificateConverter()
-				.getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
+		ca = new JcaX509CertificateConverter().getCertificate(
+				builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(caKeys.getPrivate())));
 	}
 
 	// Atos TrustedRoot Server-CA 2011, revoked in OneCRL by bug 1312150: https://crt.sh/?id=705899
@@ -526,7 +526,7 @@ class TrustTest {
 				Date.from(Instant.now().plusSeconds(86_400)), subject, subjectKeys.getPublic());
 		if (ca) builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
 		return new JcaX509CertificateConverter().getCertificate(
-				builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(issuerKeys.getPrivate())));
+				builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(issuerKeys.getPrivate())));
 	}
 
 	private static KeyStore trusting(X509Certificate certificate) throws Exception {
@@ -1042,12 +1042,12 @@ class TrustTest {
 				Date.from(Instant.now().plusSeconds(3600)), name, leafKeys.getPublic());
 		builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
 		return new JcaX509CertificateConverter().getCertificate(
-				builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(leafKeys.getPrivate())));
+				builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(leafKeys.getPrivate())));
 	}
 
 	private X509Certificate signedByCa(JcaX509v3CertificateBuilder builder) throws Exception {
-		return new JcaX509CertificateConverter()
-				.getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
+		return new JcaX509CertificateConverter().getCertificate(
+				builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(caKeys.getPrivate())));
 	}
 
 	private byte[] crl(KeyPair signer, Instant nextUpdate, String shard, BigInteger... revoked) throws Exception {
@@ -1074,7 +1074,7 @@ class TrustTest {
 					Extension.issuingDistributionPoint, true, new IssuingDistributionPoint(scope, false, false));
 		}
 		X509CRL crl = new JcaX509CRLConverter()
-				.getCRL(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(signer.getPrivate())));
+				.getCRL(builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(signer.getPrivate())));
 		return crl.getEncoded();
 	}
 

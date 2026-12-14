@@ -26,6 +26,7 @@ import java.security.KeyPairGenerator;
 import java.security.Provider;
 import java.security.Security;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Duration;
 import java.util.Arrays;
@@ -273,7 +274,8 @@ class TransportTest {
 		X509Certificate certificate = NetUtils.selfSign(keyPair);
 		assertEquals(certificate.getSubjectX500Principal(), certificate.getIssuerX500Principal());
 		assertEquals(keyPair.getPublic(), certificate.getPublicKey());
-		assertEquals("SHA256withRSA", certificate.getSigAlgName());
+		assertEquals("SHA256withECDSA", certificate.getSigAlgName());
+		assertEquals(384, ((ECPublicKey) certificate.getPublicKey()).getParams().getCurve().getField().getFieldSize());
 		assertDoesNotThrow(() -> certificate.checkValidity());
 		assertDoesNotThrow(() -> certificate.verify(keyPair.getPublic()));
 		assertSame(providerBefore, Security.getProvider("BC"));
@@ -301,7 +303,10 @@ class TransportTest {
 	void ensureSelfSignedTlsPairKeepsAnExistingKey(@TempDir Path directory) throws Exception {
 		Path certFile = directory.resolve("certificate.crt");
 		Path keyFile = directory.resolve("private-key.pem");
-		NetUtils.savePrivateKey(NetUtils.generateKeyPair().getPrivate(), keyFile);
+		// Every server up to rc.8 generated an RSA-2048 key.
+		KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+		generator.initialize(2048);
+		NetUtils.savePrivateKey(generator.generateKeyPair().getPrivate(), keyFile);
 		byte[] existingKey = Files.readAllBytes(keyFile);
 		NetUtils.ensureSelfSignedTlsPair(certFile, keyFile);
 		assertArrayEquals(existingKey, Files.readAllBytes(keyFile));

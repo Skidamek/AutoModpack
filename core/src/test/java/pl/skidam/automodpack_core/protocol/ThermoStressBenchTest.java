@@ -658,7 +658,7 @@ class ThermoStressBenchTest {
 				subject, BigInteger.ONE, Date.from(Instant.now().minusSeconds(60)),
 				Date.from(Instant.now().plusSeconds(3600)), subject, keyPair.getPublic());
 		return new JcaX509CertificateConverter().getCertificate(
-				builder.build(new JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.getPrivate())));
+				builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate())));
 	}
 
 	private static SSLContext serverContext(KeyPair keyPair, X509Certificate certificate) throws Exception {

@@ -238,7 +238,7 @@ class DownloadClientTest {
 					.toArray(GeneralName[]::new);
 			builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(names));
 		}
-		ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(issuerKey);
+		ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(issuerKey);
 		try (InputStream input = new ByteArrayInputStream(builder.build(signer).getEncoded())) {
 			return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(input);
 		}
@@ -705,7 +705,7 @@ class DownloadClientTest {
 					Extension.subjectAlternativeName, false,
 					new GeneralNames(new GeneralName(GeneralName.dNSName, dnsName)));
 		}
-		var signer = new JcaContentSignerBuilder("SHA256WithRSA").build(signingKeyPair.getPrivate());
+		var signer = new JcaContentSignerBuilder("SHA256withECDSA").build(signingKeyPair.getPrivate());
 		return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
 	}
 }

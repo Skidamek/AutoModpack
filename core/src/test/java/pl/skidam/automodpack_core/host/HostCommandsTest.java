@@ -363,7 +363,7 @@ class HostCommandsTest {
 		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
 				new X500Principal("CN=AutoModpack Self Signed Certificate"), BigInteger.TEN, from,
 				new Date(from.getTime() + 3600_000), new X500Principal("CN=play.example.com"), leaf.getPublic());
-		ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(ca.getPrivate());
+		ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(ca.getPrivate());
 		return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
 	}
 

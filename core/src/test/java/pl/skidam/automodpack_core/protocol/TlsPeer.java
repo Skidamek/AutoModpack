@@ -707,7 +707,7 @@ final class TlsPeer implements AutoCloseable {
 				subject, new BigInteger(64, new SecureRandom()), Date.from(Instant.now().minusSeconds(60)),
 				Date.from(Instant.now().plusSeconds(3600)), subject, keyPair.getPublic());
 		return new JcaX509CertificateConverter().getCertificate(
-				builder.build(new JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.getPrivate())));
+				builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate())));
 	}
 
 	/** A raw client connection to this peer, so the ranged wire method is driven directly. */
