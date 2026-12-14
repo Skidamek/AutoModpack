@@ -131,7 +131,7 @@ abstract class OneJarTask : DefaultTask() {
         val entriesById = linkedMapOf<String, Map<String, ByteArray>>()
 
         for (id in implJarsById.keys.sorted()) {
-            val entries = TreeMap<String, ByteArray>()
+            val entries = TreeMap<String, ByteArray>(JAR_ENTRY_ORDER)
             ZipInputStream(FileInputStream(implJarsById.getValue(id))).use { input ->
                 generateSequence { input.nextEntry }.forEach { entry ->
                     if (entry.isDirectory) return@forEach
@@ -156,9 +156,9 @@ abstract class OneJarTask : DefaultTask() {
         // Content-addressed solid: every unique entry payload is stored once, ordered path-major then
         // by descending target id. That puts every target's variant of one class adjacent inside
         // zstd's 8 MiB window while byte-identical classes/resources/nested jars cost one blob instead
-        // of 24. A reconstructed target jar keeps the path-sorted, STORE-only shape TightZipWriter
+        // of 24. A reconstructed target jar keeps the JAR_ENTRY_ORDER, STORE-only shape TightZipWriter
         // gives the optimized impls, so its SHA-1 is a pure function of the manifest.
-        val paths = entriesById.values.flatMap { it.keys }.toSortedSet().toList()
+        val paths = entriesById.values.flatMap { it.keys }.toSortedSet(JAR_ENTRY_ORDER).toList()
         val pathIndexes = HashMap<String, Int>(paths.size * 2)
         for ((index, path) in paths.withIndex()) pathIndexes[path] = index
 
@@ -264,7 +264,9 @@ abstract class OneJarTask : DefaultTask() {
         )
     }
 
+    /** Keeps the optimizer's entry order except for the manifest, which the optimizer shuffles and JarInputStream needs first. */
     private fun collectOuter(pending: MutableList<PendingEntry>) {
+        val outer = mutableListOf<PendingEntry>()
         val seen = mutableSetOf<String>()
         ZipInputStream(FileInputStream(outerJar.get().asFile)).use { input ->
             generateSequence { input.nextEntry }.forEach { entry ->
@@ -273,9 +275,10 @@ abstract class OneJarTask : DefaultTask() {
                 val rawBytes = input.readBytes()
                 val bytes = if (entry.name.endsWith(".class")) ClassLocalVarStripper.strip(rawBytes) else rawBytes
                 val forceStore = entry.method == ZipEntry.STORED || entry.name.endsWith(".zst")
-                pending.add(PendingEntry(entry.name, bytes, forceStore))
+                outer.add(PendingEntry(entry.name, bytes, forceStore))
             }
         }
+        pending.addAll(outer.sortedBy { !isJarManifest(it.name) })
     }
 
     private fun prepareEntry(entry: PendingEntry): PreparedEntry {
@@ -323,20 +326,6 @@ abstract class OneJarTask : DefaultTask() {
 
     private fun sha256Hex(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-    private fun storeNormalizeJar(jarBytes: ByteArray): ByteArray {
-        val entries = TreeMap<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(jarBytes)).use { input ->
-            generateSequence { input.nextEntry }.forEach { entry ->
-                if (!entry.isDirectory) entries[entry.name] = input.readBytes()
-            }
-        }
-        val out = ByteArrayOutputStream(jarBytes.size * 2)
-        TightZipWriter(out).use { writer ->
-            for ((name, bytes) in entries) writer.writeStored(name, bytes)
-        }
-        return out.toByteArray()
-    }
-
     /**
      * The client unpacks the solid with aircompressor's streaming decoder (ImplStore's restage reads the ZIP entry as a
      * stream), not its one-shot twin: the two disagree on which frames they accept, so this decodes through the streaming
@@ -348,4 +337,19 @@ abstract class OneJarTask : DefaultTask() {
             throw GradleException("The packed solid is not decodable by the client's streaming aircompressor decoder (got ${decoded.size} of ${solid.size} bytes)")
         }
     }
+}
+
+/** Re-zips a nested jar STORED in [JAR_ENTRY_ORDER] so zstd sees uncompressed bytecode instead of deflate noise. */
+internal fun storeNormalizeJar(jarBytes: ByteArray): ByteArray {
+    val entries = TreeMap<String, ByteArray>(JAR_ENTRY_ORDER)
+    ZipInputStream(ByteArrayInputStream(jarBytes)).use { input ->
+        generateSequence { input.nextEntry }.forEach { entry ->
+            if (!entry.isDirectory) entries[entry.name] = input.readBytes()
+        }
+    }
+    val out = ByteArrayOutputStream(jarBytes.size * 2)
+    TightZipWriter(out).use { writer ->
+        for ((name, bytes) in entries) writer.writeStored(name, bytes)
+    }
+    return out.toByteArray()
 }

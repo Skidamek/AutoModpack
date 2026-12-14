@@ -3,8 +3,18 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.util.jar.JarFile
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+
+/**
+ * Path order with `META-INF/MANIFEST.MF` first. JarInputStream only sees a manifest written first (or right after
+ * `META-INF/`), and Forge's SecureJarHandler reads every mod's manifest through it: a sorted `LICENSE_*` ahead of it
+ * once turned the nested MixinExtras into an unnamed `mixinextras.forge.slim 0.0NONE` that Forge could not dedupe.
+ */
+internal val JAR_ENTRY_ORDER: Comparator<String> = compareBy<String> { !isJarManifest(it) }.thenBy { it }
+
+internal fun isJarManifest(name: String): Boolean = name.equals(JarFile.MANIFEST_NAME, ignoreCase = true)
 
 /**
  * Writes standard PKZIP 2.0 archives without Extended Timestamp (0x5455) extra fields or bit-3
@@ -39,6 +49,9 @@ internal class TightZipWriter(
         uncompressedSize: Int,
         payload: ByteArray,
     ) {
+        if (records.isNotEmpty() && isJarManifest(name)) {
+            throw IllegalStateException("$name must be the first entry or JarInputStream readers never see it; order entries with JAR_ENTRY_ORDER")
+        }
         val nameBytes = name.toByteArray(StandardCharsets.UTF_8)
         val flags = if (nameBytes.size != name.length) 0x0800 else 0
         val entryOffset = offset
