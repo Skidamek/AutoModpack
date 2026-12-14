@@ -178,7 +178,6 @@ class WindowsVmClient:
             *([] if render else ["-lwjgl"]),
             "--jvm",
             " ".join(jvm_args),
-            "--game",
             "--resolution",
             f"{width}x{height}",
         ]
