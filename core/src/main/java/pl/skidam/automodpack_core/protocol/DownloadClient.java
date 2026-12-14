@@ -163,7 +163,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 			HeadSignature signature = pin == null ? null : verifiedOrNull(fetch.body());
 			if (fetch.lane() == LaneTrust.UNBOUND && signature != null && pin.equals(signature.fingerprint())
 					&& !signature.tlsLeafSha256().isEmpty() && signature.tlsLeafSha256().equals(fetch.peerLeaf())) {
-				sessionTrust.bindSigned(fetch.peerLeaf());
+				sessionTrust.rebind(fetch.peerLeaf());
 				LOGGER.info(
 						"Bound the certificate from {} to the server's identity: its signed head names it",
 						endpointHost);

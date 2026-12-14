@@ -234,6 +234,40 @@ class HeadSigningClientTest {
 	}
 
 	@Test
+	void aCaCoveredOriginCarriesTheSecretPastAStaleCertificatePinOnlyUnderASigningPin(@TempDir Path directory)
+			throws Exception {
+		KeyStore trustStore = caCoveredPeer();
+		peer.requireAuth = true;
+		peer.bearerSecret = "ca-secret";
+		peer.store.put("head", "head-document".getBytes(StandardCharsets.UTF_8));
+		String staleLeaf = "cd".repeat(32);
+
+		// rc.8 rule: without a Server fingerprint the saved pin is law, whatever the CAs say.
+		ConnectionJsons.ConnectionInfo legacy = peer.connectionInfo();
+		legacy.expectedFingerprint = staleLeaf;
+		ExecutionException refused = assertThrows(
+				ExecutionException.class,
+				() -> DownloadClient.createAsync(legacy, "ca-secret", null, trustStore)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)
+						.close());
+		assertInstanceOf(CertificatePinMismatchException.class, Throwables.unwrap(refused));
+		assertTrue(peer.requests.isEmpty());
+
+		// A tunnel or proxy that moved the origin onto a CA certificate needs no Verify step and no signed binding.
+		ConnectionJsons.ConnectionInfo info = unpinned(peer, signer.fingerprint());
+		info.expectedFingerprint = staleLeaf;
+		try (DownloadClient client = DownloadClient.createAsync(info, "ca-secret", null, trustStore)
+				.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			TlsPeer.downloadDocument(client, "head", directory.resolve("head"));
+			TlsPeer.downloadDocument(client, "head", directory.resolve("head-again"));
+		}
+		assertEquals(List.of("/head", "/head"), peer.requests, "a CA-bound lane needs no binding probe");
+		assertTrue(
+				peer.requestLog.stream().allMatch(request -> "Bearer ca-secret".equals(request.authorization())),
+				"the CA-vouched leaf replaced the stale pin for the session");
+	}
+
+	@Test
 	void underASigningPinOnAnUnboundLaneOnlyASignatureCoveringTheExactAdvertisementCounts() throws Exception {
 		byte[] genuine = advertisement("1.21.1");
 		peer = new TlsPeer();

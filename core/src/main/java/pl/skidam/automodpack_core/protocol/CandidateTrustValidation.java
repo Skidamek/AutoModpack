@@ -35,8 +35,9 @@ import org.apache.logging.log4j.Logger;
  * The trust ladder: a saved pin is law; an unrevoked CA chain covering the typed host accepts before any DNS; a
  * published DNSSEC fingerprint decides what the CAs did not cover; the player decides the rest. A CA vouch or record is
  * never stored; acceptance pins the leaf into the session, so later handshakes pass without asking again. When the
- * origin's signing pin is known, a leaf nothing vouched for stays up {@link LaneTrust#UNBOUND} instead: its content is
- * verified by the signed head, and it never carries the download secret.
+ * origin's signing pin is known, a saved pin is only the first rung: a changed leaf climbs the rest of the ladder, and
+ * one nothing vouched for stays up {@link LaneTrust#UNBOUND} instead: its content is verified by the signed head, and it
+ * never carries the download secret.
  */
 public final class CandidateTrustValidation {
 	private static final Logger LOGGER = LogManager.getLogger(CandidateTrustValidation.class);
@@ -130,11 +131,8 @@ public final class CandidateTrustValidation {
 	/** The ladder over one deferred certificate: pin, then CA vouch for the typed origin, then record, then player. */
 	private static CompletableFuture<Verdict> judge(Candidate candidate, X509Certificate certificate) {
 		if (candidate.sessionTrust().isRevoked()) return reject(candidate, revokedByCa());
-		// A changed leaf under a known signing pin is a TLS change, not an identity change: the signed head decides.
-		if (candidate.sessionTrust().hasConfiguredPin() && candidate.sessionTrust().signingPin() != null) {
-			return CompletableFuture.completedFuture(Verdict.UNBOUND);
-		}
-		if (candidate.sessionTrust().hasConfiguredPin()) {
+		// Under a known signing pin a changed leaf is a TLS change, not an identity change: the ladder below still decides.
+		if (candidate.sessionTrust().hasConfiguredPin() && candidate.sessionTrust().signingPin() == null) {
 			try {
 				return reject(candidate, candidate.sessionTrust().mismatch(certificate));
 			} catch (CertificateEncodingException e) {
@@ -196,8 +194,13 @@ public final class CandidateTrustValidation {
 	}
 
 	private static CompletableFuture<Verdict> accept(Candidate candidate, X509Certificate certificate, String because) {
+		CustomizableTrustManager.SessionTrust sessionTrust = candidate.sessionTrust();
 		try {
-			candidate.sessionTrust().accept(certificate);
+			if (sessionTrust.hasConfiguredPin() && sessionTrust.signingPin() != null) {
+				sessionTrust.rebind(getFingerprint(certificate));
+			} else {
+				sessionTrust.accept(certificate);
+			}
 		} catch (CertificateException e) {
 			return reject(candidate, new IOException("Cannot fingerprint the vouched certificate", e));
 		}

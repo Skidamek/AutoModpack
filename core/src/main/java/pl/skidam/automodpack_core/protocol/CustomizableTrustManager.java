@@ -58,11 +58,11 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		}
 
 		/**
-		 * A {@code /head.sig} that verified under the signing pin names this leaf: the leaf becomes the session's pin, so
-		 * every lane on it, resumed ones included, is {@link LaneTrust#BOUND}. Only the signed binding calls this; an
+		 * Under a known signing pin, a leaf that a {@code /head.sig}, a CA chain or a DNSSEC record vouched for becomes the
+		 * session's pin, replacing a stale one, so every lane on it, resumed ones included, is {@link LaneTrust#BOUND}. An
 		 * unbound leaf never enters the accepted set any other way.
 		 */
-		synchronized void bindSigned(String leafFingerprint) {
+		synchronized void rebind(String leafFingerprint) {
 			String leaf = normalizeFingerprint(leafFingerprint);
 			configuredFingerprint = leaf;
 			acceptedFingerprint.set(leaf);
@@ -75,7 +75,7 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 			return expected.equals(getFingerprint(chain[0]));
 		}
 
-		/** Whether a pin was configured for this origin; a pinned session whose leaf changed has no bypass and no recovery: the player revokes the pin by hand or imports a new pinned join address. */
+		/** Whether this session has a certificate pin; without a signing pin, a leaf that differs from it is a mismatch only the player resolves, by revoking the pin or importing a new pinned join address. */
 		boolean hasConfiguredPin() {
 			return configuredFingerprint != null;
 		}
