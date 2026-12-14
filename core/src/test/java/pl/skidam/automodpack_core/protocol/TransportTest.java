@@ -274,7 +274,7 @@ class TransportTest {
 		X509Certificate certificate = NetUtils.selfSign(keyPair);
 		assertEquals(certificate.getSubjectX500Principal(), certificate.getIssuerX500Principal());
 		assertEquals(keyPair.getPublic(), certificate.getPublicKey());
-		assertEquals("SHA256withECDSA", certificate.getSigAlgName());
+		assertEquals("SHA384withECDSA", certificate.getSigAlgName());
 		assertEquals(384, ((ECPublicKey) certificate.getPublicKey()).getParams().getCurve().getField().getFieldSize());
 		assertDoesNotThrow(() -> certificate.checkValidity());
 		assertDoesNotThrow(() -> certificate.verify(keyPair.getPublic()));
@@ -315,7 +315,11 @@ class TransportTest {
 
 	@Test
 	void ensureSelfSignedTlsPairSignsACertificateWithAnExistingEcKey(@TempDir Path directory) throws Exception {
-		for (String curve : new String[]{"secp256r1", "secp384r1", "secp521r1"}) {
+		String[][] curves = {{"secp256r1", "SHA256withECDSA"}, {"secp384r1", "SHA384withECDSA"},
+				{"secp521r1", "SHA512withECDSA"},};
+		for (String[] entry : curves) {
+			String curve = entry[0];
+			String expectedAlg = entry[1];
 			Path subdir = Files.createDirectory(directory.resolve(curve));
 			Path certFile = subdir.resolve("certificate.crt");
 			Path keyFile = subdir.resolve("private-key.pem");
@@ -326,7 +330,7 @@ class TransportTest {
 			NetUtils.ensureSelfSignedTlsPair(certFile, keyFile);
 			X509Certificate certificate = NetUtils.loadCertificate(certFile);
 			assertEquals(ecPair.getPublic(), certificate.getPublicKey(), curve);
-			assertEquals("SHA256withECDSA", certificate.getSigAlgName(), curve);
+			assertEquals(expectedAlg, certificate.getSigAlgName(), curve);
 			NetUtils.validateKeyMatchesCertificate(NetUtils.loadPrivateKey(keyFile), certificate);
 		}
 	}

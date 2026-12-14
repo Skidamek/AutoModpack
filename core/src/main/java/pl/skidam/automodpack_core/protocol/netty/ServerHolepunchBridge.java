@@ -67,7 +67,7 @@ public final class ServerHolepunchBridge {
 		}
 	}
 
-	/** Registers the takeover application; when {@code advertiseOnly} is true, the game-port channel serves only GET /advertise. */
+	/** Registers the takeover application; when {@code advertiseOnly} is true, the game-port channel serves only the unauthenticated advertisement and signature routes. */
 	public static synchronized boolean register(NettyServer server, boolean advertiseOnly) {
 		if (!ServerConfigStore.current().modpackHost || registration != null) return false;
 		if (!advertiseOnly && ServerConfigStore.current().connectionMode != ModpackConnectionMode.HOLEPUNCH) {

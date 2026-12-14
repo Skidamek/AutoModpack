@@ -236,6 +236,8 @@ public class NetUtils {
 
 	private static final byte[] ALG_SHA256_WITH_RSA = Der.sequence(Der.oid("1.2.840.113549.1.1.11"), Der.NULL);
 	private static final byte[] ALG_SHA256_WITH_ECDSA = Der.sequence(Der.oid("1.2.840.10045.4.3.2"));
+	private static final byte[] ALG_SHA384_WITH_ECDSA = Der.sequence(Der.oid("1.2.840.10045.4.3.3"));
+	private static final byte[] ALG_SHA512_WITH_ECDSA = Der.sequence(Der.oid("1.2.840.10045.4.3.4"));
 	private static final byte[] X509_V3 = Der.tlv(Der.TAG_CONTEXT_CONSTRUCTED_0, Der.integer(BigInteger.TWO));
 
 	public static X509Certificate selfSign(KeyPair keyPair) throws Exception {
@@ -248,6 +250,8 @@ public class NetUtils {
 		byte[] algorithmId = switch (algorithm) {
 			case "SHA256withRSA" -> ALG_SHA256_WITH_RSA;
 			case "SHA256withECDSA" -> ALG_SHA256_WITH_ECDSA;
+			case "SHA384withECDSA" -> ALG_SHA384_WITH_ECDSA;
+			case "SHA512withECDSA" -> ALG_SHA512_WITH_ECDSA;
 			default -> throw new GeneralSecurityException("Cannot self-sign with " + algorithm);
 		};
 
@@ -433,12 +437,21 @@ public class NetUtils {
 	private static String signatureAlgorithm(PrivateKey privateKey) throws GeneralSecurityException {
 		return switch (privateKey.getAlgorithm()) {
 			case "RSA" -> "SHA256withRSA";
-			case "EC", "ECDSA" -> "SHA256withECDSA";
+			case "EC", "ECDSA" -> ecSignatureAlgorithm(privateKey);
 			case "Ed25519" -> "Ed25519";
 			case "DSA" -> "SHA256withDSA";
 			default ->
 				throw new GeneralSecurityException("Unsupported private key algorithm: " + privateKey.getAlgorithm());
 		};
+	}
+
+	private static String ecSignatureAlgorithm(PrivateKey privateKey) {
+		if (privateKey instanceof ECPrivateKey ec) {
+			int bits = ec.getParams().getCurve().getField().getFieldSize();
+			if (bits > 384) return "SHA512withECDSA";
+			if (bits > 256) return "SHA384withECDSA";
+		}
+		return "SHA256withECDSA";
 	}
 
 	private static String formatBase64(byte[] derEncodedBytes) {
