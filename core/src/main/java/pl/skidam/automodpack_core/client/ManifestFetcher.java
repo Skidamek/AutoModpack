@@ -252,13 +252,19 @@ public final class ManifestFetcher {
 				return CompletableFuture.failedFuture(mismatch);
 			}
 			SignedHead signed = signature == null ? null
-					: new SignedHead(signature, pin != null, fetch.lane(), firstAttempt);
+					: new SignedHead(
+							signature, pin != null, fetch.lane(), firstAttempt, transport.shouldPersistSigningPin());
 			return fetchContent(storage, connectionInfo, transport, selectedModpackId, firstAttempt, signed);
 		});
 	}
 
 	/** What one verified {@code /head.sig} asks of the head and journal it travelled with. */
-	private record SignedHead(HeadSignature signature, boolean required, LaneTrust lane, boolean firstAttempt) {}
+	private record SignedHead(
+			HeadSignature signature,
+			boolean required,
+			LaneTrust lane,
+			boolean firstAttempt,
+			boolean persistSigningPin) {}
 
 	private static CompletableFuture<DownloadClient.HeadSignatureFetch> fetchHeadSignature(DownloadClient transport) {
 		return transport.fetchHeadSignature().exceptionallyCompose(error -> {
@@ -522,8 +528,8 @@ public final class ManifestFetcher {
 						"The signed head from {} still disagrees with the served head or journal; not pinning its key",
 						connectionInfo.endpoint.getHostString());
 			} else
-				if (!signed.required() && signed.lane() == LaneTrust.BOUND
-						&& leafPinPersisted(storage, connectionInfo)) {
+				if ((!signed.required() && signed.lane() == LaneTrust.BOUND
+						&& leafPinPersisted(storage, connectionInfo)) || signed.persistSigningPin()) {
 							ratchet(storage, connectionInfo, signed.signature());
 						}
 			return applyVerifiedHead(
@@ -547,7 +553,7 @@ public final class ManifestFetcher {
 		}
 	}
 
-	/** A signed head that vouched over a BOUND lane pins its key for the origin: from here on every fetch must verify under it. */
+	/** A verified signed head over a BOUND lane or an unsigned DNS {@code amp2} first join pins its key for the origin: from here on every fetch must verify under it. */
 	private static void ratchet(
 			ClientStorage storage,
 			ConnectionJsons.ConnectionInfo connectionInfo,

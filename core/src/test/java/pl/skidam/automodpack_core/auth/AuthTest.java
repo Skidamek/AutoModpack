@@ -92,10 +92,10 @@ class AuthTest {
 	void txtRecordsCombineIntoOneRecordAndIgnoreUnrelatedEntries() {
 		assertInstanceOf(
 				DnsPinResolver.Misconfigured.class,
-				DnsPinResolver.parseTxtRecords(List.of("v=amp1;fp=" + FP_A, "v=amp1;fp=" + FP_B)).result());
+				DnsPinResolver.parseTxtRecords(List.of("v=amp1;fp=" + FP_A, "v=amp1;fp=" + FP_B), true).result());
 		var pin = assertInstanceOf(
 				DnsPinResolver.Authoritative.class,
-				DnsPinResolver.parseTxtRecords(List.of("google-site-verification=example", "v=amp1;fp=" + FP_A))
+				DnsPinResolver.parseTxtRecords(List.of("google-site-verification=example", "v=amp1;fp=" + FP_A), true)
 						.result());
 		assertEquals(FP_A, pin.fingerprint());
 		assertEquals(
@@ -117,15 +117,16 @@ class AuthTest {
 		DnsPinResolver.Attempt attempt = DnsPinResolver.parseDnsResponse(direct);
 		DnsPinResolver.Authoritative pin = assertInstanceOf(DnsPinResolver.Authoritative.class, attempt.result());
 		assertEquals(FP_A, pin.fingerprint());
+		assertTrue(pin.dnssec());
 		assertEquals(600, attempt.ttlSeconds());
 		byte[] split = dnsResponse(
 				FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED,
 				List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;", "fp=" + FP_A)),
 				List.of());
-		assertEquals(
-				FP_A,
-				assertInstanceOf(DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(split).result())
-						.fingerprint());
+		DnsPinResolver.Authoritative splitPin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(split).result());
+		assertEquals(FP_A, splitPin.fingerprint());
+		assertTrue(splitPin.dnssec());
 		byte[] soa = record(
 				nameBytes("play.example.com"), 6, 120,
 				soaRdata(nameBytes("ns.example.com"), nameBytes("hostmaster.example.com"), 90));
@@ -140,28 +141,67 @@ class AuthTest {
 				FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED,
 				List.of(txtRecord(pointed, 600, "v=amp1;fp=" + FP_A)),
 				List.of(record(nameBytes("play.example.com"), 6, 120, soaRdata(pointed, pointed, 90))));
-		assertEquals(
-				FP_A,
-				assertInstanceOf(
-						DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(compressed).result())
-						.fingerprint());
+		DnsPinResolver.Authoritative compressedPin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(compressed).result());
+		assertEquals(FP_A, compressedPin.fingerprint());
+		assertTrue(compressedPin.dnssec());
 	}
 
 	@Test
-	void wireformatRejectsUnauthenticatedErrorsTruncationAndMalformedMessages() {
+	void wireformatParsesUnsignedAnswersAndUnsignedNxdomain() {
+		DnsPinResolver.Attempt unsignedAmp1 = DnsPinResolver.parseDnsResponse(
+				dnsResponse(
+						FLAG_RESPONSE | FLAG_RECURSION,
+						List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A)),
+						List.of()));
+		DnsPinResolver.Authoritative amp1Pin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class, unsignedAmp1.result());
+		assertEquals(FP_A, amp1Pin.fingerprint());
+		assertNull(amp1Pin.signingFingerprint());
+		assertFalse(amp1Pin.dnssec());
+		assertEquals(600, unsignedAmp1.ttlSeconds());
+
+		DnsPinResolver.Attempt unsignedAmp2 = DnsPinResolver.parseDnsResponse(
+				dnsResponse(
+						FLAG_RESPONSE | FLAG_RECURSION,
+						List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 300, "v=amp2;fp=" + FP_B)),
+						List.of()));
+		DnsPinResolver.Authoritative amp2Pin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class, unsignedAmp2.result());
+		assertNull(amp2Pin.fingerprint());
+		assertEquals(FP_B, amp2Pin.signingFingerprint());
+		assertFalse(amp2Pin.dnssec());
+		assertEquals(300, unsignedAmp2.ttlSeconds());
+
+		byte[] soa = record(
+				nameBytes("play.example.com"), 6, 120,
+				soaRdata(nameBytes("ns.example.com"), nameBytes("hostmaster.example.com"), 90));
+		DnsPinResolver.Attempt absent = DnsPinResolver
+				.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_NXDOMAIN, List.of(), List.of(soa)));
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.ABSENT,
+				assertInstanceOf(DnsPinResolver.NoPolicy.class, absent.result()).reason());
+		assertEquals(90, absent.ttlSeconds());
+	}
+
+	@Test
+	void wireformatRejectsErrorsTruncationNonQueriesAndMalformedMessages() {
 		List<byte[]> answer = List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A));
 		assertUnavailable(
-				DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION, answer, List.of())));
+				DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RECURSION, answer, List.of())),
+				"a non-response must be unavailable");
 		assertUnavailable(
-				DnsPinResolver.parseDnsResponse(
-						dnsResponse(
-								FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_SERVFAIL, answer,
-								List.of())));
-		assertUnavailable(
-				DnsPinResolver.parseDnsResponse(
-						dnsResponse(
-								FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_TRUNCATED, answer,
-								List.of())));
+				DnsPinResolver
+						.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | (1 << 11), answer, List.of())),
+				"a non-query opcode must be unavailable");
+		for (int base : List.of(FLAG_RESPONSE | FLAG_RECURSION, FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED)) {
+			assertUnavailable(
+					DnsPinResolver.parseDnsResponse(dnsResponse(base | FLAG_SERVFAIL, answer, List.of())),
+					"a bogus DNSSEC SERVFAIL must never downgrade to unsigned");
+			assertUnavailable(
+					DnsPinResolver.parseDnsResponse(dnsResponse(base | FLAG_TRUNCATED, answer, List.of())),
+					"a truncated answer must be unavailable");
+		}
 		byte[] cyclicOwner = new byte[22];
 		cyclicOwner[0] = 19;
 		Arrays.fill(cyclicOwner, 1, 20, (byte) 'a');
@@ -240,6 +280,84 @@ class AuthTest {
 				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
 				assertInstanceOf(DnsPinResolver.NoPolicy.class, silence.result()).reason());
 		assertEquals(0, silence.ttlSeconds());
+	}
+
+	@Test
+	void combineResolverResultsRequiresThreeAgreeingUnsignedResolversAndOneAuthenticatedResolver() {
+		var unsignedQuorum = DnsPinResolver.combineResolverResults(
+				"play.example.com",
+				List.of(pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 600), pin(FP_A, FP_B, false, 450)));
+		DnsPinResolver.Authoritative unsignedPin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class, unsignedQuorum.result());
+		assertEquals(FP_A, unsignedPin.fingerprint());
+		assertEquals(FP_B, unsignedPin.signingFingerprint());
+		assertFalse(unsignedPin.dnssec());
+		assertEquals(300, unsignedQuorum.ttlSeconds());
+
+		// Three agreeing unsigned resolvers survive one country-wide withdrawal (e.g. Quad9 in France, Cloudflare in Belgium).
+		var withUnavailable = DnsPinResolver.combineResolverResults(
+				"play.example.com",
+				List.of(
+						pin(FP_A, FP_B, false, 300), unavailable(), pin(FP_A, FP_B, false, 200),
+						pin(FP_A, FP_B, false, 500)));
+		DnsPinResolver.Authoritative survivorPin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class, withUnavailable.result());
+		assertFalse(survivorPin.dnssec());
+		assertEquals(200, withUnavailable.ttlSeconds());
+
+		assertUnavailable(
+				DnsPinResolver.combineResolverResults(
+						"play.example.com",
+						List.of(
+								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), unavailable(),
+								unavailable())),
+				"two unsigned resolvers are below the quorum of three");
+
+		// A lone dissenting or malformed unsigned resolver falls back to unavailable rather than vetoing first joins.
+		assertUnavailable(
+				DnsPinResolver.combineResolverResults(
+						"play.example.com",
+						List.of(
+								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300),
+								pin(FP_A, FP_A, false, 300))),
+				"unsigned disagreement must fall back to unavailable");
+		assertUnavailable(
+				DnsPinResolver.combineResolverResults(
+						"play.example.com",
+						List.of(
+								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300),
+								misconfigured("unknown amp2 field: host", false))),
+				"a lone malformed unsigned answer must not veto");
+		var brokenUnsigned = DnsPinResolver.combineResolverResults(
+				"play.example.com",
+				List.of(
+						misconfigured("unknown amp2 field: host", false),
+						misconfigured("unknown amp2 field: host", false), unavailable(), unavailable()));
+		DnsPinResolver.Misconfigured broken = assertInstanceOf(
+				DnsPinResolver.Misconfigured.class, brokenUnsigned.result());
+		assertEquals("unknown amp2 field: host", broken.reason());
+		assertFalse(broken.dnssec());
+
+		assertUnavailable(
+				DnsPinResolver.combineResolverResults(
+						"play.example.com",
+						List.of(
+								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300),
+								absent(120))),
+				"a pin beside an absence is mid-propagation");
+
+		var mixed = DnsPinResolver.combineResolverResults(
+				"play.example.com", List.of(pin(FP_A, FP_B, true, 300), pin(FP_A, FP_B, false, 600)));
+		DnsPinResolver.Authoritative mixedPin = assertInstanceOf(DnsPinResolver.Authoritative.class, mixed.result());
+		assertTrue(mixedPin.dnssec());
+		assertEquals(300, mixed.ttlSeconds());
+
+		var dnssecAlone = DnsPinResolver.combineResolverResults(
+				"play.example.com", List.of(pin(FP_A, null, true, 300), unavailable(), unavailable(), unavailable()));
+		DnsPinResolver.Authoritative dnssecPin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class, dnssecAlone.result());
+		assertTrue(dnssecPin.dnssec());
+		assertEquals(300, dnssecAlone.ttlSeconds());
 	}
 
 	@Test
@@ -670,7 +788,16 @@ class AuthTest {
 	}
 
 	private static DnsPinResolver.Attempt pin(String fingerprint, long ttlSeconds) {
-		return new DnsPinResolver.Attempt(new DnsPinResolver.Authoritative(fingerprint), ttlSeconds);
+		return pin(fingerprint, null, true, ttlSeconds);
+	}
+
+	private static DnsPinResolver.Attempt pin(
+			String fingerprint,
+			String signingFingerprint,
+			boolean dnssec,
+			long ttlSeconds) {
+		return new DnsPinResolver.Attempt(
+				new DnsPinResolver.Authoritative(fingerprint, signingFingerprint, dnssec), ttlSeconds);
 	}
 
 	private static DnsPinResolver.Attempt absent(long ttlSeconds) {
@@ -683,7 +810,11 @@ class AuthTest {
 	}
 
 	private static DnsPinResolver.Attempt misconfigured(String reason) {
-		return new DnsPinResolver.Attempt(new DnsPinResolver.Misconfigured(reason), 0);
+		return misconfigured(reason, true);
+	}
+
+	private static DnsPinResolver.Attempt misconfigured(String reason, boolean dnssec) {
+		return new DnsPinResolver.Attempt(new DnsPinResolver.Misconfigured(reason, dnssec), 0);
 	}
 
 	private static void assertUnavailable(DnsPinResolver.Attempt attempt) {

@@ -176,7 +176,7 @@ public class ConnectionJsons {
 		}
 	}
 
-	/** Why an origin is pinned; the vocabulary of {@link CertificateTrustEntry#reason} and {@link SignerTrustEntry#reason}. RATCHET: a signed head verified over a bound lane. */
+	/** Why an origin is pinned; the vocabulary of {@link CertificateTrustEntry#reason} and {@link SignerTrustEntry#reason}. RATCHET: a signed head verified over a bound lane or an unsigned DNS {@code amp2} first join. */
 	public enum Reason {
 		ADDRESS_PIN, TOFU, SEED, RATCHET
 	}

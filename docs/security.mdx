@@ -23,10 +23,10 @@ Pick the setup that fits how you share your server. None of the first three need
 
 | How you share your server | Setup | Trade-offs |
 | --- | --- | --- |
-| Domain with DNSSEC | [DNS record](#dns-record) | Best option. Players type the plain domain and store nothing. Works with the built-in self-signed cert. |
+| Any domain | [DNS record](#dns-record) | Best option. Players type the plain domain, and it works with the built-in self-signed cert. Without DNSSEC, players pin on first join; with DNSSEC, key rotation works through DNS. |
 | Chat, Discord, or any server (IP, tunnel, bucket) | [Pinned address](#pinned-address) | Works everywhere with `/automodpack invite <address>`. Just text to paste in **Add Server**, no files or `servers.dat`. Safe to share publicly. |
 | A file or pack export for any launcher | [Bootstrap file](hosting#bootstrap-files) | One JSON file, no specific launcher or format required. `pin` has no secret (safe for public packs); `install` holds a secret (trusted players only). |
-| Domain without DNSSEC | [CA certificate](#ca-certificate) | Least safe if stored on the Minecraft server, since any mod can read its private key. Prefer a reverse proxy in front, or use a pinned address. |
+| Existing HTTPS certificate | [CA certificate](#ca-certificate) | Least safe if stored on the Minecraft server, since any mod can read its private key. Prefer a reverse proxy in front, or use a pinned address. |
 
 If you own a domain, use a **DNS record**. Otherwise, share a **pinned address** from `/automodpack invite <address>`, or include a **pin bootstrap file** if you already distribute a pack file.
 
@@ -38,16 +38,18 @@ Pins are never stored in `servers.dat`, so you do not ship `servers.dat` or any 
 
 ### DNS record
 
-If your domain uses [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the Server fingerprint in DNS. No CA certificate is needed: the server's built-in self-signed cert works as-is, and players trust the server without storing a pin.
+Any domain works, with or without [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/). No CA certificate is needed: the server's built-in self-signed cert works as-is, and players trust the server through the Server fingerprint in DNS.
 
 1. Run `/automodpack host fingerprint dns play.example.com` with the hostname players type, without a port. With an SRV record, use the public name that owns it.
-2. Add the TXT record it prints at any DNSSEC provider, for example the free [deSEC](https://desec.io/):
+2. Add the TXT record it prints at your DNS provider, for example the free [deSEC](https://desec.io/):
 
    ```
    _automodpack.play.example.com. IN TXT "v=amp2;fp=<fingerprint>"
    ```
 
-Players read the record over secure DNS from Cloudflare and Quad9, and every resolver that answers must confirm DNSSEC and agree. A broken record stops the connection, a record naming another key shows [Server identity mismatch](#server-identity-mismatch), and a missing record falls through to the verification screen. Players remember a match for up to 5 minutes and a missing record for up to 30 seconds, or less if the record's TTL is shorter, so update the record before you replace the key.
+Players read the record over HTTPS from Cloudflare, Quad9, Google, and Control D, and every resolver that answers must agree. A broken record stops the connection, a record naming another key shows [Server identity mismatch](#server-identity-mismatch), and a missing record falls through to the verification screen.
+
+Without DNSSEC, at least three resolvers must agree on the first join, and the player's game saves the Server fingerprint pin from then on. With DNSSEC, players stay verified through DNS without storing a pin, remembering a match for up to 5 minutes and a missing record for up to 30 seconds (or less if the record's TTL is shorter), so update the record before you replace the key.
 
 ### CA certificate
 
@@ -90,7 +92,7 @@ With a known Server fingerprint, the verification screen never appears, and a co
 When a server cannot prove the Server fingerprint saved for its address, AutoModpack shows **Server identity mismatch** with both fingerprints and downloads nothing. Either the owner replaced or lost the signing key, or someone else answers on that address. Only the owner can tell you which, so ask through a channel you trust. If the change is real, add the owner's new pinned address in **Edit Server**, or remove the old pin as described [above](#on-the-verification-screen) and join again.
 
 <Callout variant="warning">
-Server owners: back up `automodpack/credentials/signing-key`. Losing it gives your server a new identity, and every returning player sees this screen until they remove the old pin, including players who joined through a CA certificate.
+Server owners: back up `automodpack/credentials/signing-key`. Losing it gives your server a new identity, and every returning player sees this screen until they remove the old pin, including players who joined through a CA certificate or a non-DNSSEC DNS record.
 </Callout>
 
 ## Certificate mismatch

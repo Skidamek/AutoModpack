@@ -139,9 +139,13 @@ public class DownloadClient implements PackTransport, HostTiles {
 		});
 	}
 
-	/** The Server fingerprint this session enforces: the caller's pin, or one a DNSSEC {@code amp2} record supplied; null when none is known. */
+	/** The Server fingerprint this session enforces: the caller's pin, or one a DNS {@code amp2} record supplied; null when none is known. */
 	public String signingPin() {
 		return sessionTrust.signingPin();
+	}
+
+	public boolean shouldPersistSigningPin() {
+		return sessionTrust.shouldPersistSigningPin();
 	}
 
 	/** One {@code /head.sig} answer: its body (null when the endpoint serves none), and the serving lane's leaf and binding when it answered. */

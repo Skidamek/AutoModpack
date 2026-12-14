@@ -469,7 +469,7 @@ class HeadSigningClientTest {
 						.resolveVouch(
 								pinnedCandidate, leaf,
 								new CandidateTrustValidation.Vouch(
-										CandidateTrustValidation.Vouch.Kind.RECORD_MISMATCH, null, null))
+										CandidateTrustValidation.Vouch.Kind.RECORD_MISMATCH, null, null, true))
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
 				"a stale amp1 record must not block a session with a signing pin");
 		assertEquals(
@@ -478,7 +478,7 @@ class HeadSigningClientTest {
 						.resolveVouch(
 								pinnedCandidate, leaf,
 								new CandidateTrustValidation.Vouch(
-										CandidateTrustValidation.Vouch.Kind.RECORD_MISCONFIGURED, "broken", null))
+										CandidateTrustValidation.Vouch.Kind.RECORD_MISCONFIGURED, "broken", null, true))
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
 				"a misconfigured DNS record must not block a session with a signing pin");
 
@@ -492,11 +492,102 @@ class HeadSigningClientTest {
 						.resolveVouch(
 								adoptedCandidate, leaf,
 								new CandidateTrustValidation.Vouch(
-										CandidateTrustValidation.Vouch.Kind.RECORD_MISMATCH, null,
-										signer.fingerprint()))
+										CandidateTrustValidation.Vouch.Kind.RECORD_MISMATCH, null, signer.fingerprint(),
+										true))
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
 				"a stale amp1 paired with an amp2 record adopts the signing pin and falls through unbound");
 		assertEquals(signer.fingerprint(), adoptedTrust.signingPin());
+	}
+
+	@Test
+	void unsignedDnsAmp2BindsViaHeadSignatureAndPersistsSigningPin() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("unsigned-dns-direct", "one");
+		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
+		ClientStorage storage = storage("unsigned-dns-direct");
+		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		ConnectionJsons.ConnectionInfo info = dnsUnpinned(peer, dnsOrigin, null);
+		try (AutoCloseable ignored = DnsPinResolver
+				.withResolverForTesting(stubResolver(null, signer.fingerprint(), false))) {
+			var result = fetch(storage, info, secret(peer), false);
+			assertTrue(result.successful(), () -> "unsigned DNS fetch failed: " + result.failure());
+			result.transport().close();
+		}
+		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, dnsOrigin));
+	}
+
+	@Test
+	void unsignedDnsAmp2PersistsSigningPinEvenOnAnUnboundLane() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("unsigned-dns-unbound", "one");
+		serve(peer, pack, signed(signer, pack, REAL_LEAF));
+		ClientStorage storage = storage("unsigned-dns-unbound");
+		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		ConnectionJsons.ConnectionInfo info = dnsUnpinned(peer, dnsOrigin, null);
+		try (AutoCloseable ignored = DnsPinResolver
+				.withResolverForTesting(stubResolver(null, signer.fingerprint(), false))) {
+			var result = fetch(storage, info, secret(peer), false);
+			assertTrue(result.successful(), () -> "unsigned DNS unbound fetch failed: " + result.failure());
+			result.transport().close();
+		}
+		assertNoSecretSent(peer);
+		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, dnsOrigin));
+	}
+
+	@Test
+	void unsignedDnsNeverVouchesForTlsLeafOrLeaksSecretAgainstSavedPin() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("unsigned-dns-hijack", "one");
+		serve(peer, pack, signed(foreignSigner, pack, peer.fingerprint()));
+		ClientStorage storage = storage("unsigned-dns-hijack");
+		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		OriginPins.saveSigner(storage, dnsOrigin, signer.fingerprint(), ConnectionJsons.Reason.RATCHET);
+		ConnectionJsons.ConnectionInfo info = dnsUnpinned(peer, dnsOrigin, signer.fingerprint());
+		// Attacker publishes both amp1=<attacker leaf> and amp2=<attacker key> in unsigned DNS.
+		try (AutoCloseable ignored = DnsPinResolver
+				.withResolverForTesting(stubResolver(peer.fingerprint(), foreignSigner.fingerprint(), false))) {
+			var result = fetch(storage, info, secret(peer), false);
+			assertFalse(result.successful());
+			assertInstanceOf(SigningPinMismatchException.class, Throwables.unwrap(result.failure()));
+		}
+		assertNoSecretSent(peer);
+		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, dnsOrigin));
+	}
+
+	@Test
+	void unsignedDnsAmp1OnlyFallsBackToVerificationScreen() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("unsigned-amp1-only", "one");
+		serve(peer, pack, null);
+		ClientStorage storage = storage("unsigned-amp1-only");
+		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		ConnectionJsons.ConnectionInfo info = dnsUnpinned(peer, dnsOrigin, null);
+		RecordingScreens screens = RecordingScreens.answering(Prompts.BACK);
+		try (AutoCloseable ignored = DnsPinResolver
+				.withResolverForTesting(stubResolver(peer.fingerprint(), null, false))) {
+			var result = fetch(storage, info, secret(peer), true);
+			assertFalse(result.successful());
+		}
+		assertEquals(1, screens.prompts.size(), "unsigned amp1-only must fall back to the verification screen");
+		assertNoSecretSent(peer);
+	}
+
+	@Test
+	void dnssecAmp2StaysDynamicWithoutSavingToKnownSigners() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("dnssec-dynamic", "one");
+		serve(peer, pack, signed(signer, pack, REAL_LEAF));
+		ClientStorage storage = storage("dnssec-dynamic");
+		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		ConnectionJsons.ConnectionInfo info = dnsUnpinned(peer, dnsOrigin, null);
+		try (AutoCloseable ignored = DnsPinResolver
+				.withResolverForTesting(stubResolver(null, signer.fingerprint(), true))) {
+			var result = fetch(storage, info, secret(peer), false);
+			assertTrue(result.successful(), () -> "DNSSEC fetch failed: " + result.failure());
+			result.transport().close();
+		}
+		assertFalse(Files.exists(storage.knownSignersFile()));
+		assertNull(OriginPins.signer(storage, dnsOrigin));
 	}
 
 	@Test
@@ -841,6 +932,28 @@ class HeadSigningClientTest {
 				.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 		if (result.transport() != null && !result.successful()) result.transport().close();
 		return result;
+	}
+
+	private static ConnectionJsons.ConnectionInfo dnsUnpinned(
+			TlsPeer host,
+			InetSocketAddress origin,
+			String signingFingerprint) {
+		ConnectionJsons.ConnectionInfo base = host.connectionInfo();
+		ConnectionJsons.ConnectionInfo info = new ConnectionJsons.ConnectionInfo(
+				origin, base.endpoint, base.connectionMode, null);
+		info.expectedSigningFingerprint = signingFingerprint;
+		return info;
+	}
+
+	private static DnsPinResolver.Resolver stubResolver(
+			String certificateFingerprint,
+			String signingFingerprint,
+			boolean dnssec) {
+		DnsPinResolver.Attempt answer = new DnsPinResolver.Attempt(
+				new DnsPinResolver.Authoritative(certificateFingerprint, signingFingerprint, dnssec), 300);
+		return new DnsPinResolver.Resolver(
+				List.of("r1", "r2", "r3", "r4"), (resolver, name) -> CompletableFuture.completedFuture(answer),
+				System::currentTimeMillis);
 	}
 
 	private static long count(TlsPeer host, String path) {

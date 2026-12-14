@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,13 +32,21 @@ public final class DnsPinResolver {
 	/** The signing record: {@code v=amp2;fp=<Server fingerprint>}, beside {@code amp1} in the same TXT RRset. */
 	public static final String SIGNING_RECORD_VERSION = "amp2";
 
-	private static final List<String> DOH_RESOLVERS = List
-			.of("https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query");
+	private static final List<String> DOH_RESOLVERS = List.of(
+			"https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query", "https://dns.google/dns-query",
+			"https://freedns.controld.com/p0");
+	/**
+	 * Minimum agreeing independent resolvers for an unsigned (AD=0) answer: matches multi-perspective CA validation
+	 * (3+ independent operators) while still tolerating any one country-wide withdrawal (e.g. Quad9 in France or
+	 * Cloudflare in Belgium).
+	 */
+	private static final int UNSIGNED_QUORUM = 3;
 	private static final Duration MAX_PIN_CACHE_TIME = Duration.ofMinutes(5);
 	private static final Duration MAX_ABSENCE_CACHE_TIME = Duration.ofSeconds(30);
 	private static final int MAX_CACHE_ENTRIES = 128;
 	private static final Resolver RESOLVER = new Resolver(
 			DOH_RESOLVERS, DnsPinResolver::queryResolverAsync, System::currentTimeMillis);
+	private static volatile Resolver activeResolver = RESOLVER;
 	private static final Base64.Encoder DOH_QUERY_ENCODING = Base64.getUrlEncoder().withoutPadding();
 	private static final int TYPE_SOA = 6, TYPE_TXT = 16, TYPE_OPT = 41;
 	private static final int CLASS_IN = 1;
@@ -52,16 +61,13 @@ public final class DnsPinResolver {
 
 	public sealed interface LookupResult permits Authoritative, NoPolicy, Misconfigured {}
 
-	/** A validated statement: the {@code amp1} certificate fingerprint and the {@code amp2} Server fingerprint, either one possibly absent. */
-	public record Authoritative(String fingerprint, String signingFingerprint) implements LookupResult {
-		public Authoritative(String fingerprint) {
-			this(fingerprint, null);
-		}
-	}
+	/** A DNS statement: the {@code amp1} certificate fingerprint and the {@code amp2} Server fingerprint, either one possibly absent, and whether DNSSEC authenticated it. */
+	public record Authoritative(String fingerprint, String signingFingerprint, boolean dnssec)
+			implements LookupResult {}
 
 	public record NoPolicy(NoPolicyReason reason) implements LookupResult {}
 
-	public record Misconfigured(String reason) implements LookupResult {}
+	public record Misconfigured(String reason, boolean dnssec) implements LookupResult {}
 
 	public enum NoPolicyReason {
 		IP_LITERAL, ABSENT, UNAVAILABLE
@@ -79,7 +85,14 @@ public final class DnsPinResolver {
 	}
 
 	public static CompletableFuture<LookupResult> resolvePinAsync(String minecraftHost) {
-		return RESOLVER.resolvePinAsync(minecraftHost);
+		return activeResolver.resolvePinAsync(minecraftHost);
+	}
+
+	/** Replaces the active resolver for the scope of one test; always restore in a try-with-resources block. */
+	static AutoCloseable withResolverForTesting(Resolver resolver) {
+		Resolver previous = activeResolver;
+		activeResolver = Objects.requireNonNull(resolver);
+		return () -> activeResolver = previous;
 	}
 
 	public static final class Resolver {
@@ -173,20 +186,38 @@ public final class DnsPinResolver {
 	}
 
 	public static Attempt combineResolverResults(String host, List<Attempt> results) {
-		// The record is the operator's explicit statement, so the combination fails closed: a malformed record or a
-		// fingerprint disagreement is a contradiction. Unreachable resolvers are left out, since one resolver can leave a
-		// whole country (Quad9 refuses France since 2026-11-24), but every resolver that answers must agree.
-		List<Authoritative> pins = new ArrayList<>(2);
-		List<Attempt> answers = new ArrayList<>(results.size());
+		// Unreachable resolvers are left out because one provider can withdraw from a whole country (Quad9 in France,
+		// Cloudflare in Belgium). A DNSSEC-authenticated answer stands on its own, and DNSSEC contradictions or
+		// malformed records fail closed. Unsigned answers require UNSIGNED_QUORUM agreeing resolvers with zero
+		// disagreements; a lone dissenting or malformed unsigned resolver falls back to unavailable rather than vetoing
+		// first joins.
+		Authoritative pin = null;
+		int pinCount = 0;
+		boolean anyDnssecPin = false;
+		boolean disagreement = false;
 		boolean anyAbsent = false;
+		Misconfigured firstUnsignedMisconfigured = null;
+		int unsignedMisconfiguredCount = 0;
+		List<Attempt> answers = new ArrayList<>(results.size());
 		for (Attempt attempt : results) {
 			LookupResult result = attempt.result();
 			if (result instanceof Misconfigured misconfigured) {
-				LOGGER.error("DNSSEC AutoModpack fingerprint for {} is invalid: {}", host, misconfigured.reason());
-				return new Attempt(misconfigured, 0);
-			}
-			if (result instanceof Authoritative authoritative) {
-				if (!pins.contains(authoritative)) pins.add(authoritative);
+				if (misconfigured.dnssec()) {
+					LOGGER.error("DNSSEC AutoModpack fingerprint for {} is invalid: {}", host, misconfigured.reason());
+					return new Attempt(misconfigured, 0);
+				}
+				if (firstUnsignedMisconfigured == null) firstUnsignedMisconfigured = misconfigured;
+				unsignedMisconfiguredCount++;
+			} else if (result instanceof Authoritative authoritative) {
+				if (pin == null) {
+					pin = authoritative;
+				} else
+					if (!Objects.equals(pin.fingerprint(), authoritative.fingerprint())
+							|| !Objects.equals(pin.signingFingerprint(), authoritative.signingFingerprint())) {
+								disagreement = true;
+							}
+				pinCount++;
+				if (authoritative.dnssec()) anyDnssecPin = true;
 				answers.add(attempt);
 			} else if (result instanceof NoPolicy noPolicy) {
 				if (noPolicy.reason() == NoPolicyReason.ABSENT) {
@@ -199,13 +230,40 @@ public final class DnsPinResolver {
 			}
 		}
 
-		if (pins.size() > 1) {
-			LOGGER.error("DNS resolvers disagree on the AutoModpack fingerprint for {}", host);
-			return new Attempt(new Misconfigured("resolvers disagree on the fingerprint"), 0);
+		if (disagreement) {
+			if (anyDnssecPin) {
+				LOGGER.error("DNSSEC resolvers disagree on the AutoModpack fingerprint for {}", host);
+				return new Attempt(new Misconfigured("resolvers disagree on the fingerprint", true), 0);
+			}
+			LOGGER.warn("Unsigned DNS resolvers disagree on the AutoModpack fingerprint for {}", host);
+			return unavailable();
 		}
-		// A validated pin beside a validated absence is a record mid-propagation: neither side gets to decide.
-		if (pins.size() == 1 && !anyAbsent) return new Attempt(pins.get(0), minimumTtl(answers));
-		if (pins.isEmpty() && anyAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(answers));
+		if (unsignedMisconfiguredCount > 0) {
+			if (unsignedMisconfiguredCount >= 2 && pinCount == 0) {
+				LOGGER.error(
+						"DNS AutoModpack fingerprint for {} is invalid: {}", host, firstUnsignedMisconfigured.reason());
+				return new Attempt(firstUnsignedMisconfigured, 0);
+			}
+			LOGGER.warn(
+					"Ignoring lone malformed unsigned DNS fingerprint for {}: {}", host,
+					firstUnsignedMisconfigured.reason());
+			return unavailable();
+		}
+
+		// A pin beside an absence is a record mid-propagation: neither side gets to decide.
+		if (pinCount > 0 && anyAbsent) return unavailable();
+		if (pinCount > 0) {
+			if (anyDnssecPin) {
+				return new Attempt(
+						new Authoritative(pin.fingerprint(), pin.signingFingerprint(), true), minimumTtl(answers));
+			}
+			if (pinCount >= UNSIGNED_QUORUM) {
+				return new Attempt(
+						new Authoritative(pin.fingerprint(), pin.signingFingerprint(), false), minimumTtl(answers));
+			}
+			return unavailable();
+		}
+		if (anyAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(answers));
 		return unavailable();
 	}
 
@@ -243,8 +301,8 @@ public final class DnsPinResolver {
 	}
 
 	/**
-	 * Builds a TXT query with an EDNS0 OPT record and the DNSSEC OK bit: Cloudflare and Quad9 only set AD on wire
-	 * answers when the query asks for DNSSEC (measured on both).
+	 * Builds a TXT query with an EDNS0 OPT record and the DNSSEC OK bit: Cloudflare, Quad9, Google and Control D only
+	 * set AD on wire answers when the query asks for DNSSEC (measured on all four).
 	 */
 	private static byte[] buildTxtQuery(String name) {
 		ByteBuffer query = ByteBuffer.allocate(32 + name.length());
@@ -266,7 +324,11 @@ public final class DnsPinResolver {
 		return Arrays.copyOf(query.array(), query.position());
 	}
 
-	/** Parses a DoH wire answer: no AD is unusable, NXDOMAIN carries the SOA's negative TTL, malformed is unavailable. */
+	/**
+	 * Parses a DoH wire answer from Cloudflare, Quad9, Google or Control D: an answer carries the AD bit as its DNSSEC
+	 * verdict (AD=0 is parsed as unsigned rather than rejected), NXDOMAIN carries the SOA's negative TTL, errors and
+	 * malformed messages are unavailable.
+	 */
 	public static Attempt parseDnsResponse(byte[] message) {
 		try {
 			Reader reader = new Reader(message);
@@ -281,7 +343,7 @@ public final class DnsPinResolver {
 					|| (flags >>> OPCODE_SHIFT & 0xF) != OPCODE_QUERY) {
 				return unavailable();
 			}
-			if ((flags & FLAGS_AUTHENTICATED_DATA) == 0) return unavailable();
+			boolean authenticated = (flags & FLAGS_AUTHENTICATED_DATA) != 0;
 
 			for (int i = 0; i < questionCount; i++) {
 				reader.skipName();
@@ -304,7 +366,7 @@ public final class DnsPinResolver {
 			if (rcode == RCODE_NXDOMAIN) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), negativeTtl);
 			if (rcode != 0) return unavailable();
 
-			Attempt result = parseTxtRecordsWithTtl(txtRecords);
+			Attempt result = parseTxtRecordsWithTtl(txtRecords, authenticated);
 			if (result.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT) {
 				return new Attempt(noPolicy, negativeTtl);
 			}
@@ -346,11 +408,12 @@ public final class DnsPinResolver {
 		return minimum == Long.MAX_VALUE ? 0 : minimum;
 	}
 
-	public static Attempt parseTxtRecords(List<String> txtRecords) {
-		return parseTxtRecordsWithTtl(txtRecords.stream().map(value -> new ResolverTxt(value, 0)).toList());
+	public static Attempt parseTxtRecords(List<String> txtRecords, boolean authenticated) {
+		return parseTxtRecordsWithTtl(
+				txtRecords.stream().map(value -> new ResolverTxt(value, 0)).toList(), authenticated);
 	}
 
-	private static Attempt parseTxtRecordsWithTtl(List<ResolverTxt> txtRecords) {
+	private static Attempt parseTxtRecordsWithTtl(List<ResolverTxt> txtRecords, boolean authenticated) {
 		String fingerprint = null;
 		String signingFingerprint = null;
 		long ttl = Long.MAX_VALUE;
@@ -360,7 +423,8 @@ public final class DnsPinResolver {
 			if (!certificate && !isRecord(txt, SIGNING_RECORD_VERSION)) continue;
 			String version = certificate ? RECORD_VERSION : SIGNING_RECORD_VERSION;
 			if (certificate ? fingerprint != null : signingFingerprint != null) {
-				return new Attempt(new Misconfigured("multiple " + version + " records are not allowed"), 0);
+				return new Attempt(
+						new Misconfigured("multiple " + version + " records are not allowed", authenticated), 0);
 			}
 
 			try {
@@ -369,12 +433,12 @@ public final class DnsPinResolver {
 				else signingFingerprint = pin;
 				ttl = Math.min(ttl, record.ttlSeconds());
 			} catch (IllegalArgumentException e) {
-				return new Attempt(new Misconfigured(e.getMessage()), 0);
+				return new Attempt(new Misconfigured(e.getMessage(), authenticated), 0);
 			}
 		}
 
 		return fingerprint == null && signingFingerprint == null ? new Attempt(new NoPolicy(NoPolicyReason.ABSENT), 0)
-				: new Attempt(new Authoritative(fingerprint, signingFingerprint), ttl);
+				: new Attempt(new Authoritative(fingerprint, signingFingerprint, authenticated), ttl);
 	}
 
 	public static String parsePin(String txt) {

@@ -33,11 +33,12 @@ import org.apache.logging.log4j.Logger;
 
 /**
  * The trust ladder: a saved pin is law; an unrevoked CA chain covering the typed host accepts before any DNS; a
- * published DNSSEC fingerprint decides what the CAs did not cover; the player decides the rest. A CA vouch or record is
- * never stored; acceptance pins the leaf into the session, so later handshakes pass without asking again. When the
- * origin's signing pin is known, a saved pin is only the first rung: a changed leaf climbs the rest of the ladder, and
- * one nothing vouched for stays up {@link LaneTrust#UNBOUND} instead: its content is verified by the signed head, and it
- * never carries the download secret.
+ * published DNS fingerprint decides what the CAs did not cover; the player decides the rest. A CA vouch or DNSSEC
+ * record is never stored, while an unsigned DNS {@code amp2} record only supplies the signing pin (never vouching for
+ * a TLS leaf) and is saved once {@code /head.sig} verifies. Acceptance pins the leaf into the session, so later
+ * handshakes pass without asking again. When the origin's signing pin is known, a saved pin is only the first rung: a
+ * changed leaf climbs the rest of the ladder, and one nothing vouched for stays up {@link LaneTrust#UNBOUND} instead:
+ * its content is verified by the signed head, and it never carries the download secret.
  */
 public final class CandidateTrustValidation {
 	private static final Logger LOGGER = LogManager.getLogger(CandidateTrustValidation.class);
@@ -147,24 +148,27 @@ public final class CandidateTrustValidation {
 
 	/** Turns a post-pin vouch into the lane verdict: a known signing pin lets a stale DNS record fall through to {@link Verdict#UNBOUND}. */
 	static CompletableFuture<Verdict> resolveVouch(Candidate candidate, X509Certificate certificate, Vouch vouch) {
+		String recordKind = vouch.dnssec() ? "DNSSEC" : "DNS";
 		return switch (vouch.kind()) {
 			case CA -> accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
 			case RECORD -> {
-				candidate.sessionTrust().adoptSigningPin(vouch.signingPin());
+				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
 				yield accept(
 						candidate, certificate,
-						"it matches the published DNSSEC fingerprint for " + candidate.originHost());
+						"it matches the published " + recordKind + " fingerprint for " + candidate.originHost());
 			}
 			case REVOKED -> reject(candidate, revokedByCa());
 			case RECORD_MISMATCH -> {
-				candidate.sessionTrust().adoptSigningPin(vouch.signingPin());
+				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
 				if (candidate.sessionTrust().signingPin() != null) {
 					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
 				}
 				try {
 					yield reject(candidate, candidate.sessionTrust().mismatch(certificate));
 				} catch (CertificateEncodingException e) {
-					yield reject(candidate, new IOException("Failed to validate the DNSSEC-pinned certificate", e));
+					yield reject(
+							candidate,
+							new IOException("Failed to validate the " + recordKind + "-pinned certificate", e));
 				}
 			}
 			case RECORD_MISCONFIGURED -> {
@@ -174,11 +178,11 @@ public final class CandidateTrustValidation {
 				yield reject(
 						candidate,
 						new IOException(
-								"Invalid DNSSEC AutoModpack fingerprint for " + candidate.originHost() + ": "
-										+ vouch.detail()));
+								"Invalid " + recordKind + " AutoModpack fingerprint for " + candidate.originHost()
+										+ ": " + vouch.detail()));
 			}
 			case NONE -> {
-				candidate.sessionTrust().adoptSigningPin(vouch.signingPin());
+				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
 				if (candidate.sessionTrust().signingPin() != null) {
 					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
 				}
@@ -210,22 +214,23 @@ public final class CandidateTrustValidation {
 
 	/**
 	 * What a ladder step after the pin concluded about a certificate nobody pinned; {@code detail} carries a misconfigured
-	 * record's reason, and {@code signingPin} the DNSSEC {@code amp2} fingerprint the record step found, if any.
+	 * record's reason, {@code signingPin} the {@code amp2} fingerprint the record step found, if any, and {@code dnssec}
+	 * whether DNSSEC authenticated that record.
 	 */
-	record Vouch(Kind kind, String detail, String signingPin) {
+	record Vouch(Kind kind, String detail, String signingPin, boolean dnssec) {
 		enum Kind {
 			CA, RECORD, NONE, REVOKED, RECORD_MISMATCH, RECORD_MISCONFIGURED
 		}
 
 		static Vouch of(Kind kind) {
-			return new Vouch(kind, null, null);
+			return new Vouch(kind, null, null, false);
 		}
 	}
 
 	/**
 	 * The ladder below the pin, shared by every caller that must agree with a first connection: an unrevoked CA chain
-	 * covering the typed origin, else the DNSSEC record, else nobody and the player decides. {@code caFailure} is the
-	 * JDK chain and endpoint-name verdict, null when the CAs vouched.
+	 * covering the typed origin, else the DNS record, else nobody and the player decides. {@code caFailure} is the JDK
+	 * chain and endpoint-name verdict, null when the CAs vouched.
 	 */
 	static CompletableFuture<Vouch> vouch(
 			X509Certificate certificate,
@@ -255,19 +260,25 @@ public final class CandidateTrustValidation {
 	private static CompletableFuture<Vouch> record(X509Certificate certificate, String originHost) {
 		return DnsPinResolver.resolvePinAsync(originHost).thenApply(result -> {
 			if (result instanceof DnsPinResolver.Misconfigured misconfigured) {
-				return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason(), null);
+				return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason(), null, misconfigured.dnssec());
 			}
 			if (!(result instanceof DnsPinResolver.Authoritative authoritative)) return Vouch.of(Vouch.Kind.NONE);
 			String signingPin = authoritative.signingFingerprint();
+			// Unsigned DNS only supplies the amp2 signing pin and never vouches for a TLS leaf.
+			if (!authoritative.dnssec()) {
+				return new Vouch(Vouch.Kind.NONE, null, signingPin, false);
+			}
 			// An amp2-only record names the signing key and says nothing about the certificate.
-			if (authoritative.fingerprint() == null) return new Vouch(Vouch.Kind.NONE, null, signingPin);
+			if (authoritative.fingerprint() == null) {
+				return new Vouch(Vouch.Kind.NONE, null, signingPin, true);
+			}
 			try {
 				return new Vouch(
 						authoritative.fingerprint().equals(getFingerprint(certificate)) ? Vouch.Kind.RECORD
 								: Vouch.Kind.RECORD_MISMATCH,
-						null, signingPin);
+						null, signingPin, true);
 			} catch (CertificateEncodingException e) {
-				return Vouch.of(Vouch.Kind.RECORD_MISMATCH);
+				return new Vouch(Vouch.Kind.RECORD_MISMATCH, null, signingPin, true);
 			}
 		});
 	}

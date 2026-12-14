@@ -28,6 +28,7 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		private final AtomicBoolean revoked = new AtomicBoolean();
 		private volatile Runnable onRevoked;
 		private volatile String signingPin;
+		private volatile boolean persistAdoptedSigningPin;
 
 		public SessionTrust(String origin, String configuredFingerprint) {
 			this(origin, configuredFingerprint, null);
@@ -45,9 +46,20 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 			return signingPin;
 		}
 
-		/** A DNSSEC {@code amp2} record supplies the signing pin only when the session has none; a known pin is law. */
+		/** A DNS {@code amp2} record supplies the signing pin only when the session has none; a known pin is law. */
 		synchronized void adoptSigningPin(String pin) {
-			if (signingPin == null && pin != null) signingPin = normalizeFingerprint(pin);
+			adoptSigningPin(pin, false);
+		}
+
+		synchronized void adoptSigningPin(String pin, boolean persist) {
+			if (signingPin == null && pin != null) {
+				persistAdoptedSigningPin = persist;
+				signingPin = normalizeFingerprint(pin);
+			}
+		}
+
+		public boolean shouldPersistSigningPin() {
+			return persistAdoptedSigningPin;
 		}
 
 		/** A lane is {@link LaneTrust#BOUND} exactly when its leaf is the one this session trusts and nothing revoked it. */
@@ -58,7 +70,7 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		}
 
 		/**
-		 * Under a known signing pin, a leaf that a {@code /head.sig}, a CA chain or a DNSSEC record vouched for becomes the
+		 * Under a known signing pin, a leaf that a {@code /head.sig}, a CA chain or a DNS record vouched for becomes the
 		 * session's pin, replacing a stale one, so every lane on it, resumed ones included, is {@link LaneTrust#BOUND}. An
 		 * unbound leaf never enters the accepted set any other way.
 		 */

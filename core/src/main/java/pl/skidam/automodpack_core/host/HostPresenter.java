@@ -206,7 +206,7 @@ final class HostPresenter {
 
 	void dnsRecords(String record, String legacyRecord) {
 		copyable(
-				"Publish this record in the DNSSEC-signed zone for the Minecraft hostname players use.",
+				"Publish this TXT record in DNS for the Minecraft hostname players use (enable DNSSEC if your provider supports it).",
 				ReplySink.Tone.WHITE, record, record, ReplySink.Tone.GREEN, false);
 		if (legacyRecord != null) {
 			copyable(
