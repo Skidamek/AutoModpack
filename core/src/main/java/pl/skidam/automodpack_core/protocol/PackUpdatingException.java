@@ -1,4 +1,4 @@
-package pl.skidam.automodpack_core.client;
+package pl.skidam.automodpack_core.protocol;
 
 import java.io.IOException;
 

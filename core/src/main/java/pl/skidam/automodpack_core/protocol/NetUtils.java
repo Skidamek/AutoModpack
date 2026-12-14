@@ -265,6 +265,19 @@ public class NetUtils {
 		return certificate;
 	}
 
+	/** Whether {@code chain} is one certificate that signs itself, the kind {@link #selfSign} builds; a CA-issued chain is not. */
+	public static boolean isSelfSigned(X509Certificate[] chain) {
+		if (chain == null || chain.length != 1) return false;
+		X509Certificate leaf = chain[0];
+		if (!leaf.getSubjectX500Principal().equals(leaf.getIssuerX500Principal())) return false;
+		try {
+			leaf.verify(leaf.getPublicKey());
+			return true;
+		} catch (GeneralSecurityException e) {
+			return false;
+		}
+	}
+
 	public static void saveCertificate(X509Certificate cert, Path path) throws Exception {
 		String certPem = "-----BEGIN CERTIFICATE-----\n" + formatBase64(cert.getEncoded())
 				+ "-----END CERTIFICATE-----\n";

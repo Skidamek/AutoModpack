@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.l10n;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -28,6 +29,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
+import pl.skidam.automodpack_core.protocol.PackUpdatingException;
+import pl.skidam.automodpack_core.protocol.SigningPinMismatchException;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -188,6 +193,38 @@ class PromptCatalogTest {
 						valid.returnTarget()));
 	}
 
+	/** A failure cause the player can act on picks its own screen, or its own words on the error screen. */
+	@Test
+	void failuresTheirCausesNameReachTheirOwnScreenOrWords() {
+		List<String> shown = new ArrayList<>();
+		for (Throwable cause : routedFailureCauses()) {
+			Prompt prompt = Prompts.failure(
+					FailureRequest.of(
+							new IOException("wrapped", cause), "automodpack.error.connection",
+							FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
+			Prompt.Text named = prompt.kind() == Prompt.Kind.FAILURE ? (Prompt.Text) prompt.body().get(0).line()
+					: prompt.title();
+			shown.add(prompt.kind() + " " + named.key());
+		}
+		assertEquals(
+				List.of(
+						"PIN_MISMATCH automodpack.identityMismatch.title",
+						"PIN_MISMATCH automodpack.identityMismatch.title", "PIN_MISMATCH automodpack.pinMismatch.title",
+						"FAILURE automodpack.error.packUpdating", "FAILURE automodpack.error.secretWithheld",
+						"FAILURE automodpack.error.connection"),
+				shown);
+	}
+
+	/** An identity mismatch with and without a presented key, a certificate mismatch, a pack mid-update, a withheld secret, and a plain 401. */
+	private static List<Throwable> routedFailureCauses() {
+		return List.of(
+				new SigningPinMismatchException("origin.example:25565", "AA:BB", "CC:DD", "names a different key"),
+				new SigningPinMismatchException("origin.example:25565", "AA:BB", null, "published no signed head"),
+				new CertificatePinMismatchException("origin.example:25565", "AA:BB", "CC:DD"),
+				new PackUpdatingException("origin.example:25565"), HttpStatusException.secretWithheld(),
+				HttpStatusException.of(401, false, -1));
+	}
+
 	/** Every standard prompt with sample arguments, including every restart branch and title variant. */
 	private static List<Prompt> samplePrompts() {
 		Changelogs changelogs = sampleChangelogs();
@@ -210,6 +247,14 @@ class PromptCatalogTest {
 								FailureDestination.MULTIPLAYER, () -> {})));
 		prompts.add(Prompts.pinMismatch("origin.example:25565", "AA:BB", "CC:DD"));
 		prompts.add(Prompts.fingerprintVerification("AA:BB:CC:DD", "origin.example:25565"));
+		prompts.add(Prompts.fingerprintVerification("AA:BB:CC:DD", "AA:BB:CC:DD\nEE:FF", true, "origin.example:25565"));
+		for (Throwable cause : routedFailureCauses()) {
+			prompts.add(
+					Prompts.failure(
+							FailureRequest.of(
+									cause, "automodpack.error.connection", FailureCategory.CONNECTION,
+									FailureDestination.MULTIPLAYER, null)));
+		}
 		prompts.add(Prompts.skipVerification());
 		prompts.add(
 				Prompts.crossVersion(

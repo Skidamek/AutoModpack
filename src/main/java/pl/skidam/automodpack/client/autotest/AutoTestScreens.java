@@ -19,6 +19,7 @@ import pl.skidam.automodpack.client.ui.screen.DownloadScreen;
 import pl.skidam.automodpack.client.ui.screen.WorldModpackWarningScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.protocol.PackUpdatingException;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -119,8 +120,32 @@ final class AutoTestScreens {
 				"prompt.pinMismatch", () -> ScreenManager
 						.show(Prompts.pinMismatch("play.skyward.net:25565", FINGERPRINT, OTHER_FINGERPRINT)));
 		f.put(
+				"prompt.identityMismatch",
+				() -> ScreenManager.show(
+						Prompts.identityMismatch(
+								"play.skyward.net:25565", FINGERPRINT, OTHER_FINGERPRINT,
+								FailureDestination.CURRENT_SCREEN)));
+		f.put(
+				"prompt.identityMismatch.unsigned",
+				() -> ScreenManager.show(
+						Prompts.identityMismatch(
+								"play.skyward.net:25565", FINGERPRINT, null, FailureDestination.CURRENT_SCREEN)));
+		f.put(
 				"prompt.fingerprint",
 				() -> ScreenManager.show(Prompts.fingerprintVerification(FINGERPRINT, "play.skyward.net:25565")));
+		f.put(
+				"prompt.fingerprint.server",
+				() -> ScreenManager.show(
+						Prompts.fingerprintVerification(
+								FINGERPRINT, FINGERPRINT + "\n" + OTHER_FINGERPRINT, true, "play.skyward.net:25565")));
+		f.put(
+				"prompt.error.packUpdating",
+				() -> ScreenManager.show(
+						Prompts.failure(
+								FailureRequest.of(
+										new PackUpdatingException("play.skyward.net:25565"),
+										"automodpack.error.connection", FailureCategory.CONNECTION,
+										FailureDestination.CURRENT_SCREEN, () -> {}))));
 		f.put("prompt.skipVerification", () -> ScreenManager.show(Prompts.skipVerification()));
 		f.put("prompt.crossVersion.switch", () -> crossVersion(false, true, false));
 		f.put("prompt.crossVersion.installAnyway", () -> crossVersion(false, false, true));

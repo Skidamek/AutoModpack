@@ -9,6 +9,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
+import pl.skidam.automodpack_core.protocol.ManualVerify;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 public final class ScreenManager {
@@ -74,42 +75,30 @@ public final class ScreenManager {
 		return instance.show(Objects.requireNonNull(prompt, "prompt"));
 	}
 
-	public static void validation(String fingerprint, String origin, Runnable validated, Runnable canceled) {
-		validation(fingerprint, fingerprint, origin, validated, canceled);
-	}
-
-	/** The Verify step: shows {@code fingerprint}, and a paste matching any line of {@code accepted} verifies. */
-	public static void validation(
-			String fingerprint,
-			String accepted,
-			String origin,
-			Runnable validated,
-			Runnable canceled) {
-		instance.show(Prompts.fingerprintVerification(fingerprint, accepted, origin)).thenAccept(answer -> {
+	/** The Verify step for one unvouched certificate: shows what {@code verify} offers, and a paste of either fingerprint verifies. */
+	public static void validation(ManualVerify verify, String origin, Runnable validated, Runnable canceled) {
+		Prompt prompt = Prompts.fingerprintVerification(
+				verify.displayedFingerprint(), verify.acceptedFingerprints(), verify.signer() != null, origin);
+		instance.show(prompt).thenAccept(answer -> {
 			switch (answer) {
 				case Prompts.VERIFY -> {
 					waiting();
 					validated.run();
 				}
-				case Prompts.SKIP -> presentSkip(fingerprint, accepted, origin, validated, canceled);
+				case Prompts.SKIP -> presentSkip(verify, origin, validated, canceled);
 				default -> canceled.run();
 			}
 		});
 	}
 
-	private static void presentSkip(
-			String fingerprint,
-			String accepted,
-			String origin,
-			Runnable validated,
-			Runnable canceled) {
+	private static void presentSkip(ManualVerify verify, String origin, Runnable validated, Runnable canceled) {
 		instance.show(Prompts.skipVerification()).thenAccept(answer -> {
 			if (Prompts.CONFIRM_SKIP.equals(answer)) {
 				waiting();
 				validated.run();
 				return;
 			}
-			validation(fingerprint, accepted, origin, validated, canceled);
+			validation(verify, origin, validated, canceled);
 		});
 	}
 

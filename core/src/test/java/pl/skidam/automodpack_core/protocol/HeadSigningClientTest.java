@@ -39,7 +39,6 @@ import pl.skidam.automodpack_core.client.BootstrapInstaller;
 import pl.skidam.automodpack_core.client.ManifestFetcher;
 import pl.skidam.automodpack_core.client.OriginPins;
 import pl.skidam.automodpack_core.client.OriginTrustStore;
-import pl.skidam.automodpack_core.client.PackUpdatingException;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
@@ -472,6 +471,9 @@ class HeadSigningClientTest {
 		Pack pack = pack("ratchet", "one");
 		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
 		ClientStorage storage = storage();
+		OriginTrustStore.save(
+				storage, ORIGIN,
+				new ConnectionJsons.CertificateTrustEntry(peer.fingerprint(), ConnectionJsons.Reason.TOFU.name()));
 
 		var first = fetch(storage, pinned(peer, null), secret(peer), false);
 		assertTrue(first.successful(), () -> "ratchet fetch failed: " + first.failure());
@@ -484,6 +486,20 @@ class HeadSigningClientTest {
 		var next = fetch(storage, pinned(peer, OriginPins.signingFingerprint(storage, ORIGIN)), secret(peer), false);
 		var mismatch = assertInstanceOf(SigningPinMismatchException.class, next.failure());
 		assertEquals(foreignSigner.fingerprint(), mismatch.getPresentedFingerprint());
+	}
+
+	@Test
+	void aSessionOnlyAddressPinDoesNotRatchetIntoSavedTrust() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("session-pin", "one");
+		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
+		ClientStorage storage = storage();
+
+		var first = fetch(storage, pinned(peer, null), secret(peer), false);
+		assertTrue(first.successful(), () -> "session-pinned fetch failed: " + first.failure());
+		assertNull(
+				OriginPins.signer(storage, ORIGIN),
+				"a session-only #amp1= pin must never persist a signing pin into known-signers.json");
 	}
 
 	@Test
@@ -809,9 +825,9 @@ class HeadSigningClientTest {
 			String certificate,
 			String signingFingerprint) throws Exception {
 		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(
-				origin, certificate, MODPACK_ID, AddressHelpers.parseEndpoint("downloads.example.com:25564"),
-				ModpackConnectionMode.HTTP, Secrets.generateSecret().secret(), "Pack Server");
-		fields.signingFingerprint = signingFingerprint;
+				origin, certificate, signingFingerprint, MODPACK_ID,
+				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP,
+				Secrets.generateSecret().secret(), "Pack Server");
 		Durable.rebuildable(
 				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
 				.write(fields);

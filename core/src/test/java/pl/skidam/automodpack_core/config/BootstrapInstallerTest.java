@@ -41,7 +41,7 @@ class BootstrapInstallerTest {
 		ClientStorage storage = TestDataRoot.open(game, data);
 		String secret = Secrets.generateSecret().secret();
 		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(
-				AddressHelpers.parseOrigin("play.example.com"), FINGERPRINT, "abc1234",
+				AddressHelpers.parseOrigin("play.example.com"), FINGERPRINT, null, "abc1234",
 				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, secret,
 				"Pack Server");
 		Durable.rebuildable(

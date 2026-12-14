@@ -82,9 +82,9 @@ public final class BootstrapConfig {
 	public static ConnectionJsons.KnownHostsBootstrapFields pin(
 			InetSocketAddress origin,
 			String fingerprint,
+			String signingFingerprint,
 			String serverName) {
-		Validated validated = validate(fields(origin, fingerprint, null, null, null, null, serverName));
-		return fields(validated.origin(), validated.fingerprint(), null, null, null, null, validated.serverName());
+		return validated(fields(origin, fingerprint, signingFingerprint, null, null, null, null, serverName));
 	}
 
 	public static ConnectionJsons.KnownHostsBootstrapFields install(
@@ -94,27 +94,37 @@ public final class BootstrapConfig {
 			InetSocketAddress endpoint,
 			ModpackConnectionMode connectionMode,
 			String secret) {
-		return install(origin, fingerprint, modpackId, endpoint, connectionMode, secret, null);
+		return install(origin, fingerprint, null, modpackId, endpoint, connectionMode, secret, null);
 	}
 
 	public static ConnectionJsons.KnownHostsBootstrapFields install(
 			InetSocketAddress origin,
 			String fingerprint,
+			String signingFingerprint,
 			String modpackId,
 			InetSocketAddress endpoint,
 			ModpackConnectionMode connectionMode,
 			String secret,
 			String serverName) {
-		Validated validated = validate(
-				fields(origin, fingerprint, modpackId, endpoint, connectionMode, secret, serverName));
+		return validated(
+				fields(
+						origin, fingerprint, signingFingerprint, modpackId, endpoint, connectionMode, secret,
+						serverName));
+	}
+
+	/** The normalized form of {@code fields}, so an export always writes what an import accepts. */
+	private static ConnectionJsons.KnownHostsBootstrapFields validated(
+			ConnectionJsons.KnownHostsBootstrapFields fields) {
+		Validated validated = validate(fields);
 		return fields(
-				validated.origin(), validated.fingerprint(), validated.modpackId(), validated.endpoint(),
-				validated.connectionMode(), validated.secret(), validated.serverName());
+				validated.origin(), validated.fingerprint(), validated.signingFingerprint(), validated.modpackId(),
+				validated.endpoint(), validated.connectionMode(), validated.secret(), validated.serverName());
 	}
 
 	private static ConnectionJsons.KnownHostsBootstrapFields fields(
 			InetSocketAddress origin,
 			String fingerprint,
+			String signingFingerprint,
 			String modpackId,
 			InetSocketAddress endpoint,
 			ModpackConnectionMode connectionMode,
@@ -123,6 +133,7 @@ public final class BootstrapConfig {
 		ConnectionJsons.KnownHostsBootstrapFields fields = new ConnectionJsons.KnownHostsBootstrapFields();
 		fields.origin = AddressHelpers.formatAddress(origin);
 		fields.fingerprint = fingerprint;
+		fields.signingFingerprint = signingFingerprint;
 		fields.modpackId = modpackId;
 		fields.endpoint = endpoint == null ? null : AddressHelpers.formatAddress(endpoint);
 		fields.connectionMode = connectionMode;

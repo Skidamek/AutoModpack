@@ -8,17 +8,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.security.auth.x500.X500Principal;
+
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,10 +49,13 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.BootstrapPin;
+import pl.skidam.automodpack_core.protocol.DnsPinResolver;
+import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 
-/** Host command wording and side effects: generation, host start refusal, bootstrap round trips, and group import. */
+/** Host command wording and side effects: generation, host start refusal, pins and bootstrap round trips, and group import. */
 class HostCommandsTest {
 	private static final String FINGERPRINT = "ab".repeat(32);
 	private static final String SECRET = Secrets.generateSecret().secret();
@@ -58,13 +71,23 @@ class HostCommandsTest {
 		}
 
 		@Override
-		public String pinnedAddress(String address, String fingerprint) {
-			return address + "#amp1=" + fingerprint;
+		public String pinnedAddress(String address, String signingFingerprint) {
+			return ServerAddressPin.formatSigning(address, signingFingerprint);
 		}
 
 		@Override
-		public String dnsRecord(String hostname, String fingerprint) {
-			return "test-dns-record";
+		public String legacyPinnedAddress(String address, String certificateFingerprint) {
+			return ServerAddressPin.format(address, certificateFingerprint);
+		}
+
+		@Override
+		public String dnsRecord(String hostname, String signingFingerprint) {
+			return DnsPinResolver.formatSigningRecord(hostname, signingFingerprint);
+		}
+
+		@Override
+		public String legacyDnsRecord(String hostname, String certificateFingerprint) {
+			return DnsPinResolver.formatRecord(hostname, certificateFingerprint);
 		}
 
 		@Override
@@ -88,6 +111,7 @@ class HostCommandsTest {
 	private String previousDataRoot;
 
 	private StubServer server;
+	private X509Certificate selfSigned;
 	private ModpackExecutor executor;
 	private Runnable roleSync = () -> {};
 
@@ -115,7 +139,8 @@ class HostCommandsTest {
 		executor = TestExecutors.at(
 				gameDirectory.resolve(StoragePaths.SERVER_DIR), gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR),
 				gameDirectory.resolve("host-generations"));
-		server = new StubServer(gameDirectory, FINGERPRINT);
+		selfSigned = NetUtils.selfSign(NetUtils.generateKeyPair());
+		server = new StubServer(gameDirectory, new X509Certificate[]{selfSigned});
 		Hosting.installServer(server);
 		Hosting.installExecutor(executor);
 	}
@@ -192,6 +217,7 @@ class HostCommandsTest {
 				.orElseThrow();
 		assertEquals("play.example.com:25565", pin.origin);
 		assertEquals(FINGERPRINT, pin.fingerprint);
+		assertEquals(server.signingFingerprint(), pin.signingFingerprint);
 		assertNull(pin.endpoint);
 
 		sink.clear();
@@ -205,6 +231,7 @@ class HostCommandsTest {
 		assertEquals("play.example.com:25565", install.endpoint);
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, install.connectionMode);
 		assertEquals(SECRET, install.secret);
+		assertEquals(server.signingFingerprint(), install.signingFingerprint);
 
 		// TLS terminated in front of a plaintext listener is the front's certificate: probed at the endpoint, never this host's pin.
 		ServerConfigStore.current().disableInternalTLS = true;
@@ -213,6 +240,70 @@ class HostCommandsTest {
 		assertTrue(sink.contains("No certificate pin: probed play.example.com:25565"), sink.text());
 		install = ConfigTools.read(export, ConnectionJsons.KnownHostsBootstrapFields.class).orElseThrow();
 		assertNull(install.fingerprint);
+		assertEquals(server.signingFingerprint(), install.signingFingerprint);
+	}
+
+	@Test
+	void selfSignedHostNamesTheServerFingerprintPlusTheCertificateForOldClients() throws Exception {
+		String signing = server.signingFingerprint();
+		String certificate = NetUtils.getFingerprint(selfSigned);
+
+		assertEquals(1, commands().fingerprint());
+		assertEquals(1, commands().invite("Play.Example.com"));
+		assertEquals(1, commands().fingerprintDns("play.example.com"));
+
+		assertTrue(sink.contains("Server fingerprint - " + signing), sink.text());
+		assertTrue(sink.contains("AutoModpack rc.8 and older - " + certificate), sink.text());
+		assertTrue(sink.contains("play.example.com:25565#amp2=" + signing), sink.text());
+		assertTrue(sink.contains("play.example.com:25565#amp1=" + certificate), sink.text());
+		assertTrue(sink.contains("_automodpack.play.example.com. IN TXT \"v=amp2;fp=" + signing + "\""), sink.text());
+		assertTrue(
+				sink.contains("_automodpack.play.example.com. IN TXT \"v=amp1;fp=" + certificate + "\""), sink.text());
+	}
+
+	@Test
+	void hostWithoutItsOwnSelfSignedCertificatePrintsNoCertificateLines() throws Exception {
+		KeyPair caKeys = NetUtils.generateKeyPair();
+		X509Certificate leaf = issue(caKeys, NetUtils.generateKeyPair());
+		X509Certificate[] issued = {leaf, NetUtils.selfSign(caKeys)};
+		String signing = server.signingFingerprint();
+		Runnable caChain = () -> server.chain = issued;
+		Runnable caLeafAlone = () -> server.chain = new X509Certificate[]{leaf};
+		Runnable terminatedInFront = () -> ServerConfigStore.current().disableInternalTLS = true;
+		Runnable externalHost = () -> server.owner = NettyServer.EndpointOwner.EXTERNAL;
+		for (Runnable setup : List.of(caChain, caLeafAlone, terminatedInFront, externalHost)) {
+			sink.clear();
+			server.chain = new X509Certificate[]{selfSigned};
+			server.owner = NettyServer.EndpointOwner.BUILT_IN;
+			ServerConfigStore.current().disableInternalTLS = false;
+			setup.run();
+
+			assertEquals(1, commands().fingerprint());
+			assertEquals(1, commands().invite("play.example.com"));
+			assertEquals(1, commands().fingerprintDns("play.example.com"));
+
+			assertTrue(sink.contains("Server fingerprint - " + signing), sink.text());
+			assertTrue(sink.contains("play.example.com:25565#amp2=" + signing), sink.text());
+			assertTrue(sink.contains("v=amp2;fp=" + signing), sink.text());
+			assertFalse(sink.contains("rc.8"), sink.text());
+			assertFalse(sink.contains("amp1"), sink.text());
+		}
+	}
+
+	@Test
+	void hostingOverviewReadsTheServerFingerprintWithoutCreatingAKey() throws Exception {
+		Path key = gameDirectory.resolve(StoragePaths.SIGNING_KEY_FILE);
+		TestEnvironment.swap(
+				EnvironmentType.CLIENT, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
+
+		HostCommands.Overview before = HostCommands.readOverview(gameDirectory);
+		assertNull(before.signingFingerprint());
+		assertNull(before.pinSuffix());
+		assertFalse(Files.exists(key));
+
+		String signing = server.signingFingerprint();
+		Hosting.clear();
+		assertEquals("#amp2=" + signing, HostCommands.readOverview(gameDirectory).pinSuffix());
 	}
 
 	@Test
@@ -266,29 +357,44 @@ class HostCommandsTest {
 		private record Entry(String text, List<Segment> segments, boolean broadcast) {}
 	}
 
-	/** A host with no listener: start/stop flip one flag, and the certificate and endpoint answers are fixed. */
+	/** A CA-issued leaf, the kind a host with a real certificate serves. */
+	private static X509Certificate issue(KeyPair ca, KeyPair leaf) throws Exception {
+		Date from = new Date();
+		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+				new X500Principal("CN=AutoModpack Self Signed Certificate"), BigInteger.TEN, from,
+				new Date(from.getTime() + 3600_000), new X500Principal("CN=play.example.com"), leaf.getPublic());
+		ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(ca.getPrivate());
+		return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
+	}
+
+	/** A host with no listener: start/stop flip one flag, and it serves a fixed chain from the built-in endpoint. */
 	private static final class StubServer extends NettyServer {
-		private final String fingerprint;
+		private X509Certificate[] chain;
+		private EndpointOwner owner = EndpointOwner.BUILT_IN;
 		private boolean running;
 
-		StubServer(Path gameDirectory, String fingerprint) {
+		StubServer(Path gameDirectory, X509Certificate[] chain) {
 			super(gameDirectory);
-			this.fingerprint = fingerprint;
+			this.chain = chain;
 		}
 
 		@Override
 		public String getCertificateFingerprint() {
-			return fingerprint;
+			try {
+				return NetUtils.getFingerprint(chain[0]);
+			} catch (CertificateEncodingException e) {
+				throw new IllegalStateException(e);
+			}
 		}
 
 		@Override
 		public X509Certificate[] certificateChain() {
-			return new X509Certificate[0];
+			return chain.clone();
 		}
 
 		@Override
 		public EndpointOwner endpointOwner() {
-			return EndpointOwner.BUILT_IN;
+			return owner;
 		}
 
 		@Override

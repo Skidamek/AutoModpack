@@ -73,9 +73,10 @@ public final class HostCommands {
 			HostSource nextSource,
 			Optional<Generated> generated,
 			List<JournalEntry> history,
-			String fingerprint) {
+			String signingFingerprint) {
+		/** The suffix a player appends to the world address to pin this host's Server fingerprint; null before one exists. */
 		public String pinSuffix() {
-			return fingerprint == null ? null : "#amp1=" + fingerprint;
+			return signingFingerprint == null ? null : "#amp2=" + signingFingerprint;
 		}
 	}
 
@@ -91,7 +92,7 @@ public final class HostCommands {
 
 	/** What the menu reads; it opens the same files the command layer does, so it runs on the caller's background thread. */
 	public static Overview readOverview(Path gameDirectory) throws IOException {
-		return HostPresenter.readOverview(gameDirectory);
+		return HostPresenter.readOverview(gameDirectory, Hosting.serverOrNull());
 	}
 
 	/** Generates or previews like the world start would, under the same host role, so the menu can never do what a world may not. */
@@ -106,7 +107,18 @@ public final class HostCommands {
 	}
 
 	public int fingerprint() {
-		presenter.fingerprint(Hosting.server().getCertificateFingerprint());
+		async("Fingerprint", () -> {
+			String signing = Hosting.server().signingFingerprint();
+			String legacy = null;
+			String legacyError = null;
+			try {
+				legacy = legacyCertificateFingerprint();
+			} catch (IllegalArgumentException e) {
+				legacyError = e.getMessage();
+			}
+			presenter.fingerprint(signing, legacy);
+			if (legacyError != null) presenter.error(legacyError);
+		});
 		return SUCCESS;
 	}
 
@@ -116,13 +128,16 @@ public final class HostCommands {
 	}
 
 	public int fingerprintDns(String hostname) {
-		String fingerprint = Hosting.server().getCertificateFingerprint();
-		if (fingerprint == null) { presenter.fingerprint(null); return SUCCESS; }
-		try {
-			presenter.dnsRecord(pins.dnsRecord(hostname, fingerprint));
-		} catch (IllegalArgumentException e) {
-			presenter.error(e.getMessage());
-		}
+		async("DNS record", () -> {
+			try {
+				String legacy = legacyCertificateFingerprint();
+				presenter.dnsRecords(
+						pins.dnsRecord(hostname, Hosting.server().signingFingerprint()),
+						legacy == null ? null : pins.legacyDnsRecord(hostname, legacy));
+			} catch (IllegalArgumentException e) {
+				presenter.error(e.getMessage());
+			}
+		});
 		return SUCCESS;
 	}
 
@@ -139,28 +154,36 @@ public final class HostCommands {
 			presenter.error(e.getMessage());
 			return FAILURE;
 		}
-
 		String address = AddressHelpers.formatAddress(origin);
-		if (ServerConfigStore.current().disableInternalTLS) {
-			presenter.joinAddress(
-					address,
-					"disable-internal-tls is enabled, so the built-in host has no AutoModpack certificate fingerprint to pin. When a reverse proxy or tunnel terminates TLS, clients verify against that front-end's certificate.");
-			return SUCCESS;
-		}
-		if (Hosting.server().endpointOwner() == NettyServer.EndpointOwner.EXTERNAL) {
-			presenter.joinAddress(
-					address,
-					"The advertised endpoint is served externally, so clients verify against that front-end's TLS certificate instead of this host's.");
-			return SUCCESS;
-		}
-		String fingerprint = Hosting.server().getCertificateFingerprint();
-		if (fingerprint == null) {
-			presenter.error(
-					"The certificate fingerprint is unavailable. Start the host with /automodpack host start first.");
-			return SUCCESS;
-		}
-		presenter.invite(pins.pinnedAddress(address, fingerprint), address);
+		async("Invite", () -> {
+			try {
+				String legacy = legacyCertificateFingerprint();
+				presenter.invite(
+						pins.pinnedAddress(address, Hosting.server().signingFingerprint()),
+						legacy == null ? null : pins.legacyPinnedAddress(address, legacy), address);
+			} catch (IllegalArgumentException e) {
+				presenter.error(e.getMessage());
+			}
+		});
 		return SUCCESS;
+	}
+
+	/**
+	 * The certificate fingerprint AutoModpack rc.8 and older pin, which read neither the Server fingerprint nor its
+	 * {@code #amp2=} and {@code v=amp2} forms. Only this host's own self-signed certificate needs one; null for a CA
+	 * chain, a certificate terminated in front of this host, or an external endpoint.
+	 */
+	private static String legacyCertificateFingerprint() {
+		NettyServer server = Hosting.server();
+		if (server.endpointOwner() != NettyServer.EndpointOwner.BUILT_IN
+				|| ServerConfigStore.current().disableInternalTLS) {
+			return null;
+		}
+		X509Certificate[] chain = server.certificateChain();
+		if (chain == null) {
+			throw new IllegalArgumentException("The host certificate is unavailable; start the AutoModpack host first");
+		}
+		return NetUtils.isSelfSigned(chain) ? server.getCertificateFingerprint() : null;
 	}
 
 	public int bootstrapPin(String originArgument, String serverName) {
@@ -177,7 +200,9 @@ public final class HostCommands {
 				InetSocketAddress endpoint = BootstrapConfig
 						.resolveEndpoint(origin, config, null, config.connectionMode);
 				BootstrapPin.Decision pin = bootstrapPin(origin, endpoint, config.connectionMode);
-				writeBootstrap(BootstrapConfig.pin(origin, pin.fingerprint(), serverName), pin, false);
+				String signingFingerprint = Hosting.server().signingFingerprint();
+				writeBootstrap(
+						BootstrapConfig.pin(origin, pin.fingerprint(), signingFingerprint, serverName), pin, false);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
 			}
@@ -213,8 +238,8 @@ public final class HostCommands {
 				BootstrapPin.Decision pin = bootstrapPin(origin, resolvedEndpoint, resolvedMode);
 				writeBootstrap(
 						BootstrapConfig.install(
-								origin, pin.fingerprint(), modpackId, resolvedEndpoint, resolvedMode,
-								pins.provisioningSecret(gameDirectory), serverName),
+								origin, pin.fingerprint(), Hosting.server().signingFingerprint(), modpackId,
+								resolvedEndpoint, resolvedMode, pins.provisioningSecret(gameDirectory), serverName),
 						pin, true);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
@@ -239,7 +264,8 @@ public final class HostCommands {
 			return;
 		}
 		presenter.bootstrapExported(
-				bootstrapPath.toAbsolutePath().normalize().toString(), fields.serverName, pin, install);
+				bootstrapPath.toAbsolutePath().normalize().toString(), fields.serverName, pin,
+				fields.signingFingerprint, install);
 	}
 
 	/**

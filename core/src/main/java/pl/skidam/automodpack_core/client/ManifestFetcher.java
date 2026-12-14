@@ -48,6 +48,7 @@ import pl.skidam.automodpack_core.protocol.ManualVerify;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
+import pl.skidam.automodpack_core.protocol.PackUpdatingException;
 import pl.skidam.automodpack_core.protocol.SigningPinMismatchException;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.signing.HeadSignature;
@@ -520,13 +521,30 @@ public final class ManifestFetcher {
 				LOGGER.warn(
 						"The signed head from {} still disagrees with the served head or journal; not pinning its key",
 						connectionInfo.endpoint.getHostString());
-			} else if (!signed.required() && signed.lane() == LaneTrust.BOUND) {
-				ratchet(storage, connectionInfo, signed.signature());
-			}
+			} else
+				if (!signed.required() && signed.lane() == LaneTrust.BOUND
+						&& leafPinPersisted(storage, connectionInfo)) {
+							ratchet(storage, connectionInfo, signed.signature());
+						}
 			return applyVerifiedHead(
 					storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected,
 					CompletableFuture.completedFuture(journalFetch), fetch, validators);
 		}).thenCompose(next -> next);
+	}
+
+	/**
+	 * A Direct Connect {@code #amp1=} pin is session-only and never imports trust. A session with no leaf pin (CA,
+	 * DNS, or Verify/Skip, which already saved the leaf) or a saved leaf pin in {@code known-hosts.json} may ratchet.
+	 */
+	private static boolean leafPinPersisted(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo) {
+		if (connectionInfo.expectedFingerprint == null) return true;
+		try {
+			ConnectionJsons.CertificateTrustEntry saved = OriginTrustStore.get(storage, connectionInfo.origin);
+			return saved != null && connectionInfo.expectedFingerprint.equals(saved.fingerprint);
+		} catch (IOException e) {
+			LOGGER.warn("Could not read known-hosts to check whether the leaf pin is saved", e);
+			return false;
+		}
 	}
 
 	/** A signed head that vouched over a BOUND lane pins its key for the origin: from here on every fetch must verify under it. */
@@ -761,9 +779,8 @@ public final class ManifestFetcher {
 			LOGGER.info("Certificate trust cancelled by the player for {}", originHost);
 			result.completeExceptionally(new CertificateTrustCancelledException());
 		};
-		ScreenManager.validation(
-				verify.displayedFingerprint(), verify.acceptedFingerprints(),
-				AddressHelpers.formatAddress(connectionInfo.origin), trustAction, cancelAction);
+		ScreenManager
+				.validation(verify, AddressHelpers.formatAddress(connectionInfo.origin), trustAction, cancelAction);
 		return result;
 	}
 }

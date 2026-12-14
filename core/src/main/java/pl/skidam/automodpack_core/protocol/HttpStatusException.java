@@ -26,12 +26,19 @@ public final class HttpStatusException extends IOException {
 	private final int status;
 	private final Verdict verdict;
 	private final long retryAfterMillis;
+	private final boolean secretWithheld;
 
 	private HttpStatusException(int status, Verdict verdict, long retryAfterMillis, String message) {
+		this(status, verdict, retryAfterMillis, message, false);
+	}
+
+	private HttpStatusException(int status, Verdict verdict, long retryAfterMillis, String message,
+			boolean secretWithheld) {
 		super(message);
 		this.status = status;
 		this.verdict = verdict;
 		this.retryAfterMillis = retryAfterMillis;
+		this.secretWithheld = secretWithheld;
 	}
 
 	/** The status table. {@code rangeSent}: the request carried a Range header. {@code retryAfterMillis}: negative when the answer had none. */
@@ -56,7 +63,8 @@ public final class HttpStatusException extends IOException {
 	public static HttpStatusException secretWithheld() {
 		return new HttpStatusException(
 				401, Verdict.UNAUTHORIZED, -1,
-				"The server requires the download secret, but AutoModpack did not send it because this connection's TLS certificate is not trusted for the server and the signed head does not name it");
+				"The server requires the download secret, but AutoModpack did not send it because this connection's TLS certificate is not trusted for the server and the signed head does not name it",
+				true);
 	}
 
 	/** A 2xx answer that does not resume at the stored partial's end. */
@@ -68,6 +76,11 @@ public final class HttpStatusException extends IOException {
 	/** The verdict of {@code error} itself, or null when it is not a status answer. */
 	public static Verdict verdictOf(Throwable error) {
 		return error instanceof HttpStatusException status ? status.verdict : null;
+	}
+
+	/** Whether this is the 401 of {@link #secretWithheld()}: the player's client refused to send the secret, not the server. */
+	public boolean isSecretWithheld() {
+		return secretWithheld;
 	}
 
 	public int status() {

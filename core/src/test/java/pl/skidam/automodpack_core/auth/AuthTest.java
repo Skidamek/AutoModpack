@@ -102,6 +102,11 @@ class AuthTest {
 				"_automodpack.play.example.com. IN TXT \"v=amp1;fp=" + FP_A + "\"",
 				DnsPinResolver.formatRecord("Play.Example.COM.", FP_A));
 		assertThrows(IllegalArgumentException.class, () -> DnsPinResolver.formatRecord("192.0.2.1", FP_A));
+		String signing = DnsPinResolver.formatSigningRecord("Play.Example.COM.", FP_B);
+		assertEquals("_automodpack.play.example.com. IN TXT \"v=amp2;fp=" + FP_B + "\"", signing);
+		assertEquals(
+				FP_B,
+				DnsPinResolver.parseSigningPin(signing.substring(signing.indexOf('"') + 1, signing.length() - 1)));
 	}
 
 	@Test
@@ -492,6 +497,11 @@ class AuthTest {
 		assertEquals("play.example.com:25565", parsed.address());
 		assertEquals(fingerprint, parsed.fingerprint());
 		assertFalse(parsed.isMalformed());
+		String signingPinned = ServerAddressPin.formatSigning("play.example.com:25565", fingerprint);
+		assertEquals("play.example.com:25565#amp2=" + fingerprint, signingPinned);
+		assertEquals(fingerprint, ServerAddressPin.parse(signingPinned).signingFingerprint());
+		assertNull(ServerAddressPin.parse(signingPinned).fingerprint());
+		assertThrows(IllegalArgumentException.class, () -> ServerAddressPin.formatSigning(pinned, fingerprint));
 		String pretty = String.join(":", Collections.nCopies(32, "AB"));
 		var ipv6 = ServerAddressPin.parse("[2001:db8::1]:25565#amp1=" + pretty);
 		assertEquals("[2001:db8::1]:25565", ipv6.address());

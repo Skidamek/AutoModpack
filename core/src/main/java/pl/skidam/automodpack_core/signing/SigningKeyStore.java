@@ -47,6 +47,12 @@ public final class SigningKeyStore {
 		return signer;
 	}
 
+	/** The identity's fingerprint when it is loaded or its file exists, loading it; null when no identity exists yet. Never creates one. */
+	public synchronized String existingFingerprint() {
+		if (signer == null && !Files.exists(file)) return null;
+		return signer().fingerprint();
+	}
+
 	private static HybridSigner loadOrCreate(Path file) {
 		Path lock = file.resolveSibling(file.getFileName() + ".lock");
 		try {

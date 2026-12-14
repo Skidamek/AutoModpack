@@ -30,7 +30,7 @@ import pl.skidam.automodpack_core.storage.GameDirectory;
 /** What this instance hosts to players joining its worlds; never an installed pack, so it lives on its own card. */
 public final class HostingScreen extends VersionedScreen {
 	private static final int SHORT_TOKEN = 12;
-	/** Matches the certificate verification screen, so a host can read both ends aloud to a player comparing them. */
+	/** Matches the Verify screen, so a host can read both ends aloud to a player comparing them. */
 	private static final int SHORT_FINGERPRINT = 16;
 
 	private final Screen parent;
@@ -129,10 +129,10 @@ public final class HostingScreen extends VersionedScreen {
 			lines.add(VersionedText.text("automodpack.hosting.notGenerated").withStyle(ChatFormatting.GRAY));
 		}
 		lines.add(blankLine());
-		if (overview.fingerprint() == null) {
+		if (overview.signingFingerprint() == null) {
 			lines.add(VersionedText.text("automodpack.hosting.noFingerprint").withStyle(ChatFormatting.GRAY));
 		} else {
-			String fingerprint = NetUtils.shortenFingerprint(overview.fingerprint(), SHORT_FINGERPRINT);
+			String fingerprint = NetUtils.shortenFingerprint(overview.signingFingerprint(), SHORT_FINGERPRINT);
 			lines.add(
 					VersionedText.text("automodpack.hosting.fingerprint", fingerprint).withStyle(ChatFormatting.WHITE));
 			lines.addAll(

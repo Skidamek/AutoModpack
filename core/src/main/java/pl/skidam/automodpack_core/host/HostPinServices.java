@@ -15,9 +15,17 @@ import pl.skidam.automodpack_core.protocol.BootstrapPin;
 public interface HostPinServices {
 	String provisioningSecret(Path gameDirectory);
 
-	String pinnedAddress(String address, String fingerprint);
+	/** The address pinned to the Server fingerprint ({@code #amp2=}). */
+	String pinnedAddress(String address, String signingFingerprint);
 
-	String dnsRecord(String hostname, String fingerprint);
+	/** The address pinned to the certificate ({@code #amp1=}), for AutoModpack rc.8 and older. */
+	String legacyPinnedAddress(String address, String certificateFingerprint);
+
+	/** The {@code v=amp2} TXT record naming the Server fingerprint. */
+	String dnsRecord(String hostname, String signingFingerprint);
+
+	/** The {@code v=amp1} TXT record naming the certificate, for AutoModpack rc.8 and older. */
+	String legacyDnsRecord(String hostname, String certificateFingerprint);
 
 	/** Judges {@code servedChain} when this process terminates TLS, otherwise probes {@code endpoint}, pinning only {@code ownFingerprint}. */
 	CompletableFuture<BootstrapPin.Decision> bootstrapPin(

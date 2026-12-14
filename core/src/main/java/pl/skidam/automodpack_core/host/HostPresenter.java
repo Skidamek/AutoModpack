@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.host;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -21,6 +20,8 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.BootstrapPin;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
+import pl.skidam.automodpack_core.protocol.netty.NettyServer;
+import pl.skidam.automodpack_core.signing.SigningKeyStore;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.ByteFormat;
@@ -38,6 +39,8 @@ final class HostPresenter {
 	private static final DateTimeFormatter ACTIVITY_PRECISE_CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
 			.withZone(ZoneId.systemDefault());
 	private static final int ACTIVITY_SHOWN_ENTRIES = 5;
+	/** Labels what only AutoModpack rc.8 and older need: they read no Server fingerprint, only the certificate's. */
+	private static final String LEGACY_CLIENTS = "AutoModpack rc.8 and older";
 
 	private final ReplySink sink;
 	private final Function<String, String> quoting;
@@ -49,8 +52,11 @@ final class HostPresenter {
 
 	// ------------------------------------------------------------------ hosting screen
 
-	/** The overview the hosting screen renders; it reads the same files the command layer does, so it runs on a background thread. */
-	static HostCommands.Overview readOverview(Path gameDirectory) throws IOException {
+	/**
+	 * The overview the hosting screen renders; it reads the same files the command layer does, so it runs on a
+	 * background thread. {@code host} is this process's host server, or null.
+	 */
+	static HostCommands.Overview readOverview(Path gameDirectory, NettyServer host) throws IOException {
 		HostSource next = HostRole.open(EnvironmentType.CLIENT, gameDirectory, null).source();
 		GenerationStore store = generationStore(gameDirectory);
 		Optional<HostCommands.Generated> generated = store.loadCurrent()
@@ -59,7 +65,8 @@ final class HostPresenter {
 								current.manifest().modpackId(), current.manifest().modpackName(),
 								current.contentToken()));
 		return new HostCommands.Overview(
-				next, generated, generated.isPresent() ? store.history(5) : List.of(), fingerprint(gameDirectory));
+				next, generated, generated.isPresent() ? store.history(5) : List.of(),
+				signingFingerprint(gameDirectory, host));
 	}
 
 	/** Maps a screen-triggered generation to the semantic outcome the screen shows; the caller supplies the already-resolved role and executor. */
@@ -99,14 +106,12 @@ final class HostPresenter {
 				gameDirectory.resolve(StoragePaths.SERVER_DIR), location.layout().objectsDirectory(), location, null);
 	}
 
-	private static String fingerprint(Path gameDirectory) {
-		Path certificate = gameDirectory.resolve(StoragePaths.SERVER_CERT_FILE);
-		if (!Files.isRegularFile(certificate)) return null;
-		try {
-			return NetUtils.getFingerprint(NetUtils.loadCertificate(certificate));
-		} catch (Exception e) {
-			return null;
-		}
+	/** The Server fingerprint, read from the running host's key or the key file; opening the menu never creates a key. */
+	private static String signingFingerprint(Path gameDirectory, NettyServer host) {
+		Path file = gameDirectory.resolve(StoragePaths.SIGNING_KEY_FILE);
+		SigningKeyStore keys = host != null && host.signingKeys().file().equals(file) ? host.signingKeys()
+				: new SigningKeyStore(file);
+		return keys.existingFingerprint();
 	}
 
 	/** The connection-mode argument; the valid values travel with the refusal so a typo names its own fix. */
@@ -180,15 +185,14 @@ final class HostPresenter {
 		}
 	}
 
-	void fingerprint(String fingerprint) {
-		if (fingerprint != null) {
+	void fingerprint(String signingFingerprint, String legacyCertificateFingerprint) {
+		copyable(
+				"Server fingerprint", ReplySink.Tone.WHITE, signingFingerprint, signingFingerprint,
+				ReplySink.Tone.GREEN, false);
+		if (legacyCertificateFingerprint != null) {
 			copyable(
-					"Certificate fingerprint", ReplySink.Tone.WHITE, fingerprint, fingerprint, ReplySink.Tone.YELLOW,
-					false);
-		} else {
-			line(
-					"Certificate fingerprint is not available. Make sure the server is running with TLS enabled.",
-					ReplySink.Tone.RED, false);
+					LEGACY_CLIENTS, ReplySink.Tone.WHITE, legacyCertificateFingerprint, legacyCertificateFingerprint,
+					ReplySink.Tone.YELLOW, false);
 		}
 	}
 
@@ -196,24 +200,26 @@ final class HostPresenter {
 		line("Usage: /automodpack host fingerprint dns <minecraft-hostname>", ReplySink.Tone.RED, false);
 	}
 
-	void dnsRecord(String record) {
+	void dnsRecords(String record, String legacyRecord) {
 		copyable(
 				"Publish this record in the DNSSEC-signed zone for the Minecraft hostname players use.",
-				ReplySink.Tone.WHITE, record, record, ReplySink.Tone.YELLOW, false);
+				ReplySink.Tone.WHITE, record, record, ReplySink.Tone.GREEN, false);
+		if (legacyRecord != null) {
+			copyable(
+					LEGACY_CLIENTS + " also need this record", ReplySink.Tone.WHITE, legacyRecord, legacyRecord,
+					ReplySink.Tone.YELLOW, false);
+		}
 	}
 
 	void inviteUsage() {
 		line("Usage: /automodpack invite <minecraft-address>", ReplySink.Tone.RED, false);
 	}
 
-	/** A join address whose TLS terminates elsewhere: the address still travels, the note says why no fingerprint is pinned. */
-	void joinAddress(String address, String note) {
-		copyable("Join address", ReplySink.Tone.WHITE, address, address, ReplySink.Tone.YELLOW, false);
-		line(note, ReplySink.Tone.GRAY, false);
-	}
-
-	void invite(String pinned, String address) {
+	void invite(String pinned, String legacyPinned, String address) {
 		copyable("Pinned AutoModpack join address", ReplySink.Tone.WHITE, pinned, pinned, ReplySink.Tone.GREEN, false);
+		if (legacyPinned != null) {
+			copyable(LEGACY_CLIENTS, ReplySink.Tone.WHITE, legacyPinned, legacyPinned, ReplySink.Tone.YELLOW, false);
+		}
 		copyable(
 				"Plain Minecraft address (vanilla and older clients)", ReplySink.Tone.WHITE, address, address,
 				ReplySink.Tone.YELLOW, false);
@@ -222,7 +228,12 @@ final class HostPresenter {
 				ReplySink.Tone.GRAY, false);
 	}
 
-	void bootstrapExported(String absolutePath, String serverName, BootstrapPin.Decision pin, boolean install) {
+	void bootstrapExported(
+			String absolutePath,
+			String serverName,
+			BootstrapPin.Decision pin,
+			String signingFingerprint,
+			boolean install) {
 		copyable(
 				"Bootstrap file exported", ReplySink.Tone.GREEN, absolutePath, absolutePath, ReplySink.Tone.YELLOW,
 				false);
@@ -232,14 +243,15 @@ final class HostPresenter {
 		if (serverName != null && !serverName.isBlank()) {
 			line("Clients will also get '" + serverName + "' added to their server list", ReplySink.Tone.GRAY, false);
 		}
+		line("Pins Server fingerprint " + NetUtils.shortenFingerprint(signingFingerprint), ReplySink.Tone.GRAY, false);
 		if (pin.fingerprint() == null) {
 			line(
 					"No certificate pin: " + pin.vouchedBy() + ", so certificate renewals keep working",
 					ReplySink.Tone.GRAY, false);
 		} else {
 			line(
-					"Pins certificate " + NetUtils.shortenFingerprint(pin.fingerprint())
-							+ ". Changing the certificate locks out players who used this file.",
+					"Also pins certificate " + NetUtils.shortenFingerprint(pin.fingerprint())
+							+ " for AutoModpack rc.8 and older. Changing the certificate locks out those clients until they remove the pin.",
 					ReplySink.Tone.GRAY, false);
 		}
 		line(

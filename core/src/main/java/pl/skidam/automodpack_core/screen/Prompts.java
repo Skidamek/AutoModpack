@@ -6,7 +6,10 @@ import java.util.Set;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.PackUpdatingException;
+import pl.skidam.automodpack_core.protocol.SigningPinMismatchException;
 import pl.skidam.automodpack_core.screen.Prompt.Action;
 import pl.skidam.automodpack_core.screen.Prompt.ActionRow;
 import pl.skidam.automodpack_core.screen.Prompt.Field;
@@ -146,13 +149,35 @@ public final class Prompts {
 				.build();
 	}
 
+	/** The screen for a failure: a cause the player can act on picks its own screen or words, anything else the caller's. */
 	public static Prompt failure(FailureRequest request) {
-		CertificatePinMismatchException mismatch = Throwables
-				.findCause(request.cause(), CertificatePinMismatchException.class);
-		if (mismatch == null) return error(request);
-		return pinMismatch(
-				mismatch.getOrigin(), mismatch.getExpectedFingerprint(), mismatch.getPresentedFingerprint(),
-				request.returnDestination());
+		Throwable cause = request.cause();
+		SigningPinMismatchException identity = Throwables.findCause(cause, SigningPinMismatchException.class);
+		if (identity != null) {
+			return identityMismatch(
+					identity.getOrigin(), identity.getExpectedFingerprint(), identity.getPresentedFingerprint(),
+					request.returnDestination());
+		}
+		CertificatePinMismatchException mismatch = Throwables.findCause(cause, CertificatePinMismatchException.class);
+		if (mismatch != null) {
+			return pinMismatch(
+					mismatch.getOrigin(), mismatch.getExpectedFingerprint(), mismatch.getPresentedFingerprint(),
+					request.returnDestination());
+		}
+		if (Throwables.findCause(cause, PackUpdatingException.class) != null) {
+			return error(withMessage(request, "automodpack.error.packUpdating"));
+		}
+		HttpStatusException status = Throwables.findCause(cause, HttpStatusException.class);
+		if (status != null && status.isSecretWithheld()) {
+			return error(withMessage(request, "automodpack.error.secretWithheld"));
+		}
+		return error(request);
+	}
+
+	private static FailureRequest withMessage(FailureRequest request, String messageKey) {
+		return new FailureRequest(
+				request.cause(), messageKey, List.of(), request.category(), request.returnDestination(),
+				request.retryAction(), request.diagnosticDetails());
 	}
 
 	public static Prompt error(FailureRequest request) {
@@ -234,16 +259,71 @@ public final class Prompts {
 				.build();
 	}
 
-	public static Prompt fingerprintVerification(String fingerprint, String origin) {
-		return fingerprintVerification(fingerprint, fingerprint, origin);
+	/**
+	 * The server lost or changed the identity pinned for its address: its signed head is missing, invalid, or names
+	 * another key. {@code presentedFingerprint} is null when the server proved no identity at all.
+	 */
+	public static Prompt identityMismatch(
+			String origin,
+			String expectedFingerprint,
+			String presentedFingerprint,
+			FailureDestination destination) {
+		String originText = origin == null ? "" : origin;
+		String expected = expectedFingerprint == null ? "" : expectedFingerprint;
+		Line presented = presentedFingerprint == null ? Text.of("automodpack.identityMismatch.unsigned")
+				: new Prompt.Literal(presentedFingerprint);
+		String copy = "Origin: " + originText + "\nExpected Server fingerprint: " + expected
+				+ "\nPresented Server fingerprint: " + (presentedFingerprint == null ? "none" : presentedFingerprint);
+		return base(Kind.PIN_MISMATCH, Text.of("automodpack.identityMismatch.title"), Tone.CRITICAL)
+				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.WARNING, true)))
+				.body(
+						List.of(
+								Paragraph.block(Text.of("automodpack.identityMismatch.happened"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.identityMismatch.pinned"), Tone.MUTED),
+								Paragraph.line(new Prompt.Literal(expected), Tone.MUTED),
+								Paragraph.line(Text.of("automodpack.identityMismatch.presented"), Tone.MUTED),
+								Paragraph.line(presented, Tone.MUTED),
+								Paragraph.block(Text.of("automodpack.identityMismatch.meaning"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.identityMismatch.do"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.pinMismatch.dont"), Tone.DANGER)))
+				.rows(
+						List.of(
+								ActionRow.auxiliary(
+										Action.copy(Text.of("automodpack.error.copyDetails")),
+										Action.openUri(
+												Text.of("automodpack.learnmore"),
+												SECURITY_DOCS_URL + "#server-identity-mismatch")),
+								ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK))))
+				.closeAnswer(BACK)
+				.copyText(copy)
+				.parentAnswers(Set.of(BACK))
+				.returnTarget(returnTarget(destination))
+				.build();
 	}
 
-	/** Shows {@code fingerprint}; a paste matching any line of {@code accepted} verifies. */
-	public static Prompt fingerprintVerification(String fingerprint, String accepted, String origin) {
+	/** The Verify step for a server that proves no Server fingerprint: it shows and accepts the certificate's. */
+	public static Prompt fingerprintVerification(String fingerprint, String origin) {
+		return fingerprintVerification(fingerprint, fingerprint, false, origin);
+	}
+
+	/**
+	 * Shows {@code fingerprint}, a Server fingerprint when {@code serverFingerprint} and a certificate's otherwise; a
+	 * paste matching any line of {@code accepted} verifies.
+	 */
+	public static Prompt fingerprintVerification(
+			String fingerprint,
+			String accepted,
+			boolean serverFingerprint,
+			String origin) {
 		String expected = fingerprint == null ? "" : fingerprint;
 		String acceptable = accepted == null ? expected : accepted;
 		String originDisplay = displayOrigin(origin);
-		return base(Kind.VALIDATION, Text.of("automodpack.validation.title"), Tone.NORMAL)
+		String title = serverFingerprint ? "automodpack.validation.server.title" : "automodpack.validation.title";
+		String label = serverFingerprint ? "automodpack.validation.fingerprint.label"
+				: "automodpack.validation.certificate.label";
+		String hint = serverFingerprint ? "automodpack.validation.server.methodHint"
+				: "automodpack.validation.identity.methodHint";
+		return base(Kind.VALIDATION, Text.of(title), Tone.NORMAL)
 				.headers(List.of(new Header(new Prompt.Literal(originDisplay), Tone.WARNING, true)))
 				.body(
 						List.of(
@@ -253,10 +333,10 @@ public final class Prompts {
 				.stack(
 						List.of(
 								Paragraph.line(Text.of("automodpack.validation.confirm.text"), Tone.MUTED),
-								Paragraph.line(Text.of("automodpack.validation.fingerprint.label"), Tone.MUTED),
+								Paragraph.line(Text.of(label), Tone.MUTED),
 								Paragraph.line(
 										new Prompt.Literal(NetUtils.shortenFingerprint(expected, 16)), Tone.MUTED)))
-				.fieldHint(List.of(Paragraph.line(Text.of("automodpack.validation.identity.methodHint"), Tone.MUTED)))
+				.fieldHint(List.of(Paragraph.line(Text.of(hint), Tone.MUTED)))
 				.field(
 						new Field(
 								Text.of("automodpack.validation.fingerprint.field"), Text.of("automodpack.learnmore"),
