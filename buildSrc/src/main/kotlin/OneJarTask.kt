@@ -163,7 +163,7 @@ abstract class OneJarTask : DefaultTask() {
                     entries[entry.name] =
                         when {
                             entry.name.endsWith(".jar") -> storeNormalizeJar(bytes)
-                            entry.name.endsWith(".class") -> normalizeImplClass(bytes)
+                            entry.name.endsWith(".class") -> normalizeImplClass(bytes, stripDebug = !entry.name.contains("/mixin/"))
                             else -> bytes
                         }
                 }
@@ -407,8 +407,14 @@ private fun parseTargetVersion(id: String): List<Long> = id.substringBeforeLast(
  * ASM's `ClassReader.SKIP_DEBUG` also drops `MethodParameters`, so those are preserved by filtering
  * the debug attributes through a visitor instead while keeping every semantic attribute.
  */
-internal fun normalizeImplClass(bytes: ByteArray): ByteArray {
+internal fun normalizeImplClass(bytes: ByteArray, stripDebug: Boolean = true): ByteArray {
     val writer = ClassWriter(0)
+    if (!stripDebug) {
+        // Mixin classes need LineNumberTable intact so SpongePowered Mixin can distinguish
+        // @Unique field initializers from constructor bodies during <init> merging.
+        ClassReader(bytes).accept(writer, 0)
+        return writer.toByteArray()
+    }
     ClassReader(bytes).accept(
         object : ClassVisitor(Opcodes.ASM9, writer) {
             override fun visitSource(source: String?, debug: String?) = Unit
