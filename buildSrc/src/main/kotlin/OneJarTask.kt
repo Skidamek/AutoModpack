@@ -16,6 +16,12 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Label
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -33,16 +39,18 @@ import java.util.zip.ZipInputStream
 /**
  * Packs the ONE published jar: the optimized universal outer plus every target's optimized impl jar
  * as one content-addressed solid zstd blob. Every non-`assets/` entry (and any nested jarjar inside
- * it, STORE-normalized so the solid sees uncompressed bytecode) is deduplicated by content, ordered
- * path-major then by descending target id so all targets' variants of one class sit adjacent inside
- * the compressor window while byte-identical entries cost one blob. `assets/` ship once on the
- * outer, taken from the impls while stripping (byte-identical across targets, which is checked, not
- * assumed). `impl/all.zst` is one-shot zstd level 20 over the solid, compressed by the pinned
- * zstd-jni natives (single-threaded by nature, one version everywhere, no CLI on PATH) with its
- * window capped at 8 MiB, the widest the runtime's aircompressor stream decodes, and a frame header
- * carrying the uncompressed size that decode relies on. `impl/manifest.json` indexes the blob pool
- * with a blob-length table and a deduplicated path table, so it stays small and is deflated with the
- * rest of the outer jar; `impl/header.json` repeats only the per-impl resolution facts (id, covers,
+ * it, STORE-normalized and ASM-normalized so the solid sees uncompressed normalized bytecode) is
+ * deduplicated by content and ordered version-major: targets by parsed Minecraft version tuple then
+ * loader, entries by path, with each unique blob stored at its first reference so neighbor targets
+ * share a dictionary prefix inside the compressor window while byte-identical entries cost one blob.
+ * `assets/` ship once on the outer, taken from the impls while stripping (byte-identical across
+ * targets, which is checked, not assumed). `impl/all.zst` is one-shot zstd level 20 over the solid,
+ * compressed by the pinned zstd-jni natives (single-threaded by nature, one version everywhere, no
+ * CLI on PATH) with its window capped at 8 MiB, the widest the runtime's aircompressor stream
+ * decodes, and a frame header carrying the uncompressed size that decode relies on.
+ * `impl/manifest.json` indexes the blob pool with a blob-length table and a deduplicated path
+ * table, so it stays small and is deflated with the rest of the outer jar; `impl/header.json`
+ * repeats only the per-impl resolution facts (id, covers,
  * jar SHA-1 and length), so a warm boot never parses the full manifest. Outer deflated entries use
  * pure-Java Zopfli and [TightZipWriter] (DOS-epoch timestamps, no 0x5455 extra fields, no bit-3 data
  * descriptors). `mc-protocols.json` mirrors the covers verbatim (one key per cover, a tilde key's
@@ -145,29 +153,36 @@ abstract class OneJarTask : DefaultTask() {
                         outerAssets.putIfAbsent(entry.name, bytes)
                         return@forEach
                     }
-                    // STORE-normalize nested jars (e.g. Forge's mixinextras jarjar) so zstd sees uncompressed bytecode instead of deflate noise.
-                    entries[entry.name] = if (entry.name.endsWith(".jar")) storeNormalizeJar(bytes) else bytes
+                    // Normalize bytecode and STORE-normalize nested jars (e.g. Forge's mixinextras jarjar) so zstd sees
+                    // uncompressed normalized bytecode instead of deflate noise and debug metadata.
+                    entries[entry.name] =
+                        when {
+                            entry.name.endsWith(".jar") -> storeNormalizeJar(bytes)
+                            entry.name.endsWith(".class") -> normalizeImplClass(bytes)
+                            else -> bytes
+                        }
                 }
             }
             entriesById[id] = entries
         }
         if (outerAssets.isEmpty()) throw GradleException("No impl jar carried assets/ - the outer would ship without lang, textures or sounds")
 
-        // Content-addressed solid: every unique entry payload is stored once, ordered path-major then
-        // by descending target id. That puts every target's variant of one class adjacent inside
-        // zstd's 8 MiB window while byte-identical classes/resources/nested jars cost one blob instead
-        // of 24. A reconstructed target jar keeps the JAR_ENTRY_ORDER, STORE-only shape TightZipWriter
-        // gives the optimized impls, so its SHA-1 is a pure function of the manifest.
+        // Content-addressed solid: every unique entry payload is stored once, ordered version-major
+        // by target (parsed Minecraft version tuple then loader) and path, allocating each blob at
+        // first reference. Neighbor targets share a dictionary prefix inside zstd's 8 MiB window while
+        // byte-identical classes/resources/nested jars cost one blob instead of 26. A reconstructed
+        // target jar keeps the JAR_ENTRY_ORDER, STORE-only shape TightZipWriter gives the optimized
+        // impls, so its SHA-1 is a pure function of the manifest.
         val paths = entriesById.values.flatMap { it.keys }.toSortedSet(JAR_ENTRY_ORDER).toList()
         val pathIndexes = HashMap<String, Int>(paths.size * 2)
         for ((index, path) in paths.withIndex()) pathIndexes[path] = index
 
-        val targetsDescending = implJarsById.keys.sortedDescending()
+        val targetsOrdered = implJarsById.keys.sortedWith(TARGET_ORDER)
         val blobs = mutableListOf<ByteArray>()
         val blobIndexes = hashMapOf<String, Int>()
-        val refsById = targetsDescending.associateWith { mutableListOf<ImplManifestFormat.Ref>() }
-        for (path in paths) {
-            for (id in targetsDescending) {
+        val refsById = targetsOrdered.associateWith { mutableListOf<ImplManifestFormat.Ref>() }
+        for (id in targetsOrdered) {
+            for (path in paths) {
                 val bytes = entriesById.getValue(id)[path] ?: continue
                 val blobIndex = blobIndexes.getOrPut(sha256Hex(bytes)) {
                     blobs.add(bytes)
@@ -344,7 +359,14 @@ internal fun storeNormalizeJar(jarBytes: ByteArray): ByteArray {
     val entries = TreeMap<String, ByteArray>(JAR_ENTRY_ORDER)
     ZipInputStream(ByteArrayInputStream(jarBytes)).use { input ->
         generateSequence { input.nextEntry }.forEach { entry ->
-            if (!entry.isDirectory) entries[entry.name] = input.readBytes()
+            if (entry.isDirectory) return@forEach
+            val bytes = input.readBytes()
+            entries[entry.name] =
+                when {
+                    entry.name.endsWith(".jar") -> storeNormalizeJar(bytes)
+                    entry.name.endsWith(".class") -> normalizeImplClass(bytes)
+                    else -> bytes
+                }
         }
     }
     val out = ByteArrayOutputStream(jarBytes.size * 2)
@@ -352,4 +374,62 @@ internal fun storeNormalizeJar(jarBytes: ByteArray): ByteArray {
         for ((name, bytes) in entries) writer.writeStored(name, bytes)
     }
     return out.toByteArray()
+}
+
+/**
+ * Orders target ids by parsed Minecraft version tuple, then loader. Plain lexicographic order puts
+ * 1.21.11 next to 1.21.1 instead of 1.21.10/1.21.8, splitting neighboring targets apart in the solid.
+ */
+internal val TARGET_ORDER: Comparator<String> =
+    Comparator { a, b ->
+        val versionA = parseTargetVersion(a)
+        val versionB = parseTargetVersion(b)
+        val length = maxOf(versionA.size, versionB.size)
+        for (index in 0 until length) {
+            val left = versionA.getOrElse(index) { 0L }
+            val right = versionB.getOrElse(index) { 0L }
+            if (left != right) return@Comparator left.compareTo(right)
+        }
+        a.substringAfterLast('-').compareTo(b.substringAfterLast('-'))
+    }
+
+private fun parseTargetVersion(id: String): List<Long> = id.substringBeforeLast('-').split('.').map { it.toLong() }
+
+/**
+ * Round-trips an impl class through ASM to normalize its constant pool and strip debug attributes
+ * (`SourceFile`, `SourceDebugExtension`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`).
+ * ASM's `ClassReader.SKIP_DEBUG` also drops `MethodParameters`, so those are preserved by filtering
+ * the debug attributes through a visitor instead while keeping every semantic attribute.
+ */
+internal fun normalizeImplClass(bytes: ByteArray): ByteArray {
+    val writer = ClassWriter(0)
+    ClassReader(bytes).accept(
+        object : ClassVisitor(Opcodes.ASM9, writer) {
+            override fun visitSource(source: String?, debug: String?) = Unit
+
+            override fun visitMethod(
+                access: Int,
+                name: String,
+                descriptor: String,
+                signature: String?,
+                exceptions: Array<out String>?,
+            ): MethodVisitor {
+                val method = super.visitMethod(access, name, descriptor, signature, exceptions)
+                return object : MethodVisitor(Opcodes.ASM9, method) {
+                    override fun visitLineNumber(line: Int, start: Label) = Unit
+
+                    override fun visitLocalVariable(
+                        name: String,
+                        descriptor: String,
+                        signature: String?,
+                        start: Label,
+                        end: Label,
+                        index: Int,
+                    ) = Unit
+                }
+            }
+        },
+        0,
+    )
+    return writer.toByteArray()
 }

@@ -1,9 +1,18 @@
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.AnnotationVisitor
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.FieldVisitor
+import org.objectweb.asm.Label
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
@@ -16,6 +25,7 @@ import java.util.jar.Manifest
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 
 class OneJarPackingTest {
     @Test
@@ -64,7 +74,7 @@ class OneJarPackingTest {
         JarOutputStream(original, manifest).use { jar ->
             for (name in listOf("com/llamalad7/mixinextras/platform/forge/MixinExtrasConfigPlugin.class", "META-INF/jarjar/metadata.json", "mixinextras.init.mixins.json", "LICENSE_MixinExtras")) {
                 jar.putNextEntry(ZipEntry(name))
-                jar.write(name.toByteArray(StandardCharsets.UTF_8))
+                jar.write(if (name.endsWith(".class")) classWithDebugAndSemantics() else name.toByteArray(StandardCharsets.UTF_8))
                 jar.closeEntry()
             }
         }
@@ -74,6 +84,223 @@ class OneJarPackingTest {
             assertEquals("mixinextras", attributes.getValue("Automatic-Module-Name"))
             assertEquals("0.5.5", attributes.getValue("Implementation-Version"))
         }
+    }
+
+    @Test
+    fun implClassNormalizationStripsDebugAndKeepsSemanticAttributes() {
+        val normalized = normalizeImplClass(classWithDebugAndSemantics())
+        val state = InspectedClass()
+        ClassReader(normalized).accept(
+            object : ClassVisitor(Opcodes.ASM9) {
+                override fun visit(
+                    version: Int,
+                    access: Int,
+                    name: String?,
+                    signature: String?,
+                    superName: String?,
+                    interfaces: Array<out String>?,
+                ) {
+                    state.classSignature = signature
+                    state.interfaces.addAll(interfaces.orEmpty())
+                }
+
+                override fun visitSource(source: String?, debug: String?) {
+                    state.source = source
+                }
+
+                override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
+                    state.classAnnotations.add(descriptor)
+                    return null
+                }
+
+                override fun visitField(
+                    access: Int,
+                    name: String?,
+                    descriptor: String?,
+                    signature: String?,
+                    value: Any?,
+                ): FieldVisitor? {
+                    if (name != "value") return null
+                    return object : FieldVisitor(Opcodes.ASM9) {
+                        override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
+                            state.fieldAnnotations.add(descriptor)
+                            return null
+                        }
+                    }
+                }
+
+                override fun visitMethod(
+                    access: Int,
+                    name: String?,
+                    descriptor: String?,
+                    signature: String?,
+                    exceptions: Array<out String>?,
+                ): MethodVisitor? {
+                    if (name != "add") return null
+                    state.methodExceptions.addAll(exceptions.orEmpty())
+                    return object : MethodVisitor(Opcodes.ASM9) {
+                        override fun visitParameter(name: String?, access: Int) {
+                            state.parameters.add(name to access)
+                        }
+
+                        override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
+                            state.methodAnnotations.add(descriptor)
+                            return null
+                        }
+
+                        override fun visitLineNumber(line: Int, start: Label) {
+                            state.lineNumbers++
+                        }
+
+                        override fun visitLocalVariable(
+                            name: String?,
+                            descriptor: String?,
+                            signature: String?,
+                            start: Label,
+                            end: Label,
+                            index: Int,
+                        ) {
+                            state.localVariables++
+                        }
+                    }
+                }
+            },
+            0,
+        )
+
+        assertNull(state.source)
+        assertEquals(0, state.lineNumbers)
+        assertEquals(0, state.localVariables)
+        assertEquals(listOf("left" to 0, "right" to Opcodes.ACC_FINAL), state.parameters)
+        assertEquals(listOf("Lsample/MethodMarker;"), state.methodAnnotations)
+        assertEquals(listOf("Lsample/Marker;"), state.classAnnotations)
+        assertEquals(listOf("Lsample/FieldMarker;"), state.fieldAnnotations)
+        assertEquals("Ljava/lang/Object;", state.classSignature)
+        assertEquals(listOf("java/io/Serializable"), state.interfaces)
+        assertEquals(listOf("java/io/IOException"), state.methodExceptions)
+        assertArrayEquals(normalized, normalizeImplClass(normalized), "normalization must be stable")
+    }
+
+    @Test
+    fun nestedJarNormalizationRecursivelyRepacksStoredAndNormalizesClasses() {
+        val classBytes = classWithDebugAndSemantics()
+        val innerJar = ByteArrayOutputStream()
+        JarOutputStream(innerJar).use { jar ->
+            jar.putNextEntry(ZipEntry("com/example/Example.class"))
+            jar.write(classBytes)
+            jar.closeEntry()
+        }
+        val outerJar = ByteArrayOutputStream()
+        JarOutputStream(outerJar).use { jar ->
+            jar.putNextEntry(ZipEntry("META-INF/jars/Inner.jar"))
+            jar.write(innerJar.toByteArray())
+            jar.closeEntry()
+        }
+
+        val normalizedOuter = storeNormalizeJar(outerJar.toByteArray())
+        ZipInputStream(ByteArrayInputStream(normalizedOuter)).use { outer ->
+            val innerEntry = outer.nextEntry ?: error("missing nested jar")
+            assertEquals("META-INF/jars/Inner.jar", innerEntry.name)
+            assertEquals(ZipEntry.STORED, innerEntry.method)
+            ZipInputStream(ByteArrayInputStream(outer.readBytes())).use { inner ->
+                val classEntry = inner.nextEntry ?: error("missing nested class")
+                assertEquals("com/example/Example.class", classEntry.name)
+                assertEquals(ZipEntry.STORED, classEntry.method)
+                assertArrayEquals(normalizeImplClass(classBytes), inner.readBytes())
+            }
+        }
+    }
+
+    @Test
+    fun targetOrderSortsByParsedMinecraftVersionThenLoader() {
+        val targets =
+            listOf(
+                "1.21.8-fabric",
+                "26.4-neoforge",
+                "1.21.10-fabric",
+                "1.18.2-forge",
+                "1.21.4-neoforge",
+                "1.18.2-fabric",
+                "26.1-fabric",
+                "1.21.11-neoforge",
+                "1.21.8-neoforge",
+                "1.21.10-neoforge",
+                "26.4-fabric",
+            )
+        assertEquals(
+            listOf(
+                "1.18.2-fabric",
+                "1.18.2-forge",
+                "1.21.4-neoforge",
+                "1.21.8-fabric",
+                "1.21.8-neoforge",
+                "1.21.10-fabric",
+                "1.21.10-neoforge",
+                "1.21.11-neoforge",
+                "26.1-fabric",
+                "26.4-fabric",
+                "26.4-neoforge",
+            ),
+            targets.sortedWith(TARGET_ORDER),
+        )
+    }
+
+    private class InspectedClass {
+        var source: String? = null
+        var classSignature: String? = null
+        var lineNumbers = 0
+        var localVariables = 0
+        val parameters = mutableListOf<Pair<String?, Int>>()
+        val classAnnotations = mutableListOf<String>()
+        val fieldAnnotations = mutableListOf<String>()
+        val methodAnnotations = mutableListOf<String>()
+        val interfaces = mutableListOf<String>()
+        val methodExceptions = mutableListOf<String>()
+    }
+
+    private fun classWithDebugAndSemantics(): ByteArray {
+        val writer = ClassWriter(0)
+        writer.visit(
+            Opcodes.V17,
+            Opcodes.ACC_PUBLIC or Opcodes.ACC_FINAL,
+            "sample/Example",
+            "Ljava/lang/Object;",
+            "java/lang/Object",
+            arrayOf("java/io/Serializable"),
+        )
+        writer.visitSource("Example.java", null)
+        writer.visitAnnotation("Lsample/Marker;", true)?.visitEnd()
+        writer.visitField(Opcodes.ACC_PRIVATE or Opcodes.ACC_FINAL, "value", "I", null, null)?.apply {
+            visitAnnotation("Lsample/FieldMarker;", false)?.visitEnd()
+            visitEnd()
+        }
+        val method =
+            writer.visitMethod(
+                Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC,
+                "add",
+                "(II)I",
+                null,
+                arrayOf("java/io/IOException"),
+            )
+        method.visitParameter("left", 0)
+        method.visitParameter("right", Opcodes.ACC_FINAL)
+        method.visitAnnotation("Lsample/MethodMarker;", true)?.visitEnd()
+        method.visitCode()
+        val start = Label()
+        val end = Label()
+        method.visitLabel(start)
+        method.visitLineNumber(42, start)
+        method.visitVarInsn(Opcodes.ILOAD, 0)
+        method.visitVarInsn(Opcodes.ILOAD, 1)
+        method.visitInsn(Opcodes.IADD)
+        method.visitInsn(Opcodes.IRETURN)
+        method.visitLabel(end)
+        method.visitLocalVariable("left", "I", null, start, end, 0)
+        method.visitLocalVariable("right", "I", null, start, end, 1)
+        method.visitMaxs(2, 2)
+        method.visitEnd()
+        writer.visitEnd()
+        return writer.toByteArray()
     }
 
     @Test
