@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,10 +20,14 @@ import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.modpack.Refusal;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
+import pl.skidam.automodpack_core.protocol.ContractRoutes;
+import pl.skidam.automodpack_core.signing.HeadSignature;
+import pl.skidam.automodpack_core.signing.SigningKeyStore;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
- * Writes the URL-contract tree (head, journal, objects/&lt;sha1&gt;) as byte-for-byte copies of the hosted files, ready for
+ * Writes the URL-contract tree (head, journal, head.sig, objects/&lt;sha1&gt;) as byte-for-byte copies of the hosted files
+ * plus the host's signature over them (with no TLS leaf, since the mirror's TLS is not this host's), ready for
  * any static HTTPS host. Objects the platforms still serve themselves are pruned unless {@code includeAll} or
  * {@code exportHttpIncludeAll} keeps them as the host-side backstop; the returned receipt carries the counts. Nothing
  * already in the target directory is ever deleted, so stale objects from old generations may accumulate there; the
@@ -33,10 +38,12 @@ public final class HttpExporter {
 
 	private final Path serverRoot;
 	private final PlatformSourceLookup platformSourceLookup;
+	private final SigningKeyStore signingKeys;
 
-	public HttpExporter(Path serverRoot, PlatformSourceLookup platformSourceLookup) {
+	public HttpExporter(Path serverRoot, PlatformSourceLookup platformSourceLookup, SigningKeyStore signingKeys) {
 		this.serverRoot = serverRoot;
 		this.platformSourceLookup = platformSourceLookup;
+		this.signingKeys = signingKeys;
 	}
 
 	/** One export, over one hosting snapshot and one config snapshot; the caller holds the operation lease so the journal cannot be torn by a concurrent publish. */
@@ -126,13 +133,32 @@ public final class HttpExporter {
 		// serve, so they are re-exported unconditionally - and a bucket synced with aws s3 sync or rclone serves
 		// its keys in write order, so a client can never see the new head beside the old journal - the head is
 		// the commit pointer of the whole tree and lands last.
-		for (String key : new String[]{GenerationHosting.JOURNAL_KEY, GenerationHosting.HEAD_DOCUMENT_KEY}) {
-			Path source = hosting.get(key);
-			if (source == null) continue;
-			copyAtomically(source, target.resolve(key));
+		// The signature lands between them: it hashes the exact bytes written here, and the head still lands last.
+		Path journalSource = hosting.get(GenerationHosting.JOURNAL_KEY);
+		Path headSource = hosting.get(GenerationHosting.HEAD_DOCUMENT_KEY);
+		byte[] journal = journalSource == null ? null : Files.readAllBytes(journalSource);
+		byte[] head = headSource == null ? null : Files.readAllBytes(headSource);
+		if (journal != null) {
+			writeAtomically(journal, target.resolve(GenerationHosting.JOURNAL_KEY));
+			written++;
+		}
+		if (journal != null && head != null) {
+			writeAtomically(sign(head, journal), target.resolve(ContractRoutes.HEAD_SIGNATURE_KEY));
+			written++;
+		}
+		if (head != null) {
+			writeAtomically(head, target.resolve(GenerationHosting.HEAD_DOCUMENT_KEY));
 			written++;
 		}
 		return new Result.Exported(written, omitted, unresolvable);
+	}
+
+	private byte[] sign(byte[] head, byte[] journal) throws IOException {
+		try {
+			return HeadSignature.sign(signingKeys.signer(), head, journal, "");
+		} catch (GeneralSecurityException e) {
+			throw new IOException("Cannot sign the exported head and journal", e);
+		}
 	}
 
 	/** Publishes one exported file through a same-directory temporary and an atomic move, so a static host never serves a half-written copy. */
@@ -140,13 +166,27 @@ public final class HttpExporter {
 		Path temporary = Files.createTempFile(destination.getParent(), ".export-", null);
 		try {
 			Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-			try {
-				Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-			} catch (AtomicMoveNotSupportedException e) {
-				Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
-			}
+			publish(temporary, destination);
 		} finally {
 			Files.deleteIfExists(temporary);
+		}
+	}
+
+	private static void writeAtomically(byte[] bytes, Path destination) throws IOException {
+		Path temporary = Files.createTempFile(destination.getParent(), ".export-", null);
+		try {
+			Files.write(temporary, bytes);
+			publish(temporary, destination);
+		} finally {
+			Files.deleteIfExists(temporary);
+		}
+	}
+
+	private static void publish(Path temporary, Path destination) throws IOException {
+		try {
+			Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} catch (AtomicMoveNotSupportedException e) {
+			Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
 		}
 	}
 

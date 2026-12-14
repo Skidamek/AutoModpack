@@ -115,7 +115,7 @@ class HostCommandsTest {
 		executor = TestExecutors.at(
 				gameDirectory.resolve(StoragePaths.SERVER_DIR), gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR),
 				gameDirectory.resolve("host-generations"));
-		server = new StubServer(FINGERPRINT);
+		server = new StubServer(gameDirectory, FINGERPRINT);
 		Hosting.installServer(server);
 		Hosting.installExecutor(executor);
 	}
@@ -271,7 +271,8 @@ class HostCommandsTest {
 		private final String fingerprint;
 		private boolean running;
 
-		StubServer(String fingerprint) {
+		StubServer(Path gameDirectory, String fingerprint) {
+			super(gameDirectory);
 			this.fingerprint = fingerprint;
 		}
 

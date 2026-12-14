@@ -56,9 +56,10 @@ public class Common {
 
 		ProvisioningSecretStore.ensure();
 
-		Hosting.installServer(new NettyServer());
+		NettyServer host = new NettyServer(GameDirectory.current());
+		Hosting.installServer(host);
 		EnvironmentType environment = Environment.sideOrNull();
-		Hosting.installExecutor(new ModpackExecutor(GameDirectory.current(), HostRole.ownedElsewhere(environment, GameDirectory.current())));
+		Hosting.installExecutor(new ModpackExecutor(GameDirectory.current(), HostRole.ownedElsewhere(environment, GameDirectory.current()), host.signingKeys()));
 		serverRuntimePrepared = true;
 	}
 

@@ -266,10 +266,10 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			Files.writeString(source, "content", StandardCharsets.UTF_8);
 			ModpackExecutor first = TestExecutors.at(server, groups, generationRoot);
 			try {
-				Hosting.installServer(new NettyServer());
+				Hosting.installServer(new NettyServer(server));
 				assertInstanceOf(ModpackExecutor.Published.class, first.publish());
 				assertTrue(Hosting.server().getPath(GenerationHosting.HEAD_DOCUMENT_KEY).isPresent());
-				Hosting.installServer(new NettyServer());
+				Hosting.installServer(new NettyServer(server));
 				ModpackExecutor restarted = TestExecutors.at(server, groups, generationRoot);
 				try {
 					assertInstanceOf(ModpackExecutor.NoChanges.class, restarted.publish());

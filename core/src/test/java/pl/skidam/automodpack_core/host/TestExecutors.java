@@ -10,6 +10,8 @@ import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
+import pl.skidam.automodpack_core.signing.SigningKeyStore;
+import pl.skidam.automodpack_core.storage.StoragePaths;
 
 /** The executor shapes tests build; production wires its executor through {@link ModpackExecutor#ModpackExecutor(Path, ModpackExecutor.OwnedFiles)}. */
 public final class TestExecutors {
@@ -17,8 +19,10 @@ public final class TestExecutors {
 
 	public static ModpackExecutor at(Path serverRoot, Path groupRoot, Path generationRoot) {
 		return new ModpackExecutor(
-				serverRoot, groupRoot, generationRoot, ModpackExecutor.productionDeps(
-						serverRoot, generationRoot, PlatformSourceLookup.none(), () -> PackOwnedFiles.NONE));
+				serverRoot, groupRoot, generationRoot,
+				ModpackExecutor.productionDeps(
+						serverRoot, generationRoot, PlatformSourceLookup.none(), () -> PackOwnedFiles.NONE,
+						new SigningKeyStore(serverRoot.resolve(StoragePaths.SIGNING_KEY_FILE))));
 	}
 
 	public static ModpackExecutor.Deps deps(
@@ -40,6 +44,7 @@ public final class TestExecutors {
 			PlatformSourceLookup platformSourceLookup) {
 		return new ModpackExecutor.Deps(
 				generationStore, candidateScan, creationExecutor, hostingBinder, config, platformSourceLookup,
-				() -> PackOwnedFiles.NONE);
+				() -> PackOwnedFiles.NONE,
+				new SigningKeyStore(generationStore.objectRoot().resolveSibling("signing-key")));
 	}
 }

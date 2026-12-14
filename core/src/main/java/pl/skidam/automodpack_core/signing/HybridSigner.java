@@ -17,7 +17,7 @@ import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters;
 import org.bouncycastle.crypto.params.ParametersWithRandom;
 import org.bouncycastle.crypto.signers.MLDSASigner;
 
-import pl.skidam.automodpack_core.protocol.EcPublicKeys;
+import pl.skidam.automodpack_core.utils.EcPublicKeys;
 
 /**
  * A pack-signing identity: an ECDSA P-384 key and an ML-DSA-65 key that sign the same bytes, so a forgery has to break

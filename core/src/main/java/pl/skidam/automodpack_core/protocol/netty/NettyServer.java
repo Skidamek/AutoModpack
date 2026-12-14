@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.security.GeneralSecurityException;
 import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.Map;
@@ -52,9 +53,14 @@ import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.protocol.HostAdvertisement;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.WireJsons;
+import pl.skidam.automodpack_core.signing.AdvertiseSignature;
+import pl.skidam.automodpack_core.signing.HeadSignature;
+import pl.skidam.automodpack_core.signing.HybridSigner;
+import pl.skidam.automodpack_core.signing.SigningKeyStore;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Threads;
 
@@ -75,6 +81,26 @@ public class NettyServer {
 	private String certificateFingerprint;
 	private X509Certificate[] certificateChain;
 	private SslContext sslCtx;
+	private final Path certFile;
+	private final Path privateKeyFile;
+	private final SigningKeyStore signingKeys;
+
+	/** A host whose TLS pair and signing key live under {@code gameDirectory}'s credentials folder. */
+	public NettyServer(Path gameDirectory) {
+		this.certFile = gameDirectory.resolve(SERVER_CERT_FILE);
+		this.privateKeyFile = gameDirectory.resolve(SERVER_PRIVATE_KEY_FILE);
+		this.signingKeys = new SigningKeyStore(gameDirectory.resolve(SIGNING_KEY_FILE));
+	}
+
+	/** The identity this host signs {@code /head.sig} and {@code /advertise.sig} with; the exporter shares it so a mirror carries the same identity. */
+	public SigningKeyStore signingKeys() {
+		return signingKeys;
+	}
+
+	/** The signing identity's fingerprint, loading or creating the key file on first use; throws when the file is unusable. */
+	public String signingFingerprint() {
+		return signingKeys.signer().fingerprint();
+	}
 
 	public GlobalTrafficShapingHandler trafficHandler() {
 		GlobalTrafficShapingHandler handler = trafficHandler;
@@ -131,20 +157,27 @@ public class NettyServer {
 		// Both documents and the advertisement are built before the swap, so a request can never see a half-swapped
 		// generation nor pay for a disk read or a compressor. A hosted document that cannot be read throws here while
 		// the previous generation still serves, instead of degrading the new one to 404.
-		CachedDocuments cached = CachedDocuments.load(hosting);
-		Advertisement advertisement = Advertisement.of(HostAdvertisement.build(hosting));
+		CachedDocuments cached = CachedDocuments.load(hosting).signed(signingKeys, certificateFingerprint);
+		Advertisement advertisement = Advertisement.of(HostAdvertisement.build(hosting), signingKeys);
 		this.hosting = hosting;
 		this.documents = cached;
 		this.advertisement = advertisement;
 	}
 
-	public void clearAdvertisement() {
-		this.advertisement = Advertisement.of(HostAdvertisement.build(null));
+	/** Serves the advertisement of a host with no pack; it is signed like any other, so this loads or creates the key. */
+	public synchronized void clearAdvertisement() {
+		this.advertisement = Advertisement.of(HostAdvertisement.build(null), signingKeys);
 	}
 
 	public byte[] advertisePayload() {
 		Advertisement current = advertisement;
 		return current == null ? null : current.bytes();
+	}
+
+	/** The signature over exactly {@link #advertisePayload()}'s bytes, from the same snapshot; null when nothing is advertised. */
+	public byte[] advertiseSignaturePayload() {
+		Advertisement current = advertisement;
+		return current == null ? null : current.signature();
 	}
 
 	// Shared: callers must not mutate it.
@@ -153,9 +186,18 @@ public class NettyServer {
 		return current == null ? null : current.fields();
 	}
 
-	private record Advertisement(WireJsons.AdvertiseFields fields, byte[] bytes) {
-		static Advertisement of(WireJsons.AdvertiseFields fields) {
-			return new Advertisement(fields, fields.toJson().getBytes(StandardCharsets.UTF_8));
+	/**
+	 * The advertisement and its signature, swapped together so one request can never pair bytes with another
+	 * snapshot's signature. It names no TLS leaf, so a TLS reload leaves it untouched.
+	 */
+	private record Advertisement(WireJsons.AdvertiseFields fields, byte[] bytes, byte[] signature) {
+		static Advertisement of(WireJsons.AdvertiseFields fields, SigningKeyStore keys) {
+			byte[] bytes = fields.toJson().getBytes(StandardCharsets.UTF_8);
+			try {
+				return new Advertisement(fields, bytes, AdvertiseSignature.sign(keys.signer(), bytes));
+			} catch (GeneralSecurityException e) {
+				throw new IllegalStateException("Cannot sign the advertisement", e);
+			}
 		}
 	}
 
@@ -170,13 +212,31 @@ public class NettyServer {
 		return document == null ? null : document.etag();
 	}
 
-	/** The pair swapped together so one request can never mix generations. */
-	private record CachedDocuments(CachedDocument head, CachedDocument journal) {
-		static final CachedDocuments EMPTY = new CachedDocuments(null, null);
+	/** The pair and its signature, swapped together so one request can never mix generations or leaves. */
+	private record CachedDocuments(CachedDocument head, CachedDocument journal, CachedDocument headSignature) {
+		static final CachedDocuments EMPTY = new CachedDocuments(null, null, null);
 
 		static CachedDocuments load(GenerationHosting hosting) {
 			return new CachedDocuments(
-					read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY), read(hosting, GenerationHosting.JOURNAL_KEY));
+					read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY), read(hosting, GenerationHosting.JOURNAL_KEY),
+					null);
+		}
+
+		/**
+		 * Signs the pair for listeners presenting {@code tlsLeafSha256} (null when this host terminates no TLS). Every
+		 * listener of one host shares its one TLS context, so one signature serves them all. A host serving only part
+		 * of the pair has nothing to bind and serves no signature.
+		 */
+		CachedDocuments signed(SigningKeyStore keys, String tlsLeafSha256) {
+			if (head == null || journal == null) return new CachedDocuments(head, journal, null);
+			HybridSigner signer = keys.signer();
+			try {
+				byte[] signature = HeadSignature
+						.sign(signer, head.raw(), journal.raw(), tlsLeafSha256 == null ? "" : tlsLeafSha256);
+				return new CachedDocuments(head, journal, CachedDocument.of(signature));
+			} catch (GeneralSecurityException | IOException e) {
+				throw new IllegalStateException("Cannot sign the hosted head and journal", e);
+			}
 		}
 
 		/**
@@ -197,6 +257,7 @@ public class NettyServer {
 		CachedDocument get(String key) {
 			if (GenerationHosting.HEAD_DOCUMENT_KEY.equals(key)) return head;
 			if (GenerationHosting.JOURNAL_KEY.equals(key)) return journal;
+			if (ContractRoutes.HEAD_SIGNATURE_KEY.equals(key)) return headSignature;
 			return null;
 		}
 	}
@@ -398,11 +459,10 @@ public class NettyServer {
 		if (ServerConfigStore.current().disableInternalTLS) {
 			LOGGER.warn(
 					"Internal TLS termination is disabled. Clients still use TLS; traffic must be decrypted before it reaches AutoModpack.");
+			documents = documents.signed(signingKeys, null);
 			return;
 		}
 
-		Path certFile = SERVER_CERT_FILE;
-		Path privateKeyFile = SERVER_PRIVATE_KEY_FILE;
 		// The folder may be shared, so the pair is generated once under one lock and never replaced: a new certificate breaks every pin.
 		FileLocks.withLock(certFile.resolveSibling("tls.lock"), () -> {
 			NetUtils.ensureSelfSignedTlsPair(certFile, privateKeyFile);
@@ -421,6 +481,8 @@ public class NettyServer {
 				.build();
 		certificateFingerprint = NetUtils.getFingerprint(chain[0]);
 		certificateChain = chain;
+		// The signature names the leaf every listener now presents, so a new certificate is re-signed before it serves.
+		documents = documents.signed(signingKeys, certificateFingerprint);
 	}
 
 	/** New keys are owner-only; an existing world-readable key is left as-is and called out. */

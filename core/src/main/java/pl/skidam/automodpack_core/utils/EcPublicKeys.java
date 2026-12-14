@@ -1,4 +1,4 @@
-package pl.skidam.automodpack_core.protocol;
+package pl.skidam.automodpack_core.utils;
 
 import java.math.BigInteger;
 import java.security.GeneralSecurityException;

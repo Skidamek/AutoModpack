@@ -41,7 +41,7 @@ class HostResolutionTest extends HttpContractFixtures {
 		Path headFile = tempDir.resolve("head.json");
 		GenerationJsons.HeadDocumentFields head = head("gen-1", "testpk1", "Test Pack");
 		Files.writeString(headFile, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
-		server = new NettyServer();
+		server = new NettyServer(tempDir);
 		server.replacePaths(hosting(headFile, head.policy, head.contentToken));
 		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run, true));
 		channels.add(channel);
@@ -143,7 +143,7 @@ class HostResolutionTest extends HttpContractFixtures {
 
 	@Test
 	void theEndpointOwnerFollowsTheModeAndPortRatherThanTheConfigDefaults() {
-		NettyServer resolver = new NettyServer();
+		NettyServer resolver = new NettyServer(tempDir);
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
 		assertEquals(
 				NettyServer.EndpointOwner.BUILT_IN, resolver.endpointOwner(),

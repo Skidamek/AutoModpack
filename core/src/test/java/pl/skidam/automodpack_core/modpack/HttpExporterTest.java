@@ -27,7 +27,11 @@ import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
+import pl.skidam.automodpack_core.protocol.ContractRoutes;
+import pl.skidam.automodpack_core.signing.HeadSignature;
+import pl.skidam.automodpack_core.signing.SigningKeyStore;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
+import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** HTTP mirror exports and the platform-served object contract. */
@@ -57,7 +61,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 				GenerationStore store = new GenerationStore(
 						generationRoot, DataRootResolver.resolve(server).layout().objectsDirectory());
 				var hosting = store.hosting().asMap();
-				assertEquals(hosting.size(), exported.exportedCount());
+				assertEquals(hosting.size() + 1, exported.exportedCount(), "every hosted file plus head.sig");
 				assertEquals(0, exported.omittedCount());
 				assertEquals(hosting.size() - 2, exported.unresolvableCount());
 				for (Map.Entry<String, Path> entry : hosting.entrySet()) {
@@ -81,7 +85,27 @@ class HttpExporterTest extends ServerGenerationFixtures {
 				long head = Files.getLastModifiedTime(exportRoot.resolve(GenerationHosting.HEAD_DOCUMENT_KEY))
 						.toMillis();
 				assertTrue(newestObject <= journal, "every object must land before the journal");
-				assertTrue(journal <= head, "the journal must land before the head");
+				long signature = Files.getLastModifiedTime(exportRoot.resolve(ContractRoutes.HEAD_SIGNATURE_KEY))
+						.toMillis();
+				assertTrue(journal <= signature && signature <= head, "the signature lands between journal and head");
+				HeadSignature exportedSignature = HeadSignature
+						.parse(Files.readAllBytes(exportRoot.resolve(ContractRoutes.HEAD_SIGNATURE_KEY)));
+				assertEquals("", exportedSignature.tlsLeafSha256(), "a mirror's TLS is never this host's");
+				assertEquals(
+						HeadSignature
+								.sha256Hex(Files.readAllBytes(exportRoot.resolve(GenerationHosting.HEAD_DOCUMENT_KEY))),
+						exportedSignature.headSha256());
+				assertEquals(
+						HeadSignature.sha256Hex(Files.readAllBytes(exportRoot.resolve(GenerationHosting.JOURNAL_KEY))),
+						exportedSignature.journalSha256());
+				assertEquals(
+						new SigningKeyStore(server.resolve(StoragePaths.SIGNING_KEY_FILE)).signer().fingerprint(),
+						exportedSignature.fingerprint(), "the export signs with the server's signing-key");
+				assertTrue(Files.exists(autoExport.resolve(ContractRoutes.HEAD_SIGNATURE_KEY)));
+				assertFalse(
+						Files.exists(exportRoot.resolve(ContractRoutes.ADVERTISE_SIGNATURE_KEY)),
+						"the advertisement is never exported, so neither is its signature");
+				assertFalse(Files.exists(autoExport.resolve(ContractRoutes.ADVERTISE_SIGNATURE_KEY)));
 				Path exportedHead = exportRoot.resolve(GenerationHosting.HEAD_DOCUMENT_KEY);
 				byte[] headBytes = Files.readAllBytes(exportedHead);
 				Files.writeString(exportedHead, "x".repeat(headBytes.length), StandardCharsets.UTF_8);
@@ -138,7 +162,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 				Path mirror = tempDir.resolve("mirror");
 				HttpExporter.Result.Exported exported = assertInstanceOf(
 						HttpExporter.Result.Exported.class, executor.exportHttp(mirror, false));
-				assertEquals(4, exported.exportedCount());
+				assertEquals(5, exported.exportedCount());
 				assertEquals(1, exported.omittedCount());
 				assertEquals(2, exported.unresolvableCount());
 				assertTrue(Files.notExists(mirror.resolve("objects").resolve(platformSha)));
@@ -146,7 +170,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 						Files.readAllBytes(objects.get(hostOnlySha)),
 						Files.readAllBytes(mirror.resolve("objects").resolve(hostOnlySha)));
 				assertEquals(
-						"Exported 4 files to " + mirror
+						"Exported 5 files to " + mirror
 								+ " (1 objects omitted: served by Modrinth/CurseForge; 2 unresolvable \u2192 included)",
 						exported.receipt(mirror.toString()));
 				assertEquals(exported, executor.exportHttp(mirror, false));
@@ -154,19 +178,19 @@ class HttpExporterTest extends ServerGenerationFixtures {
 				HttpExporter.Result.Exported mismatched = assertInstanceOf(
 						HttpExporter.Result.Exported.class,
 						executor.exportHttp(tempDir.resolve("mirror-mismatch"), false));
-				assertEquals(5, mismatched.exportedCount());
+				assertEquals(6, mismatched.exportedCount());
 				assertEquals(0, mismatched.omittedCount());
 				assertEquals(3, mismatched.unresolvableCount());
 				platformServed.clear();
 				HttpExporter.Result.Exported unresolvable = assertInstanceOf(
 						HttpExporter.Result.Exported.class,
 						executor.exportHttp(tempDir.resolve("mirror-unresolvable"), false));
-				assertEquals(5, unresolvable.exportedCount());
+				assertEquals(6, unresolvable.exportedCount());
 				platformServed.put(platformSha, Files.size(objects.get(platformSha)));
 				HttpExporter.Result.Exported flagAll = assertInstanceOf(
 						HttpExporter.Result.Exported.class,
 						executor.exportHttp(tempDir.resolve("mirror-flag-all"), true));
-				assertEquals(5, flagAll.exportedCount());
+				assertEquals(6, flagAll.exportedCount());
 				assertEquals(0, flagAll.omittedCount());
 				assertEquals(0, flagAll.unresolvableCount());
 				fixture.exportHttpIncludeAll = true;

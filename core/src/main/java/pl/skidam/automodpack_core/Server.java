@@ -10,6 +10,8 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.host.HostRole;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.host.ModpackExecutor;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -27,7 +29,7 @@ public class Server {
 	// Standalone hosting uses the same instance layout as the modded server.
 	public static void main(String[] args) throws IOException {
 
-		NettyServer server = new NettyServer();
+		NettyServer server = new NettyServer(GameDirectory.current());
 		Hosting.installServer(server);
 
 		try {
@@ -49,8 +51,19 @@ public class Server {
 
 		FetchCache.useDirectory(DataRootResolver.resolve(GameDirectory.current(), true).layout().fetchCacheDirectory());
 		Trust.start();
-		Hosting.installExecutor(new ModpackExecutor());
+		Hosting.installExecutor(
+				new ModpackExecutor(
+						GameDirectory.current(),
+						HostRole.ownedElsewhere(EnvironmentType.SERVER, GameDirectory.current()),
+						server.signingKeys()));
 		var generation = Hosting.executor().publish();
+
+		try {
+			HostRole.requireServed(generation);
+		} catch (IllegalStateException e) {
+			LOGGER.error("Failed to serve modpack: {}", e.getMessage(), e.getCause());
+			System.exit(1);
+		}
 
 		if (generation instanceof ModpackExecutor.Published || generation instanceof ModpackExecutor.NoChanges) {
 			LOGGER.info("Modpack generation completed!");
@@ -66,6 +79,10 @@ public class Server {
 
 		LOGGER.info("Starting server on port {}", ServerConfigStore.current().bindPort);
 		server.start();
+		if (!server.isRunning()) {
+			LOGGER.error("Modpack host failed to start");
+			System.exit(1);
+		}
 		while (server.isRunning()) {
 			try {
 				Thread.sleep(1000);

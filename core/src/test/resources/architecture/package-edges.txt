@@ -63,6 +63,7 @@ host -> modpack
 host -> net
 host -> platforms
 host -> protocol
+host -> signing
 host -> storage
 host -> update
 host -> utils
@@ -97,6 +98,7 @@ protocol -> fs
 protocol -> json
 protocol -> modpack
 protocol -> net
+protocol -> signing
 protocol -> storage
 protocol -> utils
 screen -> change
@@ -105,7 +107,9 @@ screen -> net
 screen -> protocol
 screen -> update
 screen -> utils
-signing -> protocol
+signing -> fs
+signing -> json
+signing -> utils
 storage -> env
 storage -> fs
 storage -> json

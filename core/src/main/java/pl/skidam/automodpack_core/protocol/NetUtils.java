@@ -45,6 +45,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.utils.EcPublicKeys;
 import pl.skidam.mcholepunch.Marker;
 
 public class NetUtils {

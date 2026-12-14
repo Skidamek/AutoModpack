@@ -64,7 +64,7 @@ class CloudflaredTunnelLiveTest {
 		config.validateSecrets = false;
 		ServerConfigJsons.ServerConfigFieldsV3 previous = ServerConfigStore.installed();
 		ServerConfigStore.install(config);
-		NettyServer server = new NettyServer();
+		NettyServer server = new NettyServer(hostDir);
 		try {
 			server.replacePaths(new GenerationHosting(paths));
 			var bound = server.start();

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,6 +27,7 @@ import io.airlift.compress.zstd.ZstdInputStream;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelDuplexHandler;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -42,6 +44,7 @@ import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -80,6 +83,26 @@ abstract class HttpContractFixtures {
 		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run, false));
 		channels.add(channel);
 		return channel;
+	}
+
+	EmbeddedChannel advertiseOnlyChannel() {
+		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run, true));
+		channels.add(channel);
+		return channel;
+	}
+
+	/** A dedicated HTTP listener on an ephemeral loopback port, for tests that start the real server. */
+	static void listenOnLoopback() {
+		ServerConfigStore.current().modpackHost = true;
+		ServerConfigStore.current().connectionMode = ModpackConnectionMode.HTTP;
+		ServerConfigStore.current().bindAddress = "127.0.0.1";
+		ServerConfigStore.current().bindPort = 0;
+	}
+
+	int port() throws Exception {
+		var field = NettyServer.class.getDeclaredField("serverChannel");
+		field.setAccessible(true);
+		return ((InetSocketAddress) ((ChannelFuture) field.get(server)).channel().localAddress()).getPort();
 	}
 
 	static String request(String target, String... headers) {
@@ -285,7 +308,7 @@ abstract class HttpContractFixtures {
 	}
 
 	NettyServer serverWithObject(String hash, Path object, long size) {
-		NettyServer objectServer = new NettyServer() {
+		NettyServer objectServer = new NettyServer(tempDir) {
 			@Override
 			public Optional<GenerationHosting.HostedObject> hosted(String requestKey) {
 				return requestKey.equals(hash) ? Optional.of(new GenerationHosting.HostedObject(object, size))
@@ -344,7 +367,7 @@ abstract class HttpContractFixtures {
 				GroupManifestValidator.validate(fields),
 				new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), List.of());
 		GenerationStore.Publication publication = store.publish(candidate, "", null);
-		server = new NettyServer();
+		server = new NettyServer(tempDir);
 		server.replacePaths(publication.hostingPaths());
 		return new Fixture(
 				hash, new String(bytes, StandardCharsets.UTF_8),
@@ -357,7 +380,7 @@ abstract class HttpContractFixtures {
 	}
 
 	NettyServer hosted(GenerationStore store, GenerationStore.Publication publication) {
-		NettyServer hosted = new NettyServer();
+		NettyServer hosted = new NettyServer(tempDir);
 		hosted.replacePaths(publication.hostingPaths());
 		return hosted;
 	}

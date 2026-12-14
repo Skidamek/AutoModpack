@@ -102,14 +102,14 @@ class ThermoStressBenchTest {
 		universe = buildUniverseOnDisk();
 		Files.writeString(generationDirectory.resolve("head-doc"), "{}");
 
-		server = new NettyServer();
+		server = new NettyServer(generationDirectory);
 		server.replacePaths(new GenerationHosting(pathsFor(universe, true)));
 		server.start();
 		assertTrue(server.isRunning());
 		serverPort = localPort(server);
 
 		ServerConfigStore.current().disableInternalTLS = true;
-		plaintextServer = new NettyServer();
+		plaintextServer = new NettyServer(generationDirectory);
 		plaintextServer.replacePaths(new GenerationHosting(pathsFor(universe, true)));
 		plaintextServer.start();
 		plaintextPort = localPort(plaintextServer);

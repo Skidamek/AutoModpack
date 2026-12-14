@@ -56,8 +56,8 @@ import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.platforms.PlatformSideVerdicts;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
+import pl.skidam.automodpack_core.signing.SigningKeyStore;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
-import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Threads;
@@ -82,21 +82,23 @@ public class ModpackExecutor {
 	private final OwnedFiles ownedElsewhere;
 	private volatile PackAbsence packAbsence;
 
-	public ModpackExecutor() {
-		this(GameDirectory.current(), () -> PackOwnedFiles.NONE);
-	}
-
-	/** An instance's executor whose scans leave out every file {@code ownedElsewhere} owns. */
-	public ModpackExecutor(Path gameDirectory, OwnedFiles ownedElsewhere) {
-		this(gameDirectory, gameDirectory.resolve(HOST_MODPACK_DIR), gameDirectory.resolve(SERVER_DIR), productionDeps(
-				gameDirectory, gameDirectory.resolve(SERVER_DIR), PlatformSourceLookup.resolving(), ownedElsewhere));
+	/**
+	 * An instance's executor whose scans leave out every file {@code ownedElsewhere} owns, exporting under the host's
+	 * {@code signingKeys} so a mirror carries the identity the host serves.
+	 */
+	public ModpackExecutor(Path gameDirectory, OwnedFiles ownedElsewhere, SigningKeyStore signingKeys) {
+		this(gameDirectory, gameDirectory.resolve(HOST_MODPACK_DIR), gameDirectory.resolve(SERVER_DIR),
+				productionDeps(
+						gameDirectory, gameDirectory.resolve(SERVER_DIR), PlatformSourceLookup.resolving(),
+						ownedElsewhere, signingKeys));
 	}
 
 	static Deps productionDeps(
 			Path serverRoot,
 			Path generationRoot,
 			PlatformSourceLookup platformSourceLookup,
-			OwnedFiles ownedElsewhere) {
+			OwnedFiles ownedElsewhere,
+			SigningKeyStore signingKeys) {
 		DataRootResolver.Location location = DataRootResolver.resolve(serverRoot);
 		DataRootResolver.Layout layout = location.layout();
 		return new Deps(
@@ -110,7 +112,7 @@ public class ModpackExecutor {
 				hosting -> {
 					NettyServer runningHost = Hosting.serverOrNull();
 					if (runningHost != null) runningHost.replacePaths(hosting);
-				}, ServerConfigStore::installed, platformSourceLookup, ownedElsewhere);
+				}, ServerConfigStore::installed, platformSourceLookup, ownedElsewhere, signingKeys);
 	}
 
 	public ModpackExecutor(Path serverRoot, Path groupRoot, Path generationRoot, Deps deps) {
@@ -124,7 +126,9 @@ public class ModpackExecutor {
 		this.creationExecutor = Objects.requireNonNull(deps.creationExecutor());
 		this.hostingBinder = Objects.requireNonNull(deps.hostingBinder());
 		this.config = Objects.requireNonNull(deps.config());
-		this.httpExporter = new HttpExporter(this.serverRoot, Objects.requireNonNull(deps.platformSourceLookup()));
+		this.httpExporter = new HttpExporter(
+				this.serverRoot, Objects.requireNonNull(deps.platformSourceLookup()),
+				Objects.requireNonNull(deps.signingKeys()));
 		this.ownedElsewhere = Objects.requireNonNull(deps.ownedElsewhere());
 	}
 
@@ -142,7 +146,8 @@ public class ModpackExecutor {
 			HostingBinder hostingBinder,
 			Supplier<ServerConfigJsons.ServerConfigFieldsV3> config,
 			PlatformSourceLookup platformSourceLookup,
-			OwnedFiles ownedElsewhere) {}
+			OwnedFiles ownedElsewhere,
+			SigningKeyStore signingKeys) {}
 
 	@FunctionalInterface
 	public interface CandidateScan {

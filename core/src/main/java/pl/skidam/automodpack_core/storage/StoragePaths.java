@@ -79,6 +79,7 @@ public final class StoragePaths {
 	public static final Path CREDENTIALS_DIR = AUTOMODPACK_DIR.resolve("credentials");
 	public static final Path SERVER_CERT_FILE = CREDENTIALS_DIR.resolve("certificate.crt");
 	public static final Path SERVER_PRIVATE_KEY_FILE = CREDENTIALS_DIR.resolve("private-key.pem");
+	public static final Path SIGNING_KEY_FILE = CREDENTIALS_DIR.resolve("signing-key");
 	public static final Path PROVISIONING_SECRET_FILE = CREDENTIALS_DIR.resolve("provisioning-secret");
 	public static final Path SERVER_SECRETS_FILE = CREDENTIALS_DIR.resolve("secrets.json");
 

@@ -296,23 +296,15 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		span.routeKey = key;
 
 		if (ContractRoutes.ADVERTISE_KEY.equals(key)) {
-			byte[] payload = server.advertisePayload();
-			if (payload == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
-			if (head.method().equals("HEAD")) {
-				return finishHead(ctx, span, STATUS_200, (long) payload.length, null, null, null, head.keepAlive());
-			}
-			tracker.complete(span, 200, payload.length);
-			ByteBuf headBuf = responseHead(
-					STATUS_200, (long) payload.length, null, null, null, false, !head.keepAlive());
-			ByteBuf bodyBuf = Unpooled.wrappedBuffer(payload);
-			CompositeByteBuf composite = ctx.alloc().compositeBuffer(2).addComponents(true, headBuf, bodyBuf);
-			if (head.keepAlive()) {
-				ctx.writeAndFlush(composite);
-				return true;
-			}
-			ctx.writeAndFlush(composite).addListener(ChannelFutureListener.CLOSE);
-			return false;
+			return serveAdvertised(ctx, head, span, server.advertisePayload());
 		}
+		// Wherever the advertisement is served its signature is too, with or without a published pack.
+		if (ContractRoutes.ADVERTISE_SIGNATURE_KEY.equals(key)) {
+			return serveAdvertised(ctx, head, span, server.advertiseSignaturePayload());
+		}
+
+		// Signed and unauthenticated like the advertisement, so a client can check identity before it sends a secret.
+		if (ContractRoutes.HEAD_SIGNATURE_KEY.equals(key)) return serveDocument(ctx, head, key, span);
 
 		if (advertiseOnly) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
 
@@ -322,6 +314,28 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		return serveRequest(ctx, head, key, span);
+	}
+
+	/** The advertisement and its signature: small, unauthenticated, uncompressed, and 404 until the host advertises. */
+	private boolean serveAdvertised(
+			ChannelHandlerContext ctx,
+			RequestHead head,
+			ActivityTracker.Span span,
+			byte[] payload) {
+		if (payload == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
+		if (head.method().equals("HEAD")) {
+			return finishHead(ctx, span, STATUS_200, (long) payload.length, null, null, null, head.keepAlive());
+		}
+		tracker.complete(span, 200, payload.length);
+		ByteBuf headBuf = responseHead(STATUS_200, (long) payload.length, null, null, null, false, !head.keepAlive());
+		ByteBuf bodyBuf = Unpooled.wrappedBuffer(payload);
+		CompositeByteBuf composite = ctx.alloc().compositeBuffer(2).addComponents(true, headBuf, bodyBuf);
+		if (head.keepAlive()) {
+			ctx.writeAndFlush(composite);
+			return true;
+		}
+		ctx.writeAndFlush(composite).addListener(ChannelFutureListener.CLOSE);
+		return false;
 	}
 
 	/** The two request paths after routing: the reserved documents from the generation snapshot, objects streamed from disk. */

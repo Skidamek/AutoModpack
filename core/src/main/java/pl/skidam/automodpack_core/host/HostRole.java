@@ -140,7 +140,7 @@ public final class HostRole {
 	}
 
 	/** A generation the host could not take on leaves nothing to serve, so the start fails with the cause instead of a host that never starts. */
-	private static void requireServed(Object generation) {
+	public static void requireServed(Object generation) {
 		if (!(generation instanceof ModpackExecutor.CommittedOutcome committed)) return;
 		Throwable failure = committed.hostingSwapFailure();
 		if (failure != null) {

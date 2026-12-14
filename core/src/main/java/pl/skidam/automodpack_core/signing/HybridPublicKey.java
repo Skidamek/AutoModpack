@@ -24,7 +24,7 @@ import org.bouncycastle.crypto.params.MLDSAParameters;
 import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters;
 import org.bouncycastle.crypto.signers.MLDSASigner;
 
-import pl.skidam.automodpack_core.protocol.EcPublicKeys;
+import pl.skidam.automodpack_core.utils.EcPublicKeys;
 
 /**
  * The public half of a {@link HybridSigner}: a P-384 X.509 SubjectPublicKeyInfo and a raw ML-DSA-65 public key, named by
