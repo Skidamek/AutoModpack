@@ -13,7 +13,8 @@ AutoModpack keeps its files in an `automodpack` folder, inside the server folder
 | `host-modpack/waiting-music.ogg` | Your own [waiting music](publishing). |
 | `automodpack-bootstrap.json` | A [bootstrap file](hosting#bootstrap-files) for a client, read once on the next start and then deleted. |
 | `automodpack-bootstrap.exported.json` | A bootstrap file the server wrote for you to give to players. |
-| `credentials/certificate.crt`, `credentials/private-key.pem` | The server's certificate and key, which you replace to use your own [CA certificate](security#ca-certificate). |
+| `credentials/signing-key` | The server's signing key, which gives it its [Server fingerprint](security). Back it up, because a new key is a new server identity. |
+| `credentials/certificate.crt`, `credentials/private-key.pem` | The server's TLS certificate and key, which you replace to use your own [CA certificate](security#ca-certificate). |
 | `credentials/provisioning-secret` | The secret inside install bootstrap files. Deleting it stops every old install bootstrap file from working. |
 | `server/` | The published pack versions and their files. Keep it in your backups, because without it the next publish makes a new pack. |
 | `client/active/mods/` | The folder pack mods load from, which AutoModpack manages. |
@@ -36,7 +37,7 @@ A client uses this folder when it can write there and it is on the same drive as
 
 To put the cache somewhere else, start the game or server with `-Dautomodpack.data.root=<folder>` or set the environment variable `AUTOMODPACK_DATA_ROOT`, and when both are set the `-D` option wins. If that folder cannot be used, the game does not start. A new folder starts empty, so move the old cache along with it.
 
-The cache also holds the certificate pins you saved (`known-hosts.json`) and each pack's server address, so keep it. If it is gone, the game starts without the pack, you join the server again to install it, and old timeline snapshots can no longer be restored. To free space, use **Clean up** in [Timeline & Storage](managing-modpacks#timeline-and-storage).
+The cache also holds the server pins you saved (`known-hosts.json` and `known-signers.json`) and each pack's server address, so keep it. If it is gone, the game starts without the pack, you join the server again to install it, and old timeline snapshots can no longer be restored. To free space, use **Clean up** in [Timeline & Storage](managing-modpacks#timeline-and-storage).
 
 ## How pack mods load
 

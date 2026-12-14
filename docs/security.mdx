@@ -2,16 +2,20 @@
 
 Mods are programs that run on your computer, so it matters which server they come from, and an address alone does not prove that. A domain can expire and be bought by someone else, a host can give an old IP address to a new customer, and someone on the same network can redirect your connection. Any of them could then send you malware under your server's name.
 
-To stop that, each server has a certificate and a private key that never leaves the server. Before it downloads anything, AutoModpack checks that the server holds the key for the address you typed. When you confirm a server yourself, AutoModpack also remembers its certificate (a certificate pin), so a different one on that address later is caught. This proves where the pack comes from. Whether the pack is safe is up to its owner, and a hacked server keeps its key, so the check keeps passing for whoever took it over. Only join servers whose owners you trust.
+To stop that, each server has a signing key that never leaves the server, and players know it by its **Server fingerprint**. Once your game knows a server's fingerprint, it checks the server's signature on every sync and downloads only what that key signed. The fingerprint stays the same when the server renews its TLS certificate, moves from its own certificate to Let's Encrypt, or serves the pack through a proxy, a tunnel, or a storage bucket. Those can read the pack but cannot change it or add mods. The TLS certificate encrypts the connection and protects your download secret.
+
+This proves where the pack comes from. Whether the pack is safe is up to its owner, and a hacked server keeps its key, so the check keeps passing for whoever took it over. Only join servers whose owners you trust.
 
 ## On the verification screen
 
-**Certificate verification** appears when nothing vouches for the server's certificate yet. That is normal for a new server, because AutoModpack makes its own certificate on the first start, and it does not mean the server is fake. Owners can use one of the setups below so players never see it.
+**Server verification** appears the first time you join a server that nothing vouches for yet. That is normal for a new server and does not mean the server is fake. Owners can use one of the setups below so players never see it.
 
 - **Verify**: ask the owner to run `/automodpack host fingerprint`, paste the full fingerprint into **Full fingerprint**, and press **Verify**. Only a matching fingerprint goes through, so get it from a place you trust, like the server's Discord. A fingerprint grants no access, so it is safe to share.
 - **Skip**: a **Security risk** screen asks you to type `I accept the risk` and unlocks after 10 seconds. Skipping trusts whatever answered without checking it.
 
-Both choices save a certificate pin for that address, shared by all your instances, so the screen does not return. To remove a pin, select the server in the multiplayer menu, press **Edit**, and press **Certificate pin (click twice)** twice.
+Both choices save pins for that address, shared by all your instances, so the screen does not return. To remove them, select the server in the multiplayer menu, press **Edit**, and press **Server pin (click twice)** twice.
+
+**Server verification** accepts either fingerprint `/automodpack host fingerprint` prints. A server on AutoModpack rc.8 or older shows **Certificate verification** with its certificate fingerprint instead. So does a server behind a tunnel or proxy that handles TLS, which shows the front's certificate. Ask its owner for a pinned address.
 
 ## Make the screen never appear
 
@@ -19,37 +23,31 @@ Each setup lets players trust your server without the screen. Pick the one that 
 
 | Your situation | Setup | What to keep in mind |
 | --- | --- | --- |
-| No domain, a raw IP address, or a tunnel in front | [Pinned address](#pinned-address) | A new certificate means handing out a new address. |
-| A domain with DNSSEC | [DNS record](#dns-record) | Works with the default self-signed certificate. You update one record whenever the certificate changes. |
+| Any server, including a tunnel or storage bucket in front | [Pinned address](#pinned-address) | Players add it once, and it keeps working when the certificate changes. |
+| A domain with DNSSEC | [DNS record](#dns-record) | Players who trust it only through the record store nothing, so a new signing key only needs an updated record. |
 | A domain without DNSSEC | [CA certificate](#ca-certificate) | Free certificates renew every few months, so automate it. |
 | You hand players a file, on its own or inside a pack for their launcher | [Bootstrap file](hosting#bootstrap-files) | An install bootstrap file holds a download secret, see [bootstrap file risks](#bootstrap-file-risks). |
 
-If you can do only one thing, share the pinned address from `/automodpack invite <address>`, because it works for every server, including the self-signed certificate AutoModpack makes on the first start.
+If you can do only one thing, share the pinned address from `/automodpack invite <address>`, because it works for every server.
 
 ### Pinned address
 
-A pinned address is a normal address with the certificate fingerprint at the end, like `play.example.com#amp1=<fingerprint>`. Get it with `/automodpack invite play.example.com` and share it where your players trust it. When a player adds it in **Add Server** or **Edit Server**, AutoModpack saves the certificate pin and keeps the plain address in the server list, while **Direct Connection** uses the pin for that one join. Other mods can add their own `#key=value` parts next to it.
+A pinned address is a normal address with the Server fingerprint at the end, like `play.example.com#amp2=<fingerprint>`. Get it with `/automodpack invite play.example.com` and share it where your players trust it. When a player adds it in **Add Server** or **Edit Server**, AutoModpack saves the pin and keeps the plain address in the server list, while **Direct Connection** uses the pin for that one join. Other mods can add their own `#key=value` parts next to it.
 
 Pins are never stored in `servers.dat`, so you do not need to ship it or any other file. Give players the pinned address wherever you would share the server address.
 
 ### DNS record
 
-If your domain is signed with [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the fingerprint in DNS. This works with the self-signed certificate AutoModpack makes, so you do not need a CA certificate. Players then trust the server without storing anything, so a new certificate only needs an updated record.
+If your domain is signed with [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the Server fingerprint in DNS. Players then trust the server without storing anything.
 
 1. Run `/automodpack host fingerprint dns play.example.com` with the hostname players type, without a port. With an SRV record, use the public name that owns it.
-2. Add exactly one TXT record like the one it prints, at any DNSSEC provider, for example the free [deSEC](https://desec.io/):
+2. Add the TXT record it prints at any DNSSEC provider, for example the free [deSEC](https://desec.io/):
 
    ```
-   _automodpack.play.example.com. IN TXT "v=amp1;fp=<fingerprint>"
+   _automodpack.play.example.com. IN TXT "v=amp2;fp=<fingerprint>"
    ```
 
-Players read the record over secure DNS from Cloudflare and Quad9, and every resolver that answers must confirm DNSSEC and agree. A record naming another certificate, or a broken one, stops the connection, and a missing record falls through to the verification screen. Players remember a match for up to 5 minutes and a missing record for up to 30 seconds, or less if the record's TTL is shorter, so update the record before you change the certificate.
-
-Behind a tunnel or reverse proxy that handles TLS, players see the front's certificate, so read its fingerprint yourself and update the record whenever the front rotates it:
-
-```bash
-openssl s_client -connect <tunnel-host>:443 -servername <tunnel-host> </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
-```
+Players read the record over secure DNS from Cloudflare and Quad9, and every resolver that answers must confirm DNSSEC and agree. A broken record stops the connection, a record naming another key shows [Server identity mismatch](#server-identity-mismatch), and a missing record falls through to the verification screen. Players remember a match for up to 5 minutes and a missing record for up to 30 seconds, or less if the record's TTL is shorter, so update the record before you replace the key.
 
 ### CA certificate
 
@@ -60,27 +58,46 @@ A certificate from a public authority such as [Let's Encrypt](https://letsencryp
 3. Run `/automodpack host restart`.
 
 <Callout variant="warning">
-Anyone with the private key can pose as your server, so keep it readable only by you, for example with `chmod 600`.
+Anyone with the private key can intercept your players' connections, so keep it readable only by you, for example with `chmod 600`.
 </Callout>
 
 A revoked certificate is refused, and one whose revocation status cannot be checked falls back to the DNS record or the verification screen. With only a key, AutoModpack makes a self-signed certificate for it, and with only a certificate, the modpack host does not start. A tunnel's certificate names the tunnel instead of your address, so behind a tunnel use a pinned address or a DNS record.
 
+### Older AutoModpack versions
+
+AutoModpack rc.8 and older read only the certificate fingerprint. While your server uses its own self-signed certificate, `/automodpack host fingerprint`, `/automodpack invite`, and `/automodpack host fingerprint dns` also print a line labeled `AutoModpack rc.8 and older` with the certificate fingerprint, a `#amp1=` address, or a `v=amp1` record. Share it with players on those versions. Both TXT records can sit side by side in DNS. Players on those versions need a new `#amp1=` address or `v=amp1` record whenever the certificate changes.
+
 ## How the check works
 
-The server's identity is the address the player typed or, after a server transfer, the address the transfer named. SRV records and the download address only decide where the connection goes. On every connection, AutoModpack stops at the first of these that answers:
+The server's identity is the address the player typed or, after a server transfer, the address the transfer named. SRV records and the download address only decide where the connection goes.
 
-1. **A saved certificate pin** must match exactly, and nothing overrides it.
-2. **A CA certificate** whose names cover the typed address is trusted.
-3. **A DNS record** that matches is trusted, and one naming another certificate stops the connection.
-4. **The player** decides on the verification screen, and the answer becomes a pin.
+When your game knows the Server fingerprint for that address, from a saved pin, a pinned address, a DNS record, or a bootstrap file, the server must sign the pack with that key on every sync. Any other key, a bad signature, or a missing one shows [Server identity mismatch](#server-identity-mismatch), and nothing is downloaded. Otherwise, the first sync over a trusted connection saves the Server fingerprint for that address, including when a CA certificate vouched for the connection.
 
-Only **Verify**, **Skip**, adding a pinned address, and importing a bootstrap file write a certificate pin, and a bootstrap import replaces any pin the address had.
+AutoModpack sends your download secret only over a connection it trusts. It stops at the first of these that answers:
+
+1. **A saved certificate pin** that matches.
+2. **A CA certificate** whose names cover the typed address.
+3. **A DNS record** that names the certificate.
+4. **The server's signature**, under the known Server fingerprint, when it names the certificate the server presents.
+5. **The player**, on the verification screen, and the answer becomes a pin.
+
+With a known Server fingerprint, the verification screen never appears, and a connection none of these vouch for still syncs the signed pack without the secret. Without one, a saved certificate pin that does not match shows [Certificate mismatch](#certificate-mismatch).
+
+**Verify**, **Skip**, adding a pinned address, and importing a bootstrap file all save pins, and a pinned address or bootstrap import replaces any pins the address had.
+
+## Server identity mismatch
+
+When a server cannot prove the Server fingerprint saved for its address, AutoModpack shows **Server identity mismatch** with both fingerprints and downloads nothing. Either the owner replaced or lost the signing key, or someone else answers on that address. Only the owner can tell you which, so ask through a channel you trust. If the change is real, add the owner's new pinned address in **Edit Server**, or remove the old pin as described [above](#on-the-verification-screen) and join again.
+
+<Callout variant="warning">
+Server owners: back up `automodpack/credentials/signing-key`. Losing it gives your server a new identity, and every returning player sees this screen until they remove the old pin, including players who joined through a CA certificate.
+</Callout>
 
 ## Certificate mismatch
 
-When a saved certificate pin does not match, AutoModpack shows **Certificate mismatch** with both fingerprints and downloads nothing. Either the certificate changed (a renewal, a new host, a new proxy) or someone else answers on that address, and only the owner can tell you which, so ask through a channel you trust. If the change is real, use the owner's new pinned address, or remove the old pin as described [above](#on-the-verification-screen) and check again. Pins outlive renewals, so on a server with a CA certificate or DNS record, players who once used a pin must remove it after the certificate changes.
+When your game has no Server fingerprint for the address, as with a server on AutoModpack rc.8 or older, its certificate pin is the only check. When that pin does not match, AutoModpack shows **Certificate mismatch** with both fingerprints and downloads nothing. Either the certificate changed (a renewal, a new host, a new proxy) or someone else answers on that address, and only the owner can tell you which, so ask through a channel you trust. If the change is real, use the owner's new pinned address, or remove the old pin as described [above](#on-the-verification-screen) and check again.
 
-When an installed pack is offered from a different address, **New server address** asks first. Press **Refuse** unless you expected the move, because a fake server looks the same. **Allow** remembers the address for this pack, and the certificate check still runs on every connection.
+When an installed pack is offered from a different address, **New server address** asks first. Press **Refuse** unless you expected the move, because a fake server looks the same. **Allow** remembers the address for this pack, and the identity check still runs on every connection.
 
 ## Mods not on Modrinth or CurseForge
 
@@ -88,7 +105,7 @@ AutoModpack looks up every mod jar on Modrinth and CurseForge and downloads the 
 
 A mod found on neither site can be a private mod, an edited mod, or malware. Before installing one, AutoModpack shows a red warning with the list and locks **Download** or **Update** for 10 seconds. The warning also appears when Modrinth or CurseForge cannot be reached, with a line saying so, so try again later if you expected a clean pack.
 
-**Trust this modpack from now on** lets later updates of that pack install at game start without the warning. Trust covers only that pack and never skips the certificate checks, and it ends 90 days after the last update this computer installed, or sooner with **Untrust modpack** in [Modpack Settings](managing-modpacks#modpack-settings). For extra safety, run the game in the sandbox that Pandora and the Modrinth App offer (see [launchers](compatibility/launchers)).
+**Trust this modpack from now on** lets later updates of that pack install at game start without the warning. Trust covers only that pack and never skips the server identity checks, and it ends 90 days after the last update this computer installed, or sooner with **Untrust modpack** in [Modpack Settings](managing-modpacks#modpack-settings). For extra safety, run the game in the sandbox that Pandora and the Modrinth App offer (see [launchers](compatibility/launchers)).
 
 ## Download access
 
