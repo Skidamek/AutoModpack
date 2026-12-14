@@ -178,7 +178,8 @@ final class HostPresenter {
 				"/automodpack generate revert <seq> confirm [notes <text...>]",
 				"/automodpack generate replace-notes [text...]",
 				"/automodpack generate history/storage [collect confirm]/export-http [--all] <dir>",
-				"/automodpack host start/stop/restart/activity/fingerprint/bootstrap",
+				"/automodpack host start/stop/restart/activity", "/automodpack host fingerprint [dns <hostname>]",
+				"/automodpack host bootstrap pin|install <address> [name <name>]",
 				"/automodpack invite <minecraft-address>", "/automodpack config reload",
 				"/automodpack groups [group-id]")) {
 			line(usage, ReplySink.Tone.YELLOW, false);
@@ -194,6 +195,9 @@ final class HostPresenter {
 					LEGACY_CLIENTS, ReplySink.Tone.WHITE, legacyCertificateFingerprint, legacyCertificateFingerprint,
 					ReplySink.Tone.YELLOW, false);
 		}
+		line(
+				"Share a pinned address so players verify without a prompt: /automodpack invite <address>",
+				ReplySink.Tone.GRAY, false);
 	}
 
 	void fingerprintDnsUsage() {
@@ -224,7 +228,12 @@ final class HostPresenter {
 				"Plain Minecraft address (vanilla and older clients)", ReplySink.Tone.WHITE, address, address,
 				ReplySink.Tone.YELLOW, false);
 		line(
-				"One-file setup for AutoModpack clients: /automodpack host bootstrap install " + quoting.apply(address),
+				"Pin bootstrap file (no secret, safe to share): /automodpack host bootstrap pin "
+						+ quoting.apply(address),
+				ReplySink.Tone.GRAY, false);
+		line(
+				"Install bootstrap file (holds a secret, trusted players only): /automodpack host bootstrap install "
+						+ quoting.apply(address),
 				ReplySink.Tone.GRAY, false);
 	}
 

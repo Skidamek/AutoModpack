@@ -83,6 +83,8 @@ public final class SigningKeyStore {
 		LOGGER.warn(
 				"Created the AutoModpack signing key {} with fingerprint {}. Back up {}: losing it gives this server a new identity every player must trust again",
 				file, created.fingerprint(), file);
+		LOGGER.info(
+				"To let players connect without a verification prompt, share /automodpack invite <address> or a bootstrap file from /automodpack host bootstrap pin <address>");
 		return created;
 	}
 

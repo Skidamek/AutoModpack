@@ -254,11 +254,31 @@ class HostCommandsTest {
 
 		assertTrue(sink.contains("Server fingerprint - " + signing), sink.text());
 		assertTrue(sink.contains("AutoModpack rc.8 and older - " + certificate), sink.text());
+		assertTrue(
+				sink.contains(
+						"Share a pinned address so players verify without a prompt: /automodpack invite <address>"),
+				sink.text());
 		assertTrue(sink.contains("play.example.com:25565#amp2=" + signing), sink.text());
 		assertTrue(sink.contains("play.example.com:25565#amp1=" + certificate), sink.text());
+		assertTrue(
+				sink.contains(
+						"Pin bootstrap file (no secret, safe to share): /automodpack host bootstrap pin play.example.com:25565"),
+				sink.text());
+		assertTrue(
+				sink.contains(
+						"Install bootstrap file (holds a secret, trusted players only): /automodpack host bootstrap install play.example.com:25565"),
+				sink.text());
 		assertTrue(sink.contains("_automodpack.play.example.com. IN TXT \"v=amp2;fp=" + signing + "\""), sink.text());
 		assertTrue(
 				sink.contains("_automodpack.play.example.com. IN TXT \"v=amp1;fp=" + certificate + "\""), sink.text());
+	}
+
+	@Test
+	void aboutListsFingerprintAndBootstrapUsage() {
+		assertEquals(1, commands().about());
+
+		assertTrue(sink.contains("/automodpack host fingerprint [dns <hostname>]"), sink.text());
+		assertTrue(sink.contains("/automodpack host bootstrap pin|install <address> [name <name>]"), sink.text());
 	}
 
 	@Test
