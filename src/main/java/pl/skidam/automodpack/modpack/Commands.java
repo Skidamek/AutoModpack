@@ -4,6 +4,7 @@ import java.util.function.Predicate;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 /*? if >= 26.4 {*/
@@ -95,13 +96,8 @@ public class Commands {
 								.then(literal("stop").requires(OPERATOR).executes(context -> host(context).hostStop()))
 								.then(literal("restart").requires(OPERATOR).executes(context -> host(context).hostRestart()))
 								.then(literal("activity").requires(OPERATOR).executes(context -> host(context).activity()))
-								.then(literal("fingerprint")
-										.requires(OPERATOR)
-										.executes(context -> host(context).fingerprint())
-										.then(literal("dns")
-												.executes(context -> host(context).fingerprintDnsUsage())
-												.then(argument("minecraft-hostname", StringArgument.word())
-														.executes(context -> host(context).fingerprintDns(arg(context, "minecraft-hostname"))))))
+								.then(fingerprintNode("fingerprint"))
+								.then(fingerprintNode("fp"))
 								.then(literal("bootstrap")
 										.then(literal("pin")
 												.then(argument("origin", StringArgument.string())
@@ -143,6 +139,16 @@ public class Commands {
 				literal("amp")
 						.executes(context -> host(context).about())
 						.redirect(automodpackNode));
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> fingerprintNode(String name) {
+		return literal(name)
+				.requires(OPERATOR)
+				.executes(context -> host(context).fingerprint())
+				.then(literal("dns")
+						.executes(context -> host(context).fingerprintDnsUsage())
+						.then(argument("minecraft-hostname", StringArgument.word())
+								.executes(context -> host(context).fingerprintDns(arg(context, "minecraft-hostname")))));
 	}
 
 	private static HostCommands host(CommandContext<CommandSourceStack> context) {
