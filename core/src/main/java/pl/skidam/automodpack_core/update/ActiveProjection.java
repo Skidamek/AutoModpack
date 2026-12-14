@@ -100,15 +100,25 @@ final class ActiveProjection {
 		boolean link(Path link, Path source) throws IOException;
 	}
 
-	private static final Linker HARD_LINK = (link, source) -> {
-		try {
-			Files.createLink(link, source);
-			return true;
-		} catch (UnsupportedOperationException | FileSystemException refused) {
-			if (refused instanceof IOException io && StorageConditions.isLockFailure(io)) throw io;
-			return false;
-		}
-	};
+	@FunctionalInterface
+	interface LinkAction {
+		void createLink(Path link, Path source) throws IOException;
+	}
+
+	static Linker hardLinker(LinkAction createLink) {
+		return (link, source) -> {
+			try {
+				createLink.createLink(link, source);
+				return true;
+			} catch (UnsupportedOperationException | FileSystemException refused) {
+				// Fall back to copy on any link refusal; the copy path surfaces genuine locks and storage errors itself
+				// instead of misclassifying localized exFAT or cross-device refusals as held files.
+				return false;
+			}
+		};
+	}
+
+	private static final Linker HARD_LINK = hardLinker(Files::createLink);
 
 	/**
 	 * Test seam: whether deleting a projection file restores the seal on the CAS inode it shares. Only NTFS shares the
