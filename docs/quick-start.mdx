@@ -12,10 +12,10 @@ AutoModpack now publishes the pack. By default it contains the mods from the ser
 
 ## 2. Join with a player
 
-1. Make a new instance with the same Minecraft version and mod loader as the server.
-2. Put only the AutoModpack jar in its `mods` folder.
-3. Start the game and join the server.
-4. If **Server verification** appears, run `/automodpack host fingerprint` on the server, paste the full Server fingerprint, and press **Verify**. To spare your players this screen, see [make the screen never appear](security#make-the-screen-never-appear).
+1. Run `/automodpack invite <your-server-address>` on the server to get your pinned join address (for DNS records, bootstrap files, and other ways to verify without prompts, see [make the screen never appear](security#make-the-screen-never-appear)).
+2. Make a new instance with the same Minecraft version and mod loader as the server.
+3. Put only the AutoModpack jar in its `mods` folder.
+4. Start the game, add the pinned address in **Add Server**, and join. If you join with a plain address instead, **Server verification** asks for the fingerprint from `/automodpack host fingerprint`.
 5. On **Set up this modpack**, press **Download**.
 6. When it finishes, press **Close game**, start the game again, and join.
 

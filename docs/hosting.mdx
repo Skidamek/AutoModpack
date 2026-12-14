@@ -79,14 +79,14 @@ Open the world, then the **Open to LAN** screen, and press **Hosting**. With no 
 
 ## Bootstrap files
 
-A bootstrap file sets up a player's game before the first join. The player puts it at `automodpack/automodpack-bootstrap.json` inside the instance (a copy at the instance root is ignored), and on the next start AutoModpack reads it once and deletes it.
+A bootstrap file is a single JSON file that sets up a player's game before the first join. It needs no specific launcher or pack format: send the file on its own, or include it inside any exported pack at `automodpack/automodpack-bootstrap.json` (a copy at the instance root is ignored). On the next start, AutoModpack reads it once and deletes it.
 
-- `/automodpack host bootstrap install play.example.com` writes an **install bootstrap file**. It holds the server address, your Server fingerprint, the pack, the download address, and a download secret, and the next start installs the pack.
-- `/automodpack host bootstrap pin play.example.com` writes a **pin bootstrap file** with only the address and your Server fingerprint. The player skips the fingerprint check but still joins to install the pack.
+- `/automodpack host bootstrap pin play.example.com` writes a **pin bootstrap file** with only the address and your Server fingerprint. It holds no secret and is safe to ship in a public pack; players verify without a prompt and install the pack on their first join.
+- `/automodpack host bootstrap install play.example.com` writes an **install bootstrap file** with the address, your Server fingerprint, the pack, the download address, and a download secret. It installs the whole pack on the next start with no prompts, so share it only with players you trust.
 
 Use the address players type, and put it in quotes when it has a port, like `"play.example.com:25566"`. Add `name My Server` at the end to also add the server to the player's list. Both commands write `automodpack/automodpack-bootstrap.exported.json` on the server and need the modpack host running, and `install` also needs a published pack. When no CA certificate or `v=amp1` record vouches for your certificate, both files also pin it for players on AutoModpack rc.8 and older, and for them the file stops working when you change the certificate.
 
-Send the file to players directly, or ship it in a ready instance: an instance whose `mods` folder holds only AutoModpack, with an install bootstrap file at `automodpack/automodpack-bootstrap.json`, exported in any format the player's launcher imports, such as a CurseForge zip or a Modrinth `.mrpack`. Players import it once and are set up, with every later update arriving on its own.
+To hand players a ready instance, export an instance whose `mods` folder holds only AutoModpack with the bootstrap file placed at `automodpack/automodpack-bootstrap.json`. Any pack format the player's launcher imports works.
 
 <Callout variant="warning">
 An install bootstrap file installs the whole pack without the review screen, and its secret lets anyone download the pack, even players who are banned or not on the whitelist. Share it only with players you trust, see [bootstrap file risks](security#bootstrap-file-risks).

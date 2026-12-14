@@ -8,37 +8,37 @@ This proves where the pack comes from. Whether the pack is safe is up to its own
 
 ## On the verification screen
 
-**Server verification** appears the first time you join a server that nothing vouches for yet. That is normal for a new server and does not mean the server is fake. Owners can use one of the setups below so players never see it.
+**Server verification** appears the first time you join a server that nothing vouches for yet. That is normal for a new server and does not mean it is fake. Server owners can use any setup below so players never see it.
 
-- **Verify**: ask the owner to run `/automodpack host fingerprint`, paste the full fingerprint into **Full fingerprint**, and press **Verify**. Only a matching fingerprint goes through, so get it from a place you trust, like the server's Discord. A fingerprint grants no access, so it is safe to share.
-- **Skip**: a **Security risk** screen asks you to type `I accept the risk` and unlocks after 10 seconds. Skipping trusts whatever answered without checking it.
+- **Verify**: ask the owner for the full fingerprint (`/automodpack host fingerprint`), paste it into **Full fingerprint**, and press **Verify**. Get it from a place you trust, like the server's Discord. A fingerprint grants no access, so it is safe to share.
+- **Skip**: asks you to type `I accept the risk` after 10 seconds and trusts whatever answered without checking it.
 
-Both choices save pins for that address, shared by all your instances, so the screen does not return. To remove them, select the server in the multiplayer menu, press **Edit**, and press **Server pin (click twice)** twice.
+Both choices save a pin for that address across all your instances, so the screen does not return. To remove it, select the server in the multiplayer menu, press **Edit**, and press **Server pin (click twice)** twice.
 
-**Server verification** accepts either fingerprint `/automodpack host fingerprint` prints. A server on AutoModpack rc.8 or older shows **Certificate verification** with its certificate fingerprint instead. So does a server behind a tunnel or proxy that handles TLS, which shows the front's certificate. Ask its owner for a pinned address.
+**Server verification** accepts either fingerprint `/automodpack host fingerprint` prints. A server on AutoModpack rc.8 or older shows **Certificate verification** with its certificate fingerprint instead. So does a server behind a tunnel or proxy that handles TLS, which shows the front's certificate; ask its owner for a pinned address.
 
 ## Make the screen never appear
 
-Each setup lets players trust your server without the screen. Pick the one that fits what you have:
+Pick the setup that fits how you share your server. None of the first three need a CA certificate.
 
-| Your situation | Setup | What to keep in mind |
+| How you share your server | Setup | Trade-offs |
 | --- | --- | --- |
-| Any server, including a tunnel or storage bucket in front | [Pinned address](#pinned-address) | Players add it once, and it keeps working when the certificate changes. |
-| A domain with DNSSEC | [DNS record](#dns-record) | Players who trust it only through the record store nothing, so a new signing key only needs an updated record. |
-| A domain without DNSSEC | [CA certificate](#ca-certificate) | Free certificates renew every few months, so automate it. |
-| You hand players a file, on its own or inside a pack for their launcher | [Bootstrap file](hosting#bootstrap-files) | An install bootstrap file holds a download secret, see [bootstrap file risks](#bootstrap-file-risks). |
+| Domain with DNSSEC | [DNS record](#dns-record) | Best option. Players type the plain domain and store nothing. Works with the built-in self-signed cert. |
+| Chat, Discord, or any server (IP, tunnel, bucket) | [Pinned address](#pinned-address) | Works everywhere with `/automodpack invite <address>`. Just text to paste in **Add Server**, no files or `servers.dat`. Safe to share publicly. |
+| A file or pack export for any launcher | [Bootstrap file](hosting#bootstrap-files) | One JSON file, no specific launcher or format required. `pin` has no secret (safe for public packs); `install` holds a secret (trusted players only). |
+| Domain without DNSSEC | [CA certificate](#ca-certificate) | Least safe if stored on the Minecraft server, since any mod can read its private key. Prefer a reverse proxy in front, or use a pinned address. |
 
-If you can do only one thing, share the pinned address from `/automodpack invite <address>`, because it works for every server.
+If you own a domain, use a **DNS record**. Otherwise, share a **pinned address** from `/automodpack invite <address>`, or include a **pin bootstrap file** if you already distribute a pack file.
 
 ### Pinned address
 
-A pinned address is a normal address with the Server fingerprint at the end, like `play.example.com#amp2=<fingerprint>`. Get it with `/automodpack invite play.example.com` and share it where your players trust it. When a player adds it in **Add Server** or **Edit Server**, AutoModpack saves the pin and keeps the plain address in the server list, while **Direct Connection** uses the pin for that one join. Other mods can add their own `#key=value` parts next to it.
+A pinned address is your normal address with the Server fingerprint at the end, like `play.example.com#amp2=<fingerprint>`. Run `/automodpack invite play.example.com` and post it wherever you share your server address. When a player puts it in **Add Server** or **Edit Server**, AutoModpack saves the pin and keeps the plain address in the list, while **Direct Connection** uses it for that one join. Other mods can add their own `#key=value` parts next to it.
 
-Pins are never stored in `servers.dat`, so you do not need to ship it or any other file. Give players the pinned address wherever you would share the server address.
+Pins are never stored in `servers.dat`, so you do not ship `servers.dat` or any file. The pin keeps working when the server's TLS certificate changes, and it is only as trustworthy as the channel you post it in.
 
 ### DNS record
 
-If your domain is signed with [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the Server fingerprint in DNS. Players then trust the server without storing anything.
+If your domain uses [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the Server fingerprint in DNS. No CA certificate is needed: the server's built-in self-signed cert works as-is, and players trust the server without storing a pin.
 
 1. Run `/automodpack host fingerprint dns play.example.com` with the hostname players type, without a port. With an SRV record, use the public name that owns it.
 2. Add the TXT record it prints at any DNSSEC provider, for example the free [deSEC](https://desec.io/):
@@ -51,15 +51,15 @@ Players read the record over secure DNS from Cloudflare and Quad9, and every res
 
 ### CA certificate
 
-A certificate from a public authority such as [Let's Encrypt](https://letsencrypt.org/) is trusted when its names (SAN entries) cover the address players type. A wildcard covers one level, so `*.example.com` covers `play.example.com` but not `example.com` or `a.b.example.com`, and an IP address entry covers players who join by that IP.
-
-1. Put the full chain in `automodpack/credentials/certificate.crt` (Certbot's `fullchain.pem`).
-2. Put the private key in `automodpack/credentials/private-key.pem` in PKCS#8 PEM format (Certbot's `privkey.pem`).
-3. Run `/automodpack host restart`.
+A certificate from a public authority such as [Let's Encrypt](https://letsencrypt.org/) is trusted when its names (SAN entries) cover the address players type. A wildcard covers one level, so `*.example.com` covers `play.example.com` but not `example.com` or `a.b.example.com`, and an IP address entry covers players who join by that IP. Free certificates renew every few months, so automate renewal.
 
 <Callout variant="warning">
-Anyone with the private key can intercept your players' connections, so keep it readable only by you, for example with `chmod 600`.
+Any mod running on the Minecraft server can read `automodpack/credentials/private-key.pem`. Putting a real domain CA private key directly on a modded server lets a malicious mod steal it and impersonate your domain. Keep CA keys on a reverse proxy in front (with `disable-internal-tls = true`), or use a DNS record or pinned address instead.
 </Callout>
+
+1. Put the full chain in `automodpack/credentials/certificate.crt` (Certbot's `fullchain.pem`).
+2. Put the private key in `automodpack/credentials/private-key.pem` in PKCS#8 PEM format (Certbot's `privkey.pem`), readable only by the server user (`chmod 600`).
+3. Run `/automodpack host restart`.
 
 A revoked certificate is refused, and one whose revocation status cannot be checked falls back to the DNS record or the verification screen. With only a key, AutoModpack makes a self-signed certificate for it, and with only a certificate, the modpack host does not start. A tunnel's certificate names the tunnel instead of your address, so behind a tunnel use a pinned address or a DNS record.
 
