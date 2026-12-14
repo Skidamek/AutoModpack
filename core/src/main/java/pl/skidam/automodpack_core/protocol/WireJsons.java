@@ -121,9 +121,25 @@ public final class WireJsons {
 		}
 	}
 
-	/** The login query: the advertisement plus what only a login can carry. */
-	public static class ConnectFields extends AdvertiseFields {
+	/** The unauthenticated login query: route and login secret plus hints the host advertises; authoritative versions come from {@link AdvertiseFields}. */
+	public static class ConnectFields {
+		/** Frozen across contracts, see {@link ConnectHeader}. */
+		public int contract = WIRE_CONTRACT_VERSION;
+		/** Hint only; authenticate through the advertisement before acting on it. */
+		public String version;
+		/** Hint only; authenticate through the advertisement before acting on it. */
+		public String mcVersion;
+		public String loader;
+		/** Frozen. */
+		public boolean required;
+		public RouteFields route;
 		public Secrets.Secret secret;
+
+		public ConnectFields() {}
+
+		public String toJson() {
+			return ConfigTools.COMPACT.toJson(this);
+		}
 
 		public static ConnectFields fromJson(String json) {
 			return ConfigTools.parse(json, ConnectFields.class);

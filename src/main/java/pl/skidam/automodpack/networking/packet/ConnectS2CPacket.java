@@ -133,10 +133,7 @@ public class ConnectS2CPacket {
 		}
 
 		WireJsons.ConnectFields connect = new WireJsons.ConnectFields();
-		HostAdvertisement.describeHost(connect);
-		NettyServer host = Hosting.serverOrNull();
-		WireJsons.AdvertiseFields hosted = host == null ? null : host.advertisement();
-		connect.pack = hosted == null ? null : hosted.pack;
+		HostAdvertisement.describeConnect(connect);
 		connect.route = route;
 		connect.secret = secret;
 

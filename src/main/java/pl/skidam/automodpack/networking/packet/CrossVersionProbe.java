@@ -324,7 +324,7 @@ public final class CrossVersionProbe {
 	}
 
 	/** The marker a proxy assigned this origin's server on an earlier join; null probes under AutoModpack's own. */
-	private static String storedMarker(ModPackets.ConnectionAttempt attempt) {
+	static String storedMarker(ModPackets.ConnectionAttempt attempt) {
 		try {
 			ConnectionStore.OriginConnection stored = ConnectionStore
 					.connectionForOrigin(ClientStorage.open(GameDirectory.current()), attempt.origin());

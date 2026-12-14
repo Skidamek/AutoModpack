@@ -42,6 +42,16 @@ public final class HostAdvertisement {
 		ad.secretRequired = config != null && config.validateSecrets;
 	}
 
+	public static void describeConnect(WireJsons.ConnectFields connect) {
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.installed();
+		Environment env = Environment.installed();
+		connect.version = env == null ? null : env.modVersion();
+		connect.mcVersion = env == null ? null : nullIfBlank(env.mcVersion());
+		boolean advertiseVersions = config == null || config.advertiseVersionsToSync;
+		connect.loader = env == null || !advertiseVersions ? null : nullIfBlank(env.loader());
+		connect.required = config != null && config.requireAutoModpack;
+	}
+
 	private static String nullIfBlank(String value) {
 		return value == null || value.isBlank() ? null : value;
 	}

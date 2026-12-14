@@ -1,5 +1,6 @@
 package pl.skidam.automodpack.networking.packet;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -29,6 +30,8 @@ import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
+import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
+import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -36,6 +39,7 @@ import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 public class ConnectC2SPacket {
 	private static final Logger LOGGER = LogManager.getLogger(ConnectC2SPacket.class);
@@ -95,11 +99,19 @@ public class ConnectC2SPacket {
 
 		switch (action) {
 			case SHORT_OFFER -> {
-				return shortOffer(handler, header);
+				if (!hasOrigin(attempt)) return respond(JoinOutcome.CONTRACT_MISMATCH);
+				return withAdvertisement(
+						handler, fetchAdvertisementFromOrigin(attempt), ad -> shortOffer(handler, ad),
+						cause -> declineVersionSync(cause, "version offer"));
 			}
 			case SYNC_VERSION_OR_REFUSE, SYNC_VERSION_OR_JOIN_WITHOUT -> {
-				return respond(
-						installIfFound(handler, header) ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTRACT_MISMATCH);
+				if (!hasOrigin(attempt)) return respond(JoinOutcome.CONTRACT_MISMATCH);
+				return withAdvertisement(
+						handler, fetchAdvertisementFromOrigin(attempt),
+						ad -> respond(
+								installIfFound(handler, ad) ? JoinOutcome.UPDATE_REQUIRED
+										: JoinOutcome.CONTRACT_MISMATCH),
+						cause -> declineVersionSync(cause, "version sync"));
 			}
 			case JOIN_WITHOUT -> {
 				return respond(JoinOutcome.CONTRACT_MISMATCH);
@@ -123,12 +135,104 @@ public class ConnectC2SPacket {
 			return loaderMismatchOffer(handler, connect, attempt);
 		}
 
-		if (action == JoinVersionPolicy.Action.SYNC_VERSION_OR_JOIN && installIfFound(handler, header)) {
-			return respond(JoinOutcome.UPDATE_REQUIRED);
+		if (action == JoinVersionPolicy.Action.SYNC_VERSION_OR_JOIN) {
+			return withAdvertisement(handler, fetchAdvertisement(handler, connect, attempt), ad -> {
+				if (installIfFound(handler, ad)) return respond(JoinOutcome.UPDATE_REQUIRED);
+				return continueConnect(handler, connect, attempt, storage, null);
+			}, cause -> continueAfterAdvertisementUnavailable(handler, connect, attempt, storage, cause));
 		}
 
-		return continueConnect(
-				handler, connect, attempt, storage, versionDiffers ? () -> installIfFound(handler, header) : null);
+		if (!versionDiffers || connect.route == null || connect.route.mode == null) {
+			return continueConnect(handler, connect, attempt, storage, null);
+		}
+
+		return withAdvertisement(
+				handler, fetchAdvertisement(handler, connect, attempt),
+				ad -> continueConnect(handler, connect, attempt, storage, () -> installIfFound(handler, ad)),
+				cause -> continueAfterAdvertisementUnavailable(handler, connect, attempt, storage, cause));
+	}
+
+	private static boolean hasOrigin(ModPackets.ConnectionAttempt attempt) {
+		return attempt != null && attempt.origin() != null;
+	}
+
+	private static CompletableFuture<WireJsons.AdvertiseFields> fetchAdvertisement(
+			JoinListener handler,
+			WireJsons.ConnectFields connect,
+			ModPackets.ConnectionAttempt attempt) {
+		ConnectionJsons.ConnectionInfo connectionInfo = offerConnection(handler, connect, attempt);
+		if (connectionInfo != null && connectionInfo.isComplete()) {
+			return AdvertiseFetcher.fetchAsync(connectionInfo);
+		}
+		return fetchAdvertisementFromOrigin(attempt);
+	}
+
+	private static CompletableFuture<WireJsons.AdvertiseFields> fetchAdvertisementFromOrigin(
+			ModPackets.ConnectionAttempt attempt) {
+		if (!hasOrigin(attempt)) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Origin address is missing"));
+		}
+		return AdvertiseFetcher.fetchAsync(
+				attempt.origin(), attempt.expectedFingerprint(), attempt.expectedSigningFingerprint(),
+				CrossVersionProbe.storedMarker(attempt));
+	}
+
+	private static CompletableFuture<FriendlyByteBuf> withAdvertisement(
+			JoinListener handler,
+			CompletableFuture<WireJsons.AdvertiseFields> fetch,
+			Function<WireJsons.AdvertiseFields, CompletableFuture<FriendlyByteBuf>> advertised,
+			Function<Throwable, CompletableFuture<FriendlyByteBuf>> unavailable) {
+		return fetch.handleAsync((ad, error) -> {
+			if (error == null && ad != null) return advertised.apply(ad);
+			Throwable cause = error == null ? new IOException("Server sent an empty advertisement")
+					: Throwables.unwrap(error);
+			if (CertificateTrustCancelledException.is(cause)) {
+				return answerThenDisconnect(
+						handler, JoinOutcome.JOIN_CANCELLED, () -> ScreenManager.clientThread(ScreenImpl::multiplayer));
+			}
+			if (cause instanceof CertificatePinMismatchException) {
+				return answerThenDisconnect(
+						handler, JoinOutcome.CLIENT_REJECTED,
+						() -> ScreenManager.failure(
+								FailureRequest.of(
+										cause, "automodpack.pin.mismatch", FailureCategory.SECURITY,
+										FailureDestination.MULTIPLAYER, null)));
+			}
+			return unavailable.apply(cause);
+		}, ModpackUpdater.executor()).thenCompose(Function.identity());
+	}
+
+	private static CompletableFuture<FriendlyByteBuf> answerThenDisconnect(
+			JoinListener handler,
+			JoinOutcome outcome,
+			Runnable afterDisconnect) {
+		CompletableFuture<FriendlyByteBuf> answered = new CompletableFuture<>();
+		ModpackUpdater.executor().execute(() -> {
+			// The answer must flush before the channel closes, or the server never records the outcome.
+			answered.complete(buildResponse(outcome));
+			ClientLoginDisconnect.disconnect(handler);
+			afterDisconnect.run();
+		});
+		return answered;
+	}
+
+	private static CompletableFuture<FriendlyByteBuf> declineVersionSync(Throwable cause, String purpose) {
+		LOGGER.warn(
+				"Cannot authenticate the server's AutoModpack advertisement for the {}; declining self-update", purpose,
+				cause);
+		return respond(JoinOutcome.CONTRACT_MISMATCH);
+	}
+
+	private static CompletableFuture<FriendlyByteBuf> continueAfterAdvertisementUnavailable(
+			JoinListener handler,
+			WireJsons.ConnectFields connect,
+			ModPackets.ConnectionAttempt attempt,
+			ClientStorage storage,
+			Throwable cause) {
+		LOGGER.warn(
+				"Cannot authenticate the server's AutoModpack advertisement for version sync; continuing the normal join",
+				cause);
+		return continueConnect(handler, connect, attempt, storage, null);
 	}
 
 	private static CompletableFuture<FriendlyByteBuf> leave(JoinListener handler) {
@@ -227,7 +331,7 @@ public class ConnectC2SPacket {
 			JoinListener handler,
 			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt attempt) {
-		if (connect.route == null || connect.route.mode == null) return null;
+		if (!hasOrigin(attempt) || connect.route == null || connect.route.mode == null) return null;
 		if (AdvertiseFetcher.isEssentialRelayHost(attempt.origin())
 				&& (connect.route.host == null || connect.route.host.isBlank())) {
 			return null;
@@ -235,7 +339,7 @@ public class ConnectC2SPacket {
 		try {
 			return resolveConnection(handler, connect.route, attempt);
 		} catch (Exception e) {
-			LOGGER.warn("Cannot resolve the AutoModpack endpoint for the loader mismatch offer", e);
+			LOGGER.warn("Cannot resolve the AutoModpack endpoint advertised in the connect packet", e);
 			return null;
 		}
 	}
@@ -261,19 +365,18 @@ public class ConnectC2SPacket {
 		SelfUpdater.installModVersion(build);
 	}
 
-	private static boolean installIfFound(JoinListener handler, WireJsons.ConnectHeader header) {
-		Optional<ModrinthAPI> build = findServerBuild(header.version(), header.mcVersion(), false);
+	private static boolean installIfFound(JoinListener handler, WireJsons.AdvertiseFields ad) {
+		Optional<ModrinthAPI> build = findServerBuild(ad.version, ad.mcVersion, false);
 		if (build.isEmpty()) return false;
 		installServerBuild(handler, build.get());
 		return true;
 	}
 
-	private static CompletableFuture<FriendlyByteBuf> shortOffer(JoinListener handler, WireJsons.ConnectHeader header) {
+	private static CompletableFuture<FriendlyByteBuf> shortOffer(JoinListener handler, WireJsons.AdvertiseFields ad) {
 		if (!ScreenManager.hasScreen()) {
-			return respond(
-					installIfFound(handler, header) ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTRACT_MISMATCH);
+			return respond(installIfFound(handler, ad) ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTRACT_MISMATCH);
 		}
-		Optional<ModrinthAPI> build = findServerBuild(header.version(), header.mcVersion(), true);
+		Optional<ModrinthAPI> build = findServerBuild(ad.version, ad.mcVersion, true);
 		CompletableFuture<FriendlyByteBuf> answered = new CompletableFuture<>();
 		AtomicBoolean claimed = new AtomicBoolean();
 		Runnable update = () -> {
@@ -308,7 +411,7 @@ public class ConnectC2SPacket {
 			});
 		};
 		ScreenManager.versionOffer(
-				header.version(), Environment.current().modVersion(), build.isPresent(), update, joinWithout, cancel);
+				ad.version, Environment.current().modVersion(), build.isPresent(), update, joinWithout, cancel);
 		return answered;
 	}
 
