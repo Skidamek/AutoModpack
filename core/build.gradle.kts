@@ -52,8 +52,11 @@ dependencies {
 	deps.forEach { runtimeOnly(it) }
 	deps.forEach { testImplementation(it) }
 
-	// Tests fabricate a CA, its leaves and its CRLs with it, so the parser meets a third party's encoding; no production
-	// code may name it - core derives and signs its own TLS certificate with the JDK.
+	// HybridSigner's ML-DSA-65, through the lightweight API only. The shipped jars carry just its relocated class
+	// closure (bcMldsaClosure below), never this whole 10.3 MB jar.
+	implementation("org.bouncycastle:bcprov-jdk18on:$bouncyCastleVersion")
+	// Tests fabricate a CA, its leaves and its CRLs with bcpkix, so the parser meets a third party's encoding; no
+	// production code may name it - core derives and signs its own TLS certificate with the JDK.
 	testImplementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastleVersion")
 	testImplementation("org.junit.jupiter:junit-jupiter:$junitVersion")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitVersion")
@@ -152,10 +155,23 @@ tasks.named("pitest") {
 	doFirst { if (!pitTarget.isPresent) throw GradleException("Pass -Ppit.target=<package>, for example pl.skidam.automodpack_core.update") }
 }
 
+// The Bouncy Castle classes core's compiled code can reach, the only part of bcprov either shipped jar carries.
+val bcMldsaClosure =
+	tasks.register<ShadedClosureTask>("bcMldsaClosure") {
+		roots.from(sourceSets.main.map { it.output.classesDirs })
+		library.from(configurations.runtimeClasspath.map { classpath -> classpath.filter { it.name == "bcprov-jdk18on-$bouncyCastleVersion.jar" } })
+		packagePrefix.set("org/bouncycastle/")
+		output.set(layout.buildDirectory.dir("shaded-closure/bouncycastle"))
+	}
+
 // Configure the ShadowJar task
 tasks.named<ShadowJar>("shadowJar") {
 	archiveBaseName.set("automodpack-server")
 	configurations = listOf(project.configurations.compileClasspath.get())
+	dependencies { exclude(dependency("org.bouncycastle:bcprov-jdk18on:.*")) }
+	from(bcMldsaClosure)
+	// Also rewrites Netty's optional BC hooks, which stay unused because TLS uses the JDK.
+	relocate("org.bouncycastle", "amp_libs.org.bouncycastle")
 	duplicatesStrategy = DuplicatesStrategy.INCLUDE
 	filesNotMatching("META-INF/*.kotlin_module") {
 		duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -168,6 +184,18 @@ tasks.named<ShadowJar>("shadowJar") {
 	}
 }
 
+val auditServerJarBouncyCastle =
+	tasks.register<ShadedClosureAuditTask>("auditServerJarBouncyCastle") {
+		jar.set(tasks.named<ShadowJar>("shadowJar").flatMap { it.archiveFile })
+		originalPrefix.set("org/bouncycastle/")
+		relocatedPrefix.set("amp_libs/org/bouncycastle/")
+		maxRelocatedBytes.set(BOUNCY_CASTLE_CLOSURE_TRIPWIRE_BYTES)
+		smokeClass.set("pl.skidam.automodpack_core.signing.HybridSigner")
+		smokeMethod.set("generate")
+	}
+
+tasks.named("shadowJar") { finalizedBy(auditServerJarBouncyCastle) }
+
 tasks.named("assemble") {
-	dependsOn("shadowJar")
+	dependsOn("shadowJar", auditServerJarBouncyCastle)
 }

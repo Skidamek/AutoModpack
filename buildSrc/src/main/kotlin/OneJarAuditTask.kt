@@ -181,6 +181,7 @@ abstract class OneJarAuditTask : DefaultTask() {
                 "META-INF/licenses/aircompressor/LICENSE.txt",
                 "META-INF/licenses/aircompressor/NOTICE.txt",
                 "META-INF/licenses/netty/LICENSE.txt",
+                "META-INF/licenses/bouncycastle/LICENSE.txt",
             )
     }
 }

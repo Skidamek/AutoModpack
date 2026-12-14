@@ -97,7 +97,11 @@ tasks.named<ShadowJar>("shadowJar") {
 		attributes("Multi-Release" to "true")
 	}
 
+	// Only the Bouncy Castle classes core reaches, relocated so they never meet another mod's or the server's bcprov.
+	from(project(":core").tasks.named("bcMldsaClosure"))
+
 	val reloc = "amp_libs"
+	relocate("org.bouncycastle", "$reloc.org.bouncycastle")
 	relocate("io.airlift.compress", "$reloc.io.airlift.compress")
 	relocate("org.checkerframework", "$reloc.org.checkerframework")
 	relocate("org.slf4j", "$reloc.org.slf4j")
@@ -142,6 +146,20 @@ val optimizeUniversalJar =
 			},
 		)
 	}
+
+// Audits the optimized jar, the one the one jar is built from, so an optimizer pass that strips a class the closure
+// needs fails here.
+val auditUniversalJarBouncyCastle =
+	tasks.register<ShadedClosureAuditTask>("auditUniversalJarBouncyCastle") {
+		jar.set(optimizeUniversalJar.flatMap { it.archiveFile })
+		originalPrefix.set("org/bouncycastle/")
+		relocatedPrefix.set("amp_libs/org/bouncycastle/")
+		maxRelocatedBytes.set(BOUNCY_CASTLE_CLOSURE_TRIPWIRE_BYTES)
+		smokeClass.set("pl.skidam.automodpack_core.signing.HybridSigner")
+		smokeMethod.set("generate")
+	}
+
+optimizeUniversalJar.configure { finalizedBy(auditUniversalJarBouncyCastle) }
 
 tasks.named("assemble") {
 	dependsOn("shadowJar")

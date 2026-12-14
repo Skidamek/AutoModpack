@@ -23,9 +23,6 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.spec.ECFieldFp;
-import java.security.spec.ECParameterSpec;
-import java.security.spec.ECPoint;
-import java.security.spec.ECPublicKeySpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPublicKeySpec;
@@ -234,7 +231,6 @@ public class NetUtils {
 	private static final byte[] ALG_SHA256_WITH_RSA = Der.sequence(Der.oid("1.2.840.113549.1.1.11"), Der.NULL);
 	private static final byte[] ALG_SHA256_WITH_ECDSA = Der.sequence(Der.oid("1.2.840.10045.4.3.2"));
 	private static final byte[] X509_V3 = Der.tlv(Der.TAG_CONTEXT_CONSTRUCTED_0, Der.integer(BigInteger.TWO));
-	private static final BigInteger THREE = BigInteger.valueOf(3);
 
 	public static X509Certificate selfSign(KeyPair keyPair) throws Exception {
 		Instant start = Instant.now();
@@ -388,56 +384,13 @@ public class NetUtils {
 		if (key instanceof RSAPrivateCrtKey rsa) {
 			publicKey = KeyFactory.getInstance("RSA")
 					.generatePublic(new RSAPublicKeySpec(rsa.getModulus(), rsa.getPublicExponent()));
-		} else if (key instanceof ECPrivateKey ec && ec.getParams().getCurve().getField() instanceof ECFieldFp field) {
-			ECParameterSpec params = ec.getParams();
-			BigInteger scalar = ec.getS().mod(params.getOrder());
-			if (scalar.signum() == 0) throw new GeneralSecurityException("EC private key scalar is zero");
-			ECPoint q = ecMultiply(params.getGenerator(), scalar, params.getCurve().getA(), field.getP());
-			if (q == null) throw new GeneralSecurityException("EC public point is at infinity");
-			publicKey = KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(q, params));
+		} else if (key instanceof ECPrivateKey ec && ec.getParams().getCurve().getField() instanceof ECFieldFp) {
+			publicKey = EcPublicKeys.derive(ec);
 		} else {
 			throw new GeneralSecurityException(
 					"only an RSA or prime-curve EC private key can sign the self-signed certificate");
 		}
 		return new KeyPair(publicKey, key);
-	}
-
-	/**
-	 * {@code scalar · generator} in affine coordinates; null at infinity. Not constant time: the scalar is this
-	 * machine's own key, proven by the self-signed certificate. Never reuse on a peer-timed secret.
-	 */
-	private static ECPoint ecMultiply(ECPoint generator, BigInteger scalar, BigInteger a, BigInteger p) {
-		ECPoint result = null;
-		ECPoint addend = generator;
-		for (int bit = 0; bit < scalar.bitLength(); bit++) {
-			if (scalar.testBit(bit)) result = ecAdd(result, addend, a, p);
-			addend = ecDouble(addend, a, p);
-		}
-		return result;
-	}
-
-	private static ECPoint ecAdd(ECPoint first, ECPoint second, BigInteger a, BigInteger p) {
-		if (first == null) return second;
-		if (second == null) return first;
-		BigInteger x1 = first.getAffineX();
-		BigInteger y1 = first.getAffineY();
-		BigInteger x2 = second.getAffineX();
-		BigInteger y2 = second.getAffineY();
-		if (x1.equals(x2)) return y1.equals(y2) ? ecDouble(first, a, p) : null;
-		BigInteger lambda = y2.subtract(y1).multiply(x2.subtract(x1).mod(p).modInverse(p)).mod(p);
-		BigInteger x3 = lambda.multiply(lambda).subtract(x1).subtract(x2).mod(p);
-		BigInteger y3 = lambda.multiply(x1.subtract(x3)).subtract(y1).mod(p);
-		return new ECPoint(x3, y3);
-	}
-
-	private static ECPoint ecDouble(ECPoint point, BigInteger a, BigInteger p) {
-		if (point == null || point.getAffineY().signum() == 0) return null;
-		BigInteger x = point.getAffineX();
-		BigInteger y = point.getAffineY();
-		BigInteger lambda = x.multiply(x).multiply(THREE).add(a).multiply(y.shiftLeft(1).modInverse(p)).mod(p);
-		BigInteger x3 = lambda.multiply(lambda).subtract(x.shiftLeft(1)).mod(p);
-		BigInteger y3 = lambda.multiply(x.subtract(x3)).subtract(y).mod(p);
-		return new ECPoint(x3, y3);
 	}
 
 	/** Proves the key pairs with the certificate by signing a fresh random challenge and verifying it with the certificate's public key. */
