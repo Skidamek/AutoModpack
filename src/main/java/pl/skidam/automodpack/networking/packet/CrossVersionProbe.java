@@ -111,7 +111,9 @@ public final class CrossVersionProbe {
 			String originKey,
 			Screen originalDisconnectScreen) {
 		whenAdvertised(
-				AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint(), storedMarker(attempt)),
+				AdvertiseFetcher.fetchAsync(
+						attempt.origin(), attempt.expectedFingerprint(), attempt.expectedSigningFingerprint(),
+						storedMarker(attempt)),
 				ad -> presentOffer(attempt, ad, originalDisconnectScreen), cause -> {
 					LOGGER.debug(
 							"Advertisement probe for {} returned no AutoModpack host: {}", originKey,
@@ -248,7 +250,9 @@ public final class CrossVersionProbe {
 			ConnectionJsons.ConnectionInfo connectionInfo) {
 		CompletableFuture<WireJsons.AdvertiseFields> fetch = connectionInfo != null && connectionInfo.isComplete()
 				? AdvertiseFetcher.fetchAsync(connectionInfo)
-				: AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint(), storedMarker(attempt));
+				: AdvertiseFetcher.fetchAsync(
+						attempt.origin(), attempt.expectedFingerprint(), attempt.expectedSigningFingerprint(),
+						storedMarker(attempt));
 		whenAdvertised(
 				fetch, ad -> presentVerifiedLoaderMismatchOffer(ad, loginSecret, connectionInfo),
 				cause -> failure(cause, "automodpack.error.connection", FailureCategory.CONNECTION));
@@ -349,7 +353,8 @@ public final class CrossVersionProbe {
 		ModpackUpdater.executor().execute(() -> {
 			try {
 				ConnectionJsons.ConnectionInfo connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(
-						attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
+						attempt.origin(), attempt.origin(), attempt.expectedFingerprint(),
+						attempt.expectedSigningFingerprint(), ad.route);
 				if (connectionInfo == null || !connectionInfo.isComplete()) {
 					failure(
 							new IOException("Server did not advertise a reachable endpoint"),
@@ -401,7 +406,8 @@ public final class CrossVersionProbe {
 	private static void trySameVersionInstall(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad) {
 		try {
 			ConnectionJsons.ConnectionInfo connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(
-					attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
+					attempt.origin(), attempt.origin(), attempt.expectedFingerprint(),
+					attempt.expectedSigningFingerprint(), ad.route);
 			if (connectionInfo == null || !connectionInfo.isComplete()) {
 				failure(
 						new IOException("Server did not advertise a reachable endpoint"),
@@ -445,7 +451,8 @@ public final class CrossVersionProbe {
 			try {
 				ConnectionJsons.ConnectionInfo resolved = installableAdvertisedPack(ad)
 						? AdvertiseFetcher.resolveAdvertisedConnection(
-								attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route)
+								attempt.origin(), attempt.origin(), attempt.expectedFingerprint(),
+								attempt.expectedSigningFingerprint(), ad.route)
 						: null;
 				if (resolved == null || !resolved.isComplete()) {
 					switchAndStage(launcherSwitch, null, null);

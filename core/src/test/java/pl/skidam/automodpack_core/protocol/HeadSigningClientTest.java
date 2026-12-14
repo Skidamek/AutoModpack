@@ -1,0 +1,857 @@
+package pl.skidam.automodpack_core.protocol;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
+
+import javax.security.auth.x500.X500Principal;
+
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.auth.Secrets;
+import pl.skidam.automodpack_core.client.AdvertiseFetcher;
+import pl.skidam.automodpack_core.client.BootstrapConfig;
+import pl.skidam.automodpack_core.client.BootstrapInstaller;
+import pl.skidam.automodpack_core.client.ManifestFetcher;
+import pl.skidam.automodpack_core.client.OriginPins;
+import pl.skidam.automodpack_core.client.OriginTrustStore;
+import pl.skidam.automodpack_core.client.PackUpdatingException;
+import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
+import pl.skidam.automodpack_core.modpack.generation.Journal;
+import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.screen.Prompt;
+import pl.skidam.automodpack_core.screen.Prompts;
+import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.ScreenService;
+import pl.skidam.automodpack_core.signing.AdvertiseSignature;
+import pl.skidam.automodpack_core.signing.HeadSignature;
+import pl.skidam.automodpack_core.signing.HybridPublicKey;
+import pl.skidam.automodpack_core.signing.HybridSigner;
+import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Throwables;
+
+/** Phase 3's client rules over a real TLS peer: lane binding, the content rule, the signed advertisement, the ratchet, the Verify step, and both pin files. */
+class HeadSigningClientTest {
+	private static final String MODPACK_ID = "abc1234";
+	private static final InetSocketAddress ORIGIN = InetSocketAddress.createUnresolved("127.0.0.1", 25565);
+	/** The real server's leaf in the relay tests: any leaf but the one the client actually sees. */
+	private static final String REAL_LEAF = "ab".repeat(32);
+
+	private static HybridSigner signer;
+	private static HybridSigner foreignSigner;
+
+	@TempDir
+	Path temporaryDirectory;
+
+	private TlsPeer peer;
+
+	@BeforeAll
+	static void signers() throws Exception {
+		Trust.start();
+		signer = HybridSigner.generate();
+		foreignSigner = HybridSigner.generate();
+	}
+
+	@AfterEach
+	void tearDown() throws Exception {
+		if (peer != null) peer.close();
+		ScreenManager.install(new ScreenService() {
+		});
+	}
+
+	@Test
+	void anRc8ServerWithoutASignedHeadJoinsUnpinnedThenUnderItsLegacyCertificatePin() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("rc8 host", "one");
+		serve(peer, pack, null);
+		Secrets.Secret secret = secret(peer);
+		ClientStorage storage = storage();
+		RecordingScreens screens = RecordingScreens.answering(Prompts.VERIFY);
+
+		var first = fetch(storage, peer.connectionInfo(), secret, true);
+		assertTrue(first.successful(), () -> "first contact failed: " + first.failure());
+		assertShown(screens.prompts.get(0), peer.fingerprint());
+		assertEquals(peer.fingerprint(), OriginTrustStore.get(storage, ORIGIN).fingerprint);
+		assertNull(OriginPins.signer(storage, ORIGIN), "an rc.8 host has no Server fingerprint to pin");
+
+		int before = peer.requestLog.size();
+		var pinned = fetch(storage, pinned(peer, null), secret, false);
+		assertTrue(pinned.successful(), () -> "the legacy cert pin fetch failed: " + pinned.failure());
+		assertEquals(1, screens.prompts.size(), "a pinned recheck never asks");
+		List<TlsPeer.Request> recheck = peer.requestLog.subList(before, peer.requestLog.size());
+		assertEquals("/head.sig", recheck.get(0).path());
+		assertTrue(
+				recheck.stream().allMatch(request -> ("Bearer " + secret.secret()).equals(request.authorization())),
+				"a pinned lane is bound and carries the secret on every request");
+		assertNull(OriginPins.signer(storage, ORIGIN));
+	}
+
+	@Test
+	void aPinnedOriginServingNoSignedHeadIsRefusedBeforeAnyContent() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("pinned 404", "one");
+		serve(peer, pack, null);
+		ClientStorage storage = storage();
+
+		var result = fetch(storage, pinned(peer, signer.fingerprint()), secret(peer), false);
+		var mismatch = assertInstanceOf(SigningPinMismatchException.class, result.failure());
+		assertEquals(signer.fingerprint(), mismatch.getExpectedFingerprint());
+		assertNull(mismatch.getPresentedFingerprint());
+		assertEquals(List.of("/head.sig"), peer.requests, "identity is judged before any head byte is requested");
+		assertFalse(Files.exists(storage.historyHeadFile(MODPACK_ID)));
+	}
+
+	@Test
+	void aForgedHeadUnderAValidOldSignatureIsRefusedAndBadSignaturesAreIdentityMismatches() throws Exception {
+		peer = new TlsPeer();
+		Pack old = pack("forged head", "old");
+		Pack forged = pack("forged head", "forged");
+		serve(peer, forged, signed(signer, old, ""));
+		ClientStorage storage = storage();
+		ConnectionJsons.ConnectionInfo info = pinned(peer, signer.fingerprint());
+
+		var replayed = fetch(storage, info, secret(peer), false);
+		assertInstanceOf(PackUpdatingException.class, replayed.failure());
+		assertEquals(2, count(peer, "/head.sig"), "a valid signature that disagrees is refetched exactly once");
+		assertFalse(Files.exists(storage.historyHeadFile(MODPACK_ID)), "nothing the signature disowns is written");
+
+		byte[] good = signed(signer, forged, "");
+		String headSha256 = HeadSignature.parse(good).headSha256();
+		byte[] tampered = new String(good, StandardCharsets.UTF_8)
+				.replace(headSha256, HeadSignature.sha256Hex(old.head))
+				.getBytes(StandardCharsets.UTF_8);
+		peer.store.put("head.sig", tampered);
+		var tamperedResult = fetch(storage, info, secret(peer), false);
+		var invalid = assertInstanceOf(SigningPinMismatchException.class, tamperedResult.failure());
+		assertNull(invalid.getPresentedFingerprint());
+
+		peer.store.put("head.sig", signed(foreignSigner, forged, ""));
+		var foreignResult = fetch(storage, info, secret(peer), false);
+		var foreign = assertInstanceOf(SigningPinMismatchException.class, foreignResult.failure());
+		assertEquals(signer.fingerprint(), foreign.getExpectedFingerprint());
+		assertEquals(foreignSigner.fingerprint(), foreign.getPresentedFingerprint());
+		assertFalse(Files.exists(storage.historyHeadFile(MODPACK_ID)));
+	}
+
+	@Test
+	void aSignatureRacingAPublishIsRefetchedOnceAndAPersistentSkewIsAnUpdateNotAnIdentityMismatch() throws Exception {
+		Pack old = pack("skew", "old");
+		Pack current = pack("skew", "current");
+		byte[] oldSignature = signed(signer, old, "");
+		byte[] currentSignature = signed(signer, current, "");
+		AtomicInteger signatureRequests = new AtomicInteger();
+		AtomicInteger staleAnswers = new AtomicInteger(1);
+		peer = new TlsPeer(request -> switch (request.path()) {
+			case "/head.sig" -> {
+				signatureRequests.incrementAndGet();
+				yield TlsPeer.Response.ok(staleAnswers.getAndDecrement() > 0 ? oldSignature : currentSignature);
+			}
+			case "/head" -> TlsPeer.Response.ok(current.head);
+			case "/journal" -> TlsPeer.Response.ok(current.journal);
+			default -> null;
+		});
+		ClientStorage storage = storage();
+		ConnectionJsons.ConnectionInfo info = pinned(peer, signer.fingerprint());
+
+		var raced = fetch(storage, info, null, false);
+		assertTrue(raced.successful(), () -> "one stale signature must only cost a refetch: " + raced.failure());
+		assertEquals(current.fields.contentToken, raced.content().contentToken);
+		assertEquals(2, signatureRequests.get());
+
+		staleAnswers.set(Integer.MAX_VALUE);
+		var persistent = fetch(storage(), info, null, false);
+		assertInstanceOf(PackUpdatingException.class, persistent.failure());
+		assertFalse(persistent.failure() instanceof CertificatePinMismatchException);
+	}
+
+	@Test
+	void aRelayServingTheRealSignedHeadNeverReceivesTheSecret() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("relay", "one");
+		serve(peer, pack, signed(signer, pack, REAL_LEAF));
+		peer.requireAuth = true;
+		Secrets.Secret secret = secret(peer);
+		ClientStorage storage = storage();
+		ConnectionJsons.ConnectionInfo info = unpinned(peer, signer.fingerprint());
+
+		var refused = fetch(storage, info, secret, false);
+		var withheld = assertInstanceOf(HttpStatusException.class, refused.failure());
+		assertEquals(HttpStatusException.Verdict.UNAUTHORIZED, withheld.verdict());
+		assertTrue(withheld.getMessage().contains("did not send it"), withheld.getMessage());
+		assertNoSecretSent(peer);
+
+		peer.requireAuth = false;
+		var served = fetch(storage, info, secret, false);
+		assertTrue(
+				served.successful(), () -> "a secretless relay of authentic content still syncs: " + served.failure());
+		assertNoSecretSent(peer);
+		assertNull(OriginTrustStore.get(storage, ORIGIN), "an unbound leaf is never pinned");
+	}
+
+	@Test
+	void aCaCoveredOriginCarriesTheSecret(@TempDir Path directory) throws Exception {
+		KeyStore trustStore = caCoveredPeer();
+		peer.requireAuth = true;
+		peer.bearerSecret = "ca-secret";
+		peer.store.put("head", "head-document".getBytes(StandardCharsets.UTF_8));
+		try (DownloadClient client = DownloadClient.createAsync(peer.connectionInfo(), "ca-secret", null, trustStore)
+				.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			TlsPeer.downloadDocument(client, "head", directory.resolve("head"));
+		}
+		assertEquals("Bearer ca-secret", peer.requestLog.get(0).authorization());
+	}
+
+	@Test
+	void underASigningPinOnAnUnboundLaneOnlyASignatureCoveringTheExactAdvertisementCounts() throws Exception {
+		byte[] genuine = advertisement("1.21.1");
+		peer = new TlsPeer();
+		serveAdvertisement(peer, genuine, AdvertiseSignature.sign(signer, genuine));
+		RecordingScreens screens = RecordingScreens.answering(Prompts.VERIFY);
+		ConnectionJsons.ConnectionInfo info = unpinned(peer, signer.fingerprint());
+
+		assertEquals("1.21.1", advertised(info).mcVersion);
+		assertTrue(screens.prompts.isEmpty(), "a signing pin needs no Verify step to read a signed advertisement");
+
+		// The signed advertisement binds nothing: the lane stays unbound and the secret stays home.
+		Secrets.Secret secret = secret(peer);
+		peer.store.put("head", "head-document".getBytes(StandardCharsets.UTF_8));
+		try (DownloadClient client = DownloadClient.createAsync(info, secret.secret(), null)
+				.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			assertArrayEquals(genuine, client.fetchAdvertisement().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), null, null, (IntConsumer) null)
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+		}
+		assertNoSecretSent(peer);
+
+		assertForgedAdvertisementsRefused(info, null);
+	}
+
+	@Test
+	void underASigningPinOnACaBoundLaneOnlyASignatureCoveringTheExactAdvertisementCounts() throws Exception {
+		KeyStore trustStore = caCoveredPeer();
+		byte[] genuine = advertisement("1.21.1");
+		serveAdvertisement(peer, genuine, AdvertiseSignature.sign(signer, genuine));
+		peer.requireAuth = true;
+		peer.bearerSecret = "ca-secret";
+		ConnectionJsons.ConnectionInfo info = unpinned(peer, signer.fingerprint());
+
+		try (DownloadClient client = DownloadClient.createAsync(info, "ca-secret", null, trustStore)
+				.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			assertArrayEquals(genuine, client.fetchAdvertisement().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+		}
+		assertEquals(List.of("/advertise.sig", "/advertise"), peer.requests, "a CA-bound lane needs no binding probe");
+		assertTrue(
+				peer.requestLog.stream().allMatch(request -> "Bearer ca-secret".equals(request.authorization())),
+				"the lane is CA-bound, so it carries the secret");
+
+		// A rogue CA-trusted intermediary still cannot change the advertisement.
+		assertForgedAdvertisementsRefused(info, trustStore);
+	}
+
+	@Test
+	void anUnpinnedClientReadsAnRc8AdvertisementWithoutAskingForItsSignature() throws Exception {
+		peer = new TlsPeer();
+		serveAdvertisement(peer, advertisement("1.20.1"), null);
+
+		assertEquals("1.20.1", advertised(pinned(peer, null)).mcVersion);
+		assertEquals(List.of("/advertise"), peer.requests);
+	}
+
+	@Test
+	void anAdvertisementSwappedBetweenItsTwoRequestsIsRefetchedOnce() throws Exception {
+		byte[] stale = advertisement("1.20.1");
+		byte[] current = advertisement("1.21.1");
+		byte[] signature = AdvertiseSignature.sign(signer, current);
+		AtomicInteger staleAnswers = new AtomicInteger(1);
+		peer = new TlsPeer(request -> switch (request.path()) {
+			case "/advertise.sig" -> TlsPeer.Response.ok(signature);
+			case "/advertise" -> TlsPeer.Response.ok(staleAnswers.getAndDecrement() > 0 ? stale : current);
+			default -> null;
+		});
+		ConnectionJsons.ConnectionInfo info = unpinned(peer, signer.fingerprint());
+
+		assertEquals("1.21.1", advertised(info).mcVersion);
+		assertEquals(2, count(peer, "/advertise.sig"));
+		assertEquals(2, count(peer, "/advertise"));
+	}
+
+	/** Every forgery of the advertisement under {@code signer}'s pin: changed bytes, and a missing, tampered or foreign signature. */
+	private void assertForgedAdvertisementsRefused(ConnectionJsons.ConnectionInfo info, KeyStore trustStore)
+			throws Exception {
+		byte[] genuine = peer.store.get("advertise");
+		byte[] signature = peer.store.get("advertise.sig");
+
+		byte[] forged = advertisement("1.12.2");
+		peer.store.put("advertise", forged);
+		int before = peer.requests.size();
+		Throwable changed = advertiseFailure(info, trustStore);
+		assertInstanceOf(IOException.class, changed);
+		assertFalse(
+				changed instanceof CertificatePinMismatchException, "a hash mismatch is never an identity mismatch");
+		List<String> retried = peer.requests.subList(before, peer.requests.size());
+		assertEquals(2, retried.stream().filter("/advertise.sig"::equals).count(), "both are refetched exactly once");
+		assertEquals(2, retried.stream().filter("/advertise"::equals).count(), "both are refetched exactly once");
+		peer.store.put("advertise", genuine);
+
+		peer.store.remove("advertise.sig");
+		var missing = assertInstanceOf(SigningPinMismatchException.class, advertiseFailure(info, trustStore));
+		assertEquals(signer.fingerprint(), missing.getExpectedFingerprint());
+		assertNull(missing.getPresentedFingerprint());
+
+		String advertiseSha256 = AdvertiseSignature.parse(signature).advertiseSha256();
+		peer.store.put(
+				"advertise.sig",
+				new String(signature, StandardCharsets.UTF_8).replace(advertiseSha256, HeadSignature.sha256Hex(forged))
+						.getBytes(StandardCharsets.UTF_8));
+		peer.store.put("advertise", forged);
+		var tampered = assertInstanceOf(SigningPinMismatchException.class, advertiseFailure(info, trustStore));
+		assertNull(tampered.getPresentedFingerprint());
+
+		peer.store.put("advertise.sig", AdvertiseSignature.sign(foreignSigner, forged));
+		var foreign = assertInstanceOf(SigningPinMismatchException.class, advertiseFailure(info, trustStore));
+		assertEquals(foreignSigner.fingerprint(), foreign.getPresentedFingerprint());
+	}
+
+	/** The verdict on the served advertisement: through {@link AdvertiseFetcher} on an unbound lane, or a CA-bound client. */
+	private static Throwable advertiseFailure(ConnectionJsons.ConnectionInfo info, KeyStore trustStore) {
+		ExecutionException failure = assertThrows(ExecutionException.class, () -> {
+			if (trustStore == null) {
+				AdvertiseFetcher.fetchAsync(info).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				return;
+			}
+			try (DownloadClient client = DownloadClient.createAsync(info, null, null, trustStore)
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				client.fetchAdvertisement().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			}
+		});
+		return Throwables.unwrap(failure);
+	}
+
+	private static WireJsons.AdvertiseFields advertised(ConnectionJsons.ConnectionInfo info) throws Exception {
+		return AdvertiseFetcher.fetchAsync(info).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+	}
+
+	private static byte[] advertisement(String mcVersion) {
+		WireJsons.AdvertiseFields fields = new WireJsons.AdvertiseFields();
+		fields.mcVersion = mcVersion;
+		fields.loader = "fabric";
+		return fields.toJson().getBytes(StandardCharsets.UTF_8);
+	}
+
+	private static void serveAdvertisement(TlsPeer host, byte[] advertise, byte[] signature) {
+		host.store.put("advertise", advertise);
+		if (signature != null) host.store.put("advertise.sig", signature);
+	}
+
+	/** Starts {@link #peer} on a leaf a test CA issued for the origin and returns a trust store holding only that CA. */
+	private KeyStore caCoveredPeer() throws Exception {
+		X500Principal caName = new X500Principal("CN=Phase 3 CA");
+		X509Certificate ca = DownloadClientTest.mint(
+				caName, DownloadClientTest.SHARED_CA_KEY_PAIR.getPublic(), caName,
+				DownloadClientTest.SHARED_CA_KEY_PAIR.getPrivate(), true, List.of());
+		X509Certificate leaf = DownloadClientTest.mint(
+				new X500Principal("CN=localhost"), DownloadClientTest.SHARED_KEY_PAIR.getPublic(), caName,
+				DownloadClientTest.SHARED_CA_KEY_PAIR.getPrivate(), false,
+				List.<Object[]>of(
+						new Object[]{GeneralName.dNSName, "localhost"},
+						new Object[]{GeneralName.iPAddress, "127.0.0.1"}));
+		KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
+		trustStore.load(null, null);
+		trustStore.setCertificateEntry("phase-3-ca", ca);
+		peer = new TlsPeer(DownloadClientTest.SHARED_KEY_PAIR, leaf);
+		return trustStore;
+	}
+
+	@Test
+	void aStaticHostWithoutASecretServesHeadJournalAndObjectsOnAnUnboundLane(@TempDir Path directory) throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("bucket", "one");
+		serve(peer, pack, signed(signer, pack, ""));
+		byte[] object = "object-on-a-bucket".getBytes(StandardCharsets.UTF_8);
+		String sha1 = HashUtils.sha1(object);
+		peer.store.put(sha1, object);
+		ClientStorage storage = storage();
+
+		var result = fetch(storage, unpinned(peer, signer.fingerprint()), secret(peer), false);
+		assertTrue(result.successful(), () -> "a signed bucket must sync without a secret: " + result.failure());
+		try (var transport = result.transport()) {
+			Path destination = directory.resolve("object");
+			transport.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
+		}
+		assertEquals(
+				List.of("/head", "/head.sig", "/journal", "/objects/" + sha1),
+				peer.requests.stream().sorted().toList());
+		assertNoSecretSent(peer);
+	}
+
+	@Test
+	void staleOrBrokenDnsRecordFallsThroughToUnboundWhenASigningPinIsKnown() throws Exception {
+		X509Certificate leaf = DownloadClientTest.mint(
+				new X500Principal("CN=play.example.com"), DownloadClientTest.SHARED_KEY_PAIR.getPublic(),
+				new X500Principal("CN=play.example.com"), DownloadClientTest.SHARED_KEY_PAIR.getPrivate(), false,
+				List.of());
+		var pinnedTrust = new CustomizableTrustManager.SessionTrust(
+				"play.example.com:25565", null, signer.fingerprint());
+		var pinnedCandidate = new CandidateTrustValidation.Candidate(
+				null, new CustomizableTrustManager(pinnedTrust, null), pinnedTrust, "play.example.com",
+				"play.example.com", false);
+		assertEquals(
+				CandidateTrustValidation.Verdict.UNBOUND,
+				CandidateTrustValidation
+						.resolveVouch(
+								pinnedCandidate, leaf,
+								new CandidateTrustValidation.Vouch(
+										CandidateTrustValidation.Vouch.Kind.RECORD_MISMATCH, null, null))
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+				"a stale amp1 record must not block a session with a signing pin");
+		assertEquals(
+				CandidateTrustValidation.Verdict.UNBOUND,
+				CandidateTrustValidation
+						.resolveVouch(
+								pinnedCandidate, leaf,
+								new CandidateTrustValidation.Vouch(
+										CandidateTrustValidation.Vouch.Kind.RECORD_MISCONFIGURED, "broken", null))
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+				"a misconfigured DNS record must not block a session with a signing pin");
+
+		var adoptedTrust = new CustomizableTrustManager.SessionTrust("play.example.com:25565", null, null);
+		var adoptedCandidate = new CandidateTrustValidation.Candidate(
+				null, new CustomizableTrustManager(adoptedTrust, null), adoptedTrust, "play.example.com",
+				"play.example.com", false);
+		assertEquals(
+				CandidateTrustValidation.Verdict.UNBOUND,
+				CandidateTrustValidation
+						.resolveVouch(
+								adoptedCandidate, leaf,
+								new CandidateTrustValidation.Vouch(
+										CandidateTrustValidation.Vouch.Kind.RECORD_MISMATCH, null,
+										signer.fingerprint()))
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+				"a stale amp1 paired with an amp2 record adopts the signing pin and falls through unbound");
+		assertEquals(signer.fingerprint(), adoptedTrust.signingPin());
+	}
+
+	@Test
+	void aSignatureVerifiedOverAPinnedLaneRatchetsAndTheSavedPinIsEnforcedNextTime() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("ratchet", "one");
+		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
+		ClientStorage storage = storage();
+
+		var first = fetch(storage, pinned(peer, null), secret(peer), false);
+		assertTrue(first.successful(), () -> "ratchet fetch failed: " + first.failure());
+		ConnectionJsons.SignerTrustEntry saved = OriginPins.signer(storage, ORIGIN);
+		assertEquals(signer.fingerprint(), saved.fingerprint);
+		assertEquals(HybridPublicKey.SUITE, saved.suite);
+		assertEquals(ConnectionJsons.Reason.RATCHET.name(), saved.reason);
+
+		peer.store.put("head.sig", signed(foreignSigner, pack, peer.fingerprint()));
+		var next = fetch(storage, pinned(peer, OriginPins.signingFingerprint(storage, ORIGIN)), secret(peer), false);
+		var mismatch = assertInstanceOf(SigningPinMismatchException.class, next.failure());
+		assertEquals(foreignSigner.fingerprint(), mismatch.getPresentedFingerprint());
+	}
+
+	@Test
+	void anRc8KnownHostsFileIsReadAndLeftByteForByteUntouched() throws Exception {
+		byte[] fixture;
+		try (InputStream in = HeadSigningClientTest.class.getResourceAsStream("rc.8-known-hosts.json")) {
+			fixture = in.readAllBytes();
+		}
+		InetSocketAddress rc8Origin = AddressHelpers.parseOrigin("play.example.net");
+		String rc8Fingerprint = "5f0c7e2a9b1d4c3e8f6a7b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e";
+
+		// The receipt that the fixture is rc.8's shape: the writer, unchanged since v5.0.0-rc.8, emits these exact bytes.
+		ClientStorage written = TestDataRoot
+				.open(temporaryDirectory.resolve("writer-game"), temporaryDirectory.resolve("writer-data"));
+		OriginTrustStore.save(
+				written, rc8Origin,
+				new ConnectionJsons.CertificateTrustEntry(rc8Fingerprint, ConnectionJsons.Reason.TOFU.name()));
+		assertArrayEquals(fixture, Files.readAllBytes(written.knownHostsFile()));
+
+		peer = new TlsPeer();
+		Pack pack = pack("rc8 fixture", "one");
+		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
+		ClientStorage storage = storage();
+		Files.createDirectories(storage.knownHostsFile().getParent());
+		Files.write(storage.knownHostsFile(), fixture);
+
+		assertEquals(rc8Fingerprint, OriginTrustStore.get(storage, rc8Origin).fingerprint);
+		var ratcheted = fetch(storage, pinned(peer, null), secret(peer), false);
+		assertTrue(ratcheted.successful(), () -> "fetch failed: " + ratcheted.failure());
+		OriginPins.saveSigner(storage, rc8Origin, foreignSigner.fingerprint(), ConnectionJsons.Reason.ADDRESS_PIN);
+		OriginPins.remove(storage, ORIGIN);
+		assertNull(OriginPins.signer(storage, ORIGIN));
+		assertNotNull(OriginPins.signer(storage, rc8Origin));
+		assertEquals(rc8Fingerprint, OriginTrustStore.get(storage, rc8Origin).fingerprint);
+		assertArrayEquals(fixture, Files.readAllBytes(storage.knownHostsFile()), "known-hosts.json stays rc.8's");
+	}
+
+	@Test
+	void theVerifyStepOffersTheServerFingerprintOnlyForASignedHeadNamingThisLeaf() throws Exception {
+		// Signed and naming the leaf: the Server fingerprint is shown, either paste verifies, both pins are saved.
+		peer = new TlsPeer();
+		Pack pack = pack("verify", "one");
+		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
+		ClientStorage signedStorage = storage("signed");
+		RecordingScreens screens = RecordingScreens.answering(Prompts.VERIFY);
+		var signedResult = fetch(signedStorage, peer.connectionInfo(), secret(peer), true);
+		assertTrue(signedResult.successful(), () -> "verify fetch failed: " + signedResult.failure());
+		Prompt shown = screens.prompts.get(0);
+		assertShown(shown, signer.fingerprint());
+		assertTrue(acceptsPaste(shown, signer.fingerprint()));
+		assertTrue(acceptsPaste(shown, peer.fingerprint()));
+		assertFalse(acceptsPaste(shown, foreignSigner.fingerprint()));
+		assertEquals(peer.fingerprint(), OriginTrustStore.get(signedStorage, ORIGIN).fingerprint);
+		ConnectionJsons.SignerTrustEntry signerPin = OriginPins.signer(signedStorage, ORIGIN);
+		assertEquals(signer.fingerprint(), signerPin.fingerprint);
+		assertEquals(ConnectionJsons.Reason.TOFU.name(), signerPin.reason);
+
+		// An rc.8 host: the certificate fingerprint is shown and only the leaf is saved.
+		peer.store.remove("head.sig");
+		ClientStorage rc8Storage = storage("rc8");
+		screens.prompts.clear();
+		var rc8Result = fetch(rc8Storage, peer.connectionInfo(), secret(peer), true);
+		assertTrue(rc8Result.successful(), () -> "rc.8 verify fetch failed: " + rc8Result.failure());
+		assertShown(screens.prompts.get(0), peer.fingerprint());
+		assertFalse(acceptsPaste(screens.prompts.get(0), signer.fingerprint()));
+		assertEquals(peer.fingerprint(), OriginTrustStore.get(rc8Storage, ORIGIN).fingerprint);
+		assertNull(OriginPins.signer(rc8Storage, ORIGIN));
+
+		// A relay of the real signed head: its leaf is not the one named, so only the certificate is offered.
+		peer.store.put("head.sig", signed(signer, pack, REAL_LEAF));
+		ClientStorage relayStorage = storage("relay");
+		screens.prompts.clear();
+		var relayResult = fetch(relayStorage, peer.connectionInfo(), secret(peer), true);
+		assertTrue(relayResult.successful(), () -> "relay verify fetch failed: " + relayResult.failure());
+		assertShown(screens.prompts.get(0), peer.fingerprint());
+		assertFalse(acceptsPaste(screens.prompts.get(0), signer.fingerprint()));
+		// The Verify step saved no signer; the later pin is the content ratchet over the lane the player bound.
+		assertEquals(ConnectionJsons.Reason.RATCHET.name(), OriginPins.signer(relayStorage, ORIGIN).reason);
+	}
+
+	@Test
+	void removingAndBootstrapImportingCoverBothPinFiles() throws Exception {
+		Path game = Files.createDirectory(temporaryDirectory.resolve("bootstrap-game"));
+		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("bootstrap-data"));
+		InetSocketAddress origin = AddressHelpers.parseOrigin("play.example.com");
+		String oldCertificate = "11".repeat(32);
+		String newCertificate = "22".repeat(32);
+		String lastCertificate = "33".repeat(32);
+		OriginPins.replace(storage, origin, oldCertificate, foreignSigner.fingerprint(), ConnectionJsons.Reason.TOFU);
+
+		importBootstrap(storage, origin, newCertificate, signer.fingerprint());
+		assertEquals(newCertificate, OriginTrustStore.get(storage, origin).fingerprint);
+		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, origin));
+		assertEquals(ConnectionJsons.Reason.SEED.name(), OriginPins.signer(storage, origin).reason);
+
+		importBootstrap(storage, origin, lastCertificate, null);
+		assertEquals(lastCertificate, OriginTrustStore.get(storage, origin).fingerprint);
+		assertNull(OriginPins.signer(storage, origin), "a bootstrap naming no Server fingerprint drops the stale one");
+
+		OriginPins.saveSigner(storage, origin, signer.fingerprint(), ConnectionJsons.Reason.ADDRESS_PIN);
+		OriginPins.remove(storage, origin);
+		assertNull(OriginTrustStore.get(storage, origin));
+		assertNull(OriginPins.signer(storage, origin));
+	}
+
+	/**
+	 * The property: whatever an endpoint serves and whatever the client asks of it, a lane nothing bound never carries
+	 * {@code Authorization}. Every unbindable shape is drawn (no signature, a foreign key, a tampered body, a relay naming
+	 * another leaf, a bucket naming none; unpinned or under a stale certificate pin) against a random sequence of every
+	 * route a session requests, the signed advertisement on that session and the cross-version advertise probe included.
+	 * A leaf the signature names is the control: it
+	 * binds, and from then on carries the secret.
+	 */
+	@Test
+	void noRequestOnAnUnboundLaneEverCarriesTheSecret(@TempDir Path directory) throws Exception {
+		Random random = new Random(0x5eed_a3_2026L);
+		Pack pack = pack("property", "one");
+		byte[] object = "property-object".getBytes(StandardCharsets.UTF_8);
+		String sha1 = HashUtils.sha1(object);
+		for (int run = 0; run < 24; run++) {
+			Shape shape = Shape.values()[random.nextInt(Shape.values().length)];
+			boolean stalePin = random.nextBoolean();
+			try (TlsPeer host = new TlsPeer()) {
+				serve(host, pack, shape.signature(pack, host.fingerprint()));
+				host.store.put(sha1, object);
+				serveAdvertisement(
+						host, advertisement("1.21.1"), AdvertiseSignature.sign(signer, advertisement("1.21.1")));
+				Secrets.Secret secret = secret(host);
+				ConnectionJsons.ConnectionInfo info = unpinned(host, signer.fingerprint());
+				if (stalePin) info.expectedFingerprint = "ee".repeat(32);
+				String context = "run=" + run + " shape=" + shape + " stalePin=" + stalePin;
+				List<String> steps = new ArrayList<>();
+				try (DownloadClient client = DownloadClient.createAsync(info, secret.secret(), null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+					int operations = 3 + random.nextInt(5);
+					for (int i = 0; i < operations; i++) {
+						Route route = Route.values()[random.nextInt(Route.values().length)];
+						steps.add(route.name());
+						route.run(client, info, secret, directory.resolve(run + "-" + i), sha1, object.length);
+					}
+				}
+				String trace = context + " steps=" + steps + " requests=" + host.requests;
+				List<TlsPeer.Request> log = host.requestLog;
+				if (shape == Shape.NAMES_THIS_LEAF) {
+					// Each session's binding probe goes out bare, and the advertise probe never holds a secret.
+					assertTrue(
+							log.stream()
+									.filter(request -> !request.path().equals("/head.sig"))
+									.filter(request -> !request.path().equals("/advertise"))
+									.filter(request -> !request.path().equals("/advertise.sig"))
+									.allMatch(request -> ("Bearer " + secret.secret()).equals(request.authorization())),
+							"the control binds and carries the secret: " + trace);
+				} else {
+					for (TlsPeer.Request request : log) {
+						assertNull(
+								request.authorization(),
+								"secret sent on an unbound lane: " + request.path() + " " + trace);
+					}
+				}
+			}
+		}
+		// Manual Verify's /head.sig probe on an unpinned lane holding a secret also runs unbound and never leaks it.
+		try (TlsPeer host = new TlsPeer()) {
+			serve(host, pack, signed(signer, pack, host.fingerprint()));
+			Secrets.Secret secret = secret(host);
+			ConnectionJsons.ConnectionInfo info = unpinned(host, null);
+			assertThrows(
+					ExecutionException.class,
+					() -> DownloadClient
+							.createAsync(info, secret.secret(), verify -> CompletableFuture.completedFuture(false))
+							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			assertTrue(host.requests.contains("/head.sig"), "Verify probed /head.sig before asking the player");
+			assertNoSecretSent(host);
+		}
+	}
+
+	private enum Shape {
+		NO_SIGNATURE, FOREIGN_KEY, TAMPERED, NAMES_ANOTHER_LEAF, NAMES_NO_LEAF, NAMES_THIS_LEAF;
+
+		byte[] signature(Pack pack, String leaf) throws Exception {
+			return switch (this) {
+				case NO_SIGNATURE -> null;
+				case FOREIGN_KEY -> signed(foreignSigner, pack, leaf);
+				case TAMPERED -> {
+					byte[] good = signed(signer, pack, leaf);
+					String headSha256 = HeadSignature.parse(good).headSha256();
+					yield new String(good, StandardCharsets.UTF_8).replace(headSha256, "0".repeat(64))
+							.getBytes(StandardCharsets.UTF_8);
+				}
+				case NAMES_ANOTHER_LEAF -> signed(signer, pack, REAL_LEAF);
+				case NAMES_NO_LEAF -> signed(signer, pack, "");
+				case NAMES_THIS_LEAF -> signed(signer, pack, leaf);
+			};
+		}
+	}
+
+	private enum Route {
+		ADVERTISE, SIGNED_ADVERTISE, SIGNATURE, HEAD, JOURNAL, OBJECT, SESSION_FETCH;
+
+		void run(
+				DownloadClient client,
+				ConnectionJsons.ConnectionInfo info,
+				Secrets.Secret secret,
+				Path destination,
+				String sha1,
+				long size) throws Exception {
+			CompletableFuture<?> future = switch (this) {
+				case ADVERTISE -> AdvertiseFetcher.fetchAsync(info);
+				case SIGNED_ADVERTISE -> client.fetchAdvertisement();
+				case SIGNATURE -> client.fetchHeadSignature();
+				case HEAD -> client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null);
+				case JOURNAL -> client.downloadDocument(
+						"journal".getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null);
+				case OBJECT -> client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, size, null);
+				case SESSION_FETCH -> {
+					ClientStorage storage = TestDataRoot.open(destination.resolve("game"), destination.resolve("data"));
+					Files.createDirectories(storage.modsDirectory());
+					yield ManifestFetcher.requestServerModpackContentAsync(storage, info, secret, false, MODPACK_ID)
+							.thenAccept(result -> {
+								if (result.transport() != null) result.transport().close();
+							});
+				}
+			};
+			// The verdicts belong to the other tests; this one only watches what went on the wire.
+			try {
+				future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			} catch (ExecutionException ignored) {
+				// A refused route is a fine outcome here.
+			}
+		}
+	}
+
+	private record Pack(GenerationJsons.HeadDocumentFields fields, byte[] head, byte[] journal) {}
+
+	private Pack pack(String description, String content) throws IOException {
+		GroupManifest manifest = TestPacks.manifest(description, "config/example.txt", content);
+		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
+		return new Pack(
+				head, ConfigTools.GSON.toJson(head).getBytes(StandardCharsets.UTF_8),
+				journalBytes(head.contentToken, manifest));
+	}
+
+	private byte[] journalBytes(String headToken, GroupManifest manifest) throws IOException {
+		Path file = Files.createTempFile(temporaryDirectory, "journal-", ".jsonl");
+		Journal journal = Journal.open(file);
+		journal.append(
+				new JournalEntry(
+						1, headToken,
+						HashUtils.sha1(ConfigTools.GSON.toJson(manifest.toFields()).getBytes(StandardCharsets.UTF_8)),
+						TestPacks.CREATED, "First", JournalEntry.NO_RESTORE,
+						List.of(JournalEntry.Change.added("config/example.txt", headToken, 1))));
+		byte[] bytes = Files.readAllBytes(file);
+		Files.delete(file);
+		return bytes;
+	}
+
+	private static byte[] signed(HybridSigner key, Pack pack, String leaf) throws Exception {
+		return HeadSignature.sign(key, pack.head, pack.journal, leaf);
+	}
+
+	private static void serve(TlsPeer host, Pack pack, byte[] signature) {
+		host.store.put("head", pack.head);
+		host.store.put("journal", pack.journal);
+		if (signature != null) host.store.put("head.sig", signature);
+	}
+
+	private static Secrets.Secret secret(TlsPeer host) {
+		byte[] bytes = new byte[32];
+		new SecureRandom().nextBytes(bytes);
+		Secrets.Secret secret = new Secrets.Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes), 0L);
+		host.bearerSecret = secret.secret();
+		return secret;
+	}
+
+	private static ConnectionJsons.ConnectionInfo pinned(TlsPeer host, String signingFingerprint) {
+		ConnectionJsons.ConnectionInfo info = host.pinnedConnectionInfo();
+		info.expectedSigningFingerprint = signingFingerprint;
+		return info;
+	}
+
+	private static ConnectionJsons.ConnectionInfo unpinned(TlsPeer host, String signingFingerprint) {
+		ConnectionJsons.ConnectionInfo info = host.connectionInfo();
+		info.expectedSigningFingerprint = signingFingerprint;
+		return info;
+	}
+
+	private ClientStorage storage() throws Exception {
+		return storage("default-" + System.nanoTime());
+	}
+
+	private ClientStorage storage(String name) throws Exception {
+		ClientStorage storage = TestDataRoot.open(
+				temporaryDirectory.resolve(name).resolve("game"), temporaryDirectory.resolve(name).resolve("data"));
+		Files.createDirectories(storage.modsDirectory());
+		return storage;
+	}
+
+	private static ManifestFetcher.ManifestFetchResult fetch(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo info,
+			Secrets.Secret secret,
+			boolean ask) throws Exception {
+		var result = ManifestFetcher.requestServerModpackContentAsync(storage, info, secret, ask, MODPACK_ID)
+				.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+		if (result.transport() != null && !result.successful()) result.transport().close();
+		return result;
+	}
+
+	private static long count(TlsPeer host, String path) {
+		return host.requests.stream().filter(path::equals).count();
+	}
+
+	private static void assertNoSecretSent(TlsPeer host) {
+		for (TlsPeer.Request request : host.requestLog) {
+			assertNull(request.authorization(), "the secret reached " + request.path() + ": " + host.requests);
+		}
+	}
+
+	private static void importBootstrap(
+			ClientStorage storage,
+			InetSocketAddress origin,
+			String certificate,
+			String signingFingerprint) throws Exception {
+		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(
+				origin, certificate, MODPACK_ID, AddressHelpers.parseEndpoint("downloads.example.com:25564"),
+				ModpackConnectionMode.HTTP, Secrets.generateSecret().secret(), "Pack Server");
+		fields.signingFingerprint = signingFingerprint;
+		Durable.rebuildable(
+				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
+				.write(fields);
+		BootstrapInstaller.importIfPresent(storage, new ClientConfigJsons.ClientConfigFieldsV3()).orElseThrow();
+	}
+
+	/** The Verify step displays {@code expected}, in its shortened on-screen form. */
+	private static void assertShown(Prompt prompt, String expected) {
+		Prompt.Line shown = prompt.stack().get(prompt.stack().size() - 1).line();
+		assertEquals(NetUtils.shortenFingerprint(expected, 16), ((Prompt.Literal) shown).value());
+	}
+
+	private static boolean acceptsPaste(Prompt prompt, String pasted) {
+		return NetUtils.matchesFingerprint(pasted, ((Prompt.Literal) prompt.field().expected()).value());
+	}
+
+	/** A headless screen stack that answers every prompt the same way and keeps what it was shown. */
+	private static final class RecordingScreens implements ScreenService {
+		final List<Prompt> prompts = new CopyOnWriteArrayList<>();
+		private final String answer;
+
+		private RecordingScreens(String answer) {
+			this.answer = answer;
+		}
+
+		static RecordingScreens answering(String answer) {
+			RecordingScreens screens = new RecordingScreens(answer);
+			ScreenManager.install(screens);
+			return screens;
+		}
+
+		@Override
+		public CompletableFuture<String> show(Prompt prompt) {
+			prompts.add(prompt);
+			return CompletableFuture.completedFuture(answer);
+		}
+
+		@Override
+		public Optional<String> getScreenKind() {
+			return Optional.of("RecordingScreens");
+		}
+	}
+}

@@ -34,6 +34,7 @@ public class ConnectionJsons {
 		public String marker; // hex mcholepunch marker a proxy assigned this pack's server; null seals HOLEPUNCH lanes under AutoModpack's own
 		public List<String> approvedOrigins; // formatted origins the player allowed to serve this pack; origin always stays among them
 		public transient String expectedFingerprint; // runtime-only exact certificate pin bound to origin
+		public transient String expectedSigningFingerprint; // runtime-only Server fingerprint every /head.sig must verify under
 
 		public ConnectionInfo() {}
 
@@ -156,14 +157,34 @@ public class ConnectionJsons {
 		}
 	}
 
-	/** Why an origin is pinned; the vocabulary of {@link CertificateTrustEntry#reason}. */
+	/** {@code known-signers.json}: the Server fingerprint pinned per origin, keyed exactly like {@code known-hosts.json}, under its own lock. */
+	public static class KnownSignersFields {
+		public Map<String, SignerTrustEntry> hosts = new HashMap<>();
+	}
+
+	public static class SignerTrustEntry {
+		public String fingerprint;
+		public String suite;
+		public String reason;
+
+		public SignerTrustEntry() {}
+
+		public SignerTrustEntry(String fingerprint, String suite, String reason) {
+			this.fingerprint = fingerprint;
+			this.suite = suite;
+			this.reason = reason;
+		}
+	}
+
+	/** Why an origin is pinned; the vocabulary of {@link CertificateTrustEntry#reason} and {@link SignerTrustEntry#reason}. RATCHET: a signed head verified over a bound lane. */
 	public enum Reason {
-		ADDRESS_PIN, TOFU, SEED
+		ADDRESS_PIN, TOFU, SEED, RATCHET
 	}
 
 	public static class KnownHostsBootstrapFields {
 		public String origin;
 		public String fingerprint;
+		public String signingFingerprint;
 		public String modpackId;
 		public String endpoint;
 		public ModpackConnectionMode connectionMode;

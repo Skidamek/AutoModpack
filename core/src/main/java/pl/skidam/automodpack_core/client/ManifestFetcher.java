@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.NoRouteToHostException;
@@ -11,9 +12,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.cert.CertificateEncodingException;
-import java.security.cert.X509Certificate;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -40,10 +43,14 @@ import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
+import pl.skidam.automodpack_core.protocol.LaneTrust;
+import pl.skidam.automodpack_core.protocol.ManualVerify;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
+import pl.skidam.automodpack_core.protocol.SigningPinMismatchException;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.signing.HeadSignature;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -141,7 +148,7 @@ public final class ManifestFetcher {
 		CompletableFuture<ManifestFetchResult> fetch = DownloadClient
 				.createAsync(
 						connectionInfo, secret == null ? null : secret.secret(),
-						manualValidationCallbackAsync(connectionInfo, allowAskingUser))
+						manualValidationCallbackAsync(storage, connectionInfo, allowAskingUser))
 				.thenCompose(transport -> {
 					abandonment.opened.set(transport);
 					return fetchModpackContentAsync(
@@ -205,13 +212,107 @@ public final class ManifestFetcher {
 	private static CompletableFuture<GenerationJsons.HeadDocumentFields> fetchModpackContentAsync(
 			ClientStorage storage,
 			ConnectionJsons.ConnectionInfo connectionInfo,
-			PackTransport transport,
+			DownloadClient transport,
 			String selectedModpackId) {
+		return fetchSignedContent(storage, connectionInfo, transport, selectedModpackId, true)
+				.exceptionallyCompose(error -> {
+					if (!(Throwables.unwrap(error) instanceof PackUpdatingException)) {
+						return CompletableFuture.failedFuture(error);
+					}
+					LOGGER.warn(
+							"The signed head from {} disagrees with the head or journal it served; fetching all three again without validators",
+							connectionInfo.endpoint.getHostString());
+					return fetchSignedContent(storage, connectionInfo, transport, selectedModpackId, false);
+				});
+	}
+
+	/**
+	 * One attempt under the content rule. {@code /head.sig} leads and is judged before any head byte is requested: under
+	 * a signing pin it must verify under exactly that key, or the attempt is an identity mismatch and nothing is
+	 * downloaded. A verified signature then vouches for the head and journal by SHA-256 before either reaches a mirror.
+	 * The first attempt may use validators; the second, after a hash skew, fetches all three unconditionally.
+	 */
+	private static CompletableFuture<GenerationJsons.HeadDocumentFields> fetchSignedContent(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			DownloadClient transport,
+			String selectedModpackId,
+			boolean firstAttempt) {
+		String pin = transport.signingPin();
+		DownloadClient.HeadSignatureFetch initial = firstAttempt ? transport.consumeInitialHeadSignature() : null;
+		CompletableFuture<DownloadClient.HeadSignatureFetch> headSignature = initial != null
+				? CompletableFuture.completedFuture(initial)
+				: fetchHeadSignature(transport);
+		return headSignature.thenCompose(fetch -> {
+			HeadSignature signature;
+			try {
+				signature = judgeSignature(connectionInfo, pin, fetch);
+			} catch (SigningPinMismatchException mismatch) {
+				return CompletableFuture.failedFuture(mismatch);
+			}
+			SignedHead signed = signature == null ? null
+					: new SignedHead(signature, pin != null, fetch.lane(), firstAttempt);
+			return fetchContent(storage, connectionInfo, transport, selectedModpackId, firstAttempt, signed);
+		});
+	}
+
+	/** What one verified {@code /head.sig} asks of the head and journal it travelled with. */
+	private record SignedHead(HeadSignature signature, boolean required, LaneTrust lane, boolean firstAttempt) {}
+
+	private static CompletableFuture<DownloadClient.HeadSignatureFetch> fetchHeadSignature(DownloadClient transport) {
+		return transport.fetchHeadSignature().exceptionallyCompose(error -> {
+			if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
+			LOGGER.debug("The head signature fetch lost its lane; fetching it again on a fresh one", error);
+			return transport.fetchHeadSignature();
+		});
+	}
+
+	/**
+	 * The identity half of the content rule. With a signing pin, a missing, malformed, unverifiable or foreign
+	 * {@code /head.sig} is an identity mismatch. Without one, the signature is optional: an rc.8 server serves none, and
+	 * an invalid one is ignored, exactly as before signing existed. Returns the verified signature, or null.
+	 */
+	static HeadSignature judgeSignature(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			String pin,
+			DownloadClient.HeadSignatureFetch fetch) throws SigningPinMismatchException {
+		String origin = AddressHelpers.formatAddress(connectionInfo.origin);
+		if (fetch.body() == null) {
+			if (pin != null) {
+				throw new SigningPinMismatchException(origin, pin, null, "the server published no signed head");
+			}
+			return null;
+		}
+		HeadSignature signature;
+		try {
+			signature = HeadSignature.parse(fetch.body());
+		} catch (GeneralSecurityException invalid) {
+			if (pin != null) {
+				throw new SigningPinMismatchException(
+						origin, pin, null, "its signed head is invalid: " + invalid.getMessage());
+			}
+			LOGGER.warn("Ignoring the invalid signed head from {}: {}", origin, invalid.getMessage());
+			return null;
+		}
+		if (pin != null && !pin.equals(signature.fingerprint())) {
+			throw new SigningPinMismatchException(
+					origin, pin, signature.fingerprint(), "its signed head names a different key");
+		}
+		return signature;
+	}
+
+	private static CompletableFuture<GenerationJsons.HeadDocumentFields> fetchContent(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			PackTransport transport,
+			String selectedModpackId,
+			boolean conditional,
+			SignedHead signed) {
 		final HostValidatorCache validators = HostValidatorCache.load(storage);
 		final InetSocketAddress endpoint = connectionInfo.endpoint;
 		final String headExpected;
 		final String journalExpected;
-		if (selectedModpackId != null) {
+		if (selectedModpackId != null && conditional) {
 			String head = null;
 			String journal = null;
 			try {
@@ -248,7 +349,7 @@ public final class ManifestFetcher {
 				.thenComposeAsync(
 						fetch -> applyFetchedHead(
 								storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected,
-								journalFetched, fetch, validators),
+								journalFetched, fetch, validators, signed),
 						DownloadClient.NET_EXECUTOR)
 				.exceptionallyCompose(error -> {
 					if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
@@ -259,7 +360,7 @@ public final class ManifestFetcher {
 							fetch -> applyFetchedHead(
 									storage, connectionInfo, transport, selectedModpackId, headExpected,
 									journalExpected, fetchJournal(transport, storage, journalConditional), fetch,
-									validators),
+									validators, signed),
 							DownloadClient.NET_EXECUTOR);
 				})
 				.whenComplete((ignored, error) -> {
@@ -299,8 +400,9 @@ public final class ManifestFetcher {
 				break;
 			}
 		}
-		boolean laneLoss = cause instanceof IOException && !(cause instanceof ConnectException)
-				&& !(cause instanceof UnknownHostException) && !(cause instanceof NoRouteToHostException)
+		boolean laneLoss = cause instanceof IOException && !(cause instanceof PackUpdatingException)
+				&& !(cause instanceof ConnectException) && !(cause instanceof UnknownHostException)
+				&& !(cause instanceof NoRouteToHostException)
 				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.UNAUTHORIZED
 				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.MISSING;
 		return new Failure(unreachable, laneLoss);
@@ -354,8 +456,114 @@ public final class ManifestFetcher {
 		}
 	}
 
-	/** Applies one head fetch answer: parses the served or mirrored document, writes a fresh fetch through to the mirror, then syncs the journal vouch. */
+	/**
+	 * The hash half of the content rule, run before any mirror write: a verified signature must vouch for the exact head
+	 * and journal bytes (served, or the mirror's when a validator matched). A skew on the first attempt asks for one
+	 * unconditional refetch; on the second it is "the pack is being updated" when the pin requires the signature, and
+	 * otherwise only costs the ratchet. A pinless signature that vouches over a BOUND lane pins its key (the ratchet).
+	 */
 	private static CompletableFuture<GenerationJsons.HeadDocumentFields> applyFetchedHead(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			PackTransport transport,
+			String selectedModpackId,
+			String headExpected,
+			String journalExpected,
+			CompletableFuture<DocumentFetch> journalFetched,
+			DocumentFetch fetch,
+			HostValidatorCache validators,
+			SignedHead signed) {
+		if (signed == null) {
+			return applyVerifiedHead(
+					storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected,
+					journalFetched, fetch, validators);
+		}
+		CompletableFuture<DocumentFetch> requested = journalFetched;
+		if (requested == null) {
+			requested = fetchJournal(
+					transport, storage,
+					journalExpected == null ? null
+							: new DocumentConditional(
+									journalExpected,
+									validators.get(connectionInfo.endpoint, GenerationHosting.JOURNAL_KEY)));
+		}
+		CompletableFuture<DocumentFetch> journal = requested;
+		return journal.handle((journalFetch, journalError) -> {
+			if (journalError != null) {
+				// Without a journal nothing can vouch; a pinless signature leaves the old tolerance in charge.
+				if (signed.required()) {
+					return CompletableFuture.<GenerationJsons.HeadDocumentFields>failedFuture(journalError);
+				}
+				return applyVerifiedHead(
+						storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected, journal,
+						fetch, validators);
+			}
+			boolean vouched;
+			try {
+				Path head = fetch.unchanged() && fetch.path() == null ? storage.historyHeadFile(selectedModpackId)
+						: storage.modpackContentTempFile();
+				Path journalBytes = journalFetch.unchanged() && journalFetch.path() == null
+						? storage.historyJournalFile(selectedModpackId)
+						: journalFetch.path();
+				vouched = sha256Hex(head).equals(signed.signature().headSha256())
+						&& sha256Hex(journalBytes).equals(signed.signature().journalSha256());
+			} catch (IOException | RuntimeException e) {
+				deleteJournalTemp(journalFetch.path());
+				return CompletableFuture.<GenerationJsons.HeadDocumentFields>failedFuture(e);
+			}
+			if (!vouched) {
+				deleteJournalTemp(journalFetch.path());
+				if (signed.firstAttempt() || signed.required()) {
+					return CompletableFuture.<GenerationJsons.HeadDocumentFields>failedFuture(
+							new PackUpdatingException(AddressHelpers.formatAddress(connectionInfo.origin)));
+				}
+				LOGGER.warn(
+						"The signed head from {} still disagrees with the served head or journal; not pinning its key",
+						connectionInfo.endpoint.getHostString());
+			} else if (!signed.required() && signed.lane() == LaneTrust.BOUND) {
+				ratchet(storage, connectionInfo, signed.signature());
+			}
+			return applyVerifiedHead(
+					storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected,
+					CompletableFuture.completedFuture(journalFetch), fetch, validators);
+		}).thenCompose(next -> next);
+	}
+
+	/** A signed head that vouched over a BOUND lane pins its key for the origin: from here on every fetch must verify under it. */
+	private static void ratchet(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			HeadSignature signature) {
+		try {
+			OriginPins.saveSigner(
+					storage, connectionInfo.origin, signature.fingerprint(), ConnectionJsons.Reason.RATCHET);
+			LOGGER.info(
+					"Pinned Server fingerprint {} for {}", NetUtils.shortenFingerprint(signature.fingerprint()),
+					AddressHelpers.formatAddress(connectionInfo.origin));
+		} catch (IOException e) {
+			// The ratchet is a strengthening, never a gate: this fetch stays as safe as it was without it.
+			LOGGER.warn(
+					"Could not save the Server fingerprint for {}", AddressHelpers.formatAddress(connectionInfo.origin),
+					e);
+		}
+	}
+
+	private static String sha256Hex(Path file) throws IOException {
+		MessageDigest digest;
+		try {
+			digest = MessageDigest.getInstance("SHA-256");
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("every JDK ships SHA-256", e);
+		}
+		try (InputStream in = Files.newInputStream(file)) {
+			byte[] buffer = new byte[64 * 1024];
+			for (int read; (read = in.read(buffer)) > 0;) digest.update(buffer, 0, read);
+		}
+		return HexFormat.of().formatHex(digest.digest());
+	}
+
+	/** Applies one head fetch answer: parses the served or mirrored document, writes a fresh fetch through to the mirror, then syncs the journal vouch. */
+	private static CompletableFuture<GenerationJsons.HeadDocumentFields> applyVerifiedHead(
 			ClientStorage storage,
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			PackTransport transport,
@@ -479,34 +687,52 @@ public final class ManifestFetcher {
 		}, DownloadClient.NET_EXECUTOR);
 	}
 
-	static Function<X509Certificate, CompletableFuture<Boolean>> manualValidationCallbackAsync(
+	/**
+	 * The player's Verify step for one unvouched certificate: a stored pin for exactly this certificate answers at once;
+	 * otherwise the player compares the offered fingerprint, and accepting saves the certificate pin plus the Server
+	 * fingerprint when the step offered one.
+	 */
+	static Function<ManualVerify, CompletableFuture<Boolean>> manualValidationCallbackAsync(
+			ClientStorage storage,
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			boolean allowAskingUser) {
 		String originHost = connectionInfo.origin.getHostString();
-		return certificate -> {
-			String fingerprint;
-			try {
-				fingerprint = NetUtils.getFingerprint(certificate);
-			} catch (CertificateEncodingException e) {
-				return CompletableFuture.completedFuture(false);
-			}
-			if (CertificateTrustStore.matches(connectionInfo.origin, fingerprint)) {
+		return verify -> {
+			if (storedPinMatches(storage, connectionInfo.origin, verify.certificateFingerprint())) {
 				return CompletableFuture.completedFuture(true);
 			}
 
 			LOGGER.warn(
 					"First contact with AutoModpack endpoint {}:{} for Minecraft server {}: its certificate {} must be trusted by the player or a published fingerprint",
 					connectionInfo.endpoint.getHostString(), connectionInfo.endpoint.getPort(), originHost,
-					fingerprint);
-			if (allowAskingUser) return askUserAboutCertificateAsync(connectionInfo, fingerprint);
+					verify.certificateFingerprint());
+			if (allowAskingUser) return askUserAboutCertificateAsync(storage, connectionInfo, verify);
 
 			return CompletableFuture.completedFuture(false);
 		};
 	}
 
-	private static CompletableFuture<Boolean> askUserAboutCertificateAsync(
+	private static boolean storedPinMatches(ClientStorage storage, InetSocketAddress origin, String fingerprint) {
+		if (storage == null) return CertificateTrustStore.matches(origin, fingerprint);
+		try {
+			ConnectionJsons.CertificateTrustEntry entry = OriginTrustStore.get(storage, origin);
+			return entry != null && fingerprint.equals(entry.fingerprint);
+		} catch (IOException e) {
+			throw new ConfigTools.ConfigException("Failed to load certificate trust", e);
+		}
+	}
+
+	/** The advertise probe's Verify step, keyed to the current game directory's storage. */
+	static Function<ManualVerify, CompletableFuture<Boolean>> manualValidationCallbackAsync(
 			ConnectionJsons.ConnectionInfo connectionInfo,
-			String fingerprint) {
+			boolean allowAskingUser) {
+		return manualValidationCallbackAsync(null, connectionInfo, allowAskingUser);
+	}
+
+	private static CompletableFuture<Boolean> askUserAboutCertificateAsync(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			ManualVerify verify) {
 		String originHost = connectionInfo.origin.getHostString();
 		LOGGER.info(
 				"Asking user to verify certificate for Minecraft server {} from AutoModpack endpoint {}:{}", originHost,
@@ -520,7 +746,15 @@ public final class ManifestFetcher {
 		CompletableFuture<Boolean> result = new CompletableFuture<>();
 		Runnable trustAction = () -> {
 			LOGGER.info("Certificate trust accepted by the player for {}", originHost);
-			CertificateTrustStore.save(connectionInfo.origin, fingerprint, ConnectionJsons.Reason.TOFU);
+			if (storage == null) {
+				CertificateTrustStore.saveVerified(connectionInfo.origin, verify);
+			} else {
+				try {
+					OriginPins.saveVerified(storage, connectionInfo.origin, verify);
+				} catch (IOException e) {
+					throw new ConfigTools.ConfigException("Failed to save certificate trust", e);
+				}
+			}
 			result.complete(true);
 		};
 		Runnable cancelAction = () -> {
@@ -528,7 +762,8 @@ public final class ManifestFetcher {
 			result.completeExceptionally(new CertificateTrustCancelledException());
 		};
 		ScreenManager.validation(
-				fingerprint, AddressHelpers.formatAddress(connectionInfo.origin), trustAction, cancelAction);
+				verify.displayedFingerprint(), verify.acceptedFingerprints(),
+				AddressHelpers.formatAddress(connectionInfo.origin), trustAction, cancelAction);
 		return result;
 	}
 }

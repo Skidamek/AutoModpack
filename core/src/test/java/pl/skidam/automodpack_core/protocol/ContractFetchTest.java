@@ -595,8 +595,8 @@ class ContractFetchTest {
 			assertNotNull(second.transport());
 		}
 		assertEquals(
-				afterFirst + 2, server.requests.size(),
-				"a stored route recheck makes one conditional head request and one pipelined journal fetch");
+				afterFirst + 3, server.requests.size(),
+				"a stored route recheck makes one signature probe, one conditional head request and one pipelined journal fetch");
 	}
 
 	@Test
@@ -681,7 +681,7 @@ class ContractFetchTest {
 		assertEquals(
 				new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID)));
 		assertEquals(
-				afterFirst + 2, server.requests.size(),
+				afterFirst + 3, server.requests.size(),
 				"requests=" + server.requests + " ifnm=" + server.ifNoneMatchLog);
 		assertTrue(
 				server.ifNoneMatchLog.stream().anyMatch(value -> value.contains(TlsPeer.foreignEtag(headBytes))),
@@ -704,14 +704,14 @@ class ContractFetchTest {
 		assertEquals(
 				new String(newHeadBytes, StandardCharsets.UTF_8),
 				Files.readString(storage.historyHeadFile(MODPACK_ID)));
-		assertEquals(afterSecond + 2, server.requests.size(), "a changed generation must be served, not 304'd");
+		assertEquals(afterSecond + 3, server.requests.size(), "a changed generation must be served, not 304'd");
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(newHead), null));
 		int afterThird = server.requests.size();
 		var fourth = ManifestFetcher
 				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
 				.get(20, TimeUnit.SECONDS);
 		assertTrue(fourth.successful(), () -> "fourth fetch failed: " + fourth.failure());
-		assertEquals(afterThird + 2, server.requests.size());
+		assertEquals(afterThird + 3, server.requests.size());
 		var lastTwo = server.ifNoneMatchLog.subList(server.ifNoneMatchLog.size() - 2, server.ifNoneMatchLog.size());
 		assertTrue(
 				lastTwo.get(0).contains(TlsPeer.foreignEtag(newHeadBytes)),

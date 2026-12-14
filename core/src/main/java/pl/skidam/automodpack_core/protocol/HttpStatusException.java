@@ -49,6 +49,16 @@ public final class HttpStatusException extends IOException {
 						+ (wait > 0 ? "; Retry-After " + wait + " ms" : ""));
 	}
 
+	/**
+	 * A 401 to a request sent without the session's download secret, because the lane could not bind to the origin's
+	 * identity: the server requires a secret AutoModpack will only send to a verified server.
+	 */
+	public static HttpStatusException secretWithheld() {
+		return new HttpStatusException(
+				401, Verdict.UNAUTHORIZED, -1,
+				"The server requires the download secret, but AutoModpack did not send it because this connection's TLS certificate is not trusted for the server and the signed head does not name it");
+	}
+
 	/** A 2xx answer that does not resume at the stored partial's end. */
 	public static HttpStatusException staleResume(int status) {
 		return new HttpStatusException(

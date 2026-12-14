@@ -135,6 +135,8 @@ final class TlsPeer implements AutoCloseable {
 	final Map<String, byte[]> store = new ConcurrentHashMap<>();
 	final Map<String, String> redirects = new ConcurrentHashMap<>();
 	final List<String> requests = new CopyOnWriteArrayList<>();
+	/** Every parsed request head in arrival order, Authorization included, so a test can prove which requests carried the secret. */
+	final List<Request> requestLog = new CopyOnWriteArrayList<>();
 	final List<String> ifNoneMatchLog = new CopyOnWriteArrayList<>();
 	/** Every served object range as [start, end], so transfer tests can prove exact byte coverage. */
 	final List<long[]> ranges = new CopyOnWriteArrayList<>();
@@ -143,8 +145,6 @@ final class TlsPeer implements AutoCloseable {
 	final CompletableFuture<String> firstAuthorization = new CompletableFuture<>();
 	final AtomicBoolean sawAcceptEncoding = new AtomicBoolean();
 	final AtomicBoolean lastResponseZstd = new AtomicBoolean();
-	private final CompletableFuture<Integer> earlyApplicationByte = new CompletableFuture<>();
-	private final AtomicBoolean probeFirstByte = new AtomicBoolean();
 	private final AtomicInteger throttleRemaining = new AtomicInteger();
 	private final AtomicInteger throttleRetryAfterSeconds = new AtomicInteger(1);
 	private final AtomicInteger dropNextObjectRequests = new AtomicInteger();
@@ -235,15 +235,6 @@ final class TlsPeer implements AutoCloseable {
 		return DownloadClient
 				.createAsync(pinnedConnectionInfo(), secret, ignored -> CompletableFuture.completedFuture(false))
 				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
-	}
-
-	/** Arms the header-chain probe a trust test uses: the first accepted lane reads one byte with the transfer timeout. */
-	void probeFirstApplicationByte() {
-		probeFirstByte.set(true);
-	}
-
-	CompletableFuture<Integer> earlyApplicationByte() {
-		return earlyApplicationByte;
 	}
 
 	/** Before its first response the peer waits for this many requests to arrive, proving the client had them all in flight. */
@@ -366,7 +357,6 @@ final class TlsPeer implements AutoCloseable {
 			socket.startHandshake();
 			PushbackInputStream in = new PushbackInputStream(new BufferedInputStream(socket.getInputStream()));
 			BufferedOutputStream out = new BufferedOutputStream(socket.getOutputStream());
-			probeFirstApplicationByte(in, socket);
 			AtomicBoolean answering = new AtomicBoolean();
 			while (!closed && !socket.isClosed()) {
 				Request request;
@@ -378,6 +368,7 @@ final class TlsPeer implements AutoCloseable {
 				if (request == null) return;
 				readRequests.incrementAndGet();
 				requests.add(request.path);
+				requestLog.add(request);
 				if (!firstAuthorization.isDone()) firstAuthorization.complete(request.authorization);
 				if (request.acceptEncoding != null) sawAcceptEncoding.set(true);
 				if (request.ifNoneMatch != null) ifNoneMatchLog.add(request.ifNoneMatch);
@@ -403,20 +394,6 @@ final class TlsPeer implements AutoCloseable {
 			responder.shutdownNow();
 			closeQuietly(socket);
 		}
-	}
-
-	private void probeFirstApplicationByte(PushbackInputStream in, SSLSocket socket) throws IOException {
-		if (!probeFirstByte.compareAndSet(true, false)) return;
-		socket.setSoTimeout(300);
-		int early;
-		try {
-			early = in.read();
-		} catch (SocketTimeoutException none) {
-			early = -1;
-		}
-		earlyApplicationByte.complete(early);
-		if (early >= 0) in.unread(early);
-		socket.setSoTimeout(0);
 	}
 
 	/** Consumes a follow-up request that arrived before this close-framed answer, so close() is a FIN rather than a Windows RST. */
@@ -467,7 +444,10 @@ final class TlsPeer implements AutoCloseable {
 				socket.close();
 				return;
 			}
-			if (requireAuth && !("Bearer " + bearerSecret).equals(request.authorization)) {
+			// The signed head and the advertisement are unauthenticated on a real host, whatever the secret policy.
+			boolean open = request.path.equals("/head.sig") || request.path.equals("/advertise")
+					|| request.path.equals("/advertise.sig");
+			if (requireAuth && !open && !("Bearer " + bearerSecret).equals(request.authorization)) {
 				respond(out, "401 Unauthorized", new byte[0], "Connection: close");
 				socket.close();
 				return;
@@ -502,7 +482,11 @@ final class TlsPeer implements AutoCloseable {
 		if (location != null) return Response.status("302 Found", "Location: " + location);
 		String key = routeKey(request.path());
 		byte[] content = key == null ? null : store.get(key);
-		if (content == null) return Response.status("404 Not Found");
+		if (content == null) {
+			// A close-framed host ends the connection after every answer, and announces it on a framed one.
+			boolean closing = request.object() ? closeFramedObjects : closeFramedDocuments;
+			return closing ? Response.status("404 Not Found", "Connection: close") : Response.status("404 Not Found");
+		}
 		if (request.object() && throttleRemaining.getAndDecrement() > 0) {
 			return Response.status("503 Service Unavailable", "Retry-After: " + throttleRetryAfterSeconds.get());
 		}
@@ -743,7 +727,8 @@ final class TlsPeer implements AutoCloseable {
 		tls.setEnabledProtocols(new String[]{"TLSv1.3"});
 		tls.startHandshake();
 		tls.setSoTimeout(0);
-		return new Connection(tls, plain, secret, hostHeader, DownloadClient.NET_EXECUTOR, onSlotFreed);
+		return new Connection(
+				tls, plain, () -> LaneTrust.BOUND, secret, hostHeader, DownloadClient.NET_EXECUTOR, onSlotFreed);
 	}
 
 	private static SSLContext trustAllContext() throws Exception {

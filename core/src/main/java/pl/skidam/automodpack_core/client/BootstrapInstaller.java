@@ -65,10 +65,10 @@ public final class BootstrapInstaller {
 		ConnectionJsons.CertificateTrustEntry previousTrust;
 		try {
 			previousTrust = OriginTrustStore.get(storage, bootstrap.origin());
-			if (bootstrap.hasFingerprint()) {
-				OriginTrustStore.save(
-						storage, bootstrap.origin(), new ConnectionJsons.CertificateTrustEntry(
-								bootstrap.fingerprint(), ConnectionJsons.Reason.SEED.name()));
+			if (bootstrap.statesPins()) {
+				OriginPins.replace(
+						storage, bootstrap.origin(), bootstrap.fingerprint(), bootstrap.signingFingerprint(),
+						ConnectionJsons.Reason.SEED);
 			}
 			if (bootstrap.installsModpack()) {
 				previousConnection = ConnectionStore.getConnection(storage, bootstrap.modpackId());
@@ -92,6 +92,11 @@ public final class BootstrapInstaller {
 			throw new ConfigTools.ConfigException("Failed to import bootstrap connection state", e);
 		}
 
+		if (bootstrap.hasSigningFingerprint()) {
+			LOGGER.info(
+					"Imported seeded Server fingerprint for origin {} ({})", originKey,
+					NetUtils.shortenFingerprint(bootstrap.signingFingerprint()));
+		}
 		if (bootstrap.hasFingerprint()) {
 			if (previousTrust == null) {
 				LOGGER.info(

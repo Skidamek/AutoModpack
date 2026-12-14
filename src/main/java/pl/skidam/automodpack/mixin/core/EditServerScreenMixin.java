@@ -59,7 +59,7 @@ public abstract class EditServerScreenMixin extends Screen {
 		original.call();
 		var origin = toOrigin(serverData.ip);
 		var trust = CertificateTrustStore.get(origin);
-		if (trust == null) return;
+		if (trust == null && CertificateTrustStore.getSigningFingerprint(origin) == null) return;
 		pinRemoveArmed = false;
 
 		Button button = VersionedScreen.buttonWidget(width / 2 - 100, height / 2 + 105, 200, 20,
@@ -90,8 +90,10 @@ public abstract class EditServerScreenMixin extends Screen {
 	@ModifyExpressionValue(method = "onAdd", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/EditBox;getValue()Ljava/lang/String;", ordinal = 1))
 	private String automodpack$importPin(String address) {
 		ServerAddressPin.Parsed parsed = ServerAddressPin.parse(address);
-		if (parsed.hasPin()) {
-			CertificateTrustStore.save(toOrigin(parsed.address()), parsed.fingerprint(), ConnectionJsons.Reason.ADDRESS_PIN);
+		if (parsed.fingerprint() != null || parsed.signingFingerprint() != null) {
+			CertificateTrustStore.replace(
+					toOrigin(parsed.address()), parsed.fingerprint(), parsed.signingFingerprint(),
+					ConnectionJsons.Reason.ADDRESS_PIN);
 		}
 		return parsed.address();
 	}

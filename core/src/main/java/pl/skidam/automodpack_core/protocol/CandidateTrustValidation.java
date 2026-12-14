@@ -20,10 +20,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.function.Function;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -34,12 +31,12 @@ import javax.net.ssl.TrustManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.utils.Throwables;
-
 /**
  * The trust ladder: a saved pin is law; an unrevoked CA chain covering the typed host accepts before any DNS; a
  * published DNSSEC fingerprint decides what the CAs did not cover; the player decides the rest. A CA vouch or record is
- * never stored; acceptance pins the leaf into the session, so later handshakes pass without asking again.
+ * never stored; acceptance pins the leaf into the session, so later handshakes pass without asking again. When the
+ * origin's signing pin is known, a leaf nothing vouched for stays up {@link LaneTrust#UNBOUND} instead: its content is
+ * verified by the signed head, and it never carries the download secret.
  */
 public final class CandidateTrustValidation {
 	private static final Logger LOGGER = LogManager.getLogger(CandidateTrustValidation.class);
@@ -50,7 +47,12 @@ public final class CandidateTrustValidation {
 			CustomizableTrustManager.SessionTrust sessionTrust,
 			String originHost,
 			String endpointHost,
-			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback) {}
+			boolean playerDecides) {}
+
+	/** Where the ladder left one live lane: bound to the origin's identity, up but unbound, or waiting on the player's Verify step. */
+	public enum Verdict {
+		BOUND, UNBOUND, PLAYER
+	}
 
 	private CandidateTrustValidation() {}
 
@@ -84,7 +86,7 @@ public final class CandidateTrustValidation {
 		}
 	}
 
-	public static CompletableFuture<Void> validate(Candidate candidate) {
+	public static CompletableFuture<Verdict> validate(Candidate candidate) {
 		CustomizableTrustManager trustManager = candidate.trustManager();
 		CustomizableTrustManager.SessionTrust sessionTrust = candidate.sessionTrust();
 		if (sessionTrust.isRevoked()) {
@@ -103,18 +105,18 @@ public final class CandidateTrustValidation {
 					acceptable = false;
 				}
 			}
-			if (!acceptable) {
-				candidate.socket().getSession().invalidate();
-				closeQuietly(candidate.socket());
-				return CompletableFuture
-						.failedFuture(new IOException("Resumed a TLS session the trust ladder did not accept"));
-			}
-			return CompletableFuture.completedFuture(null);
+			if (acceptable) return CompletableFuture.completedFuture(Verdict.BOUND);
+			// An unbound lane's session resumes unbound: resumption never reaches the accepted set.
+			if (sessionTrust.signingPin() != null) return CompletableFuture.completedFuture(Verdict.UNBOUND);
+			candidate.socket().getSession().invalidate();
+			closeQuietly(candidate.socket());
+			return CompletableFuture
+					.failedFuture(new IOException("Resumed a TLS session the trust ladder did not accept"));
 		}
 
 		if (trustManager.isPinMatched(candidate.socket())) {
 			trustManager.forget(candidate.socket());
-			return CompletableFuture.completedFuture(null);
+			return CompletableFuture.completedFuture(Verdict.BOUND);
 		}
 
 		X509Certificate certificate = trustManager.getDeferredCertificate(candidate.socket());
@@ -126,8 +128,12 @@ public final class CandidateTrustValidation {
 	}
 
 	/** The ladder over one deferred certificate: pin, then CA vouch for the typed origin, then record, then player. */
-	private static CompletableFuture<Void> judge(Candidate candidate, X509Certificate certificate) {
+	private static CompletableFuture<Verdict> judge(Candidate candidate, X509Certificate certificate) {
 		if (candidate.sessionTrust().isRevoked()) return reject(candidate, revokedByCa());
+		// A changed leaf under a known signing pin is a TLS change, not an identity change: the signed head decides.
+		if (candidate.sessionTrust().hasConfiguredPin() && candidate.sessionTrust().signingPin() != null) {
+			return CompletableFuture.completedFuture(Verdict.UNBOUND);
+		}
 		if (candidate.sessionTrust().hasConfiguredPin()) {
 			try {
 				return reject(candidate, candidate.sessionTrust().mismatch(certificate));
@@ -138,52 +144,78 @@ public final class CandidateTrustValidation {
 		CertificateException deferredFailure = candidate.trustManager().getDeferredFailure(candidate.socket());
 		return vouch(
 				certificate, peerChain(candidate), deferredFailure, candidate.originHost(), candidate.endpointHost(),
-				candidate.sessionTrust()::revoke).thenCompose(vouch -> switch (vouch.kind()) {
-					case CA ->
-						accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
-					case RECORD -> accept(
-							candidate, certificate,
-							"it matches the published DNSSEC fingerprint for " + candidate.originHost());
-					case REVOKED -> reject(candidate, revokedByCa());
-					case RECORD_MISMATCH -> {
-						try {
-							yield reject(candidate, candidate.sessionTrust().mismatch(certificate));
-						} catch (CertificateEncodingException e) {
-							yield reject(
-									candidate, new IOException("Failed to validate the DNSSEC-pinned certificate", e));
-						}
-					}
-					case RECORD_MISCONFIGURED -> reject(
-							candidate,
-							new IOException(
-									"Invalid DNSSEC AutoModpack fingerprint for " + candidate.originHost() + ": "
-											+ vouch.detail()));
-					case NONE -> requestManualTrust(candidate, certificate);
-				});
+				candidate.sessionTrust()::revoke).thenCompose(vouch -> resolveVouch(candidate, certificate, vouch));
+	}
+
+	/** Turns a post-pin vouch into the lane verdict: a known signing pin lets a stale DNS record fall through to {@link Verdict#UNBOUND}. */
+	static CompletableFuture<Verdict> resolveVouch(Candidate candidate, X509Certificate certificate, Vouch vouch) {
+		return switch (vouch.kind()) {
+			case CA -> accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
+			case RECORD -> {
+				candidate.sessionTrust().adoptSigningPin(vouch.signingPin());
+				yield accept(
+						candidate, certificate,
+						"it matches the published DNSSEC fingerprint for " + candidate.originHost());
+			}
+			case REVOKED -> reject(candidate, revokedByCa());
+			case RECORD_MISMATCH -> {
+				candidate.sessionTrust().adoptSigningPin(vouch.signingPin());
+				if (candidate.sessionTrust().signingPin() != null) {
+					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
+				}
+				try {
+					yield reject(candidate, candidate.sessionTrust().mismatch(certificate));
+				} catch (CertificateEncodingException e) {
+					yield reject(candidate, new IOException("Failed to validate the DNSSEC-pinned certificate", e));
+				}
+			}
+			case RECORD_MISCONFIGURED -> {
+				if (candidate.sessionTrust().signingPin() != null) {
+					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
+				}
+				yield reject(
+						candidate,
+						new IOException(
+								"Invalid DNSSEC AutoModpack fingerprint for " + candidate.originHost() + ": "
+										+ vouch.detail()));
+			}
+			case NONE -> {
+				candidate.sessionTrust().adoptSigningPin(vouch.signingPin());
+				if (candidate.sessionTrust().signingPin() != null) {
+					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
+				}
+				if (candidate.playerDecides()) yield CompletableFuture.completedFuture(Verdict.PLAYER);
+				CertificateException failure = candidate.trustManager().getDeferredFailure(candidate.socket());
+				yield reject(candidate, failure == null ? new IOException("Certificate is not trusted") : failure);
+			}
+		};
 	}
 
 	private static CertificateRejectedException revokedByCa() {
 		return new CertificateRejectedException(CertificateRejectedException.Reason.CA_REVOCATION);
 	}
 
-	private static CompletableFuture<Void> accept(Candidate candidate, X509Certificate certificate, String because) {
+	private static CompletableFuture<Verdict> accept(Candidate candidate, X509Certificate certificate, String because) {
 		try {
 			candidate.sessionTrust().accept(certificate);
 		} catch (CertificateException e) {
 			return reject(candidate, new IOException("Cannot fingerprint the vouched certificate", e));
 		}
 		LOGGER.info("Trusting the certificate from {} because {}", candidate.endpointHost(), because);
-		return CompletableFuture.completedFuture(null);
+		return CompletableFuture.completedFuture(Verdict.BOUND);
 	}
 
-	/** What a ladder step after the pin concluded about a certificate nobody pinned; {@code detail} carries a misconfigured record's reason. */
-	record Vouch(Kind kind, String detail) {
+	/**
+	 * What a ladder step after the pin concluded about a certificate nobody pinned; {@code detail} carries a misconfigured
+	 * record's reason, and {@code signingPin} the DNSSEC {@code amp2} fingerprint the record step found, if any.
+	 */
+	record Vouch(Kind kind, String detail, String signingPin) {
 		enum Kind {
 			CA, RECORD, NONE, REVOKED, RECORD_MISMATCH, RECORD_MISCONFIGURED
 		}
 
 		static Vouch of(Kind kind) {
-			return new Vouch(kind, null);
+			return new Vouch(kind, null, null);
 		}
 	}
 
@@ -220,13 +252,17 @@ public final class CandidateTrustValidation {
 	private static CompletableFuture<Vouch> record(X509Certificate certificate, String originHost) {
 		return DnsPinResolver.resolvePinAsync(originHost).thenApply(result -> {
 			if (result instanceof DnsPinResolver.Misconfigured misconfigured) {
-				return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason());
+				return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason(), null);
 			}
 			if (!(result instanceof DnsPinResolver.Authoritative authoritative)) return Vouch.of(Vouch.Kind.NONE);
+			String signingPin = authoritative.signingFingerprint();
+			// An amp2-only record names the signing key and says nothing about the certificate.
+			if (authoritative.fingerprint() == null) return new Vouch(Vouch.Kind.NONE, null, signingPin);
 			try {
-				return Vouch.of(
+				return new Vouch(
 						authoritative.fingerprint().equals(getFingerprint(certificate)) ? Vouch.Kind.RECORD
-								: Vouch.Kind.RECORD_MISMATCH);
+								: Vouch.Kind.RECORD_MISMATCH,
+						null, signingPin);
 			} catch (CertificateEncodingException e) {
 				return Vouch.of(Vouch.Kind.RECORD_MISMATCH);
 			}
@@ -381,44 +417,6 @@ public final class CandidateTrustValidation {
 				&& origin.length() > remainder.length();
 	}
 
-	private static CompletableFuture<Void> requestManualTrust(Candidate candidate, X509Certificate certificate) {
-		if (candidate.trustCallback() == null) {
-			CertificateException failure = candidate.trustManager().getDeferredFailure(candidate.socket());
-			return reject(candidate, failure == null ? new IOException("Certificate is not trusted") : failure);
-		}
-
-		CompletableFuture<Boolean> decision;
-		try {
-			decision = Objects.requireNonNull(candidate.trustCallback().apply(certificate), "trust callback result");
-		} catch (Exception e) {
-			return reject(candidate, new IOException("Certificate trust callback failed", e));
-		}
-
-		return decision.handle((trusted, error) -> {
-			if (error != null) {
-				closeQuietly(candidate.socket());
-				Throwable cause = Throwables.unwrap(error);
-				if (cause instanceof CertificateTrustCancelledException cancelled) {
-					throw new CompletionException(cancelled);
-				}
-				throw new CompletionException(new IOException("Certificate trust decision failed", cause));
-			}
-			if (!trusted) {
-				candidate.socket().getSession().invalidate();
-				closeQuietly(candidate.socket());
-				throw new CompletionException(
-						new CertificateRejectedException(CertificateRejectedException.Reason.PLAYER));
-			}
-			try {
-				candidate.sessionTrust().accept(certificate);
-				return null;
-			} catch (CertificateException e) {
-				closeQuietly(candidate.socket());
-				throw new CompletionException(e);
-			}
-		});
-	}
-
 	private static X509Certificate[] peerChain(Candidate candidate) {
 		try {
 			Certificate[] peers = candidate.socket().getSession().getPeerCertificates();
@@ -428,7 +426,7 @@ public final class CandidateTrustValidation {
 		}
 	}
 
-	private static CompletableFuture<Void> reject(Candidate candidate, Throwable error) {
+	private static <T> CompletableFuture<T> reject(Candidate candidate, Throwable error) {
 		// The condemned session dies with the verdict, so no later lane can resume past the ladder.
 		candidate.socket().getSession().invalidate();
 		closeQuietly(candidate.socket());

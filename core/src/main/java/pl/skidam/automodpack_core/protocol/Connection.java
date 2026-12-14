@@ -17,6 +17,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateEncodingException;
+import java.security.cert.X509Certificate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -64,6 +67,9 @@ class Connection implements AutoCloseable {
 	private final BufferedOutputStream out;
 	private final byte[] requestLinePrefix;
 	private final byte[] requestLineSuffix;
+	// The download secret's header, written only while the lane reads BOUND; null when the session carries no secret.
+	private final byte[] authorization;
+	private final Supplier<LaneTrust> laneTrust;
 	private final Runnable onSlotFreed;
 	// Guards the queues so order matches socket order; never held across a read or write, so a stopped peer parks only the writer.
 	private final Object gate = new Object();
@@ -74,14 +80,16 @@ class Connection implements AutoCloseable {
 	private boolean readerRunning;
 	private boolean writerRunning;
 	private volatile boolean unhealthy;
+	// A close-framed body is being read: no new request may join this lane, but it is not dead until the body ends, so the pool must not reap it mid-read.
+	private volatile boolean retiring;
 	private final String traceId = Integer.toHexString(System.identityHashCode(this));
 
 	String traceId() {
 		return traceId;
 	}
 
-	Connection(SSLSocket socket, Socket transport, String secret, String hostHeader, Executor executor,
-			Runnable onSlotFreed) throws IOException {
+	Connection(SSLSocket socket, Socket transport, Supplier<LaneTrust> laneTrust, String secret, String hostHeader,
+			Executor executor, Runnable onSlotFreed) throws IOException {
 		if (socket == null || socket.isClosed()) throw new IOException("Server connection is closed");
 		if (transport != null && transport.isClosed()) throw new IOException("Server connection is closed");
 		this.socket = socket;
@@ -91,9 +99,29 @@ class Connection implements AutoCloseable {
 		this.out = new BufferedOutputStream(socket.getOutputStream(), 32 * 1024);
 		this.onSlotFreed = onSlotFreed;
 		this.requestLinePrefix = "GET ".getBytes(StandardCharsets.UTF_8);
-		String authorization = secret == null ? "" : "Authorization: Bearer " + secret + "\r\n";
+		this.laneTrust = laneTrust;
+		this.authorization = secret == null ? null
+				: ("Authorization: Bearer " + secret + "\r\n").getBytes(StandardCharsets.UTF_8);
 		this.requestLineSuffix = (" HTTP/1.1\r\nHost: " + hostHeader + "\r\nUser-Agent: " + NetUtils.userAgent()
-				+ "\r\n" + authorization).getBytes(StandardCharsets.UTF_8);
+				+ "\r\n").getBytes(StandardCharsets.UTF_8);
+	}
+
+	/** The SHA-256 fingerprint of the leaf this lane's TLS peer presented. */
+	String peerLeaf() throws IOException {
+		try {
+			Certificate[] peers = socket.getSession().getPeerCertificates();
+			if (peers.length == 0 || !(peers[0] instanceof X509Certificate leaf)) {
+				throw new IOException("The server presented no X.509 certificate");
+			}
+			return NetUtils.getFingerprint(leaf);
+		} catch (CertificateEncodingException e) {
+			throw new IOException("Cannot fingerprint the server certificate", e);
+		}
+	}
+
+	/** This lane's binding right now: a leaf the session binds later turns every lane on it BOUND. */
+	LaneTrust trust() {
+		return laneTrust.get();
 	}
 
 	boolean isActive() {
@@ -102,7 +130,7 @@ class Connection implements AutoCloseable {
 
 	boolean hasRoom(long debit) {
 		synchronized (gate) {
-			return !unhealthy && unsettledBytes + debit <= PIPELINE_WINDOW_BYTES
+			return !unhealthy && !retiring && unsettledBytes + debit <= PIPELINE_WINDOW_BYTES
 					&& pending.size() < PIPELINE_MAX_REQUESTS;
 		}
 	}
@@ -188,7 +216,7 @@ class Connection implements AutoCloseable {
 		boolean startReader = false;
 		String rejection = null;
 		synchronized (gate) {
-			if (unhealthy) {
+			if (unhealthy || retiring) {
 				rejection = "Server connection is closed";
 			} else if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES) {
 				rejection = "Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget";
@@ -264,7 +292,7 @@ class Connection implements AutoCloseable {
 				flushAfter = writeQueue.isEmpty();
 			}
 			try {
-				writeRequest(request.path, request.headers(), flushAfter);
+				writeRequest(request, flushAfter);
 			} catch (Throwable failure) {
 				synchronized (gate) {
 					writerRunning = false;
@@ -275,10 +303,17 @@ class Connection implements AutoCloseable {
 		}
 	}
 
-	private void writeRequest(String path, String extraHeaders, boolean flush) throws IOException {
+	private void writeRequest(Pending<?> request, boolean flush) throws IOException {
+		String extraHeaders = request.headers();
 		out.write(requestLinePrefix);
-		out.write(path.getBytes(StandardCharsets.UTF_8));
+		out.write(request.path.getBytes(StandardCharsets.UTF_8));
 		out.write(requestLineSuffix);
+		if (authorization != null) {
+			// Decided per request head: only a BOUND lane's request may carry the secret.
+			boolean bound = laneTrust.get() == LaneTrust.BOUND;
+			request.secretWithheld = !bound;
+			if (bound) out.write(authorization);
+		}
 		if (extraHeaders != null) out.write(extraHeaders.getBytes(StandardCharsets.UTF_8));
 		out.write(CRLF);
 		if (flush) out.flush();
@@ -424,6 +459,8 @@ class Connection implements AutoCloseable {
 		private final Deliver<T> deliver;
 		String path;
 		int redirects;
+		// Set by the writer: this head went out without the session's secret because the lane was UNBOUND.
+		volatile boolean secretWithheld;
 
 		Pending(String path, Path destination, IntConsumer chunks, long debit, Supplier<String> headers,
 				Deliver<T> deliver) {
@@ -463,8 +500,7 @@ class Connection implements AutoCloseable {
 		if (head.status() != 200 && head.status() != 206) {
 			discardBody(head);
 			boolean rangeSent = take.offset() > 0 || take.endInclusive() >= 0;
-			request.future
-					.completeExceptionally(HttpStatusException.of(head.status(), rangeSent, retryAfterMillis(head)));
+			request.future.completeExceptionally(statusFailure(request, head, rangeSent));
 			return;
 		}
 		long sliceBytes = take.endInclusive() >= 0 ? take.endInclusive() - take.offset() + 1 : -1;
@@ -562,7 +598,13 @@ class Connection implements AutoCloseable {
 			return;
 		}
 		discardBody(head);
-		request.future.completeExceptionally(HttpStatusException.of(head.status(), false, retryAfterMillis(head)));
+		request.future.completeExceptionally(statusFailure(request, head, false));
+	}
+
+	/** The status verdict; a 401 to a head the writer sent without the withheld secret names why instead of reading as a refused secret. */
+	private static HttpStatusException statusFailure(Pending<?> request, ResponseHead head, boolean rangeSent) {
+		if (head.status() == 401 && request.secretWithheld) return HttpStatusException.secretWithheld();
+		return HttpStatusException.of(head.status(), rangeSent, retryAfterMillis(head));
 	}
 
 	private static boolean isRedirect(ResponseHead head) {
@@ -705,8 +747,9 @@ class Connection implements AutoCloseable {
 			} else if (failPastBytes >= 0) {
 				source = new LimitedBody(source, failPastBytes, true);
 			}
-			if (closeFramed) unhealthy = true;
+			if (closeFramed) retiring = true;
 			transfer(source, destination, writeOffset, chunkCallback, hash, head.contentLength(), tap, truncate);
+			if (closeFramed) unhealthy = true;
 			if (framed instanceof ChunkedBody chunked) chunked.drainToFrameEnd();
 			if (framed instanceof BoundedBody bounded && bounded.remaining() > 0) {
 				if (limited != null && limited.exceeded()) {

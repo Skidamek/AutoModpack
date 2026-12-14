@@ -4,7 +4,10 @@ import java.net.InetSocketAddress;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ModPackets {
-	public record ConnectionAttempt(InetSocketAddress origin, String expectedFingerprint) {}
+	public record ConnectionAttempt(
+			InetSocketAddress origin,
+			String expectedFingerprint,
+			String expectedSigningFingerprint) {}
 
 	private static volatile ConnectionAttempt connectionAttempt;
 	private static final AtomicBoolean loginQueryArrived = new AtomicBoolean();

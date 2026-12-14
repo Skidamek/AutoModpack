@@ -160,7 +160,12 @@ afterEvaluate {
 
 		format("misc") {
 			target(trackedMiscFiles)
-			targetExclude("versions/**", "autotester/uv.lock")
+			// rc.8-known-hosts.json is a byte-exact fixture of what v5.0.0-rc.8 writes, so it keeps rc.8's missing final newline.
+			targetExclude(
+				"versions/**",
+				"autotester/uv.lock",
+				"core/src/test/resources/pl/skidam/automodpack_core/protocol/rc.8-known-hosts.json",
+			)
 			trimTrailingWhitespace()
 			endWithNewline()
 		}

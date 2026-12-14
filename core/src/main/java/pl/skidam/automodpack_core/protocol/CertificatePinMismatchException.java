@@ -8,7 +8,12 @@ public class CertificatePinMismatchException extends CertificateException {
 	private final String presentedFingerprint;
 
 	public CertificatePinMismatchException(String origin, String expectedFingerprint, String presentedFingerprint) {
-		super("Certificate pin mismatch for " + origin);
+		this("Certificate pin mismatch for " + origin, origin, expectedFingerprint, presentedFingerprint);
+	}
+
+	protected CertificatePinMismatchException(String message, String origin, String expectedFingerprint,
+			String presentedFingerprint) {
+		super(message);
 		this.origin = origin;
 		this.expectedFingerprint = expectedFingerprint;
 		this.presentedFingerprint = presentedFingerprint;

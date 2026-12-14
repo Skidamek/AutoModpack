@@ -97,10 +97,10 @@ class HostResolutionTest extends HttpContractFixtures {
 	void aProxyAssignedMarkerSurvivesResolveAndStorage() {
 		InetSocketAddress origin = InetSocketAddress.createUnresolved("play.example.com", 25565);
 		WireJsons.RouteFields route = new WireJsons.RouteFields(ModpackConnectionMode.HOLEPUNCH, null, null);
-		assertNull(AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, route).marker);
+		assertNull(AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, null, route).marker);
 		route.marker = "00112233445566778899";
 		ConnectionJsons.ConnectionInfo resolved = AdvertiseFetcher
-				.resolveAdvertisedConnection(origin, origin, null, route);
+				.resolveAdvertisedConnection(origin, origin, null, null, route);
 		assertEquals("00112233445566778899", resolved.marker);
 		Gson gson = ConfigTools.GSON;
 		assertEquals(
@@ -112,26 +112,27 @@ class HostResolutionTest extends HttpContractFixtures {
 		route.marker = "not hex";
 		assertThrows(
 				IllegalArgumentException.class,
-				() -> AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, route));
+				() -> AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, null, route));
 	}
 
 	@Test
 	void resolveAdvertisedConnectionHandlesDefaultsAndValidation() {
 		InetSocketAddress origin = InetSocketAddress.createUnresolved("play.example.com", 25565);
-		assertNull(AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, null));
+		assertNull(AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, null, null));
 		ConnectionJsons.ConnectionInfo fallback = AdvertiseFetcher.resolveAdvertisedConnection(
-				origin, origin, "fp", new WireJsons.RouteFields(ModpackConnectionMode.HOLEPUNCH, null, null));
+				origin, origin, "fp", null, new WireJsons.RouteFields(ModpackConnectionMode.HOLEPUNCH, null, null));
 		assertEquals("play.example.com", fallback.endpoint.getHostString());
 		assertEquals(25565, fallback.endpoint.getPort());
 		assertEquals("fp", fallback.expectedFingerprint);
 		ConnectionJsons.ConnectionInfo explicit = AdvertiseFetcher.resolveAdvertisedConnection(
-				origin, origin, null, new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 8443));
+				origin, origin, null, null,
+				new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 8443));
 		assertEquals("cdn.example.com", explicit.endpoint.getHostString());
 		assertEquals(8443, explicit.endpoint.getPort());
 		assertThrows(
 				IllegalArgumentException.class,
 				() -> AdvertiseFetcher.resolveAdvertisedConnection(
-						origin, origin, null,
+						origin, origin, null, null,
 						new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 70000)));
 		assertTrue(
 				AdvertiseFetcher.isEssentialRelayHost(InetSocketAddress.createUnresolved("1234.essential-sps", 25565)));

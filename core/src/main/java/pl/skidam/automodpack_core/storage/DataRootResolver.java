@@ -91,6 +91,14 @@ public final class DataRootResolver {
 			return root.resolve("known-hosts.json.lock").normalize();
 		}
 
+		public Path knownSignersFile() {
+			return root.resolve("known-signers.json").normalize();
+		}
+
+		public Path knownSignersLockFile() {
+			return root.resolve("known-signers.json.lock").normalize();
+		}
+
 		public Path objectOwnersDirectory() {
 			return root.resolve("object-owners").normalize();
 		}

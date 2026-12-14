@@ -42,7 +42,8 @@ public abstract class ConnectScreenMixin {
 			// A transfer target is its own origin: its own saved trust, never the pin of the server list entry it left.
 			var target = AddressHelpers.format(address.getHost(), address.getPort());
 			var targetTrust = CertificateTrustStore.get(target);
-			ModPackets.setConnectionAttempt(new ModPackets.ConnectionAttempt(target, targetTrust == null ? null : targetTrust.fingerprint));
+			ModPackets.setConnectionAttempt(new ModPackets.ConnectionAttempt(target, targetTrust == null ? null : targetTrust.fingerprint,
+					CertificateTrustStore.getSigningFingerprint(target)));
 			original.call(parent, client, address, info, quickPlay, transferState);
 			return;
 		}
@@ -66,12 +67,15 @@ public abstract class ConnectScreenMixin {
 		var savedTrust = CertificateTrustStore.get(originAddress);
 		// A pin from the address pins this session only; trust is imported solely by adding the server (or accepting a cert by hand).
 		String expectedFingerprint;
+		String expectedSigningFingerprint;
 		if (parsed.hasPin()) {
 			expectedFingerprint = parsed.fingerprint();
+			expectedSigningFingerprint = parsed.signingFingerprint();
 		} else {
 			expectedFingerprint = savedTrust == null ? null : savedTrust.fingerprint;
+			expectedSigningFingerprint = CertificateTrustStore.getSigningFingerprint(originAddress);
 		}
-		ModPackets.setConnectionAttempt(new ModPackets.ConnectionAttempt(originAddress, expectedFingerprint));
+		ModPackets.setConnectionAttempt(new ModPackets.ConnectionAttempt(originAddress, expectedFingerprint, expectedSigningFingerprint));
 	/*? if >= 1.20.5 {*/
 		original.call(parent, client, address, info, quickPlay, transferState);
 	/*?} else if >1.19.3 {*/

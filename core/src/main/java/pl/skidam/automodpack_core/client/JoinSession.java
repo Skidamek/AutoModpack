@@ -112,7 +112,10 @@ public final class JoinSession {
 	}
 
 	/** Join-time fallback for AutoModpack server queries a proxy swallowed: the client self-checks against its stored connection to this origin. */
-	public CompletableFuture<JoinOutcome> selfCheck(InetSocketAddress origin, String expectedFingerprint) {
+	public CompletableFuture<JoinOutcome> selfCheck(
+			InetSocketAddress origin,
+			String expectedFingerprint,
+			String expectedSigningFingerprint) {
 		JoinPrompts quiet = prompts.silentUntilWork();
 		try {
 			ConnectionStore.OriginConnection originConnection = ConnectionStore.connectionForOrigin(storage, origin);
@@ -125,6 +128,7 @@ public final class JoinSession {
 			ConnectionJsons.ConnectionInfo stored = originConnection.connection();
 			ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(
 					origin, stored.endpoint, stored.connectionMode, expectedFingerprint);
+			connectionInfo.expectedSigningFingerprint = expectedSigningFingerprint;
 			connectionInfo.marker = stored.marker;
 			Secrets.Secret secret = ConnectionStore.getClientSecret(storage, modpackId, origin);
 			LOGGER.info(

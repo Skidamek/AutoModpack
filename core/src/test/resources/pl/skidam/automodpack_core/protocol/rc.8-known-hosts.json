@@ -1,0 +1,8 @@
+{
+  "hosts": {
+    "play.example.net:25565": {
+      "fingerprint": "5f0c7e2a9b1d4c3e8f6a7b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+      "reason": "TOFU"
+    }
+  }
+}

@@ -201,7 +201,8 @@ public class ConnectC2SPacket {
 		InetSocketAddress connectedAddress = remoteAddress instanceof InetSocketAddress inetAddress ? inetAddress
 				: connectionAttempt.origin();
 		return AdvertiseFetcher.resolveAdvertisedConnection(
-				connectionAttempt.origin(), connectedAddress, connectionAttempt.expectedFingerprint(), route);
+				connectionAttempt.origin(), connectedAddress, connectionAttempt.expectedFingerprint(),
+				connectionAttempt.expectedSigningFingerprint(), route);
 	}
 
 	/**

@@ -28,6 +28,8 @@ public final class DnsPinResolver {
 
 	public static final String RECORD_PREFIX = "_automodpack.";
 	public static final String RECORD_VERSION = "amp1";
+	/** The signing record: {@code v=amp2;fp=<Server fingerprint>}, beside {@code amp1} in the same TXT RRset. */
+	public static final String SIGNING_RECORD_VERSION = "amp2";
 
 	private static final List<String> DOH_RESOLVERS = List
 			.of("https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query");
@@ -50,7 +52,12 @@ public final class DnsPinResolver {
 
 	public sealed interface LookupResult permits Authoritative, NoPolicy, Misconfigured {}
 
-	public record Authoritative(String fingerprint) implements LookupResult {}
+	/** A validated statement: the {@code amp1} certificate fingerprint and the {@code amp2} Server fingerprint, either one possibly absent. */
+	public record Authoritative(String fingerprint, String signingFingerprint) implements LookupResult {
+		public Authoritative(String fingerprint) {
+			this(fingerprint, null);
+		}
+	}
 
 	public record NoPolicy(NoPolicyReason reason) implements LookupResult {}
 
@@ -169,7 +176,7 @@ public final class DnsPinResolver {
 		// The record is the operator's explicit statement, so the combination fails closed: a malformed record or a
 		// fingerprint disagreement is a contradiction. Unreachable resolvers are left out, since one resolver can leave a
 		// whole country (Quad9 refuses France since 2026-11-24), but every resolver that answers must agree.
-		List<String> pins = new ArrayList<>(2);
+		List<Authoritative> pins = new ArrayList<>(2);
 		List<Attempt> answers = new ArrayList<>(results.size());
 		boolean anyAbsent = false;
 		for (Attempt attempt : results) {
@@ -179,7 +186,7 @@ public final class DnsPinResolver {
 				return new Attempt(misconfigured, 0);
 			}
 			if (result instanceof Authoritative authoritative) {
-				if (!pins.contains(authoritative.fingerprint())) pins.add(authoritative.fingerprint());
+				if (!pins.contains(authoritative)) pins.add(authoritative);
 				answers.add(attempt);
 			} else if (result instanceof NoPolicy noPolicy) {
 				if (noPolicy.reason() == NoPolicyReason.ABSENT) {
@@ -197,7 +204,7 @@ public final class DnsPinResolver {
 			return new Attempt(new Misconfigured("resolvers disagree on the fingerprint"), 0);
 		}
 		// A validated pin beside a validated absence is a record mid-propagation: neither side gets to decide.
-		if (pins.size() == 1 && !anyAbsent) return new Attempt(new Authoritative(pins.get(0)), minimumTtl(answers));
+		if (pins.size() == 1 && !anyAbsent) return new Attempt(pins.get(0), minimumTtl(answers));
 		if (pins.isEmpty() && anyAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(answers));
 		return unavailable();
 	}
@@ -345,43 +352,60 @@ public final class DnsPinResolver {
 
 	private static Attempt parseTxtRecordsWithTtl(List<ResolverTxt> txtRecords) {
 		String fingerprint = null;
-		long ttl = 0;
+		String signingFingerprint = null;
+		long ttl = Long.MAX_VALUE;
 		for (ResolverTxt record : txtRecords) {
 			String txt = record.value();
-			if (!isAmp1Record(txt)) continue;
-			if (fingerprint != null) return new Attempt(new Misconfigured("multiple amp1 records are not allowed"), 0);
+			boolean certificate = isRecord(txt, RECORD_VERSION);
+			if (!certificate && !isRecord(txt, SIGNING_RECORD_VERSION)) continue;
+			String version = certificate ? RECORD_VERSION : SIGNING_RECORD_VERSION;
+			if (certificate ? fingerprint != null : signingFingerprint != null) {
+				return new Attempt(new Misconfigured("multiple " + version + " records are not allowed"), 0);
+			}
 
 			try {
-				fingerprint = parsePin(txt);
-				ttl = record.ttlSeconds();
+				String pin = parseRecord(txt, version);
+				if (certificate) fingerprint = pin;
+				else signingFingerprint = pin;
+				ttl = Math.min(ttl, record.ttlSeconds());
 			} catch (IllegalArgumentException e) {
 				return new Attempt(new Misconfigured(e.getMessage()), 0);
 			}
 		}
 
-		return fingerprint == null ? new Attempt(new NoPolicy(NoPolicyReason.ABSENT), 0)
-				: new Attempt(new Authoritative(fingerprint), ttl);
+		return fingerprint == null && signingFingerprint == null ? new Attempt(new NoPolicy(NoPolicyReason.ABSENT), 0)
+				: new Attempt(new Authoritative(fingerprint, signingFingerprint), ttl);
 	}
 
 	public static String parsePin(String txt) {
-		if (txt == null) throw new IllegalArgumentException("empty amp1 record");
+		return parseRecord(txt, RECORD_VERSION);
+	}
+
+	public static String parseSigningPin(String txt) {
+		return parseRecord(txt, SIGNING_RECORD_VERSION);
+	}
+
+	private static String parseRecord(String txt, String version) {
+		if (txt == null) throw new IllegalArgumentException("empty " + version + " record");
 
 		Map<String, String> fields = new HashMap<>(2);
 		for (String rawPart : txt.split(";", -1)) {
 			String part = rawPart.trim();
 			int separator = part.indexOf('=');
-			if (separator <= 0) throw new IllegalArgumentException("invalid amp1 field: " + part);
+			if (separator <= 0) throw new IllegalArgumentException("invalid " + version + " field: " + part);
 			String key = part.substring(0, separator).trim().toLowerCase(Locale.ROOT);
 			String value = part.substring(separator + 1).trim();
-			if (!key.equals("v") && !key.equals("fp")) throw new IllegalArgumentException("unknown amp1 field: " + key);
+			if (!key.equals("v") && !key.equals("fp")) {
+				throw new IllegalArgumentException("unknown " + version + " field: " + key);
+			}
 			if (fields.putIfAbsent(key, value) != null) {
-				throw new IllegalArgumentException("duplicate amp1 field: " + key);
+				throw new IllegalArgumentException("duplicate " + version + " field: " + key);
 			}
 		}
 
-		if (!RECORD_VERSION.equals(fields.get("v"))) throw new IllegalArgumentException("unsupported amp1 version");
+		if (!version.equals(fields.get("v"))) throw new IllegalArgumentException("unsupported " + version + " version");
 		String fingerprint = fields.get("fp");
-		if (fingerprint == null) throw new IllegalArgumentException("amp1 fingerprint is missing");
+		if (fingerprint == null) throw new IllegalArgumentException(version + " fingerprint is missing");
 		return normalizeFingerprint(fingerprint);
 	}
 
@@ -468,13 +492,13 @@ public final class DnsPinResolver {
 		}
 	}
 
-	private static boolean isAmp1Record(String txt) {
+	private static boolean isRecord(String txt, String version) {
 		if (txt == null) return false;
 		for (String rawPart : txt.split(";", -1)) {
 			String part = rawPart.trim();
 			int separator = part.indexOf('=');
 			if (separator > 0 && part.substring(0, separator).trim().equalsIgnoreCase("v")
-					&& part.substring(separator + 1).trim().equalsIgnoreCase(RECORD_VERSION)) {
+					&& part.substring(separator + 1).trim().equalsIgnoreCase(version)) {
 				return true;
 			}
 		}

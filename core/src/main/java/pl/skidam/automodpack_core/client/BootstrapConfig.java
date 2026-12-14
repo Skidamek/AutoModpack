@@ -22,6 +22,8 @@ public final class BootstrapConfig {
 		InetSocketAddress origin = AddressHelpers.parseOrigin(fields.origin);
 		String fingerprint = fields.fingerprint == null || fields.fingerprint.isBlank() ? null
 				: NetUtils.normalizeFingerprint(fields.fingerprint);
+		String signingFingerprint = fields.signingFingerprint == null || fields.signingFingerprint.isBlank() ? null
+				: NetUtils.normalizeFingerprint(fields.signingFingerprint);
 		boolean hasEndpoint = fields.endpoint != null && !fields.endpoint.isBlank();
 		boolean hasModpackId = fields.modpackId != null && !fields.modpackId.isBlank();
 		String secret = Secrets.normalizeProvisioningSecret(fields.secret);
@@ -33,7 +35,7 @@ public final class BootstrapConfig {
 				throw new IllegalArgumentException("Bootstrap connectionMode requires an endpoint");
 			}
 			if (secret != null) throw new IllegalArgumentException("Bootstrap secret requires an endpoint");
-			return new Validated(origin, fingerprint, null, null, null, null, serverName);
+			return new Validated(origin, fingerprint, signingFingerprint, null, null, null, null, serverName);
 		}
 
 		if (!hasModpackId || !ModpackId.isValid(fields.modpackId)) {
@@ -44,7 +46,8 @@ public final class BootstrapConfig {
 		}
 		InetSocketAddress endpoint = AddressHelpers.parseEndpoint(fields.endpoint);
 		return new Validated(
-				origin, fingerprint, fields.modpackId, endpoint, fields.connectionMode, secret, serverName);
+				origin, fingerprint, signingFingerprint, fields.modpackId, endpoint, fields.connectionMode, secret,
+				serverName);
 	}
 
 	/** The endpoint a bootstrap install advertises: the explicit one, or what the config and connection mode say this host serves. */
@@ -135,6 +138,7 @@ public final class BootstrapConfig {
 	public record Validated(
 			InetSocketAddress origin,
 			String fingerprint,
+			String signingFingerprint,
 			String modpackId,
 			InetSocketAddress endpoint,
 			ModpackConnectionMode connectionMode,
@@ -150,6 +154,15 @@ public final class BootstrapConfig {
 
 		public boolean hasFingerprint() {
 			return fingerprint != null && !fingerprint.isBlank();
+		}
+
+		public boolean hasSigningFingerprint() {
+			return signingFingerprint != null && !signingFingerprint.isBlank();
+		}
+
+		/** Whether this bootstrap states the origin's pins at all; when it does, it replaces both. */
+		public boolean statesPins() {
+			return hasFingerprint() || hasSigningFingerprint();
 		}
 
 		public boolean hasServerName() {

@@ -417,7 +417,7 @@ class JoinSessionTest {
 		ConnectionStore.saveClientSecret(storage, PACK, stored.origin, secret());
 		fetcher.fail(new IOException("offline"));
 
-		JoinOutcome outcome = session.selfCheck(stored.origin, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome outcome = session.selfCheck(stored.origin, null, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CONTINUE, outcome);
 		assertEquals(1, fetcher.calls);

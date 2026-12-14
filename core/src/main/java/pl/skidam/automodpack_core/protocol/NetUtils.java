@@ -144,9 +144,11 @@ public class NetUtils {
 		return normalized;
 	}
 
+	/** Whether the one fingerprint in {@code input} equals {@code expectedFingerprint}, or any line of it when it lists several. */
 	public static boolean matchesFingerprint(String input, String expectedFingerprint) {
 		String normalizedInput = extractFingerprint(input);
-		return normalizedInput != null && normalizedInput.equals(extractFingerprint(expectedFingerprint));
+		if (normalizedInput == null || expectedFingerprint == null) return false;
+		return expectedFingerprint.lines().anyMatch(line -> normalizedInput.equals(extractFingerprint(line)));
 	}
 
 	/**

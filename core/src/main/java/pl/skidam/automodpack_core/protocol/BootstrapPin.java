@@ -81,12 +81,8 @@ public final class BootstrapPin {
 			String ownFingerprint) {
 		AtomicReference<String> unvouched = new AtomicReference<>();
 		return DownloadClient
-				.createAsync(new ConnectionJsons.ConnectionInfo(origin, endpoint, mode, null), null, certificate -> {
-					try {
-						unvouched.set(NetUtils.getFingerprint(certificate));
-					} catch (CertificateEncodingException e) {
-						unvouched.set("");
-					}
+				.createAsync(new ConnectionJsons.ConnectionInfo(origin, endpoint, mode, null), null, verify -> {
+					unvouched.set(verify.certificateFingerprint());
 					return CompletableFuture.completedFuture(false);
 				})
 				.handle((client, error) -> {

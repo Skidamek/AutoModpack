@@ -48,7 +48,8 @@ public final class JoinAdapter {
 			try {
 				ClientStorage storage = ClientStorage.open(GameDirectory.current());
 				new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler))
-						.selfCheck(attempt.origin(), attempt.expectedFingerprint())
+						.selfCheck(
+								attempt.origin(), attempt.expectedFingerprint(), attempt.expectedSigningFingerprint())
 						.whenComplete((outcome, error) -> {
 							if (error != null) LOGGER.warn("AutoModpack self-check failed", error);
 							else LOGGER.info("AutoModpack self-check finished: {}", outcome);

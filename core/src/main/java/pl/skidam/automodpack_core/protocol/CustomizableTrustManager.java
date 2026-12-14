@@ -27,11 +27,45 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		private final AtomicReference<String> acceptedFingerprint = new AtomicReference<>();
 		private final AtomicBoolean revoked = new AtomicBoolean();
 		private volatile Runnable onRevoked;
+		private volatile String signingPin;
 
 		public SessionTrust(String origin, String configuredFingerprint) {
+			this(origin, configuredFingerprint, null);
+		}
+
+		public SessionTrust(String origin, String configuredFingerprint, String signingPin) {
 			this.origin = origin;
 			this.configuredFingerprint = configuredFingerprint == null ? null
 					: normalizeFingerprint(configuredFingerprint);
+			this.signingPin = signingPin == null ? null : normalizeFingerprint(signingPin);
+		}
+
+		/** The Server fingerprint every {@code /head.sig} of this session must verify under, or null when none is known. */
+		public String signingPin() {
+			return signingPin;
+		}
+
+		/** A DNSSEC {@code amp2} record supplies the signing pin only when the session has none; a known pin is law. */
+		synchronized void adoptSigningPin(String pin) {
+			if (signingPin == null && pin != null) signingPin = normalizeFingerprint(pin);
+		}
+
+		/** A lane is {@link LaneTrust#BOUND} exactly when its leaf is the one this session trusts and nothing revoked it. */
+		LaneTrust trustOf(String leafFingerprint) {
+			return !revoked.get() && leafFingerprint != null && leafFingerprint.equals(expectedFingerprint())
+					? LaneTrust.BOUND
+					: LaneTrust.UNBOUND;
+		}
+
+		/**
+		 * A {@code /head.sig} that verified under the signing pin names this leaf: the leaf becomes the session's pin, so
+		 * every lane on it, resumed ones included, is {@link LaneTrust#BOUND}. Only the signed binding calls this; an
+		 * unbound leaf never enters the accepted set any other way.
+		 */
+		synchronized void bindSigned(String leafFingerprint) {
+			String leaf = normalizeFingerprint(leafFingerprint);
+			configuredFingerprint = leaf;
+			acceptedFingerprint.set(leaf);
 		}
 
 		/** True when this leaf is exactly the pin this session trusts: the configured pin or one accepted earlier in the session. */

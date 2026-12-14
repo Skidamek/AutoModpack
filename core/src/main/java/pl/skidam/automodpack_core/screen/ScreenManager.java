@@ -75,26 +75,41 @@ public final class ScreenManager {
 	}
 
 	public static void validation(String fingerprint, String origin, Runnable validated, Runnable canceled) {
-		instance.show(Prompts.fingerprintVerification(fingerprint, origin)).thenAccept(answer -> {
+		validation(fingerprint, fingerprint, origin, validated, canceled);
+	}
+
+	/** The Verify step: shows {@code fingerprint}, and a paste matching any line of {@code accepted} verifies. */
+	public static void validation(
+			String fingerprint,
+			String accepted,
+			String origin,
+			Runnable validated,
+			Runnable canceled) {
+		instance.show(Prompts.fingerprintVerification(fingerprint, accepted, origin)).thenAccept(answer -> {
 			switch (answer) {
 				case Prompts.VERIFY -> {
 					waiting();
 					validated.run();
 				}
-				case Prompts.SKIP -> presentSkip(fingerprint, origin, validated, canceled);
+				case Prompts.SKIP -> presentSkip(fingerprint, accepted, origin, validated, canceled);
 				default -> canceled.run();
 			}
 		});
 	}
 
-	private static void presentSkip(String fingerprint, String origin, Runnable validated, Runnable canceled) {
+	private static void presentSkip(
+			String fingerprint,
+			String accepted,
+			String origin,
+			Runnable validated,
+			Runnable canceled) {
 		instance.show(Prompts.skipVerification()).thenAccept(answer -> {
 			if (Prompts.CONFIRM_SKIP.equals(answer)) {
 				waiting();
 				validated.run();
 				return;
 			}
-			validation(fingerprint, origin, validated, canceled);
+			validation(fingerprint, accepted, origin, validated, canceled);
 		});
 	}
 

@@ -36,8 +36,8 @@ public final class StorageLeftovers {
 	private static final Set<String> DATA_ROOT_ENTRIES = Set.of(
 			"objects", "staging", "file-cache.bin", "file-cache.bin.lock", "mod-cache.bin", "mod-cache.bin.lock",
 			"platform-cache.bin", "platform-cache.bin.lock", "host-validators.json", "host-validators.json.lock",
-			"packs", "known-hosts.json", "known-hosts.json.lock", "fetch-cache", "object-owners", "object-owners.lock",
-			".clock", "impl-cache");
+			"packs", "known-hosts.json", "known-hosts.json.lock", "known-signers.json", "known-signers.json.lock",
+			"fetch-cache", "object-owners", "object-owners.lock", ".clock", "impl-cache");
 
 	private StorageLeftovers() {}
 

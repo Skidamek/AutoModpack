@@ -235,7 +235,13 @@ public final class Prompts {
 	}
 
 	public static Prompt fingerprintVerification(String fingerprint, String origin) {
+		return fingerprintVerification(fingerprint, fingerprint, origin);
+	}
+
+	/** Shows {@code fingerprint}; a paste matching any line of {@code accepted} verifies. */
+	public static Prompt fingerprintVerification(String fingerprint, String accepted, String origin) {
 		String expected = fingerprint == null ? "" : fingerprint;
+		String acceptable = accepted == null ? expected : accepted;
 		String originDisplay = displayOrigin(origin);
 		return base(Kind.VALIDATION, Text.of("automodpack.validation.title"), Tone.NORMAL)
 				.headers(List.of(new Header(new Prompt.Literal(originDisplay), Tone.WARNING, true)))
@@ -254,7 +260,7 @@ public final class Prompts {
 				.field(
 						new Field(
 								Text.of("automodpack.validation.fingerprint.field"), Text.of("automodpack.learnmore"),
-								new Prompt.Literal(expected), Match.FINGERPRINT,
+								new Prompt.Literal(acceptable), Match.FINGERPRINT,
 								Text.of("automodpack.validation.failed")))
 				.rows(
 						List.of(

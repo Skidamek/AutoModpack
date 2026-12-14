@@ -62,8 +62,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class DownloadClientTest {
 
 	// RSA key generation dominates every trust test that only needs a certificate, so the class mints its keys once.
-	private static final KeyPair SHARED_KEY_PAIR = generateKeyPair();
-	private static final KeyPair SHARED_CA_KEY_PAIR = generateKeyPair();
+	static final KeyPair SHARED_KEY_PAIR = generateKeyPair();
+	static final KeyPair SHARED_CA_KEY_PAIR = generateKeyPair();
 
 	private static KeyPair generateKeyPair() {
 		try {
@@ -220,7 +220,7 @@ class DownloadClientTest {
 	}
 
 	/** A minimal WebPKI stand-in: a self-styled CA, or a leaf it signs, with dNSName and iPAddress SAN entries. */
-	private static X509Certificate mint(
+	static X509Certificate mint(
 			X500Principal subject,
 			PublicKey publicKey,
 			X500Principal issuer,
@@ -245,20 +245,29 @@ class DownloadClientTest {
 	}
 
 	@Test
-	void deferredTrustSendsNoApplicationBytesAndReusesSocket(@TempDir Path directory) throws Exception {
+	void deferredTrustSendsOnlyTheUnboundSignatureProbeAndReusesSocket(@TempDir Path directory) throws Exception {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
+		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
-			peer.probeFirstApplicationByte();
 			CompletableFuture<DownloadClient> clientFuture = DownloadClient
-					.createAsync(peer.connectionInfo(), null, ignored -> decision);
-			assertEquals(-1, peer.earlyApplicationByte().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
+						parked.countDown();
+						return decision;
+					});
+			assertTrue(parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			// The Verify step's one request: /head.sig on the unbound lane, never with the secret.
+			assertEquals(List.of("/head.sig"), peer.requests);
+			assertNull(peer.requestLog.get(0).authorization(), "the unbound lane must withhold the secret");
 			assertFalse(clientFuture.isDone());
 			decision.complete(true);
 			try (DownloadClient client = clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
 				client.downloadSmallObject(
 						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				assertEquals(List.of("/objects/hash"), peer.requests);
+				assertEquals(List.of("/head.sig", "/objects/hash"), peer.requests);
+				assertEquals(
+						"Bearer test-secret", peer.requestLog.get(1).authorization(),
+						"the accepted leaf binds the same lane, so its next request carries the secret");
 				assertEquals(1, peer.connections.get());
 			}
 		}
@@ -311,11 +320,16 @@ class DownloadClientTest {
 	@Test
 	void rejectedDeferredTrustClosesWithoutReconnect() throws Exception {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
+		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
-			peer.probeFirstApplicationByte();
 			CompletableFuture<DownloadClient> clientFuture = DownloadClient
-					.createAsync(peer.connectionInfo(), null, ignored -> decision);
-			assertEquals(-1, peer.earlyApplicationByte().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
+						parked.countDown();
+						return decision;
+					});
+			assertTrue(parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			assertEquals(List.of("/head.sig"), peer.requests);
+			assertNull(peer.requestLog.get(0).authorization());
 			decision.complete(false);
 			assertThrows(Exception.class, () -> clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 			assertEquals(1, peer.connections.get());
@@ -327,27 +341,26 @@ class DownloadClientTest {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
 		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
-			peer.probeFirstApplicationByte();
 			CompletableFuture<DownloadClient> clientFuture = DownloadClient
-					.createAsync(peer.connectionInfo(), null, ignored -> {
+					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
 						parked.countDown();
 						return decision;
 					});
 			assertTrue(
 					parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
 					"the candidate must park on the player's decision");
-			// The parked candidate asks the peer nothing: its certificate is the one still being judged.
+			// The parked candidate asks only for the signed head, unbound: its certificate is the one still being judged.
 			assertEquals(
-					0, peer.requests.stream().filter(path -> path.equals("/head")).count(),
-					"the parked candidate must stay silent while the player decides");
-			assertTrue(peer.requests.isEmpty(), "the parked candidate must send no request while the player decides");
+					List.of("/head.sig"), peer.requests,
+					"the parked candidate sends nothing but the unbound signature probe while the player decides");
+			assertNull(peer.requestLog.get(0).authorization());
 			assertFalse(clientFuture.isDone());
 			decision.complete(true);
 			try (DownloadClient client = clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
 				client.downloadSmallObject(
 						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				assertEquals(List.of("/objects/hash"), peer.requests);
+				assertEquals(List.of("/head.sig", "/objects/hash"), peer.requests);
 			}
 			assertEquals(1, peer.connections.get(), "the live parked lane is handed over, not replaced");
 		}
@@ -503,7 +516,6 @@ class DownloadClientTest {
 			var sessionTrustB = new CustomizableTrustManager.SessionTrust("127.0.0.1", null);
 			var manager = new CustomizableTrustManager(sessionTrustA, null);
 			SSLContext context = CandidateTrustValidation.newSslContext(manager);
-			List<X509Certificate> askedFor = new CopyOnWriteArrayList<>();
 			try (SSLSocket socketA = handshake(serverA, context); SSLSocket socketB = handshake(serverB, context)) {
 				assertEquals(
 						serverA.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketA)),
@@ -514,27 +526,21 @@ class DownloadClientTest {
 				assertNotEquals(
 						serverA.fingerprint(), serverB.fingerprint(),
 						"the two servers present independent certificates");
-				validate(
-						new CandidateTrustValidation.Candidate(
-								socketA, manager, sessionTrustA, "127.0.0.1", "127.0.0.1", certificate -> {
-									askedFor.add(certificate);
-									return CompletableFuture.completedFuture(true);
-								}));
 				assertEquals(
-						serverA.fingerprint(), NetUtils.getFingerprint(askedFor.get(0)),
+						CandidateTrustValidation.Verdict.PLAYER,
+						validate(
+								new CandidateTrustValidation.Candidate(
+										socketA, manager, sessionTrustA, "127.0.0.1", "127.0.0.1", true)),
 						"the ladder judged the first socket's certificate");
 				assertNull(manager.getDeferredCertificate(socketA), "a judged candidate's deferral is spent");
 				assertEquals(
 						serverB.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketB)),
 						"the first validation left the second deferral untouched");
-				validate(
-						new CandidateTrustValidation.Candidate(
-								socketB, manager, sessionTrustB, "127.0.0.1", "127.0.0.1", certificate -> {
-									askedFor.add(certificate);
-									return CompletableFuture.completedFuture(true);
-								}));
 				assertEquals(
-						serverB.fingerprint(), NetUtils.getFingerprint(askedFor.get(1)),
+						CandidateTrustValidation.Verdict.PLAYER,
+						validate(
+								new CandidateTrustValidation.Candidate(
+										socketB, manager, sessionTrustB, "127.0.0.1", "127.0.0.1", true)),
 						"the ladder judged the second socket's certificate");
 				assertNull(manager.getDeferredCertificate(socketB));
 			}
@@ -548,12 +554,10 @@ class DownloadClientTest {
 			String sha1 = HashUtils.sha1(object);
 			peer.store().put(sha1, object);
 			List<X509Certificate> deferred = new CopyOnWriteArrayList<>();
-			try (DownloadClient client = DownloadClient
-					.createAsync(peer.connectionInfo(), "test-secret", certificate -> {
-						deferred.add(certificate);
-						return CompletableFuture.completedFuture(true);
-					})
-					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			try (DownloadClient client = DownloadClient.createAsync(peer.connectionInfo(), "test-secret", verify -> {
+				deferred.add(verify.certificate());
+				return CompletableFuture.completedFuture(true);
+			}).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
 				int takesPerLane = (int) (NetUtils.PIPELINE_WINDOW_BYTES / NetUtils.WIRE_CHUNK_BYTES);
 				peer.expectPipeline(takesPerLane + 1);
 				List<CompletableFuture<Path>> downloads = new ArrayList<>();
@@ -584,15 +588,12 @@ class DownloadClientTest {
 			SSLContext context = CandidateTrustValidation.newSslContext(manager);
 			try (SSLSocket socketA = handshake(peer, context)) {
 				assertNotNull(manager.getDeferredCertificate(socketA), "lane one deferred");
-				List<X509Certificate> prompted = new CopyOnWriteArrayList<>();
-				CompletableFuture<Boolean> decisionA = new CompletableFuture<>();
-				CompletableFuture<Void> judgedA = CandidateTrustValidation.validate(
+				CompletableFuture<CandidateTrustValidation.Verdict> judgedA = CandidateTrustValidation.validate(
 						new CandidateTrustValidation.Candidate(
-								socketA, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
-									prompted.add(certificate);
-									return decisionA;
-								}));
-				assertEquals(1, prompted.size(), "the first contact reaches the player");
+								socketA, manager, sessionTrust, "127.0.0.1", "127.0.0.1", true));
+				assertEquals(
+						CandidateTrustValidation.Verdict.PLAYER, judgedA.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+						"the first contact reaches the player");
 				var shadowManager = new CustomizableTrustManager(sessionTrust, null);
 				SSLContext shadowContext = CandidateTrustValidation.newSslContext(shadowManager);
 				try (SSLSocket socketB = handshake(peer, shadowContext)) {
@@ -602,24 +603,13 @@ class DownloadClientTest {
 					assertNull(
 							manager.getDeferredCertificate(socketB),
 							"to the client's manager, lane two arrives with no deferral: the resumed session's shape");
-					CompletableFuture<Void> judgedB = CandidateTrustValidation.validate(
+					CompletableFuture<CandidateTrustValidation.Verdict> judgedB = CandidateTrustValidation.validate(
 							new CandidateTrustValidation.Candidate(
-									socketB, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
-										prompted.add(certificate);
-										return CompletableFuture.completedFuture(true);
-									}));
-					var failureB = assertThrows(
+									socketB, manager, sessionTrust, "127.0.0.1", "127.0.0.1", true));
+					assertThrows(
 							ExecutionException.class, judgedB::get,
-							"the deferral-less lane fails closed while the first contact is unjudged");
-					assertFalse(
-							failureB.getCause() instanceof AssertionError,
-							"the deferral-less lane must never reach the player");
-					assertEquals(1, prompted.size(), "only the fresh handshake's certificate reaches the player");
+							"the deferral-less lane fails closed while the first contact is unjudged, never reaching the player");
 				}
-				decisionA.complete(false);
-				var failureA = assertThrows(
-						ExecutionException.class, judgedA::get, "the ladder surfaces the player's rejection");
-				assertTrue(failureA.getCause() instanceof IOException, "the rejection reads as a connection failure");
 			}
 		}
 	}
@@ -632,11 +622,9 @@ class DownloadClientTest {
 			var manager = new CustomizableTrustManager(sessionTrust, null);
 			SSLContext context = CandidateTrustValidation.newSslContext(manager);
 			try (SSLSocket socket = handshake(peer, context)) {
-				CompletableFuture<Void> judged = CandidateTrustValidation.validate(
+				CompletableFuture<CandidateTrustValidation.Verdict> judged = CandidateTrustValidation.validate(
 						new CandidateTrustValidation.Candidate(
-								socket, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
-									throw new AssertionError("a pinned mismatch must never reach the player");
-								}));
+								socket, manager, sessionTrust, "127.0.0.1", "127.0.0.1", true));
 				var failure = assertThrows(
 						ExecutionException.class, judged::get, "the changed leaf fails the pinned origin");
 				assertTrue(
@@ -679,8 +667,9 @@ class DownloadClientTest {
 		}
 	}
 
-	private static void validate(CandidateTrustValidation.Candidate candidate) throws Exception {
-		CandidateTrustValidation.validate(candidate).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+	private static CandidateTrustValidation.Verdict validate(CandidateTrustValidation.Candidate candidate)
+			throws Exception {
+		return CandidateTrustValidation.validate(candidate).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 	}
 
 	/** One MAGIC-mode TLS candidate handshaked through the given shared context; the self-signed answer defers into the manager under this socket. */

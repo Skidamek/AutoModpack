@@ -11,14 +11,17 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.security.KeyStoreException;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import javax.net.ssl.SSLContext;
@@ -29,6 +32,8 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.signing.HeadSignature;
+import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.mcholepunch.HolepunchClient;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.HolepunchOptions;
@@ -42,7 +47,7 @@ final class LaneConnector {
 
 	private final ConnectionJsons.ConnectionInfo connectionInfo;
 	private final HolepunchRoute route;
-	private final Function<X509Certificate, CompletableFuture<Boolean>> trustCallback;
+	private final Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt;
 	private final CustomizableTrustManager.SessionTrust sessionTrust;
 	private final CustomizableTrustManager trustManager;
 	private final SSLContext sslContext;
@@ -51,16 +56,18 @@ final class LaneConnector {
 		return sessionTrust;
 	}
 
+	/** {@code trustStore} is the CA set; null is the JDK's, and only tests pass their own. */
 	LaneConnector(ConnectionJsons.ConnectionInfo connectionInfo,
-			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt, HolepunchRoute route, KeyStore trustStore) {
 		this.connectionInfo = connectionInfo;
 		this.route = route;
-		this.trustCallback = trustCallback;
+		this.trustPrompt = trustPrompt;
 		this.sessionTrust = new CustomizableTrustManager.SessionTrust(
-				AddressHelpers.formatAddress(connectionInfo.origin), connectionInfo.expectedFingerprint);
+				AddressHelpers.formatAddress(connectionInfo.origin), connectionInfo.expectedFingerprint,
+				connectionInfo.expectedSigningFingerprint);
 		CustomizableTrustManager manager;
 		try {
-			manager = new CustomizableTrustManager(sessionTrust, null);
+			manager = new CustomizableTrustManager(sessionTrust, null, trustStore);
 		} catch (KeyStoreException e) {
 			throw new IllegalStateException("Failed to initialize certificate trust", e);
 		}
@@ -98,8 +105,8 @@ final class LaneConnector {
 	}
 
 	/**
-	 * Opens one validated lane. A lane parked on a manual trust decision never sends; the handoff probes it once and
-	 * replaces it with a fresh handshake, so the player is never asked twice.
+	 * Opens one validated lane. A lane parked on a manual trust decision never sends the secret; the handoff probes it
+	 * once and replaces it with a fresh handshake, so the player is never asked twice.
 	 */
 	CompletableFuture<Connection> open(String secret, String hostHeader, Runnable slotFreed) {
 		return open(secret, hostHeader, slotFreed, true);
@@ -111,13 +118,6 @@ final class LaneConnector {
 			String hostHeader,
 			Runnable slotFreed,
 			boolean retryHandoff) {
-		// Per attempt, never shared: a concurrent open that never asked the player must not be probed as if it had.
-		AtomicBoolean parkedWhileDeciding = new AtomicBoolean();
-		Function<X509Certificate, CompletableFuture<Boolean>> attemptTrust = trustCallback == null ? null
-				: certificate -> {
-					parkedWhileDeciding.set(true);
-					return trustCallback.apply(certificate);
-				};
 		return CompletableFuture.supplyAsync(() -> {
 			Socket plainSocket;
 			try {
@@ -174,24 +174,114 @@ final class LaneConnector {
 										new CandidateTrustValidation.Candidate(
 												candidate.socket(), trustManager, sessionTrust,
 												connectionInfo.origin.getHostString(), route.handshakeHost(),
-												attemptTrust))
-								.thenApply(ignored -> candidate))
-				.thenComposeAsync(candidate -> {
-					if (retryHandoff && parkedWhileDeciding.get() && peerClosed(candidate.socket())) {
-						closeQuietly(candidate.socket());
-						return open(secret, hostHeader, slotFreed, false);
-					}
+												trustPrompt != null))
+								.thenApply(verdict -> new Validated(candidate, verdict)))
+				.thenComposeAsync(validated -> {
+					TlsCandidate candidate = validated.candidate();
+					Connection connection;
 					try {
+						X509Certificate leaf = peerLeaf(candidate.socket());
+						String leafFingerprint = getFingerprint(leaf);
 						candidate.socket().setSoTimeout(TRANSFER_IDLE_TIMEOUT_MILLIS);
-						return CompletableFuture.completedFuture(
-								new Connection(
-										candidate.socket(), candidate.transport(), secret, hostHeader,
-										DownloadClient.NET_EXECUTOR, slotFreed));
-					} catch (IOException e) {
+						connection = new Connection(
+								candidate.socket(), candidate.transport(), () -> sessionTrust.trustOf(leafFingerprint),
+								secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed);
+						if (validated.verdict() != CandidateTrustValidation.Verdict.PLAYER) {
+							return CompletableFuture.completedFuture(connection);
+						}
+						return askPlayer(connection, candidate.socket(), leaf, leafFingerprint).thenCompose(
+								ignored -> handoff(
+										connection, candidate.socket(), secret, hostHeader, slotFreed, retryHandoff));
+					} catch (IOException | CertificateException e) {
 						closeQuietly(candidate.socket());
 						throw new CompletionException(e);
 					}
 				}, DownloadClient.NET_EXECUTOR);
+	}
+
+	private record Validated(TlsCandidate candidate, CandidateTrustValidation.Verdict verdict) {}
+
+	/**
+	 * The player's Verify step for a leaf nothing vouched for. The parked lane is UNBOUND, so it fetches
+	 * {@code /head.sig} without the secret: when it verifies and names this exact leaf, the player is also offered the
+	 * Server fingerprint. Accepting trusts the leaf (and the offered signer for this session); the prompt owns saving.
+	 */
+	private CompletableFuture<Void> askPlayer(
+			Connection connection,
+			SSLSocket socket,
+			X509Certificate leaf,
+			String leafFingerprint) {
+		return DownloadClient.headSignature(connection).handle((fetch, error) -> {
+			HeadSignature signature = fetch == null ? null : DownloadClient.verifiedOrNull(fetch.body());
+			return signature != null && leafFingerprint.equals(signature.tlsLeafSha256()) ? signature.key() : null;
+		}).thenCompose(signer -> {
+			CompletableFuture<Boolean> decision;
+			try {
+				decision = Objects.requireNonNull(
+						trustPrompt.apply(new ManualVerify(leaf, leafFingerprint, signer)), "trust prompt result");
+			} catch (Exception e) {
+				return rejectPlayerLane(connection, socket, new IOException("Certificate trust callback failed", e));
+			}
+			return decision.handle((trusted, error) -> {
+				if (error != null) {
+					connection.close();
+					Throwable cause = Throwables.unwrap(error);
+					if (cause instanceof CertificateTrustCancelledException cancelled) {
+						throw new CompletionException(cancelled);
+					}
+					throw new CompletionException(new IOException("Certificate trust decision failed", cause));
+				}
+				if (!trusted) {
+					socket.getSession().invalidate();
+					connection.close();
+					throw new CompletionException(
+							new CertificateRejectedException(CertificateRejectedException.Reason.PLAYER));
+				}
+				try {
+					sessionTrust.accept(leaf);
+				} catch (CertificateException e) {
+					connection.close();
+					throw new CompletionException(e);
+				}
+				if (signer != null) sessionTrust.adoptSigningPin(signer.fingerprint());
+				return null;
+			});
+		});
+	}
+
+	private static <T> CompletableFuture<T> rejectPlayerLane(Connection connection, SSLSocket socket, Throwable error) {
+		socket.getSession().invalidate();
+		connection.close();
+		return CompletableFuture.failedFuture(error);
+	}
+
+	/** A lane parked across the player's decision may have been closed by the peer meanwhile; it is replaced once by a fresh handshake that resumes as the accepted leaf. */
+	private CompletableFuture<Connection> handoff(
+			Connection connection,
+			SSLSocket socket,
+			String secret,
+			String hostHeader,
+			Runnable slotFreed,
+			boolean retryHandoff) {
+		if (retryHandoff && peerClosed(socket)) {
+			connection.close();
+			return open(secret, hostHeader, slotFreed, false);
+		}
+		try {
+			socket.setSoTimeout(TRANSFER_IDLE_TIMEOUT_MILLIS);
+		} catch (IOException e) {
+			connection.close();
+			return CompletableFuture.failedFuture(e);
+		}
+		return CompletableFuture.completedFuture(connection);
+	}
+
+	private static X509Certificate peerLeaf(SSLSocket socket) throws IOException {
+		Certificate[] peers = socket.getSession().getPeerCertificates();
+		if (peers.length == 0 || !(peers[0] instanceof X509Certificate leaf)) {
+			throw new IOException("The server presented no X.509 certificate");
+		}
+		return leaf;
 	}
 
 	/** A bounded read of a socket nobody wrote to: EOF, a byte or an error means dead, a timeout means alive. */

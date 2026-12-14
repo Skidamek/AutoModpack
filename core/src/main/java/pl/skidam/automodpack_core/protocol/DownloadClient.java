@@ -4,9 +4,11 @@ import static pl.skidam.automodpack_core.protocol.NetUtils.WIRE_CHUNK_BYTES;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.cert.X509Certificate;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -15,6 +17,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 
@@ -24,7 +27,10 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.Connection.ObjectTake;
+import pl.skidam.automodpack_core.signing.AdvertiseSignature;
+import pl.skidam.automodpack_core.signing.HeadSignature;
 import pl.skidam.automodpack_core.utils.ByteFormat;
+import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.mcholepunch.HolepunchRoute;
 
 /** The client side of the host wire: one endpoint's identity, pooled lanes and object transfers. */
@@ -55,7 +61,13 @@ public class DownloadClient implements PackTransport, HostTiles {
 	static final long LANE_OPEN_COOLDOWN_BASE_MILLIS = 1000;
 	static final long LANE_OPEN_COOLDOWN_CAP_MILLIS = 30_000;
 
+	// Receipt: a schema-1 /head.sig measures about 7.7 KB of JSON (ML-DSA-65 key and signature dominate) and
+	// /advertise.sig shares its envelope; 64 KiB is the same tripwire as the advertisement's, past any honest document.
+	static final int MAX_SIGNATURE_BYTES = 64 * 1024;
+	static final int MAX_ADVERTISE_BYTES = 64 * 1024;
+
 	final String endpointHost;
+	private final String origin;
 	final AtomicLong takesSubmitted = new AtomicLong();
 	final AtomicLong takeRetries = new AtomicLong();
 	final AtomicLong bytesDownloaded = new AtomicLong();
@@ -63,11 +75,15 @@ public class DownloadClient implements PackTransport, HostTiles {
 	final AtomicLong nextLane = new AtomicLong();
 	private final AtomicBoolean rangeIgnoredHost = new AtomicBoolean();
 	private final LanePool lanes;
+	private final CustomizableTrustManager.SessionTrust sessionTrust;
+	private final AtomicReference<HeadSignatureFetch> initialHeadSignature = new AtomicReference<>();
 
 	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret,
-			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt, HolepunchRoute route, KeyStore trustStore) {
 		this.endpointHost = route.handshakeHost();
-		LaneConnector connector = new LaneConnector(connectionInfo, trustCallback, route);
+		this.origin = AddressHelpers.formatAddress(connectionInfo.origin);
+		LaneConnector connector = new LaneConnector(connectionInfo, trustPrompt, route, trustStore);
+		this.sessionTrust = connector.sessionTrust();
 		this.lanes = new LanePool(
 				this, connector, secret,
 				AddressHelpers.formatAddress(AddressHelpers.format(route.handshakeHost(), route.handshakePort())));
@@ -75,19 +91,190 @@ public class DownloadClient implements PackTransport, HostTiles {
 		connector.sessionTrust().onRevoked(this::abortTransfers);
 	}
 
+	/**
+	 * Opens the session: the first lane comes up under the trust ladder, and a first lane that is {@link LaneTrust#UNBOUND}
+	 * under a known signing pin gets one {@code /head.sig} attempt at binding before the client is handed out, so a
+	 * signed leaf carries the secret from the first request on. {@code trustPrompt} is the player's Verify step, null
+	 * when nobody can be asked.
+	 */
 	public static CompletableFuture<DownloadClient> createAsync(
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			String secret,
-			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback) {
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt) {
+		return createAsync(connectionInfo, secret, trustPrompt, null);
+	}
+
+	/** The same session under a test's own CA set. */
+	static CompletableFuture<DownloadClient> createAsync(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			String secret,
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
+			KeyStore trustStore) {
 		if (connectionInfo == null || !connectionInfo.isComplete()) {
 			return CompletableFuture
 					.failedFuture(new IllegalArgumentException("Connection origin or endpoint is missing"));
 		}
 
+		AtomicReference<DownloadClient> created = new AtomicReference<>();
 		return LaneConnector.resolveRouteAsync(connectionInfo).thenCompose(route -> {
-			DownloadClient client = new DownloadClient(connectionInfo, secret, trustCallback, route);
-			return client.lanes.withSlot(0, 0, CompletableFuture::completedFuture).thenApply(ignored -> client);
-		}).whenComplete((client, error) -> { if (error != null && client != null) client.close(); });
+			DownloadClient client = new DownloadClient(connectionInfo, secret, trustPrompt, route, trustStore);
+			created.set(client);
+			return client.lanes.withSlot(0, 0, CompletableFuture::completedFuture).thenCompose(first -> {
+				if (first.trust() == LaneTrust.BOUND || client.signingPin() == null) {
+					return CompletableFuture.completedFuture(client);
+				}
+				// A failed attempt only leaves the session unbound; the content check owns every verdict.
+				return client.fetchHeadSignature().handle((fetch, error) -> {
+					if (error != null) {
+						LOGGER.debug("Initial /head.sig binding attempt failed; continuing unbound", error);
+					} else {
+						client.initialHeadSignature.set(fetch);
+					}
+					return client;
+				});
+			});
+		}).whenComplete((client, error) -> {
+			DownloadClient opened = created.get();
+			if (error != null && opened != null) opened.close();
+		});
+	}
+
+	/** The Server fingerprint this session enforces: the caller's pin, or one a DNSSEC {@code amp2} record supplied; null when none is known. */
+	public String signingPin() {
+		return sessionTrust.signingPin();
+	}
+
+	/** One {@code /head.sig} answer: its body (null when the endpoint serves none), and the serving lane's leaf and binding when it answered. */
+	public record HeadSignatureFetch(byte[] body, String peerLeaf, LaneTrust lane) {}
+
+	/** Consumes the {@code /head.sig} fetched during session open, if any, so the first content check skips a duplicate round trip. */
+	public HeadSignatureFetch consumeInitialHeadSignature() {
+		return initialHeadSignature.getAndSet(null);
+	}
+
+	/**
+	 * Fetches {@code /head.sig}, capped at {@link #MAX_SIGNATURE_BYTES}. When it verifies under the session's signing
+	 * pin and names the serving lane's own leaf, that leaf is bound: every lane on it is {@link LaneTrust#BOUND} from
+	 * here on. Nothing else is judged; the caller owns the content verdict.
+	 */
+	public CompletableFuture<HeadSignatureFetch> fetchHeadSignature() {
+		return lanes.withSlot(0, WIRE_CHUNK_BYTES, DownloadClient::headSignature).thenApply(fetch -> {
+			String pin = sessionTrust.signingPin();
+			HeadSignature signature = pin == null ? null : verifiedOrNull(fetch.body());
+			if (fetch.lane() == LaneTrust.UNBOUND && signature != null && pin.equals(signature.fingerprint())
+					&& !signature.tlsLeafSha256().isEmpty() && signature.tlsLeafSha256().equals(fetch.peerLeaf())) {
+				sessionTrust.bindSigned(fetch.peerLeaf());
+				LOGGER.info(
+						"Bound the certificate from {} to the server's identity: its signed head names it",
+						endpointHost);
+				return new HeadSignatureFetch(fetch.body(), fetch.peerLeaf(), LaneTrust.BOUND);
+			}
+			return fetch;
+		});
+	}
+
+	/** One {@code /head.sig} request on {@code connection}; a 404 or 401 means the endpoint serves no signature to this lane. */
+	static CompletableFuture<HeadSignatureFetch> headSignature(Connection connection) {
+		String peerLeaf;
+		try {
+			peerLeaf = connection.peerLeaf();
+		} catch (IOException e) {
+			return CompletableFuture.failedFuture(e);
+		}
+		return optionalSignature(connection, ContractRoutes.HEAD_SIGNATURE_KEY, "Head signature")
+				.thenApply(body -> new HeadSignatureFetch(body, peerLeaf, connection.trust()));
+	}
+
+	/** One signature document on {@code connection}, capped at {@link #MAX_SIGNATURE_BYTES}; null when the endpoint serves none to this lane. */
+	private static CompletableFuture<byte[]> optionalSignature(Connection connection, String key, String what) {
+		CappedByteArrayOutputStream body = new CappedByteArrayOutputStream(MAX_SIGNATURE_BYTES, what);
+		return connection.sendDownloadDocument(key.getBytes(StandardCharsets.UTF_8), null, null, null, body)
+				.handle((fetch, error) -> {
+					if (error == null) return body.toByteArray();
+					Throwable cause = Throwables.unwrap(error);
+					HttpStatusException.Verdict verdict = HttpStatusException.verdictOf(cause);
+					// rc.8 answers 404, or 401 when it requires a secret this lane did not send.
+					if (verdict == HttpStatusException.Verdict.MISSING
+							|| verdict == HttpStatusException.Verdict.UNAUTHORIZED) {
+						return null;
+					}
+					throw new CompletionException(cause);
+				});
+	}
+
+	/**
+	 * Fetches the exact {@code /advertise} bytes, capped at {@link #MAX_ADVERTISE_BYTES}. Under a signing pin they count
+	 * only when {@code /advertise.sig} verifies under the pin and hashes to them, on any lane: a missing, invalid or
+	 * foreign signature is an identity mismatch, and bytes that still disagree with a valid signature after one refetch
+	 * of both fail like an unreachable host. {@code /advertise.sig} names no leaf, so it never binds a lane.
+	 */
+	public CompletableFuture<byte[]> fetchAdvertisement() {
+		String pin = signingPin();
+		return pin == null ? advertiseBytes() : signedAdvertisement(pin, true);
+	}
+
+	private CompletableFuture<byte[]> signedAdvertisement(String pin, boolean mayRefetch) {
+		return lanes
+				.withSlot(
+						0, WIRE_CHUNK_BYTES,
+						connection -> optionalSignature(
+								connection, ContractRoutes.ADVERTISE_SIGNATURE_KEY, "Advertise signature"))
+				.thenCompose(body -> {
+					AdvertiseSignature signature;
+					try {
+						signature = judgeAdvertiseSignature(pin, body);
+					} catch (SigningPinMismatchException mismatch) {
+						return CompletableFuture.failedFuture(mismatch);
+					}
+					return advertiseBytes().thenCompose(advertise -> {
+						if (HeadSignature.sha256Hex(advertise).equals(signature.advertiseSha256())) {
+							return CompletableFuture.completedFuture(advertise);
+						}
+						if (mayRefetch) {
+							LOGGER.debug(
+									"The advertisement from {} changed between its two requests; fetching both again",
+									origin);
+							return signedAdvertisement(pin, false);
+						}
+						return CompletableFuture.failedFuture(
+								new IOException("The advertisement from " + origin + " does not match its signature"));
+					});
+				});
+	}
+
+	private AdvertiseSignature judgeAdvertiseSignature(String pin, byte[] body) throws SigningPinMismatchException {
+		if (body == null) {
+			throw new SigningPinMismatchException(origin, pin, null, "the server published no signed advertisement");
+		}
+		AdvertiseSignature signature;
+		try {
+			signature = AdvertiseSignature.parse(body);
+		} catch (GeneralSecurityException invalid) {
+			throw new SigningPinMismatchException(
+					origin, pin, null, "its signed advertisement is invalid: " + invalid.getMessage());
+		}
+		if (!pin.equals(signature.fingerprint())) {
+			throw new SigningPinMismatchException(
+					origin, pin, signature.fingerprint(), "its signed advertisement names a different key");
+		}
+		return signature;
+	}
+
+	private CompletableFuture<byte[]> advertiseBytes() {
+		CappedByteArrayOutputStream buffer = new CappedByteArrayOutputStream(MAX_ADVERTISE_BYTES, "Advertise payload");
+		return downloadDocument(ContractRoutes.ADVERTISE_KEY.getBytes(StandardCharsets.UTF_8), null, null, buffer)
+				.thenApply(fetch -> buffer.toByteArray());
+	}
+
+	/** The parsed document when {@code body} is a well-formed, fully verifying {@code /head.sig}; null otherwise. */
+	public static HeadSignature verifiedOrNull(byte[] body) {
+		if (body == null) return null;
+		try {
+			return HeadSignature.parse(body);
+		} catch (GeneralSecurityException invalid) {
+			LOGGER.debug("Ignoring an invalid head signature: {}", invalid.getMessage());
+			return null;
+		}
 	}
 
 	/**

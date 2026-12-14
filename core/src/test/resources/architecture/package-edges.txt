@@ -38,6 +38,7 @@ client -> net
 client -> platforms
 client -> protocol
 client -> screen
+client -> signing
 client -> storage
 client -> text
 client -> update

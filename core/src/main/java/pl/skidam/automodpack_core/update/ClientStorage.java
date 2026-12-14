@@ -325,6 +325,14 @@ public final class ClientStorage {
 		return dataLayout.knownHostsLockFile();
 	}
 
+	public Path knownSignersFile() {
+		return dataLayout.knownSignersFile();
+	}
+
+	public Path knownSignersLockFile() {
+		return dataLayout.knownSignersLockFile();
+	}
+
 	public Path modpackContentTempFile() {
 		return dataLocation.stagingDirectory().resolve("incoming-manifest.json.temp").normalize();
 	}
@@ -537,8 +545,8 @@ public final class ClientStorage {
 				runtimeFile(), transactionFile(), mutationLockFile());
 		validateWithin(
 				dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(),
-				stagingDirectory(), modpackContentTempFile(), journalTempFile(), knownHostsFile(),
-				knownHostsLockFile());
+				stagingDirectory(), modpackContentTempFile(), journalTempFile(), knownHostsFile(), knownHostsLockFile(),
+				knownSignersFile(), knownSignersLockFile());
 	}
 
 	private static void validateWithin(Path parent, Path... children) {

@@ -347,12 +347,8 @@ class TrustTest {
 				.getSocketFactory()
 				.createSocket()) {
 			manager.checkServerTrusted(new X509Certificate[]{certificate}, "ECDHE_ECDSA", socket);
-			AtomicBoolean prompted = new AtomicBoolean();
 			var candidate = new CandidateTrustValidation.Candidate(
-					socket, manager, trust, "origin.example", "origin.example", cert -> {
-						prompted.set(true);
-						return CompletableFuture.completedFuture(true);
-					});
+					socket, manager, trust, "origin.example", "origin.example", true);
 			ExecutionException thrown = assertThrows(
 					ExecutionException.class,
 					() -> CandidateTrustValidation.validate(candidate).get(10, TimeUnit.SECONDS));
@@ -360,7 +356,6 @@ class TrustTest {
 					thrown.getCause() instanceof CertificateRejectedException rejected
 							&& rejected.reason() == CertificateRejectedException.Reason.CA_REVOCATION,
 					() -> "Expected CA_REVOCATION, got: " + thrown.getCause());
-			assertFalse(prompted.get(), "OneCRL block must be terminal and never ask the player");
 		}
 	}
 
@@ -974,13 +969,10 @@ class TrustTest {
 					new Socket(InetAddress.getLoopbackAddress(), listener.getLocalPort()),
 					CandidateTrustValidation.newSslContext(manager), "127.0.0.1", listener.getLocalPort());
 			try (socket) {
-				CandidateTrustValidation.validate(
-						new CandidateTrustValidation.Candidate(
-								socket, manager, trust, "127.0.0.1", "127.0.0.1", certificate -> {
-									asked.set(true);
-									return CompletableFuture.completedFuture(true);
-								}))
+				CandidateTrustValidation.Verdict verdict = CandidateTrustValidation.validate(
+						new CandidateTrustValidation.Candidate(socket, manager, trust, "127.0.0.1", "127.0.0.1", true))
 						.get(10, TimeUnit.SECONDS);
+				if (verdict == CandidateTrustValidation.Verdict.PLAYER) asked.set(true);
 			}
 		}
 	}
