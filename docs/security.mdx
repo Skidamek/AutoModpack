@@ -20,9 +20,9 @@ Each setup lets players trust your server without the screen. Pick the one that 
 | Your situation | Setup | What to keep in mind |
 | --- | --- | --- |
 | No domain, a raw IP address, or a tunnel in front | [Pinned address](#pinned-address) | A new certificate means handing out a new address. |
-| A domain with DNSSEC | [DNS record](#dns-record) | You update one record whenever the certificate changes. |
+| A domain with DNSSEC | [DNS record](#dns-record) | Works with the default self-signed certificate. You update one record whenever the certificate changes. |
 | A domain without DNSSEC | [CA certificate](#ca-certificate) | Free certificates renew every few months, so automate it. |
-| You ship a ready instance (`.mrpack`) | [Bootstrap file](hosting#bootstrap-files) | It holds a download secret, see [bootstrap file risks](#bootstrap-file-risks). |
+| You hand players a file, on its own or inside a pack for their launcher | [Bootstrap file](hosting#bootstrap-files) | An install bootstrap file holds a download secret, see [bootstrap file risks](#bootstrap-file-risks). |
 
 If you can do only one thing, share the pinned address from `/automodpack invite <address>`, because it works for every server, including the self-signed certificate AutoModpack makes on the first start.
 
@@ -30,9 +30,11 @@ If you can do only one thing, share the pinned address from `/automodpack invite
 
 A pinned address is a normal address with the certificate fingerprint at the end, like `play.example.com#amp1=<fingerprint>`. Get it with `/automodpack invite play.example.com` and share it where your players trust it. When a player adds it in **Add Server** or **Edit Server**, AutoModpack saves the certificate pin and keeps the plain address in the server list, while **Direct Connection** uses the pin for that one join. Other mods can add their own `#key=value` parts next to it.
 
+Pins are never stored in `servers.dat`, so you do not need to ship it or any other file. Give players the pinned address wherever you would share the server address.
+
 ### DNS record
 
-If your domain is signed with [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the fingerprint in DNS. Players then trust the server without storing anything, so a new certificate only needs an updated record.
+If your domain is signed with [DNSSEC](https://www.cloudflare.com/learning/dns/dnssec/how-dnssec-works/), publish the fingerprint in DNS. This works with the self-signed certificate AutoModpack makes, so you do not need a CA certificate. Players then trust the server without storing anything, so a new certificate only needs an updated record.
 
 1. Run `/automodpack host fingerprint dns play.example.com` with the hostname players type, without a port. With an SRV record, use the public name that owns it.
 2. Add exactly one TXT record like the one it prints, at any DNSSEC provider, for example the free [deSEC](https://desec.io/):
