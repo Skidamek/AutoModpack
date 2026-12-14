@@ -263,6 +263,15 @@ fun optimizedImplJar(target: String) = layout.projectDirectory.file("versions/$t
 
 fun optimizedOuterJar() = layout.projectDirectory.file("loader/universal/build/libs/$modId-loader-universal-$modVersion-optimized.jar")
 
+val packLangBundle =
+	tasks.register<PackLangBundleTask>("packLangBundle") {
+		group = "build"
+		description = "Packs the editable locale JSON files into the shipped assets/automodpack/lang.zst bundle."
+		langDirectory.set(layout.projectDirectory.dir("src/main/resources/assets/automodpack/lang"))
+		zstdVersion.set(versionProperty("versionZstdJni"))
+		outputDirectory.set(layout.buildDirectory.dir("generated/lang"))
+	}
+
 val oneJarTask =
 	tasks.register<OneJarTask>("oneJar") {
 		group = "build"
@@ -311,8 +320,10 @@ val auditOneJarTask =
 		// The size tripwire; the measured receipts that justify the budget live on OneJarAuditTask.
 		maxJarBytes.set(5L * 1024 * 1024)
 		enforceReleaseSizeBudget.set(automodpackBuildMode.map { it != "autotest" })
-		// The waiting loop is the transcribed note-block bossa nova, 550322 bytes as packaged; 1 MiB leaves it headroom and still trips on accidental full songs.
+		// The waiting loop is the transcribed note-block bossa nova, 288252 bytes as packaged (24 kHz stereo Vorbis q1); 1 MiB leaves it headroom and still trips on accidental full songs.
 		maxMusicBytes.set(1024L * 1024)
+		// The packed locale catalog, 22 locales in one compact zstd-20 archive; the tripwire catches a drift back to loose JSON.
+		maxLangBytes.set(148_000L)
 	}
 
 oneJarTask.configure {

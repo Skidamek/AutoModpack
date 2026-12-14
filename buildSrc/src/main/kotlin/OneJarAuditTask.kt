@@ -12,6 +12,7 @@ import org.gradle.api.tasks.TaskAction
 import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.airlift.compress.zstd.ZstdInputStream
 import java.util.jar.JarFile
 import java.util.zip.ZipEntry
 
@@ -46,6 +47,9 @@ abstract class OneJarAuditTask : DefaultTask() {
 
     @get:Input
     abstract val maxMusicBytes: Property<Long>
+
+    @get:Input
+    abstract val maxLangBytes: Property<Long>
 
     @TaskAction
     fun audit() {
@@ -102,9 +106,20 @@ abstract class OneJarAuditTask : DefaultTask() {
                 throw GradleException("$PROTOCOLS_ENTRY carries $packedProtocols but the build resolved ${expectedProtocols.get()}")
             }
 
+            val langEntry = jar.getEntry(LANG_BUNDLE_ENTRY)
+                ?: throw GradleException("$LANG_BUNDLE_ENTRY is missing from ${jarFile.name}")
+            if (langEntry.method != ZipEntry.STORED) throw GradleException("$LANG_BUNDLE_ENTRY must be STORE, not method ${langEntry.method}")
+            if (langEntry.size > maxLangBytes.get()) {
+                throw GradleException("$LANG_BUNDLE_ENTRY in ${jarFile.name} is ${langEntry.size} bytes, exceeding the ${maxLangBytes.get()} byte budget")
+            }
+            validateLangBundle(jar, langEntry, jarFile.name)
+
             jar.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
                 if (entry.name.startsWith(JARJAR_PREFIX)) throw GradleException("The one jar must not nest a jar under $JARJAR_PREFIX: ${entry.name}")
                 if (entry.name.endsWith(".zst") && entry.method != ZipEntry.STORED) throw GradleException("${entry.name} must be STORE, not method ${entry.method}")
+                if (entry.name.startsWith(LANG_DIRECTORY_PREFIX) && entry.name.endsWith(".json")) {
+                    throw GradleException("Loose locale file ${entry.name} must not ship: the one jar carries $LANG_BUNDLE_ENTRY instead")
+                }
                 if (entry.name == WAITING_MUSIC_PATH) musicSize = entry.size
                 val compressedSize = entry.compressedSize.coerceAtLeast(0)
                 groupedSizes.merge(groupName(entry.name), compressedSize) { current, added -> current + added }
@@ -118,6 +133,42 @@ abstract class OneJarAuditTask : DefaultTask() {
 
         val largestGroups = groupedSizes.entries.sortedByDescending { it.value }.take(8).joinToString { "${it.key}=${it.value}" }
         println("Audited ${jarFile.name}: ${jarFile.length()} bytes; largest groups: $largestGroups")
+    }
+
+    /** The locale bundle must decode through the runtime's streaming zstd decoder and carry the compact-array schema L10n expects. */
+    private fun validateLangBundle(jar: JarFile, langEntry: ZipEntry, jarName: String) {
+        val root = try {
+            val decoded = ZstdInputStream(jar.getInputStream(langEntry)).use { it.readAllBytes() }
+            if (decoded.isEmpty()) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName decodes to no bytes")
+            ObjectMapper().readTree(decoded)
+        } catch (e: GradleException) {
+            throw e
+        } catch (e: Exception) {
+            throw GradleException("$LANG_BUNDLE_ENTRY in $jarName is not decodable by the runtime's aircompressor decoder: ${e.message}")
+        }
+        if (root == null || !root.isObject) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName is not a JSON object")
+        val keys = root.get("keys")
+        val en = root.get("en")
+        val locales = root.get("locales")
+        if (keys == null || !keys.isArray) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries no keys array")
+        if (en == null || !en.isArray || en.size() != keys.size()) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries an en array that does not match keys")
+        if (locales == null || !locales.isObject || locales.size() == 0) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries no locales object")
+        if (!locales.has("en_us")) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries no en_us locale")
+        val seenKeys = HashSet<String>()
+        for ((index, key) in keys.withIndex()) {
+            if (!key.isTextual || key.textValue().isEmpty()) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries a non-string key at $index")
+            if (!seenKeys.add(key.textValue())) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries duplicate key ${key.textValue()}")
+            val value = en.get(index)
+            if (!value.isNull && !value.isTextual) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries a non-string en value for ${key.textValue()}")
+        }
+        for ((code, values) in locales.properties()) {
+            if (!values.isArray || values.size() != keys.size()) {
+                throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries a ${code} value array that does not match keys")
+            }
+            for (value in values) {
+                if (!value.isNull && !value.isTextual) throw GradleException("$LANG_BUNDLE_ENTRY in $jarName carries a non-string $code value")
+            }
+        }
     }
 
     /** The warm-boot index must describe exactly the same impls as the manifest; a drift would resolve a different target on warm boots than on restages. */

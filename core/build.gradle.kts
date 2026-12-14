@@ -97,6 +97,7 @@ tasks.named<ProcessResources>("processResources") {
 }
 
 tasks.named<Test>("test") {
+	dependsOn(rootProject.tasks.named("packLangBundle"))
 	maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
 	useJUnitPlatform {
 		// Neither of these decides anything about the code. One needs minutes and real sockets to measure, the other needs

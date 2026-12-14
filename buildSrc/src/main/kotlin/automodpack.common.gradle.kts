@@ -5,6 +5,7 @@ import org.gradle.api.plugins.BasePluginExtension
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.jvm.tasks.Jar
+import org.gradle.language.jvm.tasks.ProcessResources
 
 plugins {
 	idea
@@ -54,6 +55,14 @@ tasks.withType<Jar>().configureEach {
 tasks.configureEach {
 	if (name == "remapJar" || name == "shadowJar") {
 		inputs.property("automodpackBuildMode", automodpackBuildMode)
+	}
+}
+
+val langBundle = rootProject.tasks.findByName("packLangBundle") as? PackLangBundleTask
+if (langBundle != null) {
+	tasks.named<ProcessResources>("processResources").configure {
+		dependsOn(langBundle)
+		from(langBundle.outputDirectory)
 	}
 }
 

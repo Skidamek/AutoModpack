@@ -73,6 +73,10 @@ internal const val ZOPFLI_ITERATIONS = 5
 /** The packed vanilla protocol table (covered Minecraft version to number), read by core's MinecraftProtocols for the holepunch handshake. */
 const val PROTOCOLS_ENTRY = "mc-protocols.json"
 
+/** The packed locale catalog; the loose per-locale JSON sources are human-editable inputs, not shipped entries. */
+internal const val LANG_DIRECTORY_PREFIX = "assets/automodpack/lang/"
+internal const val LANG_BUNDLE_ENTRY = "assets/automodpack/lang.zst"
+
 /** The tiny resolution index (id, covers, jar SHA-1 and length per impl) that lets a warm boot skip parsing the full manifest. */
 internal const val IMPL_HEADER_ENTRY = "impl/header.json"
 
@@ -145,6 +149,7 @@ abstract class OneJarTask : DefaultTask() {
                     if (entry.isDirectory) return@forEach
                     val bytes = input.readBytes()
                     if (entry.name.startsWith("assets/")) {
+                        if (entry.name.startsWith(LANG_DIRECTORY_PREFIX) && entry.name.endsWith(".json")) return@forEach
                         val crc = CRC32().apply { update(bytes) }.value
                         outerAssetsCrcs[entry.name]?.let { known ->
                             if (known != crc) throw GradleException("Asset ${entry.name} differs between impl jars - assets must be byte-identical across targets")
@@ -166,6 +171,7 @@ abstract class OneJarTask : DefaultTask() {
             entriesById[id] = entries
         }
         if (outerAssets.isEmpty()) throw GradleException("No impl jar carried assets/ - the outer would ship without lang, textures or sounds")
+        if (!outerAssets.containsKey(LANG_BUNDLE_ENTRY)) throw GradleException("No impl jar carried $LANG_BUNDLE_ENTRY - the packed locale catalog was not built")
 
         // Content-addressed solid: every unique entry payload is stored once, ordered version-major
         // by target (parsed Minecraft version tuple then loader) and path, allocating each blob at
@@ -252,7 +258,7 @@ abstract class OneJarTask : DefaultTask() {
         val pending = mutableListOf<PendingEntry>()
         collectOuter(pending)
         for ((name, bytes) in outerAssets.entries.sortedBy { it.key }) {
-            pending.add(PendingEntry(name, bytes, forceStore = false))
+            pending.add(PendingEntry(name, bytes, forceStore = name.endsWith(".zst")))
         }
         pending.add(PendingEntry(ImplManifestFormat.MANIFEST_ENTRY, manifest, forceStore = false))
         pending.add(PendingEntry(IMPL_HEADER_ENTRY, header, forceStore = false))
@@ -298,7 +304,7 @@ abstract class OneJarTask : DefaultTask() {
 
     private fun prepareEntry(entry: PendingEntry): PreparedEntry {
         val crc = CRC32().apply { update(entry.raw) }.value
-        if (entry.forceStore || entry.raw.isEmpty()) {
+        if (entry.forceStore || entry.raw.isEmpty() || entry.name.endsWith(".zst")) {
             return PreparedEntry(entry.name, ZipEntry.STORED, crc, entry.raw.size, entry.raw)
         }
         val deflated = zopfliDeflate(entry.raw)
