@@ -319,7 +319,7 @@
   "automodpack.stateHistory.restoreCurrent": "Работающий экземпляр уже соответствует этому снимку.",
   "automodpack.stateHistory.restoreNotKept": "Файлы этого снимка больше не хранятся на этом компьютере.",
   "automodpack.stateHistory.restoreUpdatePending": "Обновление модпака всё ещё ожидает завершения. Заверши его или перезапусти игру перед изменением хронологии.",
-  "automodpack.stateHistory.restoreArmed": "Нажмите ещё раз, чтобы восстановить этот снимок",
+  "automodpack.stateHistory.previewTitle": "Вернуть прежнее состояние",
   "automodpack.stateHistory.forgetOlder": "Забыть старые",
   "automodpack.stateHistory.forgetArmed": "Нажмите ещё раз, чтобы забыть старые снимки",
   "automodpack.stateHistory.files": "Файлы",

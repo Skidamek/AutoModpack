@@ -53,7 +53,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	/** The destructive actions this screen puts behind the shared two-click confirmation. */
 	private enum Step {
-		RESTORE, FORGET, COMPACT
+		FORGET, COMPACT
 	}
 
 	/** One visible row: a snapshot, how many identical neighbours it folds, and what its title says. */
@@ -116,12 +116,9 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 						"automodpack.storage.autoPruneTooltip", autoPruneDays, StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS));
 
 		ActionDefinition restore = primaryAction(
-				VersionedText.text(
-						isArmed(Step.RESTORE) ? "automodpack.stateHistory.restoreArmed"
-								: "automodpack.stateHistory.restore"),
-				press -> restoreState());
+				VersionedText.text("automodpack.stateHistory.restore"), press -> previewRestore());
 		ActionDefinition filesAction = optionalAction(
-				VersionedText.text("automodpack.stateHistory.files"), press -> openFiles());
+				VersionedText.text("automodpack.stateHistory.files"), press -> openFiles(selectedView(), this));
 		ActionDefinition forget = optionalAction(
 				VersionedText.text(
 						isArmed(Step.FORGET) ? "automodpack.stateHistory.forgetArmed"
@@ -459,16 +456,29 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		super.rebuild();
 	}
 
-	/** The destructive commands fire on the second press only; changing the selection or starting other work disarms them. */
-	private void restoreState() {
-		StateHistory.SnapshotView entry = selectedView();
-		if (entry == null || entry.restorability() != StateHistory.Restorability.READY || isBusy()) return;
-		if (!confirm(Step.RESTORE)) {
-			rebuild();
-			return;
+	/** Restore confirms on its own preview, which names the snapshot and counts the files it would change. */
+	private void previewRestore() {
+		TimelineRow row = selectedRow();
+		if (row == null || row.view().restorability() != StateHistory.Restorability.READY || isBusy()) return;
+		StateHistory.SnapshotView entry = row.view();
+		int added = 0, changed = 0, removed = 0;
+		for (StateHistory.FileDiff diff : byPath(entry.restoreDiff())) {
+			switch (diff.kind()) {
+				case ADDED -> added++;
+				case CHANGED -> changed++;
+				case REMOVED -> removed++;
+			}
 		}
-		beginWork();
-		controller.restoreState(entry.snapshot(), this::refreshAfterMutation);
+		String snapshot = eventTitle(row).getString() + " · " + UiFormat.formatInstant(entry.snapshot().createdAt());
+		disarm();
+		ScreenImpl.setScreen(
+				new SnapshotRestoreScreen(
+						this, snapshot, added, changed, removed, preview -> openFiles(entry, preview), () -> {
+							ScreenImpl.setScreen(this);
+							if (isBusy()) return;
+							beginWork();
+							controller.restoreState(entry.snapshot(), this::refreshAfterMutation);
+						}));
 	}
 
 	private void forgetOlder() {
@@ -484,8 +494,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	}
 
 	/** Opens the shared browser for this snapshot's changes, with restore and save copy for the player's own files. */
-	private void openFiles() {
-		StateHistory.SnapshotView view = selectedView();
+	private void openFiles(StateHistory.SnapshotView view, Screen returnTo) {
 		if (view == null) return;
 		boolean showRestoreDiff = view.restorability() != StateHistory.Restorability.CURRENT;
 		ChangeSet restoreChanges = showRestoreDiff ? view.restoreChanges() : null;
@@ -508,7 +517,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		long seq = view.snapshot().seq();
 		String heading = VersionedText
 				.str("automodpack.stateHistory.filesTitle", packName(view.snapshot().modpackId()));
-		task(() -> {
+		hostTask(returnTo, () -> {
 			ChangeSet referencedRestore = restoreChanges == null ? null
 					: controller.workspace().withCachedReferences(restoreChanges);
 			ChangeSet referenced = controller.workspace().withCachedReferences(changes);
@@ -534,7 +543,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 							VersionedText.text("automodpack.browser.view.allFiles"),
 							VersionedText.text("automodpack.stateHistory.allFilesDescription"), data.allFiles()));
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(
-					this, VersionedText.literal(heading), browserViews.get(0).description(),
+					returnTo, VersionedText.literal(heading), browserViews.get(0).description(),
 					browserViews.get(0).changes(), Map.of(), null, "", 0, "").withViews(browserViews)
 					.withBroughtBack(broughtBack);
 			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
@@ -544,7 +553,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				browser.withFileActions(null, save);
 			}
 			ScreenImpl.setScreen(browser);
-		}, this::fail);
+		});
 	}
 
 	private record FilesData(
@@ -607,10 +616,14 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	}
 
 	/**
-	 * Runs work for a screen this one opened. This screen's own runner drops every result while another screen covers
-	 * it, so the result lands only while {@code host} is still on display.
+	 * Runs work for {@code host}. This screen's own runner drops every result while a screen it opened covers it, so
+	 * work for that screen lands only while it is still on display.
 	 */
 	private <T> void hostTask(Screen host, Callable<T> work, Consumer<T> done) {
+		if (host == this) {
+			task(work, done, this::fail);
+			return;
+		}
 		backgroundTask(() -> {
 			try {
 				T result = work.call();
@@ -645,12 +658,20 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private void select(int index) {
 		if (index < 0 || index >= rows.size()) return;
 		selectedSeq = rows.get(index).view().snapshot().seq();
-		if (isArmed(Step.RESTORE) || isArmed(Step.FORGET)) {
+		if (isArmed(Step.FORGET)) {
 			disarm();
 			super.rebuild();
 			return;
 		}
 		updateTimelineButtons();
+	}
+
+	private TimelineRow selectedRow() {
+		if (selectedSeq == null) return null;
+		for (TimelineRow row : rows) {
+			if (row.view().snapshot().seq() == selectedSeq) return row;
+		}
+		return null;
 	}
 
 	private StateHistory.SnapshotView selectedView() {

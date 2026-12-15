@@ -303,7 +303,7 @@
   "automodpack.stateHistory.restoreCurrent": "da runnin instance iz alredy lik dis snapshot.",
   "automodpack.stateHistory.restoreNotKept": "dis snapshotz filez arnt kepted on dis puter no moar.",
   "automodpack.stateHistory.restoreUpdatePending": "a modpack updat still pendin. finish it or restart teh game b4 changin teh timelin.",
-  "automodpack.stateHistory.restoreArmed": "click agen 2 put bak dis snapshot",
+  "automodpack.stateHistory.previewTitle": "put bak a erlier stait",
   "automodpack.stateHistory.forgetOlder": "ferget older",
   "automodpack.stateHistory.forgetArmed": "click agen 2 ferget older snapshotz",
   "automodpack.stateHistory.files": "filez",

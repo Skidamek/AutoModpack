@@ -303,7 +303,7 @@
   "automodpack.stateHistory.restoreCurrent": "A instância em uso já corresponde a este instantâneo.",
   "automodpack.stateHistory.restoreNotKept": "Os arquivos deste instantâneo não são mais guardados neste computador.",
   "automodpack.stateHistory.restoreUpdatePending": "Uma atualização de modpack ainda está pendente. Conclua-a ou reinicie o jogo antes de alterar a linha do tempo.",
-  "automodpack.stateHistory.restoreArmed": "Clique de novo para restaurar este snapshot",
+  "automodpack.stateHistory.previewTitle": "Restaurar um estado anterior",
   "automodpack.stateHistory.forgetOlder": "Esquecer anteriores",
   "automodpack.stateHistory.forgetArmed": "Clique de novo para esquecer instantâneos anteriores",
   "automodpack.stateHistory.files": "Arquivos",

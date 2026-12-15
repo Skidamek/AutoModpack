@@ -292,7 +292,7 @@ def atlas_manage(case: TestCase) -> None:
                     bridge.key(256)
                     bridge.wait_screen("Restart", timeout=30.0)
 
-        with case.step("capture the timeline, a selected snapshot, its files, and the rollback preview"):
+        with case.step("capture the timeline, a selected snapshot, its restore preview, and its files"):
             _to_installed_modpacks(bridge)
             bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
             bridge.wait_screen("StateHistoryScreen", timeout=30.0)
@@ -300,6 +300,13 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "timeline")
             bridge.click(Selector(role="other", text="Skyward SMP installed"), timeout=15.0)
             _shoot(bridge, "timeline-selected")
+            bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
+            bridge.wait_screen("SnapshotRestoreScreen", timeout=30.0)
+            _shoot(bridge, "timeline-restore-preview")
+            bridge.click(Selector(role="button", key="automodpack.browser.reviewFiles", enabled=True), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _back_to(bridge, "SnapshotRestoreScreen")
+            _back_to(bridge, "StateHistoryScreen")
             bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             bridge.click(Selector(role="other", text="config/main.txt"), timeout=15.0)

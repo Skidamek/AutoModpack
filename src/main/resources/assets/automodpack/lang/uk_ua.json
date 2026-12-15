@@ -319,7 +319,7 @@
   "automodpack.stateHistory.restoreCurrent": "Працюючий екземпляр уже відповідає цьому знімку.",
   "automodpack.stateHistory.restoreNotKept": "Файли цього знімка більше не зберігаються на цьому комп’ютері.",
   "automodpack.stateHistory.restoreUpdatePending": "Оновлення модпаку все ще очікує завершення. Заверши його або перезапусти гру перед зміною хронології.",
-  "automodpack.stateHistory.restoreArmed": "Натисніть ще раз, щоб відновити цей знімок",
+  "automodpack.stateHistory.previewTitle": "Відновити попередній стан",
   "automodpack.stateHistory.forgetOlder": "Забути старіші",
   "automodpack.stateHistory.forgetArmed": "Натисніть ще раз, щоб забути старіші знімки",
   "automodpack.stateHistory.files": "Файли",

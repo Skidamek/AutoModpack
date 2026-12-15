@@ -303,7 +303,7 @@
   "automodpack.stateHistory.restoreCurrent": "執行中的實例已經與該快照一致。",
   "automodpack.stateHistory.restoreNotKept": "此快照的檔案已不再保存在這台電腦上。",
   "automodpack.stateHistory.restoreUpdatePending": "仍有模組包更新待處理。請先完成更新或重新啟動遊戲，再變更時間軸。",
-  "automodpack.stateHistory.restoreArmed": "再次點擊以還原此快照",
+  "automodpack.stateHistory.previewTitle": "還原先前的狀態",
   "automodpack.stateHistory.forgetOlder": "忘記更早的",
   "automodpack.stateHistory.forgetArmed": "再點一次即可忘記更早的快照",
   "automodpack.stateHistory.files": "檔案",

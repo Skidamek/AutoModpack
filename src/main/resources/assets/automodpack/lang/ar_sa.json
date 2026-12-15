@@ -303,7 +303,7 @@
   "automodpack.stateHistory.restoreCurrent": "النسخة الجارية تطابق هذه اللقطة بالفعل.",
   "automodpack.stateHistory.restoreNotKept": "لم تعد ملفات هذه اللقطة محفوظة على هذا الحاسوب.",
   "automodpack.stateHistory.restoreUpdatePending": "ما زال تحديث حزمة التعديلات معلّقًا. أنهه أو أعد تشغيل اللعبة قبل تغيير الخط الزمني.",
-  "automodpack.stateHistory.restoreArmed": "انقر مرة أخرى لاستعادة هذه اللقطة",
+  "automodpack.stateHistory.previewTitle": "استعادة حالة سابقة",
   "automodpack.stateHistory.forgetOlder": "نسيان الأقدم",
   "automodpack.stateHistory.forgetArmed": "انقر مرة أخرى لنسيان اللقطات الأقدم",
   "automodpack.stateHistory.files": "الملفات",

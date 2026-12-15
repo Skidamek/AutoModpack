@@ -319,7 +319,7 @@
   "automodpack.stateHistory.restoreCurrent": "Działająca instancja już odpowiada tej migawce.",
   "automodpack.stateHistory.restoreNotKept": "Pliki tej migawki nie są już przechowywane na tym komputerze.",
   "automodpack.stateHistory.restoreUpdatePending": "Aktualizacja modpacka jest nadal oczekująca. Dokończ ją lub uruchom grę ponownie przed zmianą osi czasu.",
-  "automodpack.stateHistory.restoreArmed": "Kliknij ponownie, aby przywrócić tę migawkę",
+  "automodpack.stateHistory.previewTitle": "Przywróć wcześniejszy stan",
   "automodpack.stateHistory.forgetOlder": "Zapomnij starsze",
   "automodpack.stateHistory.forgetArmed": "Kliknij ponownie, aby zapomnieć starsze migawki",
   "automodpack.stateHistory.files": "Pliki",

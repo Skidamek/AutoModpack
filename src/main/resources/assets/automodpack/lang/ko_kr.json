@@ -303,7 +303,7 @@
   "automodpack.stateHistory.restoreCurrent": "실행 중인 인스턴스가 이미 이 스냅샷과 일치합니다.",
   "automodpack.stateHistory.restoreNotKept": "이 스냅샷의 파일은 이 컴퓨터에 더 이상 보관되어 있지 않습니다.",
   "automodpack.stateHistory.restoreUpdatePending": "모드팩 업데이트가 아직 대기 중입니다. 타임라인을 변경하기 전에 업데이트를 끝내거나 게임을 다시 시작하세요.",
-  "automodpack.stateHistory.restoreArmed": "이 스냅샷을 복원하려면 다시 클릭하세요",
+  "automodpack.stateHistory.previewTitle": "이전 상태 복원",
   "automodpack.stateHistory.forgetOlder": "이전 항목 잊기",
   "automodpack.stateHistory.forgetArmed": "한 번 더 클릭하면 이전 스냅샷을 잊습니다",
   "automodpack.stateHistory.files": "파일",

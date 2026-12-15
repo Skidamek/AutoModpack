@@ -303,7 +303,7 @@
   "automodpack.stateHistory.restoreCurrent": "Die laufende Instanz entspricht bereits dieser Momentaufnahme.",
   "automodpack.stateHistory.restoreNotKept": "Die Dateien dieser Momentaufnahme werden auf diesem Computer nicht mehr aufbewahrt.",
   "automodpack.stateHistory.restoreUpdatePending": "Eine Modpack-Aktualisierung steht noch aus. Schließe sie ab oder starte das Spiel neu, bevor du den Instanzverlauf änderst.",
-  "automodpack.stateHistory.restoreArmed": "Erneut klicken, um diese Momentaufnahme wiederherzustellen",
+  "automodpack.stateHistory.previewTitle": "Früheren Stand wiederherstellen",
   "automodpack.stateHistory.forgetOlder": "Ältere vergessen",
   "automodpack.stateHistory.forgetArmed": "Klicke erneut, um ältere Momentaufnahmen zu vergessen",
   "automodpack.stateHistory.files": "Dateien",
