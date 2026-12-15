@@ -238,6 +238,19 @@ class PlatformTest {
 	}
 
 	@Test
+	void puttingModrinthWithoutEnvironmentKeepsTheCachedVerdict(@TempDir Path temporaryDirectory) throws Exception {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache"))) {
+			cache.putModrinth(SHA1, modrinth("dedicated_server_only"), "https://modrinth.com/mod/example");
+			cache.putModrinth(
+					SHA1, new ModrinthAPI("mod", "https://cdn.example/b.jar", "2.0.0", "b.jar", 2L, SHA1), null);
+			PlatformCache.ModrinthEntry entry = cache.getAll(List.of(SHA1)).get(SHA1).modrinth();
+			assertEquals("dedicated_server_only", entry.environment());
+			assertEquals("https://modrinth.com/mod/example", entry.mainPageUrl());
+			assertEquals("https://cdn.example/b.jar", entry.downloadUrl());
+		}
+	}
+
+	@Test
 	void sideVerdictsFollowModrinthsCurrentAnswerAndFallBackToTheLastOne(@TempDir Path temporaryDirectory)
 			throws IOException {
 		String flagged = "b".repeat(40);

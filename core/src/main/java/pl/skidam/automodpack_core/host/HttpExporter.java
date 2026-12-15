@@ -19,10 +19,12 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.modpack.Refusal;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.signing.HeadSignature;
 import pl.skidam.automodpack_core.signing.SigningKeyStore;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -78,12 +80,23 @@ public final class HttpExporter {
 			if (!HashUtils.isSha1(key)) throw new IOException("Unexpected hosting key in the generation store: " + key);
 			objects.put(HashUtils.normalizeSha1(key), hosting.get(key));
 		}
-		if (exportEverything || objects.isEmpty()) return Map.of();
-		List<PlatformSourceLookup.Query> queries = new ArrayList<>();
-		for (Map.Entry<String, Path> object : objects.entrySet()) {
-			queries.add(
-					new PlatformSourceLookup.Query(object.getKey(), Files.size(object.getValue()), object.getValue()));
+		if (exportEverything || objects.isEmpty() || hosting.catalogue() == null) return Map.of();
+		// Only objects a client asks the platforms for may leave the mirror, which is the client's own path rule; the
+		// staging pass already put each such file's murmur in the manifest, so no object is read again here.
+		Map<String, String> murmurs = new TreeMap<>();
+		for (GroupManifest.Group group : hosting.catalogue().manifest().groups().values()) {
+			for (Map.Entry<String, GroupManifest.GroupFile> file : group.files().entrySet()) {
+				String sha1 = HashUtils.normalizeSha1(file.getValue().sha1());
+				if (!objects.containsKey(sha1) || !ModpackContentType.needsPlatformLookup(file.getKey())) continue;
+				if (murmurs.get(sha1) == null) murmurs.put(sha1, file.getValue().murmur());
+			}
 		}
+		List<PlatformSourceLookup.Query> queries = new ArrayList<>();
+		for (Map.Entry<String, String> wanted : murmurs.entrySet()) {
+			Path object = objects.get(wanted.getKey());
+			queries.add(new PlatformSourceLookup.Query(wanted.getKey(), Files.size(object), object, wanted.getValue()));
+		}
+		if (queries.isEmpty()) return Map.of();
 		try {
 			Map<String, Long> resolved = platformSourceLookup.platformSizes(queries);
 			return resolved != null ? resolved : Map.of();

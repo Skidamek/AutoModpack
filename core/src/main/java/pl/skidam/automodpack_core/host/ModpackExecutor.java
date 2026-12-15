@@ -89,7 +89,9 @@ public class ModpackExecutor {
 	public ModpackExecutor(Path gameDirectory, OwnedFiles ownedElsewhere, SigningKeyStore signingKeys) {
 		this(gameDirectory, gameDirectory.resolve(HOST_MODPACK_DIR), gameDirectory.resolve(SERVER_DIR),
 				productionDeps(
-						gameDirectory, gameDirectory.resolve(SERVER_DIR), PlatformSourceLookup.resolving(),
+						gameDirectory, gameDirectory.resolve(SERVER_DIR),
+						PlatformSourceLookup.resolving(
+								Identity.of(DataRootResolver.resolve(gameDirectory).layout().root()).platforms),
 						ownedElsewhere, signingKeys));
 	}
 
@@ -101,11 +103,12 @@ public class ModpackExecutor {
 			SigningKeyStore signingKeys) {
 		DataRootResolver.Location location = DataRootResolver.resolve(serverRoot);
 		DataRootResolver.Layout layout = location.layout();
+		Identity identity = Identity.of(layout.root());
 		return new Deps(
 				new GenerationStore(
 						generationRoot, layout.objectsDirectory(), location,
 						serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE)),
-				new ModpackCandidateScanner(new PlatformSideVerdicts(Identity.of(layout.root()).platforms))::scan,
+				new ModpackCandidateScanner(new PlatformSideVerdicts(identity.platforms))::scan,
 				(ThreadPoolExecutor) Executors.newFixedThreadPool(
 						Math.max(1, Runtime.getRuntime().availableProcessors() * 2),
 						Threads.factory("AutoModpackCreation-%d", false)),

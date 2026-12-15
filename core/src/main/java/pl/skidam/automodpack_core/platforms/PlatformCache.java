@@ -44,15 +44,21 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
 		synchronized (lock(normalizedHash)) {
 			Record record = readOrCreateRecord(normalizedHash);
+			ModrinthEntry previous = record.modrinth;
 			String page;
 			if (mainPageUrl != null) {
 				page = mainPageUrl;
-			} else if (record.modrinth != null) {
-				page = record.modrinth.mainPageUrl;
+			} else if (previous != null) {
+				page = previous.mainPageUrl;
 			} else {
 				page = null;
 			}
-			record.modrinth = new ModrinthEntry(info, page);
+			ModrinthEntry entry = new ModrinthEntry(info, page);
+			if ((entry.environment == null || entry.environment.isBlank()) && previous != null
+					&& previous.environment != null && !previous.environment.isBlank()) {
+				entry.environment = previous.environment;
+			}
+			record.modrinth = entry;
 			writeRecord(normalizedHash, record);
 		}
 	}
@@ -199,6 +205,10 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 			return fileName;
 		}
 
+		public long fileSize() {
+			return fileSize;
+		}
+
 		public String mainPageUrl() {
 			return mainPageUrl;
 		}
@@ -235,6 +245,10 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 		public String fileName() {
 			return fileName;
+		}
+
+		public String fileSize() {
+			return fileSize;
 		}
 
 		public String projectPageUrl() {

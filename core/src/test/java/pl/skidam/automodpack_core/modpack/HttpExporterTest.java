@@ -9,11 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -26,6 +29,10 @@ import pl.skidam.automodpack_core.host.ModpackExecutor;
 import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
+import pl.skidam.automodpack_core.platforms.ApiPlatformSourceLookup;
+import pl.skidam.automodpack_core.platforms.CurseForgeAPI;
+import pl.skidam.automodpack_core.platforms.ModrinthAPI;
+import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.signing.HeadSignature;
@@ -124,10 +131,11 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			Path server = tempDir.resolve("server");
 			Path groups = tempDir.resolve("host-modpack");
 			Path generationRoot = tempDir.resolve("host-generations");
-			Files.createDirectories(groups.resolve("main/config"));
+			Files.createDirectories(groups.resolve("main/resourcepacks"));
 			Files.writeString(
-					groups.resolve("main/config/platform-served.txt"), "platform-served", StandardCharsets.UTF_8);
-			Files.writeString(groups.resolve("main/config/host-only.txt"), "host-only", StandardCharsets.UTF_8);
+					groups.resolve("main/resourcepacks/platform-served.zip"), "platform-served",
+					StandardCharsets.UTF_8);
+			Files.writeString(groups.resolve("main/resourcepacks/host-only.zip"), "host-only", StandardCharsets.UTF_8);
 			Map<String, Long> platformServed = new HashMap<>();
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 			ModpackExecutor executor = new ModpackExecutor(
@@ -235,36 +243,161 @@ class HttpExporterTest extends ServerGenerationFixtures {
 	}
 
 	@Test
-	void exportHttpCreatesTheTargetWhenEveryObjectIsPlatformServed() throws Exception {
+	void platformLookupAlwaysAsksPlatformsAndUsesManifestMurmurWithoutReadingObjects() throws Exception {
+		String modrinthSha = HashUtils.sha1("cached-modrinth".getBytes(StandardCharsets.UTF_8));
+		String curseForgeSha = HashUtils.sha1("cached-curseforge".getBytes(StandardCharsets.UTF_8));
+		String uncachedSha = HashUtils.sha1("uncached".getBytes(StandardCharsets.UTF_8));
+		long modrinthSize = "cached-modrinth".length();
+		long curseForgeSize = "cached-curseforge".length();
+		try (PlatformCache cache = new PlatformCache(tempDir.resolve("platform-cache.bin"))) {
+			cache.putModrinth(
+					modrinthSha, new ModrinthAPI(
+							"project", "https://cdn.example/a.jar", "1.0.0", "a.jar", modrinthSize, modrinthSha),
+					null);
+			cache.putCurseForge(
+					curseForgeSha,
+					new CurseForgeAPI(
+							"https://cdn.example/b.jar", "1.0.0", "b.jar", String.valueOf(curseForgeSize),
+							curseForgeSha, 7, "https://www.curseforge.com/minecraft/mc-mods/b"));
+			AtomicInteger modrinthCalls = new AtomicInteger();
+			AtomicInteger curseForgeCalls = new AtomicInteger();
+			Map<String, String> curseForgeAsked = new HashMap<>();
+			ApiPlatformSourceLookup.Lookups absent = new ApiPlatformSourceLookup.Lookups(sha1s -> {
+				modrinthCalls.incrementAndGet();
+				return List.of();
+			}, hashes -> {
+				curseForgeCalls.incrementAndGet();
+				curseForgeAsked.putAll(hashes);
+				return List.of();
+			});
+			ApiPlatformSourceLookup lookup = new ApiPlatformSourceLookup(cache, absent);
+			Path missingObject = tempDir.resolve("no-such-cas-object");
+			Map<String, Long> served = lookup.platformSizes(
+					List.of(
+							new PlatformSourceLookup.Query(modrinthSha, modrinthSize, missingObject, "12345"),
+							new PlatformSourceLookup.Query(curseForgeSha, curseForgeSize, missingObject, "67890")));
+			assertTrue(served.isEmpty(), "cached positive hits must not omit objects the platforms answer absent");
+			assertEquals(1, modrinthCalls.get());
+			assertEquals(1, curseForgeCalls.get());
+			assertEquals(
+					Map.of(modrinthSha, "12345", curseForgeSha, "67890"), curseForgeAsked,
+					"manifest murmurs answer CurseForge without reading the missing objects");
+		}
+		ApiPlatformSourceLookup.Lookups unreachable = new ApiPlatformSourceLookup.Lookups(sha1s -> {
+			throw new IllegalStateException("modrinth down");
+		}, hashes -> null);
+		ApiPlatformSourceLookup failing = new ApiPlatformSourceLookup(null, unreachable);
+		Map<String, Long> result = failing.platformSizes(
+				List.of(new PlatformSourceLookup.Query(uncachedSha, 8, tempDir.resolve("missing-object"), "24680")));
+		assertTrue(result.isEmpty(), "platform failures fail open instead of failing the export");
+	}
+
+	@Test
+	void cachedPlatformHitDoesNotKeepAnUnlistedObjectOutOfTheMirror() throws Exception {
+		ServerConfigJsons.ServerConfigFieldsV3 fixture = config();
+		try (Runtime runtime = new Runtime(fixture)) {
+			Path server = tempDir.resolve("server");
+			Path groups = tempDir.resolve("host-modpack");
+			Path generationRoot = tempDir.resolve("host-generations");
+			Path objects = tempDir.resolve("objects");
+			Path source = groups.resolve("main/resourcepacks/unlisted.zip");
+			Files.createDirectories(source.getParent());
+			Files.writeString(source, "was-listed", StandardCharsets.UTF_8);
+			String objectSha = sha1("was-listed");
+			Path cacheFile = tempDir.resolve("platform-cache.bin");
+			try (PlatformCache cache = new PlatformCache(cacheFile)) {
+				cache.putModrinth(
+						objectSha,
+						new ModrinthAPI(
+								"project", "https://cdn.example/x.zip", "1.0.0", "x.zip", "was-listed".length(),
+								objectSha),
+						null);
+				cache.putCurseForge(
+						objectSha,
+						new CurseForgeAPI(
+								"https://cdn.example/x.zip", "1.0.0", "x.zip", String.valueOf("was-listed".length()),
+								objectSha, 7, "https://www.curseforge.com/minecraft/mc-mods/x"));
+			}
+			AtomicInteger modrinthCalls = new AtomicInteger();
+			AtomicInteger curseForgeCalls = new AtomicInteger();
+			try (PlatformCache cache = new PlatformCache(cacheFile)) {
+				PlatformSourceLookup lookup = new ApiPlatformSourceLookup(
+						cache, new ApiPlatformSourceLookup.Lookups(hashes -> {
+							modrinthCalls.incrementAndGet();
+							return List.of();
+						}, hashes -> {
+							curseForgeCalls.incrementAndGet();
+							return List.of();
+						}));
+				ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
+				ModpackExecutor executor = new ModpackExecutor(
+						server, groups, generationRoot,
+						TestExecutors.deps(
+								new GenerationStore(generationRoot, objects), new ModpackCandidateScanner()::scan,
+								creation, hosting -> {}, () -> fixture, lookup));
+				try {
+					assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+					Path mirror = tempDir.resolve("mirror");
+					HttpExporter.Result.Exported exported = assertInstanceOf(
+							HttpExporter.Result.Exported.class, executor.exportHttp(mirror, false));
+					assertEquals(1, modrinthCalls.get());
+					assertEquals(1, curseForgeCalls.get());
+					assertEquals(0, exported.omittedCount());
+					assertTrue(
+							Files.isRegularFile(mirror.resolve("objects").resolve(objectSha)),
+							"a cached positive hit must not keep a now-unlisted object out of the mirror");
+				} finally {
+					executor.stop();
+					creation.shutdownNow();
+				}
+			}
+		}
+	}
+
+	@Test
+	void exportHttpPassesManifestMurmurAndSkipsConfigsPolicyAndWaitingMusic() throws Exception {
 		ServerConfigJsons.ServerConfigFieldsV3 fixture = config();
 		try (Runtime runtime = new Runtime(fixture)) {
 			Path server = tempDir.resolve("server");
 			Path groups = tempDir.resolve("host-modpack");
 			Path generationRoot = tempDir.resolve("host-generations");
 			Files.createDirectories(groups.resolve("main/config"));
+			Files.createDirectories(groups.resolve("main/resourcepacks"));
 			Files.writeString(groups.resolve("main/config/example.txt"), "platform-served", StandardCharsets.UTF_8);
+			Path pack = groups.resolve("main/resourcepacks/pack.zip");
+			Files.writeString(pack, "resource-pack-bytes", StandardCharsets.UTF_8);
+			String packMurmur = HashUtils.getCurseforgeMurmurHash(pack);
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 			String objectSha = HashUtils.sha1("platform-served".getBytes(StandardCharsets.UTF_8));
+			String packSha = HashUtils.sha1("resource-pack-bytes".getBytes(StandardCharsets.UTF_8));
+			List<PlatformSourceLookup.Query> asked = new ArrayList<>();
 			ModpackExecutor executor = new ModpackExecutor(
 					server, groups, generationRoot,
 					TestExecutors.deps(
 							new GenerationStore(generationRoot, tempDir.resolve("objects")),
-							new ModpackCandidateScanner()::scan, creation, hosting -> {}, () -> fixture,
-							queries -> queries.stream()
-									.collect(
-											Collectors.toMap(
-													PlatformSourceLookup.Query::sha1,
-													PlatformSourceLookup.Query::size))));
+							new ModpackCandidateScanner()::scan, creation, hosting -> {}, () -> fixture, queries -> {
+								asked.addAll(queries);
+								return queries.stream()
+										.collect(
+												Collectors.toMap(
+														PlatformSourceLookup.Query::sha1,
+														PlatformSourceLookup.Query::size));
+							}));
 			try {
 				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
 				Path exportRoot = tempDir.resolve("new-export-target");
 				HttpExporter.Result.Exported exported = assertInstanceOf(
 						HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot, false));
-				assertEquals(2, exported.omittedCount());
-				assertTrue(Files.isDirectory(exportRoot));
+				assertEquals(1, asked.size(), "only the resource pack is a platform candidate");
+				assertEquals(packSha, asked.get(0).sha1());
+				assertEquals(packMurmur, asked.get(0).murmur(), "the staging murmur rides along from the manifest");
+				assertEquals(1, exported.omittedCount());
 				assertTrue(Files.exists(exportRoot.resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
 				assertTrue(Files.exists(exportRoot.resolve(GenerationHosting.JOURNAL_KEY)));
-				assertFalse(Files.exists(exportRoot.resolve("objects").resolve(objectSha)));
+				assertTrue(
+						Files.exists(exportRoot.resolve("objects").resolve(objectSha)),
+						"a config the client never asks platforms for stays in the mirror");
+				assertFalse(Files.exists(exportRoot.resolve("objects").resolve(packSha)));
 			} finally {
 				executor.stop();
 				creation.shutdownNow();
