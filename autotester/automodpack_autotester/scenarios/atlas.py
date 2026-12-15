@@ -304,6 +304,10 @@ def atlas_manage(case: TestCase) -> None:
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             bridge.click(Selector(role="other", text="config/main.txt"), timeout=15.0)
             _shoot(bridge, "timeline-files")
+            save_copy = Selector(role="button", key="automodpack.browser.saveCopy", enabled=True)
+            bridge.click(save_copy, timeout=15.0)
+            recovered = client.game_dir / "automodpack" / "recovered"
+            bridge.wait_until(lambda g: any(recovered.rglob("main-*.txt")) and bool(select_elements(g, save_copy)), timeout=20.0, desc="save copy wrote the file and freed its button")
             bridge.click(Selector(role="button", key="automodpack.browser.viewFilter", enabled=True), timeout=15.0)
             bridge.click(Selector(role="other", text="All files"), timeout=15.0)
             _shoot(bridge, "timeline-files-all")

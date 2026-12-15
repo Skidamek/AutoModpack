@@ -539,7 +539,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 					.withBroughtBack(broughtBack);
 			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
 			if (!gameDirFiles.isEmpty()) {
-				browser.withFileActions(restoreFileAction(seq, data.gates()), save);
+				browser.withFileActions(restoreFileAction(browser, seq, data.gates()), save);
 			} else if (!view.tree().files().isEmpty()) {
 				browser.withFileActions(null, save);
 			}
@@ -553,10 +553,13 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			ChangeSet allFiles,
 			Map<String, FileGate> gates) {}
 
-	private ChangeBrowserScreen.BrowserFileAction restoreFileAction(long seq, Map<String, FileGate> gates) {
+	private ChangeBrowserScreen.BrowserFileAction restoreFileAction(
+			ChangeBrowserScreen browser,
+			long seq,
+			Map<String, FileGate> gates) {
 		return new ChangeBrowserScreen.BrowserFileAction(
 				VersionedText.text("automodpack.browser.restoreFile"), path -> gates.get(path) == FileGate.AVAILABLE,
-				path -> fileRestoreReason(gates.get(path)), path -> restoreFileFromBrowser(seq, path));
+				path -> fileRestoreReason(gates.get(path)), path -> restoreFileFromBrowser(browser, seq, path));
 	}
 
 	private ChangeBrowserScreen.BrowserFileAction saveFileAction(
@@ -580,27 +583,42 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		};
 	}
 
-	private void restoreFileFromBrowser(long seq, String path) {
-		if (isBusy() || isScreenClosed()) return;
-		task(() -> {
+	private void restoreFileFromBrowser(ChangeBrowserScreen browser, long seq, String path) {
+		if (isBusy()) return;
+		hostTask(browser, () -> {
 			controller.workspace().restoreStateFile(seq, Root.GAME_DIR, path);
 			return null;
 		}, ignored -> {
 			resultKey = "automodpack.stateHistory.restoredTo";
 			ScreenImpl.setScreen(this);
 			refreshAfterMutation();
-		}, this::fail);
+		});
 	}
 
 	private void saveFileFromBrowser(ChangeBrowserScreen browser, long seq, TrackedFile file) {
-		if (file == null || isScreenClosed()) return;
-		task(() -> {
+		if (file == null) return;
+		hostTask(browser, () -> {
 			controller.workspace().saveStateFileCopy(seq, file.root(), file.path());
 			return null;
 		}, ignored -> {
 			resultKey = "automodpack.stateHistory.savedTo";
 			browser.fileActionFinished(VersionedText.text("automodpack.stateHistory.savedTo"));
-		}, this::fail);
+		});
+	}
+
+	/**
+	 * Runs work for a screen this one opened. This screen's own runner drops every result while another screen covers
+	 * it, so the result lands only while {@code host} is still on display.
+	 */
+	private <T> void hostTask(Screen host, Callable<T> work, Consumer<T> done) {
+		backgroundTask(() -> {
+			try {
+				T result = work.call();
+				ScreenManager.clientThread(() -> { if (ScreenImpl.currentScreen() == host) done.accept(result); });
+			} catch (Exception failure) {
+				ScreenManager.clientThread(() -> { if (ScreenImpl.currentScreen() == host) showFailure(failure); });
+			}
+		});
 	}
 
 	private void refreshAfterMutation() {
@@ -614,6 +632,10 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private void fail(Throwable exception) {
 		if (isScreenClosed()) return;
 		runClosed();
+		showFailure(exception);
+	}
+
+	private static void showFailure(Throwable exception) {
 		ScreenManager.failure(
 				FailureRequest.of(
 						exception, "automodpack.error.storage", FailureCategory.STORAGE,
