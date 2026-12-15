@@ -32,13 +32,14 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
- * The trust ladder: a saved pin is law; an unrevoked CA chain covering the typed host accepts before any DNS; a
- * published DNS fingerprint decides what the CAs did not cover; the player decides the rest. A CA vouch or DNSSEC
- * record is never stored, while an unsigned DNS {@code amp2} record only supplies the signing pin (never vouching for
- * a TLS leaf) and is saved once {@code /head.sig} verifies. Acceptance pins the leaf into the session, so later
- * handshakes pass without asking again. When the origin's signing pin is known, a saved pin is only the first rung: a
- * changed leaf climbs the rest of the ladder, and one nothing vouched for stays up {@link LaneTrust#UNBOUND} instead:
- * its content is verified by the signed head, and it never carries the download secret.
+ * The trust ladder: a saved pin is law; an unrevoked CA chain covering the typed host vouches for the TLS lane while
+ * still consulting DNS for a published {@code amp2} signing pin when none is known yet; a published DNS fingerprint
+ * decides what the CAs did not cover; the player decides the rest. A CA vouch or DNSSEC record is never stored, while
+ * an unsigned DNS {@code amp2} record only supplies the signing pin (never vouching for a TLS leaf) and is saved once
+ * {@code /head.sig} verifies. Acceptance pins the leaf into the session, so later handshakes pass without asking again.
+ * When the origin's signing pin is known, a saved pin is only the first rung: a changed leaf climbs the rest of the
+ * ladder, and one nothing vouched for stays up {@link LaneTrust#UNBOUND} instead: its content is verified by the signed
+ * head, and it never carries the download secret.
  */
 public final class CandidateTrustValidation {
 	private static final Logger LOGGER = LogManager.getLogger(CandidateTrustValidation.class);
@@ -141,16 +142,21 @@ public final class CandidateTrustValidation {
 			}
 		}
 		CertificateException deferredFailure = candidate.trustManager().getDeferredFailure(candidate.socket());
+		boolean checkDnsSigningPin = candidate.sessionTrust().signingPin() == null;
 		return vouch(
 				certificate, peerChain(candidate), deferredFailure, candidate.originHost(), candidate.endpointHost(),
-				candidate.sessionTrust()::revoke).thenCompose(vouch -> resolveVouch(candidate, certificate, vouch));
+				checkDnsSigningPin, candidate.sessionTrust()::revoke)
+				.thenCompose(vouch -> resolveVouch(candidate, certificate, vouch));
 	}
 
 	/** Turns a post-pin vouch into the lane verdict: a known signing pin lets a stale DNS record fall through to {@link Verdict#UNBOUND}. */
 	static CompletableFuture<Verdict> resolveVouch(Candidate candidate, X509Certificate certificate, Vouch vouch) {
 		String recordKind = vouch.dnssec() ? "DNSSEC" : "DNS";
 		return switch (vouch.kind()) {
-			case CA -> accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
+			case CA -> {
+				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
+				yield accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
+			}
 			case RECORD -> {
 				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
 				yield accept(
@@ -239,48 +245,83 @@ public final class CandidateTrustValidation {
 			String originHost,
 			String endpointHost,
 			Runnable onRevoked) {
+		return vouch(certificate, presented, caFailure, originHost, endpointHost, false, onRevoked);
+	}
+
+	/**
+	 * The same ladder, optionally checking DNS in parallel with CA revocation when no signing pin is known yet so a CA
+	 * certificate can never bypass a published {@code amp2} record.
+	 */
+	static CompletableFuture<Vouch> vouch(
+			X509Certificate certificate,
+			X509Certificate[] presented,
+			CertificateException caFailure,
+			String originHost,
+			String endpointHost,
+			boolean checkDnsSigningPin,
+			Runnable onRevoked) {
 		for (Throwable current = caFailure; current != null; current = current.getCause()) {
 			if (current instanceof CertificateRevokedException) {
 				return CompletableFuture.completedFuture(Vouch.of(Vouch.Kind.REVOKED));
 			}
 		}
 		if (caFailure != null || !leafCoversOrigin(certificate, originHost)) return record(certificate, originHost);
-		return LeafRevocation.check(certificate, presented, onRevoked).thenCompose(status -> switch (status) {
-			case GOOD -> CompletableFuture.completedFuture(Vouch.of(Vouch.Kind.CA));
+		CompletableFuture<LeafRevocation.Status> revocation = LeafRevocation.check(certificate, presented, onRevoked);
+		CompletableFuture<DnsPinResolver.LookupResult> dns = checkDnsSigningPin
+				? DnsPinResolver.resolvePinAsync(originHost)
+				: null;
+		return revocation.thenCompose(status -> switch (status) {
+			case GOOD -> dns == null ? CompletableFuture.completedFuture(Vouch.of(Vouch.Kind.CA))
+					: dns.thenApply(CandidateTrustValidation::caVouchWithDns);
 			case REVOKED -> CompletableFuture.completedFuture(Vouch.of(Vouch.Kind.REVOKED));
 			case UNKNOWN -> {
 				LOGGER.warn(
 						"Cannot tell whether the CA revoked the certificate from {}; only a published record or the player can trust it",
 						endpointHost);
-				yield record(certificate, originHost);
+				yield (dns == null ? DnsPinResolver.resolvePinAsync(originHost) : dns)
+						.thenApply(result -> recordVouch(certificate, result));
 			}
 		});
 	}
 
+	/** A CA chain vouched for the TLS leaf; a published {@code amp2} record still pins the signing key and a broken record fails closed. */
+	private static Vouch caVouchWithDns(DnsPinResolver.LookupResult result) {
+		if (result instanceof DnsPinResolver.Misconfigured misconfigured) {
+			return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason(), null, misconfigured.dnssec());
+		}
+		if (result instanceof DnsPinResolver.Authoritative authoritative
+				&& authoritative.signingFingerprint() != null) {
+			return new Vouch(Vouch.Kind.CA, null, authoritative.signingFingerprint(), authoritative.dnssec());
+		}
+		return Vouch.of(Vouch.Kind.CA);
+	}
+
 	private static CompletableFuture<Vouch> record(X509Certificate certificate, String originHost) {
-		return DnsPinResolver.resolvePinAsync(originHost).thenApply(result -> {
-			if (result instanceof DnsPinResolver.Misconfigured misconfigured) {
-				return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason(), null, misconfigured.dnssec());
-			}
-			if (!(result instanceof DnsPinResolver.Authoritative authoritative)) return Vouch.of(Vouch.Kind.NONE);
-			String signingPin = authoritative.signingFingerprint();
-			// Unsigned DNS only supplies the amp2 signing pin and never vouches for a TLS leaf.
-			if (!authoritative.dnssec()) {
-				return new Vouch(Vouch.Kind.NONE, null, signingPin, false);
-			}
-			// An amp2-only record names the signing key and says nothing about the certificate.
-			if (authoritative.fingerprint() == null) {
-				return new Vouch(Vouch.Kind.NONE, null, signingPin, true);
-			}
-			try {
-				return new Vouch(
-						authoritative.fingerprint().equals(getFingerprint(certificate)) ? Vouch.Kind.RECORD
-								: Vouch.Kind.RECORD_MISMATCH,
-						null, signingPin, true);
-			} catch (CertificateEncodingException e) {
-				return new Vouch(Vouch.Kind.RECORD_MISMATCH, null, signingPin, true);
-			}
-		});
+		return DnsPinResolver.resolvePinAsync(originHost).thenApply(result -> recordVouch(certificate, result));
+	}
+
+	private static Vouch recordVouch(X509Certificate certificate, DnsPinResolver.LookupResult result) {
+		if (result instanceof DnsPinResolver.Misconfigured misconfigured) {
+			return new Vouch(Vouch.Kind.RECORD_MISCONFIGURED, misconfigured.reason(), null, misconfigured.dnssec());
+		}
+		if (!(result instanceof DnsPinResolver.Authoritative authoritative)) return Vouch.of(Vouch.Kind.NONE);
+		String signingPin = authoritative.signingFingerprint();
+		// Unsigned DNS only supplies the amp2 signing pin and never vouches for a TLS leaf.
+		if (!authoritative.dnssec()) {
+			return new Vouch(Vouch.Kind.NONE, null, signingPin, false);
+		}
+		// An amp2-only record names the signing key and says nothing about the certificate.
+		if (authoritative.fingerprint() == null) {
+			return new Vouch(Vouch.Kind.NONE, null, signingPin, true);
+		}
+		try {
+			return new Vouch(
+					authoritative.fingerprint().equals(getFingerprint(certificate)) ? Vouch.Kind.RECORD
+							: Vouch.Kind.RECORD_MISMATCH,
+					null, signingPin, true);
+		} catch (CertificateEncodingException e) {
+			return new Vouch(Vouch.Kind.RECORD_MISMATCH, null, signingPin, true);
+		}
 	}
 
 	/** Whether the leaf's SANs name the typed origin: exact dNSName, one-label wildcard, or the literal IP address. */

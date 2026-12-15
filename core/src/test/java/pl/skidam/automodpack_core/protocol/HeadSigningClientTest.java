@@ -411,16 +411,21 @@ class HeadSigningClientTest {
 
 	/** Starts {@link #peer} on a leaf a test CA issued for the origin and returns a trust store holding only that CA. */
 	private KeyStore caCoveredPeer() throws Exception {
+		return caCoveredPeer("localhost");
+	}
+
+	private KeyStore caCoveredPeer(String dnsName) throws Exception {
 		X500Principal caName = new X500Principal("CN=Phase 3 CA");
 		X509Certificate ca = DownloadClientTest.mint(
 				caName, DownloadClientTest.SHARED_CA_KEY_PAIR.getPublic(), caName,
 				DownloadClientTest.SHARED_CA_KEY_PAIR.getPrivate(), true, List.of());
+		List<Object[]> sans = new ArrayList<>();
+		sans.add(new Object[]{GeneralName.dNSName, "localhost"});
+		sans.add(new Object[]{GeneralName.iPAddress, "127.0.0.1"});
+		if (!"localhost".equals(dnsName)) sans.add(new Object[]{GeneralName.dNSName, dnsName});
 		X509Certificate leaf = DownloadClientTest.mint(
-				new X500Principal("CN=localhost"), DownloadClientTest.SHARED_KEY_PAIR.getPublic(), caName,
-				DownloadClientTest.SHARED_CA_KEY_PAIR.getPrivate(), false,
-				List.<Object[]>of(
-						new Object[]{GeneralName.dNSName, "localhost"},
-						new Object[]{GeneralName.iPAddress, "127.0.0.1"}));
+				new X500Principal("CN=" + dnsName), DownloadClientTest.SHARED_KEY_PAIR.getPublic(), caName,
+				DownloadClientTest.SHARED_CA_KEY_PAIR.getPrivate(), false, sans);
 		KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
 		trustStore.load(null, null);
 		trustStore.setCertificateEntry("phase-3-ca", ca);
@@ -588,6 +593,98 @@ class HeadSigningClientTest {
 		}
 		assertFalse(Files.exists(storage.knownSignersFile()));
 		assertNull(OriginPins.signer(storage, dnsOrigin));
+	}
+
+	@Test
+	void aCaCoveredOriginStillEnforcesPublishedAmp2Records() throws Exception {
+		KeyStore trustStore = caCoveredPeer("play.example.com");
+		byte[] genuine = advertisement("1.21.1");
+		serveAdvertisement(peer, genuine, AdvertiseSignature.sign(signer, genuine));
+		peer.requireAuth = true;
+		peer.bearerSecret = "ca-secret";
+		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		ConnectionJsons.ConnectionInfo info = dnsUnpinned(peer, dnsOrigin, null);
+
+		// DNSSEC amp2: CA vouches for the TLS lane, DNSSEC pins the signing key dynamically without persisting it.
+		try (AutoCloseable ignored = DnsPinResolver
+				.withResolverForTesting(stubResolver(null, signer.fingerprint(), true))) {
+			try (DownloadClient client = DownloadClient.createAsync(info, "ca-secret", null, trustStore)
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				assertEquals(signer.fingerprint(), client.signingPin());
+				assertFalse(client.shouldPersistSigningPin(), "DNSSEC amp2 must stay dynamic");
+				assertArrayEquals(genuine, client.fetchAdvertisement().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			}
+			assertTrue(
+					peer.requestLog.stream().allMatch(request -> "Bearer ca-secret".equals(request.authorization())),
+					"the CA-bound lane still carries the secret");
+
+			// A rogue or forged CA presenting another key or no signature cannot bypass DNSSEC amp2.
+			assertForgedAdvertisementsRefused(info, trustStore);
+		}
+
+		// Unsigned DNS amp2 (quorum): CA vouches for TLS, unsigned DNS pins the signing key and marks it to persist.
+		serveAdvertisement(peer, genuine, AdvertiseSignature.sign(signer, genuine));
+		try (AutoCloseable ignored = DnsPinResolver
+				.withResolverForTesting(stubResolver(null, signer.fingerprint(), false))) {
+			try (DownloadClient client = DownloadClient.createAsync(info, "ca-secret", null, trustStore)
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				assertEquals(signer.fingerprint(), client.signingPin());
+				assertTrue(client.shouldPersistSigningPin(), "unsigned DNS amp2 must persist once verified");
+				assertArrayEquals(genuine, client.fetchAdvertisement().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			}
+			assertForgedAdvertisementsRefused(info, trustStore);
+		}
+
+		// Absent DNS record: CA-only origin stays bound with no signing pin (ratchets on first signed head).
+		try (AutoCloseable ignored = DnsPinResolver.withResolverForTesting(
+				stubAttemptResolver(
+						new DnsPinResolver.Attempt(
+								new DnsPinResolver.NoPolicy(DnsPinResolver.NoPolicyReason.ABSENT), 30)))) {
+			try (DownloadClient client = DownloadClient.createAsync(info, "ca-secret", null, trustStore)
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				assertNull(client.signingPin());
+				assertFalse(client.shouldPersistSigningPin());
+			}
+		}
+	}
+
+	@Test
+	void aCaCoveredOriginFailsClosedOnBrokenDnsUnlessSigningPinIsKnown() throws Exception {
+		KeyStore trustStore = caCoveredPeer("play.example.com");
+		peer.requireAuth = true;
+		peer.bearerSecret = "ca-secret";
+		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
+		AtomicInteger queries = new AtomicInteger();
+		DnsPinResolver.Resolver broken = new DnsPinResolver.Resolver(
+				List.of("r1", "r2", "r3", "r4"), (resolver, name) -> {
+					queries.incrementAndGet();
+					return CompletableFuture.completedFuture(
+							new DnsPinResolver.Attempt(
+									new DnsPinResolver.Misconfigured("resolvers disagree", true), 0));
+				}, System::currentTimeMillis);
+
+		try (AutoCloseable ignored = DnsPinResolver.withResolverForTesting(broken)) {
+			// Without a known signing pin, a broken DNSSEC record fails closed even when a CA covers the origin.
+			ConnectionJsons.ConnectionInfo unpinned = dnsUnpinned(peer, dnsOrigin, null);
+			ExecutionException refused = assertThrows(
+					ExecutionException.class,
+					() -> DownloadClient.createAsync(unpinned, "ca-secret", null, trustStore)
+							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)
+							.close());
+			Throwable cause = Throwables.unwrap(refused);
+			assertInstanceOf(IOException.class, cause);
+			assertTrue(cause.getMessage().contains("Invalid DNSSEC AutoModpack fingerprint"), cause.getMessage());
+			assertTrue(queries.get() > 0);
+
+			// With a known signing pin, CA already vouches for the lane and DNS is not consulted.
+			queries.set(0);
+			ConnectionJsons.ConnectionInfo pinned = dnsUnpinned(peer, dnsOrigin, signer.fingerprint());
+			try (DownloadClient client = DownloadClient.createAsync(pinned, "ca-secret", null, trustStore)
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				assertEquals(signer.fingerprint(), client.signingPin());
+			}
+			assertEquals(0, queries.get(), "a CA-bound lane with a known signing pin must skip DNS");
+		}
 	}
 
 	@Test
@@ -949,8 +1046,12 @@ class HeadSigningClientTest {
 			String certificateFingerprint,
 			String signingFingerprint,
 			boolean dnssec) {
-		DnsPinResolver.Attempt answer = new DnsPinResolver.Attempt(
-				new DnsPinResolver.Authoritative(certificateFingerprint, signingFingerprint, dnssec), 300);
+		return stubAttemptResolver(
+				new DnsPinResolver.Attempt(
+						new DnsPinResolver.Authoritative(certificateFingerprint, signingFingerprint, dnssec), 300));
+	}
+
+	private static DnsPinResolver.Resolver stubAttemptResolver(DnsPinResolver.Attempt answer) {
 		return new DnsPinResolver.Resolver(
 				List.of("r1", "r2", "r3", "r4"), (resolver, name) -> CompletableFuture.completedFuture(answer),
 				System::currentTimeMillis);
