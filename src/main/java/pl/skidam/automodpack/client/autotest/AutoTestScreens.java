@@ -157,7 +157,8 @@ final class AutoTestScreens {
 				() -> ScreenManager.show(
 						Prompts.crossVersion(
 								"automodpack.crossVersion.contractMismatchTitle",
-								List.of(VersionedText.str("automodpack.crossVersion.contractMismatch")), false)));
+								List.of(VersionedText.str("automodpack.crossVersion.contractMismatch", 2, "5.1.0")),
+								false)));
 		for (UpdateType type : UpdateType.values()) {
 			f.put("prompt.restart." + type.name().toLowerCase(Locale.ROOT), () -> ScreenManager.restart(type, null));
 		}

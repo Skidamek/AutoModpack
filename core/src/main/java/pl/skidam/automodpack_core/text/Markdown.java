@@ -111,15 +111,6 @@ public final class Markdown {
 		return blocks;
 	}
 
-	/** The first line with visible text, plain, or empty when there is none. */
-	public static String firstLine(String source) {
-		for (Block block : parse(source)) {
-			String plain = block.plain().strip();
-			if (!plain.isEmpty()) return plain;
-		}
-		return "";
-	}
-
 	private static Block blank() {
 		return new Block(Kind.BLANK, 0, "", List.of());
 	}

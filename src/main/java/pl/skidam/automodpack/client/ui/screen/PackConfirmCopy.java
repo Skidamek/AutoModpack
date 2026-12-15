@@ -7,6 +7,7 @@ import java.util.Set;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
+import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.JarUtils;
@@ -122,7 +123,7 @@ final class PackConfirmCopy {
 	}
 
 	static String unverifiedCount(int unverified, int jars) {
-		return VersionedText.str("automodpack.confirm.unverifiedCount", unverified, jars);
+		return UiFormat.plural(unverified, "automodpack.confirm.unverifiedCount", jars).getString();
 	}
 
 	static int selectedJarCount(SelectedModpackTarget target) {

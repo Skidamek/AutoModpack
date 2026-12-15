@@ -64,9 +64,9 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 
 	public WorldModpackWarningScreen(Screen parent, Model model, Runnable onBack, Runnable onContinue,
 			BackupTask onBackup, Runnable onSwitch) {
-		super(VersionedText.text("automodpack.worldGuard.title"));
+		super(title(Objects.requireNonNull(model, "model").reason()));
 		this.parent = parent;
-		this.model = Objects.requireNonNull(model, "model");
+		this.model = model;
 		this.onBack = Objects.requireNonNull(onBack, "onBack");
 		this.onContinue = Objects.requireNonNull(onContinue, "onContinue");
 		this.onBackup = Objects.requireNonNull(onBackup, "onBackup");
@@ -82,7 +82,7 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 		super.init();
 		int bodyWidth = dialogWidth();
 
-		titleComponent = VersionedText.text("automodpack.worldGuard.title").withStyle(ChatFormatting.BOLD);
+		titleComponent = title(model.reason()).withStyle(ChatFormatting.BOLD);
 		headerComponents = headers(bodyWidth);
 		List<MutableComponent> bodyLines = new ArrayList<>(
 				wrapParagraph(this.font, reasonText(), bodyWidth, ChatFormatting.WHITE));
@@ -142,6 +142,14 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 	private Component header(String key, String value, int width) {
 		String line = VersionedText.str(key, value == null ? "" : value);
 		return VersionedText.literal(truncateToWidth(this.font, line, width));
+	}
+
+	private static MutableComponent title(Reason reason) {
+		return switch (reason) {
+			case DIFFERENT_PACK -> VersionedText.text("automodpack.worldGuard.title.differentPack");
+			case NO_ACTIVE_PACK -> VersionedText.text("automodpack.worldGuard.title.noActivePack");
+			case OLDER_GENERATION -> VersionedText.text("automodpack.worldGuard.title.olderGeneration");
+		};
 	}
 
 	private String reasonText() {

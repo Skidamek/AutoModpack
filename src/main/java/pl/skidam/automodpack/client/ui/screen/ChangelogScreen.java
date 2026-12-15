@@ -10,17 +10,15 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
-import pl.skidam.automodpack_core.text.Markdown;
 
-/** Shows the applied file changes through the same browser as previews and installed catalogues. */
+/** Shows the latest patch notes above the applied file changes, in the same browser as previews and installed catalogues. */
 public final class ChangelogScreen extends ChangeBrowserScreen {
 	private boolean groupNamesLoaded;
 	private boolean groupNamesRequested;
 
 	public ChangelogScreen(Screen parent, Changelogs changelogs) {
 		super(parent, VersionedText.text("automodpack.changelog.title"),
-				VersionedText.text("automodpack.changelog.latestNote", latestNote(changelogs)), changelogs.changeSet(),
-				Map.of(),
+				VersionedText.text("automodpack.history.detailsDescription"), changelogs.changeSet(), Map.of(),
 				new BrowserAction(
 						VersionedText.text("automodpack.management.history"),
 						screen -> ScreenImpl.setScreen(
@@ -28,7 +26,8 @@ public final class ChangelogScreen extends ChangeBrowserScreen {
 										screen,
 										new HistoryViewRequest(
 												changelogs.journal(), newestSeq(changelogs.journal()), "", () -> {}))),
-						!changelogs.journal().isEmpty()));
+						!changelogs.journal().isEmpty()),
+				changelogs.latestPatchNotes(), 0, "");
 	}
 
 	@Override
@@ -46,10 +45,5 @@ public final class ChangelogScreen extends ChangeBrowserScreen {
 	/** The applied update sits at the head of the journal, so it is the generation the game currently runs. */
 	private static long newestSeq(List<JournalEntry> journal) {
 		return journal.isEmpty() ? -1 : journal.get(journal.size() - 1).seq();
-	}
-
-	private static String latestNote(Changelogs changelogs) {
-		String notes = Markdown.firstLine(changelogs.latestPatchNotes());
-		return notes.isEmpty() ? VersionedText.str("automodpack.patchNotes.none") : notes;
 	}
 }

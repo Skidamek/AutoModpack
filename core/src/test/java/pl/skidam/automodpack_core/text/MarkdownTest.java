@@ -106,12 +106,6 @@ class MarkdownTest {
 		assertEquals(List.of(), shapes(Markdown.parse("\n\n  \n")));
 	}
 
-	@Test
-	void firstLineSkipsBlankAndMarkupOnlyLines() {
-		assertEquals("Skyward 1.4", Markdown.firstLine("\n\n# **Skyward** 1.4\n- more"));
-		assertEquals("", Markdown.firstLine("   \n"));
-	}
-
 	/** Text without markup characters survives parsing unchanged, line for line, whatever its layout. */
 	@Test
 	void plainTextRoundTrips() {
