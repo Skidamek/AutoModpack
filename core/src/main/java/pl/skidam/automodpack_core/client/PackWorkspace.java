@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -46,6 +45,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
+import pl.skidam.automodpack_core.update.GenerationHistory;
 import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
@@ -340,26 +340,17 @@ public final class PackWorkspace {
 		if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Installed modpack journal is missing: " + modpackId);
 		}
-		PackMirror mirror = new PackMirror(storage());
-		List<JournalEntry> journal = mirror.journalEntries(modpackId);
 		ClientStorageJsons.ClientGenerationStateFields active = storage().readActiveState();
 		boolean activePack = active != null && active.modpackId.equals(modpackId);
-		long currentSeq = -1;
-		Set<Long> restorableSeqs = new TreeSet<>();
-		if (activePack) {
-			ClientGenerationStore generations = new ClientGenerationStore(storage());
-			long boundarySeq = new PackLifecycle(storage()).compactionReceipt(modpackId)
-					.map(PackLifecycle.CompactionReceipt::boundarySeq)
-					.orElse(0L);
-			for (JournalEntry entry : journal) {
-				if (entry.contentToken().equals(active.contentToken)) {
-					currentSeq = entry.seq();
-				} else if (entry.seq() >= boundarySeq && generations.rollbackKept(modpackId, entry)) {
-					restorableSeqs.add(entry.seq());
-				}
-			}
-		}
-		return new HistoryView(journal, currentSeq, Set.copyOf(restorableSeqs), activePack);
+		long boundarySeq = activePack
+				? new PackLifecycle(storage()).compactionReceipt(modpackId)
+						.map(PackLifecycle.CompactionReceipt::boundarySeq)
+						.orElse(0L)
+				: 0L;
+		GenerationHistory history = GenerationHistory.load(storage(), modpackId);
+		GenerationHistory.HistoryView view = history
+				.view(activePack ? active.modpackId : null, activePack ? active.contentToken : null, boundarySeq);
+		return new HistoryView(view.journal(), view.currentSeq(), view.restorableSeqs(), activePack);
 	}
 
 	// ---- launch-apply notice ----

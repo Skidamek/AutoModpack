@@ -26,7 +26,6 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
@@ -236,9 +235,10 @@ public final class ClientGenerationStore {
 				throw new IOException("Client active state could not be reconstructed: " + state.contentToken, e);
 			}
 		}
-		return mirror.document(
-				state.modpackId, mirror.mirrorEntry(state.modpackId, state.contentToken),
-				OwnershipLedger.fromFields(state.ownershipLedger));
+		return GenerationHistory.load(storage, state.modpackId)
+				.document(
+						mirror.mirrorEntry(state.modpackId, state.contentToken),
+						OwnershipLedger.fromFields(state.ownershipLedger));
 	}
 
 	static ClientStorageJsons.ClientGenerationStateFields requireActive(ClientStorage storage, String modpackId)
@@ -306,10 +306,10 @@ public final class ClientGenerationStore {
 			throw new IOException(
 					"Pending modpack transaction carries no ownership ledger: " + transaction.transactionId);
 		}
-		return mirror.document(
-				transaction.plan().modpackId(),
-				mirror.mirrorEntry(transaction.plan().modpackId(), transaction.plan().packTarget().contentToken()),
-				OwnershipLedger.fromFields(transaction.ownershipLedger));
+		String modpackId = transaction.plan().modpackId();
+		JournalEntry entry = mirror.mirrorEntry(modpackId, transaction.plan().packTarget().contentToken());
+		return GenerationHistory.load(storage, modpackId)
+				.document(entry, OwnershipLedger.fromFields(transaction.ownershipLedger));
 	}
 
 	/** The newest mirror generation of one pack; its ledger comes from the active pointer, else the head mirror, else a witnessed fold. */
@@ -346,7 +346,7 @@ public final class ClientGenerationStore {
 
 	/** One mirror generation's document: the entry's policy from the CAS, and the exact active-state ledger when that generation is active, else the mirror replay. */
 	public PackDocument document(String modpackId, JournalEntry entry) throws IOException {
-		return document(modpackId, entry, storage.readActiveState());
+		return GenerationHistory.load(storage, modpackId).document(entry);
 	}
 
 	/**
@@ -354,11 +354,7 @@ public final class ClientGenerationStore {
 	 * so groups the player never picked are neither restored nor needed on this computer.
 	 */
 	public SelectedModpackTarget rollbackTarget(String modpackId, JournalEntry entry) throws IOException {
-		SelectionIntent desired = storage.selections().get(modpackId).orElse(null);
-		SelectionIntent selection = desired == null ? SelectionIntent.DEFAULTS : desired;
-		return SelectedModpackTarget.prepare(
-				document(modpackId, entry), appliedSelection(modpackId).orElse(null), selection,
-				ClientPlatform.effective(selection));
+		return GenerationHistory.load(storage, modpackId).rollbackTarget(entry);
 	}
 
 	/**
@@ -367,25 +363,14 @@ public final class ClientGenerationStore {
 	 * selection that cannot resolve against that generation, cannot be restored either.
 	 */
 	public boolean rollbackKept(String modpackId, JournalEntry entry) throws IOException {
-		SelectedModpackTarget target;
-		try {
-			target = rollbackTarget(modpackId, entry);
-		} catch (MissingGenerationContentException | SelectionResolutionException notRestorable) {
-			return false;
-		}
-		return ClientGenerationInventory.kept(storage, target);
+		return GenerationHistory.load(storage, modpackId).rollbackKept(entry);
 	}
 
 	public PackDocument document(
 			String modpackId,
 			JournalEntry entry,
 			ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
-		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (activeState != null && activeState.modpackId.equals(normalizedModpackId)
-				&& activeState.contentToken.equals(entry.contentToken())) {
-			return mirror.document(normalizedModpackId, entry, OwnershipLedger.fromFields(activeState.ownershipLedger));
-		}
-		return mirror.document(normalizedModpackId, entry, mirror.replayedLedger(normalizedModpackId, entry));
+		return GenerationHistory.load(storage, modpackId, activeState).document(entry);
 	}
 
 	/**

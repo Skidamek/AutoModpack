@@ -18,15 +18,10 @@ import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.Journal;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
-import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
-import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The per-pack head and journal replicas a server fetch writes, and the policy documents their entries name in the client CAS. */
@@ -204,46 +199,9 @@ public final class PackMirror {
 		return policyDocument(mirrorEntry(modpackId, contentToken).policySha1());
 	}
 
-	private void requirePolicyObject(String hash) throws IOException {
-		Path object = storage.objectFile(hash);
-		if (!Files.exists(object, LinkOption.NOFOLLOW_LINKS)) {
-			throw new MissingGenerationContentException("Client policy document is missing: " + hash);
-		}
-		if (Files.isSymbolicLink(object) || !Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) {
-			throw new IOException("Client policy document is not a regular file: " + object);
-		}
-	}
-
 	/** One policy document from the client CAS; policy objects are never collected, so witnessed generations stay foldable. */
 	public GroupManifest policyDocument(String policySha1) throws IOException {
-		String hash = ClientObjectStore.normalizeHash(policySha1);
-		requirePolicyObject(hash);
-		Path object = storage.objectFile(hash);
-		try {
-			ModpackJsons.CompleteModpackContentFields fields = ConfigTools.read(
-					object, ModpackJsons.CompleteModpackContentFields.class, LegacyPolicyMigration::policyDocument)
-					.orElseThrow(() -> new IOException("Client policy document is empty: " + object));
-			return GroupManifestValidator.validate(fields);
-		} catch (RuntimeException e) {
-			if (e instanceof ConfigTools.ConfigException && e.getCause() instanceof IOException unreadable) {
-				throw unreadable;
-			}
-			throw new IOException("Client policy document is invalid: " + object, e);
-		}
-	}
-
-	/** One mirror generation's document: its policy from the CAS, the carried ledger, and the track the head mirror names. */
-	PackDocument document(String modpackId, JournalEntry entry, OwnershipLedger ledger) throws IOException {
-		try {
-			return new PackDocument(
-					policyDocument(entry.policySha1()), entry.contentToken(), entry.policySha1(), entry.createdAt(),
-					ledger, advertisedTrack(modpackId, entry.contentToken(), entry.policySha1()));
-		} catch (IOException e) {
-			throw e;
-		} catch (RuntimeException e) {
-			throw new IOException(
-					"Client generation could not be reconstructed from the journal mirror: " + entry.contentToken(), e);
-		}
+		return PolicyCatalog.read(storage, policySha1);
 	}
 
 	/** The advertised track's hash when the head mirror names this exact generation; the mirror is the only offline record of the track. */
@@ -287,48 +245,5 @@ public final class PackMirror {
 				() -> new IOException(
 						"The journal mirror has no entry for generation " + normalizedToken + ": "
 								+ normalizedModpackId));
-	}
-
-	/**
-	 * The mirror-replay ledger for one entry: policy documents this client has in CAS are folded forward. Entries whose
-	 * policy was never fetched (prefix or hole) are skipped; the server hosts only the current head, so those objects
-	 * cannot appear later. The target itself must be witnessed.
-	 */
-	OwnershipLedger replayedLedger(String modpackId, JournalEntry target) throws IOException {
-		OwnershipLedger ledger = null;
-		int unwitnessed = 0;
-		for (JournalEntry entry : journalEntries(modpackId)) {
-			GroupManifest manifest;
-			try {
-				manifest = policyDocument(entry.policySha1());
-			} catch (MissingGenerationContentException unavailable) {
-				if (entry.seq() == target.seq()) {
-					if (ledger == null) {
-						throw new MissingGenerationContentException(
-								"No stored policy document reconstructs generation " + target.contentToken() + " of "
-										+ modpackId + "; its " + (unwitnessed + 1)
-										+ " journal entries are history this client never fetched, and one sync stores the newest");
-					}
-					throw unavailable;
-				}
-				unwitnessed++;
-				continue;
-			}
-			if (!modpackId.equals(manifest.modpackId())) {
-				throw new IOException("Cached policy document belongs to another modpack: " + entry.policySha1());
-			}
-			ledger = OwnershipLedger
-					.materialize(ledger == null ? OwnershipLedger.empty(manifest.modpackId()) : ledger, manifest);
-			if (entry.seq() == target.seq()) return ledger;
-		}
-		// Nothing folded at all means no entry's policy document is on this machine, which is an unsynced pack rather
-		// than a damaged mirror. Saying "the mirror never reaches the entry" points the reader at the wrong file.
-		if (ledger == null) {
-			throw new MissingGenerationContentException(
-					"No stored policy document reconstructs generation " + target.contentToken() + " of " + modpackId
-							+ "; its " + unwitnessed
-							+ " journal entries are history this client never fetched, and one sync stores the newest");
-		}
-		throw new IOException("The journal mirror holds no entry " + target.seq() + " for " + modpackId);
 	}
 }
