@@ -1,33 +1,12 @@
 package pl.skidam.automodpack_core.auth;
 
-import java.net.SocketAddress;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
-import pl.skidam.automodpack_core.auth.SecretsStore.IssuedSecret;
-import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.loader.LoaderServices;
-
 public class Secrets {
-	private static final Logger LOGGER = LogManager.getLogger(Secrets.class);
-
 	public static final int BYTE_LENGTH = 32;
-
-	/**
-	 * The game side could not answer whether a player is authorized: a lagging tick thread, a stopping server, or a
-	 * rejected check. HTTP callers answer 503 so the client retries; treating it as a denial would make the failure
-	 * permanent for a player who is still whitelisted.
-	 */
-	public static final class AuthorizationUnavailableException extends RuntimeException {
-		public AuthorizationUnavailableException(String message, Throwable cause) {
-			super(message, cause);
-		}
-	}
 
 	// Shared: SecureRandom is thread-safe and self-seeding, so one instance serves every login instead of re-seeding per call.
 	private static final SecureRandom RANDOM = new SecureRandom();
@@ -84,8 +63,7 @@ public class Secrets {
 		return Arrays.equals(bytes, new byte[bytes.length]);
 	}
 
-	private static boolean isProvisioningSecret(String secretStr) {
-		String expected = ProvisioningSecretStore.get();
+	static boolean matchesProvisioningSecret(String secretStr, String expected) {
 		if (expected == null || expected.isBlank() || secretStr == null || secretStr.isBlank()) return false;
 		try {
 			byte[] presented = Base64.getUrlDecoder().decode(secretStr);
@@ -96,37 +74,5 @@ public class Secrets {
 		} catch (IllegalArgumentException e) {
 			return false;
 		}
-	}
-
-	/** No positive cache in front of the snapshot: a revoked or expired secret stops working on the next request. */
-	public static boolean isSecretValid(String secretStr, SocketAddress address) {
-		return validate(secretStr, address, true);
-	}
-
-	/** For a connection that already passed the player check with this secret: existence and expiry still apply on every request. */
-	public static boolean isSecretValidForAuthorizedPlayer(String secretStr, SocketAddress address) {
-		return validate(secretStr, address, false);
-	}
-
-	private static boolean validate(String secretStr, SocketAddress address, boolean checkPlayer) {
-		if (!ServerConfigStore.current().validateSecrets) return true;
-		IssuedSecret issued = SecretsStore.getHostSecret(secretStr);
-		if (issued == null) {
-			if (isProvisioningSecret(secretStr)) return true;
-			LOGGER.warn("Rejecting an unknown secret from {}", address);
-			return false;
-		}
-		if (checkPlayer && !LoaderServices.gameCall().isPlayerAuthorized(address, issued.playerId(), issued.name())) {
-			LOGGER.warn(
-					"Rejecting a secret from {}: {} is no longer authorized - make sure they are whitelisted", address,
-					issued.name());
-			return false;
-		}
-		if (issued.timestamp() + ServerConfigStore.current().secretLifetime * 3600 <= System.currentTimeMillis()
-				/ 1000) {
-			LOGGER.warn("Rejecting an expired secret from {}", address);
-			return false;
-		}
-		return true;
 	}
 }

@@ -7,17 +7,18 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 
+import pl.skidam.automodpack_core.auth.PlayerAccessSnapshot;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.auth.SecretsStore;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.loader.GameCallService;
-import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The hand-rolled HTTP/1.1 contract handler's routing, caching, ranges, compression and bearer gate. */
@@ -314,10 +315,12 @@ class HttpContractTest extends HttpContractFixtures {
 			assertEquals("", bodyOf(response));
 			assertFalse(channel.isOpen());
 		}
-		GameCallService previousGameCall = LoaderServices.gameCall();
-		LoaderServices.installGameCall((address, id, playerName) -> true);
+		PlayerAccessSnapshot previousAccess = server.authorizationGate().accessSnapshot();
+		server.publishPlayerAccess(
+				new PlayerAccessSnapshot(true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
 		var secret = Secrets.generateSecret();
-		SecretsStore.saveHostSecret("test-player", secret, "Test Player");
+		String playerId = UUID.randomUUID().toString();
+		SecretsStore.saveHostSecret(playerId, secret, "Test Player");
 		try {
 			EmbeddedChannel channel = channel();
 			assertTrue(
@@ -325,7 +328,8 @@ class HttpContractTest extends HttpContractFixtures {
 							.startsWith("HTTP/1.1 200 OK\r\n"));
 			assertTrue(channel.isOpen());
 		} finally {
-			LoaderServices.installGameCall(previousGameCall);
+			server.publishPlayerAccess(previousAccess);
+			SecretsStore.removeHostSecret(playerId);
 		}
 	}
 }

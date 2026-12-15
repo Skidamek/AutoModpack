@@ -44,6 +44,8 @@ import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.handler.traffic.GlobalTrafficShapingHandler;
 import io.netty.util.AttributeKey;
 
+import pl.skidam.automodpack_core.auth.AuthorizationGate;
+import pl.skidam.automodpack_core.auth.PlayerAccessSnapshot;
 import pl.skidam.automodpack_core.auth.SecretsStore;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
@@ -84,12 +86,27 @@ public class NettyServer {
 	private final Path certFile;
 	private final Path privateKeyFile;
 	private final SigningKeyStore signingKeys;
+	private final AuthorizationGate authorizationGate;
 
 	/** A host whose TLS pair and signing key live under {@code gameDirectory}'s credentials folder. */
 	public NettyServer(Path gameDirectory) {
+		this(gameDirectory, new AuthorizationGate());
+	}
+
+	NettyServer(Path gameDirectory, AuthorizationGate authorizationGate) {
 		this.certFile = gameDirectory.resolve(SERVER_CERT_FILE);
 		this.privateKeyFile = gameDirectory.resolve(SERVER_PRIVATE_KEY_FILE);
 		this.signingKeys = new SigningKeyStore(gameDirectory.resolve(SIGNING_KEY_FILE));
+		this.authorizationGate = authorizationGate;
+	}
+
+	AuthorizationGate authorizationGate() {
+		return authorizationGate;
+	}
+
+	/** Publishes the game adapter's next immutable player access snapshot to this host's authorization gate. */
+	public void publishPlayerAccess(PlayerAccessSnapshot snapshot) {
+		authorizationGate.publish(snapshot);
 	}
 
 	/** The identity this host signs {@code /head.sig} and {@code /advertise.sig} with; the exporter shares it so a mirror carries the same identity. */

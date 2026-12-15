@@ -40,9 +40,8 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.util.concurrent.Future;
 
-import pl.skidam.automodpack_core.auth.Secrets;
-import pl.skidam.automodpack_core.auth.SecretsStore;
-import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.auth.AccessVerdict;
+import pl.skidam.automodpack_core.auth.AuthorizationGate;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.protocol.WireCodec;
@@ -74,8 +73,6 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final ThreadLocal<byte[]> SLICE_FRAME_BUFFERS = ThreadLocal
 			.withInitial(() -> new byte[ZSTD_SLICES.maxCompressedLength(STREAM_WRITE_BYTES)]);
 	private static final long FUSE_TICK_SECONDS = 15;
-	// A keep-alive lane can outlive a ban or whitelist change; re-running the server-thread player check every 30 s bounds that window without a hop per request.
-	private static final long PLAYER_RECHECK_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(30);
 	private static final byte[] CRLF = {'\r', '\n'};
 	private static final byte[] FINAL_CHUNK = {'0', '\r', '\n', '\r', '\n'};
 
@@ -104,6 +101,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 	private final NettyServer server;
 	private final Executor diskReads;
+	private final AuthorizationGate authorizationGate;
 	private final long fuseTickSeconds;
 	private final long stallSeconds;
 	private final boolean advertiseOnly;
@@ -111,10 +109,6 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private ByteBuf cumulation;
 	private ActivityTracker.Span inFlightSpan;
 	private StreamedBody activeStream;
-	private String playerCheckedSecret;
-	private long playerCheckedAtNanos;
-	private boolean authPending;
-	private long authSequence;
 
 	public HttpContractHandler(NettyServer server, Executor diskReads, boolean advertiseOnly) {
 		this(server, diskReads, FUSE_TICK_SECONDS, TRANSFER_WRITE_STALL_TIMEOUT.toSeconds(), advertiseOnly);
@@ -124,6 +118,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			boolean advertiseOnly) {
 		this.server = server;
 		this.diskReads = diskReads;
+		this.authorizationGate = server.authorizationGate();
 		this.fuseTickSeconds = fuseTickSeconds;
 		this.stallSeconds = stallSeconds;
 		this.advertiseOnly = advertiseOnly;
@@ -143,7 +138,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				rejectUnparseable(ctx, MAX_HELD_REQUEST_BYTES);
 				return;
 			}
-			if (activeStream == null && !authPending) serveLoop(ctx);
+			if (activeStream == null) serveLoop(ctx);
 		} finally {
 			input.release();
 		}
@@ -177,9 +172,6 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private void cleanup() {
-		// A queued or running player check owns nothing after this: its continuation is ignored by sequence.
-		authPending = false;
-		authSequence++;
 		if (activeStream != null) activeStream.stop();
 		if (cumulation != null) {
 			cumulation.release();
@@ -243,7 +235,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private void serveLoop(ChannelHandlerContext ctx) {
-		while (ctx.channel().isActive() && activeStream == null && !authPending && cumulation != null) {
+		while (ctx.channel().isActive() && activeStream == null && cumulation != null) {
 			int headerEnd = headerEnd(cumulation);
 			// The cap binds the block whether or not a terminator arrived: junk followed by a terminator must find no
 			// richer welcome than an unterminated trickle.
@@ -308,12 +300,31 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		if (advertiseOnly) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
 
-		if (ServerConfigStore.current().validateSecrets) {
-			AuthState auth = authorize(ctx, head, key, span);
-			if (auth != AuthState.ALLOWED) return false;
+		SocketAddress address = addressOf(ctx.channel());
+		String bearer = bearerOf(head.authorization());
+		AccessVerdict verdict = authorizationGate.evaluate(bearer, address);
+		if (verdict == AccessVerdict.UNAVAILABLE) {
+			rejectUnavailable(ctx, span);
+			return false;
 		}
+		if (verdict == AccessVerdict.DENIED) {
+			if (bearer == null) {
+				LOGGER.warn("Rejecting a modpack download request from {} without a bearer secret", address);
+			}
+			rejectUnauthorized(ctx, span);
+			return false;
+		}
+		if (bearer != null) span.actor = authorizationGate.actor(bearer);
 
 		return serveRequest(ctx, head, key, span);
+	}
+
+	private static String bearerOf(String authorization) {
+		if (authorization == null || !authorization.startsWith(BEARER_PREFIX)
+				|| authorization.length() == BEARER_PREFIX.length()) {
+			return null;
+		}
+		return authorization.substring(BEARER_PREFIX.length());
 	}
 
 	/** The advertisement and its signature: small, unauthenticated, uncompressed, and 404 until the host advertises. */
@@ -963,142 +974,6 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		httpDateValue = fresh;
 		httpDateSecond = second;
 		return fresh;
-	}
-
-	private enum AuthState {
-		ALLOWED, REJECTED, PENDING
-	}
-
-	/** One player check's verdict, keeping a transient unavailability apart from a denial. */
-	private enum PlayerCheck {
-		ALLOWED, DENIED, UNAVAILABLE
-	}
-
-	/**
-	 * The bearer secret rides every request, so revocation and expiry apply to the next one. The in-memory snapshot
-	 * answers existence and expiry on the loop; the whitelist and ban check needs the server thread, so a fresh answer
-	 * runs off the loop and every later request waits for it in order. A lane reuses the accepted answer for at most
-	 * 30 s, so a ban or whitelist removal lands on the next request after that window.
-	 */
-	private AuthState authorize(ChannelHandlerContext ctx, RequestHead head, String key, ActivityTracker.Span span) {
-		SocketAddress address = addressOf(ctx.channel());
-		String authorization = head.authorization();
-		if (authorization == null || !authorization.startsWith(BEARER_PREFIX)
-				|| authorization.length() == BEARER_PREFIX.length()) {
-			resetPlayerCheck();
-			LOGGER.warn("Rejecting a modpack download request from {} without a bearer secret", address);
-			rejectUnauthorized(ctx, span);
-			return AuthState.REJECTED;
-		}
-		String secret = authorization.substring(BEARER_PREFIX.length());
-		long now = System.nanoTime();
-		boolean playerChecked = secret.equals(playerCheckedSecret)
-				&& now - playerCheckedAtNanos < PLAYER_RECHECK_INTERVAL_NANOS;
-		// Existence and expiry are the in-memory snapshot's verdict; the player check is the only part that can block.
-		if (!Secrets.isSecretValidForAuthorizedPlayer(secret, address)) {
-			resetPlayerCheck();
-			rejectUnauthorized(ctx, span);
-			return AuthState.REJECTED;
-		}
-		if (playerChecked) {
-			span.actor = actorOf(secret);
-			return AuthState.ALLOWED;
-		}
-		return beginPlayerCheck(ctx, head, key, secret, address, span);
-	}
-
-	private AuthState beginPlayerCheck(
-			ChannelHandlerContext ctx,
-			RequestHead head,
-			String key,
-			String secret,
-			SocketAddress address,
-			ActivityTracker.Span span) {
-		authPending = true;
-		inFlightSpan = span;
-		long sequence = ++authSequence;
-		try {
-			diskReads.execute(() -> checkPlayer(ctx, sequence, head, key, secret, address, span));
-			return AuthState.PENDING;
-		} catch (RuntimeException rejected) {
-			// The executor cannot run the check, so the request is denied rather than served unchecked.
-			authPending = false;
-			inFlightSpan = null;
-			resetPlayerCheck();
-			LOGGER.warn(
-					"Rejecting a modpack download request because the authorization executor is unavailable", rejected);
-			rejectUnauthorized(ctx, span);
-			return AuthState.REJECTED;
-		}
-	}
-
-	private void checkPlayer(
-			ChannelHandlerContext ctx,
-			long sequence,
-			RequestHead head,
-			String key,
-			String secret,
-			SocketAddress address,
-			ActivityTracker.Span span) {
-		PlayerCheck verdict;
-		try {
-			verdict = Secrets.isSecretValid(secret, address) ? PlayerCheck.ALLOWED : PlayerCheck.DENIED;
-		} catch (Secrets.AuthorizationUnavailableException unavailable) {
-			verdict = PlayerCheck.UNAVAILABLE;
-			LOGGER.warn(
-					"The player authorization check is temporarily unavailable; answering 503 so the client retries",
-					unavailable);
-		} catch (Throwable failure) {
-			verdict = PlayerCheck.DENIED;
-			LOGGER.error("The player authorization check failed; rejecting the request", failure);
-		}
-		PlayerCheck answer = verdict;
-		try {
-			ctx.executor().execute(() -> finishPlayerCheck(ctx, sequence, head, key, secret, answer, span));
-		} catch (RejectedExecutionException gone) {
-			// The channel's loop is gone, so the channel already owns the span's end.
-		}
-	}
-
-	private void finishPlayerCheck(
-			ChannelHandlerContext ctx,
-			long sequence,
-			RequestHead head,
-			String key,
-			String secret,
-			PlayerCheck verdict,
-			ActivityTracker.Span span) {
-		if (!authPending || sequence != authSequence) return;
-		authPending = false;
-		inFlightSpan = null;
-		if (!ctx.channel().isActive()) {
-			tracker.complete(span, ActivityTracker.STATUS_DROPPED, 0);
-			return;
-		}
-		if (verdict == PlayerCheck.UNAVAILABLE) {
-			resetPlayerCheck();
-			rejectUnavailable(ctx, span);
-			return;
-		}
-		if (verdict == PlayerCheck.DENIED) {
-			resetPlayerCheck();
-			rejectUnauthorized(ctx, span);
-			return;
-		}
-		playerCheckedSecret = secret;
-		playerCheckedAtNanos = System.nanoTime();
-		span.actor = actorOf(secret);
-		if (serveRequest(ctx, head, key, span)) serveLoop(ctx);
-	}
-
-	private void resetPlayerCheck() {
-		playerCheckedSecret = null;
-		playerCheckedAtNanos = 0;
-	}
-
-	private static String actorOf(String secret) {
-		var issued = SecretsStore.getHostSecret(secret);
-		return issued == null ? null : issued.name();
 	}
 
 	private static SocketAddress addressOf(Channel channel) {

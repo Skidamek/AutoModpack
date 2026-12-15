@@ -2,11 +2,10 @@ package pl.skidam.automodpack.modpack;
 
 import com.mojang.authlib.GameProfile;
 import java.net.SocketAddress;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -20,11 +19,17 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.StoredUserList;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack_core.auth.Secrets;
+import pl.skidam.automodpack.mixin.core.StoredUserEntryAccessor;
+import pl.skidam.automodpack_core.auth.AccessVerdict;
+import pl.skidam.automodpack_core.auth.PlayerAccessSnapshot;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.host.Hosting;
+import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 
 /*? if >=1.21.5 {*/
 import java.net.URI;
@@ -34,54 +39,114 @@ import static pl.skidam.automodpack.init.Common.server;
 
 public class GameHelpers {
 	private static final Logger LOGGER = LogManager.getLogger(GameHelpers.class);
-	private static final long AUTHORIZATION_TIMEOUT_SECONDS = 5;
+
+	private static final int ACCESS_SNAPSHOT_TICK_INTERVAL = 20; // 1 s cadence beats the 30 s revocation SLA while staying off every tick
+	private static NettyServer lastPublishedHost;
+
+	/** Captures the live whitelist, operator, ban and IP-ban lists and publishes them when they changed. */
+	public static void publishPlayerAccessSnapshot(MinecraftServer minecraftServer) {
+		NettyServer host = Hosting.serverOrNull();
+		if (host == null) {
+			lastPublishedHost = null;
+			return;
+		}
+		lastPublishedHost = host;
+		host.publishPlayerAccess(capturePlayerAccess(minecraftServer));
+	}
+
+	/** Refreshes the snapshot on a 1 s tick cadence, or immediately when a newly started host appears. */
+	public static void tickPlayerAccessSnapshot(MinecraftServer minecraftServer) {
+		NettyServer host = Hosting.serverOrNull();
+		if (host == null) {
+			lastPublishedHost = null;
+			return;
+		}
+		if (host == lastPublishedHost && minecraftServer.getTickCount() % ACCESS_SNAPSHOT_TICK_INTERVAL != 0) return;
+		lastPublishedHost = host;
+		host.publishPlayerAccess(capturePlayerAccess(minecraftServer));
+	}
+
+	/** Marks the server stopped so HTTP download requests answer 503 Retry-After until the next tick publishes. */
+	public static void markPlayerAccessUnavailable() {
+		lastPublishedHost = null;
+		NettyServer host = Hosting.serverOrNull();
+		if (host != null) host.publishPlayerAccess(PlayerAccessSnapshot.unavailable());
+	}
+
+	private static PlayerAccessSnapshot capturePlayerAccess(MinecraftServer minecraftServer) {
+		if (minecraftServer == null || minecraftServer.isStopped()) return PlayerAccessSnapshot.unavailable();
+		var playerManager = minecraftServer.getPlayerList();
+		if (playerManager == null) return PlayerAccessSnapshot.unavailable();
+		Set<UUID> whitelistedIds = new HashSet<>();
+		Set<String> whitelistedNames = new HashSet<>();
+		Set<UUID> bannedIds = new HashSet<>();
+		Set<String> bannedNames = new HashSet<>();
+		Set<String> bannedIps = new HashSet<>();
+		collectUsers(playerManager.getWhiteList(), whitelistedIds, whitelistedNames);
+		// PlayerList.isWhiteListed lets operators join even when the whitelist is on; fold them into the allowed set.
+		collectUsers(playerManager.getOps(), whitelistedIds, whitelistedNames);
+		collectUsers(playerManager.getBans(), bannedIds, bannedNames);
+		collectIpBans(playerManager.getIpBans(), bannedIps);
+		return new PlayerAccessSnapshot(
+				true, playerManager.isUsingWhitelist(), whitelistedIds, whitelistedNames, bannedIds, bannedNames,
+				bannedIps);
+	}
+
+	private static void collectUsers(StoredUserList<?, ?> list, Set<UUID> ids, Set<String> names) {
+		if (list == null) return;
+		for (Object entry : list.getEntries()) {
+			StoredUserEntryAccessor accessor = (StoredUserEntryAccessor) (Object) entry;
+			if (accessor.automodpack$hasExpired()) continue;
+			Object user = accessor.automodpack$getUser();
+			if (user == null) continue;
+			/*? if >= 1.21.9 {*/
+			if (user instanceof NameAndId nameAndId) {
+				if (nameAndId.id() != null) ids.add(nameAndId.id());
+				if (nameAndId.name() != null && !nameAndId.name().isBlank()) names.add(nameAndId.name());
+			}
+			/*?} else {*/
+			/*if (user instanceof GameProfile profile) {
+				UUID id = getPlayerUUID(profile);
+				if (id != null) ids.add(id);
+				String name = getPlayerName(profile);
+				if (name != null && !name.isBlank()) names.add(name);
+			}
+			*//*?}*/
+		}
+	}
+
+	private static void collectIpBans(StoredUserList<?, ?> list, Set<String> bannedIps) {
+		if (list == null) return;
+		for (Object entry : list.getEntries()) {
+			StoredUserEntryAccessor accessor = (StoredUserEntryAccessor) (Object) entry;
+			if (accessor.automodpack$hasExpired()) continue;
+			Object user = accessor.automodpack$getUser();
+			if (user instanceof String ip && !ip.isBlank()) bannedIps.add(ip);
+		}
+	}
 
 	/**
 	 * The non-blocking login check: the future completes when the server thread answers, so a lagging server delays the
 	 * login instead of being misreported as an unauthorized player. The login tripwire owns the upper bound.
 	 */
-	public static CompletableFuture<Boolean> isPlayerAuthorizedAsync(SocketAddress address, UUID playerUuid, String playerName) {
-		if (server.isStopped()) return CompletableFuture.completedFuture(false);
+	public static CompletableFuture<Boolean> isPlayerAuthorizedAsync(
+			SocketAddress address,
+			UUID playerUuid,
+			String playerName) {
+		if (server == null || server.isStopped()) return CompletableFuture.completedFuture(false);
 		return server.submit(() -> checkPlayerAuthorizedInternal(address, playerUuid, playerName));
 	}
 
 	// Simpler version of `PlayerManager.checkCanJoin`; always runs against the exact identity the login presented.
-	// HTTP callers run off the server thread and keep this bounded so one wedged server cannot pin their worker. A
-	// timeout or a stopping server is reported as unavailable so HTTP answers 503, never a permanent 401.
-	public static boolean isPlayerAuthorized(SocketAddress address, UUID playerUuid, String playerName) {
-		if (server.isStopped()) {
-			throw new Secrets.AuthorizationUnavailableException("The game server is stopped, so the player authorization is unavailable", null);
-		}
-
-		if (server.isSameThread()) {
-			return checkPlayerAuthorizedInternal(address, playerUuid, playerName);
-		}
-
-		try {
-			return server.submit(() -> checkPlayerAuthorizedInternal(address, playerUuid, playerName)).get(AUTHORIZATION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new Secrets.AuthorizationUnavailableException("Interrupted while checking whether " + playerName + " is authorized", e);
-		} catch (ExecutionException | TimeoutException | RuntimeException e) {
-			// A stopping or wedged server must never pin the JVM-lifetime login worker forever.
-			LOGGER.warn("Could not check whether {} is authorized to join; the server is stopping or busy", playerName, e);
-			throw new Secrets.AuthorizationUnavailableException("The server tick thread did not answer whether " + playerName + " is authorized", e);
-		}
-	}
-
-	private static boolean checkPlayerAuthorizedInternal(SocketAddress address, UUID playerUuid, String playerName) {
+	private static boolean checkPlayerAuthorizedInternal(
+			SocketAddress address,
+			UUID playerUuid,
+			String playerName) {
 		var playerManager = server.getPlayerList();
 		var playerId = /*? if >= 1.21.9 {*/new NameAndId(playerUuid, playerName);/*?} else {*//*new GameProfile(playerUuid, playerName);*//*?}*/
-		if (playerManager.getBans().isBanned(playerId)) {
-			return false;
-		}
-		if (!playerManager.isWhiteListed(playerId)) {
-			return false;
-		}
-		if (playerManager.getIpBans().isBanned(address)) {
-			return false;
-		}
-
+		if (playerManager.getBans().isBanned(playerId)) return false;
+		if (!playerManager.isWhiteListed(playerId)) return false;
+		if (playerManager.getIpBans().isBanned(address)) return false;
 		return true;
 	}
 

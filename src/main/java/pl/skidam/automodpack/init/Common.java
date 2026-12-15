@@ -7,7 +7,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import pl.skidam.automodpack.loader.GameCall;
 import pl.skidam.automodpack_core.AutoModpack;
 import pl.skidam.automodpack_core.Deferred;
 import pl.skidam.automodpack_core.env.Environment;
@@ -16,7 +15,6 @@ import pl.skidam.automodpack_core.auth.ProvisioningSecretStore;
 import pl.skidam.automodpack_core.client.SessionNotices;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.loader.LoaderManagerService;
-import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.host.ModpackExecutor;
 import pl.skidam.automodpack_core.host.HostRole;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
@@ -64,7 +62,6 @@ public class Common {
 	}
 
 	public static void init() {
-		LoaderServices.installGameCall(new GameCall());
 		Deferred.shared().drain();
 	}
 

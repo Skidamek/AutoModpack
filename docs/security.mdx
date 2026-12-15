@@ -111,7 +111,7 @@ A mod found on neither site can be a private mod, an edited mod, or malware. Bef
 
 ## Download access
 
-By default, only players who can join your server can download the pack. At login the server gives each player a download secret, which lasts `[secrets] lifetime-hours` (14 days by default) or until their next login. Downloads also pass the whitelist and bans, so a banned player's new downloads stop within 30 seconds, while a running download finishes. Keep `online-mode=true` in `server.properties`, because in offline mode anyone can log in with any name.
+By default, only players who can join your server can download the pack. At login the server gives each player a download secret, which lasts `[secrets] lifetime-hours` (14 days by default) or until their next login. Downloads also pass the whitelist and bans, which refresh about once a second, so a ban or whitelist change stops new downloads within about a second, and within 30 seconds even if the server is stalled. A running download finishes. Keep `online-mode=true` in `server.properties`, because in offline mode anyone can log in with any name.
 
 With `[secrets] validate = false`, anyone who knows the address can download the pack, which [static hosting](hosting#static-hosting) needs. Anyone can also ask the server for the pack's name, file count, size, and required Minecraft version and loader, so players on the wrong version see what to switch to, but never for files or secrets.
 

@@ -33,6 +33,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.ReferenceCountUtil;
 
+import pl.skidam.automodpack_core.auth.AuthorizationGate;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -347,6 +348,10 @@ abstract class HttpContractFixtures {
 	record Fixture(String objectHash, String objectContent, Path headPath, Path journalPath) {}
 
 	Fixture fixture() throws Exception {
+		return fixture(null);
+	}
+
+	Fixture fixture(AuthorizationGate authorizationGate) throws Exception {
 		GenerationStore store = new GenerationStore(tempDir.resolve("host-generations"), tempDir.resolve("objects"));
 		byte[] bytes = "object-payload-that-compresses-well\n".repeat(512).getBytes(StandardCharsets.UTF_8);
 		Path staging = tempDir.resolve("host-generations").resolve("staging");
@@ -367,7 +372,7 @@ abstract class HttpContractFixtures {
 				GroupManifestValidator.validate(fields),
 				new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), List.of());
 		GenerationStore.Publication publication = store.publish(candidate, "", null);
-		server = new NettyServer(tempDir);
+		server = authorizationGate == null ? new NettyServer(tempDir) : new NettyServer(tempDir, authorizationGate);
 		server.replacePaths(publication.hostingPaths());
 		return new Fixture(
 				hash, new String(bytes, StandardCharsets.UTF_8),
@@ -380,7 +385,11 @@ abstract class HttpContractFixtures {
 	}
 
 	NettyServer hosted(GenerationStore store, GenerationStore.Publication publication) {
-		NettyServer hosted = new NettyServer(tempDir);
+		return hosted(store, publication, null);
+	}
+
+	NettyServer hosted(GenerationStore store, GenerationStore.Publication publication, AuthorizationGate gate) {
+		NettyServer hosted = gate == null ? new NettyServer(tempDir) : new NettyServer(tempDir, gate);
 		hosted.replacePaths(publication.hostingPaths());
 		return hosted;
 	}

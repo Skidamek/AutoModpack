@@ -2,377 +2,335 @@ package pl.skidam.automodpack_core.protocol.netty;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayDeque;
+import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
-import io.netty.bootstrap.Bootstrap;
-import io.netty.bootstrap.ServerBootstrap;
-import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelFuture;
-import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
-import io.netty.channel.ChannelInitializer;
-import io.netty.channel.DefaultEventLoopGroup;
 import io.netty.channel.embedded.EmbeddedChannel;
-import io.netty.channel.local.LocalAddress;
-import io.netty.channel.local.LocalChannel;
-import io.netty.channel.local.LocalServerChannel;
-import io.netty.util.ReferenceCountUtil;
 
+import pl.skidam.automodpack_core.auth.AuthorizationGate;
+import pl.skidam.automodpack_core.auth.PlayerAccessSnapshot;
 import pl.skidam.automodpack_core.auth.Secrets;
-import pl.skidam.automodpack_core.auth.SecretsStore;
+import pl.skidam.automodpack_core.auth.SecretsStore.IssuedSecret;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.loader.GameCallService;
-import pl.skidam.automodpack_core.loader.LoaderServices;
-import pl.skidam.automodpack_core.utils.Threads;
+import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** Player authorization runs off the event loop while request order and failure handling stay exact. */
+/** Synchronous event-loop authorization: fresh snapshots, immediate revocation, and zero disk-reader involvement. */
 class HttpContractAuthorizationTest extends HttpContractFixtures {
+	private static final UUID PLAYER_ID = UUID.fromString("11111111-2222-3333-4444-555555555555");
+	private static final String PLAYER_NAME = "Player";
+	private static final String BEARER = Secrets.generateSecret().secret();
+	private static final long ISSUED_AT = 1_700_000_000L;
+	private static final long LIFETIME_HOURS = 1;
+
+	private static final class AuthFixture {
+		final Map<String, IssuedSecret> secrets = new HashMap<>();
+		final AtomicReference<String> provisioning = new AtomicReference<>();
+		final AtomicLong clock = new AtomicLong(ISSUED_AT);
+		final AuthorizationGate gate = new AuthorizationGate(
+				secrets::get, provisioning::get, () -> true, () -> LIFETIME_HOURS, clock::get);
+
+		AuthFixture() {
+			secrets.put(BEARER, new IssuedSecret(PLAYER_ID.toString(), ISSUED_AT, PLAYER_NAME));
+			gate.publish(allowed());
+		}
+
+		AuthorizationGate gate() {
+			return gate;
+		}
+
+		void publish(PlayerAccessSnapshot snapshot) {
+			gate.publish(snapshot);
+		}
+	}
+
+	private static PlayerAccessSnapshot allowed() {
+		return new PlayerAccessSnapshot(true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
+	}
+
+	private static PlayerAccessSnapshot whitelistWithoutPlayer() {
+		return new PlayerAccessSnapshot(true, true, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
+	}
+
 	@Test
-	void aBlockedPlayerCheckDoesNotStallAnotherChannelOnTheSameEventLoop() throws Exception {
+	void anExpiredSecretIsRejectedWith401AndClosesTheLane() throws Exception {
+		AuthFixture auth = new AuthFixture();
+		auth.clock.set(ISSUED_AT + LIFETIME_HOURS * 3600);
+		fixture(auth.gate());
+		EmbeddedChannel channel = channel();
+		String response = exchange(channel, request("/head", "Authorization: Bearer " + BEARER));
+		assertTrue(response.startsWith("HTTP/1.1 401 Unauthorized\r\n"), response);
+		assertEquals("", bodyOf(response));
+		assertFalse(channel.isOpen(), "a denied request closes its lane");
+		ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
+		assertTrue(snapshot.inFlight().isEmpty());
+		assertEquals(1, snapshot.totalRequests());
+		assertEquals(401, snapshot.recent().get(0).status());
+	}
+
+	@Test
+	void aRevokedSecretStopsWorkingOnTheNextRequestOfALiveLane() throws Exception {
+		AuthFixture auth = new AuthFixture();
+		fixture(auth.gate());
+		EmbeddedChannel channel = channel();
+		String first = exchange(channel, request("/head", "Authorization: Bearer " + BEARER));
+		assertTrue(first.startsWith("HTTP/1.1 200 OK\r\n"), first);
+		assertTrue(channel.isOpen());
+		auth.secrets.remove(BEARER);
+		String second = exchange(channel, request("/head", "Authorization: Bearer " + BEARER));
+		assertTrue(second.startsWith("HTTP/1.1 401 Unauthorized\r\n"), second);
+		assertFalse(channel.isOpen());
+	}
+
+	@Test
+	void aStoppedServerAnswers503WithRetryAfterAndCompletesTheSpan() throws Exception {
+		AuthFixture auth = new AuthFixture();
+		auth.publish(PlayerAccessSnapshot.unavailable());
+		fixture(auth.gate());
+		EmbeddedChannel channel = channel();
+		String response = exchange(channel, request("/head", "Authorization: Bearer " + BEARER));
+		assertTrue(response.startsWith("HTTP/1.1 503 Service Unavailable\r\n"), response);
+		assertTrue(response.contains("Retry-After: 2\r\n"), response);
+		assertTrue(response.contains("Connection: close\r\n"), response);
+		assertFalse(channel.isOpen(), "a transient authorization failure closes the lane so the client redials");
+		ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
+		assertTrue(snapshot.inFlight().isEmpty());
+		assertEquals(1, snapshot.totalRequests());
+		assertEquals(503, snapshot.recent().get(0).status());
+
+		auth.publish(allowed());
+		EmbeddedChannel recovered = channel();
+		assertTrue(
+				exchange(recovered, request("/head", "Authorization: Bearer " + BEARER))
+						.startsWith("HTTP/1.1 200 OK\r\n"));
+	}
+
+	@Test
+	void aDeniedPlayerAnswers401AndCompletesItsSpan() throws Exception {
+		AuthFixture auth = new AuthFixture();
+		auth.publish(whitelistWithoutPlayer());
+		fixture(auth.gate());
+		EmbeddedChannel channel = channel();
+		String response = exchange(channel, request("/head", "Authorization: Bearer " + BEARER));
+		assertTrue(response.startsWith("HTTP/1.1 401 Unauthorized\r\n"), response);
+		assertFalse(channel.isOpen(), "a whitelist denial closes the lane");
+		ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
+		assertTrue(snapshot.inFlight().isEmpty());
+		assertEquals(401, snapshot.recent().get(0).status());
+	}
+
+	@Test
+	void provisioningBypassesBansAndExpiryAndRevocationAppliesImmediately() throws Exception {
+		AuthFixture auth = new AuthFixture();
+		String provisioning = Secrets.generateSecret().secret();
+		auth.provisioning.set(provisioning);
+		auth.publish(
+				new PlayerAccessSnapshot(
+						false, true, Set.of(), Set.of(), Set.of(PLAYER_ID), Set.of(PLAYER_NAME), Set.of()));
+		auth.clock.set(Long.MAX_VALUE / 2);
+		fixture(auth.gate());
+		EmbeddedChannel channel = channel();
+		String allowed = exchange(channel, request("/head", "Authorization: Bearer " + provisioning));
+		assertTrue(allowed.startsWith("HTTP/1.1 200 OK\r\n"), allowed);
+		assertTrue(channel.isOpen());
+		auth.provisioning.set(null);
+		String revoked = exchange(channel, request("/head", "Authorization: Bearer " + provisioning));
+		assertTrue(revoked.startsWith("HTTP/1.1 401 Unauthorized\r\n"), revoked);
+		assertFalse(channel.isOpen());
+	}
+
+	@Test
+	void aRunningStreamFinishesWhileTheNextRequestStopsImmediately() throws Exception {
+		AuthFixture auth = new AuthFixture();
+		byte[] body = new byte[512 * 1024 * 3];
+		new Random(7).nextBytes(body);
+		Path object = tempDir.resolve("running.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		NettyServer objectServer = new NettyServer(tempDir, auth.gate()) {
+			@Override
+			public Optional<GenerationHosting.HostedObject> hosted(String requestKey) {
+				return requestKey.equals(hash) ? Optional.of(new GenerationHosting.HostedObject(object, body.length))
+						: Optional.empty();
+			}
+		};
+		HoldableChannel channel = new HoldableChannel(new HttpContractHandler(objectServer, Runnable::run, false));
+		channels.add(channel);
+		channel.writable = false;
+		channel.writeInbound(
+				Unpooled.copiedBuffer(
+						request("/objects/" + hash, "Authorization: Bearer " + BEARER), StandardCharsets.UTF_8));
+		channel.runPendingTasks();
+		assertEquals(1, channel.outboundMessages().size(), "only the response head runs while draining is held");
+
+		auth.publish(whitelistWithoutPlayer());
+		channel.writeInbound(
+				Unpooled.copiedBuffer(request("/head", "Authorization: Bearer " + BEARER), StandardCharsets.UTF_8));
+		channel.runPendingTasks();
+		assertEquals(1, channel.outboundMessages().size(), "the next request waits behind the running stream");
+
+		channel.resume();
+		settle(channel);
+		byte[] wire = drained(channel);
+		String firstHead = headOf(wire);
+		assertTrue(firstHead.startsWith("HTTP/1.1 200 OK\r\n"), firstHead);
+		assertTrue(firstHead.contains("Content-Length: " + body.length + "\r\n"), firstHead);
+		int firstHeadEnd = firstHead.length();
+		assertArrayEquals(body, Arrays.copyOfRange(wire, firstHeadEnd, firstHeadEnd + body.length));
+		String secondHead = new String(wire, firstHeadEnd + body.length, 32, StandardCharsets.US_ASCII);
+		assertTrue(secondHead.startsWith("HTTP/1.1 401 Unauthorized\r\n"), secondHead);
+		assertFalse(channel.isOpen(), "the denied follow-up closes the lane after the running stream ended");
+	}
+
+	@Test
+	void authorizationAndSlowObjectReadsNeverShareTheDiskReaderPool() throws Exception {
+		AuthFixture auth = new AuthFixture();
+		Fixture fixture = fixture(auth.gate());
 		ServerConfigStore.current().validateSecrets = true;
-		fixture();
-		Secrets.Secret blockedSecret = Secrets.generateSecret();
-		Secrets.Secret fastSecret = Secrets.generateSecret();
-		String blockedId = UUID.randomUUID().toString();
-		String fastId = UUID.randomUUID().toString();
-		SecretsStore.saveHostSecret(blockedId, blockedSecret, "BlockedPlayer");
-		SecretsStore.saveHostSecret(fastId, fastSecret, "FastPlayer");
+		ServerConfigStore.current().disableInternalTLS = true;
+		listenOnLoopback();
+		assertTrue(server.start().isPresent());
+		int port = port();
+
+		Field readersField = NettyServer.class.getDeclaredField("diskReads");
+		readersField.setAccessible(true);
+		ExecutorService readers = (ExecutorService) readersField.get(server);
+		TrackingExecutor tracking = new TrackingExecutor(readers);
+		readersField.set(server, tracking);
 
 		CountDownLatch entered = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
-		GameCallService previous = LoaderServices.gameCall();
-		LoaderServices.installGameCall((address, id, playerName) -> {
-			if ("BlockedPlayer".equals(playerName)) {
-				entered.countDown();
-				try {
-					release.await(10, TimeUnit.SECONDS);
-				} catch (InterruptedException interrupted) {
-					Thread.currentThread().interrupt();
-					return false;
-				}
-			}
-			return true;
-		});
-		ExecutorService authExecutor = Executors.newFixedThreadPool(2, Threads.daemon("test-auth-%d"));
-		DefaultEventLoopGroup eventLoop = new DefaultEventLoopGroup(1, Threads.daemon("test-contract-loop-%d"));
-		Channel serverChannel = null;
-		try {
-			LocalAddress address = new LocalAddress("http-contract-" + UUID.randomUUID());
-			serverChannel = new ServerBootstrap().group(eventLoop)
-					.channel(LocalServerChannel.class)
-					.childHandler(new ChannelInitializer<LocalChannel>() {
-						@Override
-						protected void initChannel(LocalChannel channel) {
-							channel.pipeline().addLast(new HttpContractHandler(server, authExecutor, false));
-						}
-					})
-					.bind(address)
-					.sync()
-					.channel();
-
-			CompletableFuture<byte[]> blocked = new CompletableFuture<>();
-			Channel blockedChannel = connect(eventLoop, address, blocked);
-			blockedChannel.writeAndFlush(
-					Unpooled.copiedBuffer(
-							request("/head", "Authorization: Bearer " + blockedSecret.secret(), "Connection: close"),
-							StandardCharsets.UTF_8));
-			assertTrue(entered.await(5, TimeUnit.SECONDS), "the blocked player check must reach the game call");
-
-			CompletableFuture<byte[]> fast = new CompletableFuture<>();
-			Channel fastChannel = connect(eventLoop, address, fast);
-			fastChannel.writeAndFlush(
-					Unpooled.copiedBuffer(
-							request("/head", "Authorization: Bearer " + fastSecret.secret(), "Connection: close"),
-							StandardCharsets.UTF_8));
-			byte[] fastResponse = fast.get(5, TimeUnit.SECONDS);
-			assertTrue(headOf(fastResponse).startsWith("HTTP/1.1 200 OK\r\n"), headOf(fastResponse));
-			assertEquals(1, release.getCount(), "the fast channel answered while the blocked check was still parked");
-
-			release.countDown();
-			byte[] blockedResponse = blocked.get(5, TimeUnit.SECONDS);
-			assertTrue(headOf(blockedResponse).startsWith("HTTP/1.1 200 OK\r\n"), headOf(blockedResponse));
-		} finally {
-			release.countDown();
-			LoaderServices.installGameCall(previous);
-			SecretsStore.removeHostSecret(blockedId);
-			SecretsStore.removeHostSecret(fastId);
-			if (serverChannel != null) serverChannel.close().sync();
-			eventLoop.shutdownGracefully().sync();
-			authExecutor.shutdownNow();
-		}
-	}
-
-	@Test
-	void pipelinedRequestsWaitInOrderWhileAFreshPlayerCheckRuns() throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		Fixture fixture = fixture();
-		Secrets.Secret secret = Secrets.generateSecret();
-		String playerId = UUID.randomUUID().toString();
-		SecretsStore.saveHostSecret(playerId, secret, "Player");
-		AtomicInteger gameCalls = new AtomicInteger();
-		GameCallService previous = LoaderServices.gameCall();
-		LoaderServices.installGameCall((address, id, playerName) -> {
-			gameCalls.incrementAndGet();
-			return true;
-		});
-		try {
-			ManualExecutor authExecutor = new ManualExecutor();
-			HttpContractHandler handler = new HttpContractHandler(server, authExecutor, false);
-			EmbeddedChannel channel = new EmbeddedChannel(handler);
-			channels.add(channel);
-			String first = request("/head", "Authorization: Bearer " + secret.secret());
-			String second = request("/journal", "Authorization: Bearer " + secret.secret());
-			channel.writeInbound(Unpooled.copiedBuffer(first + second, StandardCharsets.UTF_8));
-			channel.runPendingTasks();
-			assertEquals(
-					0, channel.outboundMessages().size(),
-					"a pipelined request must wait behind the fresh player check");
-			assertEquals(1, authExecutor.size());
-
-			authExecutor.runAll();
-			settle(channel);
-			byte[] wire = drained(channel);
-			assertEquals(1, gameCalls.get(), "the accepted player answer is reused inside the keep-alive window");
-			assertEquals(2, countOccurrences(wire, "HTTP/1.1 200 OK\r\n"));
-
-			int firstHeadEnd = headerEnd(wire);
-			int firstLength = contentLength(new String(wire, 0, firstHeadEnd, StandardCharsets.US_ASCII));
-			int secondStart = firstHeadEnd + firstLength;
-			int secondHeadEnd = secondStart + headerEnd(Arrays.copyOfRange(wire, secondStart, wire.length));
-			assertArrayEquals(
-					Files.readAllBytes(fixture.headPath()), Arrays.copyOfRange(wire, firstHeadEnd, secondStart));
-			assertTrue(
-					new String(wire, secondStart, secondHeadEnd - secondStart, StandardCharsets.US_ASCII)
-							.startsWith("HTTP/1.1 200 OK\r\n"));
-			assertArrayEquals(
-					Files.readAllBytes(fixture.journalPath()), Arrays.copyOfRange(wire, secondHeadEnd, wire.length));
-		} finally {
-			LoaderServices.installGameCall(previous);
-			SecretsStore.removeHostSecret(playerId);
-		}
-	}
-
-	@Test
-	void aDisconnectWhileThePlayerCheckIsInFlightDropsTheSpan() throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		fixture();
-		Secrets.Secret secret = Secrets.generateSecret();
-		String playerId = UUID.randomUUID().toString();
-		SecretsStore.saveHostSecret(playerId, secret, "Player");
-		GameCallService previous = LoaderServices.gameCall();
-		LoaderServices.installGameCall((address, id, playerName) -> true);
-		try {
-			ManualExecutor authExecutor = new ManualExecutor();
-			HttpContractHandler handler = new HttpContractHandler(server, authExecutor, false);
-			EmbeddedChannel channel = new EmbeddedChannel(handler);
-			channels.add(channel);
-			channel.writeInbound(
-					Unpooled.copiedBuffer(
-							request("/head", "Authorization: Bearer " + secret.secret()), StandardCharsets.UTF_8));
-			channel.runPendingTasks();
-			assertEquals(1, server.activityTracker().snapshot(Map.of()).inFlight().size(), "the check is still queued");
-
-			channel.close();
-			channel.runPendingTasks();
-			assertTrue(
-					server.activityTracker().snapshot(Map.of()).inFlight().isEmpty(),
-					"a disconnect must complete the in-flight span");
-			authExecutor.runAll();
-			channel.runPendingTasks();
-			assertTrue(
-					server.activityTracker().snapshot(Map.of()).inFlight().isEmpty(),
-					"the late answer must not revive the dropped span");
-		} finally {
-			LoaderServices.installGameCall(previous);
-			SecretsStore.removeHostSecret(playerId);
-		}
-	}
-
-	@Test
-	void aRejectedAuthorizationExecutorFailsClosedAndCompletesTheSpan() throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		fixture();
-		Secrets.Secret secret = Secrets.generateSecret();
-		String playerId = UUID.randomUUID().toString();
-		SecretsStore.saveHostSecret(playerId, secret, "Player");
-		try {
-			HttpContractHandler handler = new HttpContractHandler(server, command -> {
-				throw new RejectedExecutionException("authorization executor gone");
-			}, false);
-			EmbeddedChannel channel = new EmbeddedChannel(handler);
-			channels.add(channel);
-			String response = exchange(channel, request("/head", "Authorization: Bearer " + secret.secret()));
-			assertTrue(response.startsWith("HTTP/1.1 401 Unauthorized\r\n"), response);
-			assertFalse(channel.isOpen(), "an authorization failure closes the lane");
-			ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
-			assertTrue(snapshot.inFlight().isEmpty(), "a rejected check must complete its span");
-			assertEquals(1, snapshot.totalRequests());
-			assertEquals(401, snapshot.recent().get(0).status());
-		} finally {
-			SecretsStore.removeHostSecret(playerId);
-		}
-	}
-
-	@Test
-	void aFailingPlayerCheckFailsClosedAndCompletesTheSpan() throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		fixture();
-		Secrets.Secret secret = Secrets.generateSecret();
-		String playerId = UUID.randomUUID().toString();
-		SecretsStore.saveHostSecret(playerId, secret, "Player");
-		GameCallService previous = LoaderServices.gameCall();
-		LoaderServices.installGameCall((address, id, playerName) -> {
-			throw new IllegalStateException("game thread unavailable");
-		});
-		try {
-			HttpContractHandler handler = new HttpContractHandler(server, Runnable::run, false);
-			EmbeddedChannel channel = new EmbeddedChannel(handler);
-			channels.add(channel);
-			String response = exchange(channel, request("/head", "Authorization: Bearer " + secret.secret()));
-			assertTrue(response.startsWith("HTTP/1.1 401 Unauthorized\r\n"), response);
-			assertFalse(channel.isOpen(), "a failed check closes the lane");
-			ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
-			assertTrue(snapshot.inFlight().isEmpty(), "a failed check must complete its span");
-			assertEquals(1, snapshot.totalRequests());
-			assertEquals(401, snapshot.recent().get(0).status());
-		} finally {
-			LoaderServices.installGameCall(previous);
-			SecretsStore.removeHostSecret(playerId);
-		}
-	}
-
-	@Test
-	void aTimedOutPlayerCheckAnswers503WithRetryAfterAndCompletesTheSpan() throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		fixture();
-		Secrets.Secret secret = Secrets.generateSecret();
-		String playerId = UUID.randomUUID().toString();
-		SecretsStore.saveHostSecret(playerId, secret, "Player");
-		GameCallService previous = LoaderServices.gameCall();
-		LoaderServices.installGameCall((address, id, playerName) -> {
-			throw new Secrets.AuthorizationUnavailableException(
-					"the server tick thread timed out", new TimeoutException("5 s"));
-		});
-		try {
-			HttpContractHandler handler = new HttpContractHandler(server, Runnable::run, false);
-			EmbeddedChannel channel = new EmbeddedChannel(handler);
-			channels.add(channel);
-			String response = exchange(channel, request("/head", "Authorization: Bearer " + secret.secret()));
-			assertTrue(response.startsWith("HTTP/1.1 503 Service Unavailable\r\n"), response);
-			assertTrue(response.contains("Retry-After: 2\r\n"), response);
-			assertFalse(channel.isOpen(), "a transient authorization failure closes the lane so the client redials");
-			ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
-			assertTrue(snapshot.inFlight().isEmpty(), "a timed-out check must complete its span");
-			assertEquals(1, snapshot.totalRequests());
-			assertEquals(503, snapshot.recent().get(0).status());
-		} finally {
-			LoaderServices.installGameCall(previous);
-			SecretsStore.removeHostSecret(playerId);
-		}
-	}
-
-	private static Channel connect(
-			DefaultEventLoopGroup eventLoop,
-			LocalAddress address,
-			CompletableFuture<byte[]> response) throws InterruptedException {
-		Bootstrap bootstrap = new Bootstrap().group(eventLoop)
-				.channel(LocalChannel.class)
-				.handler(new ChannelInitializer<LocalChannel>() {
-					@Override
-					protected void initChannel(LocalChannel channel) {
-						channel.pipeline().addLast(new Collector(response));
-					}
-				});
-		ChannelFuture connected = bootstrap.connect(address);
-		assertTrue(connected.await(5, TimeUnit.SECONDS), "a channel on the shared event loop must connect");
-		return connected.channel();
-	}
-
-	/** Collects one close-framed response; every test request asks the server to close after its body. */
-	private static final class Collector extends ChannelInboundHandlerAdapter {
-		private final CompletableFuture<byte[]> response;
-		private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-
-		Collector(CompletableFuture<byte[]> response) {
-			this.response = response;
-		}
-
-		@Override
-		public void channelRead(ChannelHandlerContext ctx, Object msg) {
+		tracking.block(entered, release);
+		CompletableFuture<byte[]> objectResponse = CompletableFuture.supplyAsync(() -> {
 			try {
-				if (msg instanceof ByteBuf buffer) {
-					byte[] chunk = new byte[buffer.readableBytes()];
-					buffer.readBytes(chunk);
-					bytes.writeBytes(chunk);
-				}
-			} finally {
-				ReferenceCountUtil.release(msg);
+				return exchangePlain(
+						port,
+						request(
+								"/objects/" + fixture.objectHash(), "Authorization: Bearer " + BEARER,
+								"Connection: close"));
+			} catch (IOException e) {
+				throw new RuntimeException(e);
 			}
-		}
+		});
+		try {
+			assertTrue(entered.await(5, TimeUnit.SECONDS), "the object open must reach the reader pool");
+			int readerTasksWhileBlocked = tracking.submitted.get();
 
-		@Override
-		public void channelInactive(ChannelHandlerContext ctx) {
-			response.complete(bytes.toByteArray());
-		}
+			byte[] head = exchangePlain(port, request("/head", "Authorization: Bearer " + BEARER, "Connection: close"));
+			assertTrue(headOf(head).startsWith("HTTP/1.1 200 OK\r\n"), headOf(head));
+			assertArrayEquals(Files.readAllBytes(fixture.headPath()), bodyOf(head));
+			assertEquals(
+					readerTasksWhileBlocked, tracking.submitted.get(),
+					"authorization and cached documents must never submit disk-reader tasks");
 
-		@Override
-		public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-			response.completeExceptionally(cause);
-			ctx.close();
+			byte[] denied = exchangePlain(port, request("/journal", "Connection: close"));
+			assertTrue(headOf(denied).startsWith("HTTP/1.1 401 Unauthorized\r\n"), headOf(denied));
+			assertEquals(
+					readerTasksWhileBlocked, tracking.submitted.get(),
+					"a rejected request must not submit a disk-reader task either");
+		} finally {
+			release.countDown();
+		}
+		byte[] objectWire = objectResponse.get(10, TimeUnit.SECONDS);
+		assertTrue(headOf(objectWire).startsWith("HTTP/1.1 200 OK\r\n"), headOf(objectWire));
+		assertArrayEquals(
+				fixture.objectContent().getBytes(StandardCharsets.UTF_8), bodyOf(objectWire),
+				"the blocked object stream completes unimpeded");
+	}
+
+	private static byte[] exchangePlain(int port, String request) throws IOException {
+		try (Socket socket = new Socket()) {
+			socket.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 5000);
+			socket.setSoTimeout(15000);
+			socket.getOutputStream().write(request.getBytes(StandardCharsets.UTF_8));
+			socket.getOutputStream().flush();
+			return socket.getInputStream().readAllBytes();
 		}
 	}
 
-	private static final class ManualExecutor implements Executor {
-		private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
+	private static final class TrackingExecutor extends AbstractExecutorService {
+		private final ExecutorService delegate;
+		final AtomicInteger submitted = new AtomicInteger();
+		private volatile CountDownLatch entered;
+		private volatile CountDownLatch release;
+
+		private TrackingExecutor(ExecutorService delegate) {
+			this.delegate = delegate;
+		}
+
+		void block(CountDownLatch entered, CountDownLatch release) {
+			this.entered = entered;
+			this.release = release;
+		}
 
 		@Override
 		public void execute(Runnable command) {
-			tasks.addLast(command);
-		}
-
-		int size() {
-			return tasks.size();
-		}
-
-		void runAll() {
-			while (!tasks.isEmpty()) tasks.removeFirst().run();
-		}
-	}
-
-	private static int headerEnd(byte[] wire) {
-		for (int index = 0; index + 4 <= wire.length; index++) {
-			if (wire[index] == '\r' && wire[index + 1] == '\n' && wire[index + 2] == '\r' && wire[index + 3] == '\n') {
-				return index + 4;
+			submitted.incrementAndGet();
+			CountDownLatch currentEntered = entered;
+			CountDownLatch currentRelease = release;
+			if (currentEntered == null || currentRelease == null) {
+				delegate.execute(command);
+				return;
 			}
+			delegate.execute(() -> {
+				currentEntered.countDown();
+				try {
+					currentRelease.await(10, TimeUnit.SECONDS);
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+				}
+				command.run();
+			});
 		}
-		throw new AssertionError("No response head terminator");
-	}
 
-	private static int contentLength(String head) {
-		for (String line : head.split("\r\n")) {
-			if (line.regionMatches(true, 0, "Content-Length: ", 0, "Content-Length: ".length())) {
-				return Integer.parseInt(line.substring("Content-Length: ".length()));
-			}
+		@Override
+		public void shutdown() {
+			delegate.shutdown();
 		}
-		throw new AssertionError("No Content-Length in " + head);
+
+		@Override
+		public List<Runnable> shutdownNow() {
+			return delegate.shutdownNow();
+		}
+
+		@Override
+		public boolean isShutdown() {
+			return delegate.isShutdown();
+		}
+
+		@Override
+		public boolean isTerminated() {
+			return delegate.isTerminated();
+		}
+
+		@Override
+		public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+			return delegate.awaitTermination(timeout, unit);
+		}
 	}
 }

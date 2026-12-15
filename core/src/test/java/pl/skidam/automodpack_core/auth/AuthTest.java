@@ -566,7 +566,7 @@ class AuthTest {
 		ServerConfigStore.current().validateSecrets = true;
 		Secrets.Secret seeded = Secrets.generateSecret();
 		ProvisioningSecretStore.load(seeded.secret());
-		assertTrue(Secrets.isSecretValid(seeded.secret(), InetSocketAddress.createUnresolved("127.0.0.1", 25565)));
+		assertTrue(provisioningAllows(seeded.secret()));
 		assertEquals(seeded.secret(), ProvisioningSecretStore.get());
 		ProvisioningSecretStore.reset();
 		try {
@@ -596,11 +596,15 @@ class AuthTest {
 		}
 	}
 
+	private static boolean provisioningAllows(String secret) {
+		return new AuthorizationGate()
+				.evaluate(secret, InetSocketAddress.createUnresolved("127.0.0.1", 25565)) == AccessVerdict.ALLOWED;
+	}
+
 	private static void awaitProvisioningValidity(String secret, boolean expected) throws InterruptedException {
-		InetSocketAddress address = InetSocketAddress.createUnresolved("127.0.0.1", 25565);
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
 		while (System.nanoTime() < deadline) {
-			if (Secrets.isSecretValid(secret, address) == expected) return;
+			if (provisioningAllows(secret) == expected) return;
 			Thread.sleep(25);
 		}
 		fail("the provisioning secret never became " + (expected ? "valid" : "invalid"));
