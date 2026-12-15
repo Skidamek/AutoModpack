@@ -6,6 +6,7 @@ import java.util.List;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -28,16 +29,20 @@ import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 /** A single, calm entry point for all actions on one installed modpack. */
 public final class ModpackSettingsScreen extends VersionedScreen {
 	private static final int PANEL_WIDTH = ActionAreaLayout.RAIL;
-	private static final int HEADER_CARD_TOP = 16;
-	private static final int HEADER_CARD_HEIGHT = 44;
-	/** Three columns on every window, so the grid never reshuffles when the window or the pack state changes. */
-	private static final int GRID_COLUMNS = 3;
+	private static final int CARD_HEIGHT = 44;
+	/** The card is the dialog's title block, so the actions sit one dialog gap under it. */
+	private static final int CARD_GAP = 16;
+	/** The ways out sit apart from the everyday actions, so Remove is never one row-slip from Pack files. */
+	private static final int LEAVE_GAP = 2 * ActionAreaLayout.GAP;
 
 	private final Screen parent;
 	private final InstalledModpackController controller;
 	private final InstalledPacks.Pack pack;
 	private PackWorkspace.PackFacts facts;
 	private final List<AbstractWidget> actionButtons = new ArrayList<>();
+	private AbstractWidget primaryButton;
+	private int cardTop;
+	private int statusY;
 	private boolean upToDate;
 	private MutableComponent nameLine;
 	private Component statusBadge;
@@ -65,28 +70,20 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		actionButtons.clear();
 		buildHeaderLines();
 
-		List<Action> actions = new ArrayList<>();
-		actions.add(
-				new Action(
-						pack.active() ? "automodpack.management.update" : "automodpack.management.activate",
-						this::primaryAction));
+		// Rows by intent, fixed here: look around, keep the pack healthy, then the ways out with Remove last.
+		List<Action> browse = new ArrayList<>();
+		browse.add(new Action("automodpack.management.packFiles", this::openFiles));
+		browse.add(new Action("automodpack.management.history", this::openHistory));
 		if (pack.record().manifest().hasChoosableGroups()) {
-			actions.add(new Action("automodpack.management.groups", this::openGroups));
+			browse.add(new Action("automodpack.management.groups", this::openGroups));
 		}
-		actions.add(new Action("automodpack.management.packFiles", this::openFiles));
-		actions.add(new Action("automodpack.management.history", this::openHistory));
-		if (pack.active()) actions.add(new Action("automodpack.management.repair", this::repair));
-		if (pack.active()) {
-			actions.add(
-					pack.detached()
-							? new Action(
-									"automodpack.management.resumeSyncing", this::resumeSyncing,
-									VersionedText.text("automodpack.management.resumeSyncingTooltip"))
-							: new Action(
-									"automodpack.management.stopSyncing", this::stopSyncing,
-									VersionedText.text("automodpack.management.stopSyncingTooltip")));
-		}
-		actions.add(
+		Action primary = new Action(
+				pack.active() ? "automodpack.management.update" : "automodpack.management.activate",
+				this::primaryAction);
+		List<Action> maintain = new ArrayList<>();
+		maintain.add(primary);
+		if (pack.active()) maintain.add(new Action("automodpack.management.repair", this::repair));
+		maintain.add(
 				launchWrites
 						? new Action(
 								"automodpack.management.untrustPack", this::toggleTrust,
@@ -94,42 +91,50 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 						: new Action(
 								"automodpack.management.trustPack", this::toggleTrust,
 								PackConfirmCopy.launchWritesTooltip()));
+		List<Action> leave = new ArrayList<>();
 		if (pack.active()) {
-			actions.add(
+			leave.add(
+					pack.detached()
+							? new Action(
+									"automodpack.management.resumeSyncing", this::resumeSyncing,
+									VersionedText.text("automodpack.management.resumeSyncingTooltip"))
+							: new Action(
+									"automodpack.management.stopSyncing", this::stopSyncing,
+									VersionedText.text("automodpack.management.stopSyncingTooltip")));
+			leave.add(
 					new Action(
 							"automodpack.management.deactivate", this::deactivate,
 							VersionedText.text("automodpack.management.deactivateTooltip")));
 		}
-		actions.add(
-				new Action(
-						"automodpack.management.remove", this::remove,
-						VersionedText.text("automodpack.management.removeTooltip")));
+		Action remove = new Action(
+				"automodpack.management.remove", this::remove,
+				VersionedText.text("automodpack.management.removeTooltip"));
+		leave.add(remove);
 
-		List<ActionRow> rows = new ArrayList<>();
-		for (int index = 0; index < actions.size(); index += GRID_COLUMNS) {
-			int end = Math.min(actions.size(), index + GRID_COLUMNS);
-			List<ActionDefinition> rowActions = new ArrayList<>(end - index);
-			for (int rowIndex = index; rowIndex < end; rowIndex++) {
-				Action action = actions.get(rowIndex);
-				Component message = VersionedText.text(action.labelKey());
-				rowActions.add(
-						rowIndex == 0 ? primaryAction(message, button -> action.action().run())
-								: optionalAction(message, button -> action.action().run()));
-			}
-			rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, rowActions.toArray(ActionDefinition[]::new)));
+		ActionRow[] grid = {intentRow(browse, primary, remove), intentRow(maintain, primary, remove)};
+		ActionRow leaveRow = intentRow(leave, primary, remove);
+		ActionRow footer = actionRow(
+				ActionAreaLayout.RowKind.FOOTER,
+				secondaryAction(VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent)));
+		int gridHeight = actionAreaHeight(grid);
+		// The busy line gets its own stack slot, the hosting dialog's idiom, so Back never moves while work runs.
+		Dialog dialog = layoutDialog(
+				0, CARD_HEIGHT + CARD_GAP + gridHeight + LEAVE_GAP + actionAreaHeight(leaveRow), LINE_HEIGHT, footer);
+		cardTop = dialog.bodyTop();
+		statusY = dialog.stackTop();
+		int gridTop = cardTop + CARD_HEIGHT + CARD_GAP;
+		actionButtons.addAll(addActionAreaAt(gridTop, grid));
+		actionButtons.addAll(addActionAreaAt(gridTop + gridHeight + LEAVE_GAP, leaveRow));
+		List<Action> ordered = new ArrayList<>(browse);
+		ordered.addAll(maintain);
+		ordered.addAll(leave);
+		for (int index = 0; index < ordered.size(); index++) {
+			Component tooltip = ordered.get(index).tooltip();
+			if (tooltip != null) setTooltip(actionButtons.get(index), tooltip);
 		}
-		int gridTop = HEADER_CARD_TOP + HEADER_CARD_HEIGHT + 16;
-		for (AbstractWidget button : addActionAreaAt(gridTop, rows.toArray(ActionRow[]::new))) {
-			actionButtons.add(button);
-		}
+		primaryButton = actionButtons.get(ordered.indexOf(primary));
 
-		AbstractWidget back = addActionArea(
-				this.height - 28,
-				actionRow(
-						ActionAreaLayout.RowKind.FOOTER,
-						secondaryAction(
-								VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent))))
-				.get(0);
+		AbstractWidget back = addActionAreaAt(dialog.actionsTop(), footer).get(0);
 		// The waiting-music preview is one square icon button 4px right of Back, the vanilla icon-button idiom.
 		int iconX = VersionedScreen.widgetX(back) + back.getWidth() + ActionAreaLayout.SEAM;
 		int iconY = VersionedScreen.widgetY(back);
@@ -137,14 +142,20 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 				VersionedScreen.iconButtonWidget(
 						iconX, iconY, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note",
 						VersionedText.literal("")));
-
-		for (int index = 0; index < actions.size() && index < actionButtons.size(); index++) {
-			Component tooltip = actions.get(index).tooltip();
-			if (tooltip != null) setTooltip(actionButtons.get(index), tooltip);
-		}
 		updateActions();
 		updateMusicButton();
 		refreshFacts();
+	}
+
+	private ActionRow intentRow(List<Action> actions, Action primary, Action remove) {
+		List<ActionDefinition> row = new ArrayList<>(actions.size());
+		for (Action action : actions) {
+			MutableComponent message = VersionedText.text(action.labelKey());
+			if (action == remove) message = message.withStyle(ChatFormatting.RED);
+			Button.OnPress press = button -> action.action().run();
+			row.add(action == primary ? primaryAction(message, press) : optionalAction(message, press));
+		}
+		return actionRow(ActionAreaLayout.RowKind.AUXILIARY, row.toArray(ActionDefinition[]::new));
 	}
 
 	private void toggleTrust() {
@@ -269,17 +280,15 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 
 	private void updateActions() {
 		boolean pending = pack.active() && facts.pendingGroupChanges();
-		for (int index = 0; index < actionButtons.size(); index++) {
-			boolean primary = index == 0;
-			actionButtons.get(index).active = !isBusyVisible()
+		for (AbstractWidget button : actionButtons) {
+			boolean primary = button == primaryButton;
+			button.active = !isBusyVisible()
 					&& (!primary || !pack.active() || pack.connectionAvailable() && (!upToDate || pending));
 		}
-		if (actionButtons.isEmpty() || !pack.active()) return;
-		actionButtons.get(0)
-				.setMessage(
-						VersionedText.text(
-								upToDate && !pending ? "automodpack.management.upToDate"
-										: "automodpack.management.update"));
+		if (primaryButton == null || !pack.active()) return;
+		primaryButton.setMessage(
+				VersionedText.text(
+						upToDate && !pending ? "automodpack.management.upToDate" : "automodpack.management.update"));
 	}
 
 	private void buildHeaderLines() {
@@ -332,8 +341,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		int left = panelLeft(PANEL_WIDTH);
 		int width = panelWidth(PANEL_WIDTH);
-		ListChrome.drawPanel(
-				matrices, left, HEADER_CARD_TOP, left + width, HEADER_CARD_TOP + HEADER_CARD_HEIGHT, statusAccent);
+		ListChrome.drawPanel(matrices, left, cardTop, left + width, cardTop + CARD_HEIGHT, statusAccent);
 
 		int badgeWidth = statusBadge == null ? 0 : this.font.width(statusBadge) + 12;
 		int textX = left + (statusAccent != 0 ? 12 : 10);
@@ -341,22 +349,21 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		MutableComponent drawnName = VersionedText
 				.literal(truncateToWidth(this.font, nameLine.getString(), maxNameWidth))
 				.withStyle(ChatFormatting.BOLD);
-		drawTextWithShadow(matrices, this.font, drawnName, textX, HEADER_CARD_TOP + 10, TextColors.WHITE);
+		drawTextWithShadow(matrices, this.font, drawnName, textX, cardTop + 10, TextColors.WHITE);
 		if (statusBadge != null) {
 			drawTextWithShadow(
 					matrices, this.font, statusBadge.copy(), left + width - 10 - this.font.width(statusBadge),
-					HEADER_CARD_TOP + 10, TextColors.WHITE);
+					cardTop + 10, TextColors.WHITE);
 		}
 		drawTextWithShadow(
 				matrices, this.font,
 				VersionedText.literal(truncateToWidth(this.font, metaLine, width - 20)).withStyle(ChatFormatting.GRAY),
-				textX, HEADER_CARD_TOP + 24, TextColors.WHITE);
+				textX, cardTop + 24, TextColors.WHITE);
 
-		if (mouseX >= left && mouseX < left + width && mouseY >= HEADER_CARD_TOP
-				&& mouseY < HEADER_CARD_TOP + HEADER_CARD_HEIGHT) {
+		if (mouseX >= left && mouseX < left + width && mouseY >= cardTop && mouseY < cardTop + CARD_HEIGHT) {
 			VersionedScreen.showComponentTooltip(headerTooltip, mouseX, mouseY);
 		}
-		drawBusyStatus(matrices, this.height - 44);
+		drawBusyStatus(matrices, statusY);
 	}
 
 	private void updateMusicButton() {
