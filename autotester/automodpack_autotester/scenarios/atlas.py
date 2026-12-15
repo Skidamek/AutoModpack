@@ -324,7 +324,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-history-entry")
             bridge.click(Selector(role="button", key="automodpack.browser.viewFilter", enabled=True), timeout=15.0)
-            bridge.click(Selector(role="other", text="Restore diff"), timeout=15.0)
+            bridge.click(Selector(role="other", text="Restore"), timeout=15.0)
             _shoot(bridge, "pack-history-entry-restore-diff")
             # v1's selected files are kept (the timeline says so), so pack history must offer the restore.
             restore = Selector(role="button", key="automodpack.history.restore", enabled=True)

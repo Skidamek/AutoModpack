@@ -157,8 +157,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 			List<ChangeBrowserScreen.BrowserView> views = new ArrayList<>();
 			views.add(
 					new ChangeBrowserScreen.BrowserView(
-							VersionedText.text("automodpack.browser.view.updateChanges"), description,
-							data.referenced()));
+							VersionedText.text("automodpack.browser.view.changes"), description, data.referenced()));
 			if (data.restoreDiff() != null) {
 				views.add(
 						new ChangeBrowserScreen.BrowserView(

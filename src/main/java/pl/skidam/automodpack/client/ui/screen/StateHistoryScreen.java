@@ -527,7 +527,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			}
 			browserViews.add(
 					new ChangeBrowserScreen.BrowserView(
-							VersionedText.text("automodpack.browser.view.snapshotDiff"),
+							VersionedText.text("automodpack.browser.view.changes"),
 							VersionedText.text("automodpack.stateHistory.filesDescription"), data.referenced()));
 			browserViews.add(
 					new ChangeBrowserScreen.BrowserView(

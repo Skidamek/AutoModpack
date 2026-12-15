@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
@@ -43,7 +44,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private static final String FACTS_SEPARATOR = " · ";
 	private static final Logger LOGGER = LogManager.getLogger(ChangeBrowserScreen.class);
 
-	/** Below this page width the search field takes its own row above the three filters. */
+	/** Below this page width the search field takes its own row above the filters; at it, "View: Snapshot" still fits. */
 	private static final int ONE_ROW_CONTROLS = 400;
 	/** A list shorter than one row hands vanilla an empty scissor, which crashes the frame. */
 	private static final int MIN_BROWSER_HEIGHT = 20;
@@ -163,12 +164,15 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		ActionRow[] rail = buildActionRows(fileActions);
 		// The pane reserves the path and facts lines so selection never moves the layout.
 		int paneTop = railTop(rail) - (2 * this.font.lineHeight + 2) - 4;
-		// Search and the three filters share one row split like a four-button rail; a narrow page stacks them.
+		// Search and the filters (View first when the screen has more than one) share one evenly split row; a narrow
+		// page stacks search above them.
+		int filters = views.size() > 1 ? 4 : 3;
 		boolean oneRow = panelWidth >= ONE_ROW_CONTROLS;
 		int seam = ActionAreaLayout.SEAM;
 		int controlsHeight = oneRow ? ActionAreaLayout.BUTTON_HEIGHT : 2 * ActionAreaLayout.BUTTON_HEIGHT + seam;
-		int controlWidth = oneRow ? (panelWidth - 3 * seam) / 4 : (panelWidth - 2 * seam) / 3;
-		int searchWidth = oneRow ? panelWidth - 3 * (controlWidth + seam) : panelWidth;
+		int controlWidth = oneRow ? (panelWidth - filters * seam) / (filters + 1)
+				: (panelWidth - (filters - 1) * seam) / filters;
+		int searchWidth = oneRow ? panelWidth - filters * (controlWidth + seam) : panelWidth;
 		int notesHeight = addNotes(paneTop - 4 - 8 - controlsHeight - PAGE_TOP);
 		int searchY = PAGE_TOP + notesHeight;
 		int controlsY = oneRow ? searchY : searchY + ActionAreaLayout.BUTTON_HEIGHT + seam;
@@ -193,21 +197,13 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		}
 		this.paneTop = paneTop;
 		this.browserBottom = Math.max(browserTop + MIN_BROWSER_HEIGHT, paneTop - 4);
-		if (useTopBarView()) {
-			this.viewDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
-			this.contentDropdown = dropdownWidget(
-					controlsLeft + seam + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
-			this.groupDropdown = null;
-			this.sourceDropdown = dropdownWidget(
-					controlsLeft + (seam + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
-		} else {
-			this.viewDropdown = null;
-			this.contentDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
-			this.groupDropdown = dropdownWidget(
-					controlsLeft + seam + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
-			this.sourceDropdown = dropdownWidget(
-					controlsLeft + (seam + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
-		}
+		IntFunction<DropdownWidget> filterAt = slot -> dropdownWidget(
+				controlsLeft + slot * (controlWidth + seam), controlsY, controlWidth, 20, VersionedText.literal(""));
+		int first = filters - 3;
+		this.viewDropdown = first == 1 ? filterAt.apply(0) : null;
+		this.contentDropdown = filterAt.apply(first);
+		this.groupDropdown = filterAt.apply(first + 1);
+		this.sourceDropdown = filterAt.apply(first + 2);
 		refreshDropdowns();
 		rebuildBrowser();
 		refreshPane();
@@ -235,24 +231,10 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 							? optionalAction(auxiliaryAction.label(), button -> auxiliaryAction.action().accept(this))
 							: disabledAction(auxiliaryAction.label()));
 		}
-		if (views.size() > 1 && !useTopBarView()) {
-			Component label;
-			if (views.size() == 2) {
-				label = VersionedText.text(
-						selectedView == 0 ? "automodpack.browser.showAllFiles" : "automodpack.browser.showChanges");
-			} else {
-				label = VersionedText.text("automodpack.browser.viewFilter", activeView().label());
-			}
-			footer.add(optionalAction(label, button -> cycleView()));
-		}
 		for (BrowserFileAction action : fileActions) {
 			footer.add(optionalAction(action.label(), press -> runFileAction(action)));
 		}
 		return new ActionRow[]{actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
-	}
-
-	private boolean useTopBarView() {
-		return views.size() > 1 && allGroupIds().isEmpty();
 	}
 
 	private BrowserView activeView() {
@@ -265,11 +247,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		selectedPath = "";
 		feedback = null;
 		rebuild();
-	}
-
-	private void cycleView() {
-		if (views.size() < 2) return;
-		selectView((selectedView + 1) % views.size());
 	}
 
 	private void toggleFolder(String path) {
@@ -312,9 +289,9 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				groupDropdown,
 				VersionedText.text(
 						"automodpack.browser.groupFilter",
-						selectedGroup.isBlank() ? VersionedText.str("automodpack.browser.allGroups")
+						selectedGroup.isBlank() ? VersionedText.str("automodpack.browser.all")
 								: groupName(selectedGroup)),
-				groupIds, id -> id.isBlank() ? VersionedText.text("automodpack.browser.allGroups")
+				groupIds, id -> id.isBlank() ? VersionedText.text("automodpack.browser.all")
 						: VersionedText.literal(groupName(id)),
 				selectedGroup, this::pickGroup);
 		List<Boolean> sources = Arrays.asList(null, Boolean.TRUE, Boolean.FALSE);
@@ -460,16 +437,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private List<String> groupIds() {
 		return displayedChanges().changes()
 				.stream()
-				.flatMap(change -> change.occurrences().stream())
-				.flatMap(occurrence -> occurrence.featureIds().stream())
-				.distinct()
-				.sorted()
-				.toList();
-	}
-
-	private List<String> allGroupIds() {
-		return views.stream()
-				.flatMap(view -> view.changes().changes().stream())
 				.flatMap(change -> change.occurrences().stream())
 				.flatMap(occurrence -> occurrence.featureIds().stream())
 				.distinct()
