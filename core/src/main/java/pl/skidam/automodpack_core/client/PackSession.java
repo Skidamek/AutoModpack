@@ -20,6 +20,7 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -153,10 +154,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	PackSession(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target,
 			ConnectionJsons.ConnectionInfo connection, PackTransport transport, String storedModpackId,
-			boolean storedMayAskUser) {
-		this(ModpackApply
-				.open(target, storage, connection, transport, storedModpackId, storedMayAskUser, modpackLoader),
-				storage, modpackLoader);
+			boolean storedMayAskUser, LauncherVersionDirectory launcherVersions) {
+		this(ModpackApply.open(
+				target, storage, connection, transport, storedModpackId, storedMayAskUser, modpackLoader,
+				launcherVersions), storage, modpackLoader);
 	}
 
 	/** Gate-only construction for the review tests; the flow methods require the full storage constructor. */
@@ -865,8 +866,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
 				advertised.loader(), advertised.loaderVersion(), advertised.mcVersion(), syncVersions,
 				Environment.current().loader(), Environment.current().mcVersion(),
-				LauncherVersionSwapper.detect(storage.gameDirectory()), (uid, version) -> true,
-				ImplStore::runningJarCovers);
+				LauncherVersionSwapper.detect(storage.gameDirectory()),
+				(uid, version) -> LauncherVersionDirectory.KNOWN, ImplStore::runningJarCovers);
 		if (plan.refused() || !plan.required()) return VersionSwitchNotice.NONE;
 		if (plan.manual()) return VersionSwitchNotice.MANUAL;
 		boolean fatal = plan.axes().contains(LauncherVersionSwapper.Axis.GAME_VERSION)

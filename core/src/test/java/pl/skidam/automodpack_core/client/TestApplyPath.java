@@ -1,8 +1,8 @@
 package pl.skidam.automodpack_core.client;
 
-import java.util.function.BiPredicate;
-
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
+import pl.skidam.automodpack_core.launchers.PrismMetaDirectory;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
@@ -23,7 +23,9 @@ final class TestApplyPath {
 			FileCache cache,
 			ModFileCache modCache,
 			boolean prepareObjects) throws Exception {
-		return plan(storage, target, mods, loader, loaderType, cache, modCache, prepareObjects, (uid, version) -> true);
+		return plan(
+				storage, target, mods, loader, loaderType, cache, modCache, prepareObjects,
+				(uid, version) -> LauncherVersionDirectory.KNOWN);
 	}
 
 	static ApplyPlan.PreparedPlan plan(
@@ -35,9 +37,9 @@ final class TestApplyPath {
 			FileCache cache,
 			ModFileCache modCache,
 			boolean prepareObjects,
-			BiPredicate<String, String> launcherVersionKnown) throws Exception {
-		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null);
-		ApplyPlan.PreparedPlan observed = plans.observe(target, mods, false, false, launcherVersionKnown);
+			LauncherVersionDirectory launcherVersions) throws Exception {
+		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null, launcherVersions);
+		ApplyPlan.PreparedPlan observed = plans.observe(target, mods, false, false);
 		if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
 		return observed;
 	}
@@ -47,7 +49,7 @@ final class TestApplyPath {
 			ModpackLoaderService loader,
 			String loaderType,
 			FileCache cache) throws Exception {
-		return new ApplyPlan(storage, loader, loaderType, null).prepareRemoval();
+		return new ApplyPlan(storage, loader, loaderType, null, new PrismMetaDirectory()).prepareRemoval();
 	}
 
 	static UpdateTransaction updateTransaction(

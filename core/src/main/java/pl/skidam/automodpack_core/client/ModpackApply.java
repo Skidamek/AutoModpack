@@ -27,7 +27,8 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.JarUtils;
-import pl.skidam.automodpack_core.launchers.PrismMeta;
+import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
+import pl.skidam.automodpack_core.launchers.PrismMetaDirectory;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -148,6 +149,7 @@ public final class ModpackApply implements AutoCloseable {
 	private final boolean storedMayAskUser;
 	private final String waitingMusicSha1;
 	private final PlatformCache platformCache;
+	private final LauncherVersionDirectory launcherVersions;
 	private final AtomicBoolean cancelled = new AtomicBoolean();
 	private final AtomicBoolean closed = new AtomicBoolean();
 	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
@@ -162,7 +164,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	private ModpackApply(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo,
 			ClientStorage storage, PackTransport transport, String storedModpackId, boolean storedMayAskUser,
-			ModpackLoaderService modpackLoader) {
+			ModpackLoaderService modpackLoader, LauncherVersionDirectory launcherVersions) {
 		this.selectedTarget = selectedTarget;
 		this.connectionInfo = connectionInfo;
 		this.storage = Objects.requireNonNull(storage, "storage");
@@ -171,6 +173,7 @@ public final class ModpackApply implements AutoCloseable {
 		this.storedMayAskUser = storedMayAskUser;
 		this.waitingMusicSha1 = selectedTarget == null ? "" : selectedTarget.document().waitingMusicSha1();
 		this.platformCache = storage.identity().platforms;
+		this.launcherVersions = Objects.requireNonNull(launcherVersions, "launcherVersions");
 		this.plans = new ApplyPlan(
 				this.storage, Objects.requireNonNull(modpackLoader, "modpackLoader"), Environment.current().loader(),
 				new ApplyPlan.Acquisition() {
@@ -186,7 +189,7 @@ public final class ModpackApply implements AutoCloseable {
 					public void awaitSourceLookup() throws InterruptedException {
 						ModpackApply.this.awaitSourceLookup();
 					}
-				});
+				}, this.launcherVersions);
 	}
 
 	static ModpackApply open(
@@ -197,8 +200,23 @@ public final class ModpackApply implements AutoCloseable {
 			String storedModpackId,
 			boolean storedMayAskUser,
 			ModpackLoaderService modpackLoader) {
+		return open(
+				target, storage, connectionInfo, transport, storedModpackId, storedMayAskUser, modpackLoader,
+				new PrismMetaDirectory());
+	}
+
+	static ModpackApply open(
+			SelectedModpackTarget target,
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			PackTransport transport,
+			String storedModpackId,
+			boolean storedMayAskUser,
+			ModpackLoaderService modpackLoader,
+			LauncherVersionDirectory launcherVersions) {
 		return new ModpackApply(
-				target, connectionInfo, storage, transport, storedModpackId, storedMayAskUser, modpackLoader);
+				target, connectionInfo, storage, transport, storedModpackId, storedMayAskUser, modpackLoader,
+				launcherVersions);
 	}
 
 	private SelectedModpackTarget requireTarget() {
@@ -238,6 +256,7 @@ public final class ModpackApply implements AutoCloseable {
 	/** Sets the player's cancellation once; the flow has already refused a cancel past the commit gate. */
 	boolean cancelFromPlayer() {
 		if (!cancelled.compareAndSet(false, true)) return false;
+		launcherVersions.cancel();
 		cancelSourceFetch();
 		drainDownload();
 		return true;
@@ -269,8 +288,7 @@ public final class ModpackApply implements AutoCloseable {
 			boolean mirrorHeadFallback,
 			InstallKind installKind,
 			String modpackName) throws Exception {
-		ApplyPlan.PreparedPlan observed = plans
-				.observe(target, localMods, true, playerFacing, PrismMeta::isVersionResolvable);
+		ApplyPlan.PreparedPlan observed = plans.observe(target, localMods, true, playerFacing);
 		if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
 		InstallKind kind = installKind;
 		if (kind == null) {
@@ -517,7 +535,7 @@ public final class ModpackApply implements AutoCloseable {
 		SelectedModpackTarget target = plan.target;
 		ApplyPlan.PreparedPlan observed;
 		try {
-			observed = plans.observe(target, plan.localMods, false, false, PrismMeta::isVersionResolvable);
+			observed = plans.observe(target, plan.localMods, false, false);
 		} catch (IOException e) {
 			throw e;
 		} catch (Exception e) {
@@ -997,6 +1015,7 @@ public final class ModpackApply implements AutoCloseable {
 	@Override
 	public void close() {
 		last = null;
+		launcherVersions.cancel();
 		cancelSourceFetch();
 		drainDownload();
 		releaseReservations();

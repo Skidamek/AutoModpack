@@ -11,7 +11,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.launchers.PrismMeta;
+import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -43,12 +43,15 @@ public final class BootRecovery {
 
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
+	private final LauncherVersionDirectory launcherVersions;
 	private boolean trustedBootstrapApply;
 	private boolean bootAsIs;
 
-	public BootRecovery(ClientStorage storage, ModpackLoaderService modpackLoader) {
+	public BootRecovery(ClientStorage storage, ModpackLoaderService modpackLoader,
+			LauncherVersionDirectory launcherVersions) {
 		this.storage = storage;
 		this.modpackLoader = modpackLoader;
+		this.launcherVersions = Objects.requireNonNull(launcherVersions, "launcherVersions");
 	}
 
 	/** What the boot phase needs to decide how the launch proceeds. */
@@ -165,9 +168,8 @@ public final class BootRecovery {
 
 	private UpdateCommit.Built rebuildUpdate(UpdateTransaction pending) throws Exception {
 		SelectedModpackTarget target = targetFor(pending);
-		ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
-		ApplyPlan.PreparedPlan rebuilt = plans
-				.observe(target, ExistingMods.NONE, false, false, PrismMeta::isVersionResolvable);
+		ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null, launcherVersions);
+		ApplyPlan.PreparedPlan rebuilt = plans.observe(target, ExistingMods.NONE, false, false);
 		if (!pending.plan().sameOutcome(rebuilt.plan())) {
 			throw new UpdateReplanRequiredException(
 					null, "Mutable inputs changed the pending update outcome; a new review is required");
@@ -181,8 +183,8 @@ public final class BootRecovery {
 	}
 
 	private UpdateCommit.Built rebuildRemoval(UpdateTransaction pending) throws Exception {
-		ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null)
-				.prepareRemoval();
+		ApplyPlan.Removal preparation = new ApplyPlan(
+				storage, modpackLoader, Environment.current().loader(), null, launcherVersions).prepareRemoval();
 		if (!pending.plan().sameOutcome(preparation.plan())) {
 			throw new UpdateReplanRequiredException(
 					null, "Mutable inputs changed the pending removal outcome; a new review is required");

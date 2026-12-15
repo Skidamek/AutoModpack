@@ -29,6 +29,7 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -59,6 +60,8 @@ import pl.skidam.automodpack_core.utils.SemanticVersion;
  * instance-level self-update record, the runtime jar copy, the detached helper process, and the preload window's text.
  */
 class BootSelfUpdateTest {
+	private static final LauncherVersionDirectory KNOWN_VERSIONS = (uid, version) -> LauncherVersionDirectory.KNOWN;
+
 	@TempDir
 	Path temporaryDirectory;
 
@@ -72,7 +75,8 @@ class BootSelfUpdateTest {
 		Path guardFile = storage.runtimeFile();
 		assertTrue(Files.exists(guardFile));
 
-		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader(), KNOWN_VERSIONS)
+				.recover();
 
 		assertNotNull(storage.clientConfig().current());
 		assertTrue(storage.activeModpackId().isBlank());
@@ -94,7 +98,8 @@ class BootSelfUpdateTest {
 				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
 				.write(fields);
 
-		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader(), KNOWN_VERSIONS)
+				.recover();
 
 		assertTrue(decision.trustedBootstrapApply());
 		assertEquals("abc1234", storage.pendingInstallId());
@@ -112,7 +117,8 @@ class BootSelfUpdateTest {
 				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
 				.write(fields);
 
-		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader(), KNOWN_VERSIONS)
+				.recover();
 
 		assertFalse(decision.trustedBootstrapApply());
 		assertTrue(storage.pendingInstallId().isBlank());
@@ -149,7 +155,8 @@ class BootSelfUpdateTest {
 							new PlannedAgainst(PlanInputs.of(storage.clientConfig().current()), null)));
 
 			storage.selections().remove(modpackId);
-			BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+			BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader(), KNOWN_VERSIONS)
+					.recover();
 
 			assertTrue(decision.bootAsIs());
 			assertFalse(Files.exists(storage.transactionFile()));

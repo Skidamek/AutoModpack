@@ -16,7 +16,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiPredicate;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -34,6 +33,7 @@ import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
@@ -73,6 +73,7 @@ class StackedInGameUpdateTest {
 	}
 
 	private static final String PACK = "abc1234";
+	private static final LauncherVersionDirectory KNOWN_VERSIONS = (uid, version) -> LauncherVersionDirectory.KNOWN;
 	private static final String MANAGED = "config/managed.toml";
 	private static final String KEPT = "config/kept.toml";
 	private static final String DROPPED = "config/dropped.toml";
@@ -223,7 +224,8 @@ class StackedInGameUpdateTest {
 
 		for (int boot = 0; boot < 2; boot++) {
 			assertFalse(
-					new BootRecovery(instance.storage(), TestEnvironment.noopLoader()).recover().bootAsIs(),
+					new BootRecovery(instance.storage(), TestEnvironment.noopLoader(), KNOWN_VERSIONS).recover()
+							.bootAsIs(),
 					"the boot goes on to sync");
 			assertTrue(Files.exists(instance.storage().transactionFile()), "the started journal stays owed");
 		}
@@ -249,7 +251,9 @@ class StackedInGameUpdateTest {
 				1, UpdateRecovery.deferredGuard(instance.storage()).evaluateAndRecord(transactionId).restarts(),
 				"one deferred restart is on record");
 
-		assertFalse(new BootRecovery(instance.storage(), TestEnvironment.noopLoader()).recover().bootAsIs());
+		assertFalse(
+				new BootRecovery(instance.storage(), TestEnvironment.noopLoader(), KNOWN_VERSIONS).recover()
+						.bootAsIs());
 
 		assertFalse(Files.exists(instance.storage().transactionFile()));
 		assertEquals(first.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
@@ -267,7 +271,9 @@ class StackedInGameUpdateTest {
 		Files.delete(mmcPack(instance.storage()));
 
 		for (int boot = 0; boot < 2; boot++) {
-			assertFalse(new BootRecovery(instance.storage(), TestEnvironment.noopLoader()).recover().bootAsIs());
+			assertFalse(
+					new BootRecovery(instance.storage(), TestEnvironment.noopLoader(), KNOWN_VERSIONS).recover()
+							.bootAsIs());
 			assertTrue(Files.exists(instance.storage().transactionFile()), "the started journal stays owed");
 		}
 		assertArrayEquals(
@@ -315,7 +321,7 @@ class StackedInGameUpdateTest {
 
 	private record HeldInstance(
 			ClientScenario scenario,
-			BiPredicate<String, String> launcherVersionKnown,
+			LauncherVersionDirectory launcherVersionKnown,
 			UpdateCommit inGame,
 			SelectedModpackTarget installed) {
 		ClientStorage storage() {
@@ -400,7 +406,7 @@ class StackedInGameUpdateTest {
 				"{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"1.21.1\"},{\"uid\":\""
 						+ FABRIC + "\",\"version\":\"" + INSTALLED_LOADER + "\",\"cachedVersion\":\"" + INSTALLED_LOADER
 						+ "\"}]}");
-		BiPredicate<String, String> versionKnown = (uid, version) -> true;
+		LauncherVersionDirectory versionKnown = (uid, version) -> LauncherVersionDirectory.KNOWN;
 		SelectedModpackTarget installed = generation(scenario.storage, null, 0, INSTALLED_LOADER, extra);
 		HeldInstance outOfGame = new HeldInstance(
 				scenario, versionKnown, new UpdateCommit(scenario.storage), installed);

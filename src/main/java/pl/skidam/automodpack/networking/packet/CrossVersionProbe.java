@@ -28,7 +28,7 @@ import pl.skidam.automodpack_core.client.OriginApproval;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
-import pl.skidam.automodpack_core.launchers.PrismMeta;
+import pl.skidam.automodpack_core.launchers.PrismMetaDirectory;
 import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.net.AddressHelpers;
@@ -169,10 +169,16 @@ public final class CrossVersionProbe {
 
 		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = ClientStorage.current().clientConfig().current();
 		boolean syncVersions = clientConfig == null || clientConfig.syncVersions;
-		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
-				serverLoader, serverLoaderVersion, serverMc, syncVersions, currentLoader, currentMc,
-				LauncherVersionSwapper.detect(GameDirectory.current()), PrismMeta::isVersionResolvable,
-				ImplStore::runningJarCovers);
+		PrismMetaDirectory launcherVersions = new PrismMetaDirectory();
+		LauncherVersionSwapper.SwitchPlan plan;
+		try {
+			plan = LauncherVersionSwapper.planSwitch(
+					serverLoader, serverLoaderVersion, serverMc, syncVersions, currentLoader, currentMc,
+					LauncherVersionSwapper.detect(GameDirectory.current()), launcherVersions,
+					ImplStore::runningJarCovers);
+		} finally {
+			launcherVersions.cancel();
+		}
 
 		// Same-version host whose login queries were swallowed by a proxy: sync directly via advertised route if reachable.
 		if (!plan.required() && !plan.refused() && ad.route != null && ad.pack != null) {
@@ -273,10 +279,16 @@ public final class CrossVersionProbe {
 
 		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = ClientStorage.current().clientConfig().current();
 		boolean syncVersions = clientConfig == null || clientConfig.syncVersions;
-		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
-				serverLoader, serverLoaderVersion, serverMc, syncVersions, currentLoader, currentMc,
-				LauncherVersionSwapper.detect(GameDirectory.current()), PrismMeta::isVersionResolvable,
-				ImplStore::runningJarCovers);
+		PrismMetaDirectory launcherVersions = new PrismMetaDirectory();
+		LauncherVersionSwapper.SwitchPlan plan;
+		try {
+			plan = LauncherVersionSwapper.planSwitch(
+					serverLoader, serverLoaderVersion, serverMc, syncVersions, currentLoader, currentMc,
+					LauncherVersionSwapper.detect(GameDirectory.current()), launcherVersions,
+					ImplStore::runningJarCovers);
+		} finally {
+			launcherVersions.cancel();
+		}
 
 		List<String> paragraphs = new ArrayList<>();
 		paragraphs.add(VersionedText.str("automodpack.crossVersion.loaderMismatch"));

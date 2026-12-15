@@ -1,5 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
+import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
+import pl.skidam.automodpack_core.launchers.PrismMetaDirectory;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -18,8 +20,13 @@ public class ModpackUpdater extends PackSession {
 
 	public ModpackUpdater(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target,
 			Source source) {
+		this(storage, modpackLoader, target, source, new PrismMetaDirectory());
+	}
+
+	ModpackUpdater(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target,
+			Source source, LauncherVersionDirectory launcherVersions) {
 		super(storage, modpackLoader, target, source.connection(), source.transport(), source.storedModpackId(),
-				source.storedMayAskUser());
+				source.storedMayAskUser(), launcherVersions);
 	}
 
 	public static void switchInstalled(
