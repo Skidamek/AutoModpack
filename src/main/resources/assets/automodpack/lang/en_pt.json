@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "Presented Server fingerprint:",
   "automodpack.identityMismatch.unsigned": "None: the server sent no proper signature.",
   "automodpack.identityMismatch.meaning": "This can mean the server cap'n replaced or lost the server's signin' key. It can also mean some scallywag be pretendin' to be this server.",
-  "automodpack.identityMismatch.do": "Ask the server cap'n about the change through a channel ye trust. If the change be real, they can give ye a new pinned address to add. To accept the new identity instead: in the multiplayer menu pick this server, press Edit, press the Server pin button twice to cut the pin loose, and reconnect.",
+  "automodpack.identityMismatch.do": "Ask the server cap'n about the change through a channel ye trust. If the change be real, they can give ye a new pinned address to add, or ye can cut the old pin loose on the server edit screen and reconnect.",
   "automodpack.originChange.title": "A new server address",
   "automodpack.originChange.installed": "The modpack %s be set up from: %s",
   "automodpack.originChange.nowServed": "Ye be joinin' from %s, which be not on that list.",

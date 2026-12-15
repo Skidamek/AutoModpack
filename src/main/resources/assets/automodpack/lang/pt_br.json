@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "Impressão digital do servidor apresentada:",
   "automodpack.identityMismatch.unsigned": "Nenhuma: o servidor não enviou uma assinatura válida.",
   "automodpack.identityMismatch.meaning": "Isso pode significar que o dono do servidor trocou ou perdeu a chave de assinatura do servidor. Também pode significar que alguém está se passando por este servidor.",
-  "automodpack.identityMismatch.do": "Pergunte ao operador do servidor sobre a mudança por um canal em que você confia. Se a mudança for real, ele pode te passar um novo endereço fixado para adicionar. Para aceitar a nova identidade: no menu multijogador selecione este servidor, aperte Editar, aperte duas vezes o botão Pin do servidor para remover o pin e reconecte.",
+  "automodpack.identityMismatch.do": "Pergunte ao operador do servidor sobre a mudança por um canal em que você confia. Se a mudança for real, ele pode te passar um novo endereço fixado para adicionar, ou você pode remover o pin antigo na tela de edição do servidor e reconectar.",
   "automodpack.originChange.title": "Novo endereço do servidor",
   "automodpack.originChange.installed": "O modpack %s é servido de: %s",
   "automodpack.originChange.nowServed": "Você está entrando de %s, que não está nessa lista.",

@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "Bemutatott szerver-ujjlenyomat:",
   "automodpack.identityMismatch.unsigned": "Nincs: a szerver nem küldött érvényes aláírást.",
   "automodpack.identityMismatch.meaning": "Ez jelentheti azt, hogy a szerver tulajdonosa lecserélte vagy elvesztette a szerver aláírókulcsát. Azt is jelentheti, hogy valaki ennek a szervernek adja ki magát.",
-  "automodpack.identityMismatch.do": "Kérdezd meg a szerver üzemeltetőjét a változásról egy olyan csatornán, amiben megbízol. Ha a változás valódi, adhat egy új rögzített címet, amit hozzáadhatsz. Ha inkább elfogadod az új identitást: a többjátékos menüben válaszd ki ezt a szervert, nyomd meg a Szerkesztés gombot, nyomd meg kétszer a Rögzített szerver gombot a rögzítés eltávolításához, majd csatlakozz újra.",
+  "automodpack.identityMismatch.do": "Kérdezd meg a szerver üzemeltetőjét a változásról egy olyan csatornán, amiben megbízol. Ha a változás valódi, adhat egy új rögzített címet, amit hozzáadhatsz, vagy eltávolíthatod a régi rögzítést a szerver szerkesztési képernyőjén, és újracsatlakozhatsz.",
   "automodpack.originChange.title": "Új szervercím",
   "automodpack.originChange.installed": "A(z) %s modpack a következő címekről van telepítve: %s",
   "automodpack.originChange.nowServed": "Éppen a(z) %s címről csatlakozol, ami nem szerepel a listán.",

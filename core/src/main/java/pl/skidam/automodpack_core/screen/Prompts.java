@@ -234,10 +234,10 @@ public final class Prompts {
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.pinMismatch.happened"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.pinMismatch.pinned"), Tone.MUTED),
-								Paragraph.line(new Prompt.Literal(expected), Tone.MUTED),
-								Paragraph.line(Text.of("automodpack.pinMismatch.presented"), Tone.MUTED),
-								Paragraph.line(new Prompt.Literal(presented), Tone.MUTED),
+								Paragraph
+										.block(fingerprintLine("automodpack.pinMismatch.pinned", expected), Tone.MUTED),
+								Paragraph.line(
+										fingerprintLine("automodpack.pinMismatch.presented", presented), Tone.MUTED),
 								Paragraph.block(Text.of("automodpack.pinMismatch.meaning"), Tone.NORMAL),
 								Paragraph.block(Text.of("automodpack.pinMismatch.do"), Tone.NORMAL),
 								Paragraph.block(Text.of("automodpack.pinMismatch.dont"), Tone.DANGER)))
@@ -267,8 +267,12 @@ public final class Prompts {
 			FailureDestination destination) {
 		String originText = origin == null ? "" : origin;
 		String expected = expectedFingerprint == null ? "" : expectedFingerprint;
-		Line presented = presentedFingerprint == null ? Text.of("automodpack.identityMismatch.unsigned")
-				: new Prompt.Literal(presentedFingerprint);
+		Line presented = presentedFingerprint == null
+				? new Segments(
+						List.of(
+								Text.of("automodpack.identityMismatch.presented"), new Prompt.Literal(" "),
+								Text.of("automodpack.identityMismatch.unsigned")))
+				: fingerprintLine("automodpack.identityMismatch.presented", presentedFingerprint);
 		String copy = "Origin: " + originText + "\nExpected Server fingerprint: " + expected
 				+ "\nPresented Server fingerprint: " + (presentedFingerprint == null ? "none" : presentedFingerprint);
 		return base(Kind.PIN_MISMATCH, Text.of("automodpack.identityMismatch.title"), Tone.CRITICAL)
@@ -276,9 +280,8 @@ public final class Prompts {
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.identityMismatch.happened"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.identityMismatch.pinned"), Tone.MUTED),
-								Paragraph.line(new Prompt.Literal(expected), Tone.MUTED),
-								Paragraph.line(Text.of("automodpack.identityMismatch.presented"), Tone.MUTED),
+								Paragraph.block(
+										fingerprintLine("automodpack.identityMismatch.pinned", expected), Tone.MUTED),
 								Paragraph.line(presented, Tone.MUTED),
 								Paragraph.block(Text.of("automodpack.identityMismatch.meaning"), Tone.NORMAL),
 								Paragraph.block(Text.of("automodpack.identityMismatch.do"), Tone.NORMAL),
@@ -492,6 +495,12 @@ public final class Prompts {
 				.rows(rows)
 				.closeAnswer(CANCEL)
 				.build();
+	}
+
+	/** "Pinned certificate: 3f9a1c7b…e7f8091a" on one line; the full value is in Copy details. */
+	private static Line fingerprintLine(String labelKey, String fingerprint) {
+		return new Segments(
+				List.of(Text.of(labelKey), new Prompt.Literal(" " + NetUtils.shortenFingerprint(fingerprint))));
 	}
 
 	private static Paragraph diff(boolean first, String prefix, Line kind, Tone tone) {

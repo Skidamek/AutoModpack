@@ -197,7 +197,7 @@
   "automodpack.identityMismatch.presented": "Przedstawiōny ôdcisk serwera:",
   "automodpack.identityMismatch.unsigned": "Brak: serwer niy wysłŏł prawidłowego podpisu.",
   "automodpack.identityMismatch.meaning": "To może znaczyć, iże właściciel serwera wymiyniōł abo stracił klucz podpisujōncy serwera. To może tyż znaczyć, iże ktoś udŏwŏ tyn serwer.",
-  "automodpack.identityMismatch.do": "Spytaj administratōra serwera ô tyn zmiana przez kanał, ktōremu ufasz. Jak zmiana je prawdziwŏ, administratōr może ci dać nowy przibity adres do dodaniŏ. Coby przyjōnć nowõ tożsamość: we menu gry wielosobowyj wybier tyn serwer, naciś Edytuj, naciś dwa razy knefel „Przibity serwer”, coby wyciepać pin, i połōncz sie jeszcze rŏz.",
+  "automodpack.identityMismatch.do": "Spytaj administratōra serwera ô tyn zmiana przez kanał, ktōremu ufasz. Jak zmiana je prawdziwŏ, administratōr może ci dać nowy przibity adres do dodaniŏ, abo możesz wyciepać stŏry pin na ekranie edycyje serwera i połōnczyć sie jeszcze rŏz.",
   "automodpack.originChange.title": "Nowy adres serwera",
   "automodpack.originChange.installed": "Modpak %s je serwowany z: %s",
   "automodpack.originChange.nowServed": "Wchodzisz teroz z %s, ktōrego niy ma na tyj liśće.",

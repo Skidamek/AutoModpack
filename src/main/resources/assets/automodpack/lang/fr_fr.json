@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "Empreinte du serveur présentée :",
   "automodpack.identityMismatch.unsigned": "Aucune : le serveur n'a envoyé aucune signature valide.",
   "automodpack.identityMismatch.meaning": "Cela peut signifier que le propriétaire du serveur a remplacé ou perdu la clé de signature du serveur. Cela peut aussi signifier que quelqu'un se fait passer pour ce serveur.",
-  "automodpack.identityMismatch.do": "Demandez des explications sur ce changement à l'opérateur du serveur via un canal auquel vous faites confiance. Si le changement est réel, il peut vous donner une nouvelle adresse épinglée à ajouter. Pour accepter la nouvelle identité : dans le menu multijoueur, sélectionnez ce serveur, appuyez sur Modifier, appuyez deux fois sur le bouton Serveur épinglé pour retirer l'épingle, puis reconnectez-vous.",
+  "automodpack.identityMismatch.do": "Demandez des explications sur ce changement à l'opérateur du serveur via un canal auquel vous faites confiance. Si le changement est réel, il peut vous donner une nouvelle adresse épinglée à ajouter, ou vous pouvez retirer l'ancienne épingle sur l'écran de modification du serveur et vous reconnecter.",
   "automodpack.originChange.title": "Nouvelle adresse de serveur",
   "automodpack.originChange.installed": "Le modpack %s est servi depuis : %s",
   "automodpack.originChange.nowServed": "Vous vous connectez depuis %s, qui ne figure pas dans cette liste.",

@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "出示的伺服器指紋：",
   "automodpack.identityMismatch.unsigned": "無：伺服器沒有傳送有效的簽章。",
   "automodpack.identityMismatch.meaning": "這可能表示伺服器擁有者更換或遺失了伺服器的簽章金鑰，也可能表示有人在冒充此伺服器。",
-  "automodpack.identityMismatch.do": "請透過你信任的管道向伺服器營運者詢問這次變更。如果變更是真實的，營運者可以給你一個新的可新增的釘選地址。若要改為接受新身分：在多人遊戲選單中選取此伺服器，按「編輯」，點擊兩次「伺服器釘選」按鈕移除釘選，然後重新連線。",
+  "automodpack.identityMismatch.do": "請透過你信任的管道向伺服器營運者詢問這次變更。如果變更是真實的，營運者可以給你一個新的可新增的釘選地址；你也可以在伺服器編輯畫面移除舊釘選，然後重新連線。",
   "automodpack.originChange.title": "新伺服器地址",
   "automodpack.originChange.installed": "模組包 %s 由以下地址提供：%s",
   "automodpack.originChange.nowServed": "你現在從 %s 加入，這個地址不在列表中。",

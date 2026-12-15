@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "Vorgelegter Server-Fingerabdruck:",
   "automodpack.identityMismatch.unsigned": "Keiner: Der Server hat keine gültige Signatur gesendet.",
   "automodpack.identityMismatch.meaning": "Das kann bedeuten, dass der Serverbetreiber den Signaturschlüssel des Servers ersetzt oder verloren hat. Es kann auch bedeuten, dass sich jemand als dieser Server ausgibt.",
-  "automodpack.identityMismatch.do": "Frag den Serverbetreiber über einen Kanal, dem du vertraust, nach der Änderung. Wenn die Änderung echt ist, kann er dir eine neue gepinnte Adresse zum Hinzufügen geben. Um stattdessen die neue Identität zu akzeptieren: Wähle diesen Server im Mehrspielermenü, drücke Bearbeiten, drücke zweimal den Knopf Server-Pin, um den Pin zu entfernen, und verbinde dich neu.",
+  "automodpack.identityMismatch.do": "Frag den Serverbetreiber über einen Kanal, dem du vertraust, nach der Änderung. Wenn die Änderung echt ist, kann er dir eine neue gepinnte Adresse zum Hinzufügen geben, oder du entfernst den alten Pin auf dem Bildschirm zum Bearbeiten des Servers und verbindest dich neu.",
   "automodpack.originChange.title": "Neue Serveradresse",
   "automodpack.originChange.installed": "Das Modpack %s wird bereitgestellt über: %s",
   "automodpack.originChange.nowServed": "Du verbindest dich gerade mit %s, was nicht auf dieser Liste steht.",

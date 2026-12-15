@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "出示的服务器指纹：",
   "automodpack.identityMismatch.unsigned": "无：服务器没有发送有效的签名。",
   "automodpack.identityMismatch.meaning": "这可能意味着服务器所有者更换或丢失了服务器的签名密钥，也可能意味着有人在冒充此服务器。",
-  "automodpack.identityMismatch.do": "请通过你信任的渠道向服务器管理员询问此次变更。如果变更是真实的，管理员可以给你一个新的可添加的固定地址。若要改为接受新身份：在多人游戏菜单中选择此服务器，按“编辑”，点击两次“服务器固定”按钮移除固定，然后重新连接。",
+  "automodpack.identityMismatch.do": "请通过你信任的渠道向服务器管理员询问此次变更。如果变更是真实的，管理员可以给你一个新的可添加的固定地址；你也可以在服务器编辑界面移除旧固定，然后重新连接。",
   "automodpack.originChange.title": "新服务器地址",
   "automodpack.originChange.installed": "整合包 %s 由以下地址提供：%s",
   "automodpack.originChange.nowServed": "你现在从 %s 加入，这个地址不在列表中。",

@@ -187,7 +187,7 @@
   "automodpack.identityMismatch.presented": "제시된 서버 지문:",
   "automodpack.identityMismatch.unsigned": "없음: 서버가 유효한 서명을 보내지 않았습니다.",
   "automodpack.identityMismatch.meaning": "서버 소유자가 서버의 서명 키를 교체했거나 잃어버렸다는 뜻일 수 있습니다. 누군가 이 서버를 사칭하고 있다는 뜻일 수도 있습니다.",
-  "automodpack.identityMismatch.do": "신뢰할 수 있는 경로를 통해 서버 운영자에게 이 변경을 문의하세요. 변경이 실제라면 운영자가 추가할 새 고정 주소를 줄 수 있습니다. 대신 새 신원을 받아들이려면: 멀티플레이 메뉴에서 이 서버를 선택하고 편집을 누른 뒤, 서버 고정 버튼을 두 번 눌러 고정을 제거하고 다시 연결하세요.",
+  "automodpack.identityMismatch.do": "신뢰할 수 있는 경로를 통해 서버 운영자에게 이 변경을 문의하세요. 변경이 실제라면 운영자가 추가할 새 고정 주소를 주거나, 서버 편집 화면에서 기존 고정을 제거한 뒤 다시 연결할 수 있습니다.",
   "automodpack.originChange.title": "새 서버 주소",
   "automodpack.originChange.installed": "모드팩 %s은(는) 다음 주소에서 제공됩니다: %s",
   "automodpack.originChange.nowServed": "지금 접속하는 %s은(는) 목록에 없습니다.",
