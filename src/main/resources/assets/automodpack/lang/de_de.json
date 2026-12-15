@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "Aktiviert behält diese Dateien im mods-Ordner. Deaktiviert entfernt sie aus dem mods-Ordner und behält eine Kopie unter Verlauf & Speicher zum jederzeitigen Wiederherstellen. Betrifft: %s",
   "automodpack.confirm.fileCount.one": "%s Datei",
   "automodpack.confirm.fileCount.other": "%s Dateien",
-  "automodpack.validation.identity.purpose": "Dieser Bildschirm stellt sicher, dass du dich mit dem Server verbindest, dem du beitreten willst.",
+  "automodpack.validation.identity.purpose": "Dieser Bildschirm stellt sicher, dass du das Modpack von dem Server herunterlädst, mit dem du dich verbinden willst.",
   "automodpack.validation.identity.paste": "Hole den vollständigen Fingerabdruck beim Serverbetreiber. Füge ihn in das Feld ein. Wenn der Fingerabdruck stimmt, sitzt kein anderer Computer zwischen dieser Verbindung.",
   "automodpack.validation.identity.notPack": "Ein passender Fingerabdruck beweist, welchen Server du erreicht hast, nicht dass sein Modpack sicher ist.",
   "automodpack.validation.identity.methodHint": "Das ist eine Methode, mit der AutoModpack ein Zertifikat prüft. Drücke den Knopf ?, um mehr zu erfahren.",

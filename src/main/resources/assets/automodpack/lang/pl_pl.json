@@ -38,7 +38,7 @@
   "automodpack.confirm.fileCount.few": "%s pliki",
   "automodpack.confirm.fileCount.many": "%s plików",
   "automodpack.confirm.fileCount.other": "%s plików",
-  "automodpack.validation.identity.purpose": "Ten ekran pilnuje, żebyś łączył się z serwerem, do którego chcesz dołączyć.",
+  "automodpack.validation.identity.purpose": "Ten ekran pilnuje, żebyś pobierał modpacka z serwera, z którym chcesz się połączyć.",
   "automodpack.validation.identity.paste": "Zdobądź pełny odcisk cyfrowy od operatora serwera i wklej go w pole. Jeśli odcisk pasuje, żaden inny komputer nie siedzi pośrodku tego połączenia.",
   "automodpack.validation.identity.notPack": "Pasujący odcisk cyfrowy potwierdza, z którym serwerem się łączysz, a nie że jego modpack jest bezpieczny.",
   "automodpack.validation.identity.methodHint": "To jedna z metod, których AutoModpack używa do sprawdzenia certyfikatu. Naciśnij przycisk ?, żeby dowiedzieć się więcej.",

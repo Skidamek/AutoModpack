@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "Marcado conserva estos archivos en la carpeta mods. Desmarcado los quita de mods y guarda una copia en Historial y almacenamiento para restaurarlos cuando quieras. Se aplica a: %s",
   "automodpack.confirm.fileCount.one": "%s archivo",
   "automodpack.confirm.fileCount.other": "%s archivos",
-  "automodpack.validation.identity.purpose": "Esta pantalla comprueba que te conectes al servidor al que querés entrar.",
+  "automodpack.validation.identity.purpose": "Esta pantalla comprueba que descargues el modpack del servidor al que te querés conectar.",
   "automodpack.validation.identity.paste": "Consigue la huella completa con el operador del servidor. Pégala en el campo. Si la huella coincide, no hay otra computadora en medio de esta conexión.",
   "automodpack.validation.identity.notPack": "Que coincida la huella prueba a qué servidor llegaste, no que su modpack sea seguro.",
   "automodpack.validation.identity.methodHint": "Este es uno de los métodos que usa AutoModpack para verificar un certificado. Toca el botón ? para saber más.",

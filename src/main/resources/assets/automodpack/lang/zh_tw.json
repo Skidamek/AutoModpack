@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "勾選將在 mods 資料夾中保留這些檔案。取消勾選將從 mods 資料夾移除並在「時間線與儲存空間」中保留副本，可隨時還原。適用於：%s",
   "automodpack.confirm.fileCount.one": "%s 個檔案",
   "automodpack.confirm.fileCount.other": "%s 個檔案",
-  "automodpack.validation.identity.purpose": "這個畫面確保你連上的是你想加入的那個伺服器。",
+  "automodpack.validation.identity.purpose": "這個畫面確保你是從想要連線的那個伺服器下載模組包。",
   "automodpack.validation.identity.paste": "向伺服器管理員索取完整指紋並貼到欄位。如果指紋吻合，就沒有別台電腦夾在這條連線中間。",
   "automodpack.validation.identity.notPack": "指紋吻合只能證明你連線的是哪台伺服器，不能證明其模組包安全。",
   "automodpack.validation.identity.methodHint": "這是 AutoModpack 驗證憑證的方法之一。按 ? 按鈕了解更多。",

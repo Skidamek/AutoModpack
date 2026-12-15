@@ -38,7 +38,7 @@
   "automodpack.confirm.fileCount.few": "%s файли",
   "automodpack.confirm.fileCount.many": "%s файлів",
   "automodpack.confirm.fileCount.other": "%s файлів",
-  "automodpack.validation.identity.purpose": "Цей екран стежить, щоб ви підключалися до того сервера, куди хочете зайти.",
+  "automodpack.validation.identity.purpose": "Цей екран стежить, щоб ви завантажували модпак із того сервера, до якого хочете підключитися.",
   "automodpack.validation.identity.paste": "Візьміть повний відбиток у оператора сервера і вставте його в поле. Якщо відбиток збігається, жоден інший комп'ютер не стоїть посередині цього з'єднання.",
   "automodpack.validation.identity.notPack": "Збіг відбитка підтверджує, до якого сервера ви підключилися, але не безпечність його модпака.",
   "automodpack.validation.identity.methodHint": "Це один із способів, якими AutoModpack перевіряє сертифікат. Натисніть кнопку «?», щоб дізнатися більше.",

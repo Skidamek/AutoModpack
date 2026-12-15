@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "Checked keeps these files in the mods folder. Unchecked removes them from the mods folder and keeps a copy in Timeline & Storage where you can restore them anytime. Applies to: %s",
   "automodpack.confirm.fileCount.one": "%s file",
   "automodpack.confirm.fileCount.other": "%s files",
-  "automodpack.validation.identity.purpose": "This screen makes sure that you connect to the server that you intend to join.",
+  "automodpack.validation.identity.purpose": "This screen makes sure that you download the modpack from the server that you intend to connect to.",
   "automodpack.validation.identity.paste": "Get the full fingerprint from the server operator. Paste it in the field. If the fingerprint matches, no other computer sits in the middle of this connection.",
   "automodpack.validation.identity.notPack": "A matching fingerprint proves which server you reached, not that its modpack is safe.",
   "automodpack.validation.identity.methodHint": "This is one method that AutoModpack uses to verify a certificate. Press the ? button to learn more.",

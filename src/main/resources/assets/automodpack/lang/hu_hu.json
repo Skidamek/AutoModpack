@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "Bepipálva a fájlok a mods mappában maradnak. Kipipálva eltávolításra kerülnek, és egy másolatuk az Idővonal és tárhely képernyőn bármikor visszaállítható. Érintett: %s",
   "automodpack.confirm.fileCount.one": "%s fájl",
   "automodpack.confirm.fileCount.other": "%s fájl",
-  "automodpack.validation.identity.purpose": "Ez a képernyő gondoskodik róla, hogy ahhoz a szerverhez csatlózz, amelyikhez csatlakozni akarsz.",
+  "automodpack.validation.identity.purpose": "Ez a képernyő gondoskodik róla, hogy a modpackot attól a szervertől töltsd le, amelyikhez csatlakozni akarsz.",
   "automodpack.validation.identity.paste": "Kérd el a teljes ujjlenyomatot a szerver üzemeltetőjétől, és illeszd be a mezőbe. Ha az ujjlenyomat egyezik, nem áll másik számítógép a kapcsolat közepén.",
   "automodpack.validation.identity.notPack": "Az egyező ujjlenyomat azt igazolja, melyik szervert érted el, nem azt, hogy a modpackje biztonságos.",
   "automodpack.validation.identity.methodHint": "Ez az egyik módszer, amellyel az AutoModpack ellenőriz egy tanúsítványt. Nyomd meg a ? gombot a részletekhez.",

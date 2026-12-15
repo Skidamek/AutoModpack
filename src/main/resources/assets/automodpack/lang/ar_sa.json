@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "عند التحديد تبقى هذه الملفات في مجلد mods. وعند إلغاء التحديد تُزال من مجلد mods وتُحفظ نسخة منها في الخط الزمني والتخزين حيث يمكنك استعادتها في أي وقت. ينطبق على: %s",
   "automodpack.confirm.fileCount.one": "%s ملف",
   "automodpack.confirm.fileCount.other": "عدد الملفات: %s",
-  "automodpack.validation.identity.purpose": "تتأكد هذه الشاشة من أنك تتصل بالخادم الذي تقصد الانضمام إليه.",
+  "automodpack.validation.identity.purpose": "تتأكد هذه الشاشة من أنك تنزّل حزمة التعديلات من الخادم الذي تقصد الاتصال به.",
   "automodpack.validation.identity.paste": "احصل على البصمة الكاملة من مشغّل الخادم والصقها في الحقل. إذا تطابقت البصمة، فلا يوجد حاسوب آخر يتوسط هذا الاتصال.",
   "automodpack.validation.identity.notPack": "تطابق البصمة يثبت الخادم الذي وصلت إليه، لا أن حزمة التعديلات الخاصة به آمنة.",
   "automodpack.validation.identity.methodHint": "هذه إحدى الطرق التي يستخدمها AutoModpack للتحقق من الشهادة. اضغط زر ? لمعرفة المزيد.",

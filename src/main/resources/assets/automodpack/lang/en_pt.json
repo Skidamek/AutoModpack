@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "Ticked keeps these files in yer mods hold. Unticked stows 'em in Logbook & Hold where ye can haul 'em back anytime. Applies to: %s",
   "automodpack.confirm.fileCount.one": "%s file",
   "automodpack.confirm.fileCount.other": "%s files",
-  "automodpack.validation.identity.purpose": "This screen makes sure ye connect to the server ye mean to join.",
+  "automodpack.validation.identity.purpose": "This screen makes sure ye download the modpack from the server ye mean to connect to.",
   "automodpack.validation.identity.paste": "Get the full fingerprint from the server's cap'n. Paste it in the field. If the fingerprint matches, no other ship sits in the middle of this connection.",
   "automodpack.validation.identity.notPack": "A matchin' fingerprint proves which server ye reached, not that its modpack be safe.",
   "automodpack.validation.identity.methodHint": "This be one method AutoModpack uses to check a certificate. Press the ? button to learn more.",

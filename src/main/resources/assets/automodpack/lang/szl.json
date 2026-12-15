@@ -38,7 +38,7 @@
   "automodpack.confirm.fileCount.few": "%s pliki",
   "automodpack.confirm.fileCount.many": "%s plikōw",
   "automodpack.confirm.fileCount.other": "%s plikōw",
-  "automodpack.validation.identity.purpose": "Tyn ekran pilnuje, cobyś sie łączoł z tym serwerym, do kerego chcesz wleźć.",
+  "automodpack.validation.identity.purpose": "Tyn ekran pilnuje, cobyś ściōngoł modpacka z tego serwera, z kerym chcesz sie połōnczyć.",
   "automodpack.validation.identity.paste": "Zdōb pełny ôdcisk cyfrowy ôd operatora serwera i wkludź go w pole. Jak ôdcisk pasuje, żaden inny kōmputer niy siedzi postrzodku tygo połōnczyniŏ.",
   "automodpack.validation.identity.notPack": "Pasujący ôdcisk cyfrowy potwierdzŏ, z kerym serwerym sie łōnczysz, a niy to, iże jego modpak je bezpieczny.",
   "automodpack.validation.identity.methodHint": "To je jedna z metod, kerych AutoModpack używŏ do sprowdzyniŏ certyfikatu. Naciś knefel ?, coby sie dowiedzieć wiyncyj.",

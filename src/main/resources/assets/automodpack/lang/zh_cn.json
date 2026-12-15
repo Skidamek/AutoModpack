@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "勾选将在 mods 文件夹中保留这些文件。取消勾选将从 mods 文件夹移除并在“时间线与存储”中保留副本，可随时恢复。适用于：%s",
   "automodpack.confirm.fileCount.one": "%s 个文件",
   "automodpack.confirm.fileCount.other": "%s 个文件",
-  "automodpack.validation.identity.purpose": "这个界面确保你连接到的是你想加入的那个服务器。",
+  "automodpack.validation.identity.purpose": "这个界面确保你是从想要连接的那个服务器下载整合包。",
   "automodpack.validation.identity.paste": "向服务器管理员索取完整指纹并粘贴到输入框。如果指纹吻合，就没有别的电脑夹在这条连接中间。",
   "automodpack.validation.identity.notPack": "指纹吻合只能证明你连接的是哪台服务器，不能证明其整合包安全。",
   "automodpack.validation.identity.methodHint": "这是 AutoModpack 验证证书的方法之一。按 ? 按钮了解更多。",

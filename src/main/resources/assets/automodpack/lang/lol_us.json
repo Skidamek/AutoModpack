@@ -34,7 +34,7 @@
   "automodpack.confirm.leftoverTooltip": "Chekd keepz deez filez in modz. Unchekd movez dem to Tiemline & Stash where u can get dem bak anytiem. Appliez tu: %s",
   "automodpack.confirm.fileCount.one": "%s fyl",
   "automodpack.confirm.fileCount.other": "%s fylez",
-  "automodpack.validation.identity.purpose": "dis screen makez sure u connect 2 da servr u wanna join.",
+  "automodpack.validation.identity.purpose": "dis screen makez sure u download da modpak frum da servr u wanna connect 2.",
   "automodpack.validation.identity.paste": "get da full fingerprint frum da servr hooman. paste it in da field. if da fingerprint matchez, no othr computr sitz in da middl of dis connection.",
   "automodpack.validation.identity.notPack": "matchin fingerprint provez which servr u reachd, not dat its modpak iz safe.",
   "automodpack.validation.identity.methodHint": "dis is 1 way AutoModpack checkz a certificate. push da ? buttn 2 lern mor.",
