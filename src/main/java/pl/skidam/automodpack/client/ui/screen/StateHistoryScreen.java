@@ -331,9 +331,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				yield new RestorabilityPresentation(
 						badge, ListChrome.ACCENT_ACTIVE, VersionedText.text("automodpack.stateHistory.restoreCurrent"));
 			}
-			case READY -> new RestorabilityPresentation(
-					VersionedText.text("automodpack.stateHistory.badgeRestorable").withStyle(ChatFormatting.GREEN), 0,
-					VersionedText.text("automodpack.stateHistory.restoreReady"));
+			case READY ->
+				new RestorabilityPresentation(null, 0, VersionedText.text("automodpack.stateHistory.restoreReady"));
 			case NOT_KEPT -> new RestorabilityPresentation(
 					VersionedText.text("automodpack.stateHistory.badgeFilesGone").withStyle(ChatFormatting.RED),
 					ListChrome.ACCENT_ERROR, VersionedText.text("automodpack.stateHistory.restoreNotKept"));

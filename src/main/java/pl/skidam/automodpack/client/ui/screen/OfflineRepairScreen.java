@@ -301,7 +301,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 								.withStyle(keepUnownedMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY),
 						this.width / 2, CHOICES_Y + index * 11, TextColors.WHITE);
 			}
-		} else {
+		} else if (!prepared.editableResetCandidates().isEmpty()) {
 			String choices = VersionedText.str(
 					"automodpack.repair.choices", selectedEditablePaths.size(),
 					prepared.editableResetCandidates().size());

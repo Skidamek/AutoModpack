@@ -181,17 +181,10 @@ public final class Prompts {
 	}
 
 	public static Prompt error(FailureRequest request) {
-		List<Action> auxiliary = new ArrayList<>();
 		List<Action> footer = new ArrayList<>();
-		if (request.retryAction() == null) {
-			auxiliary.add(Action.openLogs(Text.of("automodpack.error.openLogs")));
-			auxiliary.add(Action.copy(Text.of("automodpack.error.copyDetails")));
-			footer.add(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK));
-		} else {
-			auxiliary.add(Action.answer(Text.of("automodpack.error.retry"), Role.PRIMARY, RETRY));
-			auxiliary.add(Action.openLogs(Text.of("automodpack.error.openLogs")));
-			footer.add(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK));
-			footer.add(Action.copy(Text.of("automodpack.error.copyDetails")));
+		footer.add(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK));
+		if (request.retryAction() != null) {
+			footer.add(Action.answer(Text.of("automodpack.error.retry"), Role.PRIMARY, RETRY));
 		}
 		return base(Kind.FAILURE, Text.of("automodpack.error"), Tone.CRITICAL).headers(
 				List.of(
@@ -201,11 +194,13 @@ public final class Prompts {
 				.body(
 						List.of(
 								Paragraph.block(
-										Text.of(request.messageKey(), request.translationArguments()), Tone.MUTED),
+										Text.of(request.messageKey(), request.translationArguments()), Tone.NORMAL),
 								Paragraph.block(Text.of("automodpack.error.details"), Tone.MUTED)))
 				.rows(
 						List.of(
-								ActionRow.auxiliary(auxiliary.toArray(Action[]::new)),
+								ActionRow.auxiliary(
+										Action.openLogs(Text.of("automodpack.error.openLogs")),
+										Action.copy(Text.of("automodpack.error.copyDetails"))),
 								ActionRow.footer(footer.toArray(Action[]::new))))
 				.closeAnswer(BACK)
 				.copyText(request.diagnosticText())
@@ -332,7 +327,6 @@ public final class Prompts {
 								Paragraph.block(Text.of("automodpack.validation.identity.notPack"), Tone.NORMAL)))
 				.stack(
 						List.of(
-								Paragraph.line(Text.of("automodpack.validation.confirm.text"), Tone.MUTED),
 								Paragraph.line(Text.of(label), Tone.MUTED),
 								Paragraph.line(
 										new Prompt.Literal(NetUtils.shortenFingerprint(expected, 16)), Tone.MUTED)))

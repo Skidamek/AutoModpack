@@ -202,7 +202,8 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		}
 
 		private String marker() {
-			if (row instanceof ChangeBrowserProjection.FolderRow) return collapsed ? "+ " : "- ";
+			// Disclosure triangles, so "+" and "-" only ever mean added and removed.
+			if (row instanceof ChangeBrowserProjection.FolderRow) return collapsed ? "\u25B6 " : "\u25BC ";
 			if (row instanceof ChangeBrowserProjection.EffectRow effect) return marker(effectKind(effect.effect()));
 			return marker(((ChangeBrowserProjection.FileRow) row).kind());
 		}
