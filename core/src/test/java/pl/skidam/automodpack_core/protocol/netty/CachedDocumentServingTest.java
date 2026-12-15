@@ -2,9 +2,13 @@ package pl.skidam.automodpack_core.protocol.netty;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -13,6 +17,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
+import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The reserved documents are served from the generation snapshot, not the filesystem. */
@@ -89,6 +94,59 @@ class CachedDocumentServingTest extends HttpContractFixtures {
 		assertArrayEquals(
 				journal, bodyOf(exchangeBytes(channel, request("/journal"))),
 				"the previous generation still serves its journal");
+	}
+
+	@Test
+	void anUnchangedSourceFingerprintReusesTheCachedDocumentsAndSignatureAcrossSwaps() throws Exception {
+		Fixture fixture = fixture();
+		CachedDocument head = server.document(GenerationHosting.HEAD_DOCUMENT_KEY);
+		CachedDocument journal = server.document(GenerationHosting.JOURNAL_KEY);
+		CachedDocument signature = server.document(ContractRoutes.HEAD_SIGNATURE_KEY);
+		assertNotNull(head);
+		assertNotNull(journal);
+		assertNotNull(signature);
+
+		Map<String, Path> paths = new HashMap<>();
+		paths.put(GenerationHosting.HEAD_DOCUMENT_KEY, fixture.headPath());
+		paths.put(GenerationHosting.JOURNAL_KEY, fixture.journalPath());
+		paths.put(fixture.objectHash(), server.hosted(fixture.objectHash()).orElseThrow().file());
+		server.replacePaths(new GenerationHosting(paths));
+		assertSame(head, server.document(GenerationHosting.HEAD_DOCUMENT_KEY));
+		assertSame(journal, server.document(GenerationHosting.JOURNAL_KEY));
+		assertSame(signature, server.document(ContractRoutes.HEAD_SIGNATURE_KEY));
+
+		byte[] changed = "{\"changed\":true}\n".getBytes(StandardCharsets.UTF_8);
+		Files.write(fixture.headPath(), changed);
+		server.replacePaths(new GenerationHosting(paths));
+		assertNotSame(head, server.document(GenerationHosting.HEAD_DOCUMENT_KEY));
+		assertSame(journal, server.document(GenerationHosting.JOURNAL_KEY));
+		assertArrayEquals(changed, bodyOf(exchangeBytes(channel(), request("/head"))));
+	}
+
+	@Test
+	void aSameSizeRewriteWithTheSameTimestampReplacesTheCachedHeadDocument() throws Exception {
+		Fixture fixture = fixture();
+		Path headPath = fixture.headPath();
+		byte[] original = Files.readAllBytes(headPath);
+		byte[] first = original.clone();
+		first[0] = (byte) (first[0] ^ 1);
+		FileTime sharedStamp = FileTime.from(Instant.now().plusSeconds(3600));
+		Files.write(headPath, first);
+		Files.setLastModifiedTime(headPath, sharedStamp);
+
+		Map<String, Path> paths = new HashMap<>();
+		paths.put(GenerationHosting.HEAD_DOCUMENT_KEY, headPath);
+		paths.put(GenerationHosting.JOURNAL_KEY, fixture.journalPath());
+		paths.put(fixture.objectHash(), server.hosted(fixture.objectHash()).orElseThrow().file());
+		server.replacePaths(new GenerationHosting(paths));
+		assertArrayEquals(first, bodyOf(exchangeBytes(channel(), request("/head"))));
+
+		byte[] second = first.clone();
+		second[second.length - 1] ^= 1;
+		Files.write(headPath, second);
+		Files.setLastModifiedTime(headPath, sharedStamp);
+		server.replacePaths(new GenerationHosting(paths));
+		assertArrayEquals(second, bodyOf(exchangeBytes(channel(), request("/head"))));
 	}
 
 	private static void assertDocument(EmbeddedChannel channel, String target, byte[] raw) throws Exception {

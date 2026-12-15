@@ -745,7 +745,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	/** Git {@code is_racy_timestamp} for the named-object tripwire: a same-size rewrite in the proof's tick pays one rehash. */
-	public static boolean isRacyTimestamp(FileFingerprint fingerprint, long validatedAtNanos) {
+	private static boolean isRacyTimestamp(FileFingerprint fingerprint, long validatedAtNanos) {
 		return fingerprint.lastModifiedNanos() >= validatedAtNanos;
 	}
 

@@ -14,6 +14,7 @@ import java.security.GeneralSecurityException;
 import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -174,7 +175,9 @@ public class NettyServer {
 		// Both documents and the advertisement are built before the swap, so a request can never see a half-swapped
 		// generation nor pay for a disk read or a compressor. A hosted document that cannot be read throws here while
 		// the previous generation still serves, instead of degrading the new one to 404.
-		CachedDocuments cached = CachedDocuments.load(hosting).signed(signingKeys, certificateFingerprint);
+		CachedDocuments previous = this.documents;
+		CachedDocuments cached = CachedDocuments.load(hosting, previous)
+				.signed(signingKeys, certificateFingerprint, previous);
 		Advertisement advertisement = Advertisement.of(HostAdvertisement.build(hosting), signingKeys);
 		this.hosting = hosting;
 		this.documents = cached;
@@ -230,12 +233,17 @@ public class NettyServer {
 	}
 
 	/** The pair and its signature, swapped together so one request can never mix generations or leaves. */
-	private record CachedDocuments(CachedDocument head, CachedDocument journal, CachedDocument headSignature) {
-		static final CachedDocuments EMPTY = new CachedDocuments(null, null, null);
+	private record CachedDocuments(
+			CachedDocument head,
+			CachedDocument journal,
+			CachedDocument headSignature,
+			String tlsLeafSha256) {
+		static final CachedDocuments EMPTY = new CachedDocuments(null, null, null, null);
 
-		static CachedDocuments load(GenerationHosting hosting) {
+		static CachedDocuments load(GenerationHosting hosting, CachedDocuments previous) {
 			return new CachedDocuments(
-					read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY), read(hosting, GenerationHosting.JOURNAL_KEY),
+					read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY, previous == null ? null : previous.head),
+					read(hosting, GenerationHosting.JOURNAL_KEY, previous == null ? null : previous.journal), null,
 					null);
 		}
 
@@ -244,13 +252,17 @@ public class NettyServer {
 		 * listener of one host shares its one TLS context, so one signature serves them all. A host serving only part
 		 * of the pair has nothing to bind and serves no signature.
 		 */
-		CachedDocuments signed(SigningKeyStore keys, String tlsLeafSha256) {
-			if (head == null || journal == null) return new CachedDocuments(head, journal, null);
+		CachedDocuments signed(SigningKeyStore keys, String tlsLeafSha256, CachedDocuments previous) {
+			if (head == null || journal == null) return new CachedDocuments(head, journal, null, tlsLeafSha256);
+			if (previous != null && previous.head == head && previous.journal == journal
+					&& previous.headSignature != null && Objects.equals(previous.tlsLeafSha256, tlsLeafSha256)) {
+				return new CachedDocuments(head, journal, previous.headSignature, tlsLeafSha256);
+			}
 			HybridSigner signer = keys.signer();
 			try {
 				byte[] signature = HeadSignature
 						.sign(signer, head.raw(), journal.raw(), tlsLeafSha256 == null ? "" : tlsLeafSha256);
-				return new CachedDocuments(head, journal, CachedDocument.of(signature));
+				return new CachedDocuments(head, journal, CachedDocument.of(signature), tlsLeafSha256);
 			} catch (GeneralSecurityException | IOException e) {
 				throw new IllegalStateException("Cannot sign the hosted head and journal", e);
 			}
@@ -259,15 +271,17 @@ public class NettyServer {
 		/**
 		 * A generation that hosts the document must serve it. A read or compression failure fails the swap before the
 		 * previous generation is replaced, so a broken publish is loud instead of leaving an up host that answers 404.
+		 * An unchanged source fingerprint reuses the cached form without re-reading or recompressing it.
 		 */
-		private static CachedDocument read(GenerationHosting hosting, String key) {
+		private static CachedDocument read(GenerationHosting hosting, String key, CachedDocument previous) {
 			Optional<GenerationHosting.HostedObject> object = hosting.hosted(key);
 			if (object.isEmpty()) return null;
+			Path file = object.get().file();
+			if (previous != null && previous.matchesSource(file)) return previous;
 			try {
-				return CachedDocument.read(object.get().file());
+				return CachedDocument.read(file);
 			} catch (IOException | RuntimeException failed) {
-				throw new IllegalStateException(
-						"Cannot cache the hosted " + key + " document " + object.get().file(), failed);
+				throw new IllegalStateException("Cannot cache the hosted " + key + " document " + file, failed);
 			}
 		}
 
@@ -476,7 +490,7 @@ public class NettyServer {
 		if (ServerConfigStore.current().disableInternalTLS) {
 			LOGGER.warn(
 					"Internal TLS termination is disabled. Clients still use TLS; traffic must be decrypted before it reaches AutoModpack.");
-			documents = documents.signed(signingKeys, null);
+			documents = documents.signed(signingKeys, null, documents);
 			return;
 		}
 
@@ -499,7 +513,7 @@ public class NettyServer {
 		certificateFingerprint = NetUtils.getFingerprint(chain[0]);
 		certificateChain = chain;
 		// The signature names the leaf every listener now presents, so a new certificate is re-signed before it serves.
-		documents = documents.signed(signingKeys, certificateFingerprint);
+		documents = documents.signed(signingKeys, certificateFingerprint, documents);
 	}
 
 	/** New keys are owner-only; an existing world-readable key is left as-is and called out. */
