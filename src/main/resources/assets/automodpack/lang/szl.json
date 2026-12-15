@@ -573,5 +573,15 @@
   "automodpack.worldGuard.switchUnavailable": "Pliki lo tyj wersyje modpaka niy sōm skeszowane na tym kōmputerze.",
   "automodpack.worldGuard.switchDetachedHint": "Przełōnczō offline bez autōmatycznego aktualizowaniŏ modpaka.",
   "automodpack.worldGuard.backingUp": "Kopijuję świat...",
-  "automodpack.worldGuard.backupFailed": "Kopijowanie świata niy powiodło sie: %s"
+  "automodpack.worldGuard.backupFailed": "Kopijowanie świata niy powiodło sie: %s",
+  "automodpack.browser.viewFilter": "Widok: %s",
+  "automodpack.browser.view.changes": "Zmiyny",
+  "automodpack.browser.view.restoreDiff": "Zmiyny wrōcynio",
+  "automodpack.browser.view.snapshotDiff": "Zmiyny migawki",
+  "automodpack.browser.view.allFiles": "Wszyjske zbiory",
+  "automodpack.stateHistory.restoreDiffDescription": "Co zmiyniyłoby wrōcynie tyj migawki terozki.",
+  "automodpack.stateHistory.allFilesDescription": "Wszyjske zbiory zapisane w tyj migawce.",
+  "automodpack.browser.view.updateChanges": "Zmiyny aktualizacyje",
+  "automodpack.history.restoreDiffDescription": "Co zmiyniyłoby wrōcynie do tyj wersyje wzglyndym teroźnyj wersyje paczki.",
+  "automodpack.history.allFilesDescription": "Wszyjske zbiory opublikowane w tyj wersyji."
 }

@@ -440,6 +440,38 @@ public final class PackWorkspace {
 		}
 	}
 
+	/** The file diff from {@code from} to {@code to} when both policy documents are still kept; null if either was cleaned away. */
+	public ChangeSet generationDiff(JournalEntry from, JournalEntry to) {
+		if (from == null || to == null) return null;
+		try {
+			PackMirror mirror = new PackMirror(storage());
+			ContentTree before = ContentTree.fromManifest(mirror.policyDocument(from.policySha1()));
+			ContentTree after = ContentTree.fromManifest(mirror.policyDocument(to.policySha1()));
+			return journalChangeSet(before.diff(after));
+		} catch (Exception unavailable) {
+			return null;
+		}
+	}
+
+	/** Turns journal changes into the shared logical change model: a removal's size is the bytes it freed, a modification also carries its "was" size. */
+	public static ChangeSet journalChangeSet(List<JournalEntry.Change> journalChanges) {
+		List<ChangeSet.Change> changes = new ArrayList<>(journalChanges.size());
+		for (JournalEntry.Change change : journalChanges) {
+			JournalEntry.Change.Kind kind = change.kind();
+			long size = kind == JournalEntry.Change.Kind.REMOVED ? change.fromSize() : change.toSize();
+			Long beforeSize = kind == JournalEntry.Change.Kind.CHANGED ? change.fromSize() : null;
+			changes.add(new ChangeSet.Change(change.path(), switch (kind) {
+				case ADDED -> ChangeSet.Kind.ADDED;
+				case CHANGED -> ChangeSet.Kind.MODIFIED;
+				case REMOVED -> ChangeSet.Kind.REMOVED;
+			}, List.of(
+					new ChangeSet.Occurrence(
+							"journal", change.path(), size, beforeSize, change.fromSha1(), change.toSha1(), null,
+							List.of(), List.of()))));
+		}
+		return ChangeSet.of(changes);
+	}
+
 	/** Resolves storefront names cached for the references in a change set; the same label path the file browser uses. */
 	public ChangeSet withCachedReferences(ChangeSet changes) throws IOException {
 		if (changes == null) return null;

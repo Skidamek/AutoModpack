@@ -52,8 +52,8 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private final Component description;
 	private final String notes;
 	private final long downloadBytes;
-	private ChangeSet changes;
-	private ChangeSet allChanges;
+	private List<BrowserView> views;
+	private int selectedView;
 	private Map<String, String> groupNames;
 	private final BrowserAction auxiliaryAction;
 	private boolean cacheLookupStarted;
@@ -64,6 +64,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private Boolean selectedSource = null;
 	private String selectedPath = "";
 	private ChangeBrowserWidget browser;
+	private DropdownWidget viewDropdown;
 	private DropdownWidget groupDropdown;
 	private DropdownWidget contentDropdown;
 	private DropdownWidget sourceDropdown;
@@ -78,7 +79,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private Map<String, String> fileLabels = Map.of();
 	private BrowserFileAction restoreFile;
 	private BrowserFileAction saveFile;
-	private boolean showingAll;
 	private boolean fileActionBusy;
 	private final Set<String> collapsedFolders = new TreeSet<>();
 	private Component feedback;
@@ -99,7 +99,9 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		this.heading = Objects.requireNonNull(heading, "browser heading");
 		this.description = Objects.requireNonNull(description, "browser description");
 		this.notes = notes == null ? "" : notes;
-		this.changes = Objects.requireNonNull(changes, "browser changes");
+		ChangeSet initial = Objects.requireNonNull(changes, "browser changes");
+		this.views = List
+				.of(new BrowserView(VersionedText.text("automodpack.browser.view.changes"), this.description, initial));
 		this.groupNames = Map.copyOf(groupNames == null ? Map.of() : groupNames);
 		this.auxiliaryAction = auxiliaryAction;
 		this.downloadBytes = Math.max(0, downloadBytes);
@@ -108,7 +110,19 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 
 	/** Adds the complete file set behind a diff, so the screen can offer Show all files. */
 	public ChangeBrowserScreen withAllFiles(ChangeSet allChanges) {
-		this.allChanges = allChanges;
+		if (allChanges == null) return this;
+		List<BrowserView> updated = new ArrayList<>(views);
+		updated.add(
+				new BrowserView(VersionedText.text("automodpack.browser.view.allFiles"), this.description, allChanges));
+		this.views = List.copyOf(updated);
+		return this;
+	}
+
+	/** Replaces the screen's lenses with an explicit ordered list; index 0 is shown first. */
+	public ChangeBrowserScreen withViews(List<BrowserView> views) {
+		if (views == null || views.isEmpty()) throw new IllegalArgumentException("browser views must not be empty");
+		this.views = List.copyOf(views);
+		this.selectedView = 0;
 		return this;
 	}
 
@@ -179,11 +193,21 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		}
 		this.paneTop = paneTop;
 		this.browserBottom = Math.max(browserTop + MIN_BROWSER_HEIGHT, paneTop - 4);
-		this.contentDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
-		this.groupDropdown = dropdownWidget(
-				controlsLeft + seam + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
-		this.sourceDropdown = dropdownWidget(
-				controlsLeft + (seam + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
+		if (useTopBarView()) {
+			this.viewDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
+			this.contentDropdown = dropdownWidget(
+					controlsLeft + seam + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
+			this.groupDropdown = null;
+			this.sourceDropdown = dropdownWidget(
+					controlsLeft + (seam + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
+		} else {
+			this.viewDropdown = null;
+			this.contentDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
+			this.groupDropdown = dropdownWidget(
+					controlsLeft + seam + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
+			this.sourceDropdown = dropdownWidget(
+					controlsLeft + (seam + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
+		}
 		refreshDropdowns();
 		rebuildBrowser();
 		refreshPane();
@@ -211,13 +235,15 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 							? optionalAction(auxiliaryAction.label(), button -> auxiliaryAction.action().accept(this))
 							: disabledAction(auxiliaryAction.label()));
 		}
-		if (allChanges != null) {
-			footer.add(
-					optionalAction(
-							VersionedText.text(
-									showingAll ? "automodpack.browser.showChanges"
-											: "automodpack.browser.showAllFiles"),
-							button -> toggleAllFiles()));
+		if (views.size() > 1 && !useTopBarView()) {
+			Component label;
+			if (views.size() == 2) {
+				label = VersionedText.text(
+						selectedView == 0 ? "automodpack.browser.showAllFiles" : "automodpack.browser.showChanges");
+			} else {
+				label = VersionedText.text("automodpack.browser.viewFilter", activeView().label());
+			}
+			footer.add(optionalAction(label, button -> cycleView()));
 		}
 		for (BrowserFileAction action : fileActions) {
 			footer.add(optionalAction(action.label(), press -> runFileAction(action)));
@@ -225,10 +251,25 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		return new ActionRow[]{actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
 	}
 
-	private void toggleAllFiles() {
-		showingAll = !showingAll;
+	private boolean useTopBarView() {
+		return views.size() > 1 && allGroupIds().isEmpty();
+	}
+
+	private BrowserView activeView() {
+		return views.get(Math.max(0, Math.min(selectedView, views.size() - 1)));
+	}
+
+	private void selectView(int index) {
+		if (index < 0 || index >= views.size() || index == selectedView) return;
+		selectedView = index;
 		selectedPath = "";
+		feedback = null;
 		rebuild();
+	}
+
+	private void cycleView() {
+		if (views.size() < 2) return;
+		selectView((selectedView + 1) % views.size());
 	}
 
 	private void toggleFolder(String path) {
@@ -237,11 +278,18 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	}
 
 	private ChangeSet displayedChanges() {
-		return showingAll && allChanges != null ? allChanges : changes;
+		return activeView().changes();
 	}
 
 	/** Re-sets every dropdown's label, options and highlight from the current selection and change set. */
 	private void refreshDropdowns() {
+		if (viewDropdown != null) {
+			List<Integer> viewIndices = new ArrayList<>(views.size());
+			for (int index = 0; index < views.size(); index++) viewIndices.add(index);
+			fillFilter(
+					viewDropdown, VersionedText.text("automodpack.browser.viewFilter", activeView().label()),
+					viewIndices, index -> views.get(index).label(), selectedView, this::selectView);
+		}
 		List<String> contentIds = new ArrayList<>();
 		contentIds.add("");
 		contentIds.addAll(contentKinds());
@@ -419,6 +467,16 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				.toList();
 	}
 
+	private List<String> allGroupIds() {
+		return views.stream()
+				.flatMap(view -> view.changes().changes().stream())
+				.flatMap(change -> change.occurrences().stream())
+				.flatMap(occurrence -> occurrence.featureIds().stream())
+				.distinct()
+				.sorted()
+				.toList();
+	}
+
 	private String groupName(String groupId) {
 		String name = groupNames.get(groupId);
 		return name == null || name.isBlank() ? VersionedText.str("automodpack.browser.unknownGroup") : name;
@@ -432,38 +490,41 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			referencesResolved = true;
 			return;
 		}
-		task(
-				() -> new ResolvedReferences(
-						controller.workspace().withCachedReferences(changes),
-						controller.workspace().withCachedReferences(allChanges),
-						controller.workspace().fileLabels(writtenHashes)),
-				resolved -> {
-					referencesResolved = true;
-					this.changes = resolved.changes();
-					this.allChanges = resolved.allChanges();
-					this.fileLabels = resolved.labels();
-					// In-place refresh instead of a full screen rebuild, so the search field keeps its content and focus.
-					double scrollAmount = this.browser == null ? 0 : this.browser.preservedScrollAmount();
-					rebuildBrowser();
-					if (this.browser == null) return;
-					// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
-					this.browser.restoreScrollAmount(scrollAmount);
-					if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
-					refreshPane();
-				}, error -> {
-					LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
-					referencesResolved = true;
-					rebuildBrowser();
-				});
+		List<BrowserView> snapshot = List.copyOf(views);
+		task(() -> {
+			List<BrowserView> resolvedViews = new ArrayList<>(snapshot.size());
+			for (BrowserView view : snapshot) {
+				resolvedViews.add(
+						new BrowserView(
+								view.label(), view.description(),
+								controller.workspace().withCachedReferences(view.changes())));
+			}
+			return new ResolvedReferences(resolvedViews, controller.workspace().fileLabels(writtenHashes));
+		}, resolved -> {
+			referencesResolved = true;
+			this.views = List.copyOf(resolved.views());
+			this.fileLabels = resolved.labels();
+			// In-place refresh instead of a full screen rebuild, so the search field keeps its content and focus.
+			double scrollAmount = this.browser == null ? 0 : this.browser.preservedScrollAmount();
+			rebuildBrowser();
+			if (this.browser == null) return;
+			// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
+			this.browser.restoreScrollAmount(scrollAmount);
+			if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
+			refreshPane();
+		}, error -> {
+			LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
+			referencesResolved = true;
+			rebuildBrowser();
+		});
 	}
 
-	private record ResolvedReferences(ChangeSet changes, ChangeSet allChanges, Map<String, String> labels) {}
+	private record ResolvedReferences(List<BrowserView> views, Map<String, String> labels) {}
 
 	/** The written hash of every change, by logical path; the one walk the label lookup and the reference rewrite share. */
 	private Map<String, String> writtenHashes() {
 		Map<String, String> hashes = new HashMap<>();
-		if (changes != null) collectHashes(changes, hashes);
-		if (allChanges != null) collectHashes(allChanges, hashes);
+		for (BrowserView view : views) collectHashes(view.changes(), hashes);
 		return hashes;
 	}
 
@@ -512,7 +573,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		int contentWidth = pageWidth();
-		drawPageHeader(matrices, heading, description, 0, mouseX, mouseY);
+		drawPageHeader(matrices, heading, activeView().description(), 0, mouseX, mouseY);
 		if (currentProjection == null || currentProjection.rows().isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.browser.empty").withStyle(ChatFormatting.GRAY),
@@ -561,6 +622,15 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			return;
 		}
 		back();
+	}
+
+	/** One named lens over the screen's files (for example restore diff, snapshot diff, or all files). */
+	public record BrowserView(Component label, Component description, ChangeSet changes) {
+		public BrowserView {
+			label = Objects.requireNonNull(label, "view label");
+			description = Objects.requireNonNull(description, "view description");
+			changes = Objects.requireNonNull(changes, "view changes");
+		}
 	}
 
 	public record BrowserAction(Component label, Consumer<Screen> action, boolean active) {

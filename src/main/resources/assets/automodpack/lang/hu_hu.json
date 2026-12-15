@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "A modpack ezen verziójának fájljai nincsenek gyorsítótárazva ezen a számítógépen.",
   "automodpack.worldGuard.switchDetachedHint": "Offline vált, a modpack automatikus frissítése nélkül.",
   "automodpack.worldGuard.backingUp": "Világ biztonsági mentése...",
-  "automodpack.worldGuard.backupFailed": "A világ biztonsági mentése nem sikerült: %s"
+  "automodpack.worldGuard.backupFailed": "A világ biztonsági mentése nem sikerült: %s",
+  "automodpack.browser.viewFilter": "Nézet: %s",
+  "automodpack.browser.view.changes": "Változások",
+  "automodpack.browser.view.restoreDiff": "Visszaállítási diff",
+  "automodpack.browser.view.snapshotDiff": "Pillanatkép diff",
+  "automodpack.browser.view.allFiles": "Összes fájl",
+  "automodpack.stateHistory.restoreDiffDescription": "Mit változtatna most ennek a pillanatképnek a visszaállítása.",
+  "automodpack.stateHistory.allFilesDescription": "A pillanatképben rögzített összes fájl.",
+  "automodpack.browser.view.updateChanges": "Frissítés változásai",
+  "automodpack.history.restoreDiffDescription": "Mit változtatna erre a verzióra való visszaállás a jelenlegi csomagverzióhoz képest.",
+  "automodpack.history.allFilesDescription": "A ebben a verzióban közzétett összes fájl."
 }

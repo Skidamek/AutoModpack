@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "˙ɹǝʇndɯoɔ sᴉɥʇ uo pǝɥɔɐɔ ʇou ǝɹɐ uoᴉsɹǝʌ ʞɔɐdpoɯ sᴉɥʇ ɹoɟ sǝןᴉℲ",
   "automodpack.worldGuard.switchDetachedHint": "˙ʞɔɐdpoɯ ǝɥʇ ƃuᴉʇɐpdn-oʇnɐ ʇnoɥʇᴉʍ ǝuᴉןɟɟo sǝɥɔʇᴉʍS",
   "automodpack.worldGuard.backingUp": "˙˙˙pןɹoʍ dn ƃuᴉʞɔɐ𐐒",
-  "automodpack.worldGuard.backupFailed": "%s :pǝןᴉɐɟ dnʞɔɐq pןɹoM"
+  "automodpack.worldGuard.backupFailed": "%s :pǝןᴉɐɟ dnʞɔɐq pןɹoM",
+  "automodpack.browser.viewFilter": "%s :ʍǝıΛ",
+  "automodpack.browser.view.changes": "sǝƃuɐɥƆ",
+  "automodpack.browser.view.restoreDiff": "ɟɟıp ǝɹoʇsǝᴚ",
+  "automodpack.browser.view.snapshotDiff": "ɟɟıp ʇoɥsdɐuS",
+  "automodpack.browser.view.allFiles": "sǝlıɟ ll∀",
+  "automodpack.stateHistory.restoreDiffDescription": "˙ʍou ʇɥƃıɹ ǝƃuɐɥɔ plnoʍ ʇoɥsdɐus sıɥʇ ƃuıɹoʇsǝɹ ʇɐɥM",
+  "automodpack.stateHistory.allFilesDescription": "˙ʇoɥsdɐus sıɥʇ uı pǝpɹoɔǝɹ ǝlıɟ ʎɹǝʌƎ",
+  "automodpack.browser.view.updateChanges": "sǝƃuɐɥɔ ǝʇɐpd∩",
+  "automodpack.history.restoreDiffDescription": "˙uoısɹǝʌ ʞɔɐd ʇuǝɹɹnɔ ɹnoʎ ɯoɹɟ ǝƃuɐɥɔ plnoʍ uoısɹǝʌ sıɥʇ oʇ ʞɔɐq ƃuılloɹ ʇɐɥM",
+  "automodpack.history.allFilesDescription": "˙uoısɹǝʌ sıɥʇ uı pǝɥsılqnd ǝlıɟ ʎɹǝʌƎ"
 }

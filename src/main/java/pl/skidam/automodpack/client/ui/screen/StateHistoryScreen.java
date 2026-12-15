@@ -488,6 +488,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private void openFiles() {
 		StateHistory.SnapshotView view = selectedView();
 		if (view == null) return;
+		boolean showRestoreDiff = view.restorability() != StateHistory.Restorability.CURRENT;
+		ChangeSet restoreChanges = showRestoreDiff ? view.restoreChanges() : null;
 		ChangeSet changes = view.changes();
 		ChangeSet allFiles = view.allFiles();
 		List<TrackedFile> gameDirFiles = new ArrayList<>();
@@ -508,16 +510,34 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		String heading = VersionedText
 				.str("automodpack.stateHistory.filesTitle", packName(view.snapshot().modpackId()));
 		task(() -> {
+			ChangeSet referencedRestore = restoreChanges == null ? null
+					: controller.workspace().withCachedReferences(restoreChanges);
 			ChangeSet referenced = controller.workspace().withCachedReferences(changes);
 			ChangeSet referencedAll = controller.workspace().withCachedReferences(allFiles);
 			Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of()
 					: controller.workspace().stateFileGates(gameDirPaths);
-			return new FilesData(referenced, referencedAll, gates);
+			return new FilesData(referencedRestore, referenced, referencedAll, gates);
 		}, data -> {
+			List<ChangeBrowserScreen.BrowserView> browserViews = new ArrayList<>();
+			if (data.restoreDiff() != null) {
+				browserViews.add(
+						new ChangeBrowserScreen.BrowserView(
+								VersionedText.text("automodpack.browser.view.restoreDiff"),
+								VersionedText.text("automodpack.stateHistory.restoreDiffDescription"),
+								data.restoreDiff()));
+			}
+			browserViews.add(
+					new ChangeBrowserScreen.BrowserView(
+							VersionedText.text("automodpack.browser.view.snapshotDiff"),
+							VersionedText.text("automodpack.stateHistory.filesDescription"), data.referenced()));
+			browserViews.add(
+					new ChangeBrowserScreen.BrowserView(
+							VersionedText.text("automodpack.browser.view.allFiles"),
+							VersionedText.text("automodpack.stateHistory.allFilesDescription"), data.allFiles()));
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(
-					this, VersionedText.literal(heading),
-					VersionedText.text("automodpack.stateHistory.filesDescription"), data.referenced(), Map.of(), null,
-					"", 0, "").withAllFiles(data.allFiles()).withBroughtBack(broughtBack);
+					this, VersionedText.literal(heading), browserViews.get(0).description(),
+					browserViews.get(0).changes(), Map.of(), null, "", 0, "").withViews(browserViews)
+					.withBroughtBack(broughtBack);
 			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
 			if (!gameDirFiles.isEmpty()) {
 				browser.withFileActions(restoreFileAction(seq, data.gates()), save);
@@ -528,7 +548,11 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		}, this::fail);
 	}
 
-	private record FilesData(ChangeSet referenced, ChangeSet allFiles, Map<String, FileGate> gates) {}
+	private record FilesData(
+			ChangeSet restoreDiff,
+			ChangeSet referenced,
+			ChangeSet allFiles,
+			Map<String, FileGate> gates) {}
 
 	private ChangeBrowserScreen.BrowserFileAction restoreFileAction(long seq, Map<String, FileGate> gates) {
 		return new ChangeBrowserScreen.BrowserFileAction(

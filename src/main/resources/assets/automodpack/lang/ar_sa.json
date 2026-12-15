@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "ملفات إصدار حزمة التعديلات هذا غير مخزنة مؤقتًا على هذا الحاسوب.",
   "automodpack.worldGuard.switchDetachedHint": "يبدّل دون اتصال دون تحديث حزمة التعديلات تلقائيًا.",
   "automodpack.worldGuard.backingUp": "جارٍ نسخ العالم احتياطيًا...",
-  "automodpack.worldGuard.backupFailed": "فشل النسخ الاحتياطي للعالم: %s"
+  "automodpack.worldGuard.backupFailed": "فشل النسخ الاحتياطي للعالم: %s",
+  "automodpack.browser.viewFilter": "العرض: %s",
+  "automodpack.browser.view.changes": "التغييرات",
+  "automodpack.browser.view.restoreDiff": "فرق الاستعادة",
+  "automodpack.browser.view.snapshotDiff": "فرق اللقطة",
+  "automodpack.browser.view.allFiles": "كل الملفات",
+  "automodpack.stateHistory.restoreDiffDescription": "ما الذي ستغيره استعادة هذه اللقطة الآن.",
+  "automodpack.stateHistory.allFilesDescription": "كل ملف مسجل في هذه اللقطة.",
+  "automodpack.browser.view.updateChanges": "تغييرات التحديث",
+  "automodpack.history.restoreDiffDescription": "ما الذي ستغيره العودة إلى هذا الإصدار مقارنةً بإصدار الحزمة الحالي.",
+  "automodpack.history.allFilesDescription": "كل ملف منشور في هذا الإصدار."
 }

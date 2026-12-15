@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "이 모드팩 버전의 파일이 이 컴퓨터에 캐시되어 있지 않습니다.",
   "automodpack.worldGuard.switchDetachedHint": "모드팩을 자동 업데이트하지 않고 오프라인으로 전환합니다.",
   "automodpack.worldGuard.backingUp": "월드 백업 중...",
-  "automodpack.worldGuard.backupFailed": "월드 백업 실패: %s"
+  "automodpack.worldGuard.backupFailed": "월드 백업 실패: %s",
+  "automodpack.browser.viewFilter": "보기: %s",
+  "automodpack.browser.view.changes": "변경 사항",
+  "automodpack.browser.view.restoreDiff": "복원 시 변경",
+  "automodpack.browser.view.snapshotDiff": "스냅샷 변경",
+  "automodpack.browser.view.allFiles": "모든 파일",
+  "automodpack.stateHistory.restoreDiffDescription": "지금 이 스냅샷을 복원하면 변경되는 파일입니다.",
+  "automodpack.stateHistory.allFilesDescription": "이 스냅샷에 기록된 모든 파일입니다.",
+  "automodpack.browser.view.updateChanges": "업데이트 변경",
+  "automodpack.history.restoreDiffDescription": "현재 팩 버전에서 이 버전으로 되돌릴 때 변경되는 내용입니다.",
+  "automodpack.history.allFilesDescription": "이 버전에 게시된 모든 파일입니다."
 }

@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "Os ficheiros desta versão do modpack não estão em cache neste computador.",
   "automodpack.worldGuard.switchDetachedHint": "Muda offline sem atualizar o modpack automaticamente.",
   "automodpack.worldGuard.backingUp": "A fazer cópia de segurança do mundo...",
-  "automodpack.worldGuard.backupFailed": "Falha na cópia de segurança do mundo: %s"
+  "automodpack.worldGuard.backupFailed": "Falha na cópia de segurança do mundo: %s",
+  "automodpack.browser.viewFilter": "Vista: %s",
+  "automodpack.browser.view.changes": "Alterações",
+  "automodpack.browser.view.restoreDiff": "Diff ao restaurar",
+  "automodpack.browser.view.snapshotDiff": "Diff do snapshot",
+  "automodpack.browser.view.allFiles": "Todos os ficheiros",
+  "automodpack.stateHistory.restoreDiffDescription": "O que restaurar este snapshot alteraria agora.",
+  "automodpack.stateHistory.allFilesDescription": "Todos os ficheiros registados neste snapshot.",
+  "automodpack.browser.view.updateChanges": "Alterações da atualização",
+  "automodpack.history.restoreDiffDescription": "O que voltar para esta versão alteraria face à sua versão atual do pacote.",
+  "automodpack.history.allFilesDescription": "Todos os ficheiros publicados nesta versão."
 }

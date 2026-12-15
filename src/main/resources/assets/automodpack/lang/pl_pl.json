@@ -573,5 +573,15 @@
   "automodpack.worldGuard.switchUnavailable": "Pliki tej wersji modpacka nie są buforowane na tym komputerze.",
   "automodpack.worldGuard.switchDetachedHint": "Przełącza offline bez automatycznej aktualizacji modpacka.",
   "automodpack.worldGuard.backingUp": "Tworzenie kopii zapasowej świata...",
-  "automodpack.worldGuard.backupFailed": "Kopia zapasowa świata nie powiodła się: %s"
+  "automodpack.worldGuard.backupFailed": "Kopia zapasowa świata nie powiodła się: %s",
+  "automodpack.browser.viewFilter": "Widok: %s",
+  "automodpack.browser.view.changes": "Zmiany",
+  "automodpack.browser.view.restoreDiff": "Zmiany przywracania",
+  "automodpack.browser.view.snapshotDiff": "Zmiany migawki",
+  "automodpack.browser.view.allFiles": "Wszystkie pliki",
+  "automodpack.stateHistory.restoreDiffDescription": "Co zmieniłoby przywrócenie tej migawki w tej chwili.",
+  "automodpack.stateHistory.allFilesDescription": "Wszystkie pliki zapisane w tej migawce.",
+  "automodpack.browser.view.updateChanges": "Zmiany aktualizacji",
+  "automodpack.history.restoreDiffDescription": "Co zmieniłoby cofnięcie do tej wersji względem obecnej wersji paczki.",
+  "automodpack.history.allFilesDescription": "Wszystkie pliki opublikowane w tej wersji."
 }

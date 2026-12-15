@@ -92,6 +92,10 @@ public final class StateHistory {
 			return toChangeSet(diffs, null);
 		}
 
+		public ChangeSet restoreChanges() {
+			return toChangeSet(restoreDiff, null);
+		}
+
 		public ChangeSet allFiles() {
 			return toChangeSet(diffs, tree());
 		}

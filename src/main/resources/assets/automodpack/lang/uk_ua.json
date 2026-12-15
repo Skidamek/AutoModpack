@@ -573,5 +573,15 @@
   "automodpack.worldGuard.switchUnavailable": "Файли цієї версії модпака не кешовані на цьому комп'ютері.",
   "automodpack.worldGuard.switchDetachedHint": "Перемикається офлайн без автоматичного оновлення модпака.",
   "automodpack.worldGuard.backingUp": "Створення резервної копії світу...",
-  "automodpack.worldGuard.backupFailed": "Не вдалося створити резервну копію світу: %s"
+  "automodpack.worldGuard.backupFailed": "Не вдалося створити резервну копію світу: %s",
+  "automodpack.browser.viewFilter": "Вигляд: %s",
+  "automodpack.browser.view.changes": "Зміни",
+  "automodpack.browser.view.restoreDiff": "При відновленні",
+  "automodpack.browser.view.snapshotDiff": "Зміни знімка",
+  "automodpack.browser.view.allFiles": "Усі файли",
+  "automodpack.stateHistory.restoreDiffDescription": "Що змінить відновлення цього знімка прямо зараз.",
+  "automodpack.stateHistory.allFilesDescription": "Усі файли, записані в цьому знімку.",
+  "automodpack.browser.view.updateChanges": "Зміни оновлення",
+  "automodpack.history.restoreDiffDescription": "Що змінить відкат до цієї версії порівняно з вашою поточною версією збірки.",
+  "automodpack.history.allFilesDescription": "Усі файли, опубліковані в цій версії."
 }

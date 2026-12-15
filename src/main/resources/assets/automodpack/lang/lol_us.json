@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "filez for dis modpak vershun r not cached on dis computr.",
   "automodpack.worldGuard.switchDetachedHint": "switchz offline wifout auto-updatin da modpak.",
   "automodpack.worldGuard.backingUp": "backin up wurld...",
-  "automodpack.worldGuard.backupFailed": "wurld backup failed: %s"
+  "automodpack.worldGuard.backupFailed": "wurld backup failed: %s",
+  "automodpack.browser.viewFilter": "LOOKIN AT: %s",
+  "automodpack.browser.view.changes": "CHANGEZ",
+  "automodpack.browser.view.restoreDiff": "RESTORE DIFF",
+  "automodpack.browser.view.snapshotDiff": "SNAP DIFF",
+  "automodpack.browser.view.allFiles": "ALL TEH FILEZ",
+  "automodpack.stateHistory.restoreDiffDescription": "WUT RESTORIN DIS SNAPSHOT WUD CHANGE RITE NOW.",
+  "automodpack.stateHistory.allFilesDescription": "EVERY FILE RECORDED IN DIS SNAPSHOT.",
+  "automodpack.browser.view.updateChanges": "UPDATE CHANGEZ",
+  "automodpack.history.restoreDiffDescription": "WUT ROLLIN BACK 2 DIS VERSION WUD CHANGE FROM UR CURRENT PACK.",
+  "automodpack.history.allFilesDescription": "EVERY FILE PUBLISHD IN DIS VERSION."
 }

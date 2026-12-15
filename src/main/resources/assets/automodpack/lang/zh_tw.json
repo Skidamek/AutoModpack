@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "此模組包版本的文件未快取在這台電腦上。",
   "automodpack.worldGuard.switchDetachedHint": "離線切換，不會自動更新模組包。",
   "automodpack.worldGuard.backingUp": "正在備份世界...",
-  "automodpack.worldGuard.backupFailed": "世界備份失敗：%s"
+  "automodpack.worldGuard.backupFailed": "世界備份失敗：%s",
+  "automodpack.browser.viewFilter": "檢視: %s",
+  "automodpack.browser.view.changes": "變更",
+  "automodpack.browser.view.restoreDiff": "還原差異",
+  "automodpack.browser.view.snapshotDiff": "快照變更",
+  "automodpack.browser.view.allFiles": "所有檔案",
+  "automodpack.stateHistory.restoreDiffDescription": "立即還原此快照將會變更的內容。",
+  "automodpack.stateHistory.allFilesDescription": "此快照中記錄的所有檔案。",
+  "automodpack.browser.view.updateChanges": "更新變更",
+  "automodpack.history.restoreDiffDescription": "從目前模組包版本還原至此版本將會變更的內容。",
+  "automodpack.history.allFilesDescription": "此版本中發佈的所有檔案。"
 }

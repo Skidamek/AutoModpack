@@ -531,5 +531,15 @@
   "automodpack.worldGuard.switchUnavailable": "Die Dateien für diese Modpack-Version sind auf diesem Computer nicht zwischengespeichert.",
   "automodpack.worldGuard.switchDetachedHint": "Wechselt offline, ohne das Modpack automatisch zu aktualisieren.",
   "automodpack.worldGuard.backingUp": "Welt wird gesichert...",
-  "automodpack.worldGuard.backupFailed": "Sichern der Welt fehlgeschlagen: %s"
+  "automodpack.worldGuard.backupFailed": "Sichern der Welt fehlgeschlagen: %s",
+  "automodpack.browser.viewFilter": "Ansicht: %s",
+  "automodpack.browser.view.changes": "Änderungen",
+  "automodpack.browser.view.restoreDiff": "Wiederherstellungs-Diff",
+  "automodpack.browser.view.snapshotDiff": "Snapshot-Diff",
+  "automodpack.browser.view.allFiles": "Alle Dateien",
+  "automodpack.stateHistory.restoreDiffDescription": "Was das Wiederherstellen dieses Snapshots jetzt ändern würde.",
+  "automodpack.stateHistory.allFilesDescription": "Jede in diesem Snapshot aufgezeichnete Datei.",
+  "automodpack.browser.view.updateChanges": "Update-Änderungen",
+  "automodpack.history.restoreDiffDescription": "Was ein Zurücksetzen auf diese Version gegenüber deiner aktuellen Pack-Version ändern würde.",
+  "automodpack.history.allFilesDescription": "Jede in dieser Version veröffentlichte Datei."
 }

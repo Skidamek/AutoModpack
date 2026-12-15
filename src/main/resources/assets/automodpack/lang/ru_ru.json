@@ -573,5 +573,15 @@
   "automodpack.worldGuard.switchUnavailable": "Файлы этой версии модпака не кэшированы на этом компьютере.",
   "automodpack.worldGuard.switchDetachedHint": "Переключается офлайн без автоматического обновления модпака.",
   "automodpack.worldGuard.backingUp": "Создание резервной копии мира...",
-  "automodpack.worldGuard.backupFailed": "Не удалось создать резервную копию мира: %s"
+  "automodpack.worldGuard.backupFailed": "Не удалось создать резервную копию мира: %s",
+  "automodpack.browser.viewFilter": "Вид: %s",
+  "automodpack.browser.view.changes": "Изменения",
+  "automodpack.browser.view.restoreDiff": "При восстановлении",
+  "automodpack.browser.view.snapshotDiff": "Изменения снимка",
+  "automodpack.browser.view.allFiles": "Все файлы",
+  "automodpack.stateHistory.restoreDiffDescription": "Что изменит восстановление этого снимка прямо сейчас.",
+  "automodpack.stateHistory.allFilesDescription": "Все файлы, записанные в этом снимке.",
+  "automodpack.browser.view.updateChanges": "Изменения обновления",
+  "automodpack.history.restoreDiffDescription": "Что изменит откат к этой версии по сравнению с вашей текущей версией сборки.",
+  "automodpack.history.allFilesDescription": "Все файлы, опубликованные в этой версии."
 }

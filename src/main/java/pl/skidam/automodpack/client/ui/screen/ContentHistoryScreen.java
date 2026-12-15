@@ -21,6 +21,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 
@@ -125,27 +126,15 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 				}, true)
 				: null;
 		openBrowserScreen(
-				heading, VersionedText.text("automodpack.history.detailsDescription"), entry.notes(), changeSet(entry),
-				restoreAction, entry);
+				heading, VersionedText.text("automodpack.history.detailsDescription"), entry.notes(),
+				PackWorkspace.journalChangeSet(entry.changes()), restoreAction, entry);
 	}
 
-	/** Turns one journal entry's recorded changes into the shared logical change model: a removal's size is the bytes it freed, a modification also carries its "was" size. */
-	private static ChangeSet changeSet(JournalEntry entry) {
-		List<ChangeSet.Change> changes = new ArrayList<>(entry.changes().size());
-		for (JournalEntry.Change change : entry.changes()) {
-			JournalEntry.Change.Kind kind = change.kind();
-			long size = kind == JournalEntry.Change.Kind.REMOVED ? change.fromSize() : change.toSize();
-			Long beforeSize = kind == JournalEntry.Change.Kind.CHANGED ? change.fromSize() : null;
-			changes.add(new ChangeSet.Change(change.path(), switch (kind) {
-				case ADDED -> ChangeSet.Kind.ADDED;
-				case CHANGED -> ChangeSet.Kind.MODIFIED;
-				case REMOVED -> ChangeSet.Kind.REMOVED;
-			}, List.of(
-					new ChangeSet.Occurrence(
-							"journal", change.path(), size, beforeSize, change.fromSha1(), change.toSha1(), null,
-							List.of(), List.of()))));
+	private JournalEntry currentEntry() {
+		for (JournalEntry candidate : entries) {
+			if (isCurrent(candidate)) return candidate;
 		}
-		return ChangeSet.of(changes);
+		return null;
 	}
 
 	/** Resolves the cached Modrinth/CurseForge page references off the render thread, then opens the shared browser. */
@@ -156,19 +145,41 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 			ChangeSet changes,
 			ChangeBrowserScreen.BrowserAction restoreAction,
 			JournalEntry entry) {
-		task(
-				() -> new BrowserData(
-						controller.workspace().withCachedReferences(changes),
-						controller.workspace().generationContents(entry)),
-				data -> {
-					ChangeBrowserScreen browser = new ChangeBrowserScreen(
-							this, heading, description, data.referenced(), Map.of(), restoreAction, notes, 0, "");
-					if (data.allFiles() != null) browser.withAllFiles(data.allFiles());
-					ScreenImpl.setScreen(browser);
-				});
+		JournalEntry current = restoreAction != null ? currentEntry() : null;
+		task(() -> {
+			ChangeSet referenced = controller.workspace().withCachedReferences(changes);
+			ChangeSet restoreDiff = current == null ? null
+					: controller.workspace()
+							.withCachedReferences(controller.workspace().generationDiff(current, entry));
+			ChangeSet allFiles = controller.workspace()
+					.withCachedReferences(controller.workspace().generationContents(entry));
+			return new BrowserData(referenced, restoreDiff, allFiles);
+		}, data -> {
+			List<ChangeBrowserScreen.BrowserView> views = new ArrayList<>();
+			views.add(
+					new ChangeBrowserScreen.BrowserView(
+							VersionedText.text("automodpack.browser.view.updateChanges"), description,
+							data.referenced()));
+			if (data.restoreDiff() != null) {
+				views.add(
+						new ChangeBrowserScreen.BrowserView(
+								VersionedText.text("automodpack.browser.view.restoreDiff"),
+								VersionedText.text("automodpack.history.restoreDiffDescription"), data.restoreDiff()));
+			}
+			if (data.allFiles() != null) {
+				views.add(
+						new ChangeBrowserScreen.BrowserView(
+								VersionedText.text("automodpack.browser.view.allFiles"),
+								VersionedText.text("automodpack.history.allFilesDescription"), data.allFiles()));
+			}
+			ChangeBrowserScreen browser = new ChangeBrowserScreen(
+					this, heading, description, data.referenced(), Map.of(), restoreAction, notes, 0, "")
+					.withViews(views);
+			ScreenImpl.setScreen(browser);
+		});
 	}
 
-	private record BrowserData(ChangeSet referenced, ChangeSet allFiles) {}
+	private record BrowserData(ChangeSet referenced, ChangeSet restoreDiff, ChangeSet allFiles) {}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {

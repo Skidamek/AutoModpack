@@ -404,12 +404,13 @@ def ui_gallery(case: TestCase) -> None:
             bridge.screenshot("timeline_restore_details")
         bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
         bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
-        bridge.click(Selector(role="other", text="config/minimap.txt"), timeout=15.0)
+        bridge.click(Selector(role="other", text="config/main.txt"), timeout=15.0)
         bridge.assert_layout_clean()
         if render:
             time.sleep(0.25)
             bridge.screenshot("timeline_files")
-        bridge.click(Selector(role="button", key="automodpack.browser.showAllFiles", enabled=True), timeout=15.0)
+        bridge.click(Selector(role="button", key="automodpack.browser.viewFilter", enabled=True), timeout=15.0)
+        bridge.click(Selector(role="other", text="All files"), timeout=15.0)
         bridge.wait_until(lambda s: s.get("screenName") == "ChangeBrowserScreen", timeout=10.0, use_gui=False, desc="all-file view")
         if render:
             time.sleep(0.25)
