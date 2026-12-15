@@ -4,8 +4,9 @@ Layout only depends on the GUI-scaled size, so each shape is a GUI size rendered
 clients get in options.txt). Shots land in `<atlas dir>/<label>/<target>/<screen>/<size>.png`; set
 `AMP_ATLAS_LABEL` (default `latest`) and optionally `AMP_ATLAS_DIR` (default `<repo>/.agents/ui-atlas`).
 
-Each capture also writes `violations.json` next to the shots: widgets off screen and overlapping widgets. A label
-wider than its button is fine; buttons scroll it.
+Each capture also writes `violations.json` next to the shots: widgets off screen, overlapping widgets, and English
+copy that does not fit (a button label that would scroll, a page header that gets cut). Only layout breaks fail a run;
+copy breaks are listed for review. Translations may still scroll.
 """
 from __future__ import annotations
 
@@ -58,8 +59,17 @@ def resize(bridge: BridgeClient, width: int, height: int, *, timeout: float = 10
 
 
 def violations(gui: dict[str, Any]) -> list[str]:
-    """Layout rule breaks in one GUI snapshot; drawn text is not a widget, so the shots cover that."""
-    return layout_problems(gui)
+    """Layout and copy rule breaks in one GUI snapshot; other drawn text is not a widget, so the shots cover that."""
+    return layout_problems(gui) + copy_problems(gui)
+
+
+def copy_problems(gui: dict[str, Any]) -> list[str]:
+    """English copy that does not fit: scrolling labels and cut headers are the fallback for long translations only."""
+    if (gui.get("language") or "en_us") != "en_us":
+        return []
+    widgets = [e for e in gui.get("buttons") or () if e.get("visible", True)]
+    problems = [f"Label {w.get('text')!r} runs {w['labelOverflow']}px past its {w['width']}px button" for w in widgets if int(w.get("labelOverflow") or 0) > 0]
+    return problems + [f"Header {text!r} is cut to fit" for text in gui.get("cutText") or ()]
 
 
 def capture(bridge: BridgeClient, screen: str, *, settle: float = 0.3) -> dict[str, list[str]]:
@@ -67,16 +77,20 @@ def capture(bridge: BridgeClient, screen: str, *, settle: float = 0.3) -> dict[s
     if bridge.game_dir is None:
         raise RuntimeError("the UI atlas needs a local client")
     report: dict[str, list[str]] = {}
+    hard: dict[str, list[str]] = {}
     try:
         for width, height, _ in SIZES:
             resize(bridge, width, height)
             time.sleep(settle)
             bridge.screenshot(_shot_name(screen, width, height))
-            report[f"{width}x{height}"] = violations(bridge.gui())
+            gui = bridge.gui()
+            size = f"{width}x{height}"
+            report[size] = violations(gui)
+            if _hard_checked(size) and layout_problems(gui):
+                hard[size] = layout_problems(gui)
     finally:
         resize(bridge, *DEFAULT_SIZE)
     (_shots_dir(bridge.game_dir) / f"{screen}__violations.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
-    hard = {size: found for size, found in report.items() if found and _hard_checked(size)}
     if hard:
         raise AssertionError(f"{screen} breaks layout rules: {hard}")
     return report

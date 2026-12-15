@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -404,15 +405,33 @@ public class VersionedScreen extends Screen {
 	 */
 	protected final void drawPageHeader(VersionedMatrices matrices, Component title, Component subtitle, int reserve, int mouseX, int mouseY) {
 		int titleWidth = Math.max(1, pageWidth() - 2 * reserve);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title.getString(), titleWidth)).withStyle(ChatFormatting.BOLD), this.width / 2, PAGE_TITLE_Y, TextColors.WHITE);
-		if (subtitle == null) return;
+		String titleText = title.getString();
+		String titleShown = truncateToWidth(this.font, titleText, titleWidth);
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(titleShown).withStyle(ChatFormatting.BOLD), this.width / 2, PAGE_TITLE_Y, TextColors.WHITE);
+		List<String> cut = new ArrayList<>(2);
+		if (!titleShown.equals(titleText)) cut.add(titleText);
+		if (subtitle == null) {
+			cutHeaderText = List.copyOf(cut);
+			return;
+		}
 		String full = subtitle.getString();
 		String shown = truncateToWidth(this.font, full, pageWidth());
+		if (!shown.equals(full)) cut.add(full);
+		cutHeaderText = List.copyOf(cut);
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY), this.width / 2, PAGE_SUBTITLE_Y, TextColors.WHITE);
 		int shownWidth = this.font.width(shown);
 		if (!shown.equals(full) && mouseY >= PAGE_SUBTITLE_Y && mouseY < PAGE_SUBTITLE_Y + LINE_HEIGHT && Math.abs(mouseX - this.width / 2) <= shownWidth / 2) {
 			showComponentTooltip(VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);
 		}
+	}
+
+	private static final Pattern COUNTDOWN_SUFFIX = Pattern.compile(" \\(\\d+s\\)$");
+
+	/** The header text the last frame cut to fit; the test bridge reports it, since our own copy should never need cutting. */
+	private volatile List<String> cutHeaderText = List.of();
+
+	public final List<String> cutHeaderText() {
+		return cutHeaderText;
 	}
 
 	/** Dialog paragraphs wrap in min(screen - 40, 360): vanilla confirm text width, with room for a scrollbar. */
@@ -705,6 +724,11 @@ public class VersionedScreen extends Screen {
 	/** A gated button's label while the read countdown runs: the label plus the seconds left, on every gate. */
 	protected static Component countdownLabel(Component label, int seconds) {
 		return label.copy().append(" (" + seconds + "s)");
+	}
+
+	/** A button label without its running countdown suffix: what it settles on once the countdown ends. */
+	public static String settledLabel(String label) {
+		return COUNTDOWN_SUFFIX.matcher(label).replaceFirst("");
 	}
 
 	public static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {

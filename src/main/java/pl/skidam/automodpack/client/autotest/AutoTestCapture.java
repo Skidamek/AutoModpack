@@ -6,6 +6,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.Screen;
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
 
 import java.awt.image.BufferedImage;
@@ -53,10 +54,16 @@ final class AutoTestCapture {
 		o.addProperty("screenWidth", s == null ? 0 : s.width);
 		o.addProperty("screenHeight", s == null ? 0 : s.height);
 		o.addProperty("screenRevision", AutoTestUiDriver.screenRevision(s));
+		o.addProperty("language", Minecraft.getInstance().options.languageCode);
+		JsonArray cut = new JsonArray();
+		if (s instanceof VersionedScreen versioned) versioned.cutHeaderText().forEach(cut::add);
+		o.add("cutText", cut);
 		AutoTestUiDriver.GuiElements elements = AutoTestUiDriver.elements(s);
-		o.add("buttons", elementsJson(elements.buttons()));
-		o.add("textFields", elementsJson(elements.textFields()));
-		o.add("other", elementsJson(elements.other()));
+		// Label fit is our copy's rule; vanilla screens and their mod-added buttons are not ours to judge.
+		boolean ours = s instanceof VersionedScreen;
+		o.add("buttons", elementsJson(elements.buttons(), ours));
+		o.add("textFields", elementsJson(elements.textFields(), ours));
+		o.add("other", elementsJson(elements.other(), ours));
 		JsonArray toasts = new JsonArray();
 		for (VersionedToasts.Shown toast : VersionedToasts.shown()) {
 			JsonObject shown = new JsonObject();
@@ -68,7 +75,7 @@ final class AutoTestCapture {
 		return o;
 	}
 
-	private static JsonArray elementsJson(List<AutoTestUiDriver.GuiElement> elements) {
+	private static JsonArray elementsJson(List<AutoTestUiDriver.GuiElement> elements, boolean measureLabels) {
 		JsonArray a = new JsonArray();
 		for (AutoTestUiDriver.GuiElement e : elements) {
 			JsonObject o = new JsonObject();
@@ -86,6 +93,8 @@ final class AutoTestCapture {
 			o.addProperty("y", e.y());
 			o.addProperty("width", e.width());
 			o.addProperty("height", e.height());
+			int overflow = measureLabels ? e.labelOverflow() : 0;
+			if (overflow > 0) o.addProperty("labelOverflow", overflow);
 			o.addProperty("enabled", e.enabled());
 			o.addProperty("visible", e.visible());
 			Boolean checked = e.checked();

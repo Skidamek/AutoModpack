@@ -23,6 +23,7 @@ import pl.skidam.automodpack.client.ui.screen.MessageScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
+import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack.client.ui.widget.RowViewport;
@@ -432,6 +433,18 @@ final class AutoTestUiDriver {
 		boolean partial() {
 			if (rows != null) return rowPartial;
 			return widget instanceof CheckboxWidget checkbox && checkbox.partial();
+		}
+
+		/**
+		 * How far the label runs past the room a vanilla-drawn label gets (the button less 2px a side), where it starts
+		 * to scroll; 0 for list rows and for controls that draw their own content in place of the label. A running
+		 * countdown may scroll, so this measures the label it settles on.
+		 */
+		int labelOverflow() {
+			if (rows != null || !(widget instanceof Button)) return 0;
+			if (widget instanceof VersionedControl && !(widget instanceof DropdownWidget)) return 0;
+			String label = VersionedScreen.settledLabel(widget.getMessage().getString());
+			return Math.max(0, Minecraft.getInstance().font.width(label) - (widget.getWidth() - 4));
 		}
 
 		String type() {
