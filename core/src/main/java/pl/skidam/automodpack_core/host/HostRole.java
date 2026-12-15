@@ -45,9 +45,9 @@ public final class HostRole {
 			return new HostRole(select(environment, null, false), executor, null, false);
 		}
 		ClientStorage storage = ClientStorage.open(gameDirectory);
-		var activeState = storage.readActiveState();
-		String active = activeState != null && activeState.modpackId != null && !activeState.modpackId.isBlank()
-				? activeState.modpackId
+		var activeState = storage.activePointer();
+		String active = activeState != null && activeState.modpackId() != null && !activeState.modpackId().isBlank()
+				? activeState.modpackId()
 				: null;
 		boolean shared = active != null && RelayConsent.isRelayed(storage, active);
 		return new HostRole(select(environment, active, shared), executor, storage, true);

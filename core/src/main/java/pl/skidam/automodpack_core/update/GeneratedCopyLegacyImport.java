@@ -31,11 +31,12 @@ final class GeneratedCopyLegacyImport {
 			return;
 		}
 		ClientStorageMutation.run(storage, () -> {
-			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-			if (active != null && !HashUtils.isSha1(active.bundleSha1)) {
+			ActivePointerView active = storage.activePointer();
+			if (active != null && !HashUtils.isSha1(active.bundleSha1())) {
 				Candidate chosen = choose(storage, active, sidecar, tree);
 				if (chosen != null) {
-					storage.stateFiles().attachBundle(active.modpackId, active.contentToken, chosen.sha1, chosen.size);
+					storage.stateFiles()
+							.attachBundle(active.modpackId(), active.contentToken(), chosen.sha1, chosen.size);
 				}
 			}
 			Files.deleteIfExists(sidecar);
@@ -48,11 +49,8 @@ final class GeneratedCopyLegacyImport {
 
 	private record Entry(String modpackId, String contentToken, String selectionDigest, String sha1, long size) {}
 
-	private static Candidate choose(
-			ClientStorage storage,
-			ClientStorageJsons.ClientGenerationStateFields active,
-			Path sidecar,
-			Path tree) throws IOException {
+	private static Candidate choose(ClientStorage storage, ActivePointerView active, Path sidecar, Path tree)
+			throws IOException {
 		List<Entry> entries = new ArrayList<>(sidecar(sidecar));
 		try (Stream<Path> packs = Files.isDirectory(tree, LinkOption.NOFOLLOW_LINKS) ? Files.list(tree)
 				: Stream.empty()) {
@@ -61,7 +59,7 @@ final class GeneratedCopyLegacyImport {
 		String applied = appliedDigest(storage, active);
 		Entry fallback = null;
 		for (Entry entry : entries) {
-			if (!active.modpackId.equals(entry.modpackId) || !active.contentToken.equals(entry.contentToken)
+			if (!active.modpackId().equals(entry.modpackId) || !active.contentToken().equals(entry.contentToken)
 					|| !HashUtils.isSha1(entry.sha1) || entry.size < 0) {
 				continue;
 			}
@@ -71,9 +69,8 @@ final class GeneratedCopyLegacyImport {
 		return fallback == null ? null : new Candidate(fallback.sha1, fallback.size);
 	}
 
-	private static String appliedDigest(ClientStorage storage, ClientStorageJsons.ClientGenerationStateFields active)
-			throws IOException {
-		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(active.modpackId).orElse(null);
+	private static String appliedDigest(ClientStorage storage, ActivePointerView active) throws IOException {
+		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(active.modpackId()).orElse(null);
 		return applied == null ? null : UpdateTransaction.digest(applied);
 	}
 

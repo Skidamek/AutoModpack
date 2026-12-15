@@ -40,9 +40,9 @@ import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -207,7 +207,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				beginFirstInstallReview();
 				return UpdateOutcome.REVIEW_OPENED;
 			}
-			if (storage.readActiveState() == null
+			if (storage.activePointer() == null
 					|| !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) {
 				return reactivate();
 			}
@@ -521,8 +521,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	private boolean isDetachedActive() {
 		try {
-			var active = storage.readActiveState();
-			return active == null || active.detached;
+			ActivePointerView active = storage.activePointer();
+			return active == null || active.detached();
 		} catch (IOException e) {
 			return true;
 		}
@@ -571,8 +571,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	private String stateFingerprint(ModpackApply.Applied applied) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		String contentToken = state == null ? "none" : state.contentToken;
+		ActivePointerView state = storage.activePointer();
+		String contentToken = state == null ? "none" : state.contentToken();
 		List<String> reasonIds = applied.restartReasons().stream().map(Enum::name).toList();
 		return String.join(
 				"\n", storage.activeDirectory().toAbsolutePath().normalize().toString(), contentToken,

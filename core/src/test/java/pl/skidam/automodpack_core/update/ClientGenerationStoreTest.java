@@ -23,9 +23,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
@@ -516,15 +513,13 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, document);
 		storage.writeActiveState(new ActivePointer(document, null));
 		Path pointer = storage.stateFile();
-		JsonObject written = JsonParser.parseString(Files.readString(pointer, StandardCharsets.UTF_8))
-				.getAsJsonObject();
-		JsonObject shipped = written.deepCopy();
-		JsonObject activeWritten = written.getAsJsonObject("active");
-		JsonObject activeShipped = shipped.getAsJsonObject("active");
-		activeShipped.remove("manifest");
-		activeShipped.remove("manifestSha1");
-		assertEquals(2, activeWritten.size() - activeShipped.size());
-		Files.writeString(pointer, shipped.toString(), StandardCharsets.UTF_8);
+		ClientStorageJsons.ClientStateFields schema1 = new ClientStorageJsons.ClientStateFields();
+		schema1.active = new ClientStorageJsons.ClientGenerationStateFields();
+		schema1.active.modpackId = document.manifest().modpackId();
+		schema1.active.contentToken = document.contentToken();
+		schema1.active.ownershipLedger = document.ownershipLedger().toFields();
+		schema1.active.createdAt = document.createdAt().toString();
+		Files.writeString(pointer, ConfigTools.GSON.toJson(schema1), StandardCharsets.UTF_8);
 		SelectedModpackTarget target = new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.LINUX)
 				.orElseThrow();
 		assertEquals(document.manifest(), target.document().manifest());
@@ -539,20 +534,20 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, document);
 		storage.writeActiveState(new ActivePointer(document, null));
 		Path pointer = storage.stateFile();
-		JsonObject written = JsonParser.parseString(Files.readString(pointer, StandardCharsets.UTF_8))
-				.getAsJsonObject();
 		GroupManifest.GroupFile other = new GroupManifest.GroupFile(size, false, hash, null);
 		GroupManifest.Group group = new GroupManifest.Group(
 				"", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(),
 				new TreeMap<>(Map.of("mods/other.jar", other)));
-		written.getAsJsonObject("active")
-				.add(
-						"manifest",
-						ConfigTools.GSON.toJsonTree(
-								new GroupManifest(
-										FIRST_PACK, "Test", "", "", "", "", Map.of(),
-										new TreeMap<>(Map.of("main", group)))));
-		Files.writeString(pointer, written.toString(), StandardCharsets.UTF_8);
+		GroupManifest wrong = new GroupManifest(
+				FIRST_PACK, "Test", "", "", "", "", Map.of(), new TreeMap<>(Map.of("main", group)));
+		ClientStorageJsons.ClientStateFields schema1 = new ClientStorageJsons.ClientStateFields();
+		schema1.active = new ClientStorageJsons.ClientGenerationStateFields();
+		schema1.active.modpackId = document.manifest().modpackId();
+		schema1.active.contentToken = document.contentToken();
+		schema1.active.ownershipLedger = document.ownershipLedger().toFields();
+		schema1.active.manifest = wrong.toFields();
+		schema1.active.createdAt = document.createdAt().toString();
+		Files.writeString(pointer, ConfigTools.GSON.toJson(schema1), StandardCharsets.UTF_8);
 		assertThrows(IOException.class, storage::readActiveState);
 	}
 

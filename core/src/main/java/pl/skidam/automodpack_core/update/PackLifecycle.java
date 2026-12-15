@@ -50,11 +50,12 @@ public final class PackLifecycle {
 		// The player's edits live as long as the pack's history: a timeline that can still restore the pack keeps them.
 		boolean historyKept = StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId);
 		// Every removed section lives in the one state document: one locked write drops them together.
-		storage.stateFiles().update(state -> {
+		storage.stateFiles().mutate(state -> {
 			state.relayedPacks.remove(normalizedModpackId);
 			state.compactionReceipts.remove(normalizedModpackId);
 			if (!historyKept) state.overlays.remove(normalizedModpackId);
 			state.selections.remove(normalizedModpackId);
+			return null;
 		});
 		if (!historyKept) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
@@ -167,13 +168,10 @@ public final class PackLifecycle {
 		CompactionReceipt receipt = new CompactionReceipt(
 				modpackId, boundarySeq, Instant.now(), collection.deletedObjectCount(),
 				collection.deletedObjectBytes());
-		ClientStorageJsons.ClientCompactionReceiptFields fields = new ClientStorageJsons.ClientCompactionReceiptFields();
-		fields.modpackId = receipt.modpackId();
-		fields.boundarySeq = receipt.boundarySeq();
-		fields.compactedAt = receipt.compactedAt().toString();
-		fields.reclaimedObjectCount = receipt.reclaimedObjectCount();
-		fields.reclaimedObjectBytes = receipt.reclaimedObjectBytes();
-		storage.stateFiles().update(state -> state.compactionReceipts.put(modpackId, fields));
+		StateCompactionReceipt stored = new StateCompactionReceipt(
+				receipt.modpackId(), receipt.boundarySeq(), receipt.compactedAt().toString(),
+				receipt.reclaimedObjectCount(), receipt.reclaimedObjectBytes());
+		storage.stateFiles().mutate(state -> state.compactionReceipts.put(modpackId, stored));
 		return receipt;
 	}
 

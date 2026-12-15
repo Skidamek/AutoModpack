@@ -25,7 +25,6 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
@@ -50,18 +49,16 @@ public final class ClientGenerationStore {
 	static GcRoot root(ClientStorage storage) {
 		PackMirror mirror = new PackMirror(storage);
 		return retained -> {
-			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-			if (active != null && active.manifest != null) {
-				if (HashUtils.isSha1(active.manifestSha1)) {
-					retained.optional(HashUtils.normalizeSha1(active.manifestSha1), -1, "active generation policy");
+			ActiveState active = storage.activeState();
+			if (active != null && active.manifest() != null) {
+				if (HashUtils.isSha1(active.manifestSha1())) {
+					retained.optional(HashUtils.normalizeSha1(active.manifestSha1()), -1, "active generation policy");
 				}
-				retainGeneration(
-						ContentTree.fromManifest(GroupManifestValidator.validate(active.manifest)), retained,
-						"active generation content");
+				retainGeneration(ContentTree.fromManifest(active.manifest()), retained, "active generation content");
 			}
-			if (active != null && HashUtils.isSha1(active.bundleSha1)) {
+			if (active != null && HashUtils.isSha1(active.bundleSha1())) {
 				retained.optional(
-						HashUtils.normalizeSha1(active.bundleSha1), active.bundleSize, "active generated bundle");
+						HashUtils.normalizeSha1(active.bundleSha1()), active.bundleSize(), "active generated bundle");
 			}
 			// Each pack's current head may advertise a waiting track; the hash is the only record, so the object stays pinned.
 			for (String modpackId : mirror.mirroredPackIds()) {
@@ -80,13 +77,27 @@ public final class ClientGenerationStore {
 
 	/** Every installed pack: fetched from a server AND locally consented. A fetch alone is cache; only {@link #hasLocalState} is an install. */
 	public List<String> installedPackIds() throws IOException {
-		return installedPackIds(storage.readActiveState(), storage.selections());
+		return installedPackIds(storage.activePointer(), storage.selections());
 	}
 
-	/** One shared-state read per discovery pass: the active pointer and the selection file are parsed for every pack otherwise. */
+	/** Compatibility overload for callers holding the mutable schema-1 DTO. */
 	public List<String> installedPackIds(
 			ClientStorageJsons.ClientGenerationStateFields activeState,
 			ClientSelectionStore selections) throws IOException {
+		List<String> installed = new ArrayList<>();
+		for (String modpackId : mirror.mirroredPackIds()) {
+			String normalizedModpackId = ModpackId.requireValid(modpackId);
+			if (activeState != null && normalizedModpackId.equals(activeState.modpackId)
+					|| selections.get(normalizedModpackId).isPresent()) {
+				installed.add(modpackId);
+			}
+		}
+		return List.copyOf(installed);
+	}
+
+	/** One shared-state read per discovery pass: the active pointer and the selection file are parsed for every pack otherwise. */
+	public List<String> installedPackIds(ActivePointerView activeState, ClientSelectionStore selections)
+			throws IOException {
 		List<String> installed = new ArrayList<>();
 		for (String modpackId : mirror.mirroredPackIds()) {
 			if (hasLocalState(modpackId, activeState, selections)) installed.add(modpackId);
@@ -100,15 +111,13 @@ public final class ClientGenerationStore {
 	 * review starts. Deactivation keeps the selection, so a deactivated pack is still not a first install; removal forgets both.
 	 */
 	public boolean hasLocalState(String modpackId) throws IOException {
-		return hasLocalState(modpackId, storage.readActiveState(), storage.selections());
+		return hasLocalState(modpackId, storage.activePointer(), storage.selections());
 	}
 
-	private boolean hasLocalState(
-			String modpackId,
-			ClientStorageJsons.ClientGenerationStateFields activeState,
-			ClientSelectionStore selections) throws IOException {
+	private boolean hasLocalState(String modpackId, ActivePointerView activeState, ClientSelectionStore selections)
+			throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) return true;
+		if (activeState != null && normalizedModpackId.equals(activeState.modpackId())) return true;
 		return selections.get(normalizedModpackId).isPresent();
 	}
 
@@ -120,15 +129,15 @@ public final class ClientGenerationStore {
 	 * running a pack has no answer: its files are that pack's.
 	 */
 	public PackOwnedFiles packOwnedFiles() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
-		if (activeState != null && activeState.modpackId != null && !activeState.modpackId.isBlank()) {
+		ActiveState activeState = storage.activeState();
+		if (activeState != null && activeState.modpackId() != null && !activeState.modpackId().isBlank()) {
 			throw new IOException(
-					"This instance runs installed modpack " + activeState.modpackId
+					"This instance runs installed modpack " + activeState.modpackId()
 							+ ", so it cannot generate a pack of its own");
 		}
 		PackOwnedFiles.Builder owned = PackOwnedFiles.builder();
 		StateHistory.addPackHeldRows(storage, owned);
-		for (String modpackId : installedPackIds(activeState, storage.selections())) {
+		for (String modpackId : installedPackIds(storage.activePointer(), storage.selections())) {
 			PackDocument newest = readableNewest(modpackId, activeState);
 			if (newest == null) continue;
 			for (OwnershipLedger.Entry entry : newest.ownershipLedger().entries().values()) {
@@ -136,15 +145,15 @@ public final class ClientGenerationStore {
 			}
 		}
 		addPendingPaths(owned, activeState);
-		if (activeState != null && HashUtils.isSha1(activeState.bundleSha1)) {
-			owned.historic(ModpackPathPolicy.generatedBundlePath(), HashUtils.normalizeSha1(activeState.bundleSha1));
+		if (activeState != null && HashUtils.isSha1(activeState.bundleSha1())) {
+			owned.historic(ModpackPathPolicy.generatedBundlePath(), HashUtils.normalizeSha1(activeState.bundleSha1()));
 		}
 		return owned.build();
 	}
 
-	private PackDocument readableNewest(String modpackId, ClientStorageJsons.ClientGenerationStateFields activeState) {
+	private PackDocument readableNewest(String modpackId, ActiveState activeState) {
 		try {
-			return newestDocument(modpackId, activeState);
+			return newestDocumentState(modpackId, activeState);
 		} catch (IOException | RuntimeException unreadable) {
 			LOGGER.warn(
 					"Modpack {} has no document this instance can read; only the bytes a pack held here stay out of generated packs",
@@ -159,9 +168,7 @@ public final class ClientGenerationStore {
 	 * state is what says which files it may already have put here. The journal is read without setting anything aside,
 	 * since recovery owns it; one that cannot be read leaves out, with a warning, every path any mirrored pack ships.
 	 */
-	private void addPendingPaths(
-			PackOwnedFiles.Builder owned,
-			ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
+	private void addPendingPaths(PackOwnedFiles.Builder owned, ActiveState activeState) throws IOException {
 		Set<String> planned = new TreeSet<>();
 		try {
 			UpdateJournal.Cursor cursor = new UpdateJournal(storage).observe();
@@ -196,59 +203,56 @@ public final class ClientGenerationStore {
 	}
 
 	public Optional<PackDocument> activeDocument() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		return state == null ? Optional.empty() : Optional.of(activeDocument(state));
+		ActiveState state = storage.activeState();
+		return state == null ? Optional.empty() : Optional.of(activeDocumentState(state));
 	}
 
 	/** The active pack's document, refused when the active pack is not {@code modpackId}, as {@link RelayHosting#of} refuses. */
 	public PackDocument activeDocument(String modpackId) throws IOException {
-		return activeDocument(requireActive(storage, modpackId));
+		return activeDocumentState(requireActive(storage, modpackId));
 	}
 
 	/** One build per caller: the pointer's own parse and validation are what the cache answers, and the derived document is cheap enough to rebuild. */
-	private PackDocument activeDocument(ClientStorageJsons.ClientGenerationStateFields state) throws IOException {
-		if (state.manifest != null && HashUtils.isSha1(state.manifestSha1)) {
+	private PackDocument activeDocumentState(ActiveState state) throws IOException {
+		if (state.manifest() != null && HashUtils.isSha1(state.manifestSha1())) {
 			try {
-				GroupManifest manifest = GroupManifestValidator.validate(state.manifest);
-				String policySha1 = HashUtils.normalizeSha1(state.manifestSha1);
+				GroupManifest manifest = state.manifest();
+				String policySha1 = HashUtils.normalizeSha1(state.manifestSha1());
 				Instant createdAt;
-				if (state.createdAt != null && !state.createdAt.isBlank()) {
-					createdAt = Instant.parse(state.createdAt);
+				if (!state.createdAt().isBlank()) {
+					createdAt = Instant.parse(state.createdAt());
 				} else {
-					Optional<JournalEntry> entry = mirror.findMirrorEntry(state.modpackId, state.contentToken);
+					Optional<JournalEntry> entry = mirror.findMirrorEntry(state.modpackId(), state.contentToken());
 					if (entry.isPresent()) {
 						createdAt = entry.get().createdAt();
 					} else {
 						LOGGER.warn(
 								"Active pack {} ({}) has no recorded creation timestamp and no matching journal mirror entry; using unknown creation time",
-								state.modpackId, state.contentToken);
+								state.modpackId(), state.contentToken());
 						createdAt = Instant.EPOCH;
 					}
 				}
-				String waitingMusicSha1 = mirror.advertisedTrack(state.modpackId, state.contentToken, policySha1);
+				String waitingMusicSha1 = mirror.advertisedTrack(state.modpackId(), state.contentToken(), policySha1);
 				return new PackDocument(
-						manifest, state.contentToken, policySha1, createdAt,
-						OwnershipLedger.fromFields(state.ownershipLedger), waitingMusicSha1);
+						manifest, state.contentToken(), policySha1, createdAt, state.ownershipLedger(),
+						waitingMusicSha1);
 			} catch (IOException e) {
 				throw e;
 			} catch (RuntimeException e) {
-				throw new IOException("Client active state could not be reconstructed: " + state.contentToken, e);
+				throw new IOException("Client active state could not be reconstructed: " + state.contentToken(), e);
 			}
 		}
-		return GenerationHistory.load(storage, state.modpackId)
-				.document(
-						mirror.mirrorEntry(state.modpackId, state.contentToken),
-						OwnershipLedger.fromFields(state.ownershipLedger));
+		return GenerationHistory.load(storage, state.modpackId())
+				.document(mirror.mirrorEntry(state.modpackId(), state.contentToken()), state.ownershipLedger());
 	}
 
-	static ClientStorageJsons.ClientGenerationStateFields requireActive(ClientStorage storage, String modpackId)
-			throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		if (state == null || state.modpackId == null || state.modpackId.isBlank()) {
+	static ActiveState requireActive(ClientStorage storage, String modpackId) throws IOException {
+		ActiveState state = storage.activeState();
+		if (state == null || state.modpackId() == null || state.modpackId().isBlank()) {
 			throw new IOException("No active modpack is selected");
 		}
-		if (!state.modpackId.equals(ModpackId.requireValid(modpackId))) {
-			throw new IOException("The active modpack is " + state.modpackId + ", not the shared " + modpackId);
+		if (!state.modpackId().equals(ModpackId.requireValid(modpackId))) {
+			throw new IOException("The active modpack is " + state.modpackId() + ", not the shared " + modpackId);
 		}
 		return state;
 	}
@@ -256,20 +260,25 @@ public final class ClientGenerationStore {
 	/** Reconstructs the active target from the active document and the persisted selection intent, without server access. */
 	public Optional<SelectedModpackTarget> readActiveTarget(ClientPlatform platform) throws IOException {
 		Objects.requireNonNull(platform, "platform");
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		return state == null ? Optional.empty() : Optional.of(resolveActive(state, platform));
+		ActiveState state = storage.activeState();
+		return state == null ? Optional.empty() : Optional.of(resolveActiveState(state, platform));
 	}
 
 	/** The active target resolved under the applied selection's own platform: the exact platform the selection last committed under. */
 	public Optional<SelectedModpackTarget> readActiveTarget() throws IOException {
-		return readActiveTarget(storage.readActiveState());
+		return readActiveTargetState(storage.activeState());
 	}
 
+	/** Compatibility overload for callers holding the mutable schema-1 DTO. */
 	public Optional<SelectedModpackTarget> readActiveTarget(ClientStorageJsons.ClientGenerationStateFields state)
 			throws IOException {
+		return readActiveTargetState(state == null ? null : ClientStateFiles.activeStateFromLegacy(state));
+	}
+
+	public Optional<SelectedModpackTarget> readActiveTargetState(ActiveState state) throws IOException {
 		if (state == null) return Optional.empty();
-		ClientPlatform platform = ClientPlatform.effective(appliedSelection(state, state.modpackId).orElse(null));
-		return Optional.of(resolveActive(state, platform));
+		ClientPlatform platform = ClientPlatform.effective(appliedSelectionState(state).orElse(null));
+		return Optional.of(resolveActiveState(state, platform));
 	}
 
 	/**
@@ -278,24 +287,27 @@ public final class ClientGenerationStore {
 	 * store, which was the applied record before the two meanings split.
 	 */
 	public Optional<SelectionIntent> appliedSelection(String modpackId) throws IOException {
-		return appliedSelection(storage.readActiveState(), modpackId);
+		return appliedSelectionPointer(storage.activePointer(), modpackId);
 	}
 
-	private Optional<SelectionIntent> appliedSelection(
-			ClientStorageJsons.ClientGenerationStateFields state,
-			String modpackId) throws IOException {
+	private Optional<SelectionIntent> appliedSelectionPointer(ActivePointerView state, String modpackId)
+			throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (state == null || !normalizedModpackId.equals(state.modpackId)) return Optional.empty();
-		if (state.selection == null) return storage.selections().get(normalizedModpackId);
-		return Optional.of(state.selection.toIntent());
+		if (state == null || !normalizedModpackId.equals(state.modpackId())) return Optional.empty();
+		if (state.selection() == null) return storage.selections().get(normalizedModpackId);
+		return Optional.of(state.selection());
 	}
 
-	private SelectedModpackTarget resolveActive(
-			ClientStorageJsons.ClientGenerationStateFields state,
-			ClientPlatform platform) throws IOException {
+	private Optional<SelectionIntent> appliedSelectionState(ActiveState state) throws IOException {
+		String normalizedModpackId = ModpackId.requireValid(state.modpackId());
+		if (state.selection() == null) return storage.selections().get(normalizedModpackId);
+		return Optional.of(state.selection());
+	}
+
+	private SelectedModpackTarget resolveActiveState(ActiveState state, ClientPlatform platform) throws IOException {
 		Objects.requireNonNull(platform, "platform");
-		PackDocument document = activeDocument(state);
-		Optional<SelectionIntent> applied = appliedSelection(state, state.modpackId);
+		PackDocument document = activeDocumentState(state);
+		Optional<SelectionIntent> applied = appliedSelectionState(state);
 		return applied.isPresent() ? SelectedModpackTarget.prepare(document, null, applied.get(), platform)
 				: SelectedModpackTarget.prepareDefault(document, platform);
 	}
@@ -314,20 +326,26 @@ public final class ClientGenerationStore {
 
 	/** The newest mirror generation of one pack; its ledger comes from the active pointer, else the head mirror, else a witnessed fold. */
 	public PackDocument newestDocument(String modpackId) throws IOException {
-		return newestDocument(modpackId, storage.readActiveState());
+		return newestDocumentState(modpackId, storage.activeState());
 	}
 
+	/** Compatibility overload for callers holding the mutable schema-1 DTO. */
 	public PackDocument newestDocument(String modpackId, ClientStorageJsons.ClientGenerationStateFields activeState)
 			throws IOException {
+		return newestDocumentState(
+				modpackId, activeState == null ? null : ClientStateFiles.activeStateFromLegacy(activeState));
+	}
+
+	public PackDocument newestDocumentState(String modpackId, ActiveState activeState) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
 		List<JournalEntry> entries = mirror.journalEntries(normalizedModpackId);
 		if (entries.isEmpty()) {
 			throw new IOException("Installed modpack journal mirror is missing: " + normalizedModpackId);
 		}
 		JournalEntry newest = entries.get(entries.size() - 1);
-		if (activeState != null && activeState.modpackId.equals(normalizedModpackId)
-				&& activeState.contentToken.equals(newest.contentToken())) {
-			return document(normalizedModpackId, newest, activeState);
+		if (activeState != null && activeState.modpackId().equals(normalizedModpackId)
+				&& activeState.contentToken().equals(newest.contentToken())) {
+			return documentState(normalizedModpackId, newest, activeState);
 		}
 		GenerationJsons.HeadDocumentFields head = mirror.headDocument(normalizedModpackId);
 		if (head != null && head.contentToken != null && !head.contentToken.isBlank() && head.policySha1 != null
@@ -341,7 +359,7 @@ public final class ClientGenerationStore {
 				// An incomplete or unusable head is not a document; the witnessed fold below is the reconstruction path.
 			}
 		}
-		return document(normalizedModpackId, newest, activeState);
+		return documentState(normalizedModpackId, newest, activeState);
 	}
 
 	/** One mirror generation's document: the entry's policy from the CAS, and the exact active-state ledger when that generation is active, else the mirror replay. */
@@ -370,6 +388,12 @@ public final class ClientGenerationStore {
 			String modpackId,
 			JournalEntry entry,
 			ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
+		return documentState(
+				modpackId, entry, activeState == null ? null : ClientStateFiles.activeStateFromLegacy(activeState));
+	}
+
+	public PackDocument documentState(String modpackId, JournalEntry entry, ActiveState activeState)
+			throws IOException {
 		return GenerationHistory.load(storage, modpackId, activeState).document(entry);
 	}
 
@@ -384,8 +408,9 @@ public final class ClientGenerationStore {
 	}
 
 	String activeToken(String modpackId) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		return state != null && state.modpackId.equals(ModpackId.requireValid(modpackId)) ? state.contentToken : null;
+		ActivePointerView state = storage.activePointer();
+		return state != null && state.modpackId().equals(ModpackId.requireValid(modpackId)) ? state.contentToken()
+				: null;
 	}
 
 }

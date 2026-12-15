@@ -46,12 +46,12 @@ import pl.skidam.automodpack_core.screen.SourceAvailability;
 import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
@@ -359,14 +359,14 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private boolean switchAlreadyApplied(SelectedModpackTarget target) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		ActivePointerView active = storage.activePointer();
 		boolean projectionPresent = active != null
 				&& Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
 		SelectionIntent applied = new ClientGenerationStore(storage)
-				.appliedSelection(active == null ? target.manifest().modpackId() : active.modpackId)
+				.appliedSelection(active == null ? target.manifest().modpackId() : active.modpackId())
 				.orElse(null);
-		return projectionPresent && target.manifest().modpackId().equals(active.modpackId)
-				&& target.document().contentToken().equals(active.contentToken)
+		return projectionPresent && target.manifest().modpackId().equals(active.modpackId())
+				&& target.document().contentToken().equals(active.contentToken())
 				&& Objects.equals(applied, target.selection().intent())
 				&& Objects.equals(ClientPlatform.effective(applied), target.platform());
 	}
@@ -495,8 +495,8 @@ public final class ModpackApply implements AutoCloseable {
 
 	/** The installed bookmark that cuts a preview's journal tail, or the mirror's last entry as the switch flow's fallback. */
 	private String installedToken(String modpackId, boolean mirrorHeadFallback) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		if (state != null && modpackId.equals(state.modpackId)) return state.contentToken;
+		ActivePointerView state = storage.activePointer();
+		if (state != null && modpackId.equals(state.modpackId())) return state.contentToken();
 		return mirrorHeadFallback ? new PackMirror(storage).lastJournalToken(modpackId).orElse("") : "";
 	}
 

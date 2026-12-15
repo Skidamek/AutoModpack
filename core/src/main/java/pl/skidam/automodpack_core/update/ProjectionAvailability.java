@@ -15,6 +15,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 
 /**
@@ -121,7 +122,7 @@ public final class ProjectionAvailability {
 	public static Refusal loadRefusal(ClientStorage storage) throws IOException {
 		Refusal standing = stateStanding(storage.gameDirectory());
 		if (!standing.none()) return standing;
-		return new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null);
+		return new Refusal(storage.activePointer() == null ? "the active state is missing" : null, null);
 	}
 
 	/** What the scan-time gate withheld from a load through the loader API, or none. */
@@ -164,7 +165,7 @@ public final class ProjectionAvailability {
 
 	private static String currentIdentity(ClientStorage storage) {
 		try {
-			ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
+			ActivePointerView state = storage.activePointer();
 			return state == null ? null : identity(state);
 		} catch (IOException e) {
 			LOGGER.error("The active client state cannot be read; not relaunching after recovery", e);
@@ -194,6 +195,10 @@ public final class ProjectionAvailability {
 	private static String identity(ClientStorageJsons.ClientGenerationStateFields state) {
 		return state.modpackId + "|" + state.contentToken + "|"
 				+ UpdateTransaction.digest(state.selection == null ? null : state.selection.toIntent());
+	}
+
+	private static String identity(ActivePointerView state) {
+		return state.modpackId() + "|" + state.contentToken() + "|" + UpdateTransaction.digest(state.selection());
 	}
 
 	private Path expose(String runningMcVersion, String runningLoader) {
@@ -251,5 +256,18 @@ public final class ProjectionAvailability {
 	private static boolean differsIgnoringCase(String required, String running) {
 		return running == null
 				|| !required.trim().toLowerCase(Locale.ROOT).equals(running.trim().toLowerCase(Locale.ROOT));
+	}
+
+	public static boolean isVersionCompatibleManifest(
+			GroupManifest manifest,
+			String runningMcVersion,
+			String runningLoader) {
+		if (manifest == null) return true;
+		boolean mcBlank = blank(manifest.mcVersion());
+		boolean loaderBlank = blank(manifest.loader());
+		if (mcBlank && loaderBlank) return true;
+		if (!mcBlank && differs(manifest.mcVersion(), runningMcVersion)) return false;
+		if (!loaderBlank && differsIgnoringCase(manifest.loader(), runningLoader)) return false;
+		return true;
 	}
 }

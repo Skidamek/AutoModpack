@@ -26,10 +26,11 @@ import pl.skidam.automodpack_core.loader.ModpackLoadSelection;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.ServiceJarIndex;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.ActiveState;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 
 /** Loads an installed modpack projection into the running game without contacting the server. */
@@ -70,13 +71,13 @@ final class ProjectionLoader {
 			PreloadErrors.error(LOGGER, "Not loading the modpack projection because {}", refusal.reason());
 			return;
 		}
-		if (refuseIncompatibleActive(storage.readActiveState())) return;
+		if (refuseIncompatibleActive(storage.activeState())) return;
 		loadModpackMods();
 	}
 
 	void loadSelectedActiveProjection() throws Exception {
 		if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return;
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		ActiveState active = storage.activeState();
 		if (active == null) {
 			LOGGER.warn("Skipping active modpack load after preload because the active state is missing");
 			return;
@@ -95,22 +96,29 @@ final class ProjectionLoader {
 	}
 
 	/** True when the active pack names a game this process cannot run, after telling the player once. */
-	private static boolean refuseIncompatibleActive(ClientStorageJsons.ClientGenerationStateFields active) {
-		if (active == null || active.manifest == null) return false;
+	private static boolean refuseIncompatibleActive(ActiveState active) {
+		if (active == null || active.manifest() == null) return false;
 		Environment installed = Environment.installed();
 		if (installed == null) return false;
-		if (ProjectionAvailability.isVersionCompatible(active.manifest, installed.mcVersion(), installed.loader())) {
+		GroupManifest manifest = active.manifest();
+		if (ProjectionAvailability.isVersionCompatibleManifest(manifest, installed.mcVersion(), installed.loader())) {
 			return false;
 		}
 		LOGGER.warn(
 				"Active modpack {} requires {} ({}); running {} ({}) - skipping modpack load for this boot",
-				packName(active.manifest), active.manifest.mcVersion, active.manifest.loader, installed.mcVersion(),
-				installed.loader());
-		postVersionMismatchNotice(active.manifest);
+				packName(manifest), manifest.mcVersion(), manifest.loader(), installed.mcVersion(), installed.loader());
+		postVersionMismatchNotice(manifest);
 		return true;
 	}
 
 	/** Posts the one translated mismatch notice this boot shows; {@link SessionNotices#postKey} dedupes it per boot. */
+	static void postVersionMismatchNotice(GroupManifest manifest) {
+		if (manifest == null) return;
+		SessionNotices.postKey(
+				VERSION_MISMATCH_TITLE, VERSION_MISMATCH_DESCRIPTION, packName(manifest),
+				formatRequiredVersion(manifest));
+	}
+
 	static void postVersionMismatchNotice(ModpackJsons.CompleteModpackContentFields manifest) {
 		if (manifest == null) return;
 		SessionNotices.postKey(
@@ -119,12 +127,26 @@ final class ProjectionLoader {
 	}
 
 	/** The fatal axes as a player-facing phrase: {@code "Minecraft 1.21.1 (fabric)"}, {@code "Minecraft 1.21.1"}, or {@code "fabric"}. */
+	static String formatRequiredVersion(GroupManifest manifest) {
+		String mcVersion = manifest == null || manifest.mcVersion() == null ? "" : manifest.mcVersion().trim();
+		String loader = manifest == null || manifest.loader() == null ? "" : manifest.loader().trim();
+		if (mcVersion.isEmpty()) return loader;
+		if (loader.isEmpty()) return "Minecraft " + mcVersion;
+		return "Minecraft " + mcVersion + " (" + loader + ")";
+	}
+
 	static String formatRequiredVersion(ModpackJsons.CompleteModpackContentFields manifest) {
 		String mcVersion = manifest == null || manifest.mcVersion == null ? "" : manifest.mcVersion.trim();
 		String loader = manifest == null || manifest.loader == null ? "" : manifest.loader.trim();
 		if (mcVersion.isEmpty()) return loader;
 		if (loader.isEmpty()) return "Minecraft " + mcVersion;
 		return "Minecraft " + mcVersion + " (" + loader + ")";
+	}
+
+	static String packName(GroupManifest manifest) {
+		if (manifest == null) return "";
+		if (manifest.modpackName() != null && !manifest.modpackName().isBlank()) return manifest.modpackName().trim();
+		return manifest.modpackId() == null ? "" : manifest.modpackId();
 	}
 
 	static String packName(ModpackJsons.CompleteModpackContentFields manifest) {

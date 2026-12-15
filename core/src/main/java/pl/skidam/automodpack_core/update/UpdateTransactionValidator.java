@@ -91,9 +91,9 @@ final class UpdateTransactionValidator {
 		if (transaction.plan().packTarget() == null) {
 			throw new IOException("Repair transaction is missing its pinned generation");
 		}
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		if (active == null || !transaction.plan().modpackId().equals(active.modpackId)
-				|| !transaction.plan().packTarget().contentToken().equals(active.contentToken)) {
+		ActivePointerView active = storage.activePointer();
+		if (active == null || !transaction.plan().modpackId().equals(active.modpackId())
+				|| !transaction.plan().packTarget().contentToken().equals(active.contentToken())) {
 			throw new IOException("Repair target is no longer the active installed generation");
 		}
 		SelectedModpackTarget activeTarget;

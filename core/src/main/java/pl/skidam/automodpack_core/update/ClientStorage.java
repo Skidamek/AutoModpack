@@ -28,7 +28,6 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
@@ -243,6 +242,23 @@ public final class ClientStorage {
 		return gameDirectory.resolve(CLIENT_MUTATION_LOCK_FILE).normalize();
 	}
 
+	public Path applyLockFile() {
+		return gameDirectory.resolve(CLIENT_APPLY_LOCK_FILE).normalize();
+	}
+
+	/**
+	 * Runs one update, offline repair, or timeline restore under the single-flight apply lock. The global lock order is
+	 * apply, then mutation, then AppendLog, then object owners, so taking apply while holding only the mutation lock throws.
+	 */
+	public <T> T apply(ClientStorageMutation.Operation<T> operation) throws IOException {
+		Path applyLock = applyLockFile();
+		if (!ClientStorageMutation.holdsLock(applyLock) && ClientStorageMutation.holdsMutationLock(this)) {
+			throw new IllegalStateException(
+					"Lock order violation: the apply lock must be acquired before the mutation lock");
+		}
+		return ClientStorageMutation.run(applyLock, operation);
+	}
+
 	public Path clientConfigFile() {
 		return gameDirectory.resolve(CLIENT_CONFIG_FILE).normalize();
 	}
@@ -258,8 +274,8 @@ public final class ClientStorage {
 
 	public String activeModpackId() {
 		try {
-			ClientStorageJsons.ClientGenerationStateFields state = readActiveState();
-			return state == null || state.modpackId == null ? "" : state.modpackId;
+			ActivePointerView state = activePointer();
+			return state == null ? "" : state.modpackId();
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot read client active state", e);
 		}
@@ -267,7 +283,7 @@ public final class ClientStorage {
 
 	public String pendingInstallId() {
 		try {
-			String id = stateFiles.read().pendingInstall;
+			String id = stateFiles.pendingInstall();
 			return id == null ? "" : id;
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot read client pending install state", e);
@@ -279,12 +295,11 @@ public final class ClientStorage {
 			clearPendingInstall();
 			return;
 		}
-		stateFiles.update(fields -> fields.pendingInstall = modpackId);
+		stateFiles.writePendingInstall(modpackId);
 	}
 
 	public void clearPendingInstall() throws IOException {
-		if (pendingInstallId().isBlank()) return;
-		stateFiles.update(fields -> fields.pendingInstall = "");
+		stateFiles.clearPendingInstall();
 	}
 
 	public Path fileCacheFile() {
@@ -384,11 +399,7 @@ public final class ClientStorage {
 
 	/** The pack's overlay rows, each answer pointing into CAS; empty when none was persisted. */
 	public List<ClientOverlaySnapshot.Row> readOverlayRows(String modpackId) throws IOException {
-		List<ClientStorageJsons.OverlayRowFields> fields = stateFiles.read().overlays
-				.getOrDefault(ModpackId.requireValid(modpackId), List.of());
-		List<ClientOverlaySnapshot.Row> rows = new ArrayList<>(fields.size());
-		for (ClientStorageJsons.OverlayRowFields row : fields) rows.add(ClientStateFiles.row(row));
-		return rows;
+		return stateFiles.overlayRows(modpackId);
 	}
 
 	/**
@@ -401,21 +412,17 @@ public final class ClientStorage {
 			Collection<ClientOverlaySnapshot.Key> removals) throws IOException {
 		String pack = ModpackId.requireValid(modpackId);
 		if (puts.isEmpty() && removals.isEmpty()) return;
-		ClientStorageMutation.run(this, () -> {
+		stateFiles.mutate(state -> {
 			Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> rows = new TreeMap<>(
 					ClientOverlaySnapshot.Key.ORDER);
-			for (ClientOverlaySnapshot.Row row : readOverlayRows(pack)) rows.put(row.key(), row);
+			for (ClientOverlaySnapshot.Row row : state.overlays.getOrDefault(pack, List.of())) rows.put(row.key(), row);
 			Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> before = new HashMap<>(rows);
 			for (ClientOverlaySnapshot.Key key : removals) rows.remove(key);
 			for (ClientOverlaySnapshot.Row row : puts) rows.put(row.key(), row);
 			// An unchanged answer set pays no durable write: reconcile runs before every plan.
 			if (rows.equals(before)) return null;
-			List<ClientStorageJsons.OverlayRowFields> written = new ArrayList<>(rows.size());
-			for (ClientOverlaySnapshot.Row row : rows.values()) written.add(ClientStateFiles.fields(row));
-			stateFiles.update(fields -> {
-				if (written.isEmpty()) fields.overlays.remove(pack);
-				else fields.overlays.put(pack, written);
-			});
+			if (rows.isEmpty()) state.overlays.remove(pack);
+			else state.overlays.put(pack, new ArrayList<>(rows.values()));
 			return null;
 		});
 	}
@@ -436,8 +443,11 @@ public final class ClientStorage {
 	/** Forgets every overlay row of one pack: the player's edits leave with the pack's history. */
 	public void clearOverlay(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (!stateFiles.read().overlays.containsKey(normalizedModpackId)) return;
-		stateFiles.update(fields -> fields.overlays.remove(normalizedModpackId));
+		if (!stateFiles.overlayPackIds().contains(normalizedModpackId)) return;
+		stateFiles.mutate(state -> {
+			state.overlays.remove(normalizedModpackId);
+			return null;
+		});
 	}
 
 	public String overlayDigest(String modpackId) throws IOException {
@@ -471,21 +481,22 @@ public final class ClientStorage {
 			GeneratedCopyLegacyImport.migrate(this);
 			// A dropped instance takes its in-memory copies with it; the reopened one starts from what the files say.
 			clientConfig.adoptFromDisk();
-			// Republished on every open, not only when missing: another instance sharing this data root collects against
-			// it, and a receipt left by an older build or an interrupted path may name too little. Receipt: 94ms for a
-			// 200-snapshot timeline over 200 mirror generations (ClientObjectStoreTest), and unchanged bytes skip the write.
-			try {
-				ClientStateJournal.warmReceipt(this);
-				ClientObjectStore.publishOwnership(this);
-			} catch (IOException e) {
-				// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
-				// publish only makes the next collection refuse to run - it must never cost the game its boot.
-				LOGGER.error(
-						"Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}",
-						gameDirectory, e.getMessage(), e);
-			}
 			return null;
 		});
+		// Republished on every open, not only when missing: another instance sharing this data root collects against
+		// it, and a receipt left by an older build or an interrupted path may name too little. Receipt: 94ms for a
+		// 200-snapshot timeline over 200 mirror generations (ClientObjectStoreTest), and unchanged bytes skip the write.
+		// The receipt scan runs lock-free and acquires only object-owners.lock after its snapshot.
+		try {
+			ClientStateJournal.warmReceipt(this);
+			ClientObjectStore.publishOwnership(this);
+		} catch (IOException e) {
+			// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
+			// publish only makes the next collection refuse to run - it must never cost the game its boot.
+			LOGGER.error(
+					"Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}",
+					gameDirectory, e.getMessage(), e);
+		}
 	}
 
 	/**
@@ -502,16 +513,33 @@ public final class ClientStorage {
 
 			@Override
 			public GroupManifest latest(String modpackId) throws IOException {
-				ClientStorageJsons.ClientGenerationStateFields active = readActiveState();
+				ActiveState active = activeState();
 				if (!Files.exists(historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS) && active != null
-						&& modpackId.equals(active.modpackId) && active.manifest != null) {
-					return GroupManifestValidator.validate(active.manifest);
+						&& modpackId.equals(active.modpackId()) && active.manifest() != null) {
+					return active.manifest();
 				}
 				return generations.newestDocument(modpackId, null).manifest();
 			}
 		};
 	}
 
+	public StateSnapshot stateSnapshot() throws IOException {
+		return stateFiles.snapshot();
+	}
+
+	public ActivePointerView activePointer() throws IOException {
+		return stateFiles.activePointer();
+	}
+
+	public ActiveState activeState() throws IOException {
+		return stateFiles.activeState();
+	}
+
+	public long stateRevision() throws IOException {
+		return stateFiles.revision();
+	}
+
+	/** Compatibility copy of the active state as a mutable DTO; internal reads use {@link #activeState()} or {@link #activePointer()}. */
 	public ClientStorageJsons.ClientGenerationStateFields readActiveState() throws IOException {
 		return stateFiles.readActive();
 	}
@@ -520,15 +548,26 @@ public final class ClientStorage {
 		stateFiles.writeActive(pointer);
 	}
 
+	/** One atomic state commit for an update: the active pointer and cleared pending install land together. */
+	public void writeActiveStateClearingPending(ActivePointer pointer) throws IOException {
+		stateFiles.writeActiveAndClearPending(pointer);
+	}
+
 	/** The generated bundle the active pointer runs, or null when it runs none. */
 	public UpdatePlan.NestedCopy activeBundle() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields active = readActiveState();
-		if (active == null || !HashUtils.isSha1(active.bundleSha1)) return null;
-		return new UpdatePlan.NestedCopy(ModpackPathPolicy.generatedBundlePath(), active.bundleSha1, active.bundleSize);
+		ActivePointerView active = activePointer();
+		if (active == null || !HashUtils.isSha1(active.bundleSha1())) return null;
+		return new UpdatePlan.NestedCopy(
+				ModpackPathPolicy.generatedBundlePath(), active.bundleSha1(), active.bundleSize());
 	}
 
 	public void clearActiveState() throws IOException {
 		stateFiles.clearActive();
+	}
+
+	/** One atomic state commit for a removal or deactivation: the active pointer and pending install clear together. */
+	public void clearActiveStateClearingPending() throws IOException {
+		stateFiles.clearActiveAndPending();
 	}
 
 	public boolean isDetached(String modpackId) throws IOException {
@@ -547,7 +586,7 @@ public final class ClientStorage {
 		validateWithin(
 				clientDirectory, activeDirectory, legacyIncomingDirectory(), legacyBackupDirectory(),
 				historyDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(),
-				runtimeFile(), transactionFile(), mutationLockFile());
+				runtimeFile(), transactionFile(), mutationLockFile(), applyLockFile());
 		validateWithin(
 				dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(),
 				stagingDirectory(), modpackContentTempFile(), journalTempFile(), knownHostsFile(), knownHostsLockFile(),

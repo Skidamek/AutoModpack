@@ -64,45 +64,55 @@ public final class ProjectionOwnership {
 	 * because the restored tree is not the head the next join would sync to.
 	 */
 	boolean reconcileActiveClaim(InstanceTree target) throws IOException {
+		return reconcileActiveClaim(target, false);
+	}
+
+	boolean reconcileActiveClaim(InstanceTree target, boolean clearPending) throws IOException {
 		InstanceTree.LiveIdentity identity = target.identity();
-		ClientStorageJsons.ClientGenerationStateFields current = storage.readActiveState();
+		ActiveState current = storage.activeState();
 		String modpackId = identity.activeModpackId();
-		if (modpackId.isEmpty()) return clearActivePointer(current);
+		if (modpackId.isEmpty()) return clearActivePointer(current, clearPending);
 		if (!generations.hasLocalState(modpackId)) {
 			LOGGER.info(
 					"Timeline restore names {} but this client no longer claims it; clearing the active pointer",
 					modpackId);
-			return clearActivePointer(current);
+			return clearActivePointer(current, clearPending);
 		}
 		PackDocument document = snapshotDocument(modpackId, identity.contentToken());
 		if (document == null) {
 			LOGGER.warn(
 					"Timeline restore cannot rebuild the {} generation {}; clearing the active pointer so it cannot describe another tree",
 					modpackId, identity.contentToken());
-			return clearActivePointer(current);
+			return clearActivePointer(current, clearPending);
 		}
 		SelectionIntent applied = appliedSelection(identity, modpackId);
-		if (current != null && modpackId.equals(current.modpackId)
-				&& document.contentToken().equals(current.contentToken) && current.detached && current.selection != null
-				&& current.selection.toIntent().equals(applied)) {
+		if (current != null && modpackId.equals(current.modpackId())
+				&& document.contentToken().equals(current.contentToken()) && current.detached()
+				&& current.selection() != null && current.selection().equals(applied)) {
+			if (clearPending) storage.clearPendingInstall();
 			return false;
 		}
 		unprotectProjection();
 		InstanceTree.TrackedFile bundle = target
 				.file(UpdatePlan.Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath());
-		storage.writeActiveState(
-				new ActivePointer(
-						document, applied,
-						bundle == null ? null
-								: new UpdatePlan.NestedCopy(
-										ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
-						ActivePointer.Detachment.DETACHED));
+		ActivePointer pointer = new ActivePointer(
+				document, applied,
+				bundle == null ? null
+						: new UpdatePlan.NestedCopy(
+								ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
+				ActivePointer.Detachment.DETACHED);
+		if (clearPending) storage.writeActiveStateClearingPending(pointer);
+		else storage.writeActiveState(pointer);
 		return true;
 	}
 
-	private boolean clearActivePointer(ClientStorageJsons.ClientGenerationStateFields current) throws IOException {
-		if (current == null) return false;
-		storage.clearActiveState();
+	private boolean clearActivePointer(ActiveState current, boolean clearPending) throws IOException {
+		if (current == null) {
+			if (clearPending) storage.clearPendingInstall();
+			return false;
+		}
+		if (clearPending) storage.clearActiveStateClearingPending();
+		else storage.clearActiveState();
 		return true;
 	}
 
@@ -158,7 +168,7 @@ public final class ProjectionOwnership {
 	 * of leaving a half-owned projection behind.
 	 */
 	public void reconcile() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		ActivePointerView active = storage.activePointer();
 		if (active == null) return;
 		Path activeDirectory = storage.activeDirectory();
 		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS)) return;
@@ -167,7 +177,7 @@ public final class ProjectionOwnership {
 					"Leaving the active projection as it is: the managed root is a symbolic link: {}", activeDirectory);
 			return;
 		}
-		if (active.detached) unprotectProjection();
+		if (active.detached()) unprotectProjection();
 		else resealProjection();
 	}
 

@@ -127,19 +127,12 @@ final class ClientStateLegacyImport {
 			DurableFiles.setAside(legacySelections, "Legacy rc.7 client group selections", unusable);
 		}
 
-		ClientStorageJsons.ClientStateFields state = files.read();
-		boolean changed = false;
-
 		ClientStorageJsons.ClientGenerationStateFields active = Durable
 				.unique(
 						legacyActive, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
 						ClientStateFiles::validatedActive)
 				.readUnlocked()
 				.orElse(null);
-		if (active != null && state.active == null) {
-			state.active = active;
-			changed = true;
-		}
 		SelectionJsons.ClientSelectionStoreFields selections = Durable.rebuildable(
 				legacySelections, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", fields -> {
 					if (fields.schemaVersion != 2) {
@@ -148,32 +141,14 @@ final class ClientStateLegacyImport {
 					}
 					return fields;
 				}).readUnlocked().orElse(null);
-		if (selections != null && selections.selections != null) {
-			for (var entry : selections.selections.entrySet()) {
-				if (ModpackId.isValid(entry.getKey()) && entry.getValue() != null
-						&& !state.selections.containsKey(entry.getKey())) {
-					state.selections.put(entry.getKey(), entry.getValue());
-					changed = true;
-				}
-			}
-		}
 		ClientStorageJsons.RelayConsentFields relay = Durable
 				.rebuildable(legacyRelay, ClientStorageJsons.RelayConsentFields.class, "Relay consent")
 				.readUnlocked()
 				.orElse(null);
-		if (relay != null && relay.modpackIds != null) {
-			for (String id : relay.modpackIds) {
-				if (ModpackId.isValid(id) && state.relayedPacks.add(id)) changed = true;
-			}
-		}
 		ClientConfigJsons.PendingInstallFields pending = ConfigTools
 				.read(legacyPending, ClientConfigJsons.PendingInstallFields.class)
 				.orElse(null);
-		if (pending != null && pending.modpackId != null && !pending.modpackId.isBlank()
-				&& state.pendingInstall.isBlank()) {
-			state.pendingInstall = pending.modpackId;
-			changed = true;
-		}
+		List<LegacyOverlayRow> overlayRows = new ArrayList<>();
 		for (Path overlayJson : overlayFiles) {
 			if (!Files.isRegularFile(overlayJson, LinkOption.NOFOLLOW_LINKS)) continue;
 			String fileName = overlayJson.getFileName().toString();
@@ -185,13 +160,15 @@ final class ClientStateLegacyImport {
 						.orElse(null);
 				if (overlay != null && overlay.deletedPaths != null && !overlay.deletedPaths.isEmpty()) {
 					for (String path : overlay.deletedPaths) {
-						changed |= putLegacyRow(
-								state, packId, new ClientOverlaySnapshot.Row(
-										LogicalPath.normalize(path), "", -1, ClientOverlaySnapshot.REMOVED));
+						overlayRows.add(
+								new LegacyOverlayRow(
+										packId, new ClientOverlaySnapshot.Row(
+												LogicalPath.normalize(path), "", -1, ClientOverlaySnapshot.REMOVED)));
 					}
 				}
 			}
 		}
+		List<LegacyCompaction> compactionReceipts = new ArrayList<>();
 		for (Path compaction : compactionFiles) {
 			String packId = compaction.getParent().getFileName().toString();
 			if (!ModpackId.isValid(packId)) continue;
@@ -200,9 +177,14 @@ final class ClientStateLegacyImport {
 							compaction, ClientStorageJsons.ClientCompactionReceiptFields.class, "Compaction receipt")
 					.readUnlocked()
 					.orElse(null);
-			if (receipt != null && !state.compactionReceipts.containsKey(packId)) {
-				state.compactionReceipts.put(packId, receipt);
-				changed = true;
+			if (receipt != null) {
+				String receiptPack = ModpackId.isValid(receipt.modpackId) ? receipt.modpackId : packId;
+				compactionReceipts.add(
+						new LegacyCompaction(
+								packId,
+								new StateCompactionReceipt(
+										receiptPack, receipt.boundarySeq, receipt.compactedAt,
+										receipt.reclaimedObjectCount, receipt.reclaimedObjectBytes)));
 			}
 		}
 		List<Path> importedOverlayTrees = new ArrayList<>();
@@ -212,17 +194,53 @@ final class ClientStateLegacyImport {
 			Map<String, ClientStorageJsons.ClientFileRefFields> refs = ingestOverlayTree(storage, overlayTree);
 			importedOverlayTrees.add(overlayTree);
 			for (var ref : refs.entrySet()) {
-				changed |= putLegacyRow(
-						state, packId,
-						new ClientOverlaySnapshot.Row(
-								ref.getKey(), "", -1,
-								new UpdatePlan.FileState(ref.getValue().sha1, ref.getValue().size, true)));
+				overlayRows.add(
+						new LegacyOverlayRow(
+								packId,
+								new ClientOverlaySnapshot.Row(
+										ref.getKey(), "", -1,
+										new UpdatePlan.FileState(ref.getValue().sha1, ref.getValue().size, true))));
 			}
 		}
 
-		if (changed) {
-			ClientStateFiles.normalize(state);
-			files.writeState(state);
+		boolean[] changed = {false};
+		files.mutate(state -> {
+			if (active != null && state.active == null) {
+				ClientStateFiles.setLegacyActive(state, active);
+				changed[0] = true;
+			}
+			if (selections != null && selections.selections != null) {
+				for (var entry : selections.selections.entrySet()) {
+					if (ModpackId.isValid(entry.getKey()) && entry.getValue() != null
+							&& !state.selections.containsKey(entry.getKey())) {
+						state.selections.put(entry.getKey(), entry.getValue().toIntent());
+						changed[0] = true;
+					}
+				}
+			}
+			if (relay != null && relay.modpackIds != null) {
+				for (String id : relay.modpackIds) {
+					if (ModpackId.isValid(id) && state.relayedPacks.add(id)) changed[0] = true;
+				}
+			}
+			if (pending != null && pending.modpackId != null && !pending.modpackId.isBlank()
+					&& state.pendingInstall.isBlank()) {
+				state.pendingInstall = pending.modpackId;
+				changed[0] = true;
+			}
+			for (LegacyOverlayRow entry : overlayRows) {
+				changed[0] |= putLegacyRow(state, entry.packId, entry.row);
+			}
+			for (LegacyCompaction entry : compactionReceipts) {
+				if (!state.compactionReceipts.containsKey(entry.packId)) {
+					state.compactionReceipts.put(entry.packId, entry.receipt);
+					changed[0] = true;
+				}
+			}
+			return null;
+		});
+
+		if (changed[0]) {
 			LOGGER.info("Migrated legacy client state files into {}", files.stateFile());
 		}
 
@@ -241,21 +259,21 @@ final class ClientStateLegacyImport {
 		for (Path compaction : compactionFiles) Files.deleteIfExists(compaction);
 	}
 
+	private record LegacyOverlayRow(String packId, ClientOverlaySnapshot.Row row) {}
+
+	private record LegacyCompaction(String packId, StateCompactionReceipt receipt) {}
+
 	/**
 	 * rc.7 recorded no version an edit was made against, so its rows land as legacy rows; an existing row for the path
 	 * is newer and wins, which keeps a repeated interrupted import from overwriting a capture made since.
 	 */
-	private static boolean putLegacyRow(
-			ClientStorageJsons.ClientStateFields state,
-			String packId,
-			ClientOverlaySnapshot.Row row) {
-		List<ClientStorageJsons.OverlayRowFields> rows = state.overlays
-				.computeIfAbsent(packId, ignored -> new ArrayList<>());
-		for (ClientStorageJsons.OverlayRowFields existing : rows) {
-			if (PathFold.key(existing.path).equals(row.key().foldedPath())) return false;
+	private static boolean putLegacyRow(MutableClientState state, String packId, ClientOverlaySnapshot.Row row) {
+		List<ClientOverlaySnapshot.Row> rows = state.overlays.computeIfAbsent(packId, ignored -> new ArrayList<>());
+		for (ClientOverlaySnapshot.Row existing : rows) {
+			if (PathFold.key(existing.path()).equals(row.key().foldedPath())) return false;
 		}
 		rows = new ArrayList<>(rows);
-		rows.add(ClientStateFiles.fields(row));
+		rows.add(row);
 		state.overlays.put(packId, rows);
 		return true;
 	}

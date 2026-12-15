@@ -26,6 +26,7 @@ public final class StoragePaths {
 	public static final Path CLIENT_TRANSACTION_FILE = CLIENT_DIR.resolve("update-transaction.json");
 	public static final Path CLIENT_REPAIR_FILE = CLIENT_DIR.resolve("repair.json");
 	public static final Path CLIENT_MUTATION_LOCK_FILE = CLIENT_DIR.resolve("mutation.lock");
+	public static final Path CLIENT_APPLY_LOCK_FILE = CLIENT_DIR.resolve("apply.lock");
 
 	/** Legacy pre-consolidation client paths: only read for one-shot rc.1-rc.7 migration and cleanup. */
 	public static final Path LEGACY_CLIENT_ACTIVE_STATE_FILE = CLIENT_DIR.resolve("active-state.json");

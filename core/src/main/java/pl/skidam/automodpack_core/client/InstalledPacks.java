@@ -13,9 +13,10 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.update.ActivePointerView;
+import pl.skidam.automodpack_core.update.ActiveState;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PackMirror;
 
@@ -69,9 +70,9 @@ public final class InstalledPacks {
 
 	public static Catalogue read(ClientStorage storage, ServerNames serverNames) {
 		Throwable[] failure = {null};
-		ClientStorageJsons.ClientGenerationStateFields activeState;
+		ActiveState activeState;
 		try {
-			activeState = storage.readActiveState();
+			activeState = storage.activeState();
 		} catch (IOException | RuntimeException e) {
 			failure[0] = e;
 			activeState = null;
@@ -79,13 +80,14 @@ public final class InstalledPacks {
 		try {
 			ClientSelectionStore selections = storage.selections();
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
+			ActivePointerView activePointer = activeState == null ? null : activeState.pointer();
 			List<String> packIds = failure[0] != null ? new PackMirror(storage).mirroredPackIds()
-					: generations.installedPackIds(activeState, selections);
+					: generations.installedPackIds(activePointer, selections);
 			List<Pack> pending = new ArrayList<>();
 			for (String modpackId : packIds) {
 				PackDocument record;
 				try {
-					record = generations.newestDocument(modpackId, activeState);
+					record = generations.newestDocumentState(modpackId, activeState);
 				} catch (MissingGenerationContentException e) {
 					// The generation's own documents are not on this machine yet. That is what a pack awaiting its
 					// first sync looks like, not broken storage, so the list keeps every pack it could read.
@@ -126,7 +128,7 @@ public final class InstalledPacks {
 
 	/** Installed packs whose saved origin now serves the active pack instead: the leftovers of a republished server. */
 	public static List<Stale> stale(ClientStorage storage, ServerNames serverNames) throws IOException {
-		String activeId = activeId(storage.readActiveState());
+		String activeId = activeId(storage.activeState());
 		if (activeId.isBlank()) return List.of();
 		List<Stale> stale = new ArrayList<>();
 		for (String modpackId : ConnectionStore.staleSameOriginPackIds(storage, activeId)) {
@@ -194,11 +196,11 @@ public final class InstalledPacks {
 		return record.manifest().modpackId();
 	}
 
-	private static boolean detached(ClientStorageJsons.ClientGenerationStateFields activeState, String modpackId) {
-		return activeState != null && activeState.modpackId.equals(modpackId) && activeState.detached;
+	private static boolean detached(ActiveState activeState, String modpackId) {
+		return activeState != null && activeState.modpackId().equals(modpackId) && activeState.detached();
 	}
 
-	private static String activeId(ClientStorageJsons.ClientGenerationStateFields state) {
-		return state == null || state.modpackId == null ? "" : state.modpackId;
+	private static String activeId(ActiveState state) {
+		return state == null || state.modpackId() == null ? "" : state.modpackId();
 	}
 }

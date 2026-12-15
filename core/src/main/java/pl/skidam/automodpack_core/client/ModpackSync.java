@@ -25,12 +25,12 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.update.ActiveState;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.utils.Throwables;
@@ -315,17 +315,18 @@ public final class ModpackSync {
 	 * A pending install is never held back: a launcher switch must be able to install the pack it was switched to.
 	 */
 	private boolean refuseIncompatibleActive() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		if (active == null || active.manifest == null || Environment.installed() == null) return false;
+		ActiveState active = storage.activeState();
+		if (active == null || active.manifest() == null || Environment.installed() == null) return false;
 		Environment environment = Environment.current();
 		if (ProjectionAvailability
-				.isVersionCompatible(active.manifest, environment.mcVersion(), environment.loader())) {
+				.isVersionCompatibleManifest(active.manifest(), environment.mcVersion(), environment.loader())) {
 			return false;
 		}
 		LOGGER.warn(
 				"Active modpack {} requires {} ({}); skipping launch sync and modpack load for this boot",
-				ProjectionLoader.packName(active.manifest), active.manifest.mcVersion, active.manifest.loader);
-		ProjectionLoader.postVersionMismatchNotice(active.manifest);
+				ProjectionLoader.packName(active.manifest()), active.manifest().mcVersion(),
+				active.manifest().loader());
+		ProjectionLoader.postVersionMismatchNotice(active.manifest());
 		return true;
 	}
 
@@ -435,7 +436,7 @@ public final class ModpackSync {
 	public Verdict verdict(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection) throws Exception {
 		String modpackId = target.manifest().modpackId();
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);
-		boolean activeProjectionMissing = storage.readActiveState() == null
+		boolean activeProjectionMissing = storage.activePointer() == null
 				|| !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
 		if (firstInstall || activeProjectionMissing) {
 			return new Verdict(true, firstInstall, activeProjectionMissing, false);

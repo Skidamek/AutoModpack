@@ -55,7 +55,7 @@ public final class GenerationHistory {
 	private final PolicyCatalog policies;
 	private final LedgerFold ledgerFold = new LedgerFold();
 	private List<JournalEntry> entries;
-	private ClientStorageJsons.ClientGenerationStateFields activeState;
+	private ActiveState activeState;
 	private boolean activeStateLoaded;
 	private SelectionIntent desiredSelection;
 	private boolean desiredSelectionLoaded;
@@ -72,14 +72,19 @@ public final class GenerationHistory {
 		return new GenerationHistory(storage, modpackId);
 	}
 
-	static GenerationHistory load(
-			ClientStorage storage,
-			String modpackId,
-			ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
+	static GenerationHistory load(ClientStorage storage, String modpackId, ActiveState activeState) throws IOException {
 		GenerationHistory history = new GenerationHistory(storage, modpackId);
 		history.activeState = activeState;
 		history.activeStateLoaded = true;
 		return history;
+	}
+
+	static GenerationHistory load(
+			ClientStorage storage,
+			String modpackId,
+			ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
+		return load(
+				storage, modpackId, activeState == null ? null : ClientStateFiles.activeStateFromLegacy(activeState));
 	}
 
 	public HistoryView view(String activeModpackId, String activeContentToken, long boundarySeq) throws IOException {
@@ -101,10 +106,10 @@ public final class GenerationHistory {
 
 	public PackDocument document(JournalEntry entry) throws IOException {
 		Objects.requireNonNull(entry, "entry");
-		ClientStorageJsons.ClientGenerationStateFields active = activeState();
-		if (active != null && modpackId.equals(active.modpackId) && active.contentToken != null
-				&& active.contentToken.equals(entry.contentToken())) {
-			return document(entry, OwnershipLedger.fromFields(active.ownershipLedger));
+		ActiveState active = activeState();
+		if (active != null && modpackId.equals(active.modpackId()) && active.contentToken() != null
+				&& active.contentToken().equals(entry.contentToken())) {
+			return document(entry, active.ownershipLedger());
 		}
 		Folded folded = ledgerFold.fold(entry);
 		return document(entry, folded.ledger(), folded.manifest());
@@ -157,19 +162,19 @@ public final class GenerationHistory {
 		return entries;
 	}
 
-	private ClientStorageJsons.ClientGenerationStateFields activeState() throws IOException {
+	private ActiveState activeState() throws IOException {
 		if (!activeStateLoaded) {
-			activeState = storage.readActiveState();
+			activeState = storage.activeState();
 			activeStateLoaded = true;
 		}
 		return activeState;
 	}
 
 	private SelectionIntent appliedSelection() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = activeState();
-		if (state == null || state.modpackId == null || !modpackId.equals(state.modpackId)) return null;
-		if (state.selection == null) return storage.selections().get(modpackId).orElse(null);
-		return state.selection.toIntent();
+		ActiveState state = activeState();
+		if (state == null || state.modpackId() == null || !modpackId.equals(state.modpackId())) return null;
+		if (state.selection() == null) return storage.selections().get(modpackId).orElse(null);
+		return state.selection();
 	}
 
 	private SelectionIntent desiredSelection() throws IOException {
@@ -252,7 +257,7 @@ public final class GenerationHistory {
 
 		private void observe() throws IOException {
 			if (observed) return;
-			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+			ActiveState active = storage.activeState();
 			PendingUpdateView view = PendingUpdateView.observe(storage);
 			ModpackJsons.ModpackContentFields committed = committed(active);
 			// ClientGenerationDiff.observe(OBJECTS) resolves the staged target before its census, so any staged-target
@@ -262,10 +267,10 @@ public final class GenerationHistory {
 			observed = true;
 		}
 
-		private ModpackJsons.ModpackContentFields committed(ClientStorageJsons.ClientGenerationStateFields active) {
+		private ModpackJsons.ModpackContentFields committed(ActiveState active) {
 			if (active == null) return null;
 			try {
-				return new ClientGenerationStore(storage).readActiveTarget(active)
+				return new ClientGenerationStore(storage).readActiveTargetState(active)
 						.map(SelectedModpackTarget::flatTarget)
 						.orElse(null);
 			} catch (IOException unavailable) {

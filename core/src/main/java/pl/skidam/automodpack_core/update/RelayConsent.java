@@ -12,18 +12,10 @@ public final class RelayConsent {
 	private RelayConsent() {}
 
 	public static boolean isRelayed(ClientStorage storage, String modpackId) throws IOException {
-		return storage.stateFiles().read().relayedPacks.contains(ModpackId.requireValid(modpackId));
+		return storage.stateFiles().isRelayed(ModpackId.requireValid(modpackId));
 	}
 
 	public static void setRelayed(ClientStorage storage, String modpackId, boolean relayed) throws IOException {
-		String id = ModpackId.requireValid(modpackId);
-		ClientStorageMutation.run(storage, () -> {
-			if (storage.stateFiles().read().relayedPacks.contains(id) == relayed) return null;
-			storage.stateFiles().update(fields -> {
-				if (relayed) fields.relayedPacks.add(id);
-				else fields.relayedPacks.remove(id);
-			});
-			return null;
-		});
+		storage.stateFiles().putRelayed(ModpackId.requireValid(modpackId), relayed);
 	}
 }

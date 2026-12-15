@@ -111,9 +111,10 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 	/** The root of every overlay row's bytes; unreadable state refuses collection instead of dropping overlay bytes. */
 	static GcRoot root(ClientStorage storage) {
 		return retained -> {
-			for (List<ClientStorageJsons.OverlayRowFields> pack : storage.stateFiles().read().overlays.values()) {
-				for (ClientStorageJsons.OverlayRowFields row : pack) {
-					if (!row.deleted) retained.optional(row.sha1, row.size, "client overlay");
+			for (List<Row> pack : storage.stateSnapshot().overlays().values()) {
+				for (Row row : pack) {
+					UpdatePlan.FileState state = row.state();
+					if (state.regularFile()) retained.optional(state.sha1(), state.size(), "client overlay");
 				}
 			}
 		};

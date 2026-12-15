@@ -469,14 +469,15 @@ public final class InstanceTree {
 	}
 
 	static LiveIdentity observeIdentity(ClientStorage storage) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		ActivePointerView active = storage.activePointer();
 		LauncherVersionSwapper.Versions launcherVersions = LauncherVersionSwapper
 				.currentVersions(storage.gameDirectory());
 		// Overlay tombstones are the player's intent, kept in state.json; only trees from older versions carry them.
 		if (active == null) return new LiveIdentity("", "", false, null, List.of(), launcherVersions);
-		SelectionIntent selection = new ClientGenerationStore(storage).appliedSelection(active.modpackId).orElse(null);
+		SelectionIntent selection = new ClientGenerationStore(storage).appliedSelection(active.modpackId())
+				.orElse(null);
 		return new LiveIdentity(
-				active.modpackId, active.contentToken, active.detached, selection, List.of(), launcherVersions);
+				active.modpackId(), active.contentToken(), active.detached(), selection, List.of(), launcherVersions);
 	}
 
 	boolean sameAs(InstanceTree other) {

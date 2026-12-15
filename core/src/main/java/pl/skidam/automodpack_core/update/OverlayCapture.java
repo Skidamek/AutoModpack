@@ -86,7 +86,7 @@ final class OverlayCapture {
 	 */
 	static void settleLegacyBases(ClientStorage storage) throws IOException {
 		Map<String, List<ClientOverlaySnapshot.Row>> legacy = new TreeMap<>();
-		for (var pack : storage.stateFiles().read().overlays.keySet()) {
+		for (var pack : storage.stateFiles().overlayPackIds()) {
 			for (ClientOverlaySnapshot.Row row : storage.readOverlayRows(pack)) {
 				if (row.baseSha1().isEmpty()) legacy.computeIfAbsent(pack, ignored -> new ArrayList<>()).add(row);
 			}

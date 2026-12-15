@@ -41,10 +41,10 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.GenerationHistory;
 import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -210,8 +210,8 @@ public final class PackWorkspace {
 
 	public PackDocument activeRecord(String modpackId) {
 		try {
-			ClientStorageJsons.ClientGenerationStateFields state = storage().readActiveState();
-			if (state == null || !modpackId.equals(state.modpackId)) return null;
+			ActivePointerView state = storage().activePointer();
+			if (state == null || !modpackId.equals(state.modpackId())) return null;
 			return new ClientGenerationStore(storage()).activeDocument().orElse(null);
 		} catch (IOException | RuntimeException e) {
 			recordDiscoveryFailure(e);
@@ -245,8 +245,8 @@ public final class PackWorkspace {
 
 	public String activeModpackId() {
 		try {
-			ClientStorageJsons.ClientGenerationStateFields state = storage().readActiveState();
-			return state == null || state.modpackId == null ? "" : state.modpackId;
+			ActivePointerView state = storage().activePointer();
+			return state == null || state.modpackId() == null ? "" : state.modpackId();
 		} catch (IOException | RuntimeException e) {
 			recordDiscoveryFailure(e);
 			return "";
@@ -281,8 +281,8 @@ public final class PackWorkspace {
 	}
 
 	public RelayState relayState() throws IOException {
-		var active = storage().readActiveState();
-		String modpackId = active == null || active.modpackId == null ? "" : active.modpackId;
+		ActivePointerView active = storage().activePointer();
+		String modpackId = active == null || active.modpackId() == null ? "" : active.modpackId();
 		boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage(), modpackId);
 		return new RelayState(modpackId, relaying);
 	}
@@ -340,8 +340,8 @@ public final class PackWorkspace {
 		if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Installed modpack journal is missing: " + modpackId);
 		}
-		ClientStorageJsons.ClientGenerationStateFields active = storage().readActiveState();
-		boolean activePack = active != null && active.modpackId.equals(modpackId);
+		ActivePointerView active = storage().activePointer();
+		boolean activePack = active != null && active.modpackId().equals(modpackId);
 		long boundarySeq = activePack
 				? new PackLifecycle(storage()).compactionReceipt(modpackId)
 						.map(PackLifecycle.CompactionReceipt::boundarySeq)
@@ -349,7 +349,7 @@ public final class PackWorkspace {
 				: 0L;
 		GenerationHistory history = GenerationHistory.load(storage(), modpackId);
 		GenerationHistory.HistoryView view = history
-				.view(activePack ? active.modpackId : null, activePack ? active.contentToken : null, boundarySeq);
+				.view(activePack ? active.modpackId() : null, activePack ? active.contentToken() : null, boundarySeq);
 		return new HistoryView(view.journal(), view.currentSeq(), view.restorableSeqs(), activePack);
 	}
 

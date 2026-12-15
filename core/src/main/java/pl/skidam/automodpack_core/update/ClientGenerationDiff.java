@@ -158,7 +158,7 @@ public final class ClientGenerationDiff {
 			Verdict verdict,
 			ModpackJsons.ModpackContentFields target,
 			ModpackJsons.ModpackContentFields installed,
-			ClientStorageJsons.ClientGenerationStateFields active,
+			ActivePointerView active,
 			PlanInputs planInputs,
 			PendingUpdateView pending,
 			Map<FileKey, FileState> files,
@@ -196,7 +196,7 @@ public final class ClientGenerationDiff {
 				Verdict verdict,
 				ModpackJsons.ModpackContentFields target,
 				ModpackJsons.ModpackContentFields installed,
-				ClientStorageJsons.ClientGenerationStateFields active,
+				ActivePointerView active,
 				PendingUpdateView pending) {
 			Builder builder = new Builder();
 			builder.verdict = verdict;
@@ -231,7 +231,7 @@ public final class ClientGenerationDiff {
 			private Verdict verdict;
 			private ModpackJsons.ModpackContentFields target;
 			private ModpackJsons.ModpackContentFields installed;
-			private ClientStorageJsons.ClientGenerationStateFields active;
+			private ActivePointerView active;
 			private PendingUpdateView pending;
 			private PlanInputs planInputs;
 			private Map<FileKey, FileState> files;
@@ -361,7 +361,6 @@ public final class ClientGenerationDiff {
 
 	static Map<String, FileState> readProjection(
 			ClientStorage storage,
-			ClientStorageJsons.ClientGenerationStateFields active,
 			ModpackJsons.ModpackContentFields installed,
 			PendingUpdateView pending) throws IOException {
 		FileCache cache = storage.identity().files;
@@ -492,10 +491,11 @@ public final class ClientGenerationDiff {
 		Objects.requireNonNull(storage, "storage");
 		FileCache cache = storage.identity().files;
 		PlanInputs planInputs = PlanInputs.of(currentConfig);
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		ActiveState activeState = storage.activeState();
+		ActivePointerView active = activeState == null ? null : activeState.pointer();
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
 		ModpackJsons.ModpackContentFields committed = committed(
-				storage, active, mode == Mode.OBJECTS || mode == Mode.VERDICT);
+				storage, activeState, mode == Mode.OBJECTS || mode == Mode.VERDICT);
 		ModpackJsons.ModpackContentFields target = selectedTarget == null ? null : selectedTarget.flatTarget();
 		ModpackJsons.ModpackContentFields installed = pending.installed(committed);
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = target == null ? Map.of()
@@ -514,7 +514,7 @@ public final class ClientGenerationDiff {
 					storage, cache, target, installed, active, planInputs, pending, targetItems, installedItems, files);
 		}
 
-		for (var entry : readProjection(storage, active, installed, pending).entrySet()) {
+		for (var entry : readProjection(storage, installed, pending).entrySet()) {
 			files.put(new FileKey(Root.PROJECTION, entry.getKey()), entry.getValue());
 		}
 		Map<String, FileState> advertised = advertisedLiveFiles(targetItems, installedItems);
@@ -608,7 +608,7 @@ public final class ClientGenerationDiff {
 			FileCache cache,
 			ModpackJsons.ModpackContentFields target,
 			ModpackJsons.ModpackContentFields installed,
-			ClientStorageJsons.ClientGenerationStateFields active,
+			ActivePointerView active,
 			PlanInputs planInputs,
 			PendingUpdateView pending,
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems,
@@ -616,9 +616,8 @@ public final class ClientGenerationDiff {
 			Map<FileKey, FileState> files) throws IOException {
 		boolean projectionPresent = Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
 		boolean projectionUsable = projectionPresent && active != null
-				&& (target.contentToken.isBlank() || target.contentToken.equals(active.contentToken));
-		Map<String, FileState> projection = projectionUsable ? readProjection(storage, active, installed, pending)
-				: Map.of();
+				&& (target.contentToken.isBlank() || target.contentToken.equals(active.contentToken()));
+		Map<String, FileState> projection = projectionUsable ? readProjection(storage, installed, pending) : Map.of();
 		for (var entry : projection.entrySet()) {
 			files.put(new FileKey(Root.PROJECTION, entry.getKey()), entry.getValue());
 		}
@@ -641,11 +640,11 @@ public final class ClientGenerationDiff {
 
 	private static ModpackJsons.ModpackContentFields committed(
 			ClientStorage storage,
-			ClientStorageJsons.ClientGenerationStateFields active,
+			ActiveState active,
 			boolean tolerant) throws IOException {
 		if (active == null) return null;
 		try {
-			return new ClientGenerationStore(storage).readActiveTarget(active)
+			return new ClientGenerationStore(storage).readActiveTargetState(active)
 					.map(SelectedModpackTarget::flatTarget)
 					.orElse(null);
 		} catch (IOException unavailable) {
@@ -854,13 +853,30 @@ public final class ClientGenerationDiff {
 
 	/** Pure: the pointer the target token names holds, every advertised projection name is present and matching, and none is extra. */
 	static Verdict evaluate(
+			ActivePointerView active,
+			ModpackJsons.ModpackContentFields target,
+			Map<FileKey, FileState> files,
+			Map<String, FileState> projection) {
+		return evaluateToken(active == null ? null : active.contentToken(), target, files, projection);
+	}
+
+	/** Compatibility overload for the mutable schema-1 pointer DTO. */
+	static Verdict evaluate(
 			ClientStorageJsons.ClientGenerationStateFields active,
 			ModpackJsons.ModpackContentFields target,
 			Map<FileKey, FileState> files,
 			Map<String, FileState> projection) {
-		if (active == null) return Verdict.UPDATE;
+		return evaluateToken(active == null ? null : active.contentToken, target, files, projection);
+	}
+
+	private static Verdict evaluateToken(
+			String activeContentToken,
+			ModpackJsons.ModpackContentFields target,
+			Map<FileKey, FileState> files,
+			Map<String, FileState> projection) {
+		if (activeContentToken == null) return Verdict.UPDATE;
 		if (target == null || target.list == null) return Verdict.UPDATE;
-		if (!target.contentToken.isBlank() && !target.contentToken.equals(active.contentToken)) return Verdict.UPDATE;
+		if (!target.contentToken.isBlank() && !target.contentToken.equals(activeContentToken)) return Verdict.UPDATE;
 		for (var item : target.list) {
 			if (item == null || item.file == null || item.sha1 == null) return Verdict.UPDATE;
 			FileState observed = files.get(new FileKey(Root.PROJECTION, LogicalPath.normalize(item.file)));

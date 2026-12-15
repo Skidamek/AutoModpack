@@ -22,10 +22,10 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.update.ActiveState;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.PackMirror;
 
 /**
@@ -177,7 +177,7 @@ public final class WorldModpackGuard {
 		Objects.requireNonNull(storage, "client storage");
 		Path stampFile = worldDir.resolve(STAMP_FILE_NAME);
 		try {
-			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+			ActiveState active = storage.activeState();
 			if (active == null) {
 				Files.deleteIfExists(stampFile);
 				return;
@@ -185,10 +185,10 @@ public final class WorldModpackGuard {
 			PackMirror mirror = new PackMirror(storage);
 			WorldStampFields fields = new WorldStampFields();
 			fields.schemaVersion = SCHEMA_VERSION;
-			fields.modpackId = active.modpackId;
+			fields.modpackId = active.modpackId();
 			fields.modpackName = resolveModpackName(active);
-			fields.contentToken = active.contentToken;
-			fields.packSeq = findPackSeq(mirror, active.modpackId, active.contentToken);
+			fields.contentToken = active.contentToken();
+			fields.packSeq = findPackSeq(mirror, active.modpackId(), active.contentToken());
 			fields.updatedAt = Instant.now().toString();
 			DurableFiles.writeAtomic(stampFile, ConfigTools.GSON.toJson(fields).getBytes(StandardCharsets.UTF_8));
 		} catch (IOException | RuntimeException e) {
@@ -209,9 +209,9 @@ public final class WorldModpackGuard {
 		if (read.isEmpty()) return Decision.ALLOW;
 		WorldStamp world = read.get();
 
-		ClientStorageJsons.ClientGenerationStateFields active;
+		ActiveState active;
 		try {
-			active = storage.readActiveState();
+			active = storage.activeState();
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn(
 					"Could not evaluate the world modpack stamp {} because client state is unreadable; allowing the world",
@@ -226,21 +226,21 @@ public final class WorldModpackGuard {
 							resolveSwitchTarget(storage, world)));
 		}
 
-		if (!world.modpackId().equals(active.modpackId)) {
+		if (!world.modpackId().equals(active.modpackId())) {
 			return Decision.warn(
 					new Mismatch(
-							MismatchKind.DIFFERENT_MODPACK, world, active.modpackId, resolveModpackName(active),
-							active.contentToken, -1, resolveSwitchTarget(storage, world)));
+							MismatchKind.DIFFERENT_MODPACK, world, active.modpackId(), resolveModpackName(active),
+							active.contentToken(), -1, resolveSwitchTarget(storage, world)));
 		}
 
-		if (world.contentToken().equals(active.contentToken)) return Decision.ALLOW;
-		long currentSeq = findPackSeq(new PackMirror(storage), active.modpackId, active.contentToken);
+		if (world.contentToken().equals(active.contentToken())) return Decision.ALLOW;
+		long currentSeq = findPackSeq(new PackMirror(storage), active.modpackId(), active.contentToken());
 		boolean forward = world.packSeq() >= 0 && currentSeq >= 0 && currentSeq > world.packSeq();
 		if (forward) return Decision.ALLOW;
 		return Decision.warn(
 				new Mismatch(
-						MismatchKind.OLDER_GENERATION, world, active.modpackId, resolveModpackName(active),
-						active.contentToken, currentSeq, resolveSwitchTarget(storage, world)));
+						MismatchKind.OLDER_GENERATION, world, active.modpackId(), resolveModpackName(active),
+						active.contentToken(), currentSeq, resolveSwitchTarget(storage, world)));
 	}
 
 	private static SwitchTarget resolveSwitchTarget(ClientStorage storage, WorldStamp world) {
@@ -338,11 +338,12 @@ public final class WorldModpackGuard {
 		return generations.appliedSelection(modpackId).orElse(SelectionIntent.DEFAULTS);
 	}
 
-	private static String resolveModpackName(ClientStorageJsons.ClientGenerationStateFields active) {
-		if (active.manifest != null && active.manifest.modpackName != null && !active.manifest.modpackName.isBlank()) {
-			return active.manifest.modpackName;
+	private static String resolveModpackName(ActiveState active) {
+		if (active.manifest() != null && active.manifest().modpackName() != null
+				&& !active.manifest().modpackName().isBlank()) {
+			return active.manifest().modpackName();
 		}
-		return active.modpackId == null ? "" : active.modpackId;
+		return active.modpackId() == null ? "" : active.modpackId();
 	}
 
 	private static long findPackSeq(PackMirror mirror, String modpackId, String contentToken) {

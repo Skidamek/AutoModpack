@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -29,6 +30,8 @@ public final class ClientStorageMutation {
 		jvmLock.lock();
 		try {
 			if (jvmLock.getHoldCount() > 1) return operation.run();
+			Path parent = path.getParent();
+			if (parent != null) Files.createDirectories(parent);
 			try (FileChannel channel = FileChannel
 					.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 					FileLock ignored = channel.lock()) {
@@ -39,6 +42,15 @@ public final class ClientStorageMutation {
 		} finally {
 			jvmLock.unlock();
 		}
+	}
+
+	static boolean holdsLock(Path lockFile) {
+		ReentrantLock jvmLock = JVM_LOCKS.get(lockFile.toAbsolutePath().normalize());
+		return jvmLock != null && jvmLock.isHeldByCurrentThread();
+	}
+
+	static boolean holdsMutationLock(ClientStorage storage) {
+		return holdsLock(storage.mutationLockFile());
 	}
 
 	static <V> V held(ClientStorage storage, Class<V> type) {
