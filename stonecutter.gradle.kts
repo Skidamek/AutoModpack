@@ -299,6 +299,8 @@ val oneJarTask =
 		buildMode.set(automodpackBuildMode)
 		zstdVersion.set(versionProperty("versionZstdJni"))
 		outerJar.set(universalOuterJar())
+		resourcesDirectory.set(layout.projectDirectory.dir("src/main/resources"))
+		langBundle.set(packLangBundle.flatMap { it.outputDirectory.file("assets/automodpack/lang.zst") })
 		implJars.set(targetImplJarPaths)
 		implJarFiles.from(targetImplJarPaths.map { paths -> paths.values.toList() })
 		// The Minecraft versions each target covers (its group's publish_versions, exact or ~
@@ -323,6 +325,7 @@ val oneJarTask =
 			},
 		)
 		oneJar.set(layout.projectDirectory.file("merged/$modName-$modVersion.jar"))
+		dependsOn(packLangBundle)
 		dependsOn(":loader-universal:shadowJar")
 		dependsOn(selectedTargets.map { ":$it:${targetImplProducerTaskName(it)}" })
 		if (automodpackBuildMode.get() == "autotest") {

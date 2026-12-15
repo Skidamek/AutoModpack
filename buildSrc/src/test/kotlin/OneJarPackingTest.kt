@@ -1,5 +1,6 @@
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.assertThrows
@@ -17,6 +18,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarFile
 import java.util.jar.JarInputStream
@@ -26,6 +28,7 @@ import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 class OneJarPackingTest {
     @Test
@@ -209,6 +212,113 @@ class OneJarPackingTest {
                 assertArrayEquals(normalizeImplClass(classBytes), inner.readBytes())
             }
         }
+    }
+
+    @Test
+    fun solidPackerSkipsLooseLocaleJsonBeforeReadingItsBytes(@TempDir dir: Path) {
+        val classBytes = classWithDebugAndSemantics()
+        val payload = "loose locale payload that must never be inflated".toByteArray(StandardCharsets.UTF_8)
+        val jar = ByteArrayOutputStream()
+        ZipOutputStream(jar).use { output ->
+            output.putNextEntry(ZipEntry("sample/Example.class"))
+            output.write(classBytes)
+            output.closeEntry()
+            val stored =
+                ZipEntry("assets/automodpack/lang/en_us.json").apply {
+                    method = ZipEntry.STORED
+                    size = payload.size.toLong()
+                    compressedSize = payload.size.toLong()
+                    crc = CRC32().apply { update(payload) }.value
+                }
+            output.putNextEntry(stored)
+            output.write(payload)
+            output.closeEntry()
+            output.putNextEntry(ZipEntry("after.txt"))
+            output.write("after".toByteArray(StandardCharsets.UTF_8))
+            output.closeEntry()
+        }
+        val corrupted = jar.toByteArray()
+        val payloadStart = indexOf(corrupted, payload)
+        assertTrue(payloadStart >= 0)
+        corrupted[payloadStart] = (corrupted[payloadStart].toInt() xor 0x01).toByte()
+        val targetJar = dir.resolve("target.jar")
+        Files.write(targetJar, corrupted)
+        val packed =
+            SolidPacker(NormalizedEntryCache()).pack(
+                listOf(TargetImplSource.Target("1.20.1-fabric", targetJar.toFile(), listOf("1.20.1"))),
+            )
+        assertTrue(packed.paths.contains("sample/Example.class"))
+        assertTrue(packed.paths.contains("after.txt"))
+        assertFalse(packed.paths.any { it.startsWith("assets/") })
+    }
+
+    @Test
+    fun sharedNormalizationCachePacksIdenticalSolidAndManifest(@TempDir dir: Path) {
+        val classBytes = classWithDebugAndSemantics()
+        val innerJar = ByteArrayOutputStream()
+        ZipOutputStream(innerJar).use { jar ->
+            jar.putNextEntry(ZipEntry("sample/Example.class"))
+            jar.write(classBytes)
+            jar.closeEntry()
+            jar.putNextEntry(ZipEntry("inner.txt"))
+            jar.write("inner".toByteArray(StandardCharsets.UTF_8))
+            jar.closeEntry()
+        }
+        val outerJar = ByteArrayOutputStream()
+        ZipOutputStream(outerJar).use { jar ->
+            jar.putNextEntry(ZipEntry("sample/Example.class"))
+            jar.write(classBytes)
+            jar.closeEntry()
+            jar.putNextEntry(ZipEntry("META-INF/jars/Inner.jar"))
+            jar.write(innerJar.toByteArray())
+            jar.closeEntry()
+        }
+        val targets =
+            listOf("1.20.1-fabric", "1.21.1-fabric", "26.4-fabric").mapIndexed { index, id ->
+                val targetJar = ByteArrayOutputStream()
+                ZipOutputStream(targetJar).use { jar ->
+                    jar.putNextEntry(ZipEntry("sample/Example.class"))
+                    jar.write(classBytes)
+                    jar.closeEntry()
+                    jar.putNextEntry(ZipEntry("META-INF/jars/Outer.jar"))
+                    jar.write(outerJar.toByteArray())
+                    jar.closeEntry()
+                }
+                val file = dir.resolve("target-$index.jar")
+                Files.write(file, targetJar.toByteArray())
+                TargetImplSource.Target(id, file.toFile(), listOf(id.substringBeforeLast('-')))
+            }
+        val sharedCache = NormalizedEntryCache()
+        SolidPacker(sharedCache).pack(targets)
+        val packedWithSharedCache = SolidPacker(sharedCache).pack(targets)
+        val packedWithFreshCache = SolidPacker(NormalizedEntryCache()).pack(targets)
+        assertArrayEquals(packedWithFreshCache.solidBytes, packedWithSharedCache.solidBytes)
+        assertArrayEquals(packedWithFreshCache.manifestBytes, packedWithSharedCache.manifestBytes)
+    }
+
+    @Test
+    fun directoryAssetSourceSkipsLooseLocaleJsonAndAddsThePackedBundle(@TempDir dir: Path) {
+        val resources = dir.resolve("resources")
+        val looseLocale = resources.resolve("assets/automodpack/lang/en_us.json")
+        Files.createDirectories(looseLocale.parent)
+        Files.writeString(looseLocale, "{\"k\":\"v\"}")
+        val texture = resources.resolve("assets/automodpack/texture.png")
+        Files.write(texture, "png".toByteArray(StandardCharsets.UTF_8))
+        val bundle = dir.resolve("lang.zst")
+        Files.write(bundle, "frame".toByteArray(StandardCharsets.UTF_8))
+        val assets = DirectoryAssetSource(resources.toFile(), bundle.toFile()).canonicalAssets()
+        assertEquals(setOf("assets/automodpack/texture.png", "assets/automodpack/lang.zst"), assets.keys)
+        assertArrayEquals("frame".toByteArray(StandardCharsets.UTF_8), assets.getValue("assets/automodpack/lang.zst"))
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        outer@ for (index in 0..haystack.size - needle.size) {
+            for (offset in needle.indices) {
+                if (haystack[index + offset] != needle[offset]) continue@outer
+            }
+            return index
+        }
+        return -1
     }
 
     @Test

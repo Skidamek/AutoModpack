@@ -41,6 +41,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.withType<Jar>().configureEach {
 	inputs.property("automodpackBuildMode", automodpackBuildMode)
+	exclude("assets/**")
 	if (!isAutotestBuild) {
 		exclude(
 			"pl/skidam/automodpack/client/autotest/**",
@@ -63,8 +64,9 @@ if (langBundle != null) {
 	}
 }
 
-tasks.named("processResources").configure {
+tasks.named<ProcessResources>("processResources").configure {
 	inputs.property("automodpackBuildMode", automodpackBuildMode)
+	exclude("assets/automodpack/lang/*.json")
 	if (!isAutotestBuild) {
 		doLast {
 			val cfg =
