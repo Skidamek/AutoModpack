@@ -2,8 +2,10 @@ package pl.skidam.automodpack_core.audio;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -11,6 +13,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
@@ -117,6 +120,79 @@ class NoteBlockSynthTest {
 		assertTrue(rms > 0.02, "render is audible: rms=" + rms);
 		assertTrue(peak >= 0.85 && peak <= 0.90, "peak normalized near 0.89: " + peak);
 		assertTrue(maxSeam < 0.05, "loop seam is near zero: " + maxSeam);
+	}
+
+	@Test
+	void cancellationStopsRenderPromptly() throws IOException {
+		Map<String, NoteBlockSynth.Sample> samples = syntheticSamples();
+		AtomicInteger checks = new AtomicInteger();
+		long started = System.nanoTime();
+		byte[] cancelled;
+		try (InputStream input = Files.newInputStream(scorePath())) {
+			cancelled = NoteBlockSynth.render(input, samples, () -> checks.incrementAndGet() >= 25);
+		}
+		long millis = (System.nanoTime() - started) / 1_000_000L;
+		System.out.printf(Locale.ROOT, "NoteBlockSynth cancel: %d ms, %d checks%n", millis, checks.get());
+		assertNull(cancelled, "a cancelled render returns no PCM");
+		assertTrue(checks.get() >= 25, "render polls the stop flag during synthesis");
+		assertTrue(millis < 1_000L, "cancelled render must stop promptly: " + millis + " ms");
+
+		long preCancelledStart = System.nanoTime();
+		try (InputStream input = Files.newInputStream(scorePath())) {
+			assertNull(NoteBlockSynth.render(input, samples, () -> true));
+		}
+		assertTrue((System.nanoTime() - preCancelledStart) / 1_000_000L < 100L, "pre-cancelled render does no work");
+	}
+
+	@Test
+	void fftPartitionSizeKeepsTheSameConvolutionAcrossBlocks() throws IOException {
+		Map<String, NoteBlockSynth.Sample> samples = syntheticSamples();
+		// 4 s = 128000 frames, longer than the 1<<17 partition's 86273-frame block, so overlap-add spans blocks.
+		byte[] score = multiBlockScore();
+		byte[] baseline;
+		try (InputStream input = new ByteArrayInputStream(score)) {
+			baseline = NoteBlockSynth.render(input, samples, () -> false, 1 << 17);
+		}
+		assertEquals(4 * NoteBlockSynth.OUTPUT_SAMPLE_RATE * 4, baseline.length);
+		for (int fftSize : new int[]{1 << 16, 1 << 18, 1 << 19}) {
+			byte[] other;
+			try (InputStream input = new ByteArrayInputStream(score)) {
+				other = NoteBlockSynth.render(input, samples, () -> false, fftSize);
+			}
+			assertEquals(baseline.length, other.length);
+			double maxDifference = 0.0;
+			for (int i = 0; i < baseline.length; i += 2) {
+				int base = (short) ((baseline[i] & 0xFF) | (baseline[i + 1] << 8));
+				int compared = (short) ((other[i] & 0xFF) | (other[i + 1] << 8));
+				maxDifference = Math.max(maxDifference, Math.abs(base - compared));
+			}
+			System.out.printf(
+					Locale.ROOT, "NoteBlockSynth FFT equivalence 1<<17 vs %d: max LSB delta=%.0f%n", fftSize,
+					maxDifference);
+			assertTrue(maxDifference <= 4.0, "linear convolution equivalence: max LSB delta=" + maxDifference);
+		}
+	}
+
+	private static byte[] multiBlockScore() {
+		byte[] score = new byte[11 + 5];
+		score[0] = 'A';
+		score[1] = 'M';
+		score[2] = 'N';
+		score[3] = 'B';
+		score[4] = 1;
+		score[5] = 0;
+		score[6] = 120;
+		score[7] = 0;
+		score[8] = 4;
+		score[9] = 0;
+		score[10] = 1;
+		int packed = (1 << 9) | (66 << 12);
+		score[11] = (byte) (packed >>> 16);
+		score[12] = (byte) (packed >>> 8);
+		score[13] = (byte) packed;
+		score[14] = 0;
+		score[15] = (byte) 255;
+		return score;
 	}
 
 	private static Map<String, NoteBlockSynth.Sample> syntheticSamples() {

@@ -7,19 +7,25 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.CleanupMode;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
@@ -193,6 +199,163 @@ class WaitingMusicTest {
 		transport.awaitDone();
 		assertEquals(1, transport.fetches.get());
 		WaitingMusic.endRun();
+	}
+
+	@Test
+	void oversizedCachedCasObjectIsRejectedBeforeHashingOrDecoding() throws Exception {
+		ClientStorage storage = storage();
+		byte[] oversized = new byte[(int) StoragePaths.WAITING_MUSIC_MAX_BYTES + 1];
+		oversized[0] = 0x42;
+		String sha1 = HashUtils.sha1(oversized);
+		Path cached = object(storage, sha1);
+		Files.createDirectories(cached.getParent());
+		Files.write(cached, oversized);
+		FileCache.resetComputedHashCount();
+
+		WaitingMusic.Session session = WaitingMusic.bundled(storage, sha1);
+
+		assertEquals(WaitingMusic.Kind.BUNDLED, session.kind(() -> false));
+		assertNull(session.loopFile());
+		assertEquals(0L, FileCache.computedHashCount(), "oversized cached CAS objects are rejected before hashing");
+	}
+
+	@Test
+	void cachedCasTripwireHitAvoidsFullHash() throws Exception {
+		ClientStorage storage = storage();
+		Path cached = object(storage, TRACK_SHA1);
+		Files.createDirectories(cached.getParent());
+		Files.write(cached, TRACK);
+		// A timestamp safely older than the cache clock keeps the named tripwire non-racy.
+		Files.setLastModifiedTime(cached, FileTime.fromMillis(1_600_000_000_000L));
+
+		WaitingMusic.Session first = WaitingMusic.bundled(storage, TRACK_SHA1);
+		assertEquals(WaitingMusic.Kind.LOOP, first.kind(() -> false));
+		WaitingMusic.endRun();
+
+		FileCache.resetComputedHashCount();
+		WaitingMusic.Session second = WaitingMusic.bundled(storage, TRACK_SHA1);
+		assertEquals(WaitingMusic.Kind.LOOP, second.kind(() -> false));
+		assertEquals(cached, second.loopFile());
+		assertEquals(0L, FileCache.computedHashCount(), "a matching CAS tripwire skips the full-file hash");
+	}
+
+	@Test
+	void beginAndEndRunSerializeOnBackgroundLifecycleThread() throws Exception {
+		ClientStorage storage = storage();
+		Path owners = storage.dataLocation().layout().objectOwnersDirectory();
+
+		FakeTransport first = new FakeTransport(TRACK);
+		first.hold();
+		WaitingMusic.Session firstSession = WaitingMusic.start(first, storage, TRACK_SHA1);
+		assertEquals(WaitingMusic.Kind.STREAM, firstSession.kind(() -> false));
+		assertEquals(1L, leaseCount(owners), "the streamed track holds one lease");
+
+		WaitingMusic.endRun();
+		FakeTransport second = new FakeTransport(NEW_TRACK);
+		second.hold();
+		WaitingMusic.Session secondSession = WaitingMusic.start(second, storage, NEW_TRACK_SHA1);
+		assertEquals(WaitingMusic.Kind.STREAM, secondSession.kind(() -> false));
+		assertEquals(1L, leaseCount(owners), "endRun releases the old lease before the next begin acquires its own");
+
+		WaitingMusic.endRun();
+		awaitLeaseCount(owners, 0L);
+		first.release();
+		second.release();
+		first.awaitDone();
+		second.awaitDone();
+	}
+
+	@Test
+	void startThenImmediateEndRunSkipsIoLeaseAndFetch() throws Exception {
+		ClientStorage storage = storage();
+		Path cached = object(storage, TRACK_SHA1);
+		Files.createDirectories(cached.getParent());
+		Files.write(cached, TRACK);
+		FileCache.resetComputedHashCount();
+
+		FakeTransport transport = new FakeTransport(TRACK);
+		WaitingMusic.Session session;
+		synchronized (WaitingMusic.LOCK) {
+			session = WaitingMusic.start(transport, storage, TRACK_SHA1);
+			WaitingMusic.endRun();
+		}
+
+		assertTimeoutPreemptively(
+				Duration.ofSeconds(5), () -> assertEquals(WaitingMusic.Kind.BUNDLED, session.kind(() -> false)),
+				"an ended session must not leave kind() waiting");
+		transport.awaitIdle();
+		assertEquals(0, transport.fetches.get());
+		assertNull(session.loopFile());
+		assertEquals(0L, FileCache.computedHashCount(), "an ended begin skips cached-object hashing");
+		awaitLeaseCount(storage.dataLocation().layout().objectOwnersDirectory(), 0L);
+	}
+
+	@Test
+	void startDoesNotBlockTheCallerOnOwnershipLock() throws Exception {
+		ClientStorage storage = storage();
+		Path lockFile = storage.dataLocation().layout().objectOwnershipLockFile();
+		CountDownLatch locked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		Thread locker = new Thread(() -> {
+			try {
+				FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
+					locked.countDown();
+					try {
+						release.await();
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+						throw new IOException(e);
+					}
+					return null;
+				});
+			} catch (Exception e) {
+				throw new RuntimeException(e);
+			}
+		}, "waiting-music-lock-holder");
+		locker.start();
+		FakeTransport transport = new FakeTransport(NEW_TRACK);
+		transport.hold();
+		try {
+			assertTrue(locked.await(20, TimeUnit.SECONDS), "lock holder started");
+			long started = System.nanoTime();
+			WaitingMusic.Session session = WaitingMusic.start(transport, storage, NEW_TRACK_SHA1);
+			long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
+			assertTrue(
+					elapsedMillis < 500L, "start returned without taking the ownership lock: " + elapsedMillis + " ms");
+			release.countDown();
+			assertEquals(WaitingMusic.Kind.STREAM, session.kind(() -> false));
+		} finally {
+			release.countDown();
+			locker.join(20_000);
+			transport.release();
+			WaitingMusic.endRun();
+		}
+		transport.awaitDone();
+		awaitLeaseCount(storage.dataLocation().layout().objectOwnersDirectory(), 0L);
+	}
+
+	private static long leaseCount(Path owners) throws IOException {
+		if (!Files.isDirectory(owners)) return 0L;
+		try (Stream<Path> files = Files.list(owners)) {
+			return files.filter(path -> path.getFileName().toString().endsWith(".lease")).count();
+		}
+	}
+
+	private static void awaitLeaseCount(Path owners, long expected) throws InterruptedException {
+		long deadline = System.currentTimeMillis() + 20_000;
+		while (System.currentTimeMillis() < deadline) {
+			try {
+				if (leaseCount(owners) == expected) return;
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
+			Thread.sleep(10);
+		}
+		try {
+			assertEquals(expected, leaseCount(owners));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
 	}
 
 	/** A platform-style source: serves the object body with its tap, records every fetch. */

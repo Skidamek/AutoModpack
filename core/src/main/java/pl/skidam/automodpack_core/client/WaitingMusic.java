@@ -47,6 +47,14 @@ import pl.skidam.automodpack_core.utils.Throwables;
 public final class WaitingMusic {
 	private static final Logger LOGGER = LogManager.getLogger(WaitingMusic.class);
 
+	static final Object LOCK = new Object();
+	/**
+	 * Serializes begin validation, lease acquisition, and lease release on one FIFO lane over the shared background
+	 * executor so a render thread never hashes CAS bytes or takes the ownership file lock, and so endRun always
+	 * completes before the next start without owning a permanent thread.
+	 */
+	private static final SerialExecutor LIFECYCLE = new SerialExecutor(DownloadClient.NET_EXECUTOR::execute);
+
 	private static volatile Session current;
 
 	/** The run's live session, or null when no transport owns one; the audio layer reads it at screen open. */
@@ -54,11 +62,16 @@ public final class WaitingMusic {
 		return current;
 	}
 
-	/** Ends the run's session; a later download starts a fresh one. */
+	/** Ends the run's session; a later download starts a fresh one. Lease release is ordered on the lifecycle lane. */
 	public static void endRun() {
-		Session session = current;
-		current = null;
-		if (session != null) session.releaseLease();
+		synchronized (LOCK) {
+			Session session = current;
+			current = null;
+			if (session != null) {
+				session.end();
+				LIFECYCLE.execute(session::releaseLease);
+			}
+		}
 	}
 
 	/** Starts the run's session over a live route: a CAS hit plays at once, a fresh track streams in. */
@@ -73,13 +86,26 @@ public final class WaitingMusic {
 
 	private static Session begin(ClientStorage storage, String advertisedSha1, PackTransport transport) {
 		String sha1 = advertisedSha1 == null ? "" : advertisedSha1.trim().toLowerCase(Locale.ROOT);
-		Session existing = current;
-		if (existing != null && existing.advertisedSha1.equals(sha1)) return existing;
-		if (existing != null) existing.releaseLease();
-		Session session = new Session(storage, sha1);
-		current = session;
-		session.begin(transport);
-		return session;
+		synchronized (LOCK) {
+			Session existing = current;
+			if (existing != null && existing.advertisedSha1.equals(sha1)) return existing;
+			if (existing != null) {
+				existing.end();
+				LIFECYCLE.execute(existing::releaseLease);
+			}
+			Session session = new Session(storage, sha1);
+			current = session;
+			LIFECYCLE.execute(() -> {
+				try {
+					session.begin(transport);
+				} catch (Throwable failure) {
+					LOGGER.warn("Could not start the waiting music session; playing the bundled track", failure);
+					session.completeKind(Kind.BUNDLED);
+					session.releaseLease();
+				}
+			});
+			return session;
+		}
 	}
 
 	public enum Kind {
@@ -96,6 +122,7 @@ public final class WaitingMusic {
 		private volatile byte[] residual;
 		private volatile Path loopFile;
 		private volatile SharedObjectOwnership.Lease musicLease;
+		private volatile boolean ended;
 
 		private Session(ClientStorage storage, String advertisedSha1) {
 			this.storage = storage;
@@ -150,7 +177,7 @@ public final class WaitingMusic {
 							continue;
 						}
 						try {
-							chunk = chunks.poll(1, TimeUnit.SECONDS);
+							chunk = chunks.poll(100, TimeUnit.MILLISECONDS);
 						} catch (InterruptedException e) {
 							Thread.currentThread().interrupt();
 							throw new IOException("The custom waiting music stream was interrupted", e);
@@ -173,20 +200,45 @@ public final class WaitingMusic {
 			kind.complete(value);
 		}
 
+		private void end() {
+			ended = true;
+			completeKind(Kind.BUNDLED);
+		}
+
 		private void begin(PackTransport transport) {
+			synchronized (LOCK) {
+				if (ended || current != this) {
+					completeKind(Kind.BUNDLED);
+					return;
+				}
+			}
 			if (!HashUtils.isSha1(advertisedSha1)) {
 				completeKind(Kind.BUNDLED);
 				return;
 			}
 			Path object = storage.objectFile(advertisedSha1);
 			try {
-				if (Files.isRegularFile(object) && FileIntegrity.matches(object, Files.size(object), advertisedSha1)) {
-					loopFile = object;
-					completeKind(Kind.LOOP);
-					return;
+				if (Files.isRegularFile(object)) {
+					long size = Files.size(object);
+					if (size <= StoragePaths.WAITING_MUSIC_MAX_BYTES
+							&& FileIntegrity.matchesNamed(object, size, advertisedSha1, storage.identity().files)) {
+						synchronized (LOCK) {
+							if (ended || current != this) {
+								completeKind(Kind.BUNDLED);
+								return;
+							}
+							loopFile = object;
+							completeKind(Kind.LOOP);
+						}
+						return;
+					}
 				}
 			} catch (IOException e) {
 				LOGGER.warn("Could not read the cached waiting music object; fetching it again", e);
+			}
+			if (ended || current != this) {
+				completeKind(Kind.BUNDLED);
+				return;
 			}
 			if (transport == null) {
 				completeKind(Kind.BUNDLED);
@@ -199,7 +251,13 @@ public final class WaitingMusic {
 			} catch (IOException e) {
 				LOGGER.warn("Could not pin the waiting music object during fetch", e);
 			}
-			CompletableFuture.runAsync(() -> fetch(transport, object), DownloadClient.NET_EXECUTOR);
+			synchronized (LOCK) {
+				if (ended || current != this) {
+					completeKind(Kind.BUNDLED);
+					return;
+				}
+				CompletableFuture.runAsync(() -> fetch(transport, object), DownloadClient.NET_EXECUTOR);
+			}
 		}
 
 		/** The object fetch streams the advertised track; a verified body is promoted into CAS for every later sync. */
