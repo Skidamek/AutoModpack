@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "active": {
+    "modpackId": "abc1234",
+    "contentToken": "ae6991a37997f5101a8493c7ece15a269930542e",
+    "status": "ACTIVE",
+    "ownershipLedger": {
+      "modpackId": "abc1234",
+      "entries": [
+        {
+          "logicalPath": "mods/example.jar",
+          "historicalHashes": [
+            {
+              "sha1": "8c490ef6f28397c14f13d4e230a661f31ba05b84",
+              "size": 17
+            }
+          ],
+          "historicalGroupIds": [
+            "main"
+          ],
+          "currentStatus": "PRESENT"
+        },
+        {
+          "logicalPath": "shaderpacks/extra.zip",
+          "historicalHashes": [
+            {
+              "sha1": "529a27352f89511d5c50b6824c750edd498d4e96",
+              "size": 12
+            }
+          ],
+          "historicalGroupIds": [
+            "shaders"
+          ],
+          "currentStatus": "PRESENT"
+        }
+      ],
+      "digest": "7ee8253010add4434521434e0f683b9637aa5785"
+    },
+    "manifest": {
+      "modpackId": "abc1234",
+      "modpackName": "Representative Pack",
+      "automodpackVersion": "5.0.0-rc.9",
+      "loader": "fabric",
+      "loaderVersion": "0.16.9",
+      "mcVersion": "1.21.1",
+      "categories": {
+        "core": {
+          "name": "Core",
+          "description": "Core content",
+          "pick": "ANY"
+        }
+      },
+      "groups": {
+        "main": {
+          "name": "Main",
+          "description": "Required pack files",
+          "category": "core",
+          "selection": "REQUIRED",
+          "requires": [],
+          "conflicts": [],
+          "compatiblePlatforms": [],
+          "files": {
+            "mods/example.jar": {
+              "size": "17",
+              "editable": false,
+              "sha1": "8c490ef6f28397c14f13d4e230a661f31ba05b84"
+            }
+          }
+        },
+        "shaders": {
+          "name": "Shaders",
+          "description": "Optional visuals",
+          "category": "core",
+          "selection": "OPTIONAL",
+          "requires": [],
+          "conflicts": [],
+          "compatiblePlatforms": [],
+          "files": {
+            "shaderpacks/extra.zip": {
+              "size": "12",
+              "editable": false,
+              "sha1": "529a27352f89511d5c50b6824c750edd498d4e96"
+            }
+          }
+        }
+      }
+    },
+    "manifestSha1": "1519b49c491badbf6c7ddb69fa5a43c3373c6f44",
+    "createdAt": "2026-01-02T03:04:05Z",
+    "selection": {
+      "enabled": [
+        "shaders"
+      ],
+      "disabled": []
+    },
+    "bundleSha1": "536ca0f4875ee136c4540e13633777621885c343",
+    "bundleSize": 15,
+    "detached": true
+  },
+  "selections": {
+    "def5678": {
+      "enabled": [
+        "shaders"
+      ],
+      "disabled": [
+        "lowspec"
+      ],
+      "platform": "linux"
+    }
+  },
+  "relayedPacks": [
+    "abc1234",
+    "def5678"
+  ],
+  "pendingInstall": "def5678",
+  "overlays": {
+    "abc1234": [
+      {
+        "path": "config/example.txt",
+        "baseSha1": "2c0adcf1eb6d64896c675cb1241c90f670e78c87",
+        "baseSize": 9,
+        "deleted": false,
+        "sha1": "6de785142a63ff5c9e00c6cbb36534ceacd75af0",
+        "size": 11
+      },
+      {
+        "path": "config/removed.txt",
+        "baseSha1": "",
+        "baseSize": -1,
+        "deleted": true,
+        "sha1": "",
+        "size": -1
+      }
+    ]
+  },
+  "compactionReceipts": {
+    "abc1234": {
+      "modpackId": "abc1234",
+      "boundarySeq": 7,
+      "compactedAt": "2026-11-01T00:00:00Z",
+      "reclaimedObjectCount": 3,
+      "reclaimedObjectBytes": 12
+    }
+  }
+}
