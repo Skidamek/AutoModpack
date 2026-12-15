@@ -327,8 +327,10 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	/** Re-reads the selection into the footer's file actions and the facts line's copyable hash. */
 	private void refreshPane() {
 		fileButtons.forEach(this::fileActionState);
-		if (hashLink != null) this.removeWidget(hashLink);
-		hashLink = null;
+		if (hashLink != null) {
+			this.removeWidget(hashLink);
+			hashLink = null;
+		}
 		addHashLink();
 	}
 

@@ -140,19 +140,34 @@ public class VersionedScreen extends Screen {
 	*//*?}*/
 
 	// The mirror only exists where the frame runs the widget pass itself; 26.x walks the vanilla list.
+	// Every version disposes a detached widget's tooltip so a replaced row cannot answer for its successor.
 	/*? if <26.1 {*/
 	/*@Override
 	protected void removeWidget(GuiEventListener listener) {
 		super.removeWidget(listener);
 		renderOrder.remove(listener);
+		widgetTooltips.remove(listener);
 	}
 
 	@Override
 	protected void clearWidgets() {
 		super.clearWidgets();
 		renderOrder.clear();
+		widgetTooltips.clear();
 	}
-	*//*?}*/
+	*//*?} else {*/
+	@Override
+	protected void removeWidget(GuiEventListener listener) {
+		super.removeWidget(listener);
+		widgetTooltips.remove(listener);
+	}
+
+	@Override
+	protected void clearWidgets() {
+		super.clearWidgets();
+		widgetTooltips.clear();
+	}
+	/*?}*/
 
 	/**
 	 * The one frame order on every version: background, widgets, the screen's own content over them, then the

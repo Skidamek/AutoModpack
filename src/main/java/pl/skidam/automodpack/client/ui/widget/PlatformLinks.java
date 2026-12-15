@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.client.gui.Font;
+import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
@@ -79,17 +80,13 @@ public final class PlatformLinks {
 		}
 	}
 
-	/** Whether the pointer is on a badge, so the row can keep its own tooltip out of the badge's way. */
-	public boolean isMouseOver(int mouseX, int mouseY) {
-		return overNotFound(mouseX, mouseY) || chips.stream().anyMatch(chip -> chip.isMouseOver(mouseX, mouseY));
-	}
-
-	/** Shows the not-found badge's tooltip while the pointer is on it; the buttons carry their own. */
-	public void showTooltip(int mouseX, int mouseY) {
-		if (overNotFound(mouseX, mouseY)) {
-			VersionedScreen
-					.showComponentTooltip(VersionedText.text("automodpack.browser.source.custom"), mouseX, mouseY);
+	/** The tooltip of the badge under the pointer, or null when no badge is hovered. */
+	public Component hoveredTooltip(int mouseX, int mouseY) {
+		if (overNotFound(mouseX, mouseY)) return VersionedText.text("automodpack.browser.source.custom");
+		for (Chip chip : chips) {
+			if (chip.isMouseOver(mouseX, mouseY)) return chip.tooltip;
 		}
+		return null;
 	}
 
 	private boolean overNotFound(int mouseX, int mouseY) {
@@ -108,6 +105,7 @@ public final class PlatformLinks {
 		private final PlatformLinks owner;
 		private final String tag;
 		private final int color;
+		private final Component tooltip;
 
 		private Chip(PlatformLinks owner, String tag, int color, String platform, String url) {
 			super(0, 0, owner.badgeWidth, owner.badgeHeight, VersionedText.text("automodpack.browser." + platform),
@@ -115,7 +113,7 @@ public final class PlatformLinks {
 			this.owner = owner;
 			this.tag = tag;
 			this.color = color;
-			VersionedScreen.setTooltip(this, VersionedText.text("automodpack.browser." + platform).append("\n" + url));
+			this.tooltip = VersionedText.text("automodpack.browser." + platform).append("\n" + url);
 		}
 
 		@Override

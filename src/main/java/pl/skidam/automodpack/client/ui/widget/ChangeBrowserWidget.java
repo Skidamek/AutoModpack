@@ -156,10 +156,13 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			VersionedScreen.drawTextWithShadow(
 					matrices, minecraft.font, detailLine(minecraft.font, Math.max(1, width - indent - 22 - reserved)),
 					x + indent + 16, y + 17, TextColors.WHITE);
-			if (hovered && links.isMouseOver(mouseX, mouseY)) {
-				links.showTooltip(mouseX, mouseY);
-			} else if (hovered) {
-				tooltip(matrices, mouseX, mouseY);
+			if (hovered) {
+				Component linksTooltip = links.hoveredTooltip(mouseX, mouseY);
+				if (linksTooltip != null) {
+					VersionedScreen.showComponentTooltip(linksTooltip, mouseX, mouseY);
+				} else {
+					tooltip(matrices, mouseX, mouseY);
+				}
 			}
 		}
 
