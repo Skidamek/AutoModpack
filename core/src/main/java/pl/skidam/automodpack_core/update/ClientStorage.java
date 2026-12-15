@@ -114,23 +114,9 @@ public final class ClientStorage {
 		OPEN_STORAGE.entrySet().removeIf(entry -> entry.getValue().get() == null);
 		ClientStorage storage = new ClientStorage(dataLocation);
 		try {
-			storage.initialize();
+			storage.openPhase();
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot initialize client storage for " + storage.gameDirectory, e);
-		}
-		// A dropped instance takes its in-memory copies with it; the reopened one starts from what the files say.
-		storage.clientConfig().adoptFromDisk();
-		// Republished on every open, not only when missing: another instance sharing this data root collects against
-		// it, and a receipt left by an older build or an interrupted path may name too little. Receipt: 94ms for a
-		// 200-snapshot timeline over 200 mirror generations (ClientObjectStoreTest), and unchanged bytes skip the write.
-		try {
-			ClientObjectStore.publishOwnership(storage);
-		} catch (IOException e) {
-			// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
-			// publish only makes the next collection refuse to run - it must never cost the game its boot.
-			LOGGER.error(
-					"Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}",
-					storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
 		StorageLeftovers.warnAbout(storage.automodpackDirectory(), storage.dataLocation().root());
@@ -462,8 +448,12 @@ public final class ClientStorage {
 		return ClientOverlaySnapshot.capture(this, modpackId);
 	}
 
-	/** Creates the complete client storage layout during application bootstrap, and imports legacy rc.1-rc.7 layouts once. */
-	private void initialize() throws IOException {
+	/**
+	 * One open phase: create the layout, run every one-shot legacy import and migration, adopt the config, and publish
+	 * the ownership receipt under one mutation hold, so the timeline receipt snapshot parsed after migration is the one
+	 * the publish consumes.
+	 */
+	private void openPhase() throws IOException {
 		FileTrees.createManagedDirectory(clientDirectory, "client state root");
 		FileTrees.createManagedDirectory(objectsDirectory, "client object store");
 		FileTrees.createManagedDirectory(packsDirectory(), "shared pack state");
@@ -476,11 +466,26 @@ public final class ClientStorage {
 			ClientStateLegacyImport.state(stateFiles, this);
 			ClientStateLegacyImport.runtime(stateFiles, this);
 			ClientStateJournal.migrateRc7(this);
+			// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every
+			// unlocked caller a writer, and two processes racing the index dropped each other's entries.
+			GeneratedCopyLegacyImport.migrate(this);
+			// A dropped instance takes its in-memory copies with it; the reopened one starts from what the files say.
+			clientConfig.adoptFromDisk();
+			// Republished on every open, not only when missing: another instance sharing this data root collects against
+			// it, and a receipt left by an older build or an interrupted path may name too little. Receipt: 94ms for a
+			// 200-snapshot timeline over 200 mirror generations (ClientObjectStoreTest), and unchanged bytes skip the write.
+			try {
+				ClientStateJournal.warmReceipt(this);
+				ClientObjectStore.publishOwnership(this);
+			} catch (IOException e) {
+				// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
+				// publish only makes the next collection refuse to run - it must never cost the game its boot.
+				LOGGER.error(
+						"Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}",
+						gameDirectory, e.getMessage(), e);
+			}
 			return null;
 		});
-		// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every
-		// unlocked caller a writer, and two processes racing the index dropped each other's entries.
-		GeneratedCopyLegacyImport.migrate(this);
 	}
 
 	/**

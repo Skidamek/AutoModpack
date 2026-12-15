@@ -438,7 +438,7 @@ public final class ClientObjectStore {
 			throws IOException {
 		for (GcRoot root : GcRoot.of(storage)) {
 			try {
-				root.pin(retained);
+				root.pin(retained, tolerantJournal);
 			} catch (UpdateJournal.UnusablePendingTransactionException unusable) {
 				if (!tolerantJournal) throw unusable;
 				LOGGER.warn(

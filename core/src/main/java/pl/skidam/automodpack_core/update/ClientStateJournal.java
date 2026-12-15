@@ -30,6 +30,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -52,6 +53,11 @@ public final class ClientStateJournal {
 	private static final Pattern EVIDENCE_SHA1 = Pattern.compile("(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])");
 
 	public static final long NO_PARENT = 0;
+
+	/** Parses the timeline receipt view; the receipt publish reuses this fingerprint-keyed entry. */
+	static void warmReceipt(ClientStorage storage) throws IOException {
+		TimelineStore.receiptPins(storage.stateHistoryJournalFile(), storage.fileCacheFile());
+	}
 
 	public enum Kind {
 		LIVE, INSTALL, UPDATE, ROLLBACK, RESTORE, REMOVAL, DEACTIVATION, REPAIR, FILE_RESTORE, SYNC_BACK;
@@ -99,13 +105,15 @@ public final class ClientStateJournal {
 	}
 
 	private final Path file;
+	private final Path clockAnchor;
 	private final AppendLog log;
 	private List<Snapshot> entries;
 	/** A write that failed may have reached the disk anyway, so this instance no longer knows the file and is never shared again. */
 	private boolean writeFailed;
 
-	private ClientStateJournal(Path file, AppendLog log, List<Snapshot> entries) {
+	private ClientStateJournal(Path file, Path clockAnchor, AppendLog log, List<Snapshot> entries) {
 		this.file = file;
+		this.clockAnchor = clockAnchor;
 		this.log = log;
 		this.entries = entries;
 	}
@@ -118,15 +126,55 @@ public final class ClientStateJournal {
 	public static ClientStateJournal open(ClientStorage storage) throws IOException {
 		ClientStateJournal held = ClientStorageMutation.held(storage, ClientStateJournal.class);
 		if (held != null && !held.writeFailed) return held;
-		ClientStateJournal opened = open(storage.stateHistoryJournalFile());
+		ClientStateJournal opened = open(storage.stateHistoryJournalFile(), storage.fileCacheFile());
 		ClientStorageMutation.keep(storage, ClientStateJournal.class, opened);
 		return opened;
 	}
 
-	private static ClientStateJournal open(Path file) throws IOException {
+	private static ClientStateJournal open(Path file, Path clockAnchor) throws IOException {
+		FileCache.FileFingerprint before = regularFingerprint(file);
+		if (before != null) {
+			List<Snapshot> cached = TimelineStore.lookupFull(file, before);
+			if (cached != null) {
+				return new ClientStateJournal(file, clockAnchor, log(file), cached);
+			}
+		}
 		AppendLog log = log(file);
 		// A corrupt line keeps the intact prefix and copies the whole file aside; a newer schema fails in place: the timeline is UNIQUE.
-		return new ClientStateJournal(file, log, log.read(new Fold()::next));
+		List<Snapshot> entries = log.read(new Fold()::next);
+		ClientStateJournal journal = new ClientStateJournal(file, clockAnchor, log, entries);
+		if (before != null) {
+			FileCache.FileFingerprint after = regularFingerprint(file);
+			long validatedAt = FileCache.clockStamp(clockAnchor);
+			if (after != null && sameFingerprint(before, after, validatedAt)) {
+				TimelineStore.storeFull(file, after, validatedAt, entries);
+			}
+		}
+		return journal;
+	}
+
+	private static FileCache.FileFingerprint regularFingerprint(Path file) {
+		try {
+			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
+			return snapshot.isTrackedRegularFile() ? snapshot.fingerprint() : null;
+		} catch (IOException missing) {
+			return null;
+		}
+	}
+
+	private static boolean sameFingerprint(
+			FileCache.FileFingerprint left,
+			FileCache.FileFingerprint right,
+			long validatedAtNanos) {
+		return left != null && left.equals(right) && !FileCache.isRacyWorktree(right, validatedAtNanos);
+	}
+
+	private void rememberTimeline() {
+		if (writeFailed) return;
+		FileCache.FileFingerprint fingerprint = regularFingerprint(file);
+		if (fingerprint != null) {
+			TimelineStore.storeFull(file, fingerprint, FileCache.clockStamp(clockAnchor), entries);
+		}
 	}
 
 	private static AppendLog log(Path file) {
@@ -246,6 +294,18 @@ public final class ClientStateJournal {
 		ClientStorageMutation.keep(storage, ClientStateJournal.class, null);
 		Path journalFile = storage.stateHistoryJournalFile();
 		Path treesDirectory = storage.stateHistoryTreesDirectory();
+		if (!Files.exists(treesDirectory, LinkOption.NOFOLLOW_LINKS)) {
+			if (!Files.exists(journalFile, LinkOption.NOFOLLOW_LINKS)) return;
+			try {
+				// A clean schema-3 timeline needs no rc.7 migration, and this parse doubles as the receipt snapshot shared
+				// with publishOwnership later in the same open phase.
+				TimelineStore.receiptPins(journalFile, storage.fileCacheFile());
+				return;
+			} catch (IOException | RuntimeException notCurrentSchema) {
+				// Legacy, mixed, corrupt or schema-ahead content falls through to the one-shot scan below.
+			}
+		}
+		TimelineStore.invalidate(journalFile);
 		Rc7Migration migration = new Rc7Migration(storage, journalFile);
 		try {
 			try {
@@ -428,23 +488,35 @@ public final class ClientStateJournal {
 	 * fold merging each line, an apply went from 695 to 145 ms.
 	 */
 	static GcRoot root(ClientStorage storage) {
-		return retained -> {
-			ClientStateJournal held = ClientStorageMutation.held(storage, ClientStateJournal.class);
-			if (held == null || held.writeFailed) {
-				Path file = storage.stateHistoryJournalFile();
-				held = new ClientStateJournal(file, log(file), readForCollection(file));
-				ClientStorageMutation.keep(storage, ClientStateJournal.class, held);
-			}
-			List<Snapshot> snapshots = held.entries();
-			// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
-			Map<String, Long> pinned = new HashMap<>();
-			for (Snapshot snapshot : snapshots) {
-				for (TrackedFile file : snapshot.tree().files()) {
-					Long known = pinned.get(file.sha1());
-					if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
-					retained.optional(file.sha1(), file.size(), "instance timeline");
-					pinned.put(file.sha1(), file.size());
+		return new GcRoot() {
+			@Override
+			public void pin(ExpectedSizes retained) throws IOException {
+				ClientStateJournal held = ClientStorageMutation.held(storage, ClientStateJournal.class);
+				if (held == null || held.writeFailed) {
+					Path file = storage.stateHistoryJournalFile();
+					held = new ClientStateJournal(file, storage.fileCacheFile(), log(file), readForCollection(file));
+					ClientStorageMutation.keep(storage, ClientStateJournal.class, held);
 				}
+				List<Snapshot> snapshots = held.entries();
+				// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
+				Map<String, Long> pinned = new HashMap<>();
+				for (Snapshot snapshot : snapshots) {
+					for (TrackedFile file : snapshot.tree().files()) {
+						Long known = pinned.get(file.sha1());
+						if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
+						retained.optional(file.sha1(), file.size(), "instance timeline");
+						pinned.put(file.sha1(), file.size());
+					}
+				}
+			}
+
+			@Override
+			public void pin(ExpectedSizes retained, boolean receiptOnly) throws IOException {
+				if (receiptOnly) {
+					TimelineStore.pinReceipt(storage.stateHistoryJournalFile(), retained, storage.fileCacheFile());
+					return;
+				}
+				pin(retained);
 			}
 		};
 	}
@@ -538,6 +610,7 @@ public final class ClientStateJournal {
 		List<Snapshot> updated = new ArrayList<>(entries);
 		updated.add(entry);
 		entries = List.copyOf(updated);
+		rememberTimeline();
 		return entry;
 	}
 
@@ -553,9 +626,11 @@ public final class ClientStateJournal {
 		}
 		writing(() -> log.rewrite(lines));
 		entries = List.copyOf(rewritten);
+		rememberTimeline();
 	}
 
 	private void writing(Write write) throws IOException {
+		TimelineStore.invalidate(file);
 		try {
 			write.run();
 		} catch (IOException | RuntimeException e) {

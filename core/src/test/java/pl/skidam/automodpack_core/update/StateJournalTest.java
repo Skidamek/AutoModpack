@@ -43,6 +43,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
@@ -856,6 +857,60 @@ class StateJournalTest {
 		}
 		assertEquals(1, evidence.size());
 		assertArrayEquals(original, Files.readAllBytes(evidence.get(0)));
+	}
+
+	@Test
+	void warmOpenReceiptPinsEverySnapshotHash() throws Exception {
+		Path game = Files.createDirectories(temporaryDirectory.resolve("warm-game"));
+		Path data = temporaryDirectory.resolve("warm-data");
+		ClientStorage storage = TestDataRoot.open(game, data);
+		String seed = "warm-" + System.nanoTime();
+		TrackedFile first = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash(seed + "-1"), 9);
+		TrackedFile second = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash(seed + "-2"), 10);
+		ClientStateJournal journal = ClientStateJournal.open(storage);
+		journal.append(InstanceTree.of(LiveIdentity.empty(), List.of(first)), Kind.LIVE, "", "txn-1");
+		journal.append(InstanceTree.of(LiveIdentity.empty(), List.of(second)), Kind.UPDATE, "", "txn-2");
+		String orphan = store(storage, "orphan-object-" + seed);
+		ClientStorage.forget(game);
+
+		ClientStorage reopened = TestDataRoot.open(game, data);
+		List<String> pinned = ConfigTools
+				.read(
+						reopened.dataLocation()
+								.layout()
+								.objectOwnersDirectory()
+								.resolve(reopened.dataLocation().ownerId() + ".client.json"),
+						StorageJsons.ObjectOwnershipFields.class)
+				.orElseThrow().objectHashes;
+		assertTrue(pinned.contains(first.sha1()), "the warm receipt pins the first snapshot hash");
+		assertTrue(pinned.contains(second.sha1()), "the warm receipt pins the latest snapshot hash");
+
+		assertEquals(1, ClientObjectStore.pruneUnreachableObjects(reopened).deletedObjectCount());
+		assertFalse(Files.exists(reopened.objectFile(orphan)));
+	}
+
+	@Test
+	void collectionProvesTimelineTreesEvenAfterAReceiptOnlyBoot() throws Exception {
+		Path game = Files.createDirectories(temporaryDirectory.resolve("proof-game"));
+		Path data = temporaryDirectory.resolve("proof-data");
+		ClientStorage storage = TestDataRoot.open(game, data);
+		TrackedFile file = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("proof-" + System.nanoTime()), 9);
+		ClientStateJournal.open(storage)
+				.append(InstanceTree.of(LiveIdentity.empty(), List.of(file)), Kind.LIVE, "", "txn-1");
+		Path journalFile = storage.stateHistoryJournalFile();
+		String journal = Files.readString(journalFile, StandardCharsets.UTF_8);
+		String field = "\"treeSha1\":\"";
+		int fieldStart = journal.indexOf(field) + field.length();
+		int fieldEnd = journal.indexOf('"', fieldStart);
+		String recorded = hash("wrong-tree-" + System.nanoTime());
+		Files.writeString(
+				journalFile, journal.substring(0, fieldStart) + recorded + journal.substring(fieldEnd),
+				StandardCharsets.UTF_8);
+		ClientStorage.forget(game);
+
+		ClientStorage reopened = TestDataRoot.open(game, data);
+		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(reopened));
+		assertTrue(Files.exists(journalFile), "collection refusal leaves the unique timeline in place");
 	}
 
 	@Test

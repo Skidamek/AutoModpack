@@ -31,4 +31,9 @@ interface GcRoot {
 
 	/** Pins everything this owner still needs; an unreadable owner throws instead of pinning an empty set. */
 	void pin(ExpectedSizes retained) throws IOException;
+
+	/** Pins for a routine ownership receipt, where an owner may answer from a parse-light view; collection keeps the strict proof. */
+	default void pin(ExpectedSizes retained, boolean receiptOnly) throws IOException {
+		pin(retained);
+	}
 }
