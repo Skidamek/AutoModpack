@@ -13,7 +13,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -531,10 +532,10 @@ class ScannerTest {
 		AtomicInteger copies = new AtomicInteger();
 		StableSourceSnapshotter mutating = new StableSourceSnapshotter((sourceFile, staged) -> {
 			copies.incrementAndGet();
-			Files.copy(sourceFile, staged, StandardCopyOption.REPLACE_EXISTING);
+			HashUtils.CopiedContent copied = HashUtils.copyAndDigest(sourceFile, staged);
 			Files.writeString(
 					sourceFile, Files.readString(sourceFile, StandardCharsets.UTF_8) + "x", StandardCharsets.UTF_8);
-			return HashUtils.getHash(staged);
+			return copied;
 		});
 		CandidateBuildException failure = assertThrows(
 				CandidateBuildException.class, () -> mutating.snapshot(source, false, staging, null, null, null, true));
@@ -546,7 +547,7 @@ class ScannerTest {
 		StableSourceSnapshotter truncating = new StableSourceSnapshotter((sourceFile, staged) -> {
 			byte[] bytes = Files.readAllBytes(sourceFile);
 			Files.write(staged, Arrays.copyOf(bytes, bytes.length - 1));
-			return HashUtils.getHash(staged);
+			return HashUtils.digestFile(staged);
 		});
 		CandidateBuildException truncated = assertThrows(
 				CandidateBuildException.class,
@@ -566,7 +567,7 @@ class ScannerTest {
 		AtomicInteger copies = new AtomicInteger();
 		StableSourceSnapshotter snapshotter = new StableSourceSnapshotter((sourceFile, staged) -> {
 			copies.incrementAndGet();
-			return HashUtils.copyAndSha1(sourceFile, staged);
+			return HashUtils.copyAndDigest(sourceFile, staged);
 		});
 		try (FileCache cache = new FileCache(tempDir.resolve("file-cache"))) {
 			StableSourceSnapshotter.Snapshot first = snapshotter.snapshot(
@@ -594,6 +595,71 @@ class ScannerTest {
 			assertNull(second.object());
 			assertEquals(first.file().sha1(), second.file().sha1());
 			assertEquals(1, copies.get());
+		}
+	}
+
+	@Test
+	void snapshotsReuseHashAndMurmurWithoutReadingWarmSourcesOrObjects() throws Exception {
+		Path sourcePath = tempDir.resolve("resourcepacks/pack.zip");
+		Files.createDirectories(sourcePath.getParent());
+		Files.write(sourcePath, ("resource-pack-bytes " + "x".repeat(96 * 1024)).getBytes(StandardCharsets.UTF_8));
+		Files.setLastModifiedTime(sourcePath, FileTime.from(Instant.now().minusSeconds(60)));
+		String expectedMurmur = HashUtils.getCurseforgeMurmurHash(sourcePath);
+		CandidateSource source = new CandidateSource(
+				"main", "resourcepacks/pack.zip", CandidateSource.SourceKind.GROUP_DIRECTORY, sourcePath, null);
+		Path staging = tempDir.resolve("pass-staging");
+		Path objects = tempDir.resolve("pass-objects");
+		AtomicInteger copies = new AtomicInteger();
+		StableSourceSnapshotter snapshotter = new StableSourceSnapshotter((sourceFile, staged) -> {
+			copies.incrementAndGet();
+			return HashUtils.copyAndDigest(sourceFile, staged);
+		});
+		try (FileCache cache = new FileCache(tempDir.resolve("pass-cache.bin"))) {
+			FileCache.resetComputedHashCount();
+			StableSourceSnapshotter.Snapshot preview = snapshotter
+					.snapshot(source, false, staging, cache, null, objects, false);
+			assertEquals(expectedMurmur, preview.file().murmur());
+			assertEquals(0, copies.get());
+			assertEquals(1, FileCache.computedHashCount());
+
+			FileCache.resetComputedHashCount();
+			StableSourceSnapshotter.Snapshot published = snapshotter
+					.snapshot(source, false, staging, cache, null, objects, true);
+			assertNotNull(published.object());
+			assertEquals(preview.file().sha1(), published.file().sha1());
+			assertEquals(expectedMurmur, published.file().murmur());
+			assertEquals(1, copies.get());
+			assertEquals(0, FileCache.computedHashCount(), "publish reuses the preview's hash and murmur");
+
+			Path object = DataRootResolver.objectFile(objects, published.file().sha1());
+			Files.createDirectories(object.getParent());
+			Files.move(published.object().stagedPath(), object);
+			Files.setLastModifiedTime(object, FileTime.from(Instant.now().minusSeconds(60)));
+			cache.overwriteCache(object, published.file().sha1());
+
+			copies.set(0);
+			FileCache.resetComputedHashCount();
+			StableSourceSnapshotter.Snapshot warm = snapshotter
+					.snapshot(source, false, staging, cache, null, objects, true);
+			assertNull(warm.object());
+			assertEquals(published.file().sha1(), warm.file().sha1());
+			assertEquals(expectedMurmur, warm.file().murmur());
+			assertEquals(0, copies.get());
+			assertEquals(0, FileCache.computedHashCount(), "a warm snapshot reads neither the source nor its object");
+		}
+		try (FileCache cache = new FileCache(tempDir.resolve("cold-publish-cache.bin"))) {
+			AtomicInteger coldCopies = new AtomicInteger();
+			StableSourceSnapshotter cold = new StableSourceSnapshotter((sourceFile, staged) -> {
+				coldCopies.incrementAndGet();
+				return HashUtils.copyAndDigest(sourceFile, staged);
+			});
+			FileCache.resetComputedHashCount();
+			StableSourceSnapshotter.Snapshot published = cold.snapshot(
+					source, false, tempDir.resolve("cold-staging"), cache, null, tempDir.resolve("cold-objects"), true);
+			assertNotNull(published.object());
+			assertEquals(expectedMurmur, published.file().murmur());
+			assertEquals(1, coldCopies.get());
+			assertEquals(1, FileCache.computedHashCount());
 		}
 	}
 

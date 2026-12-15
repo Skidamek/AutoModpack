@@ -26,14 +26,14 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 public final class StableSourceSnapshotter {
 	private static final Logger LOGGER = LogManager.getLogger(StableSourceSnapshotter.class);
 
-	private final CopyOperation copyOperation;
+	private final ContentStager contentStager;
 
 	public StableSourceSnapshotter() {
-		this(HashUtils::copyAndSha1);
+		this(HashUtils::copyAndDigest);
 	}
 
-	StableSourceSnapshotter(CopyOperation copyOperation) {
-		this.copyOperation = Objects.requireNonNull(copyOperation);
+	StableSourceSnapshotter(ContentStager contentStager) {
+		this.contentStager = Objects.requireNonNull(contentStager);
 	}
 
 	public Snapshot snapshot(
@@ -69,37 +69,42 @@ public final class StableSourceSnapshotter {
 			// rides the staged bytes - page-warm and proven equal by the copy's own SHA-1 - instead of re-reading the source.
 			if (!materializeMissing) {
 				return new Snapshot(
-						groupFile(source, before, sha1, lookup ? sourceMurmur(source, fileCache) : null, fileCache),
-						null, null, inspection);
+						groupFile(before, sha1, lookup ? sourceMurmur(source, fileCache) : null), null, null,
+						inspection);
 			}
 			if (trustedObject(objectStoreDirectory, sha1, before.size(), fileCache)) {
 				return new Snapshot(
-						groupFile(source, before, sha1, lookup ? sourceMurmur(source, fileCache) : null, fileCache),
-						null, null, inspection);
+						groupFile(before, sha1, lookup ? sourceMurmur(source, fileCache) : null), null, null,
+						inspection);
 			}
 
 			FileTrees.createManagedDirectory(stagingDirectory, "staging directory");
 			staged = Files.createTempFile(stagingDirectory, "snapshot-", stagingSuffix(source.sourcePath()));
-			String copiedSha1 = copyOperation.copy(source.sourcePath(), staged);
+			HashUtils.CopiedContent copied = contentStager.copyAndDigest(source.sourcePath(), staged);
 			FileTrees.forceFile(staged);
 			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath()))) {
 				throw new SourceChangedException(source.sourcePath());
 			}
-			long size = Files.size(staged);
-			if (size != before.size()) {
+			if (copied.size() != before.size() || Files.size(staged) != before.size()) {
 				throw new IOException("Staged snapshot size does not match stable source size: " + source.sourcePath());
 			}
-			if (copiedSha1 == null || !sha1.equalsIgnoreCase(copiedSha1)) {
-				throw new IOException("Staged snapshot SHA-1 does not match source identity: " + source.sourcePath());
+			if (!sha1.equalsIgnoreCase(copied.sha1())) {
+				throw new SourceChangedException(source.sourcePath());
 			}
+			long size = copied.size();
 			String murmur = null;
 			if (lookup) {
-				murmur = HashUtils.getCurseforgeMurmurHash(staged);
-				if (fileCache != null && murmur != null) fileCache.publishMurmur(source.sourcePath(), murmur);
+				murmur = fileCache != null ? fileCache.cachedMurmur(source.sourcePath(), sha1) : null;
+				if (murmur == null) {
+					murmur = fileCache != null ? fileCache.computeMurmur(staged, copied.nonWhitespaceLength())
+							: HashUtils.getCurseforgeMurmurHash(staged, copied.nonWhitespaceLength());
+					if (fileCache != null && murmur != null) {
+						fileCache.publishMurmur(source.sourcePath(), sha1, copied.nonWhitespaceLength(), murmur);
+					}
+				}
 			}
 			return new Snapshot(
-					groupFile(source, before, sha1, murmur, fileCache), null, new StagedObject(sha1, size, staged),
-					inspection);
+					groupFile(before, sha1, murmur), null, new StagedObject(sha1, size, staged), inspection);
 		} catch (CandidateBuildException e) {
 			delete(staged, e);
 			throw e;
@@ -111,15 +116,7 @@ public final class StableSourceSnapshotter {
 		}
 	}
 
-	private static GroupManifest.GroupFile groupFile(
-			CandidateSource source,
-			FileCache.StatSnapshot before,
-			String sha1,
-			String murmur,
-			FileCache fileCache) throws IOException {
-		if (murmur == null && ModpackContentType.needsPlatformLookup(source.logicalPath()) && fileCache != null) {
-			murmur = sourceMurmur(source, fileCache);
-		}
+	private static GroupManifest.GroupFile groupFile(FileCache.StatSnapshot before, String sha1, String murmur) {
 		return new GroupManifest.GroupFile(before.size(), false, sha1, murmur);
 	}
 
@@ -194,11 +191,6 @@ public final class StableSourceSnapshotter {
 		} catch (IOException e) {
 			failure.addSuppressed(e);
 		}
-	}
-
-	@FunctionalInterface
-	interface CopyOperation {
-		String copy(Path source, Path staged) throws IOException;
 	}
 
 	public record Snapshot(GroupManifest.GroupFile file, Exclusion exclusion, StagedObject object, JarFacts facts) {

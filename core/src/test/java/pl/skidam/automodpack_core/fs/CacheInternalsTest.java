@@ -281,6 +281,27 @@ class CacheInternalsTest {
 	}
 
 	@Test
+	void publishMurmurIgnoresARecordThatNamesDifferentBytes() throws Exception {
+		Path file = Files.writeString(temporaryDirectory.resolve("murmur-race.bin"), "first", StandardCharsets.UTF_8);
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("murmur-race-cache"))) {
+			String first = cache.getOrComputeHash(file);
+			cache.publishMurmur(file, first, 5L, "111");
+			Files.writeString(file, "second", StandardCharsets.UTF_8);
+			String second = cache.getOrComputeHash(file);
+			assertNotEquals(first, second);
+			cache.publishMurmur(file, first, 6L, "222");
+			String key = file.toAbsolutePath().normalize().toString();
+			FileCache.CachedFile record = cache.readRecord(key);
+			assertEquals(second, record.contentHash());
+			assertNull(record.murmur(), "a stale publish must not attach its murmur or length to other bytes");
+			cache.publishMurmur(file, second, 6L, "333");
+			record = cache.readRecord(key);
+			assertEquals("333", record.murmur());
+			assertEquals(6L, record.nonWhitespaceLength());
+		}
+	}
+
+	@Test
 	void batchSkipsThePreviousRecordOnlyWhenThePathHeldNothing() throws Exception {
 		Path file = Files
 				.writeString(temporaryDirectory.resolve("previous.bin"), "preserved-murmur", StandardCharsets.UTF_8);
@@ -288,11 +309,11 @@ class CacheInternalsTest {
 		FileCache.FileFingerprint fingerprint = FileCache.statSnapshot(file).fingerprint();
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			cache.overwriteCache(file, hash);
-			cache.publishMurmur(file, "987654321");
+			cache.publishMurmur(file, hash, -1L, "987654321");
 			String key = file.toAbsolutePath().normalize().toString();
 			cache.overwriteCacheBatch(Map.of(file, hash), Map.of(file, fingerprint), Set.of(file));
 			assertNull(cache.readRecord(key).murmur(), "a path that held nothing has no earlier record to carry");
-			cache.publishMurmur(file, "987654321");
+			cache.publishMurmur(file, hash, -1L, "987654321");
 			cache.overwriteCacheBatch(Map.of(file, hash), Map.of(file, fingerprint), Set.of());
 			assertEquals("987654321", cache.readRecord(key).murmur(), "a path that may have a record keeps its murmur");
 		}

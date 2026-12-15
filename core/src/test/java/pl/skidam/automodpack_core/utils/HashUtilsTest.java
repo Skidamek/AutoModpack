@@ -7,11 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -60,6 +63,115 @@ class HashUtilsTest {
 		Path copy = temporaryDirectory.resolve("copy.bin");
 		assertEquals(HashUtils.getHash(file), HashUtils.copyAndSha1(file, copy));
 		assertEquals(Files.readString(file, StandardCharsets.UTF_8), Files.readString(copy, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void singlePassMurmurMatchesNaiveReferenceAcrossBufferBoundaries() throws IOException {
+		Random random = new Random(0x5EED);
+		int[] sizes = {0, 1, 2, 3, 4, 7, 8, 9, 16, 31, 32, 33, 32_767, 32_768, 32_769, 65_535, 65_536, 65_537, 98_304,
+				98_305, 98_311};
+		for (int size : sizes) {
+			byte[] bytes = new byte[size];
+			random.nextBytes(bytes);
+			byte[] whitespace = {0x09, 0x0A, 0x0D, 0x20};
+			for (int position = 0; position < size; position++) {
+				if (position % 29 == 0 || Math.abs(position - 32_768) <= 2) {
+					bytes[position] = whitespace[random.nextInt(whitespace.length)];
+				}
+			}
+			long nonWhitespaceLength = 0;
+			for (byte value : bytes) {
+				if (!isCurseForgeWhitespace(value)) nonWhitespaceLength++;
+			}
+			String expected = naiveCurseForgeMurmur(bytes);
+			Path file = temporaryDirectory.resolve("murmur-" + size + ".bin");
+			Files.write(file, bytes);
+			try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+				assertEquals(expected, CurseForgeMurmur2.hash(channel, nonWhitespaceLength), "size " + size);
+			}
+			assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file, nonWhitespaceLength), "size " + size);
+			assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file), "size " + size);
+			assertEquals(
+					new HashUtils.CopiedContent(HashUtils.sha1(bytes), size, nonWhitespaceLength),
+					HashUtils.digestFile(file), "size " + size);
+		}
+	}
+
+	@Test
+	void singlePassMurmurMatchesNaiveReferenceOnWhitespaceVectorsAndWordRemainders() throws IOException {
+		Path file = temporaryDirectory.resolve("murmur-vector.bin");
+		assertMurmurVector(file, new byte[0]);
+		for (int size = 1; size <= 16; size++) {
+			byte[] bytes = new byte[size];
+			for (int index = 0; index < bytes.length; index++) bytes[index] = (byte) ('A' + index % 26);
+			assertMurmurVector(file, bytes);
+		}
+		for (byte whitespace : new byte[]{0x09, 0x0A, 0x0D, 0x20}) {
+			assertMurmurVector(file, new byte[]{whitespace});
+			for (int offset = 0; offset < 16; offset++) {
+				byte[] bytes = new byte[17];
+				for (int index = 0; index < bytes.length; index++) bytes[index] = (byte) ('A' + index % 26);
+				bytes[offset] = whitespace;
+				assertMurmurVector(file, bytes);
+			}
+		}
+	}
+
+	private static void assertMurmurVector(Path file, byte[] bytes) throws IOException {
+		long nonWhitespaceLength = 0;
+		for (byte value : bytes) {
+			if (!isCurseForgeWhitespace(value)) nonWhitespaceLength++;
+		}
+		String expected = naiveCurseForgeMurmur(bytes);
+		Files.write(file, bytes);
+		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+			assertEquals(expected, CurseForgeMurmur2.hash(channel, nonWhitespaceLength), "single-pass " + bytes.length);
+		}
+		assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file, nonWhitespaceLength), "known length");
+		assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file), "counted length");
+		assertEquals(
+				new HashUtils.CopiedContent(HashUtils.sha1(bytes), bytes.length, nonWhitespaceLength),
+				HashUtils.digestFile(file));
+	}
+
+	private static boolean isCurseForgeWhitespace(byte value) {
+		return value == 0x09 || value == 0x0A || value == 0x0D || value == 0x20;
+	}
+
+	private static String naiveCurseForgeMurmur(byte[] bytes) {
+		long nonWhitespaceLength = 0;
+		for (byte value : bytes) {
+			if (!isCurseForgeWhitespace(value)) nonWhitespaceLength++;
+		}
+		long h = 1L ^ nonWhitespaceLength;
+		long k = 0;
+		int shift = 0;
+		for (byte value : bytes) {
+			if (isCurseForgeWhitespace(value)) continue;
+			k |= (long) (value & 0xFF) << shift;
+			shift += 8;
+			if (shift == 32) {
+				h = naiveMix(h, k);
+				k = 0;
+				shift = 0;
+			}
+		}
+		if (shift > 0) {
+			h ^= k;
+			h = (h * 0x5bd1e995L) & 0xFFFFFFFFL;
+		}
+		h ^= h >>> 13;
+		h = (h * 0x5bd1e995L) & 0xFFFFFFFFL;
+		h ^= h >>> 15;
+		return String.valueOf(h);
+	}
+
+	private static long naiveMix(long h, long k) {
+		k = (k * 0x5bd1e995L) & 0xFFFFFFFFL;
+		k ^= k >>> 24;
+		k = (k * 0x5bd1e995L) & 0xFFFFFFFFL;
+		h = (h * 0x5bd1e995L) & 0xFFFFFFFFL;
+		return h ^ k;
 	}
 
 	@Test
