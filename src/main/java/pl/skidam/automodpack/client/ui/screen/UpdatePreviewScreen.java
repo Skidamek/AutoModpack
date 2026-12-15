@@ -108,7 +108,7 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		}
 		int stackHeight = checkboxStackHeight(stack);
 		int headerLines = origin.isBlank() ? 2 : 3;
-		List<MutableComponent> notes = MarkdownText.lines(this.font, preview.latestPatchNotes(), bodyWidth, false);
+		List<MutableComponent> notes = MarkdownText.lines(this.font, preview.latestPatchNotes(), bodyWidth, true);
 		Dialog dialog = addDialogWithNotes(headerLines * LINE_HEIGHT, bodyWidth, body, notes, stackHeight, rowArray);
 		this.titleTop = dialog.titleTop();
 		historyWidth = 0;

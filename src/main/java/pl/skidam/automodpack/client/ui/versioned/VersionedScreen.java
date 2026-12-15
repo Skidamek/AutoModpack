@@ -505,9 +505,10 @@ public class VersionedScreen extends Screen {
 
 	/** The dialog body: centered lines in the dialog column, scrolling only when the window is shorter than the text. */
 	/**
-	 * Lays out and adds a dialog body whose last part is server-written notes in their own centered scroll box. Our
-	 * lines take the height they need first, so the notes can never push them out of view; the notes get the rest,
-	 * but never less than 40% of the body room, so long notes still read without scrolling past our lines.
+	 * Lays out and adds a dialog body whose last part is server-written notes in their own left-aligned scroll box, the
+	 * way Pack history shows them, so lists and code keep their shape. Our lines take the height they need first, so the
+	 * notes can never push them out of view; the notes get the rest, but never less than 40% of the body room, so long
+	 * notes still read without scrolling past our lines.
 	 */
 	protected final Dialog addDialogWithNotes(int titleHeight, int width, List<? extends Component> body,
 			List<? extends Component> notes, int stackHeight, ActionRow... rows) {
@@ -525,7 +526,7 @@ public class VersionedScreen extends Screen {
 		int bodyWindow = Math.min(bodyHeight, Math.max(0, room - notesRoom) / LINE_HEIGHT * LINE_HEIGHT);
 		int notesTop = dialog.bodyTop() + bodyWindow + NOTES_GAP;
 		addScrollBodyAt(width, dialog.bodyTop(), dialog.bodyTop() + bodyWindow, body, true);
-		addScrollBodyAt(width, notesTop, Math.min(dialog.bodyBottom(), notesTop + notesHeight), notes, true);
+		addScrollBodyAt(width, notesTop, Math.min(dialog.bodyBottom(), notesTop + notesHeight), notes, false);
 		return dialog;
 	}
 

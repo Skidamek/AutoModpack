@@ -111,7 +111,7 @@ public class MessageScreen extends VersionedScreen {
 		List<MutableComponent> notesLines = new ArrayList<>();
 		for (Paragraph paragraph : prompt.body()) {
 			if (paragraph.line() instanceof Prompt.Markdown markdown) {
-				notesLines.addAll(MarkdownText.lines(this.font, markdown.source(), wrapWidth, false));
+				notesLines.addAll(MarkdownText.lines(this.font, markdown.source(), wrapWidth, true));
 			} else {
 				ownBody.add(paragraph);
 			}
