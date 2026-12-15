@@ -46,6 +46,11 @@ public final class SharedObjectOwnership {
 		T run(Set<String> globallyReferencedHashes) throws IOException;
 	}
 
+	@FunctionalInterface
+	public interface ReferencedHashes {
+		Set<String> get() throws IOException;
+	}
+
 	/**
 	 * An in-flight pin owned by one process: additive to the durable receipts, never a replacement for them, so a
 	 * concurrent publish or another lease can only add hashes. A lease can grow while its operation acquires more
@@ -165,6 +170,25 @@ public final class SharedObjectOwnership {
 			ReferencedOperation<T> operation) throws IOException {
 		Set<String> canonical = canonical(referencedHashes);
 		return withLock(location, () -> {
+			writeOwner(location, component, canonical);
+			return operation.run(readAllOwners(location.layout()));
+		});
+	}
+
+	/**
+	 * Acquires the ownership lock first and only then asks for the owner's complete reference set, so a caller can
+	 * verify its lock-free state snapshot did not advance while the lock was pending and re-snapshot once before
+	 * publishing the receipt.
+	 */
+	public static <T> T withVerifiedReferences(
+			DataRootResolver.Location location,
+			String component,
+			ReferencedHashes referencedHashes,
+			ReferencedOperation<T> operation) throws IOException {
+		Objects.requireNonNull(referencedHashes, "referenced hashes");
+		Objects.requireNonNull(operation, "operation");
+		return withLock(location, () -> {
+			Set<String> canonical = canonical(Objects.requireNonNull(referencedHashes.get(), "hashes"));
 			writeOwner(location, component, canonical);
 			return operation.run(readAllOwners(location.layout()));
 		});

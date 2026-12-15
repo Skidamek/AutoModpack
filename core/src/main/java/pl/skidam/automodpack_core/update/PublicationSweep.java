@@ -15,7 +15,7 @@ public final class PublicationSweep {
 	private PublicationSweep() {}
 
 	public static void sweepUnpinnedDirectories(ClientStorage storage) throws IOException {
-		ClientStorageMutation.run(storage, () -> {
+		storage.apply(() -> {
 			settleLegacyDirectories(storage);
 			return null;
 		});
@@ -26,7 +26,7 @@ public final class PublicationSweep {
 	 * as the only complete projection, which goes back to {@code active/}; otherwise both go.
 	 */
 	static void settleLegacyDirectories(ClientStorage storage) throws IOException {
-		ClientStorageMutation.run(storage, () -> {
+		storage.apply(() -> {
 			FileTrees.delete(storage.legacyIncomingDirectory());
 			Path backup = storage.legacyBackupDirectory();
 			if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) {
@@ -38,7 +38,7 @@ public final class PublicationSweep {
 	}
 
 	public static Path retireJournal(ClientStorage storage) throws IOException {
-		return ClientStorageMutation.run(storage, () -> {
+		return storage.apply(() -> {
 			UpdateJournal journal = new UpdateJournal(storage);
 			Path stuckJournal = journal.quarantine();
 			if (stuckJournal == null) return null;

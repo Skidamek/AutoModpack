@@ -51,9 +51,12 @@ public final class ProjectionOwnership {
 	 * syncs until they attach. A decline without an active state, or of the already-active generation, cannot detach.
 	 */
 	public void detachOnDeclinedAdvance(String modpackId, String offeredToken) throws IOException {
-		String activeToken = generations.activeToken(modpackId);
-		if (activeToken == null || activeToken.equals(HashUtils.normalizeSha1(offeredToken))) return;
-		declareDetached(modpackId);
+		storage.apply(() -> {
+			String activeToken = generations.activeToken(modpackId);
+			if (activeToken == null || activeToken.equals(HashUtils.normalizeSha1(offeredToken))) return null;
+			declareDetachedLocked(modpackId);
+			return null;
+		});
 	}
 
 	/**
@@ -151,6 +154,13 @@ public final class ProjectionOwnership {
 	 * next projection commit re-links, where the other order would leave a detached pack that silently stays sealed.
 	 */
 	public void declareDetached(String modpackId) throws IOException {
+		storage.apply(() -> {
+			declareDetachedLocked(modpackId);
+			return null;
+		});
+	}
+
+	private void declareDetachedLocked(String modpackId) throws IOException {
 		boolean wasDetached = storage.isDetached(modpackId);
 		unprotectProjection();
 		storage.setDetached(modpackId, true);

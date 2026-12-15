@@ -95,9 +95,9 @@ public final class InGameSession {
 	public static void settle(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
 		if (!storage.sessionWrites().started()) return;
-		ClientStorageMutation.run(storage, () -> {
-			SessionWrites session = storage.sessionWrites();
-			if (!session.started()) return null;
+		storage.apply(() -> {
+			SessionWrites current = storage.sessionWrites();
+			if (!current.started()) return null;
 			Set<String> owed = new HashSet<>();
 			UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
 			if (pending != null) {
@@ -110,7 +110,7 @@ public final class InGameSession {
 			FileCache cache = storage.identity().files;
 			OverlayCapture captures = new OverlayCapture(storage);
 			Map<SessionWrites.Entry, FileState> diverged = new LinkedHashMap<>();
-			for (SessionWrites.Entry written : session.entries().values()) {
+			for (SessionWrites.Entry written : current.entries().values()) {
 				if (owed.contains(PathFold.key(written.path()))) continue;
 				FileState live = observeLive(storage.gamePath(written.path()), cache);
 				if (written.holds(live)) continue;
@@ -175,7 +175,7 @@ public final class InGameSession {
 	}
 
 	private static String activeModpackId(ClientStorage storage) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		return active == null ? null : active.modpackId;
+		ActivePointerView active = storage.activePointer();
+		return active == null ? null : active.modpackId();
 	}
 }

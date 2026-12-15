@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
@@ -186,15 +187,17 @@ public final class ClientObjectStore {
 	 */
 	public static void publishOwnership(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
-		ClientStorageMutation.run(storage, () -> {
-			ExpectedSizes references = collectReferences(storage, true);
-			Runnable hook = beforePublish;
-			if (hook != null) hook.run();
-			SharedObjectOwnership.publish(storage.dataLocation(), "client", references.hashes());
-			// The receipt now names everything durable; a planning lease only covered the gap until this point.
-			releasePlanLeases(storage);
-			return null;
-		});
+		ObservedReferences[] observed = {observeConsistentReferences(storage, true)};
+		Runnable hook = beforePublish;
+		if (hook != null) hook.run();
+		SharedObjectOwnership.withVerifiedReferences(storage.dataLocation(), "client", () -> {
+			if (!observationRevision(storage).equals(observed[0].revision())) {
+				observed[0] = observeConsistentReferences(storage, true);
+			}
+			return observed[0].references().hashes();
+		}, globallyReferenced -> null);
+		// The receipt now names everything durable; a planning lease only covered the gap until this point.
+		releasePlanLeases(storage);
 	}
 
 	/**
@@ -258,10 +261,52 @@ public final class ClientObjectStore {
 	 */
 	public static PruneResult pruneUnreachableObjects(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
-		ExpectedSizes references = collectReferences(storage);
-		return SharedObjectOwnership.withGlobalReferences(
-				storage.dataLocation(), "client", references.hashes(),
-				globallyReferenced -> sweep(storage, globallyReferenced));
+		ObservedReferences[] observed = {observeConsistentReferences(storage, false)};
+		return SharedObjectOwnership.withVerifiedReferences(storage.dataLocation(), "client", () -> {
+			if (!observationRevision(storage).equals(observed[0].revision())) {
+				observed[0] = observeConsistentReferences(storage, false);
+			}
+			return observed[0].references().hashes();
+		}, globallyReferenced -> {
+			// Collection is based on reachability. Missing or corrupt pinned objects are already reported by the receipt;
+			// refusing to sweep unrelated objects cannot restore them, and their hashes remain protected from deletion.
+			ReferenceValidity validity = referencedValidity(storage, observed[0].references());
+			if (validity.missingCount() > 0 || validity.invalidCount() > 0) {
+				LOGGER.warn(
+						"Client storage collection completed with {} missing and {} corrupt referenced objects; those hashes remain pinned",
+						validity.missingCount(), validity.invalidCount());
+			}
+			return sweep(storage, globallyReferenced);
+		});
+	}
+
+	private record ObservedReferences(String revision, ExpectedSizes references) {}
+
+	private static ObservedReferences observeConsistentReferences(ClientStorage storage, boolean tolerantJournal)
+			throws IOException {
+		for (int attempt = 0; attempt < 4; attempt++) {
+			String before = observationRevision(storage);
+			ExpectedSizes references = collectReferences(storage, tolerantJournal);
+			if (observationRevision(storage).equals(before)) return new ObservedReferences(before, references);
+		}
+		throw new IOException("Client state kept changing while reading its ownership references");
+	}
+
+	/** Root revision plus the timeline and pending journals detects any durable state advance during a sweep. */
+	private static String observationRevision(ClientStorage storage) throws IOException {
+		return storage.stateRevision() + "|" + fileFingerprint(storage.stateFile()) + "|"
+				+ fileFingerprint(storage.stateHistoryJournalFile()) + "|" + fileFingerprint(storage.transactionFile());
+	}
+
+	private static String fileFingerprint(Path file) throws IOException {
+		try {
+			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
+			if (!snapshot.isTrackedRegularFile()) return "other";
+			FileCache.FileFingerprint fp = snapshot.fingerprint();
+			return fp.size() + ":" + fp.lastModifiedNanos() + ":" + fp.fileKey();
+		} catch (NoSuchFileException missing) {
+			return "absent";
+		}
 	}
 
 	public record PruneResult(

@@ -259,21 +259,26 @@ public final class UpdateCommit {
 	}
 
 	public Outcome run(Fresh fresh) throws IOException {
-		Outcome outcome = apply(fresh.source().build(), fresh.supersedes());
-		if (!(outcome instanceof ReplanRequired replan) || fresh.rebuild() == null
-				|| PENDING_TRANSACTION.equals(replan.operation())) {
-			return outcome;
-		}
-		LOGGER.warn("The update apply needs a replan: {}; rebuilding the plan from mutable inputs", replan.message());
-		// The first attempt's reason is the receipt for why a replan is happening at all; never let the retry swallow it.
-		return rebuildOrRefuse(fresh.rebuild(), new Cause(replan.transaction(), replan.blockedPath(), replan.message()))
-				.outcome();
+		return storage.apply(() -> {
+			Outcome outcome = apply(fresh.source().build(), fresh.supersedes());
+			if (!(outcome instanceof ReplanRequired replan) || fresh.rebuild() == null
+					|| PENDING_TRANSACTION.equals(replan.operation())) {
+				return outcome;
+			}
+			LOGGER.warn(
+					"The update apply needs a replan: {}; rebuilding the plan from mutable inputs", replan.message());
+			// The first attempt's reason is the receipt for why a replan is happening at all; never let the retry swallow it.
+			return rebuildOrRefuse(
+					fresh.rebuild(), new Cause(replan.transaction(), replan.blockedPath(), replan.message())).outcome();
+		});
 	}
 
 	public Outcome run(Recover recover) throws IOException {
-		UpdateJournal.Cursor pending = journal.read();
-		if (pending == null) return new Idle();
-		return withFileCache(() -> recoverPending(pending, recover.rebuild()));
+		return storage.apply(() -> {
+			UpdateJournal.Cursor pending = journal.read();
+			if (pending == null) return new Idle();
+			return withFileCache(() -> recoverPending(pending, recover.rebuild()));
+		});
 	}
 
 	private Outcome recoverPending(UpdateJournal.Cursor pending, Replan rebuild) throws IOException {
@@ -305,7 +310,7 @@ public final class UpdateCommit {
 
 	private Outcome apply(Built built, String supersedes) throws IOException {
 		UpdateTransaction transaction = built.transaction();
-		return ClientStorageMutation.run(storage, () -> withFileCache(() -> {
+		return withFileCache(() -> {
 			ReplanRequired refused = replacePending(transaction, supersedes);
 			if (refused != null) return refused;
 			UpdateJournal.Cursor fresh = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
@@ -315,30 +320,31 @@ public final class UpdateCommit {
 				throw new IOException(
 						"Group selection changed after planning for modpack " + transaction.plan().modpackId());
 			}
-			journal.write(transaction);
+			ClientStorageMutation.run(storage, () -> {
+				journal.write(transaction);
+				return null;
+			});
 			// Receipt before the first mutation: other processes sharing the store see this instance only through
 			// its ownership receipt, so the journaled plan's objects must be pinned by name before apply runs.
 			ClientObjectStore.publishOwnership(storage);
 			probe.reached(Step.JOURNALED);
 			return executeTransaction(new PhaseTrack(journal, fresh), built.unpublishedTarget(), drift);
-		}));
-	}
-
-	private Outcome executeRecovered(UpdateJournal.Cursor pending) throws IOException {
-		return ClientStorageMutation.run(storage, () -> {
-			UpdateJournal.Cursor current = journal.read();
-			if (current == null) return new Idle();
-			UpdateTransaction transaction = current.transaction();
-			MutableInputDrift drift = validator.mutableInputDrift(transaction, current, fileCache);
-			if (!current.started() && drift.any()) {
-				return new ReplanRequired(transaction, null, null, "Pending update input changed after planning");
-			}
-			validator.validate(transaction, drift, fileCache, validatedSources);
-			return executeTransaction(new PhaseTrack(journal, current), null, drift);
 		});
 	}
 
-	/** Under the mutation lock: finishes a committed journal's tail, then refuses unless the pending transaction is the one this plan supersedes. */
+	private Outcome executeRecovered(UpdateJournal.Cursor pending) throws IOException {
+		UpdateJournal.Cursor current = journal.read();
+		if (current == null) return new Idle();
+		UpdateTransaction transaction = current.transaction();
+		MutableInputDrift drift = validator.mutableInputDrift(transaction, current, fileCache);
+		if (!current.started() && drift.any()) {
+			return new ReplanRequired(transaction, null, null, "Pending update input changed after planning");
+		}
+		validator.validate(transaction, drift, fileCache, validatedSources);
+		return executeTransaction(new PhaseTrack(journal, current), null, drift);
+	}
+
+	/** Under the apply lock: finishes a committed journal's tail, then refuses unless the pending transaction is the one this plan supersedes. */
 	private ReplanRequired replacePending(UpdateTransaction transaction, String supersedes) throws IOException {
 		UpdateJournal.Cursor pending = journal.read();
 		if (pending != null && pending.phase() == UpdateTransaction.Phase.COMMITTED) {
@@ -357,6 +363,7 @@ public final class UpdateCommit {
 		return null;
 	}
 
+	/** Runs under the apply lock; each durable journal or state write takes the mutation lock only for its own commit. */
 	private Outcome executeTransaction(PhaseTrack track, SelectedModpackTarget knownTarget, MutableInputDrift drift)
 			throws IOException {
 		UpdateTransaction transaction = track.cursor.transaction();
@@ -476,7 +483,10 @@ public final class UpdateCommit {
 	private void finalizeCommittedTail(UpdateTransaction transaction) throws IOException {
 		PublicationSweep.settleLegacyDirectories(storage);
 		recordStateHistory(transaction);
-		journal.retire();
+		ClientStorageMutation.run(storage, () -> {
+			journal.retire();
+			return null;
+		});
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL) {
 			try {
 				new PackLifecycle(storage).forgetModpack(transaction.plan().modpackId());
@@ -605,13 +615,12 @@ public final class UpdateCommit {
 
 	private void finalizeModpackState(UpdateTransaction transaction, SelectedModpackTarget resolved)
 			throws IOException {
-		storage.clearPendingInstall();
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
 			applyLauncherSwitch(transaction, null);
 			InstanceTree target = ClientStateJournal.open(storage)
 					.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			ProjectionOwnership ownership = new ProjectionOwnership(storage);
-			if (ownership.reconcileActiveClaim(target)) ownership.reconcile();
+			if (ownership.reconcileActiveClaim(target, true)) ownership.reconcile();
 			return;
 		}
 		completeModpackState(transaction, resolved);
@@ -630,7 +639,10 @@ public final class UpdateCommit {
 		transaction.resultPath = blockedPath == null ? null : blockedPath.toString();
 		transaction.resultMessage = message;
 		try {
-			journal.writeResult(transaction, track.cursor.phase());
+			ClientStorageMutation.run(storage, () -> {
+				journal.writeResult(transaction, track.cursor.phase());
+				return null;
+			});
 		} catch (IOException journalFailure) {
 			cause.addSuppressed(journalFailure);
 			return;
@@ -638,7 +650,7 @@ public final class UpdateCommit {
 	}
 
 	/** One execution's phase; every advance goes through the journal, so this copy is the record just written. */
-	private static final class PhaseTrack {
+	private final class PhaseTrack {
 		private final UpdateJournal journal;
 		private UpdateJournal.Cursor cursor;
 		private PhaseTrack(UpdateJournal journal, UpdateJournal.Cursor cursor) {
@@ -647,7 +659,10 @@ public final class UpdateCommit {
 		}
 
 		private void advance(UpdateTransaction.Phase phase) throws IOException {
-			journal.advance(cursor.transaction(), phase);
+			ClientStorageMutation.run(storage, () -> {
+				journal.advance(cursor.transaction(), phase);
+				return null;
+			});
 			cursor = new UpdateJournal.Cursor(cursor.transaction(), phase);
 		}
 	}
@@ -860,11 +875,11 @@ public final class UpdateCommit {
 			throws IOException {
 		applyLauncherSwitch(transaction, resolved);
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			storage.writeActiveState(
+			storage.writeActiveStateClearingPending(
 					ActivePointer.committed(
 							resolved.document(), resolved.selection().intent(), transaction.plan().generatedCopies()));
 		} else {
-			storage.clearActiveState();
+			storage.clearActiveStateClearingPending();
 		}
 	}
 

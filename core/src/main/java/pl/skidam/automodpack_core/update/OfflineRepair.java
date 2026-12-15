@@ -188,7 +188,7 @@ public final class OfflineRepair {
 	/** Applies local repairs plus the exact editable resets and unowned-mod cleanup selected by the player. */
 	public Receipt apply(Prepared prepared, Set<String> editableResetPaths, Set<String> unownedModPaths)
 			throws IOException {
-		return ClientStorageMutation.run(storage, () -> applyLocked(prepared, editableResetPaths, unownedModPaths));
+		return storage.apply(() -> applyLocked(prepared, editableResetPaths, unownedModPaths));
 	}
 
 	private Receipt applyLocked(Prepared prepared, Set<String> editableResetPaths, Set<String> unownedModPaths)
@@ -613,8 +613,8 @@ public final class OfflineRepair {
 		UpdateCommit.requireNoTransactionPending(storage, "Cannot repair while an update transaction is active");
 		String modpackId = request.activeTarget().manifest().modpackId();
 		String contentToken = request.activeTarget().packTarget().contentToken();
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		if (state == null || !modpackId.equals(state.modpackId) || !contentToken.equals(state.contentToken)) {
+		ActivePointerView state = storage.activePointer();
+		if (state == null || !modpackId.equals(state.modpackId()) || !contentToken.equals(state.contentToken())) {
 			throw new IOException("Repair target is no longer the active installed generation");
 		}
 		SelectedModpackTarget active = new ClientGenerationStore(storage)
