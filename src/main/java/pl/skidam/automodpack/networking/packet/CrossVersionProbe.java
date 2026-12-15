@@ -43,6 +43,7 @@ import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
+import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.ByteFormat;
@@ -149,7 +150,9 @@ public final class CrossVersionProbe {
 			WireJsons.AdvertiseFields ad,
 			Screen originalDisconnectScreen) {
 		if (ad.contract != WireJsons.WIRE_CONTRACT_VERSION) {
-			String targetVersion = ad.version == null || ad.version.isBlank() ? "the server's version" : ad.version;
+			String targetVersion = ad.version == null || ad.version.isBlank()
+					? VersionedText.str("automodpack.crossVersion.serverVersion")
+					: ad.version;
 			List<String> paragraphs = List
 					.of(VersionedText.str("automodpack.crossVersion.contractMismatch", ad.contract, targetVersion));
 			ScreenManager
@@ -503,13 +506,7 @@ public final class CrossVersionProbe {
 	}
 
 	private static String formatTarget(String mc, String loader, String loaderVersion) {
-		StringBuilder sb = new StringBuilder();
-		if (mc != null && !mc.isBlank()) sb.append("Minecraft ").append(mc);
-		if (loader != null && !loader.isBlank()) {
-			if (!sb.isEmpty()) sb.append(" / ");
-			sb.append(loader);
-			if (loaderVersion != null && !loaderVersion.isBlank()) sb.append(' ').append(loaderVersion);
-		}
-		return sb.isEmpty() ? "unknown" : sb.toString();
+		String described = VersionSwitchNotice.describe(mc, loader, loaderVersion);
+		return described.isEmpty() ? VersionedText.str("automodpack.crossVersion.unknownVersion") : described;
 	}
 }

@@ -193,14 +193,11 @@ public final class Prompts {
 			footer.add(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK));
 			footer.add(Action.copy(Text.of("automodpack.error.copyDetails")));
 		}
-		return base(Kind.FAILURE, Text.of("automodpack.error.titleLine", Text.of("automodpack.error")), Tone.DANGER)
-				.headers(
-						List.of(
-								new Header(
-										Text.of(
-												"automodpack.error.category",
-												Text.of(request.category().translationKey())),
-										Tone.MUTED, false)))
+		return base(Kind.FAILURE, Text.of("automodpack.error"), Tone.CRITICAL).headers(
+				List.of(
+						new Header(
+								Text.of("automodpack.error.category", Text.of(request.category().translationKey())),
+								Tone.MUTED, false)))
 				.body(
 						List.of(
 								Paragraph.block(
@@ -233,7 +230,7 @@ public final class Prompts {
 		String copy = "Origin: " + originText + "\nExpected fingerprint: " + expected + "\nPresented fingerprint: "
 				+ presented;
 		return base(Kind.PIN_MISMATCH, Text.of("automodpack.pinMismatch.title"), Tone.CRITICAL)
-				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.WARNING, true)))
+				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.MUTED, false)))
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.pinMismatch.happened"), Tone.NORMAL),
@@ -275,7 +272,7 @@ public final class Prompts {
 		String copy = "Origin: " + originText + "\nExpected Server fingerprint: " + expected
 				+ "\nPresented Server fingerprint: " + (presentedFingerprint == null ? "none" : presentedFingerprint);
 		return base(Kind.PIN_MISMATCH, Text.of("automodpack.identityMismatch.title"), Tone.CRITICAL)
-				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.WARNING, true)))
+				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.MUTED, false)))
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.identityMismatch.happened"), Tone.NORMAL),
@@ -324,7 +321,7 @@ public final class Prompts {
 		String hint = serverFingerprint ? "automodpack.validation.server.methodHint"
 				: "automodpack.validation.identity.methodHint";
 		return base(Kind.VALIDATION, Text.of(title), Tone.NORMAL)
-				.headers(List.of(new Header(new Prompt.Literal(originDisplay), Tone.WARNING, true)))
+				.headers(List.of(new Header(new Prompt.Literal(originDisplay), Tone.MUTED, false)))
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.validation.identity.purpose"), Tone.NORMAL),
@@ -416,7 +413,6 @@ public final class Prompts {
 	public static Prompt restart(UpdateType updateType, Changelogs changelogs) {
 		List<Paragraph> body = new ArrayList<>();
 		body.add(Paragraph.block(Text.of("automodpack.restart.description"), Tone.NORMAL));
-		body.add(Paragraph.line(Text.of("automodpack.restart.secDescription"), Tone.NORMAL));
 		List<Action> auxiliary = new ArrayList<>();
 		boolean hasChangelogs = false;
 		if (changelogs != null) {
@@ -473,7 +469,7 @@ public final class Prompts {
 			}
 			String notes = changelogs.latestPatchNotes();
 			if (!notes.isBlank()) {
-				body.add(Paragraph.block(Text.of("automodpack.patchNotes.latest"), Tone.WARNING));
+				body.add(Paragraph.block(Text.of("automodpack.patchNotes.latest"), Tone.MUTED));
 				body.add(Paragraph.line(new Prompt.Markdown(notes), Tone.NORMAL));
 			}
 			hasChangelogs = added > 0 || modified > 0 || removed > 0 || !notes.isBlank();

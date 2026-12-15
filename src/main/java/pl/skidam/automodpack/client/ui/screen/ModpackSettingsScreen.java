@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 
 /** A single, calm entry point for all actions on one installed modpack. */
 public final class ModpackSettingsScreen extends VersionedScreen {
@@ -300,7 +301,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		GroupManifest manifest = pack.record().manifest();
 		List<String> parts = new ArrayList<>();
 		if (!manifest.loader().isBlank() || !manifest.mcVersion().isBlank()) {
-			parts.add((manifest.loader() + " " + manifest.mcVersion()).trim());
+			String loader = manifest.loader().isBlank() ? "" : VersionSwitchNotice.loaderName(manifest.loader());
+			parts.add((loader + " " + manifest.mcVersion()).trim());
 		}
 		parts.add(
 				UiFormat.plural(pack.fileCount(), "automodpack.confirm.fileCount").getString() + " ("

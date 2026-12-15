@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.MutableComponent;
 
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
 /**
@@ -16,15 +18,23 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 public final class ChangeSummary {
 	private ChangeSummary() {}
 
-	/** "+1 added ~4 changed -6 removed 3 kept !0 unsafe" - zero segments are omitted. */
-	public static String diffLine(int added, int modified, int removed, int preserved, int unsafe) {
-		List<String> parts = new ArrayList<>();
-		if (added > 0) parts.add("+" + added + " " + VersionedText.str("automodpack.summary.kind.added"));
-		if (modified > 0) parts.add("~" + modified + " " + VersionedText.str("automodpack.summary.kind.modified"));
-		if (removed > 0) parts.add("-" + removed + " " + VersionedText.str("automodpack.summary.kind.removed"));
-		if (preserved > 0) parts.add(VersionedText.str("automodpack.summary.kind.kept", preserved));
-		if (unsafe > 0) parts.add("!" + unsafe + " " + VersionedText.str("automodpack.summary.kind.unsafe"));
-		return parts.isEmpty() ? VersionedText.str("automodpack.summary.noChanges") : String.join("  ", parts);
+	/** The non-zero change counts in canonical order and color, as "+3" or, with words, "+3 added". */
+	public static List<MutableComponent> counts(long added, long modified, long removed, long unsafe, boolean words) {
+		List<MutableComponent> parts = new ArrayList<>();
+		if (added > 0) parts.add(count("+", added, "added", words, ChatFormatting.GREEN));
+		if (modified > 0) parts.add(count("~", modified, "modified", words, ChatFormatting.YELLOW));
+		if (removed > 0) parts.add(count("-", removed, "removed", words, ChatFormatting.RED));
+		if (unsafe > 0) parts.add(count("!", unsafe, "unsafe", words, ChatFormatting.RED));
+		return parts;
+	}
+
+	/** "+1 added · ~4 changed · -6 removed" fitted to {@code maxWidth}; gray "No content changes." when nothing changed. */
+	public static MutableComponent diffLine(Font font, int maxWidth, int added, int modified, int removed) {
+		List<MutableComponent> parts = counts(added, modified, removed, 0, true);
+		if (parts.isEmpty()) {
+			parts.add(VersionedText.text("automodpack.summary.noChanges").withStyle(ChatFormatting.GRAY));
+		}
+		return VersionedScreen.joinToWidth(font, parts, " · ", maxWidth);
 	}
 
 	/** One line per non-zero diff kind in canonical order and color; a single gray line when nothing changed. */
@@ -58,6 +68,10 @@ public final class ChangeSummary {
 						"+ " + kind("added") + "   ~ " + kind("modified") + "   - " + kind("removed") + "   ! "
 								+ kind("unsafe"))
 				.withStyle(ChatFormatting.GRAY);
+	}
+
+	private static MutableComponent count(String glyph, long count, String kind, boolean words, ChatFormatting color) {
+		return VersionedText.literal(glyph + count + (words ? " " + kind(kind) : "")).withStyle(color);
 	}
 
 	private static String kind(String kind) {

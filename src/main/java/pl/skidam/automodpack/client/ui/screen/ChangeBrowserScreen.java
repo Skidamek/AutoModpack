@@ -411,7 +411,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 						UiFormat.formatSize(currentProjection.total().byteCount()))
 				.getString();
 		if (!currentProjection.effects().isEmpty()) {
-			summary += " | " + UiFormat.plural(currentProjection.effects().size(), "automodpack.browser.effectsSummary")
+			summary += " · " + UiFormat.plural(currentProjection.effects().size(), "automodpack.browser.effectsSummary")
 					.getString();
 		}
 		long custom = currentProjection.files().stream().filter(ChangeBrowserScreen::isUnreferencedJar).count();

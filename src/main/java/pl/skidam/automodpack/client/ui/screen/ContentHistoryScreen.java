@@ -102,8 +102,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 			lines.addAll(MarkdownText.lines(this.font, entry.notes(), width, ROW_NOTES_LINES, true));
 		}
 		JournalEntry.Summary summary = entry.summary();
-		String diff = ChangeSummary.diffLine(summary.added(), summary.changed(), summary.removed(), 0, 0);
-		lines.add(VersionedText.literal(truncateToWidth(this.font, diff, width)).withStyle(ChatFormatting.GRAY));
+		lines.add(ChangeSummary.diffLine(this.font, width, summary.added(), summary.changed(), summary.removed()));
 		if (restore != null && !restorableSeqs.contains(entry.seq()) && !isCurrent(entry)) {
 			return new RowListWidget.Row(lines, VersionedText.text("automodpack.history.notRestorableTooltip"));
 		}

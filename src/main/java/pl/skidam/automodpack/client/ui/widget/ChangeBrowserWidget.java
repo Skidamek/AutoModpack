@@ -14,9 +14,12 @@ import org.jetbrains.annotations.NotNull;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 
+import pl.skidam.automodpack.client.ui.ChangeSummary;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
@@ -151,12 +154,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 					x + indent + 6, y + 4, TextColors.WHITE);
 			links.render(matrices, x + width, y + ListChrome.CARD_MARGIN, mouseX, mouseY, tickDelta);
 			VersionedScreen.drawTextWithShadow(
-					matrices, minecraft.font,
-					VersionedText
-							.literal(
-									VersionedScreen.truncateToWidth(
-											minecraft.font, detail(), Math.max(1, width - indent - 22 - reserved)))
-							.withStyle(ChatFormatting.GRAY),
+					matrices, minecraft.font, detailLine(minecraft.font, Math.max(1, width - indent - 22 - reserved)),
 					x + indent + 16, y + 17, TextColors.WHITE);
 			if (hovered && links.isMouseOver(mouseX, mouseY)) {
 				links.showTooltip(mouseX, mouseY);
@@ -242,7 +240,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			}
 			List<String> visibleGroups = visibleGroups(file);
 			if (!visibleGroups.isEmpty()) parts.add(String.join(", ", visibleGroups));
-			return String.join(" | ", parts);
+			return String.join(" · ", parts);
 		}
 
 		/** The file's group display names, alphabetically; unnamed groups arrive as their id, and an id absent from the map is a broken reference. */
@@ -273,22 +271,33 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			return row.path() + " | " + detail();
 		}
 
+		/** The gray fact line; a folder's change counts keep their diff colors. */
+		private MutableComponent detailLine(Font font, int maxWidth) {
+			if (row instanceof ChangeBrowserProjection.FolderRow folder) {
+				return VersionedScreen.joinToWidth(font, folderParts(folder.aggregate()), " · ", maxWidth);
+			}
+			return VersionedText.literal(VersionedScreen.truncateToWidth(font, detail(), maxWidth))
+					.withStyle(ChatFormatting.GRAY);
+		}
+
 		private String folderDetail(ChangeBrowserProjection.Aggregate aggregate) {
-			List<String> parts = new ArrayList<>();
+			return String.join(" · ", folderParts(aggregate).stream().map(MutableComponent::getString).toList());
+		}
+
+		private static List<MutableComponent> folderParts(ChangeBrowserProjection.Aggregate aggregate) {
+			List<MutableComponent> parts = new ArrayList<>();
 			parts.add(
 					UiFormat.plural(
 							aggregate.fileCount(), "automodpack.browser.folderSummary",
-							UiFormat.formatSize(aggregate.byteCount())).getString());
-			long added = aggregate.forKind(ChangeSet.Kind.ADDED).fileCount();
-			long modified = aggregate.forKind(ChangeSet.Kind.MODIFIED).fileCount()
-					+ aggregate.forKind(ChangeSet.Kind.METADATA_ONLY).fileCount();
-			long removed = aggregate.forKind(ChangeSet.Kind.REMOVED).fileCount();
-			long unsafe = aggregate.forKind(ChangeSet.Kind.UNSAFE).fileCount();
-			if (added > 0) parts.add("+" + added);
-			if (modified > 0) parts.add("~" + modified);
-			if (removed > 0) parts.add("-" + removed);
-			if (unsafe > 0) parts.add("!" + unsafe);
-			return String.join(" | ", parts);
+							UiFormat.formatSize(aggregate.byteCount())).withStyle(ChatFormatting.GRAY));
+			parts.addAll(
+					ChangeSummary.counts(
+							aggregate.forKind(ChangeSet.Kind.ADDED).fileCount(),
+							aggregate.forKind(ChangeSet.Kind.MODIFIED).fileCount()
+									+ aggregate.forKind(ChangeSet.Kind.METADATA_ONLY).fileCount(),
+							aggregate.forKind(ChangeSet.Kind.REMOVED).fileCount(),
+							aggregate.forKind(ChangeSet.Kind.UNSAFE).fileCount(), false));
+			return parts;
 		}
 
 		private String effectName(ChangeSet.Effect effect) {

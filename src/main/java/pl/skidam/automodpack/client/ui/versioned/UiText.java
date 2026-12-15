@@ -11,6 +11,20 @@ import net.minecraft.network.chat.MutableComponent;
 final class UiText {
 	private UiText() {}
 
+	static MutableComponent joinToWidth(Font font, List<MutableComponent> segments, String separator, int maxWidth) {
+		String plain = String.join(separator, segments.stream().map(MutableComponent::getString).toList());
+		// Styles are per segment, so a cut would land mid-color; a line too long for its colors falls back to gray.
+		if (font.width(plain) > maxWidth) {
+			return VersionedText.literal(truncateToWidth(font, plain, maxWidth)).withStyle(ChatFormatting.GRAY);
+		}
+		MutableComponent line = VersionedText.literal("");
+		for (int i = 0; i < segments.size(); i++) {
+			if (i > 0) line.append(VersionedText.literal(separator).withStyle(ChatFormatting.GRAY));
+			line.append(segments.get(i));
+		}
+		return line;
+	}
+
 	static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {
 		List<MutableComponent> lines = new ArrayList<>();
 		for (String line : wrapToWidth(font, text, maxWidth)) {

@@ -393,10 +393,8 @@ public class MessageScreen extends VersionedScreen {
 		};
 	}
 
-	/** DANGER stays a clear opaque red, distinct from the lighter CRITICAL; alpha 0xFF is required or the title vanishes. */
 	private static int titleColor(Tone tone) {
 		return switch (tone) {
-			case DANGER -> 0xFFFF0000;
 			case CRITICAL -> TextColors.LIGHT_RED;
 			default -> TextColors.WHITE;
 		};

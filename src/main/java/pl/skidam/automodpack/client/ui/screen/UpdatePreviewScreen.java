@@ -173,7 +173,7 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		UpdatePreview.GroupConsequences groups = preview.groupConsequences();
 		if (!groups.staleGroups().isEmpty()) {
 			lines.add(VersionedText.text("automodpack.update.staleSelection").withStyle(ChatFormatting.RED));
-		} else if (target == null || target.manifest().hasChoosableGroups()) {
+		} else if (mode == UpdatePreview.Mode.UPDATE && (target == null || target.manifest().hasChoosableGroups())) {
 			lines.add(
 					UiFormat.plural(groups.resolvedGroups().size(), "automodpack.update.groupsSelected")
 							.withStyle(ChatFormatting.GREEN));

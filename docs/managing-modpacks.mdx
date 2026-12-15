@@ -6,9 +6,9 @@ AutoModpack has in-game screens to update, switch, repair, and remove the packs 
 
 Press **Modpacks** at the top of the multiplayer screen, or select AutoModpack in your mod list (Mod Menu on Fabric) and press its config button. The **Modpacks** button hides when the window is very narrow or when `show-modpack-settings-button` is `false` in the [client configuration](configuration/client-config).
 
-The screen lists every pack in this instance with the server it came from. The active pack is green and marked **Active**, and a [detached](players#detached-packs) pack is yellow and marked **Detached**. Selecting a pack opens its Modpack Settings without activating it, and the bottom row opens **Timeline & Storage** and **Pinned mods**.
+The screen lists every pack in this instance with the server it came from. The active pack is green and marked **Active**, and a [detached](players#detached-packs) pack is yellow and marked **Detached**. Selecting a pack opens its Modpack settings without activating it, and the bottom row opens **Timeline & Storage** and **Pinned mods**.
 
-## Modpack Settings
+## Modpack settings
 
 The top card shows the pack's status, Minecraft version, mod loader, size, and server, and hovering over it shows the pack id and version.
 
@@ -16,7 +16,7 @@ The top card shows the pack's status, Minecraft version, mod loader, size, and s
 | --- | --- |
 | **Update** | Checks the server for a new version and installs it, or shows **Up to date**. |
 | **Activate** | Makes this pack the active one. |
-| **Pack groups** | Opens [Group Selection](players#choose-optional-groups), when the pack has optional groups. |
+| **Pack groups** | Opens [Group selection](players#choose-optional-groups), when the pack has optional groups. |
 | **Pack files** | Lists every file in the pack. |
 | **Pack history** | Shows the versions the server published, see [pack history](#pack-history). |
 | **Repair** | Checks the active pack's files and fixes them, see [repair](#repair). |
@@ -49,7 +49,7 @@ Selecting a **You had this** version offers **Restore version**, which installs 
 Each row says what happened and when. **Current** is the state you are in now, with **Sync off** added while the pack is detached, **Restorable** snapshots can be brought back, **Files gone** ones lost some of their files, and **Update pending** means an unfinished update blocks restoring until it finishes.
 
 - **Restore snapshot** puts the files back as they were in the selected snapshot, using only files on your computer, and detaches the pack. Press it twice to confirm.
-- **Files...** shows a snapshot's files. **Restore file** puts one file back when the active pack does not use it or it is editable, and **Save copy** saves it to `automodpack/recovered/`.
+- **Files** shows a snapshot's files. **Restore file** puts one file back when the active pack does not use it or it is editable, and **Save copy** saves it to `automodpack/recovered/`.
 - **Forget older** deletes every snapshot older than the selected one. Press it twice to confirm.
 
 The bar at the top shows how much space the cache uses and how many snapshots there are. **Clean up** deletes cached files that only old pack versions use, so those versions can no longer be restored from **Pack history**, and **Verify** checks the cached files for damage. **Auto-prune** cleans up after each update on its own, keeping the newest 10 snapshots and everything from the last 30 days, which `auto-prune-days` changes. AutoModpack shares this cache between your instances when it can, see [the shared cache](files-and-mod-loading#the-shared-cache).
