@@ -19,6 +19,12 @@ public final class ListChrome {
 	public static final int ROW_BORDER_HOVER = 0x99FFFFFF;
 	public static final int ROW_BORDER_SELECTED = 0xEEFFFFFF;
 	public static final int ROW_BORDER_DISABLED = 0x1EFFFFFF;
+	/** 8% white over the wash, Material 3's hover state layer: the row under the pointer lifts without a frame. */
+	private static final int ROW_TINT_HOVER = 0x14FFFFFF;
+	/** Selection lifts further and owns the only row frame, so hover never reads as a second selection. */
+	private static final int ROW_TINT_SELECTED = 0x30FFFFFF;
+	private static final int ROW_TINT_SELECTED_HOVER = 0x3CFFFFFF;
+	private static final int ROW_FRAME_SELECTED = 0xFFFFFFFF;
 	public static final int PANEL_BORDER = 0x33FFFFFF;
 	public static final int TEXT_MUTED = 0xFF9E9E9E;
 	public static final int TEXT_READONLY_TITLE = 0xFFC8C8C8;
@@ -65,13 +71,14 @@ public final class ListChrome {
 	}
 
 	/**
-	 * The three looks every row card and in-row control shares, plus the dimmed one for an inactive control: resting,
-	 * under the pointer or keyboard focus, and selected. Vanilla fires a press on mouse down, so a held control has
-	 * no frame of its own to show.
+	 * The looks row cards and in-row controls share, plus the dimmed one for an inactive control: resting, under the
+	 * pointer or keyboard focus, selected, and selected under the pointer. Vanilla fires a press on mouse down, so a
+	 * held control has no frame of its own to show.
 	 */
 	public enum Look {
 		DISABLED(ROW_FILL_DISABLED, ROW_BORDER_DISABLED), IDLE(ROW_FILL, ROW_BORDER),
-		HOVER(ROW_FILL_HOVER, ROW_BORDER_HOVER), SELECTED(ROW_FILL_SELECTED, ROW_BORDER_SELECTED);
+		HOVER(ROW_FILL_HOVER, ROW_BORDER_HOVER), SELECTED(ROW_FILL_SELECTED, ROW_BORDER_SELECTED),
+		SELECTED_HOVER(ROW_FILL_SELECTED, ROW_BORDER_SELECTED);
 
 		private final int fill;
 		private final int border;
@@ -81,10 +88,9 @@ public final class ListChrome {
 			this.border = border;
 		}
 
-		/** Selected wins over hover, so a picked row keeps its look under the pointer. */
 		public static Look of(boolean active, boolean highlighted, boolean selected) {
 			if (!active) return DISABLED;
-			if (selected) return SELECTED;
+			if (selected) return highlighted ? SELECTED_HOVER : SELECTED;
 			return highlighted ? HOVER : IDLE;
 		}
 	}
@@ -111,15 +117,26 @@ public final class ListChrome {
 	}
 
 	/**
-	 * A list row card: a resting row is only a wash, so a long list stays quiet; the frame appears on hover and turns
-	 * bright on the selected row. Controls keep their resting frame through {@link #drawSurface} so they read as buttons.
+	 * A list row card: a resting row is only a wash, so a long list stays quiet; hover lifts it, and the selected row
+	 * lifts more inside a bright frame. Controls keep their resting frame through {@link #drawSurface} so they read as
+	 * buttons.
 	 */
 	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, Look look) {
-		if (look == Look.IDLE) {
-			matrices.fill(x, y, x + width, y + height, look.fill);
+		if (look == Look.DISABLED) {
+			drawSurface(matrices, x, y, width, height, look);
 			return;
 		}
-		drawSurface(matrices, x, y, width, height, look);
+		matrices.fill(x, y, x + width, y + height, ROW_FILL);
+		int tint = switch (look) {
+			case HOVER -> ROW_TINT_HOVER;
+			case SELECTED -> ROW_TINT_SELECTED;
+			case SELECTED_HOVER -> ROW_TINT_SELECTED_HOVER;
+			default -> 0;
+		};
+		if (tint != 0) matrices.fill(x, y, x + width, y + height, tint);
+		if (look == Look.SELECTED || look == Look.SELECTED_HOVER) {
+			drawOutline(matrices, x, y, width, height, ROW_FRAME_SELECTED);
+		}
 	}
 
 	/** A read-only row: recessed wash in a hairline frame. */
