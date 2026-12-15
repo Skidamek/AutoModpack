@@ -27,9 +27,6 @@ dependencies {
 	implementation("org.ow2.asm:asm:${version("versionAsm")}")
 	// The same decoder the runtime uses, so the build proves the solid is decodable by the client
 	implementation("pl.skidam:aircompressor:${version("versionAircompressor")}")
-	implementation(
-		"dev.luna5ama.jar-optimizer:dev.luna5ama.jar-optimizer.gradle.plugin:${version("pluginJarOptimizerVersion")}",
-	)
 	testImplementation(gradleTestKit())
 	testImplementation("org.junit.jupiter:junit-jupiter:${version("versionJunit")}")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher:${version("versionJunit")}")

@@ -257,9 +257,29 @@ val modVersion = project.property("mod_version").toString()
 val modName = project.property("mod_name").toString().lowercase(Locale.ROOT)
 val modId = project.property("mod.id").toString()
 
-// Convention paths shared with the producing tasks; if a convention drifts, oneJar fails loudly on
-// the missing file instead of packing stale bytes.
-fun optimizedImplJar(target: String) = layout.projectDirectory.file("versions/$target/build/libs-optimized/$modName-mc$target-$modVersion-optimized.jar")
+// The last writer of a target's jar differs per loader: reobfJar (forge), remapJar (remapped
+// fabric), jar (unobfuscated fabric and neoforge). oneJar depends on those producer tasks directly.
+fun targetImplProducerTaskName(target: String): String {
+	val loader = target.substringAfterLast('-')
+	val version = target.substringBeforeLast('-')
+	val major = version.substringBefore('.').toIntOrNull() ?: 0
+	return when {
+		loader == "fabric" && major < 26 -> "remapJar"
+		loader == "forge" -> "reobfJar"
+		else -> "jar"
+	}
+}
+
+val targetImplJarPaths =
+	providers.provider {
+		selectedTargets.associateWith { target ->
+			project(":$target")
+				.tasks
+				.named(targetImplProducerTaskName(target))
+				.get()
+				.outputs.files.singleFile.absolutePath
+		}
+	}
 
 fun universalOuterJar() = layout.projectDirectory.file("loader/universal/build/libs/$modId-loader-universal-$modVersion.jar")
 
@@ -275,12 +295,12 @@ val packLangBundle =
 val oneJarTask =
 	tasks.register<OneJarTask>("oneJar") {
 		group = "build"
-		description = "Packs the optimized universal outer and every selected target's optimized impl jar into the one published jar."
+		description = "Packs the universal outer and every selected target's impl jar into the one published jar."
 		buildMode.set(automodpackBuildMode)
 		zstdVersion.set(versionProperty("versionZstdJni"))
 		outerJar.set(universalOuterJar())
-		implJars.set(providers.provider { selectedTargets.associateWith { target -> optimizedImplJar(target).asFile.absolutePath } })
-		implJarFiles.setFrom(selectedTargets.map { optimizedImplJar(it) })
+		implJars.set(targetImplJarPaths)
+		implJarFiles.from(targetImplJarPaths.map { paths -> paths.values.toList() })
 		// The Minecraft versions each target covers (its group's publish_versions, exact or ~
 		// dotted-prefix): the manifest's version-resolution source of truth, so a live 26.1.2 client
 		// resolves to the 26.1-fabric impl through its ~26.1 cover.
@@ -304,7 +324,7 @@ val oneJarTask =
 		)
 		oneJar.set(layout.projectDirectory.file("merged/$modName-$modVersion.jar"))
 		dependsOn(":loader-universal:shadowJar")
-		dependsOn(selectedTargets.map { ":$it:optimizeModJar" })
+		dependsOn(selectedTargets.map { ":$it:${targetImplProducerTaskName(it)}" })
 		if (automodpackBuildMode.get() == "autotest") {
 			dependsOn(":autotest-fixtures:build")
 		}

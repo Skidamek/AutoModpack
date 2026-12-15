@@ -37,8 +37,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 /**
- * Packs the ONE published jar: the optimized universal outer plus every target's optimized impl jar
- * as one content-addressed solid zstd blob. Every non-`assets/` entry (and any nested jarjar inside
+ * Packs the ONE published jar: the universal outer plus every target's impl jar as one content-addressed solid zstd blob. Every non-`assets/` entry (and any nested jarjar inside
  * it, STORE-normalized and ASM-normalized so the solid sees uncompressed normalized bytecode) is
  * deduplicated by content and ordered version-major: targets by parsed Minecraft version tuple then
  * loader, entries by path, with each unique blob stored at its first reference so neighbor targets
@@ -81,7 +80,7 @@ internal const val LANG_BUNDLE_ENTRY = "assets/automodpack/lang.zst"
 internal const val IMPL_HEADER_ENTRY = "impl/header.json"
 
 abstract class OneJarTask : DefaultTask() {
-    /** Target id (e.g. "1.20.1-fabric") to its optimized impl jar path; explicit paths so a convention drift fails loudly instead of packing stale bytes. */
+    /** Target id (e.g. "1.20.1-fabric") to its impl jar path; explicit paths so a convention drift fails loudly instead of packing stale bytes. */
     @get:Input
     abstract val implJars: MapProperty<String, String>
 
@@ -132,7 +131,7 @@ abstract class OneJarTask : DefaultTask() {
         val startTime = System.currentTimeMillis()
         val implJarsById = implJars.get().mapValues { File(it.value) }
         val missing = implJarsById.filterValues { jar -> !jar.isFile }
-        if (missing.isNotEmpty()) throw GradleException("Missing optimized impl jars for ${missing.keys.sorted()}; build the targets first")
+        if (missing.isNotEmpty()) throw GradleException("Missing impl jars for ${missing.keys.sorted()}; build the targets first")
         val versionsById = implVersions.get()
         val uncovered = implJarsById.keys - versionsById.keys
         if (uncovered.isNotEmpty()) throw GradleException("No covered Minecraft versions registered for ${uncovered.sorted()}; the manifest could not say who mounts them")
@@ -177,8 +176,8 @@ abstract class OneJarTask : DefaultTask() {
         // by target (parsed Minecraft version tuple then loader) and path, allocating each blob at
         // first reference. Neighbor targets share a dictionary prefix inside zstd's 8 MiB window while
         // byte-identical classes/resources/nested jars cost one blob instead of 26. A reconstructed
-        // target jar keeps the JAR_ENTRY_ORDER, STORE-only shape TightZipWriter gives the optimized
-        // impls, so its SHA-1 is a pure function of the manifest.
+        // target jar keeps the JAR_ENTRY_ORDER, STORE-only shape TightZipWriter gives the impls, so
+        // its SHA-1 is a pure function of the manifest.
         val paths = entriesById.values.flatMap { it.keys }.toSortedSet(JAR_ENTRY_ORDER).toList()
         val pathIndexes = HashMap<String, Int>(paths.size * 2)
         for ((index, path) in paths.withIndex()) pathIndexes[path] = index
@@ -285,7 +284,7 @@ abstract class OneJarTask : DefaultTask() {
         )
     }
 
-    /** Keeps the optimizer's entry order except for the manifest, which the optimizer shuffles and JarInputStream needs first. */
+    /** Keeps the outer jar's entry order except for the manifest, which JarInputStream needs first. */
     private fun collectOuter(pending: MutableList<PendingEntry>) {
         val outer = mutableListOf<PendingEntry>()
         val seen = mutableSetOf<String>()
