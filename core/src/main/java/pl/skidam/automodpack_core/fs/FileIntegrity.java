@@ -7,7 +7,9 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -216,6 +218,33 @@ public final class FileIntegrity {
 			// A stat failure answers false on the disturbed side; the file snapshot already paid for decides below.
 		}
 		return matchesNamed(file, expectedSize, expectedSha1, cache, fileSnapshot);
+	}
+
+	/**
+	 * The CAS object a projection file still shares an inode with, resolved through the named immutable tripwire rather
+	 * than worktree identity: {@code link()} and {@code chmod()} move ctime on the shared inode, so ctime would force a
+	 * full SHA-1 read at every detach of an unchanged sealed file.
+	 */
+	public static Optional<Path> sharedObject(Path file, FileCache cache, Function<String, Path> objectLookup)
+			throws IOException {
+		Objects.requireNonNull(cache, "cache");
+		Objects.requireNonNull(objectLookup, "objectLookup");
+		FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
+		if (!snapshot.isTrackedRegularFile()) return Optional.empty();
+		String hash = cache.getOrComputeHashImmutable(file);
+		if (!HashUtils.isSha1(hash)) {
+			throw new IOException("Cannot resolve a shared object for " + file + ": invalid hash " + hash);
+		}
+		Path object = objectLookup.apply(HashUtils.normalizeSha1(hash));
+		if (object == null) return Optional.empty();
+		FileCache.StatSnapshot objectSnapshot;
+		try {
+			objectSnapshot = FileCache.statSnapshot(object);
+		} catch (NoSuchFileException missing) {
+			return Optional.empty();
+		}
+		if (!objectSnapshot.isTrackedRegularFile()) return Optional.empty();
+		return sameInode(file, object, snapshot, objectSnapshot) ? Optional.of(object) : Optional.empty();
 	}
 
 	/** Whether two regular non-symlink paths share an inode (Unix file key / NTFS file index). */

@@ -9,8 +9,13 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -178,6 +183,10 @@ public final class ProjectionOwnership {
 			LOGGER.warn("Leaving the active projection protected: the managed root is a symbolic link: {}", active);
 			return;
 		}
+		FileCache cache = storage.identity().files;
+		Map<Path, String> detachedHashes = new LinkedHashMap<>();
+		Map<Path, FileCache.FileFingerprint> detachedFingerprints = new LinkedHashMap<>();
+		Set<Path> touchedDirectories = new LinkedHashSet<>();
 		Files.walkFileTree(active, new SimpleFileVisitor<>() {
 			@Override
 			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
@@ -192,7 +201,7 @@ public final class ProjectionOwnership {
 			@Override
 			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
 				if (!attributes.isRegularFile()) return FileVisitResult.CONTINUE;
-				breakSharedObjectLink(file, storage.identity().files);
+				breakSharedObjectLink(file, cache, detachedHashes, detachedFingerprints, touchedDirectories);
 				ImmutableFiles.unprotect(file);
 				return FileVisitResult.CONTINUE;
 			}
@@ -202,6 +211,10 @@ public final class ProjectionOwnership {
 				throw failure;
 			}
 		});
+		for (Path directory : touchedDirectories) {
+			if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
+		}
+		if (!detachedHashes.isEmpty()) cache.overwriteCacheBatch(detachedHashes, detachedFingerprints, Set.of());
 	}
 
 	/**
@@ -302,19 +315,29 @@ public final class ProjectionOwnership {
 		}
 	}
 
-	private void breakSharedObjectLink(Path file, FileCache cache) throws IOException {
-		String hash = cache.getHashOrNull(file);
-		if (hash == null) hash = HashUtils.hashFile(file);
+	private void breakSharedObjectLink(
+			Path file,
+			FileCache cache,
+			Map<Path, String> detachedHashes,
+			Map<Path, FileCache.FileFingerprint> detachedFingerprints,
+			Set<Path> touchedDirectories) throws IOException {
+		Optional<Path> shared = FileIntegrity.sharedObject(file, cache, storage::objectFile);
+		if (shared.isEmpty()) return;
+		String hash = cache.getOrComputeHashImmutable(file);
 		if (!HashUtils.isSha1(hash)) return;
 		hash = HashUtils.normalizeSha1(hash);
-		Path object = storage.objectFile(hash);
-		if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS) || !FileIntegrity.sameInode(file, object)) return;
-		VerifiedFileTransfer.publish(
+		VerifiedFileTransfer.Publication publication = VerifiedFileTransfer.publish(
 				VerifiedFileTransfer.Request
 						.of(
-								object, file, Files.size(file), hash, VerifiedFileTransfer.How.COPY,
+								shared.get(), file, Files.size(file), hash, VerifiedFileTransfer.How.COPY,
 								VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.MUTABLE)
 						.cache(cache)
-						.objectPath(storage::objectFile));
+						.objectPath(storage::objectFile)
+						.deferred());
+		if (!publication.changed()) return;
+		Path cachedPath = file.toAbsolutePath().normalize();
+		detachedHashes.put(cachedPath, hash);
+		detachedFingerprints.put(cachedPath, FileCache.fingerprint(cachedPath));
+		if (publication.directory() != null) touchedDirectories.add(publication.directory());
 	}
 }
