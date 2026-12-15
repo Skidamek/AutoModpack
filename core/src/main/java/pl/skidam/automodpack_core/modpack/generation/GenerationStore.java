@@ -10,15 +10,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.apache.logging.log4j.LogManager;
@@ -63,12 +62,17 @@ public final class GenerationStore {
 	private final Path objectsDirectory;
 	private final Path waitingMusicSource;
 	private final DataRootResolver.Location dataLocation;
+	private final Path clockAnchor;
 
 	private Journal journal;
 	private Current current;
 	private boolean projectionMigrated;
-	/** The journal stamp the loaded view was built from, so an append by another writer invalidates the cached head. */
-	private FileStamp journalStamp = FileStamp.ABSENT;
+	/** The stamps the loaded view was built from, so an append or projection rewrite by another writer invalidates the cached head. */
+	private FileCache.FileFingerprint journalFingerprint;
+	private long journalValidatedAt;
+	private FileCache.FileFingerprint projectionFingerprint;
+	private long projectionValidatedAt;
+	private final PolicyCache policyCache = new PolicyCache();
 
 	public GenerationStore(Path root, Path objectsDirectory) {
 		this(root, objectsDirectory,
@@ -97,6 +101,7 @@ public final class GenerationStore {
 		this.waitingMusicSource = waitingMusicSource == null ? null : waitingMusicSource.toAbsolutePath().normalize();
 		this.objectStore = new ServerObjectStore(this.objectsDirectory, this.root.resolve("staging"));
 		this.dataLocation = Objects.requireNonNull(dataLocation, "data location");
+		this.clockAnchor = this.dataLocation.layout().fileCacheFile();
 	}
 
 	public Path objectRoot() {
@@ -122,20 +127,27 @@ public final class GenerationStore {
 	 * store's lock, where the repair cannot cut another process's append.
 	 */
 	private Optional<Current> peek() throws IOException {
-		FileStamp observed = FileStamp.of(journalFile);
-		if (current != null && journalStamp.equals(observed)) return Optional.of(current);
+		FileCache.FileFingerprint observedJournal = regularFingerprintOrNull(journalFile);
+		FileCache.FileFingerprint observedProjection = regularFingerprintOrNull(projectionFile);
+		if (current != null && stampMatches(observedJournal, journalFingerprint, journalValidatedAt)
+				&& stampMatches(observedProjection, projectionFingerprint, projectionValidatedAt)) {
+			return Optional.of(current);
+		}
 		if (current != null) {
-			// Another process appended to the journal under this view; read it again instead of serving a stale head.
+			// Another process appended to the journal or rewrote the projection under this view; read it again.
 			current = null;
 			journal = null;
 		}
 		try {
 			journal = Journal.openWithoutRepair(journalFile);
-			// The stamp is the one taken before the read: an append that lands during it must invalidate this view again.
-			journalStamp = observed;
-			if (journal.isEmpty()) return Optional.empty();
+			if (journal.isEmpty()) {
+				// The stamps are the ones taken before the read: a write that lands during it must invalidate this view again.
+				recordStamps(observedJournal, observedProjection);
+				return Optional.empty();
+			}
 			Current projected = loadFromProjection(false);
 			current = projected != null ? projected : rebuild(storedWaitingMusicObject());
+			recordStamps(observedJournal, observedProjection);
 			return Optional.of(current);
 		} catch (IOException needsRepair) {
 			return locked(this::head);
@@ -145,8 +157,12 @@ public final class GenerationStore {
 	/** The cold load of a locked write path, repairing a torn tail, keeping the intact prefix of a corrupt journal, and rewriting a stale projection. */
 	private Optional<Current> head() throws IOException {
 		if (current != null) return Optional.of(current);
+		FileCache.FileFingerprint observedProjection = regularFingerprintOrNull(projectionFile);
 		journal = Journal.open(journalFile);
-		journalStamp = FileStamp.of(journalFile);
+		journalFingerprint = regularFingerprintOrNull(journalFile);
+		journalValidatedAt = FileCache.clockStamp(clockAnchor);
+		projectionFingerprint = observedProjection;
+		projectionValidatedAt = journalValidatedAt;
 		if (journal.isEmpty()) return Optional.empty();
 		current = loadCurrentSetAsideOnFailure();
 		return Optional.ofNullable(current);
@@ -186,8 +202,13 @@ public final class GenerationStore {
 				root, cause, cause);
 		DurableFiles.setAside(journalFile, "Server generation journal", cause);
 		DurableFiles.setAside(projectionFile, "Server generation projection", cause);
+		policyCache.clear();
+		current = null;
 		journal = Journal.open(journalFile);
-		journalStamp = FileStamp.of(journalFile);
+		journalFingerprint = regularFingerprintOrNull(journalFile);
+		projectionFingerprint = regularFingerprintOrNull(projectionFile);
+		journalValidatedAt = FileCache.clockStamp(clockAnchor);
+		projectionValidatedAt = journalValidatedAt;
 	}
 
 	/**
@@ -202,6 +223,7 @@ public final class GenerationStore {
 			// The projection is the served head document, so this convergence also updates what clients fetch.
 			LegacyPolicyMigration.migrateProjection(projectionFile);
 		}
+		FileCache.FileFingerprint projectionFingerprint = fingerprintOrNull(projectionFile);
 		// A cold read fails in place on unusable bytes and escalates to the locked repair below; the repair path sets
 		// the same projection aside as evidence and rebuilds it from the journal.
 		GenerationJsons.HeadDocumentFields fields = (repairing ? rebuildableProjection.readUnlocked()
@@ -214,7 +236,12 @@ public final class GenerationStore {
 		}
 		GroupManifest manifest;
 		try {
-			manifest = GroupManifestValidator.validate(fields.policy);
+			manifest = policyCache.get(projectionFile, fields.policySha1, projectionFingerprint);
+			if (manifest == null) {
+				manifest = GroupManifestValidator.validate(fields.policy);
+				long validatedAt = FileCache.clockStamp(clockAnchor);
+				policyCache.put(projectionFile, fields.policySha1, projectionFingerprint, validatedAt, manifest);
+			}
 		} catch (RuntimeException e) {
 			LOGGER.warn("The projection's policy document is invalid; rebuilding the projection from the journal", e);
 			return null;
@@ -292,12 +319,13 @@ public final class GenerationStore {
 				current == null ? 1 : current.seq() + 1, token, policySha1, Instant.now(), notes,
 				JournalEntry.NO_RESTORE, changes);
 		journal.append(entry);
-		journalStamp = FileStamp.of(journalFile);
 		Current updated = new Current(
 				entry.seq(), token, policySha1, entry.createdAt(), manifest, ledger, tree,
 				publishWaitingMusicObject(fileCache));
-		this.current = updated;
 		writeProjection(updated);
+		journalFingerprint = regularFingerprintOrNull(journalFile);
+		journalValidatedAt = FileCache.clockStamp(clockAnchor);
+		this.current = updated;
 		return new Publication(entry, manifest, ledger, hosting(updated));
 	}
 
@@ -306,7 +334,7 @@ public final class GenerationStore {
 		return locked(() -> {
 			if (head().isEmpty()) throw new IOException("No modpack generation is published");
 			JournalEntry replaced = journal.replaceHeadNotes(notes);
-			journalStamp = FileStamp.of(journalFile);
+			updateJournalStamp();
 			return replaced;
 		});
 	}
@@ -355,13 +383,14 @@ public final class GenerationStore {
 		pinned.addAll(preview.tree().objectHashes());
 		publishReceipt(pinned);
 		journal.append(entry);
-		journalStamp = FileStamp.of(journalFile);
 
 		Current updated = new Current(
 				entry.seq(), target.contentToken(), target.policySha1(), entry.createdAt(), manifest, ledger,
 				preview.tree(), publishWaitingMusicObject(null));
-		this.current = updated;
 		writeProjection(updated);
+		journalFingerprint = regularFingerprintOrNull(journalFile);
+		journalValidatedAt = FileCache.clockStamp(clockAnchor);
+		this.current = updated;
 		return new Publication(entry, manifest, ledger, hosting(updated));
 	}
 
@@ -416,15 +445,47 @@ public final class GenerationStore {
 
 	/**
 	 * Runs one change of this store's journal under the store's lock, so two generators on one instance (a world and the
-	 * menu, or two processes) never append over each other. The cached head is dropped first: another writer may have moved it.
+	 * menu, or two processes) never append over each other. Warm state stays valid while both the journal and the
+	 * projection still carry the stamps it was built from; a change from another writer drops it before the operation.
 	 */
 	private <T> T locked(FileLocks.LockedOperation<T> operation) throws IOException {
 		Files.createDirectories(root);
 		return reading(() -> FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
-			current = null;
-			journal = null;
+			if (!stampsMatch()) {
+				current = null;
+				journal = null;
+			}
 			return operation.run();
 		}));
+	}
+
+	private boolean stampsMatch() {
+		return current != null && journal != null
+				&& stampMatches(regularFingerprintOrNull(journalFile), journalFingerprint, journalValidatedAt)
+				&& stampMatches(regularFingerprintOrNull(projectionFile), projectionFingerprint, projectionValidatedAt);
+	}
+
+	private void updateJournalStamp() {
+		journalFingerprint = regularFingerprintOrNull(journalFile);
+		journalValidatedAt = FileCache.clockStamp(clockAnchor);
+	}
+
+	private void recordStamps(
+			FileCache.FileFingerprint journalObservation,
+			FileCache.FileFingerprint projectionObservation) {
+		long validatedAt = FileCache.clockStamp(clockAnchor);
+		journalFingerprint = journalObservation;
+		journalValidatedAt = validatedAt;
+		projectionFingerprint = projectionObservation;
+		projectionValidatedAt = validatedAt;
+	}
+
+	private static boolean stampMatches(
+			FileCache.FileFingerprint observed,
+			FileCache.FileFingerprint recorded,
+			long validatedAtNanos) {
+		if (recorded == null || observed == null) return recorded == observed;
+		return recorded.equals(observed) && !FileCache.isRacyWorktree(observed, validatedAtNanos);
 	}
 
 	/** Runs a read under this JVM's lock for the store, so it never sees a write's dropped cache or pins a head mid-publish. */
@@ -488,19 +549,60 @@ public final class GenerationStore {
 
 	public record CollectionSummary(long objectsBefore, long bytesBefore, long deletedObjects, long deletedBytes) {}
 
-	/** Size and modification instant of one file: an append grows the journal, and any rewrite bumps its mtime. */
-	private record FileStamp(long size, long mtimeNanos) {
-		private static final FileStamp ABSENT = new FileStamp(-1L, Long.MIN_VALUE);
+	private static FileCache.FileFingerprint regularFingerprintOrNull(Path file) {
+		try {
+			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
+			return snapshot.isTrackedRegularFile() ? snapshot.fingerprint() : null;
+		} catch (IOException absent) {
+			return null;
+		}
+	}
 
-		private static FileStamp of(Path file) {
-			try {
-				BasicFileAttributes attributes = Files
-						.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-				if (!attributes.isRegularFile()) return ABSENT;
-				return new FileStamp(attributes.size(), attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
-			} catch (IOException absent) {
-				return ABSENT;
+	private static FileCache.FileFingerprint fingerprintOrNull(Path file) {
+		try {
+			return FileCache.fingerprint(file);
+		} catch (IOException absent) {
+			return null;
+		}
+	}
+
+	/** Positive-only memo of the last validated policy, keyed by its source file, name and full fingerprint. */
+	private static final class PolicyCache {
+		private Path file;
+		private String policySha1;
+		private FileCache.FileFingerprint fingerprint;
+		private long validatedAtNanos;
+		private GroupManifest manifest;
+
+		synchronized GroupManifest get(Path file, String policySha1, FileCache.FileFingerprint fingerprint) {
+			if (fingerprint == null || manifest == null || !this.file.equals(file)
+					|| !this.policySha1.equals(policySha1) || !this.fingerprint.equals(fingerprint)
+					|| FileCache.isRacyWorktree(fingerprint, validatedAtNanos)) {
+				return null;
 			}
+			return manifest;
+		}
+
+		synchronized void put(
+				Path file,
+				String policySha1,
+				FileCache.FileFingerprint fingerprint,
+				long validatedAtNanos,
+				GroupManifest manifest) {
+			if (fingerprint == null) return;
+			this.file = file;
+			this.policySha1 = policySha1;
+			this.fingerprint = fingerprint;
+			this.validatedAtNanos = validatedAtNanos;
+			this.manifest = manifest;
+		}
+
+		synchronized void clear() {
+			file = null;
+			policySha1 = null;
+			fingerprint = null;
+			validatedAtNanos = 0L;
+			manifest = null;
 		}
 	}
 
@@ -558,6 +660,9 @@ public final class GenerationStore {
 			throw new Journal.UnusableContentException(
 					"Policy document is missing from the object store: " + policySha1);
 		}
+		FileCache.FileFingerprint fingerprint = FileCache.fingerprint(object);
+		GroupManifest cached = policyCache.get(object, policySha1, fingerprint);
+		if (cached != null) return cached;
 		try {
 			// The content address is the only verification: unlike every tree object, a policy document is read back
 			// nowhere else, so bytes that no longer hash to their name would otherwise replay into hosting truth.
@@ -566,10 +671,12 @@ public final class GenerationStore {
 				throw new Journal.UnusableContentException(
 						"Policy document content does not match its address: " + policySha1);
 			}
-			return GroupManifestValidator.validate(
+			GroupManifest manifest = GroupManifestValidator.validate(
 					ConfigTools.parse(
 							new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class,
 							LegacyPolicyMigration::policyDocument));
+			policyCache.put(object, policySha1, fingerprint, FileCache.clockStamp(clockAnchor), manifest);
+			return manifest;
 		} catch (RuntimeException e) {
 			throw new Journal.UnusableContentException("Policy document is unusable: " + policySha1, e);
 		}
@@ -608,6 +715,8 @@ public final class GenerationStore {
 		head.ownershipLedger = current.ledger().toFields();
 		head.policy = current.manifest().toFields();
 		rebuildableProjection.writeUnlocked(head);
+		projectionFingerprint = regularFingerprintOrNull(projectionFile);
+		projectionValidatedAt = FileCache.clockStamp(clockAnchor);
 	}
 
 	/** The projection is the served head, so its declared completeness is also its write contract. */

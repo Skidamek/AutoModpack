@@ -656,25 +656,47 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		long stamp = clockStamp;
 		if (lastModifiedNanos < stamp) return stamp;
 		try {
-			Path parent = cacheFile.getParent();
-			if (parent != null) Files.createDirectories(parent);
-			// Overwritten in place, never truncated: ext4, XFS and btrfs flush a file closed after a truncate, which costs one
-			// physical write per reading.
-			Path clock = cacheFile.resolveSibling(CLOCK_FILE);
-			try (OutputStream out = Files.newOutputStream(
-					clock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-				out.write('0');
-			}
-			stamp = toNanos(Files.getLastModifiedTime(clock, LinkOption.NOFOLLOW_LINKS));
+			stamp = rawClockStamp(cacheFile);
 		} catch (IOException e) {
 			// An earlier reading of the records clock is still a valid, conservative stamp (a shared data root on Windows can
 			// refuse a concurrent open with a sharing violation); only a cache that never read it falls back to the wall clock.
 			if (stamp != Long.MIN_VALUE) return stamp;
-			Instant now = Instant.now();
-			return now.getEpochSecond() * 1_000_000_000L + now.getNano();
+			return wallClockStamp();
 		}
 		clockStamp = stamp;
 		return stamp;
+	}
+
+	/**
+	 * A fresh filesystem clock reading beside {@code cacheFile}, using the same persistent {@value #CLOCK_FILE} marker
+	 * as this cache's own rows. In-memory memos that record a file fingerprint call this after proving the bytes and
+	 * refuse the memo while {@link #isRacyWorktree} says the stamp is still in the proof's tick. A failed write falls
+	 * back to the wall clock instead of failing the read that needed the proof.
+	 */
+	public static long clockStamp(Path cacheFile) {
+		try {
+			return rawClockStamp(cacheFile.toAbsolutePath().normalize());
+		} catch (IOException e) {
+			return wallClockStamp();
+		}
+	}
+
+	private static long rawClockStamp(Path cacheFile) throws IOException {
+		Path parent = cacheFile.getParent();
+		if (parent != null) Files.createDirectories(parent);
+		// Overwritten in place, never truncated: ext4, XFS and btrfs flush a file closed after a truncate, which costs one
+		// physical write per reading.
+		Path clock = cacheFile.resolveSibling(CLOCK_FILE);
+		try (OutputStream out = Files.newOutputStream(
+				clock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+			out.write('0');
+		}
+		return toNanos(Files.getLastModifiedTime(clock, LinkOption.NOFOLLOW_LINKS));
+	}
+
+	private static long wallClockStamp() {
+		Instant now = Instant.now();
+		return now.getEpochSecond() * 1_000_000_000L + now.getNano();
 	}
 
 	private ComputedHash computeStableHash(Path file, FileFingerprint initialFingerprint) {
@@ -723,17 +745,25 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	/** Git {@code is_racy_timestamp} for the named-object tripwire: a same-size rewrite in the proof's tick pays one rehash. */
+	public static boolean isRacyTimestamp(FileFingerprint fingerprint, long validatedAtNanos) {
+		return fingerprint.lastModifiedNanos() >= validatedAtNanos;
+	}
+
 	private static boolean isRacyTimestamp(CachedFile cached, FileFingerprint fingerprint) {
-		return fingerprint.lastModifiedNanos() >= cached.validatedAtNanos();
+		return isRacyTimestamp(fingerprint, cached.validatedAtNanos());
 	}
 
 	/**
 	 * Git {@code is_racy_timestamp} for a worktree file whose writer may restore the mtime: the newest of mtime and ctime
 	 * is compared with the proof's clock stamp, and a filesystem that cannot report ctime rehashes instead of trusting.
 	 */
-	private static boolean isRacyWorktree(CachedFile cached, FileFingerprint fingerprint) {
+	public static boolean isRacyWorktree(FileFingerprint fingerprint, long validatedAtNanos) {
 		if (fingerprint.changeTimeNanos() == UNAVAILABLE_CHANGE_TIME_NANOS) return true;
-		return newestTimestampNanos(fingerprint) >= cached.validatedAtNanos();
+		return newestTimestampNanos(fingerprint) >= validatedAtNanos;
+	}
+
+	private static boolean isRacyWorktree(CachedFile cached, FileFingerprint fingerprint) {
+		return isRacyWorktree(fingerprint, cached.validatedAtNanos());
 	}
 
 	private static long newestTimestampNanos(FileFingerprint fingerprint) {

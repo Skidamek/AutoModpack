@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,7 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -499,6 +503,105 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		assertTrue(
 				Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))),
 				"a restored generation is pinned before it becomes the head");
+	}
+
+	@Test
+	void warmCacheReusesUnchangedStampsAndInvalidatesAfterExternalJournalOrProjectionChanges() throws Exception {
+		Path state = tempDir.resolve("state");
+		Path objects = tempDir.resolve("objects");
+		Path journal = state.resolve("journal.jsonl");
+		Path projection = state.resolve("current-projection.json");
+		GenerationStore store = new GenerationStore(state, objects);
+		store.publish(candidate("one", "content-one"), "First", null);
+		GenerationStore.Current warm = store.loadCurrent().orElseThrow();
+		assertSame(warm, store.loadPinned().orElseThrow(), "unchanged stamps reuse the warm current in a locked path");
+
+		GenerationStore other = new GenerationStore(state, objects);
+		other.publish(candidate("two", "content-two"), "Second", null);
+		GenerationStore.Current second = store.loadCurrent().orElseThrow();
+		assertNotSame(warm, second, "an external journal append invalidates the cached head");
+		assertEquals(2, second.seq());
+		assertSame(second, store.loadPinned().orElseThrow());
+
+		byte[] secondProjection = Files.readAllBytes(projection);
+		other.publish(candidate("three", "content-three"), "Third", null);
+		GenerationStore.Current third = store.loadPinned().orElseThrow();
+		assertNotSame(second, third, "an external locked write invalidates the cached head");
+		assertEquals(3, third.seq());
+		assertSame(third, store.loadPinned().orElseThrow());
+		assertFalse(Arrays.equals(secondProjection, Files.readAllBytes(projection)));
+
+		Files.write(projection, secondProjection);
+		GenerationStore.Current healed = store.loadPinned().orElseThrow();
+		assertNotSame(third, healed, "an external projection rewrite invalidates the cached head");
+		assertEquals(3, healed.seq());
+		GenerationJsons.HeadDocumentFields restored = ConfigTools
+				.read(projection, GenerationJsons.HeadDocumentFields.class)
+				.orElseThrow();
+		assertEquals(3, restored.journalHead, "the locked load rewrites the stale projection from the journal");
+
+		GenerationStore.Current beforeNotes = store.loadCurrent().orElseThrow();
+		other.replaceHeadNotes("Captioned later");
+		assertTrue(Files.size(journal) > 0);
+		GenerationStore.Current afterNotes = store.loadPinned().orElseThrow();
+		assertNotSame(beforeNotes, afterNotes, "an external journal rewrite invalidates the cached head");
+		assertEquals(3, afterNotes.seq());
+		assertEquals("Captioned later", store.history(10).get(2).notes());
+	}
+
+	@Test
+	void sameSizeJournalNotesAndProjectionRewritesInvalidateWarmStateEvenWithPreservedMtime() throws Exception {
+		Path state = tempDir.resolve("state");
+		Path objects = tempDir.resolve("objects");
+		Path track = tempDir.resolve("waiting-music.ogg");
+		Files.writeString(track, "track-one", StandardCharsets.UTF_8);
+		GenerationStore store = new GenerationStore(state, objects, location(objects), track);
+		store.publish(candidate("one", "content-one"), "First", null);
+		GenerationStore.Current warm = store.loadCurrent().orElseThrow();
+		Path journal = state.resolve("journal.jsonl");
+		Path projection = state.resolve("current-projection.json");
+		long journalSize = Files.size(journal);
+		FileTime journalMtime = Files.getLastModifiedTime(journal);
+
+		GenerationStore other = new GenerationStore(state, objects, location(objects), track);
+		other.replaceHeadNotes("Fifth");
+		assertEquals(journalSize, Files.size(journal), "the journal notes rewrite must keep the byte length");
+		Files.setLastModifiedTime(journal, journalMtime);
+		assertEquals(
+				"Fifth", store.history(10).get(0).notes(), "a same-size journal rewrite invalidates the warm view");
+		assertNotSame(warm, store.loadPinned().orElseThrow());
+
+		GenerationStore.Current beforeProjection = store.loadCurrent().orElseThrow();
+		long projectionSize = Files.size(projection);
+		FileTime projectionMtime = Files.getLastModifiedTime(projection);
+		Files.writeString(track, "track-two", StandardCharsets.UTF_8);
+		other.publish(candidate("one", "content-one"), "First", null);
+		assertEquals(
+				projectionSize, Files.size(projection), "the waiting track rewrite must keep the projection length");
+		Files.setLastModifiedTime(projection, projectionMtime);
+		GenerationStore.Current afterProjection = store.loadPinned().orElseThrow();
+		assertNotSame(beforeProjection, afterProjection, "a same-size projection rewrite invalidates the warm view");
+		assertEquals(sha1("track-two"), afterProjection.waitingMusicSha1());
+		assertTrue(store.hosting().asMap().containsKey(sha1("track-two")));
+	}
+
+	@Test
+	void fingerprintKeyedPolicyCacheInvalidatesWhenAPolicyObjectChanges() throws Exception {
+		Path state = tempDir.resolve("state");
+		Path objects = tempDir.resolve("objects");
+		GenerationStore store = new GenerationStore(state, objects);
+		GenerationStore.Publication root = store.publish(candidate("one", "content-one"), "First", null);
+		store.publish(candidate("two", "content-two"), "Second", null);
+		Files.delete(state.resolve("current-projection.json"));
+		GenerationStore.Current rebuilt = store.loadCurrent().orElseThrow();
+		assertEquals(2, rebuilt.seq());
+		Path policy = DataRootResolver.objectFile(objects, root.entry().policySha1());
+		byte[] original = Files.readAllBytes(policy);
+		byte[] tampered = ConfigTools.GSON.toJson(candidate("two", "content-one").manifest().toFields())
+				.getBytes(StandardCharsets.UTF_8);
+		assertEquals(original.length, tampered.length, "the tampered policy must keep the exact byte length");
+		Files.write(policy, tampered);
+		assertThrows(IOException.class, () -> store.publishRestore(1, "Restore the tampered policy"));
 	}
 
 	@Test
