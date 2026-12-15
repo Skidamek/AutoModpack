@@ -168,6 +168,7 @@ public class DownloadScreen extends VersionedScreen {
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		updateUIState();
+		AudioManager.updateVolume();
 
 		if (download != null && download.isRunning()) {
 			placeButtons(downloadDialog);

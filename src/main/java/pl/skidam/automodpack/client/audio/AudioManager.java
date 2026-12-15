@@ -35,19 +35,20 @@ import net.minecraft.server.packs.PackType;
 import net.minecraft.sounds.SoundSource;
 
 import pl.skidam.automodpack_core.audio.NoteBlockSynth;
+import pl.skidam.automodpack_core.audio.PcmBudget;
 import pl.skidam.automodpack_core.client.WaitingMusic;
 
 /**
  * The waiting-music loop, playing the server's custom track or, when none is available, the bundled note block score
  * rendered from vanilla note block samples by {@link NoteBlockSynth}. Custom tracks are decoded with Minecraft's own
- * vorbis decoder and everything plays through OpenAL on a private device and context - the same LWJGL natives and
- * driver path the game's own sound engine uses, so music works wherever the game's music does (a javax sound line was
- * the fragile link: game-bundled JVMs and PipeWire/Pulse Linux stacks left it silent). Deliberately not the vanilla
- * sound engine: playing through it needed FAPI's registry module, and a server-pushed resource pack could override the
- * sound definition or the ogg itself; the bundled score reads its instruments straight from the vanilla pack for the
- * same reason. Everything here, including context creation and teardown, runs on one daemon thread because AL contexts
- * are thread-local; the gui thread only starts and stops it, so playMusic() never stutters the frame. In-game only -
- * the decoder classes do not exist during preload.
+ * vorbis decoder while they play and everything plays through OpenAL on a private device and context - the same LWJGL
+ * natives and driver path the game's own sound engine uses, so music works wherever the game's music does (a javax
+ * sound line was the fragile link: game-bundled JVMs and PipeWire/Pulse Linux stacks left it silent). Deliberately not
+ * the vanilla sound engine: playing through it needed FAPI's registry module, and a server-pushed resource pack could
+ * override the sound definition or the ogg itself; the bundled score reads its instruments straight from the vanilla
+ * pack for the same reason. Each play opens, feeds, and tears down its OpenAL context and device on its own daemon
+ * thread because AL contexts are thread-local; the gui thread only starts and stops it, so playMusic() never stutters
+ * the frame. In-game only - the decoder classes do not exist during preload.
  */
 public class AudioManager {
 	private static final Logger LOGGER = LogManager.getLogger(AudioManager.class);
@@ -70,20 +71,22 @@ public class AudioManager {
 	private static final int BUFFER_COUNT = 4;
 	/** How often the feed loop wakes to refill buffers and follow the slider. */
 	private static final long FEED_INTERVAL_MS = 50;
-	/** Decoded PCM that must be in hand before a live custom track starts, so a slow first packet does not crack. */
+	/** Decoded PCM that must be in hand before a custom track starts, so a slow first packet does not crack. */
 	private static final double PREROLL_SECONDS = 2.5;
 
 	private static final Object LOCK = new Object();
 	private static volatile Loop PLAYER;
 	/** The rendered bundled note block PCM; rendered once, then reused on every screen open. */
 	private static volatile byte[] CACHED_BUNDLED_PCM;
-
+	/** Latest client-thread snapshot of master * music * {@link #GAIN_SCALE}; the audio thread only reads this field. */
+	private static volatile float volume = GAIN_SCALE;
 
 	private AudioManager() {}
 
 	public static void playMusic() {
 		synchronized (LOCK) {
 			if (PLAYER != null) return;
+			updateVolume();
 			// Menu music may already be in flight from before this screen; the tracker mixin only blocks
 			// new vanilla tracks from starting, so an already-playing one gets stopped here, music source
 			// only - every other sound stays untouched.
@@ -106,11 +109,18 @@ public class AudioManager {
 		loop.stop();
 	}
 
+	/** Snapshots the client's sound sliders on the client thread; the audio thread never reads Minecraft options. */
+	public static void updateVolume() {
+		var options = Minecraft.getInstance().options;
+		volume = options.getSoundSourceVolume(SoundSource.MASTER)
+				* options.getSoundSourceVolume(SoundSource.MUSIC) * GAIN_SCALE;
+	}
+
 	public static boolean isMusicPlaying() {
 		return PLAYER != null;
 	}
 
-	/** One playMusic() session: opens a private OpenAL device and context, decodes the bundled ogg to raw PCM once, streams it through a ring of AL buffers looping forever, and tears the context and device back down on exit. */
+	/** One playMusic() session: opens a private OpenAL device and context, streams the custom or bundled track through a ring of AL buffers looping forever, and tears the context and device back down on exit. */
 	private static final class Loop implements Runnable {
 		private volatile boolean stopped = false;
 		private volatile Thread thread;
@@ -157,10 +167,11 @@ public class AudioManager {
 			boolean playedCustom = false;
 			if (kind == WaitingMusic.Kind.STREAM) {
 				try (AudioStream stream = openStream(session.audio(() -> stopped))) {
-					byte[] preroll = readPreroll(stream);
+					PcmBudget.ValidatedFormat validated = validateFormat(stream);
+					byte[] preroll = readPreroll(stream::read, validated);
 					if (preroll.length == 0) throw new IOException("The custom waiting music decoded to no audio");
 					playedCustom = true;
-					playLive(stream, preroll);
+					playLive(stream::read, preroll);
 				} catch (Exception e) {
 					if (stopped) return;
 					custom = session.loopFile();
@@ -174,7 +185,9 @@ public class AudioManager {
 				if (custom == null) custom = session.loopFile();
 				if (custom == null && playedCustom) return;
 			}
-			byte[] pcm = decode(custom);
+			if (custom != null && playStored(custom)) return;
+			if (stopped) return;
+			byte[] pcm = decodeBundled();
 			if (pcm == null || stopped) return;
 			int format = openAlFormat(this.format);
 			if (format == AL10.AL_NONE) return;
@@ -185,20 +198,31 @@ public class AudioManager {
 			}
 		}
 
-		/** Decodes until {@link #PREROLL_SECONDS} of PCM exist, or the stream ends (a track shorter than the preroll). */
-		private byte[] readPreroll(AudioStream stream) throws IOException {
-			this.format = stream.getFormat();
-			double bytesPerSecond = format.getSampleRate() * format.getChannels() * (format.getSampleSizeInBits() / 8.0);
-			return readPcm(stream, (int) Math.ceil(bytesPerSecond * PREROLL_SECONDS));
+		/** Streams a stored custom track through the buffer ring, looping by reopening the file at EOF; false means its first pass produced no usable audio. */
+		private boolean playStored(Path custom) {
+			try (LoopedFile source = new LoopedFile(custom)) {
+				byte[] preroll = readPreroll(source, source.validated());
+				if (preroll.length == 0) throw new IOException("The custom waiting music decoded to no audio");
+				try {
+					playLive(source, preroll);
+				} catch (Exception e) {
+					if (!stopped) LOGGER.error("The custom waiting music {} failed during playback", custom, e);
+				}
+				return true;
+			} catch (Exception e) {
+				if (stopped) return true;
+				LOGGER.error("Failed to decode the custom waiting music {}; falling back to the bundled track", custom, e);
+				return false;
+			}
 		}
 
-		/** Reads the decoded PCM up to {@code limit} bytes, or to the end of the stream; this sets the decoded format. */
-		private byte[] readPcm(AudioStream stream, int limit) throws IOException {
-			this.format = stream.getFormat();
-			ByteArrayOutputStream pcm = new ByteArrayOutputStream(limit == Integer.MAX_VALUE ? WRITE_CHUNK : Math.max(limit, WRITE_CHUNK));
+		/** Decodes until {@link #PREROLL_SECONDS} of PCM exist, or the source ends (a track shorter than the preroll). */
+		private byte[] readPreroll(PcmReader reader, PcmBudget.ValidatedFormat validated) throws IOException {
+			int limit = PcmBudget.clampedPrerollBytes(validated, PREROLL_SECONDS);
+			ByteArrayOutputStream pcm = new ByteArrayOutputStream(Math.max(limit, WRITE_CHUNK));
 			while (pcm.size() < limit) {
 				if (stopped) break;
-				ByteBuffer chunk = stream.read(WRITE_CHUNK);
+				ByteBuffer chunk = reader.read(WRITE_CHUNK);
 				if (chunk == null || !chunk.hasRemaining()) break;
 				byte[] bytes = new byte[chunk.remaining()];
 				chunk.get(bytes);
@@ -207,8 +231,14 @@ public class AudioManager {
 			return pcm.toByteArray();
 		}
 
-		/** Plays a live stream sequentially through the buffer ring: preroll first, then chunks as they arrive, EOF drains then ends. */
-		private void playLive(AudioStream stream, byte[] preroll) throws Exception {
+		private PcmBudget.ValidatedFormat validateFormat(AudioStream stream) throws IOException {
+			this.format = stream.getFormat();
+			return PcmBudget.validate(this.format);
+		}
+
+		/** Plays a PCM source through the buffer ring: preroll first, then chunks as they arrive, EOF drains then ends. */
+		private void playLive(PcmReader reader, byte[] preroll) throws Exception {
+			decodedRemainder = null;
 			int format = openAlFormat(this.format);
 			if (format == AL10.AL_NONE) return;
 			Output output = Output.open();
@@ -218,7 +248,7 @@ public class AudioManager {
 				int[] position = {0};
 				int queued = 0;
 				for (int i = 0; i < output.buffers().length && !stopped; i++) {
-					if (!fillNext(format, output.buffers()[i], staging, preroll, position, stream)) break;
+					if (!fillNext(format, output.buffers()[i], staging, preroll, position, reader)) break;
 					output.queue(output.buffers()[i]);
 					queued++;
 				}
@@ -227,7 +257,7 @@ public class AudioManager {
 				while (!stopped) {
 					int[] processed = output.takeProcessed();
 					for (int buffer : processed) {
-						if (!fillNext(format, buffer, staging, preroll, position, stream)) {
+						if (!fillNext(format, buffer, staging, preroll, position, reader)) {
 							drain(output);
 							return;
 						}
@@ -241,13 +271,13 @@ public class AudioManager {
 			}
 		}
 
-		/** Fills one AL buffer from remaining preroll PCM, then from the live stream; false means the stream ended. */
-		private boolean fillNext(int format, int buffer, ByteBuffer staging, byte[] preroll, int[] position, AudioStream stream) throws IOException {
+		/** Fills one AL buffer from remaining preroll PCM, then from the source; false means the source ended. */
+		private boolean fillNext(int format, int buffer, ByteBuffer staging, byte[] preroll, int[] position, PcmReader reader) throws IOException {
 			if (position[0] < preroll.length) {
 				position[0] = fillOnce(preroll, format, buffer, staging, position[0]);
 				return true;
 			}
-			return fillLive(format, buffer, staging, stream);
+			return fillSource(format, buffer, staging, reader);
 		}
 
 		/** Copies one WRITE_CHUNK of PCM without wrapping; returns the position after this fill. */
@@ -264,12 +294,12 @@ public class AudioManager {
 			output.stopSource();
 		}
 
-		/** Reads decoded PCM into one AL buffer; JOrbis packets can exceed WRITE_CHUNK, so leftovers wait for the next fill. False means the stream ended. */
-		private boolean fillLive(int format, int buffer, ByteBuffer staging, AudioStream stream) throws IOException {
+		/** Reads decoded PCM into one AL buffer; JOrbis packets can exceed WRITE_CHUNK, so leftovers wait for the next fill. False means the source ended. */
+		private boolean fillSource(int format, int buffer, ByteBuffer staging, PcmReader reader) throws IOException {
 			staging.clear();
 			while (staging.hasRemaining()) {
 				if (decodedRemainder == null || !decodedRemainder.hasRemaining()) {
-					decodedRemainder = stream.read(WRITE_CHUNK);
+					decodedRemainder = reader.read(WRITE_CHUNK);
 					if (decodedRemainder == null || !decodedRemainder.hasRemaining()) break;
 				}
 				int copy = Math.min(staging.remaining(), decodedRemainder.remaining());
@@ -331,19 +361,6 @@ public class AudioManager {
 			return format.getChannels() == 1 ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16;
 		}
 
-		/** Decodes the whole ogg through Minecraft's vorbis decoder; the PCM stays resident so looping never re-decodes. A null path means the bundled note block score. */
-		private byte[] decode(Path custom) {
-			if (custom != null) {
-				try (InputStream input = Files.newInputStream(custom)) {
-					byte[] pcm = decodeStream(input, "the server's custom waiting music " + custom);
-					if (pcm != null) return pcm;
-				} catch (Exception e) {
-					LOGGER.error("Failed to decode the custom waiting music {}; falling back to the bundled track", custom, e);
-				}
-			}
-			return decodeBundled();
-		}
-
 		/** Renders the bundled note block score from the vanilla samples once, caching the PCM so later opens are instant. */
 		private byte[] decodeBundled() {
 			byte[] cached = CACHED_BUNDLED_PCM;
@@ -361,8 +378,9 @@ public class AudioManager {
 					if (sample == null) return null;
 					samples.put(instrument, sample);
 				}
-				byte[] pcm = NoteBlockSynth.renderDefault(samples);
-				if (pcm == null || pcm.length == 0) throw new IOException("The bundled note block score rendered to no audio");
+				byte[] pcm = NoteBlockSynth.renderDefault(samples, () -> stopped);
+				if (pcm == null) return null;
+				if (pcm.length == 0) throw new IOException("The bundled note block score rendered to no audio");
 				this.format = bundledFormat();
 				CACHED_BUNDLED_PCM = pcm;
 				return pcm;
@@ -470,15 +488,89 @@ public class AudioManager {
 			return id;
 		}
 
-		/** Decodes one ogg source to resident PCM; null with the failure logged means this source has no usable audio. */
-		private byte[] decodeStream(InputStream input, String description) throws Exception {
-			try (AudioStream stream = openStream(input)) {
-				byte[] pcm = readPcm(stream, Integer.MAX_VALUE);
-				if (pcm.length == 0) {
-					LOGGER.error("The waiting music decoded to no audio from {}", description);
-					return null;
+		/** Pulls the next decoded PCM bytes; null or empty means the source has ended. */
+		@FunctionalInterface
+		private interface PcmReader {
+			ByteBuffer read(int size) throws IOException;
+		}
+
+		/** Streams one stored custom track: EOF closes the decoder and reopens the same file to continue the loop without draining. */
+		private final class LoopedFile implements PcmReader, AutoCloseable {
+			private final Path file;
+			private AudioStream stream;
+			private PcmBudget.ValidatedFormat validated;
+			private boolean firstPass = true;
+			private boolean passHadAudio;
+			private boolean stoppedLooping;
+
+			LoopedFile(Path file) throws IOException {
+				this.file = file;
+				this.stream = open(file);
+			}
+
+			PcmBudget.ValidatedFormat validated() {
+				return validated;
+			}
+
+			@Override
+			public ByteBuffer read(int size) throws IOException {
+				while (!stoppedLooping) {
+					ByteBuffer chunk = stream.read(size);
+					if (chunk != null && chunk.hasRemaining()) {
+						passHadAudio = true;
+						return chunk;
+					}
+					if (!passHadAudio) {
+						if (!firstPass) {
+							LOGGER.error("The custom waiting music {} decoded to no audio on a reopen; stopping the loop", file);
+							stoppedLooping = true;
+						}
+						return null;
+					}
+					closeStream();
+					stream = open(file);
+					firstPass = false;
+					passHadAudio = false;
 				}
-				return pcm;
+				return null;
+			}
+
+			private AudioStream open(Path file) throws IOException {
+				InputStream input = Files.newInputStream(file);
+				AudioStream opened = null;
+				try {
+					opened = openStream(input);
+					validated = validateFormat(opened);
+					return opened;
+				} catch (Exception e) {
+					IOException failure = e instanceof IOException io ? io : new IOException("Could not open the custom waiting music " + file, e);
+					try {
+						if (opened != null) {
+							opened.close();
+						} else {
+							input.close();
+						}
+					} catch (Exception closeFailure) {
+						failure.addSuppressed(closeFailure);
+					}
+					throw failure;
+				}
+			}
+
+			private void closeStream() {
+				AudioStream current = stream;
+				stream = null;
+				if (current == null) return;
+				try {
+					current.close();
+				} catch (Exception e) {
+					LOGGER.warn("Failed to close the custom waiting music {}", file, e);
+				}
+			}
+
+			@Override
+			public void close() {
+				closeStream();
 			}
 		}
 
@@ -497,6 +589,8 @@ public class AudioManager {
 			static Output open() {
 				long device = 0;
 				long context = 0;
+				ALCCapabilities alc = null;
+				boolean contextBound = false;
 				boolean opened = false;
 				try {
 					device = ALC10.alcOpenDevice((ByteBuffer) null);
@@ -504,7 +598,7 @@ public class AudioManager {
 						LOGGER.error("No OpenAL device for the waiting music; skipping it");
 						return null;
 					}
-					ALCCapabilities alc = ALC.createCapabilities(device);
+					alc = ALC.createCapabilities(device);
 					if (!alc.ALC_EXT_thread_local_context) {
 						// Without the thread-local extension the only way to make a context current is the
 						// process-global slot, which would steal it from the game's own sound engine.
@@ -516,6 +610,7 @@ public class AudioManager {
 						LOGGER.error("No OpenAL context for the waiting music; skipping it");
 						return null;
 					}
+					contextBound = true;
 					int source = AL10.alGenSources();
 					int[] buffers = new int[BUFFER_COUNT];
 					boolean voiced = source != 0;
@@ -538,6 +633,7 @@ public class AudioManager {
 				} finally {
 					// Whatever failed above, this thread owns device and context: release the parts already built.
 					if (!opened) {
+						if (contextBound && alc != null) threadLocalContext(alc, 0);
 						if (context != 0) ALC10.alcDestroyContext(context);
 						if (device != 0) ALC10.alcCloseDevice(device);
 					}
@@ -574,11 +670,9 @@ public class AudioManager {
 				return JNI.invokePI(context, alc.alcSetThreadContext) != 0;
 			}
 
-			/** Follows the client's sound settings the way the vanilla engine computes them: master slider times music slider, at zero the loop keeps running inaudibly so raising either resumes it. */
+			/** Applies the client-thread gain snapshot; the audio thread never touches Minecraft options. */
 			void applyVolume() {
-				var options = Minecraft.getInstance().options;
-				float gain = options.getSoundSourceVolume(SoundSource.MASTER) * options.getSoundSourceVolume(SoundSource.MUSIC) * GAIN_SCALE;
-				AL10.alSourcef(this.source, AL10.AL_GAIN, gain);
+				AL10.alSourcef(this.source, AL10.AL_GAIN, volume);
 			}
 
 			/** The thread that owns the context tears it down, so stopMusic() only joins the thread; deleting the source and buffers first keeps the driver quiet about live objects. */
