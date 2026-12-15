@@ -5,8 +5,8 @@ clients get in options.txt). Shots land in `<atlas dir>/<label>/<target>/<screen
 `AMP_ATLAS_LABEL` (default `latest`) and optionally `AMP_ATLAS_DIR` (default `<repo>/.agents/ui-atlas`).
 
 Each capture also writes `violations.json` next to the shots: widgets off screen, overlapping widgets, and English
-copy that does not fit (a button label that would scroll, a page header that gets cut). Only layout breaks fail a run;
-copy breaks are listed for review. Translations may still scroll.
+copy that does not fit (a button label that would scroll, a page header that gets cut). Any break at 480x270 and up
+fails the run; smaller shapes are listed for review. Translations may still scroll.
 """
 from __future__ import annotations
 
@@ -86,13 +86,13 @@ def capture(bridge: BridgeClient, screen: str, *, settle: float = 0.3) -> dict[s
             gui = bridge.gui()
             size = f"{width}x{height}"
             report[size] = violations(gui)
-            if _hard_checked(size) and layout_problems(gui):
-                hard[size] = layout_problems(gui)
+            if _hard_checked(size) and report[size]:
+                hard[size] = report[size]
     finally:
         resize(bridge, *DEFAULT_SIZE)
     (_shots_dir(bridge.game_dir) / f"{screen}__violations.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     if hard:
-        raise AssertionError(f"{screen} breaks layout rules: {hard}")
+        raise AssertionError(f"{screen} breaks UI rules: {hard}")
     return report
 
 

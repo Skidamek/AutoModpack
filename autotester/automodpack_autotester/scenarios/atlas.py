@@ -192,7 +192,7 @@ def atlas_install(case: TestCase) -> None:
             _shoot(bridge, "group-selection-review")
             bridge.key(256)
             bridge.wait_screen("PackConfirmScreen", timeout=30.0)
-            bridge.click(Selector(role="button", key="automodpack.firstConnect.cancel", enabled=True), timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
             bridge.wait_until(lambda s: s.get("screenName") != "PackConfirmScreen", timeout=30.0, use_gui=False, desc="declined")
             client.stop(force=False)
 

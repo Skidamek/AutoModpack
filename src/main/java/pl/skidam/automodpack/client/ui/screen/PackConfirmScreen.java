@@ -136,8 +136,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 		boolean notes = firstInstall ? Changelogs.hasNotes(welcome.patchNotes())
 				: laterPreview != null && Changelogs.hasNotes(laterPreview.journal());
 
-		Component cancelLabel = VersionedText
-				.text(firstInstall ? "automodpack.firstConnect.cancel" : "automodpack.back");
+		Component cancelLabel = VersionedText.text("automodpack.back");
 		primaryBaseLabel = VersionedText.text(
 				firstInstall ? "automodpack.firstConnect.download"
 						: UpdatePreviewScreen.actionKey(laterPreview.mode()));
