@@ -216,7 +216,9 @@ class OfflineRepairTest {
 				Set.of("config/settings.json"), Set.of("mods/extra.jar"));
 
 		assertEquals(ClientStateJournal.Kind.REPAIR, ClientStateJournal.open(storage).head().kind());
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
+		assertEquals(
+				0,
+				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(editedHash)));
 		assertTrue(Files.exists(storage.objectFile(extraHash)));
 	}

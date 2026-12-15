@@ -48,6 +48,7 @@ import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Publication, restore, collection, recovery, and shared-root behaviour of the server generation store. */
@@ -494,12 +495,13 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		GenerationStore.Publication publication = host
 				.publish(sharedCandidate(hostState, "ccccccc", "hosted-bytes"), "root", null);
 		ClientStorage other = TestDataRoot.open(tempDir.resolve("otherInst"), shared);
-		ClientObjectStore.pruneUnreachableObjects(other);
+		ClientObjectStore.pruneUnreachableObjects(other, RetentionPolicy.automatic());
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))));
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, publication.entry().policySha1())));
 		host.publish(sharedCandidate(hostState, "ccccccc", "second-bytes"), "second", null);
 		new GenerationStore(hostState, objects, location(shared, "hostInst"), null).publishRestore(1, "back");
-		ClientObjectStore.pruneUnreachableObjects(TestDataRoot.open(tempDir.resolve("otherInst2"), shared));
+		ClientObjectStore.pruneUnreachableObjects(
+				TestDataRoot.open(tempDir.resolve("otherInst2"), shared), RetentionPolicy.automatic());
 		assertTrue(
 				Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))),
 				"a restored generation is pinned before it becomes the head");

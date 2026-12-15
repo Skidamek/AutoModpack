@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
@@ -117,6 +118,19 @@ public final class StateHistory {
 		return referenced;
 	}
 
+	/** Every generation content token a kept timeline snapshot still names, per pack; read strictly under the mutation lock. */
+	static Map<String, Set<String>> referencedGenerationTokens(ClientStorage storage) throws IOException {
+		ClientStateJournal.root(storage).pin(new ExpectedSizes(), false);
+		Map<String, Set<String>> referenced = new HashMap<>();
+		for (Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
+			String modpackId = snapshot.tree().identity().activeModpackId();
+			String contentToken = snapshot.tree().identity().contentToken();
+			if (modpackId.isEmpty() || contentToken.isEmpty()) continue;
+			referenced.computeIfAbsent(modpackId, ignored -> new HashSet<>()).add(contentToken);
+		}
+		return referenced;
+	}
+
 	/** One pass over the timeline: trees, parent diffs, restore effects, and restorability, with a single live observation. */
 	public static List<SnapshotView> views(ClientStorage storage) throws IOException {
 		FileCache cache = storage.identity().files;
@@ -191,16 +205,20 @@ public final class StateHistory {
 		Map<String, Set<String>> versions = new HashMap<>();
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		PackMirror mirror = new PackMirror(storage);
+		ClientGenerationCatalog catalog = new ClientGenerationCatalog(storage);
 		for (String modpackId : generations.installedPackIds()) {
 			for (JournalEntry entry : mirror.journalEntries(modpackId)) {
 				try {
-					ContentTree.fromManifest(mirror.policyDocument(entry.policySha1()))
+					ClientGenerationCatalog.GenerationLookup lookup = catalog
+							.lookupPolicy(modpackId, entry.contentToken(), entry.policySha1());
+					if (!lookup.found()) continue;
+					ContentTree.fromManifest(lookup.generation().manifest())
 							.forEach(
 									(path, file) -> versions
 											.computeIfAbsent(LogicalPath.normalize(path), ignored -> new HashSet<>())
 											.add(HashUtils.normalizeSha1(file.sha1())));
 				} catch (IOException unavailable) {
-					// A generation whose policy is unavailable contributes no labels; the timeline itself does not depend on it.
+					// A generation whose record is unavailable contributes no labels; the timeline itself does not depend on it.
 				}
 			}
 		}
@@ -460,9 +478,14 @@ public final class StateHistory {
 				forgetOlderThanLocked(storage, journal, journal.entries(), seq);
 				return null;
 			});
-			ClientObjectStore.pruneUnreachableObjects(storage);
+			ClientObjectStore.pruneUnreachableObjects(storage, retentionPolicy(storage));
 			return null;
 		});
+	}
+
+	static RetentionPolicy retentionPolicy(ClientStorage storage) {
+		var config = storage.clientConfig().current();
+		return config == null || config.autoPruneStorage ? RetentionPolicy.automatic() : null;
 	}
 
 	/** Opt-out automatic maintenance: expires snapshots beyond both count and age retention, then reclaims unreachable cached objects and stale staging. */
@@ -496,7 +519,8 @@ public final class StateHistory {
 				}
 				return forgotten;
 			});
-			ClientObjectStore.PruneResult collection = ClientObjectStore.pruneUnreachableObjects(storage);
+			ClientObjectStore.PruneResult collection = ClientObjectStore
+					.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
 			return new AutoPruneResult(pruned, collection);
 		});
 	}

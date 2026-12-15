@@ -337,7 +337,7 @@ class StateJournalTest {
 	}
 
 	@Test
-	void checkoutKeepsThePointerWhenThePolicyDocumentCannotBeReadRightNow() throws Exception {
+	void checkoutUsesTheStoredGenerationRecordWhenThePolicyObjectIsUnreadable() throws Exception {
 		ClientStorage storage = storage();
 		byte[] bytes = "mod".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
@@ -366,9 +366,7 @@ class StateJournalTest {
 		Files.setPosixFilePermissions(policy, Set.of());
 		try {
 			Assumptions.assumeFalse(Files.isReadable(policy), "the test user can read a file without permissions");
-			Throwable failure = assertThrows(Exception.class, () -> StateHistory.checkout(storage, 1));
-			while (failure != null && !(failure instanceof FileSystemException)) failure = failure.getCause();
-			assertTrue(failure instanceof FileSystemException);
+			StateHistory.checkout(storage, 1);
 			assertEquals(document.contentToken(), storage.readActiveState().contentToken);
 		} finally {
 			Files.setPosixFilePermissions(policy, permissions);
@@ -611,7 +609,9 @@ class StateJournalTest {
 						new TrackedFile(
 								Root.PROJECTION, "", "mods/installed.jar", installed, "installed-bytes".length())));
 		ClientStateJournal.open(storage).append(tree, Kind.INSTALL, "abc1234", "txn-1");
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
+		assertEquals(
+				0,
+				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(installed)));
 	}
 
@@ -885,7 +885,9 @@ class StateJournalTest {
 		assertTrue(pinned.contains(first.sha1()), "the warm receipt pins the first snapshot hash");
 		assertTrue(pinned.contains(second.sha1()), "the warm receipt pins the latest snapshot hash");
 
-		assertEquals(1, ClientObjectStore.pruneUnreachableObjects(reopened).deletedObjectCount());
+		assertEquals(
+				1,
+				ClientObjectStore.pruneUnreachableObjects(reopened, RetentionPolicy.automatic()).deletedObjectCount());
 		assertFalse(Files.exists(reopened.objectFile(orphan)));
 	}
 
@@ -909,7 +911,9 @@ class StateJournalTest {
 		ClientStorage.forget(game);
 
 		ClientStorage reopened = TestDataRoot.open(game, data);
-		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(reopened));
+		assertThrows(
+				IOException.class,
+				() -> ClientObjectStore.pruneUnreachableObjects(reopened, RetentionPolicy.automatic()));
 		assertTrue(Files.exists(journalFile), "collection refusal leaves the unique timeline in place");
 	}
 
@@ -1085,7 +1089,9 @@ class StateJournalTest {
 		assertTrue(Files.exists(storage.objectFile(liveHash)));
 		assertTrue(Files.exists(storage.objectFile(usableEvidenceHash)));
 		assertTrue(Files.exists(storage.objectFile(unparseableEvidenceHash)));
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
+		assertEquals(
+				0,
+				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
 		assertTrue(Files.exists(evidence.get(0)));
 	}
 
@@ -1101,7 +1107,9 @@ class StateJournalTest {
 				+ evidenceHash + "\",\"size\":1}]}}\n{}\n";
 		Files.writeString(storage.stateHistoryJournalFile(), corrupt, StandardCharsets.UTF_8);
 		StateHistory.autoPrune(storage, Instant.now());
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
+		assertEquals(
+				0,
+				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(evidenceHash)));
 		try (Stream<Path> listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
 			assertTrue(

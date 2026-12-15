@@ -13,7 +13,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
@@ -39,34 +38,12 @@ public final class ClientGenerationStore {
 
 	private final ClientStorage storage;
 	private final PackMirror mirror;
+	private final ClientGenerationCatalog catalog;
 
 	public ClientGenerationStore(ClientStorage storage) {
 		this.storage = Objects.requireNonNull(storage);
 		this.mirror = new PackMirror(this.storage);
-	}
-
-	/** The root of every generation-owned object: the active pointer's generation and each pack's advertised waiting track. */
-	static GcRoot root(ClientStorage storage) {
-		PackMirror mirror = new PackMirror(storage);
-		return retained -> {
-			ActiveState active = storage.activeState();
-			if (active != null && active.manifest() != null) {
-				if (HashUtils.isSha1(active.manifestSha1())) {
-					retained.optional(HashUtils.normalizeSha1(active.manifestSha1()), -1, "active generation policy");
-				}
-				retainGeneration(ContentTree.fromManifest(active.manifest()), retained, "active generation content");
-			}
-			if (active != null && HashUtils.isSha1(active.bundleSha1())) {
-				retained.optional(
-						HashUtils.normalizeSha1(active.bundleSha1()), active.bundleSize(), "active generated bundle");
-			}
-			// Each pack's current head may advertise a waiting track; the hash is the only record, so the object stays pinned.
-			for (String modpackId : mirror.mirroredPackIds()) {
-				GenerationJsons.HeadDocumentFields head = mirror.headDocumentForCollection(modpackId);
-				if (head == null || !HashUtils.isSha1(head.waitingMusicSha1)) continue;
-				retained.optional(head.waitingMusicSha1, -1, "waiting music");
-			}
-		};
+		this.catalog = new ClientGenerationCatalog(this.storage);
 	}
 
 	static void retainGeneration(ContentTree tree, ExpectedSizes retained, String source) throws IOException {
@@ -242,8 +219,23 @@ public final class ClientGenerationStore {
 				throw new IOException("Client active state could not be reconstructed: " + state.contentToken(), e);
 			}
 		}
-		return GenerationHistory.load(storage, state.modpackId())
-				.document(mirror.mirrorEntry(state.modpackId(), state.contentToken()), state.ownershipLedger());
+		ClientGenerationCatalog.GenerationLookup lookup = state.manifestSha1() != null
+				&& HashUtils.isSha1(state.manifestSha1())
+						? catalog.lookupPolicy(state.modpackId(), state.contentToken(), state.manifestSha1())
+						: new ClientGenerationCatalog.GenerationLookup(
+								ClientGenerationCatalog.LookupStatus.NOT_RETAINED, null, null);
+		if (lookup.status() == ClientGenerationCatalog.LookupStatus.NOT_RETAINED) {
+			lookup = catalog.lookup(state.modpackId(), state.contentToken());
+		}
+		if (lookup.status() == ClientGenerationCatalog.LookupStatus.UNREADABLE) throw lookup.failure();
+		if (lookup.status() == ClientGenerationCatalog.LookupStatus.NOT_RETAINED) {
+			throw new MissingGenerationContentException(
+					"Generation " + state.contentToken() + " of " + state.modpackId()
+							+ " is not retained on this computer");
+		}
+		ClientGenerationCatalog.RetainedGeneration retained = lookup.generation();
+		return retained
+				.document(mirror.advertisedTrack(state.modpackId(), retained.contentToken(), retained.policySha1()));
 	}
 
 	static ActiveState requireActive(ClientStorage storage, String modpackId) throws IOException {
@@ -319,9 +311,26 @@ public final class ClientGenerationStore {
 					"Pending modpack transaction carries no ownership ledger: " + transaction.transactionId);
 		}
 		String modpackId = transaction.plan().modpackId();
-		JournalEntry entry = mirror.mirrorEntry(modpackId, transaction.plan().packTarget().contentToken());
-		return GenerationHistory.load(storage, modpackId)
-				.document(entry, OwnershipLedger.fromFields(transaction.ownershipLedger));
+		String contentToken = transaction.plan().packTarget().contentToken();
+		String policySha1 = transaction.plan().packTarget().policySha1();
+		ClientGenerationCatalog.GenerationLookup lookup = catalog.lookupPolicy(modpackId, contentToken, policySha1);
+		if (lookup.status() == ClientGenerationCatalog.LookupStatus.UNREADABLE) throw lookup.failure();
+		if (lookup.status() == ClientGenerationCatalog.LookupStatus.FOUND) {
+			ClientGenerationCatalog.RetainedGeneration retained = lookup.generation();
+			return retained.document(mirror.advertisedTrack(modpackId, retained.contentToken(), retained.policySha1()));
+		}
+		try {
+			JournalEntry entry = mirror.mirrorEntry(modpackId, contentToken);
+			return new PackDocument(
+					mirror.policyDocument(entry.policySha1()), entry.contentToken(), entry.policySha1(),
+					entry.createdAt(), OwnershipLedger.fromFields(transaction.ownershipLedger),
+					mirror.advertisedTrack(modpackId, entry.contentToken(), entry.policySha1()));
+		} catch (IOException e) {
+			throw e;
+		} catch (RuntimeException e) {
+			throw new IOException(
+					"Client generation could not be reconstructed from the journal mirror: " + contentToken, e);
+		}
 	}
 
 	/** The newest mirror generation of one pack; its ledger comes from the active pointer, else the head mirror, else a witnessed fold. */
@@ -345,19 +354,11 @@ public final class ClientGenerationStore {
 		JournalEntry newest = entries.get(entries.size() - 1);
 		if (activeState != null && activeState.modpackId().equals(normalizedModpackId)
 				&& activeState.contentToken().equals(newest.contentToken())) {
-			return documentState(normalizedModpackId, newest, activeState);
-		}
-		GenerationJsons.HeadDocumentFields head = mirror.headDocument(normalizedModpackId);
-		if (head != null && head.contentToken != null && !head.contentToken.isBlank() && head.policySha1 != null
-				&& !head.policySha1.isBlank()) {
-			try {
-				if (newest.contentToken().equals(HashUtils.normalizeSha1(head.contentToken))
-						&& newest.policySha1().equals(HashUtils.normalizeSha1(head.policySha1))) {
-					return PackDocument.fromFields(head);
-				}
-			} catch (RuntimeException ignored) {
-				// An incomplete or unusable head is not a document; the witnessed fold below is the reconstruction path.
+			if (activeState.manifest() != null && HashUtils.isSha1(activeState.manifestSha1())
+					&& activeState.manifestSha1().equals(newest.policySha1())) {
+				return activeDocumentState(activeState);
 			}
+			return documentState(normalizedModpackId, newest, activeState);
 		}
 		return documentState(normalizedModpackId, newest, activeState);
 	}

@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -63,6 +64,8 @@ public final class ClientStorage {
 	private final Path platformCacheFile;
 	private final ClientStateFiles stateFiles;
 	private final ClientSelectionStore selectionStore;
+	/** Retained-generation collection claims per pack, owned by {@link ClientGenerationCatalog#retainedClaims}. */
+	final Map<String, ClientGenerationCatalog.PackClaims> retainedClaims = new ConcurrentHashMap<>();
 
 	private ClientStorage(DataRootResolver.Location dataLocation) {
 		this.dataLocation = Objects.requireNonNull(dataLocation, "data location");
@@ -355,6 +358,19 @@ public final class ClientStorage {
 		return stateHistoryTreesDirectory().resolve(HashUtils.normalizeSha1(sha1)).normalize();
 	}
 
+	/** The durable local generation catalog: one directory per pack of exact retained generation records. */
+	public Path generationsDirectory() {
+		return gameDirectory.resolve(CLIENT_GENERATIONS_DIR).normalize();
+	}
+
+	public Path generationPackDirectory(String modpackId) {
+		return generationsDirectory().resolve(ModpackId.requireValid(modpackId)).normalize();
+	}
+
+	public Path generationRecordFile(String modpackId, String policySha1) {
+		return generationPackDirectory(modpackId).resolve(HashUtils.normalizeSha1(policySha1) + ".json").normalize();
+	}
+
 	public Path historyPackDirectory(String modpackId) {
 		return historyDirectory().resolve(ModpackId.requireValid(modpackId)).normalize();
 	}
@@ -479,6 +495,7 @@ public final class ClientStorage {
 			// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every
 			// unlocked caller a writer, and two processes racing the index dropped each other's entries.
 			GeneratedCopyLegacyImport.migrate(this);
+			new ClientGenerationCatalog(this).initializeExisting();
 			// A dropped instance takes its in-memory copies with it; the reopened one starts from what the files say.
 			clientConfig.adoptFromDisk();
 			return null;
@@ -585,8 +602,8 @@ public final class ClientStorage {
 				gameDirectory.resolve(RECOVERED_DIR));
 		validateWithin(
 				clientDirectory, activeDirectory, legacyIncomingDirectory(), legacyBackupDirectory(),
-				historyDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(),
-				runtimeFile(), transactionFile(), mutationLockFile(), applyLockFile());
+				historyDirectory(), generationsDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(),
+				stateFile(), runtimeFile(), transactionFile(), mutationLockFile(), applyLockFile());
 		validateWithin(
 				dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(),
 				stagingDirectory(), modpackContentTempFile(), journalTempFile(), knownHostsFile(), knownHostsLockFile(),

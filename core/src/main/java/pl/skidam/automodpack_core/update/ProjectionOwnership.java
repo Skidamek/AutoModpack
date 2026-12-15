@@ -104,6 +104,7 @@ public final class ProjectionOwnership {
 						: new UpdatePlan.NestedCopy(
 								ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
 				ActivePointer.Detachment.DETACHED);
+		new ClientGenerationCatalog(storage).record(document);
 		if (clearPending) storage.writeActiveStateClearingPending(pointer);
 		else storage.writeActiveState(pointer);
 		return true;

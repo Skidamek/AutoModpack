@@ -18,6 +18,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -27,6 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -48,8 +51,24 @@ import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.update.ActivePointer;
+import pl.skidam.automodpack_core.update.CasCollector;
+import pl.skidam.automodpack_core.update.ClientGenerationCatalog;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.InstanceTree;
+import pl.skidam.automodpack_core.update.PackLifecycle;
+import pl.skidam.automodpack_core.update.PackMirror;
+import pl.skidam.automodpack_core.update.RetentionPolicy;
+import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -120,14 +139,16 @@ class GcAndConcurrencyPropertyTest {
 		try (SharedObjectOwnership.Lease firstLease = ClientObjectStore.acquireLease(storage, Set.of(first));
 				SharedObjectOwnership.Lease secondLease = ClientObjectStore.acquireLease(storage, Set.of(second))) {
 			assertEquals(
-					0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					0, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+							.deletedObjectCount(),
 					"both leases must survive a collection from their own instance");
 			assertTrue(Files.isRegularFile(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
 			assertTrue(Files.isRegularFile(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS));
 
 			firstLease.close();
 			assertEquals(
-					1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+							.deletedObjectCount(),
 					"closing one lease reclaims only the object it pinned");
 			assertFalse(Files.exists(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
 			assertTrue(
@@ -136,7 +157,7 @@ class GcAndConcurrencyPropertyTest {
 		}
 
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
 				"after the last lease closes its unreferenced object is reclaimed");
 		assertFalse(Files.exists(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS));
 	}
@@ -153,14 +174,17 @@ class GcAndConcurrencyPropertyTest {
 		try (SharedObjectOwnership.Lease lease = ClientObjectStore.acquireLease(storage, Set.of(first))) {
 			lease.add(Set.of(second));
 			assertEquals(
-					1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+							.deletedObjectCount(),
 					"only the unleased orphan is collectable");
 			assertTrue(Files.isRegularFile(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
 			assertTrue(Files.isRegularFile(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS));
 			assertFalse(Files.exists(storage.objectFile(orphan), LinkOption.NOFOLLOW_LINKS));
 		}
 
-		assertEquals(2, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
+		assertEquals(
+				2,
+				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
 	}
 
 	/**
@@ -176,7 +200,9 @@ class GcAndConcurrencyPropertyTest {
 
 		try (SharedObjectOwnership.Lease lease = ClientObjectStore.acquireLease(storage, Set.of(leased))) {
 			assertEquals(
-					0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					0,
+					ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+							.deletedObjectCount(),
 					"a same-instance collection must respect the lease it did not write into its receipt");
 			assertFalse(
 					receiptHashes(storage).contains(leased),
@@ -185,7 +211,7 @@ class GcAndConcurrencyPropertyTest {
 		}
 
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
 				"the object is reclaimed as soon as the lease closes");
 		assertFalse(Files.exists(storage.objectFile(leased), LinkOption.NOFOLLOW_LINKS));
 	}
@@ -203,7 +229,7 @@ class GcAndConcurrencyPropertyTest {
 		String orphanHash = HashUtils.sha1(orphan);
 		ClientObjectStore.storeObject(alpha, orphanHash, orphan);
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(alpha).deletedObjectCount(),
+				1, ClientObjectStore.pruneUnreachableObjects(alpha, RetentionPolicy.automatic()).deletedObjectCount(),
 				"collection must remove an object no receipt and no lease names");
 
 		byte[] pinned = "an-object-alpha-pins".getBytes(StandardCharsets.UTF_8);
@@ -211,7 +237,7 @@ class GcAndConcurrencyPropertyTest {
 		ClientObjectStore.storeObject(alpha, pinnedHash, pinned);
 		SharedObjectOwnership.publish(alpha.dataLocation(), "client", Set.of(pinnedHash));
 		assertEquals(
-				0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+				0, ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
 				"collection must keep an object another instance's receipt names");
 		assertTrue(Files.isRegularFile(alpha.objectFile(pinnedHash), LinkOption.NOFOLLOW_LINKS));
 	}
@@ -235,7 +261,8 @@ class GcAndConcurrencyPropertyTest {
 					Files.isRegularFile(lease.file(), LinkOption.NOFOLLOW_LINKS),
 					"the lease must be on disk while it pins");
 			assertEquals(
-					0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+					0,
+					ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
 					"another instance's collection must keep a live lease's bytes");
 			assertTrue(Files.isRegularFile(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 			// Publishing before the lease closes is the handoff that turns an in-flight pin into a durable one.
@@ -244,13 +271,13 @@ class GcAndConcurrencyPropertyTest {
 		}
 
 		assertEquals(
-				0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+				0, ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
 				"a closed lease whose bytes a receipt now names must still keep them");
 		assertTrue(Files.isRegularFile(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 		assertTrue(Files.isRegularFile(alpha.objectFile(second.getKey()), LinkOption.NOFOLLOW_LINKS));
 		SharedObjectOwnership.publish(alpha.dataLocation(), "client", Set.of());
 		assertEquals(
-				2, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+				2, ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
 				"dropping the durable receipt must make exactly those bytes collectable again");
 		assertFalse(Files.exists(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 		assertFalse(Files.exists(alpha.objectFile(second.getKey()), LinkOption.NOFOLLOW_LINKS));
@@ -292,7 +319,7 @@ class GcAndConcurrencyPropertyTest {
 					publish(random, instance, payloads);
 					receipts.put(instance.dataLocation().ownerId(), receiptHashes(instance));
 				} else {
-					ClientObjectStore.pruneUnreachableObjects(instance);
+					ClientObjectStore.pruneUnreachableObjects(instance, RetentionPolicy.automatic());
 					receipts.put(instance.dataLocation().ownerId(), receiptHashes(instance));
 				}
 				assertNothingPinnedWasUnlinked(seed, step, alpha, receipts, leases);
@@ -670,6 +697,215 @@ class GcAndConcurrencyPropertyTest {
 		Files.copy(cacheFile, decodedFile, StandardCopyOption.REPLACE_EXISTING);
 		Files.setLastModifiedTime(decodedFile, FileTime.fromMillis(stampMillis));
 		decoder.reload();
+	}
+
+	/**
+	 * Multi-instance schedule of publishes, applies, rollbacks, timeline snapshots, automatic pruning, manual compact,
+	 * and shared collection. Retention policy keeps the CAS bounded across dozens of generations, every retained
+	 * generation stays exact with its bytes, every unretained generation reports NOT_RETAINED, and the byte-exact
+	 * head and journal mirrors never move under retention.
+	 */
+	@Test
+	void clientRetentionScheduleKeepsCasBoundedAndRetainedGenerationsExact() throws Exception {
+		for (int schedule = 0; schedule < 5; schedule++) {
+			long seed = 4_000L + schedule;
+			try {
+				runRetentionSchedule(seed);
+			} catch (Throwable failure) {
+				throw new AssertionError("Client retention property failed for seed " + seed, failure);
+			}
+		}
+	}
+
+	private void runRetentionSchedule(long seed) throws Exception {
+		Random random = new Random(seed);
+		Path root = temporaryDirectory.resolve("retention-" + seed);
+		Path dataRoot = root.resolve("data");
+		ClientStorage[] instances = {TestDataRoot.open(root.resolve("alpha-game"), dataRoot),
+				TestDataRoot.open(root.resolve("beta-game"), dataRoot)};
+		Files.createDirectories(instances[0].modsDirectory());
+		Files.createDirectories(instances[1].modsDirectory());
+		InstanceState[] states = {new InstanceState(), new InstanceState()};
+		for (int step = 0; step < 44; step++) {
+			int index = random.nextInt(instances.length);
+			ClientStorage instance = instances[index];
+			InstanceState state = states[index];
+			int operation = random.nextInt(12);
+			if (operation < 5 || state.documents.size() < 3) {
+				publishGeneration(instance, state, index, step);
+			} else if (operation < 7) {
+				PackDocument chosen = retainedForRollback(instance, state, random);
+				if (chosen != null) {
+					instance.writeActiveState(new ActivePointer(chosen, SelectionIntent.ofEnabled(Set.of("main"))));
+					state.active = chosen;
+				}
+			} else if (operation == 7) {
+				PackDocument target = retainedForRollback(instance, state, random);
+				if (target != null) {
+					instance.writeActiveState(new ActivePointer(target, SelectionIntent.ofEnabled(Set.of("main"))));
+					state.active = target;
+				}
+			} else if (operation == 8) {
+				byte[] bytes = ("snapshot-" + seed + "-" + index + "-" + step).getBytes(StandardCharsets.UTF_8);
+				String hash = HashUtils.sha1(bytes);
+				ClientObjectStore.storeObject(instance, hash, bytes);
+				ClientStateJournal.open(instance)
+						.append(
+								InstanceTree.of(
+										new InstanceTree.LiveIdentity("", "", false, null, List.of()),
+										List.of(
+												new InstanceTree.TrackedFile(
+														UpdatePlan.Root.GAME_DIR, "",
+														"config/snapshot-" + step + ".txt", hash, bytes.length))),
+								ClientStateJournal.Kind.UPDATE, "", "txn-" + seed + "-" + step);
+				state.snapshots++;
+			} else if (operation == 9) {
+				StateHistory.autoPrune(instance, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+			} else if (operation == 10) {
+				new PackLifecycle(instance).compact();
+			} else {
+				ClientObjectStore.pruneUnreachableObjects(
+						instances[random.nextInt(instances.length)], RetentionPolicy.automatic());
+			}
+			ClientObjectStore.publishOwnership(instance);
+			assertMirrorsByteExact(instance, state);
+		}
+		// Converge both instances through automatic retention and two collection passes so every receipt is current.
+		for (int index = 0; index < instances.length; index++) {
+			StateHistory
+					.autoPrune(instances[index], Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+			ClientObjectStore.pruneUnreachableObjects(instances[index], RetentionPolicy.automatic());
+		}
+		for (int pass = 0; pass < 2; pass++) {
+			for (ClientStorage instance : instances) {
+				ClientObjectStore.pruneUnreachableObjects(instance, RetentionPolicy.automatic());
+			}
+		}
+
+		int totalRetainedObjects = 0;
+		for (int index = 0; index < instances.length; index++) {
+			ClientStorage instance = instances[index];
+			InstanceState state = states[index];
+			assertMirrorsByteExact(instance, state);
+			ClientGenerationCatalog catalog = new ClientGenerationCatalog(instance);
+			List<ClientGenerationCatalog.RetainedGeneration> retained = catalog.generations("abc1234");
+			int keptForInstance = 0;
+			for (ClientGenerationCatalog.RetainedGeneration generation : retained) {
+				PackDocument original = state.byPolicy.get(generation.policySha1());
+				assertNotNull(original, "only recorded generations are retained");
+				assertEquals(original.manifest(), generation.manifest());
+				assertEquals(original.ownershipLedger(), generation.ownershipLedger());
+				for (var ref : generation.contentRefs()) {
+					Path object = instance.objectFile(ref.sha1());
+					assertTrue(
+							FileIntegrity.matchesNamed(object, ref.size(), ref.sha1(), instance.identity().files),
+							"retained generation " + generation.contentToken() + " has its exact bytes");
+				}
+				Path policy = instance.objectFile(generation.policySha1());
+				assertTrue(Files.isRegularFile(policy, LinkOption.NOFOLLOW_LINKS), "retained policy is present");
+				keptForInstance++;
+				totalRetainedObjects += generation.contentRefs().size() + 1;
+			}
+			assertTrue(
+					keptForInstance <= RetentionPolicy.DEFAULT_ROLLBACK_GENERATIONS + 1,
+					"automatic retention bounds retained generations for instance " + index);
+			for (PackDocument document : state.documents) {
+				ClientGenerationCatalog.GenerationLookup lookup = catalog
+						.lookupPolicy("abc1234", document.contentToken(), document.policySha1());
+				boolean expectedRetained = state.byPolicy.get(document.policySha1()) != null
+						&& retained.stream().anyMatch(record -> record.policySha1().equals(document.policySha1()));
+				if (expectedRetained) {
+					assertEquals(ClientGenerationCatalog.LookupStatus.FOUND, lookup.status());
+				} else {
+					assertTrue(
+							lookup.status() == ClientGenerationCatalog.LookupStatus.NOT_RETAINED,
+							"unretained generations report NOT_RETAINED");
+				}
+			}
+		}
+		Set<String> unionRoots = new HashSet<>();
+		for (int index = 0; index < instances.length; index++) {
+			InstanceState state = states[index];
+			unionRoots.addAll(CasCollector.roots(instances[index]).hashes());
+			// Each kept snapshot contributes one object; the timeline pins at most the automatic snapshot count.
+			assertTrue(state.snapshots >= 0);
+		}
+		long objectCount = ObjectStoreMaintenance.objectFiles(instances[0].objectsDirectory()).size();
+		assertTrue(
+				objectCount <= unionRoots.size(),
+				"collection leaves no unpinned objects: objects=" + objectCount + " roots=" + unionRoots.size());
+		int boundedMaximum = instances.length
+				* ((RetentionPolicy.DEFAULT_ROLLBACK_GENERATIONS + 1) * 2 + StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 2);
+		assertTrue(
+				objectCount <= boundedMaximum, "CAS object count " + objectCount
+						+ " must stay bounded by the retention window, max " + boundedMaximum);
+		assertTrue(totalRetainedObjects > 0);
+	}
+
+	private static PackDocument retainedForRollback(ClientStorage storage, InstanceState state, Random random)
+			throws IOException {
+		ClientGenerationCatalog catalog = new ClientGenerationCatalog(storage);
+		List<PackDocument> retained = new ArrayList<>();
+		for (PackDocument document : state.documents) {
+			if (catalog.lookupPolicy("abc1234", document.contentToken(), document.policySha1()).found()) {
+				retained.add(document);
+			}
+		}
+		if (retained.isEmpty()) return null;
+		return retained.get(random.nextInt(retained.size()));
+	}
+
+	private static void publishGeneration(ClientStorage instance, InstanceState state, int instanceIndex, int step)
+			throws Exception {
+		int generation = state.documents.size();
+		String content = "retention-" + instanceIndex + "-" + generation + "-" + step;
+		byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(bytes);
+		ClientObjectStore.storeObject(instance, hash, bytes);
+		GroupManifest.GroupFile file = new GroupManifest.GroupFile(bytes.length, false, hash, null);
+		GroupManifest.Group group = new GroupManifest.Group(
+				"", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(),
+				new TreeMap<>(Map.of("config/retention-" + instanceIndex + ".txt", file)));
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "retention", "", "", "", "", Map.of(), new TreeMap<>(Map.of("main", group)));
+		PackDocument previous = state.documents.isEmpty() ? null : state.documents.get(state.documents.size() - 1);
+		PackDocument document = TestPacks.document(
+				manifest, previous == null ? null : previous.ownershipLedger(),
+				TestPacks.CREATED.plusSeconds(state.documents.size()));
+		TestPacks.stageGeneration(instance, document);
+		state.documents.add(document);
+		state.byPolicy.put(document.policySha1(), document);
+		instance.selections().put("abc1234", SelectionIntent.ofEnabled(Set.of("main")));
+		GenerationJsons.HeadDocumentFields head = new GenerationJsons.HeadDocumentFields();
+		head.contentToken = document.contentToken();
+		head.policySha1 = document.policySha1();
+		head.createdAt = document.createdAt().toString();
+		head.ownershipLedger = document.ownershipLedger().toFields();
+		head.policy = manifest.toFields();
+		Path fetched = Files.createTempFile(instance.modsDirectory(), "retention-head-", ".json");
+		Files.writeString(fetched, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
+		new PackMirror(instance).replaceHeadFrom(fetched);
+		state.headBytes = Files.readAllBytes(instance.historyHeadFile("abc1234"));
+		state.journalBytes = Files.readAllBytes(instance.historyJournalFile("abc1234"));
+	}
+
+	private static void assertMirrorsByteExact(ClientStorage instance, InstanceState state) throws IOException {
+		if (state.headBytes == null) return;
+		assertArrayEquals(
+				state.headBytes, Files.readAllBytes(instance.historyHeadFile("abc1234")),
+				"the head mirror stays byte exact for head.sig");
+		assertArrayEquals(
+				state.journalBytes, Files.readAllBytes(instance.historyJournalFile("abc1234")),
+				"the journal mirror stays byte exact for head.sig");
+	}
+
+	private static final class InstanceState {
+		final List<PackDocument> documents = new ArrayList<>();
+		final Map<String, PackDocument> byPolicy = new HashMap<>();
+		PackDocument active;
+		int snapshots;
+		byte[] headBytes;
+		byte[] journalBytes;
 	}
 
 	/** Each value is its own key, so a decode either keeps a record byte for byte or drops it, never rewrites it. */

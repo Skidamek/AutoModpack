@@ -22,6 +22,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.PackLifecycle;
+import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -57,7 +58,8 @@ class ObjectBatchLeaseTest {
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
 			assertEquals(
-					0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					0, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+							.deletedObjectCount(),
 					"a same-instance prune must keep the batch's leased object");
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
@@ -88,7 +90,7 @@ class ObjectBatchLeaseTest {
 		}
 
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
 				"closing the batch releases its lease and the unreferenced object");
 		assertFalse(Files.exists(object, LinkOption.NOFOLLOW_LINKS));
 	}

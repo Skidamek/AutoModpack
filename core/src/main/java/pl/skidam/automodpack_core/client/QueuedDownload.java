@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import pl.skidam.automodpack_core.net.DownloadSource;
+import pl.skidam.automodpack_core.protocol.PartialResume;
 
 /** One object from enqueue to publication: what it is, where it can come from, the route this attempt took, and what the attempts so far cost it. */
 public class QueuedDownload {
@@ -36,6 +37,7 @@ public class QueuedDownload {
 	public DownloadManager.FailureCategory lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
 	public boolean needsMetadataRefetch;
 	public Path partialFile;
+	public PartialResume.SliceGuard sliceGuard;
 	public volatile Route route;
 	public volatile String activeDomain;
 	public volatile DownloadSource activeSource;

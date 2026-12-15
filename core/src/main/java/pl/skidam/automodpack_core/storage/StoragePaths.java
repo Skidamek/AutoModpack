@@ -17,6 +17,7 @@ public final class StoragePaths {
 	public static final Path CLIENT_OVERLAYS_DIR = CLIENT_DIR.resolve("overlays");
 	public static final Path CLIENT_ACTIVE_DIR = CLIENT_DIR.resolve("active");
 	public static final Path CLIENT_HISTORY_DIR = CLIENT_DIR.resolve("history");
+	public static final Path CLIENT_GENERATIONS_DIR = CLIENT_DIR.resolve("generations");
 	public static final Path CLIENT_STATE_HISTORY_DIR = CLIENT_DIR.resolve("state-history");
 	public static final Path RECOVERED_DIR = AUTOMODPACK_DIR.resolve("recovered");
 	/** Durable client instance state: active pack pointer, selections, relay consents, pending install, overlay tombstones, and compaction receipts. */

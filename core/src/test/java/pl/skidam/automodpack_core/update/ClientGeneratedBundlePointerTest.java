@@ -142,7 +142,8 @@ class ClientGeneratedBundlePointerTest {
 						List.of(new UpdatePlan.NestedCopy("mods/automodpack-generated.jar", bundle, bytes.length))));
 		String orphan = UpdateTestFixtures.store(storage, "orphan".getBytes(StandardCharsets.UTF_8));
 
-		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
+		ClientObjectStore.PruneResult result = ClientObjectStore
+				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
 
 		assertTrue(Files.exists(storage.objectFile(bundle)));
 		assertFalse(Files.exists(storage.objectFile(orphan)));

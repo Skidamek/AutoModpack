@@ -15,8 +15,13 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -45,8 +50,59 @@ public final class PartialResume {
 
 	private static final String DONE_SUFFIX = ".done";
 	private static final String PROGRESS_SUFFIX = ".progress";
+	private static final ConcurrentHashMap<Path, AtomicInteger> ACTIVE_SLICES = new ConcurrentHashMap<>();
 
 	private PartialResume() {}
+
+	/** A temporary pin on one slice directory while an acquisition writes or assembles it. */
+	public static final class SliceGuard implements AutoCloseable {
+		private final Path directory;
+		private final AtomicBoolean closed = new AtomicBoolean();
+
+		private SliceGuard(Path directory) {
+			this.directory = directory;
+		}
+
+		public Path directory() {
+			return directory;
+		}
+
+		@Override
+		public void close() {
+			if (!closed.compareAndSet(false, true)) return;
+			ACTIVE_SLICES.computeIfPresent(directory, (ignored, count) -> count.decrementAndGet() <= 0 ? null : count);
+		}
+	}
+
+	/** Registers an active acquisition on a slice directory so collection never wipes it mid-download. */
+	public static SliceGuard acquireSlice(Path directory) {
+		Path normalized = Objects.requireNonNull(directory, "slice directory").toAbsolutePath().normalize();
+		ACTIVE_SLICES.compute(normalized, (ignored, count) -> {
+			if (count == null) return new AtomicInteger(1);
+			count.incrementAndGet();
+			return count;
+		});
+		return new SliceGuard(normalized);
+	}
+
+	public static SliceGuard acquireSlice(Path stagingRoot, String sha1) {
+		return acquireSlice(directory(stagingRoot, sha1));
+	}
+
+	public static boolean isSliceGuarded(Path directory) {
+		return ACTIVE_SLICES.containsKey(directory.toAbsolutePath().normalize());
+	}
+
+	public static Set<String> activeSliceHashes(Path stagingRoot) {
+		Path root = stagingRoot.toAbsolutePath().normalize();
+		Set<String> hashes = new TreeSet<>();
+		for (Path directory : ACTIVE_SLICES.keySet()) {
+			if (directory.getParent() != null && directory.getParent().equals(root)) {
+				hashes.add(directory.getFileName().toString());
+			}
+		}
+		return Set.copyOf(hashes);
+	}
 
 	/**
 	 * The Content-Range start of a 2xx answer, which must equal the requested offset; a missing header or a start past it
@@ -403,7 +459,13 @@ public final class PartialResume {
 
 	public static OutputStream writer(Path directory, long fileSize, long absStart) throws IOException {
 		Files.createDirectories(directory);
-		return new DataWriter(directory, fileSize, absStart);
+		SliceGuard guard = acquireSlice(directory);
+		try {
+			return new DataWriter(directory, fileSize, absStart, guard);
+		} catch (IOException | RuntimeException failure) {
+			guard.close();
+			throw failure;
+		}
 	}
 
 	public static void delete(Path directory) {
@@ -415,12 +477,20 @@ public final class PartialResume {
 	}
 
 	public static DeletionReceipt wipeSliceDirectories(Path stagingRoot) throws IOException {
+		return wipeSliceDirectories(stagingRoot, Set.of());
+	}
+
+	/** Wipes stale slice directories while keeping every guarded acquisition and any hash in the caller's protected set. */
+	public static DeletionReceipt wipeSliceDirectories(Path stagingRoot, Set<String> protectedHashes)
+			throws IOException {
 		long count = 0;
 		long bytes = 0;
 		if (!Files.isDirectory(stagingRoot)) return new DeletionReceipt(0, 0);
 		try (DirectoryStream<Path> children = Files.newDirectoryStream(stagingRoot)) {
 			for (Path child : children) {
 				if (!isSliceDirectory(child)) continue;
+				if (isSliceGuarded(child)) continue;
+				if (protectedHashes != null && protectedHashes.contains(child.getFileName().toString())) continue;
 				long size = directoryBytes(child);
 				FileTrees.delete(child);
 				count++;
@@ -435,6 +505,7 @@ public final class PartialResume {
 		try (DirectoryStream<Path> children = Files.newDirectoryStream(stagingRoot)) {
 			for (Path child : children) {
 				if (!isSliceDirectory(child)) continue;
+				if (isSliceGuarded(child)) continue;
 				if (needed.contains(child.getFileName().toString())) continue;
 				FileTrees.delete(child);
 			}
@@ -461,13 +532,15 @@ public final class PartialResume {
 		private final Path data;
 		private final long fileSize;
 		private final Tiles known;
+		private final SliceGuard guard;
 		private long pos;
 		private FileChannel channel;
 
-		DataWriter(Path directory, long fileSize, long absStart) throws IOException {
+		DataWriter(Path directory, long fileSize, long absStart, SliceGuard guard) throws IOException {
 			this.directory = directory;
 			this.data = dataFile(directory);
 			this.fileSize = fileSize;
+			this.guard = guard;
 			this.pos = absStart;
 			// One listing decides which tiles somebody else already filled; a tile filled mid-stream is simply rewritten
 			// with the same object bytes.
@@ -510,8 +583,12 @@ public final class PartialResume {
 
 		@Override
 		public void close() throws IOException {
-			closeChannel();
-			recordFrontier();
+			try {
+				closeChannel();
+				recordFrontier();
+			} finally {
+				guard.close();
+			}
 		}
 
 		private void closeChannel() throws IOException {

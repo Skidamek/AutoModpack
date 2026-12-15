@@ -557,6 +557,7 @@ public class DownloadManager implements DownloadView {
 
 	private void retry(QueuedDownload task, AttemptOutcome outcome) {
 		if (outcome == AttemptOutcome.CANCELLED || cancelled) {
+			ObjectBatch.releaseSliceGuard(task);
 			failedFiles.incrementAndGet();
 			semaphore.release();
 			return;

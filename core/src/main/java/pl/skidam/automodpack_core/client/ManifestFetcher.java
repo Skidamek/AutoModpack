@@ -52,7 +52,7 @@ import pl.skidam.automodpack_core.protocol.PackUpdatingException;
 import pl.skidam.automodpack_core.protocol.SigningPinMismatchException;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.signing.HeadSignature;
-import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientGenerationCatalog;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -599,6 +599,7 @@ public final class ManifestFetcher {
 			HostValidatorCache validators) {
 		InetSocketAddress endpoint = connectionInfo.endpoint;
 		GenerationJsons.HeadDocumentFields content;
+		ClientGenerationCatalog.FetchedHeadPin pinned = null;
 		if (fetch.unchanged()) {
 			// The validator is the only thing that can make UNCHANGED a truthful answer; anything else is a broken or
 			// hostile server, and no mirror may be trusted on its word.
@@ -617,16 +618,24 @@ public final class ManifestFetcher {
 			content = ModpackContentTools.readHeadDocument(storage.modpackContentTempFile());
 			if (content != null) {
 				try {
+					// Pin the fetched policy and waiting track before the policy bytes reach the CAS or the mirror swaps.
+					pinned = new ClientGenerationCatalog(storage).pinFetchedHead(content);
 					// Write-through before the caller's temp deletion; the swap moves the temp into the mirror.
 					new PackMirror(storage).replaceHeadFrom(storage.modpackContentTempFile());
 					// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
 					validators.put(endpoint, GenerationHosting.HEAD_DOCUMENT_KEY, fetch.etag());
-				} catch (IOException e) {
+				} catch (IOException | RuntimeException e) {
+					closePin(pinned);
+					if (journalFetched != null) {
+						journalFetched.whenComplete(
+								(journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+					}
 					return CompletableFuture.failedFuture(e);
 				}
 			}
 		}
 		if (content == null) {
+			closePin(pinned);
 			// The pipelined journal fetch, if any, lands with nobody to consume it: sweep its temp once it settles.
 			if (journalFetched != null) {
 				journalFetched
@@ -634,14 +643,29 @@ public final class ManifestFetcher {
 			}
 			return CompletableFuture.completedFuture(null);
 		}
+		if (pinned == null) {
+			try {
+				pinned = new ClientGenerationCatalog(storage).pinFetchedHead(content);
+			} catch (IOException | RuntimeException e) {
+				if (journalFetched != null) {
+					journalFetched.whenComplete(
+							(journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+				}
+				return CompletableFuture.failedFuture(e);
+			}
+		}
+		ClientGenerationCatalog.FetchedHeadPin heldPin = pinned;
 		CompletableFuture<Boolean> journalSync = syncJournalMirror(
 				storage, connectionInfo, transport, content, journalExpected, journalFetched, validators);
-		if (!fetch.unchanged()) return journalSync.thenApply(journalRefetched -> content);
+		CompletableFuture<Boolean> handedOff = journalSync.whenComplete((journalRefetched, journalError) -> {
+			closePin(heldPin);
+		});
+		if (!fetch.unchanged()) return handedOff.thenApply(journalRefetched -> content);
 		// The validator matched, so the head mirror - and the journal that vouched for it - already hold what the
 		// server serves: a journal fetch that keeps failing even after its fresh-lane re-issue must not discard a
 		// good head. The callers still verify the local projection against the content, which is what repairs a
 		// corrupted or removed mirror.
-		return journalSync.handle((journalRefetched, journalError) -> {
+		return handedOff.handle((journalRefetched, journalError) -> {
 			if (journalError != null) {
 				LOGGER.warn(
 						"The journal fetch for modpack {} kept failing; keeping the current head mirror without its journal sync",
@@ -649,6 +673,15 @@ public final class ManifestFetcher {
 			}
 			return content;
 		});
+	}
+
+	private static void closePin(ClientGenerationCatalog.FetchedHeadPin pin) {
+		if (pin == null) return;
+		try {
+			pin.close();
+		} catch (IOException e) {
+			LOGGER.warn("Could not hand the fetched head pin over to the ownership receipt", e);
+		}
 	}
 
 	/**
@@ -672,9 +705,7 @@ public final class ManifestFetcher {
 		PackMirror mirror = new PackMirror(storage);
 		try {
 			modpackId = ModpackId.requireValid(content.policy.modpackId);
-			byte[] policyBytes = ConfigTools.GSON.toJson(content.policy).getBytes(StandardCharsets.UTF_8);
-			ClientObjectStore.storeObject(storage, content.policySha1, policyBytes);
-		} catch (RuntimeException | IOException e) {
+		} catch (RuntimeException e) {
 			if (journalFetched != null) {
 				journalFetched
 						.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));

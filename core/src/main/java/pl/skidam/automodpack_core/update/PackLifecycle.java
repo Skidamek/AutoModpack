@@ -6,7 +6,6 @@ import java.nio.file.LinkOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -14,21 +13,20 @@ import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 
-/** Removal and manual compaction of one client's retained pack history; every mutation runs under the client mutation lock. */
+/** Removal and manual compaction of one client's retained pack history; every mutation runs under the client apply lock. */
 public final class PackLifecycle {
 	private final ClientStorage storage;
 	private final ClientGenerationStore generations;
 	private final PackMirror mirror;
+	private final ClientGenerationCatalog catalog;
 
 	public PackLifecycle(ClientStorage storage) {
 		this.storage = Objects.requireNonNull(storage);
 		this.generations = new ClientGenerationStore(storage);
 		this.mirror = new PackMirror(storage);
+		this.catalog = new ClientGenerationCatalog(storage);
 	}
 
 	/** Deletes every retained local artifact for one inactive modpack and collects objects no longer referenced by another pack. */
@@ -38,7 +36,7 @@ public final class PackLifecycle {
 				forgetModpackLocked(modpackId);
 				return null;
 			});
-			ClientObjectStore.pruneUnreachableObjects(storage);
+			ClientObjectStore.pruneUnreachableObjects(storage, StateHistory.retentionPolicy(storage));
 			return null;
 		});
 	}
@@ -61,7 +59,10 @@ public final class PackLifecycle {
 			state.selections.remove(normalizedModpackId);
 			return null;
 		});
-		if (!historyKept) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
+		if (!historyKept) {
+			FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
+			catalog.forgetPack(normalizedModpackId);
+		}
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
 	}
 
@@ -76,6 +77,7 @@ public final class PackLifecycle {
 			} else {
 				storage.clearOverlay(modpackId);
 				FileTrees.delete(storage.historyPackDirectory(modpackId));
+				catalog.forgetPack(modpackId);
 			}
 		}
 		return Set.copyOf(archived);
@@ -116,8 +118,7 @@ public final class PackLifecycle {
 	public CompactionResult compact() throws IOException {
 		return storage.apply(() -> {
 			CompactionInput input = ClientStorageMutation.run(storage, this::prepareCompaction);
-			ClientObjectStore.PruneResult collection = ClientObjectStore
-					.collectUnreachableObjects(storage, input.references);
+			ClientObjectStore.PruneResult collection = CasCollector.collectPrepared(storage);
 			List<CompactionReceipt> receipts = new ArrayList<>();
 			for (KeptPack pack : input.packs) {
 				receipts.add(
@@ -140,48 +141,23 @@ public final class PackLifecycle {
 		});
 	}
 
-	private record CompactionInput(ExpectedSizes references, List<KeptPack> packs) {}
+	private record CompactionInput(List<KeptPack> packs) {}
 
 	private CompactionInput prepareCompaction() throws IOException {
 		UpdateCommit.requireNoTransactionPending(
 				storage,
 				"Cannot compact client history while an update transaction is active: " + storage.transactionFile());
 		// Fetch caches can go, but a removed pack's mirror is the identity record its retained instance snapshots restore.
-		Set<String> archivedMirrors = pruneUnreferencedMirrorsLocked(Set.copyOf(mirror.mirroredPackIds()));
-		ExpectedSizes kept = new ExpectedSizes();
+		pruneUnreferencedMirrorsLocked(Set.copyOf(mirror.mirroredPackIds()));
+		catalog.applyPolicy(RetentionPolicy.manualCompact());
 		List<KeptPack> keptPacks = new ArrayList<>();
-		ActiveState activeState = storage.activeState();
 		for (String modpackId : generations.installedPackIds()) {
 			List<JournalEntry> entries = mirror.journalEntries(modpackId);
-			for (JournalEntry entry : entries) {
-				if (ClientObjectStore.holdsObject(storage, entry.policySha1())) {
-					kept.optional(entry.policySha1(), -1, "kept policy document");
-				}
-			}
 			if (!entries.isEmpty()) {
-				JournalEntry newest = entries.get(entries.size() - 1);
-				retainGenerationContent(mirror.policyDocument(newest.policySha1()), kept);
-				keptPacks.add(new KeptPack(modpackId, newest.seq()));
-			}
-			if (activeState != null && activeState.modpackId().equals(modpackId) && activeState.manifest() == null) {
-				// The sweep pins the active generation from the pointer; only a pointer written before it carried its
-				// manifest still needs the mirror to say which objects those are.
-				retainGenerationContent(
-						mirror.policyDocument(mirror.mirrorEntry(modpackId, activeState.contentToken()).policySha1()),
-						kept);
+				keptPacks.add(new KeptPack(modpackId, entries.get(entries.size() - 1).seq()));
 			}
 		}
-		// Local receipts are the strict half and win: server-authored archive claims are folded forgivingly, so a
-		// contradictory mirror size can never fail the compaction.
-		Map<String, Long> archiveClaims = ClientObjectStore.collectMirrorClaims(storage, archivedMirrors);
-		ClientObjectStore.collectNonHistoryReferences(storage, kept);
-		ClientObjectStore.mergeHistoryClaims(kept, archiveClaims);
-		return new CompactionInput(kept, List.copyOf(keptPacks));
-	}
-
-	/** The content objects of one kept generation: every file of its folded policy tree. */
-	private void retainGenerationContent(GroupManifest manifest, ExpectedSizes kept) throws IOException {
-		ClientGenerationStore.retainGeneration(ContentTree.fromManifest(manifest), kept, "kept generation content");
+		return new CompactionInput(List.copyOf(keptPacks));
 	}
 
 	public Optional<CompactionReceipt> compactionReceipt(String modpackId) throws IOException {

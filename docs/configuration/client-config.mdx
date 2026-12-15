@@ -12,6 +12,6 @@ The player settings live in `automodpack/client.toml` inside the instance folder
 | `sync-versions` (`true`) | Switches the instance to the Minecraft version and mod loader the pack needs on [some launchers](../compatibility/launchers). |
 | `play-music` (`true`) | Plays music during a download. The music button on the download screen also turns it off. |
 | `show-modpack-settings-button` (`true`) | Shows the **Modpacks** button on the multiplayer screen. The config button in your mod list opens the same screen. |
-| `auto-prune-storage` (`true`) | Deletes old timeline snapshots and unused cached files after an update, deactivation, or removal. **Timeline & Storage** has the same switch. |
-| `auto-prune-days` (`30`) | Deletes snapshots older than this many days, always keeping the newest 10. |
+| `auto-prune-storage` (`true`) | Cleans up automatically after an update, deactivation, or removal, and trims older pack versions when you forget older snapshots. It keeps each pack's active version and its newest five versions, along with every file that a kept timeline snapshot needs. **Timeline & Storage** has the same switch. |
+| `auto-prune-days` (`30`) | Keeps timeline snapshots from the last this many days in addition to the newest 10, and deletes older snapshots. |
 | `pinned-mod-ids` (`[]`) | Mod ids this instance loads from its own `mods` folder. See [pinned mods](../managing-modpacks#pinned-mods). |

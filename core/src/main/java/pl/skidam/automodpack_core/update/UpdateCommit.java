@@ -37,6 +37,7 @@ import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
@@ -875,11 +876,22 @@ public final class UpdateCommit {
 			throws IOException {
 		applyLauncherSwitch(transaction, resolved);
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			storage.writeActiveStateClearingPending(
-					ActivePointer.committed(
-							resolved.document(), resolved.selection().intent(), transaction.plan().generatedCopies()));
+			new ClientGenerationCatalog(storage).record(resolved.document());
+			String modpackId = resolved.document().manifest().modpackId();
+			storage.stateFiles().mutate(state -> {
+				SelectionIntent applied = state.selections.get(modpackId);
+				if (applied == null) applied = resolved.selection().intent();
+				state.pendingInstall = "";
+				state.writeActive(
+						ActivePointer.committed(resolved.document(), applied, transaction.plan().generatedCopies()));
+				return null;
+			});
 		} else {
-			storage.clearActiveStateClearingPending();
+			storage.stateFiles().mutate(state -> {
+				state.pendingInstall = "";
+				state.clearActive();
+				return null;
+			});
 		}
 	}
 

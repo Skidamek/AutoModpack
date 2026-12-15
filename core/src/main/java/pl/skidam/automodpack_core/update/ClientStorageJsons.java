@@ -43,6 +43,29 @@ public class ClientStorageJsons {
 		public long size = -1;
 	}
 
+	/**
+	 * One locally retained pack generation under {@code automodpack/client/generations/<modpackId>/}: the exact policy
+	 * manifest, cumulative ownership ledger, and content references this client keeps for rollback and offline reads.
+	 */
+	public static class RetainedGenerationFields {
+		public int schemaVersion = 1;
+		public String modpackId = "";
+		public String contentToken = "";
+		public String policySha1 = "";
+		public String createdAt = "";
+		public ModpackJsons.CompleteModpackContentFields manifest = new ModpackJsons.CompleteModpackContentFields();
+		public GenerationJsons.OwnershipLedgerFields ownershipLedger = new GenerationJsons.OwnershipLedgerFields();
+		public List<GenerationJsons.OwnershipLedgerFields.ContentFields> contentRefs = List.of();
+	}
+
+	/** The collection-claim view of a {@link RetainedGenerationFields} record; Gson skips the manifest and ledger. */
+	public static class RetainedGenerationClaimFields {
+		public int schemaVersion = 1;
+		public String modpackId = "";
+		public String policySha1 = "";
+		public List<GenerationJsons.OwnershipLedgerFields.ContentFields> contentRefs = List.of();
+	}
+
 	/** Unified transient/rebuildable client runtime state ({@code automodpack/client/runtime.json}). */
 	public static class ClientRuntimeFields {
 		public int schemaVersion = 1;

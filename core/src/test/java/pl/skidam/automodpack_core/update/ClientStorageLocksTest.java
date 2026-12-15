@@ -107,7 +107,7 @@ class ClientStorageLocksTest {
 			});
 			publish.get(10, TimeUnit.SECONDS);
 			Future<ClientObjectStore.PruneResult> prune = pool
-					.submit(() -> ClientObjectStore.pruneUnreachableObjects(storage));
+					.submit(() -> ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()));
 			assertNotNull(prune.get(10, TimeUnit.SECONDS));
 		} finally {
 			release.countDown();
@@ -235,6 +235,9 @@ class ClientStorageLocksTest {
 			assertInstanceOf(UpdateCommit.Applied.class, apply.get(20, TimeUnit.SECONDS));
 			ExecutionException refused = assertThrows(ExecutionException.class, () -> forget.get(20, TimeUnit.SECONDS));
 			assertInstanceOf(IOException.class, refused.getCause());
+			assertTrue(
+					Files.exists(storage.generationRecordFile(modpackId, target.document().policySha1())),
+					"the committed pack's catalog record survives");
 			assertTrue(Files.exists(storage.historyJournalFile(modpackId)), "the committed pack's mirror survives");
 			assertTrue(storage.selections().get(modpackId).isPresent(), "the committed pack's selection survives");
 			assertEquals(target.document().contentToken(), storage.activeState().contentToken());

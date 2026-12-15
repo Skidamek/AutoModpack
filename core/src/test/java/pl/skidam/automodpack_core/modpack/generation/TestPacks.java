@@ -18,6 +18,7 @@ import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.update.ClientGenerationCatalog;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -77,7 +78,11 @@ public final class TestPacks {
 		Path mirror = storage.historyJournalFile(document.manifest().modpackId());
 		Journal journal = Journal.open(mirror);
 		for (JournalEntry entry : journal.entries()) {
-			if (entry.contentToken().equals(document.contentToken())) return;
+			if (entry.contentToken().equals(document.contentToken())
+					&& entry.policySha1().equals(document.policySha1())) {
+				new ClientGenerationCatalog(storage).record(document);
+				return;
+			}
 		}
 		ContentTree previous = journal.isEmpty() ? ContentTree.empty() : journal.treeAt(journal.head().seq());
 		ContentTree next = ContentTree.fromManifest(document.manifest());
@@ -85,6 +90,7 @@ public final class TestPacks {
 				new JournalEntry(
 						journal.isEmpty() ? 1 : journal.head().seq() + 1, document.contentToken(),
 						document.policySha1(), document.createdAt(), "", JournalEntry.NO_RESTORE, previous.diff(next)));
+		new ClientGenerationCatalog(storage).record(document);
 	}
 
 	/** One staged generation over one required {@code main} group, every object stored, ready to hand to the planner. */

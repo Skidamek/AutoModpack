@@ -36,6 +36,7 @@ import pl.skidam.automodpack_core.update.ClientOverlaySnapshot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.OverlayRows;
+import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 class Rc7MigrationTest {
@@ -164,7 +165,7 @@ class Rc7MigrationTest {
 		assertFalse(Files.exists(overlays.resolve(pack)));
 		ClientOverlaySnapshot before = storage.overlaySnapshot(pack);
 
-		ClientObjectStore.pruneUnreachableObjects(storage);
+		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
 		assertTrue(Files.exists(storage.objectFile(hash)));
 		assertEquals(before, storage.overlaySnapshot(pack));
 		assertEquals(before.digest(), storage.overlayDigest(pack));

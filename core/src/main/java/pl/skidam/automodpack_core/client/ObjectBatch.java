@@ -197,6 +197,7 @@ final class ObjectBatch {
 			if (task.partialFile == null) {
 				task.partialFile = PartialResume.directory(stagingDirectory, task.sha1);
 				Files.createDirectories(task.partialFile);
+				task.sliceGuard = PartialResume.acquireSlice(task.partialFile);
 			}
 			return task.partialFile;
 		} catch (IOException e) {
@@ -278,9 +279,16 @@ final class ObjectBatch {
 
 	/** Deletes the task's slice directory; the next attempt, if any, starts from zero. */
 	static void deletePartial(QueuedDownload task) {
+		releaseSliceGuard(task);
 		if (task.partialFile == null) return;
 		PartialResume.delete(task.partialFile);
 		task.partialFile = null;
+	}
+
+	static void releaseSliceGuard(QueuedDownload task) {
+		if (task.sliceGuard == null) return;
+		task.sliceGuard.close();
+		task.sliceGuard = null;
 	}
 
 	/** Closes async admission without interrupting native force IO; a flush already publishing finishes before the lease goes. */
@@ -563,6 +571,7 @@ final class ObjectBatch {
 		} catch (IOException ignored) {
 			// Best-effort cleanup of a discarded object.
 		}
+		releaseSliceGuard(object.task);
 		PartialResume.delete(object.file.getParent());
 	}
 }

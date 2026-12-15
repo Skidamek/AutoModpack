@@ -38,6 +38,7 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.update.ActivePointer;
+import pl.skidam.automodpack_core.update.ClientGenerationCatalog;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
@@ -202,71 +203,55 @@ class PackHistoryRestoreTest {
 	}
 
 	@Test
-	void generationHistoryDistinguishesMissingTargetPolicyAndPropagatesCorruptOrForeignPolicies() throws Exception {
-		ClientScenario rootMissing = ClientScenario.open(temporaryDirectory.resolve("history-root-missing"));
-		SelectedModpackTarget rootMissingFirst = rootMissing.apply(stableGeneration(rootMissing.storage, null, 0));
-		SelectedModpackTarget rootMissingActive = rootMissing
-				.apply(stableGeneration(rootMissing.storage, rootMissingFirst, 1));
-		List<JournalEntry> rootEntries = new PackMirror(rootMissing.storage).journalEntries(PACK);
-		assertTrue(ImmutableFiles.deleteIfExists(rootMissing.storage.objectFile(rootEntries.get(0).policySha1())));
-		MissingGenerationContentException rootFailure = assertThrows(
-				MissingGenerationContentException.class,
-				() -> GenerationHistory.load(rootMissing.storage, PACK).document(rootEntries.get(0)));
-		assertTrue(rootFailure.getMessage().contains("No stored policy document reconstructs generation"));
-		assertTrue(rootFailure.getMessage().contains("its 1 journal entries"));
-		assertFalse(new ClientGenerationStore(rootMissing.storage).rollbackKept(PACK, rootEntries.get(0)));
-		assertEquals(rootMissingActive.document().contentToken(), rootMissing.storage.readActiveState().contentToken);
+	void generationHistoryReadsRetainedRecordsAndReportsUnretainedOrUnreadable() throws Exception {
+		ClientScenario retained = ClientScenario.open(temporaryDirectory.resolve("history-retained"));
+		SelectedModpackTarget retainedFirst = retained.apply(stableGeneration(retained.storage, null, 0));
+		SelectedModpackTarget retainedSecond = retained.apply(stableGeneration(retained.storage, retainedFirst, 1));
+		List<JournalEntry> retainedEntries = new PackMirror(retained.storage).journalEntries(PACK);
+		assertTrue(ImmutableFiles.deleteIfExists(retained.storage.objectFile(retainedEntries.get(0).policySha1())));
+		PackDocument exact = GenerationHistory.load(retained.storage, PACK).document(retainedEntries.get(0));
+		assertEquals(retainedFirst.document().manifest(), exact.manifest());
+		assertEquals(retainedFirst.document().ownershipLedger(), exact.ownershipLedger());
+		assertTrue(new ClientGenerationStore(retained.storage).rollbackKept(PACK, retainedEntries.get(0)));
+		assertEquals(retainedSecond.document().contentToken(), retained.storage.readActiveState().contentToken);
 
-		ClientScenario missing = ClientScenario.open(temporaryDirectory.resolve("history-missing-target"));
-		SelectedModpackTarget missingFirst = missing.apply(stableGeneration(missing.storage, null, 0));
-		SelectedModpackTarget missingSecond = missing.apply(stableGeneration(missing.storage, missingFirst, 1));
-		SelectedModpackTarget missingThird = missing.apply(stableGeneration(missing.storage, missingSecond, 2));
-		List<JournalEntry> missingEntries = new PackMirror(missing.storage).journalEntries(PACK);
-		assertTrue(ImmutableFiles.deleteIfExists(missing.storage.objectFile(missingEntries.get(1).policySha1())));
-		ClientGenerationStore missingStore = new ClientGenerationStore(missing.storage);
-		MissingGenerationContentException laterMissing = assertThrows(
+		ClientScenario unretained = ClientScenario.open(temporaryDirectory.resolve("history-unretained"));
+		SelectedModpackTarget unretainedFirst = unretained.apply(stableGeneration(unretained.storage, null, 0));
+		unretained.apply(stableGeneration(unretained.storage, unretainedFirst, 1));
+		List<JournalEntry> unretainedEntries = new PackMirror(unretained.storage).journalEntries(PACK);
+		Files.delete(unretained.storage.generationRecordFile(PACK, unretainedEntries.get(0).policySha1()));
+		ClientGenerationCatalog catalog = new ClientGenerationCatalog(unretained.storage);
+		assertEquals(
+				ClientGenerationCatalog.LookupStatus.NOT_RETAINED, catalog
+						.lookupPolicy(
+								PACK, unretainedEntries.get(0).contentToken(), unretainedEntries.get(0).policySha1())
+						.status());
+		MissingGenerationContentException notRetained = assertThrows(
 				MissingGenerationContentException.class,
-				() -> GenerationHistory.load(missing.storage, PACK).document(missingEntries.get(1)));
-		assertTrue(laterMissing.getMessage().contains("Client policy document is missing:"));
-		assertFalse(missingStore.rollbackKept(PACK, missingEntries.get(1)));
-		assertEquals(missingThird.document().contentToken(), missing.storage.readActiveState().contentToken);
+				() -> GenerationHistory.load(unretained.storage, PACK).document(unretainedEntries.get(0)));
+		assertTrue(notRetained.getMessage().contains("not retained"));
+		assertFalse(new ClientGenerationStore(unretained.storage).rollbackKept(PACK, unretainedEntries.get(0)));
 
-		ClientScenario corrupt = ClientScenario.open(temporaryDirectory.resolve("history-corrupt-policy"));
-		SelectedModpackTarget corruptFirst = corrupt.apply(stableGeneration(corrupt.storage, null, 0));
-		SelectedModpackTarget corruptSecond = corrupt.apply(stableGeneration(corrupt.storage, corruptFirst, 1));
-		corrupt.apply(stableGeneration(corrupt.storage, corruptSecond, 2));
-		List<JournalEntry> corruptEntries = new PackMirror(corrupt.storage).journalEntries(PACK);
-		Path corruptPolicy = corrupt.storage.objectFile(corruptEntries.get(1).policySha1());
-		ImmutableFiles.unprotect(corruptPolicy);
-		Files.writeString(corruptPolicy, "{ not json", StandardCharsets.UTF_8);
-		ClientStorageJsons.ClientGenerationStateFields corruptActive = corrupt.storage.readActiveState();
-		IOException viewFailure = assertThrows(
-				IOException.class, () -> GenerationHistory.load(corrupt.storage, PACK)
-						.view(corruptActive.modpackId, corruptActive.contentToken, 0));
+		ClientScenario unreadable = ClientScenario.open(temporaryDirectory.resolve("history-unreadable"));
+		SelectedModpackTarget unreadableFirst = unreadable.apply(stableGeneration(unreadable.storage, null, 0));
+		unreadable.apply(stableGeneration(unreadable.storage, unreadableFirst, 1));
+		List<JournalEntry> unreadableEntries = new PackMirror(unreadable.storage).journalEntries(PACK);
+		Path record = unreadable.storage.generationRecordFile(PACK, unreadableEntries.get(0).policySha1());
+		Files.writeString(record, "{ not json", StandardCharsets.UTF_8);
+		assertEquals(
+				ClientGenerationCatalog.LookupStatus.UNREADABLE,
+				new ClientGenerationCatalog(unreadable.storage)
+						.lookupPolicy(
+								PACK, unreadableEntries.get(0).contentToken(), unreadableEntries.get(0).policySha1())
+						.status());
 		IOException entryFailure = assertThrows(
 				IOException.class,
-				() -> new ClientGenerationStore(corrupt.storage).rollbackKept(PACK, corruptEntries.get(1)));
-		assertEquals(entryFailure.getClass(), viewFailure.getClass());
-		assertEquals(entryFailure.getMessage(), viewFailure.getMessage());
-
-		ClientScenario foreign = ClientScenario.open(temporaryDirectory.resolve("history-foreign-policy"));
-		SelectedModpackTarget foreignFirst = foreign.apply(stableGeneration(foreign.storage, null, 0));
-		foreign.apply(stableGeneration(foreign.storage, foreignFirst, 1));
-		List<JournalEntry> foreignEntries = new PackMirror(foreign.storage).journalEntries(PACK);
-		Path foreignPolicy = foreign.storage.objectFile(foreignEntries.get(0).policySha1());
-		ImmutableFiles.unprotect(foreignPolicy);
-		ModpackJsons.CompleteModpackContentFields foreignFields = foreignFirst.manifest().toFields();
-		foreignFields.modpackId = "other12";
-		Files.writeString(foreignPolicy, ConfigTools.GSON.toJson(foreignFields), StandardCharsets.UTF_8);
-		IOException foreignFailure = assertThrows(
+				() -> GenerationHistory.load(unreadable.storage, PACK).document(unreadableEntries.get(0)));
+		ClientStorageJsons.ClientGenerationStateFields active = unreadable.storage.readActiveState();
+		IOException viewFailure = assertThrows(
 				IOException.class,
-				() -> new ClientGenerationStore(foreign.storage).rollbackKept(PACK, foreignEntries.get(0)));
-		assertTrue(foreignFailure.getMessage().contains("belongs to another modpack"));
-		ClientStorageJsons.ClientGenerationStateFields foreignActive = foreign.storage.readActiveState();
-		IOException foreignViewFailure = assertThrows(
-				IOException.class, () -> GenerationHistory.load(foreign.storage, PACK)
-						.view(foreignActive.modpackId, foreignActive.contentToken, 0));
-		assertEquals(foreignFailure.getMessage(), foreignViewFailure.getMessage());
+				() -> GenerationHistory.load(unreadable.storage, PACK).view(active.modpackId, active.contentToken, 0));
+		assertEquals(entryFailure.getMessage(), viewFailure.getMessage());
 	}
 
 	private static void assertHistoryViewMatchesPerEntry(ClientStorage storage) throws IOException {

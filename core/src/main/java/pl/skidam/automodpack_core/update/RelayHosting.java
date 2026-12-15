@@ -5,6 +5,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
@@ -14,6 +17,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The active pack's relay surface: the mirrored head and journal plus every object its policy references. */
 public final class RelayHosting {
+	private static final Logger LOGGER = LogManager.getLogger(RelayHosting.class);
+
 	private RelayHosting() {}
 
 	/**
@@ -48,6 +53,11 @@ public final class RelayHosting {
 			if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
 				throw new IOException("The active modpack is missing a hosted object: " + path);
 			}
+		}
+		try {
+			ClientObjectStore.publishOwnership(storage);
+		} catch (IOException e) {
+			LOGGER.warn("Could not publish the relay ownership receipt for {}", state.modpackId(), e);
 		}
 		return hosting;
 	}

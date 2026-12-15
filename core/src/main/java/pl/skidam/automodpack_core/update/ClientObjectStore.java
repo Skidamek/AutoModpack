@@ -5,12 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.LogManager;
@@ -21,9 +19,7 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.protocol.PartialResume;
-import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
@@ -168,7 +164,7 @@ public final class ClientObjectStore {
 	/** Measures all client state, touching no valid state; only unusable durable state is set aside by the read policy. */
 	public static StorageReport measure(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
-		ExpectedSizes references = collectReferences(storage);
+		ExpectedSizes references = CasCollector.roots(storage);
 		ObjectStoreMaintenance.FileTotals objects = ObjectStoreMaintenance
 				.fileTotals(ObjectStoreMaintenance.objectFiles(storage.objectsDirectory()));
 		ReferenceValidity validity = referencedValidity(storage, references);
@@ -254,48 +250,35 @@ public final class ClientObjectStore {
 	}
 
 	/**
-	 * Explicitly collects canonical, valid CAS objects that no journal mirror entry, per-pack durable state, or
-	 * pending transaction references. Decision 10 of the detached-history spec: every byte the mirror can reach stays;
-	 * trimming history bytes is the separate manual compaction, so only genuinely orphaned objects are deleted here.
-	 * Shared collection is serialized with durable receipts from every known game instance.
+	 * Collects objects unreachable from the active retention policy, the retained generation catalog, the timeline,
+	 * overlays, pending transaction, relay surface, and every other instance's receipt or live lease. A null policy
+	 * keeps every catalog record and sweeps only unreachable objects; a policy trims the durable catalog first so
+	 * hundreds of server publishes stay bounded.
 	 */
-	public static PruneResult pruneUnreachableObjects(ClientStorage storage) throws IOException {
+	public static PruneResult pruneUnreachableObjects(ClientStorage storage, RetentionPolicy policy)
+			throws IOException {
 		Objects.requireNonNull(storage, "storage");
-		ObservedReferences[] observed = {observeConsistentReferences(storage, false)};
-		return SharedObjectOwnership.withVerifiedReferences(storage.dataLocation(), "client", () -> {
-			if (!observationRevision(storage).equals(observed[0].revision())) {
-				observed[0] = observeConsistentReferences(storage, false);
-			}
-			return observed[0].references().hashes();
-		}, globallyReferenced -> {
-			// Collection is based on reachability. Missing or corrupt pinned objects are already reported by the receipt;
-			// refusing to sweep unrelated objects cannot restore them, and their hashes remain protected from deletion.
-			ReferenceValidity validity = referencedValidity(storage, observed[0].references());
-			if (validity.missingCount() > 0 || validity.invalidCount() > 0) {
-				LOGGER.warn(
-						"Client storage collection completed with {} missing and {} corrupt referenced objects; those hashes remain pinned",
-						validity.missingCount(), validity.invalidCount());
-			}
-			return sweep(storage, globallyReferenced);
-		});
+		return CasCollector.collect(storage, policy);
 	}
 
-	private record ObservedReferences(String revision, ExpectedSizes references) {}
+	record ObservedReferences(String revision, ExpectedSizes references) {}
 
-	private static ObservedReferences observeConsistentReferences(ClientStorage storage, boolean tolerantJournal)
+	static ObservedReferences observeConsistentReferences(ClientStorage storage, boolean tolerantJournal)
 			throws IOException {
 		for (int attempt = 0; attempt < 4; attempt++) {
 			String before = observationRevision(storage);
-			ExpectedSizes references = collectReferences(storage, tolerantJournal);
+			ExpectedSizes references = tolerantJournal ? CasCollector.receiptRoots(storage)
+					: CasCollector.roots(storage);
 			if (observationRevision(storage).equals(before)) return new ObservedReferences(before, references);
 		}
 		throw new IOException("Client state kept changing while reading its ownership references");
 	}
 
-	/** Root revision plus the timeline and pending journals detects any durable state advance during a sweep. */
+	/** Root revision plus the timeline, pending journal, and generation catalog detects any durable state advance during a sweep. */
 	private static String observationRevision(ClientStorage storage) throws IOException {
 		return storage.stateRevision() + "|" + fileFingerprint(storage.stateFile()) + "|"
-				+ fileFingerprint(storage.stateHistoryJournalFile()) + "|" + fileFingerprint(storage.transactionFile());
+				+ fileFingerprint(storage.stateHistoryJournalFile()) + "|" + fileFingerprint(storage.transactionFile())
+				+ "|" + CasCollector.catalogFingerprint(storage);
 	}
 
 	private static String fileFingerprint(Path file) throws IOException {
@@ -315,143 +298,17 @@ public final class ClientObjectStore {
 			long deletedStagingCount,
 			long deletedStagingBytes) {}
 
-	/** Runs one deletion pass against an explicit reference set; the manual compaction supplies its reduced keep set here. */
-	static PruneResult collectUnreachableObjects(ClientStorage storage, ExpectedSizes references) throws IOException {
-		return SharedObjectOwnership
-				.withGlobalReferences(storage.dataLocation(), "client", references.hashes(), globallyReferenced -> {
-					// Collection is based on reachability. Missing or corrupt pinned objects are already reported by the receipt;
-					// refusing to sweep unrelated objects cannot restore them, and their hashes remain protected from deletion.
-					ReferenceValidity validity = referencedValidity(storage, references);
-					if (validity.missingCount() > 0 || validity.invalidCount() > 0) {
-						LOGGER.warn(
-								"Client storage collection completed with {} missing and {} corrupt referenced objects; those hashes remain pinned",
-								validity.missingCount(), validity.invalidCount());
-					}
-					return sweep(storage, globallyReferenced);
-				});
-	}
-
-	private static PruneResult sweep(ClientStorage storage, Set<String> globallyReferenced) throws IOException {
+	static PruneResult sweep(ClientStorage storage, Set<String> globallyReferenced) throws IOException {
 		ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance
 				.deleteUnreachable(storage.objectsDirectory(), globallyReferenced);
-		ObjectStoreMaintenance.DeletionReceipt staging = PartialResume.wipeSliceDirectories(storage.stagingDirectory());
+		ObjectStoreMaintenance.DeletionReceipt staging = PartialResume
+				.wipeSliceDirectories(storage.stagingDirectory(), globallyReferenced);
 		return new PruneResult(
 				deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
 	}
 
-	private static ExpectedSizes collectReferences(ClientStorage storage) throws IOException {
-		return collectReferences(storage, false);
-	}
-
-	/** A receipt publish tolerates an unreadable pending transaction; collection must not, because it would drop its pins. */
-	private static ExpectedSizes collectReferences(ClientStorage storage, boolean tolerantJournal) throws IOException {
-		// Client-owned receipts first: the sweep's strict half, where a size conflict is local corruption and throws.
-		ExpectedSizes retained = new ExpectedSizes();
-		collectNonHistoryReferences(storage, retained, tolerantJournal);
-		mergeHistoryClaims(retained, collectMirrorClaims(storage));
-		return retained;
-	}
-
-	/**
-	 * The journal mirror is the client's only history store, so every hash any entry names that this CAS already holds
-	 * stays reachable: each entry's policy document, every change target, and every replaced source. The active
-	 * generation's tree is the set of change targets up to its entry, so the mirror covers it as well. Names without
-	 * bytes are generations this client never fetched; the server does not serve historical objects, so those names
-	 * are not holes. The sweep is consent-free on purpose: every existing mirror keeps its bytes, and only the manual
-	 * compaction drops a never-consented mirror whole, so a collection outside it can never leave a mirror dangling.
-	 * The claims are server-authored history, so they are folded forgivingly: a buggy or hostile server must be able
-	 * to fail a parse (the mirror asides unusable content) but never the sweep.
-	 */
-	static Map<String, Long> collectMirrorClaims(ClientStorage storage) throws IOException {
-		return collectMirrorClaims(storage, Set.copyOf(new PackMirror(storage).mirroredPackIds()));
-	}
-
-	static Map<String, Long> collectMirrorClaims(ClientStorage storage, Set<String> modpackIds) throws IOException {
-		TreeMap<String, Long> claims = new TreeMap<>();
-		Set<String> distrusted = new HashSet<>();
-		ObjectPresence presence = new ObjectPresence(storage);
-		PackMirror mirror = new PackMirror(storage);
-		for (String modpackId : modpackIds) {
-			for (JournalEntry entry : mirror.journalEntries(modpackId)) {
-				claim(presence, claims, distrusted, entry.policySha1(), -1);
-				for (JournalEntry.Change change : entry.changes()) {
-					claim(presence, claims, distrusted, change.toSha1(), change.toSize());
-					// Mirrors fetched from older servers carry no source size; only a positive size is a receipt, anything else stays unknown.
-					claim(
-							presence, claims, distrusted, change.fromSha1(),
-							change.fromSize() > 0 ? change.fromSize() : -1);
-				}
-			}
-		}
-		if (!distrusted.isEmpty()) {
-			LOGGER.warn(
-					"The journal mirror names {} objects with contradictory sizes; their sizes stay unvouched and are measured from the bytes",
-					distrusted.size());
-		}
-		return claims;
-	}
-
-	/** Records one server-authored claim for an object this CAS holds: first claim wins, an unknown grows into a known size, a contradiction demotes the size to unknown for good. */
-	private static void claim(
-			ObjectPresence presence,
-			TreeMap<String, Long> claims,
-			Set<String> distrusted,
-			String hash,
-			long size) throws IOException {
-		if (hash == null) return;
-		String normalized = HashUtils.normalizeSha1(hash);
-		if (distrusted.contains(normalized) || !presence.holds(normalized)) return;
-		Long known = claims.get(normalized);
-		if (known == null) {
-			claims.put(normalized, size);
-		} else if (known >= 0 && size >= 0 && known.longValue() != size) {
-			claims.put(normalized, -1L);
-			distrusted.add(normalized);
-		} else if (known < 0 && size >= 0) {
-			claims.put(normalized, size);
-		}
-	}
-
 	static boolean holdsObject(ClientStorage storage, String hash) {
 		return Files.isRegularFile(storage.objectFile(hash), LinkOption.NOFOLLOW_LINKS);
-	}
-
-	/**
-	 * Presence of many claimed objects: a short sweep stats each name, a long one lists the store once and answers
-	 * from that. One stat per historical name is the random-read shape a spinning disk hates, and a long mirror
-	 * history is exactly where it hurts; a small store keeps the direct check so it never pays for a whole walk.
-	 */
-	private static final class ObjectPresence {
-		private static final int LISTING_THRESHOLD = 128;
-		private final ClientStorage storage;
-		private final Set<String> missing = new HashSet<>();
-		private Set<String> listed;
-		private int probes;
-
-		private ObjectPresence(ClientStorage storage) {
-			this.storage = storage;
-		}
-
-		private boolean holds(String hash) throws IOException {
-			if (listed != null) return listed.contains(hash);
-			if (missing.contains(hash)) return false;
-			if (++probes <= LISTING_THRESHOLD) {
-				boolean held = holdsObject(storage, hash);
-				if (!held) missing.add(hash);
-				return held;
-			}
-			listed = listObjects(storage.objectsDirectory());
-			return listed.contains(hash);
-		}
-	}
-
-	/** One walk of the Git-style object store, answering from the same listing the deleter uses. */
-	private static Set<String> listObjects(Path objectsDirectory) throws IOException {
-		Set<String> held = new HashSet<>();
-		for (Path file : ObjectStoreMaintenance.objectFiles(objectsDirectory)) {
-			held.add(DataRootResolver.objectHash(objectsDirectory, file));
-		}
-		return held;
 	}
 
 	/** Folds history claims under the owned receipts: claims fill hashes local state does not know and never override a local receipt, so merging cannot throw. */
@@ -474,21 +331,12 @@ public final class ClientObjectStore {
 		}
 	}
 
-	/** Adds every durable client pin outside the mirror's history by walking the one fixed list of owners. */
-	static void collectNonHistoryReferences(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		collectNonHistoryReferences(storage, retained, false);
-	}
-
-	static void collectNonHistoryReferences(ClientStorage storage, ExpectedSizes retained, boolean tolerantJournal)
-			throws IOException {
-		for (GcRoot root : GcRoot.of(storage)) {
-			try {
-				root.pin(retained, tolerantJournal);
-			} catch (UpdateJournal.UnusablePendingTransactionException unusable) {
-				if (!tolerantJournal) throw unusable;
-				LOGGER.warn(
-						"Leaving every object unpinned by the unusable pending update transaction until recovery sets it aside");
-			}
+	static void warnReferencedValidity(ClientStorage storage, ExpectedSizes references) throws IOException {
+		ReferenceValidity validity = referencedValidity(storage, references);
+		if (validity.missingCount() > 0 || validity.invalidCount() > 0) {
+			LOGGER.warn(
+					"Client storage collection completed with {} missing and {} corrupt referenced objects; those hashes remain pinned",
+					validity.missingCount(), validity.invalidCount());
 		}
 	}
 

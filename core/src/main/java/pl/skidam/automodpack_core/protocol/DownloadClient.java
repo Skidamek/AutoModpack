@@ -295,7 +295,14 @@ public class DownloadClient implements PackTransport, HostTiles {
 			if (fileSize == 0 || PartialResume.complete(destination, fileSize)) {
 				return CompletableFuture.completedFuture(destination);
 			}
-			return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, this).start();
+			PartialResume.SliceGuard guard = PartialResume.acquireSlice(destination);
+			try {
+				return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, this).start()
+						.whenComplete((assembled, error) -> guard.close());
+			} catch (IOException | RuntimeException failure) {
+				guard.close();
+				throw failure;
+			}
 		} catch (IOException e) {
 			return CompletableFuture.failedFuture(e);
 		}

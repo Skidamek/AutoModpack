@@ -12,7 +12,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -24,22 +23,19 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 
 /**
- * One lazy, ascending pass over a pack's journal mirror: policy documents are validated once through a positive-only
- * {@link PolicyCatalog}, ledgers fold forward on one cursor, and rollback availability shares one object probe across
- * candidates. Entries are read only when a caller asks for them, so a history view with no rollback candidate pays
- * nothing beyond parsing the mirror it already returns.
+ * One lazy pass over a pack's journal mirror backed by the local generation catalog: each generation's exact document
+ * comes from its retained record, and rollback availability shares one object probe across candidates. Entries are read
+ * only when a caller asks for them, so a history view with no rollback candidate pays nothing beyond parsing the mirror
+ * it already returns.
  */
 public final class GenerationHistory {
 	private static final Logger LOGGER = LogManager.getLogger(GenerationHistory.class);
-	private static final AtomicLong LEDGER_MATERIALIZE_CALLS = new AtomicLong();
 
 	public record HistoryView(List<JournalEntry> journal, long currentSeq, Set<Long> restorableSeqs) {
 		public HistoryView {
@@ -52,8 +48,7 @@ public final class GenerationHistory {
 	private final ClientStorage storage;
 	private final String modpackId;
 	private final PackMirror mirror;
-	private final PolicyCatalog policies;
-	private final LedgerFold ledgerFold = new LedgerFold();
+	private final ClientGenerationCatalog catalog;
 	private List<JournalEntry> entries;
 	private ActiveState activeState;
 	private boolean activeStateLoaded;
@@ -65,7 +60,7 @@ public final class GenerationHistory {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.modpackId = ModpackId.requireValid(modpackId);
 		this.mirror = new PackMirror(this.storage);
-		this.policies = new PolicyCatalog(this.storage);
+		this.catalog = new ClientGenerationCatalog(this.storage);
 	}
 
 	public static GenerationHistory load(ClientStorage storage, String modpackId) throws IOException {
@@ -104,39 +99,28 @@ public final class GenerationHistory {
 		return new HistoryView(journal, currentSeq, restorable);
 	}
 
+	/**
+	 * One generation's exact document from the local retention catalog. A generation this client never retained reports
+	 * as not retained instead of guessing through a lossy ledger replay or a missing CAS policy document.
+	 */
 	public PackDocument document(JournalEntry entry) throws IOException {
 		Objects.requireNonNull(entry, "entry");
-		ActiveState active = activeState();
-		if (active != null && modpackId.equals(active.modpackId()) && active.contentToken() != null
-				&& active.contentToken().equals(entry.contentToken())) {
-			return document(entry, active.ownershipLedger());
+		ClientGenerationCatalog.GenerationLookup lookup = catalog
+				.lookupPolicy(modpackId, entry.contentToken(), entry.policySha1());
+		if (lookup.status() == ClientGenerationCatalog.LookupStatus.UNREADABLE) throw lookup.failure();
+		if (lookup.status() == ClientGenerationCatalog.LookupStatus.NOT_RETAINED) {
+			throw new MissingGenerationContentException(
+					"Generation " + entry.contentToken() + " of " + modpackId + " is not retained on this computer");
 		}
-		Folded folded = ledgerFold.fold(entry);
-		return document(entry, folded.ledger(), folded.manifest());
-	}
-
-	PackDocument document(JournalEntry entry, OwnershipLedger ledger) throws IOException {
 		try {
-			return document(entry, ledger, policies.manifest(entry.policySha1()));
+			return lookup.generation()
+					.document(mirror.advertisedTrack(modpackId, entry.contentToken(), entry.policySha1()));
 		} catch (IOException e) {
 			throw e;
 		} catch (RuntimeException e) {
 			throw new IOException(
-					"Client generation could not be reconstructed from the journal mirror: " + entry.contentToken(), e);
-		}
-	}
-
-	private PackDocument document(JournalEntry entry, OwnershipLedger ledger, GroupManifest manifest)
-			throws IOException {
-		try {
-			return new PackDocument(
-					manifest, entry.contentToken(), entry.policySha1(), entry.createdAt(), ledger,
-					mirror.advertisedTrack(modpackId, entry.contentToken(), entry.policySha1()));
-		} catch (IOException e) {
-			throw e;
-		} catch (RuntimeException e) {
-			throw new IOException(
-					"Client generation could not be reconstructed from the journal mirror: " + entry.contentToken(), e);
+					"Client generation could not be read from the client generation catalog: " + entry.contentToken(),
+					e);
 		}
 	}
 
@@ -188,58 +172,6 @@ public final class GenerationHistory {
 	private ObjectAvailability availability() {
 		if (availability == null) availability = new ObjectAvailability(storage);
 		return availability;
-	}
-
-	private record Folded(OwnershipLedger ledger, GroupManifest manifest) {}
-
-	private final class LedgerFold {
-		private int cursor;
-		private OwnershipLedger ledger;
-		private int unwitnessed;
-
-		Folded fold(JournalEntry target) throws IOException {
-			List<JournalEntry> journal = entries();
-			if (cursor > 0 && cursor <= journal.size() && target.seq() <= journal.get(cursor - 1).seq()) {
-				cursor = 0;
-				ledger = null;
-				unwitnessed = 0;
-			}
-			while (cursor < journal.size()) {
-				JournalEntry entry = journal.get(cursor);
-				GroupManifest manifest;
-				try {
-					manifest = policies.manifest(entry.policySha1());
-				} catch (MissingGenerationContentException unavailable) {
-					if (entry.seq() == target.seq()) {
-						if (ledger == null) {
-							throw new MissingGenerationContentException(
-									"No stored policy document reconstructs generation " + target.contentToken()
-											+ " of " + modpackId + "; its " + (unwitnessed + 1)
-											+ " journal entries are history this client never fetched, and one sync stores the newest");
-						}
-						throw unavailable;
-					}
-					unwitnessed++;
-					cursor++;
-					continue;
-				}
-				if (!modpackId.equals(manifest.modpackId())) {
-					throw new IOException("Cached policy document belongs to another modpack: " + entry.policySha1());
-				}
-				LEDGER_MATERIALIZE_CALLS.incrementAndGet();
-				ledger = OwnershipLedger
-						.materialize(ledger == null ? OwnershipLedger.empty(manifest.modpackId()) : ledger, manifest);
-				cursor++;
-				if (entry.seq() == target.seq()) return new Folded(ledger, manifest);
-			}
-			if (ledger == null) {
-				throw new MissingGenerationContentException(
-						"No stored policy document reconstructs generation " + target.contentToken() + " of "
-								+ modpackId + "; its " + unwitnessed
-								+ " journal entries are history this client never fetched, and one sync stores the newest");
-			}
-			throw new IOException("The journal mirror holds no entry " + target.seq() + " for " + modpackId);
-		}
 	}
 
 	private static final class ObjectAvailability {
