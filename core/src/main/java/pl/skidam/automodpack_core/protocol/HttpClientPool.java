@@ -12,10 +12,19 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
@@ -107,14 +116,31 @@ public final class HttpClientPool {
 			Map<String, String> headers,
 			byte[] body,
 			Duration exchangeDeadline) throws IOException {
-		return requestWithRetry(url, headers, body, REVOCATION_CLIENT, exchangeDeadline);
+		return requestWithRetry(url, headers, body, REVOCATION_CLIENT, exchangeDeadline, null);
 	}
 
 	/** One pooled API exchange; the body is fully read and decoded so the connection is reused. See the class doc for the retry discipline. */
 	public static Response request(String url, Map<String, String> headers, byte[] body, boolean followRedirects)
 			throws IOException {
 		return requestWithRetry(
-				url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE);
+				url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE, null);
+	}
+
+	/**
+	 * One pooled API exchange with a caller deadline and cancellation hook. The deadline bounds the whole exchange,
+	 * retries included, and cancellation closes the in-flight body under its reader so a blocked caller returns
+	 * immediately instead of waiting out its request timeout.
+	 */
+	public static Response request(
+			String url,
+			Map<String, String> headers,
+			byte[] body,
+			boolean followRedirects,
+			Duration exchangeDeadline,
+			CancelHandle cancel) throws IOException {
+		Objects.requireNonNull(exchangeDeadline, "exchangeDeadline");
+		return requestWithRetry(
+				url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, exchangeDeadline, cancel);
 	}
 
 	private static Response requestWithRetry(
@@ -122,21 +148,52 @@ public final class HttpClientPool {
 			Map<String, String> headers,
 			byte[] body,
 			HttpClient client,
-			Duration exchangeDeadline) throws IOException {
+			Duration exchangeDeadline,
+			CancelHandle cancel) throws IOException {
+		long startNanos = System.nanoTime();
+		long budgetNanos = exchangeDeadline.toNanos();
 		Response response;
 		try {
-			response = exchange(url, headers, body, client, exchangeDeadline);
+			response = exchange(
+					url, headers, body, client, exchangeDeadline, remainingNanos(startNanos, budgetNanos), cancel);
 		} catch (IOException transportFailure) {
-			if (Thread.currentThread().isInterrupted() || transportFailure instanceof BodyRefusedException) {
+			if (Thread.currentThread().isInterrupted() || nonRetryable(transportFailure, cancel)
+					|| remainingNanos(startNanos, budgetNanos) <= 0) {
 				throw transportFailure;
 			}
 			LOGGER.warn("HTTP request to {} failed: {}, retrying once", url, transportFailure.toString());
-			return decode(exchange(url, headers, body, client, exchangeDeadline));
+			return decode(
+					exchange(
+							url, headers, body, client, exchangeDeadline, remainingNanos(startNanos, budgetNanos),
+							cancel));
 		}
 		if (!retryable(response.statusCode())) return decode(response);
+		if (cancelled(cancel)) throw new RequestCancelledException("HTTP request cancelled: " + url);
 		LOGGER.warn("HTTP {} from {}, retrying once", response.statusCode(), url);
-		if (response.statusCode() == 429) sleepOutRetryAfter(response.headers().firstValue("Retry-After").orElse(null));
-		return decode(exchange(url, headers, body, client, exchangeDeadline));
+		long remaining = remainingNanos(startNanos, budgetNanos);
+		if (remaining <= 0) return decode(response);
+		if (response.statusCode() == 429
+				&& !waitOutRetryAfter(response.headers().firstValue("Retry-After").orElse(null), remaining, cancel)) {
+			if (cancelled(cancel)) throw new RequestCancelledException("HTTP request cancelled: " + url);
+			return decode(response);
+		}
+		if (cancelled(cancel)) throw new RequestCancelledException("HTTP request cancelled: " + url);
+		return decode(
+				exchange(
+						url, headers, body, client, exchangeDeadline, remainingNanos(startNanos, budgetNanos), cancel));
+	}
+
+	private static long remainingNanos(long startNanos, long budgetNanos) {
+		return budgetNanos - (System.nanoTime() - startNanos);
+	}
+
+	private static boolean cancelled(CancelHandle cancel) {
+		return cancel != null && cancel.cancelled();
+	}
+
+	private static boolean nonRetryable(IOException failure, CancelHandle cancel) {
+		return failure instanceof BodyRefusedException || failure instanceof RequestCancelledException
+				|| cancelled(cancel);
 	}
 
 	/** At most {@link #MAX_BODY_BYTES} from the stream; a longer body is a verdict, never retried. */
@@ -153,21 +210,42 @@ public final class HttpClientPool {
 		return statusCode == 429 || statusCode >= 500;
 	}
 
-	/** Seconds-form Retry-After, clamped to the network timeout so a hostile header cannot park a worker. */
-	private static void sleepOutRetryAfter(String retryAfter) throws IOException {
-		if (retryAfter == null) return;
+	/**
+	 * Seconds-form Retry-After, clamped to the network timeout and to the caller's remaining budget so a hostile header
+	 * cannot park a worker past its deadline; false means no time remains for a retry.
+	 */
+	private static boolean waitOutRetryAfter(String retryAfter, long remainingNanos, CancelHandle cancel)
+			throws IOException {
+		if (retryAfter == null) return true;
 		long seconds;
 		try {
 			seconds = Long.parseLong(retryAfter.trim());
 		} catch (NumberFormatException unparsable) {
-			return;
+			return true;
 		}
-		if (seconds <= 0) return;
-		try {
-			Thread.sleep(Duration.ofSeconds(Math.min(seconds, NetUtils.NETWORK_TIMEOUT.toSeconds())).toMillis());
-		} catch (InterruptedException interrupted) {
-			Thread.currentThread().interrupt();
-			throw new IOException("Interrupted while waiting out a Retry-After");
+		if (seconds <= 0) return true;
+		long waitNanos = Duration.ofSeconds(Math.min(seconds, NetUtils.NETWORK_TIMEOUT.toSeconds())).toNanos();
+		if (waitNanos >= remainingNanos) return false;
+		if (cancel == null) {
+			try {
+				TimeUnit.NANOSECONDS.sleep(waitNanos);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				throw new IOException("Interrupted while waiting out a Retry-After");
+			}
+			return true;
+		}
+		long until = System.nanoTime() + waitNanos;
+		while (true) {
+			if (cancelled(cancel)) return false;
+			long left = until - System.nanoTime();
+			if (left <= 0) return !cancelled(cancel);
+			try {
+				Thread.sleep(Math.min(TimeUnit.NANOSECONDS.toMillis(left) + 1, 50));
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				throw new IOException("Interrupted while waiting out a Retry-After");
+			}
 		}
 	}
 
@@ -176,74 +254,161 @@ public final class HttpClientPool {
 			Map<String, String> headers,
 			byte[] body,
 			HttpClient client,
-			Duration exchangeDeadline) throws IOException {
-		HttpRequest.Builder request;
+			Duration exchangeDeadline,
+			long attemptNanos,
+			CancelHandle cancel) throws IOException {
+		URI uri;
 		try {
-			request = HttpRequest.newBuilder(URI.create(url));
+			uri = URI.create(url);
 		} catch (IllegalArgumentException e) {
 			throw new IOException("Invalid request URI: " + url, e);
 		}
+		if (cancelled(cancel)) throw new RequestCancelledException("HTTP request cancelled: " + url);
+		if (attemptNanos <= 0) {
+			throw new BodyRefusedException(
+					"HTTP exchange with " + uri + " did not finish within " + exchangeDeadline.toSeconds() + " s");
+		}
+		Duration attemptDeadline = Duration.ofNanos(attemptNanos);
+		HttpRequest.Builder request = HttpRequest.newBuilder(uri);
 		request.header("User-Agent", NetUtils.userAgent())
 				.header("Accept-Encoding", WireCodec.offeredEncodings())
-				.timeout(NetUtils.NETWORK_TIMEOUT);
+				.timeout(min(NetUtils.NETWORK_TIMEOUT, attemptDeadline));
 		headers.forEach(request::setHeader);
 		if (body != null) request.POST(HttpRequest.BodyPublishers.ofByteArray(body));
 		else request.GET();
-		ExchangeDeadline deadline = new ExchangeDeadline(exchangeDeadline);
-		ScheduledFuture<?> timer = EXCHANGE_DEADLINES
-				.schedule(deadline::expire, exchangeDeadline.toMillis(), TimeUnit.MILLISECONDS);
+		ExchangeControl control = new ExchangeControl(exchangeDeadline, cancel);
+		ScheduledFuture<?> timer = EXCHANGE_DEADLINES.schedule(control::expire, attemptNanos, TimeUnit.NANOSECONDS);
 		try {
+			HttpRequest built = request.build();
+			CompletableFuture<HttpResponse<InputStream>> pending;
+			try {
+				pending = client.sendAsync(built, HttpResponse.BodyHandlers.ofInputStream());
+			} catch (RuntimeException e) {
+				throw new IOException("HTTP client protocol error for " + uri, e);
+			}
+			control.attach(pending);
 			HttpResponse<InputStream> response;
 			try {
-				response = client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+				response = pending.get();
 			} catch (InterruptedException e) {
+				pending.cancel(true);
 				Thread.currentThread().interrupt();
 				throw new IOException("HTTP request interrupted: " + url, e);
-			} catch (IOException e) {
-				throw e;
-			} catch (Exception e) {
-				throw new IOException("HTTP client protocol error for " + url, e);
+			} catch (CancellationException e) {
+				if (control.aborted()) throw control.refusal(uri);
+				throw new IOException("HTTP request cancelled: " + url, e);
+			} catch (ExecutionException e) {
+				if (control.aborted()) throw control.refusal(uri);
+				Throwable cause = e.getCause();
+				if (cause instanceof IOException io) throw io;
+				throw new IOException("HTTP client protocol error for " + url, cause);
 			}
-			// The JDK body stream fails every read once closed, so a body the deadline cut never reads as a whole one.
-			try (InputStream in = deadline.watch(response.body())) {
+			// The JDK body stream fails every read once closed, so a body the deadline or cancel cut never reads as a whole one.
+			try (InputStream in = control.watch(response.body())) {
 				return new Response(
 						response.statusCode(), response.headers(), readCapped(in, response.uri()), response.uri());
 			} catch (IOException e) {
-				if (deadline.expired() && !(e instanceof BodyRefusedException)) throw deadline.refusal(response.uri());
+				if (control.aborted() && !(e instanceof BodyRefusedException)) {
+					throw control.refusal(response.uri());
+				}
 				throw e;
 			}
 		} finally {
 			timer.cancel(false);
+			control.close();
 		}
 	}
 
-	/** Whether the exchange deadline fired, and the body it closes when it does, whichever comes first. */
-	private static final class ExchangeDeadline {
-		private final Duration exchangeDeadline;
-		private volatile boolean expired;
-		private volatile InputStream body;
+	private static Duration min(Duration left, Duration right) {
+		return left.compareTo(right) <= 0 ? left : right;
+	}
 
-		ExchangeDeadline(Duration exchangeDeadline) {
+	/** A caller-owned latch that closes every in-flight exchange body and cancels its pending send. */
+	public static final class CancelHandle implements BooleanSupplier {
+		private final AtomicBoolean cancelled = new AtomicBoolean();
+		private final Set<Runnable> listeners = ConcurrentHashMap.newKeySet();
+
+		public void cancel() {
+			if (!cancelled.compareAndSet(false, true)) return;
+			for (Runnable listener : listeners) listener.run();
+		}
+
+		@Override
+		public boolean getAsBoolean() {
+			return cancelled.get();
+		}
+
+		public boolean cancelled() {
+			return cancelled.get();
+		}
+
+		private void listen(Runnable listener) {
+			listeners.add(listener);
+			if (cancelled.get()) listener.run();
+		}
+
+		private void unlisten(Runnable listener) {
+			listeners.remove(listener);
+		}
+	}
+
+	/** Whether one exchange deadline or caller cancellation fired, and the exchange it aborts when it does. */
+	private static final class ExchangeControl {
+		private final Duration exchangeDeadline;
+		private final CancelHandle cancel;
+		private final AtomicBoolean expired = new AtomicBoolean();
+		private final AtomicReference<InputStream> body = new AtomicReference<>();
+		private final AtomicReference<CompletableFuture<?>> pending = new AtomicReference<>();
+		private final Runnable onCancel = this::abort;
+
+		ExchangeControl(Duration exchangeDeadline, CancelHandle cancel) {
 			this.exchangeDeadline = exchangeDeadline;
+			this.cancel = cancel;
+			if (cancel != null) cancel.listen(onCancel);
+		}
+
+		void attach(CompletableFuture<?> future) {
+			pending.set(future);
+			if (aborted()) future.cancel(true);
 		}
 
 		InputStream watch(InputStream in) {
-			body = in;
-			if (expired) NetUtils.closeQuietly(in);
+			body.set(in);
+			if (aborted()) NetUtils.closeQuietly(in);
 			return in;
 		}
 
 		void expire() {
-			expired = true;
-			InputStream in = body;
-			if (in != null) NetUtils.closeQuietly(in);
+			if (expired.compareAndSet(false, true)) abort();
 		}
 
 		boolean expired() {
-			return expired;
+			return expired.get();
 		}
 
-		BodyRefusedException refusal(URI uri) {
+		boolean cancelled() {
+			return cancel != null && cancel.cancelled();
+		}
+
+		boolean aborted() {
+			return expired() || cancelled();
+		}
+
+		void abort() {
+			CompletableFuture<?> future = pending.get();
+			if (future != null) future.cancel(true);
+			InputStream in = body.get();
+			if (in != null) NetUtils.closeQuietly(in);
+		}
+
+		void close() {
+			if (cancel != null) cancel.unlisten(onCancel);
+			body.set(null);
+			pending.set(null);
+		}
+
+		IOException refusal(URI uri) {
+			if (cancelled()) return new RequestCancelledException("HTTP request cancelled: " + uri);
 			return new BodyRefusedException(
 					"HTTP exchange with " + uri + " did not finish within " + exchangeDeadline.toSeconds() + " s");
 		}
@@ -262,6 +427,13 @@ public final class HttpClientPool {
 	/** A body the pool refuses by its own rule, size or deadline: a verdict on the answer, never retried. */
 	private static final class BodyRefusedException extends IOException {
 		BodyRefusedException(String message) {
+			super(message);
+		}
+	}
+
+	/** The caller cancelled the exchange: a verdict on the request, never retried. */
+	private static final class RequestCancelledException extends IOException {
+		RequestCancelledException(String message) {
 			super(message);
 		}
 	}

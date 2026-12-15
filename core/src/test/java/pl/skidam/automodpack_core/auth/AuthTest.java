@@ -47,6 +47,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.DnsPinResolver;
+import pl.skidam.automodpack_core.protocol.PinQuorumPolicy;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
@@ -225,7 +226,7 @@ class AuthTest {
 				"unknown amp1 field: host",
 				assertInstanceOf(
 						DnsPinResolver.Misconfigured.class,
-						DnsPinResolver.combineResolverResults(
+						PinQuorumPolicy.combine(
 								"play.example.com", List.of(misconfigured("unknown amp1 field: host"), pin(FP_A, 300)))
 								.result())
 						.reason());
@@ -233,49 +234,40 @@ class AuthTest {
 				"resolvers disagree on the fingerprint",
 				assertInstanceOf(
 						DnsPinResolver.Misconfigured.class,
-						DnsPinResolver
-								.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), pin(FP_B, 300)))
-								.result())
+						PinQuorumPolicy.combine("play.example.com", List.of(pin(FP_A, 300), pin(FP_B, 300))).result())
 						.reason());
-		var unanimous = DnsPinResolver
-				.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), pin(FP_A, 600)));
+		var unanimous = PinQuorumPolicy.combine("play.example.com", List.of(pin(FP_A, 300), pin(FP_A, 600)));
 		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, unanimous.result()).fingerprint());
 		assertEquals(300, unanimous.ttlSeconds());
 		assertEquals(
 				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
 				assertInstanceOf(
 						DnsPinResolver.NoPolicy.class,
-						DnsPinResolver.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), absent(120)))
-								.result())
+						PinQuorumPolicy.combine("play.example.com", List.of(pin(FP_A, 300), absent(120))).result())
 						.reason());
-		var survivor = DnsPinResolver
-				.combineResolverResults("play.example.com", List.of(unavailable(), pin(FP_A, 300)));
+		var survivor = PinQuorumPolicy.combine("play.example.com", List.of(unavailable(), pin(FP_A, 300)));
 		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, survivor.result()).fingerprint());
 		assertEquals(300, survivor.ttlSeconds());
 		assertInstanceOf(
 				DnsPinResolver.Misconfigured.class,
-				DnsPinResolver
-						.combineResolverResults(
-								"play.example.com", List.of(pin(FP_A, 300), unavailable(), pin(FP_B, 300)))
+				PinQuorumPolicy.combine("play.example.com", List.of(pin(FP_A, 300), unavailable(), pin(FP_B, 300)))
 						.result());
-		var absent = DnsPinResolver.combineResolverResults("play.example.com", List.of(absent(120), absent(60)));
+		var absent = PinQuorumPolicy.combine("play.example.com", List.of(absent(120), absent(60)));
 		assertEquals(
 				DnsPinResolver.NoPolicyReason.ABSENT,
 				assertInstanceOf(DnsPinResolver.NoPolicy.class, absent.result()).reason());
 		assertEquals(60, absent.ttlSeconds());
 		assertInstanceOf(
 				DnsPinResolver.Misconfigured.class,
-				DnsPinResolver
-						.combineResolverResults(
-								"play.example.com", List.of(pin(FP_A, 300), misconfigured("unsupported amp1 version")))
+				PinQuorumPolicy
+						.combine("play.example.com", List.of(pin(FP_A, 300), misconfigured("unsupported amp1 version")))
 						.result());
-		var absentSurvivor = DnsPinResolver
-				.combineResolverResults("play.example.com", List.of(unavailable(), absent(120)));
+		var absentSurvivor = PinQuorumPolicy.combine("play.example.com", List.of(unavailable(), absent(120)));
 		assertEquals(
 				DnsPinResolver.NoPolicyReason.ABSENT,
 				assertInstanceOf(DnsPinResolver.NoPolicy.class, absentSurvivor.result()).reason());
 		assertEquals(120, absentSurvivor.ttlSeconds());
-		var silence = DnsPinResolver.combineResolverResults("play.example.com", List.of(unavailable(), unavailable()));
+		var silence = PinQuorumPolicy.combine("play.example.com", List.of(unavailable(), unavailable()));
 		assertEquals(
 				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
 				assertInstanceOf(DnsPinResolver.NoPolicy.class, silence.result()).reason());
@@ -284,7 +276,7 @@ class AuthTest {
 
 	@Test
 	void combineResolverResultsRequiresThreeAgreeingUnsignedResolversAndOneAuthenticatedResolver() {
-		var unsignedQuorum = DnsPinResolver.combineResolverResults(
+		var unsignedQuorum = PinQuorumPolicy.combine(
 				"play.example.com",
 				List.of(pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 600), pin(FP_A, FP_B, false, 450)));
 		DnsPinResolver.Authoritative unsignedPin = assertInstanceOf(
@@ -295,7 +287,7 @@ class AuthTest {
 		assertEquals(300, unsignedQuorum.ttlSeconds());
 
 		// Three agreeing unsigned resolvers survive one country-wide withdrawal (e.g. Quad9 in France, Cloudflare in Belgium).
-		var withUnavailable = DnsPinResolver.combineResolverResults(
+		var withUnavailable = PinQuorumPolicy.combine(
 				"play.example.com",
 				List.of(
 						pin(FP_A, FP_B, false, 300), unavailable(), pin(FP_A, FP_B, false, 200),
@@ -306,7 +298,7 @@ class AuthTest {
 		assertEquals(200, withUnavailable.ttlSeconds());
 
 		assertUnavailable(
-				DnsPinResolver.combineResolverResults(
+				PinQuorumPolicy.combine(
 						"play.example.com",
 						List.of(
 								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), unavailable(),
@@ -315,20 +307,20 @@ class AuthTest {
 
 		// A lone dissenting or malformed unsigned resolver falls back to unavailable rather than vetoing first joins.
 		assertUnavailable(
-				DnsPinResolver.combineResolverResults(
+				PinQuorumPolicy.combine(
 						"play.example.com",
 						List.of(
 								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300),
 								pin(FP_A, FP_A, false, 300))),
 				"unsigned disagreement must fall back to unavailable");
 		assertUnavailable(
-				DnsPinResolver.combineResolverResults(
+				PinQuorumPolicy.combine(
 						"play.example.com",
 						List.of(
 								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300),
 								misconfigured("unknown amp2 field: host", false))),
 				"a lone malformed unsigned answer must not veto");
-		var brokenUnsigned = DnsPinResolver.combineResolverResults(
+		var brokenUnsigned = PinQuorumPolicy.combine(
 				"play.example.com",
 				List.of(
 						misconfigured("unknown amp2 field: host", false),
@@ -339,20 +331,20 @@ class AuthTest {
 		assertFalse(broken.dnssec());
 
 		assertUnavailable(
-				DnsPinResolver.combineResolverResults(
+				PinQuorumPolicy.combine(
 						"play.example.com",
 						List.of(
 								pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300), pin(FP_A, FP_B, false, 300),
 								absent(120))),
 				"a pin beside an absence is mid-propagation");
 
-		var mixed = DnsPinResolver.combineResolverResults(
-				"play.example.com", List.of(pin(FP_A, FP_B, true, 300), pin(FP_A, FP_B, false, 600)));
+		var mixed = PinQuorumPolicy
+				.combine("play.example.com", List.of(pin(FP_A, FP_B, true, 300), pin(FP_A, FP_B, false, 600)));
 		DnsPinResolver.Authoritative mixedPin = assertInstanceOf(DnsPinResolver.Authoritative.class, mixed.result());
 		assertTrue(mixedPin.dnssec());
 		assertEquals(300, mixed.ttlSeconds());
 
-		var dnssecAlone = DnsPinResolver.combineResolverResults(
+		var dnssecAlone = PinQuorumPolicy.combine(
 				"play.example.com", List.of(pin(FP_A, null, true, 300), unavailable(), unavailable(), unavailable()));
 		DnsPinResolver.Authoritative dnssecPin = assertInstanceOf(
 				DnsPinResolver.Authoritative.class, dnssecAlone.result());
@@ -366,7 +358,7 @@ class AuthTest {
 		AtomicInteger calls = new AtomicInteger();
 		List<CompletableFuture<DnsPinResolver.Attempt>> pending = new ArrayList<>();
 		DnsPinResolver.Resolver resolver = new DnsPinResolver.Resolver(
-				List.of("one", "two"), (ignoredResolver, ignoredName) -> {
+				List.of("one", "two"), (ignoredResolver, ignoredName, deadline, cancel) -> {
 					calls.incrementAndGet();
 					CompletableFuture<DnsPinResolver.Attempt> future = new CompletableFuture<>();
 					pending.add(future);
@@ -397,7 +389,7 @@ class AuthTest {
 		AtomicLong clock = new AtomicLong();
 		AtomicInteger absentCalls = new AtomicInteger();
 		DnsPinResolver.Resolver absentResolver = new DnsPinResolver.Resolver(
-				List.of("one", "two"), (ignoredResolver, ignoredName) -> {
+				List.of("one", "two"), (ignoredResolver, ignoredName, deadline, cancel) -> {
 					absentCalls.incrementAndGet();
 					return CompletableFuture.completedFuture(absent(120));
 				}, clock::get);
@@ -414,7 +406,7 @@ class AuthTest {
 		assertEquals(4, absentCalls.get());
 		AtomicInteger unavailableCalls = new AtomicInteger();
 		DnsPinResolver.Resolver unavailableResolver = new DnsPinResolver.Resolver(
-				List.of("one", "two"), (ignoredResolver, ignoredName) -> {
+				List.of("one", "two"), (ignoredResolver, ignoredName, deadline, cancel) -> {
 					unavailableCalls.incrementAndGet();
 					return CompletableFuture.completedFuture(unavailable());
 				}, clock::get);

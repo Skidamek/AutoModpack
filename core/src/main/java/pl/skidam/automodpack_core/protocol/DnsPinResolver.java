@@ -17,12 +17,18 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.utils.Threads;
 
 public final class DnsPinResolver {
 	private static final Logger LOGGER = LogManager.getLogger(DnsPinResolver.class);
@@ -36,16 +42,20 @@ public final class DnsPinResolver {
 			"https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query", "https://dns.google/dns-query",
 			"https://freedns.controld.com/p0");
 	/**
-	 * Minimum agreeing independent resolvers for an unsigned (AD=0) answer: matches multi-perspective CA validation
-	 * (3+ independent operators) while still tolerating any one country-wide withdrawal (e.g. Quad9 in France or
-	 * Cloudflare in Belgium).
+	 * The whole DoH fan-out deadline, retries included. Receipt: a healthy DoH answer returns in a few hundred
+	 * milliseconds, while one blackholed provider used to park first joins for 30 to 60 seconds across the two
+	 * exchange attempts; 5 seconds is a tripwire well past every healthy resolver and still bounds a broken one to one
+	 * short wait before the unanswered slot maps to UNAVAILABLE. Every resolver that answered before this deadline still
+	 * takes part in the quorum, so a slow dissenting fourth answer cannot be hidden behind an early completion.
 	 */
-	private static final int UNSIGNED_QUORUM = 3;
+	static final Duration DOH_DEADLINE = Duration.ofSeconds(5);
 	private static final Duration MAX_PIN_CACHE_TIME = Duration.ofMinutes(5);
 	private static final Duration MAX_ABSENCE_CACHE_TIME = Duration.ofSeconds(30);
 	private static final int MAX_CACHE_ENTRIES = 128;
+	private static final ScheduledExecutorService DOH_DEADLINES = Executors
+			.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackDohDeadline"));
 	private static final Resolver RESOLVER = new Resolver(
-			DOH_RESOLVERS, DnsPinResolver::queryResolverAsync, System::currentTimeMillis);
+			DOH_RESOLVERS, DohQuery.http(), System::currentTimeMillis, DOH_DEADLINE);
 	private static volatile Resolver activeResolver = RESOLVER;
 	private static final Base64.Encoder DOH_QUERY_ENCODING = Base64.getUrlEncoder().withoutPadding();
 	private static final int TYPE_SOA = 6, TYPE_TXT = 16, TYPE_OPT = 41;
@@ -79,11 +89,6 @@ public final class DnsPinResolver {
 
 	private record CacheEntry(LookupResult result, long expiresAtMillis) {}
 
-	@FunctionalInterface
-	public interface ResolverQuery {
-		CompletableFuture<Attempt> query(String resolver, String name);
-	}
-
 	public static CompletableFuture<LookupResult> resolvePinAsync(String minecraftHost) {
 		return activeResolver.resolvePinAsync(minecraftHost);
 	}
@@ -97,15 +102,21 @@ public final class DnsPinResolver {
 
 	public static final class Resolver {
 		private final List<String> resolvers;
-		private final ResolverQuery query;
+		private final DohQuery query;
 		private final LongSupplier currentTimeMillis;
+		private final Duration dohDeadline;
 		private final Map<String, CacheEntry> cache = new LinkedHashMap<>(16, 0.75f, true);
 		private final ConcurrentHashMap<String, CompletableFuture<LookupResult>> inFlight = new ConcurrentHashMap<>();
 
-		public Resolver(List<String> resolvers, ResolverQuery query, LongSupplier currentTimeMillis) {
+		public Resolver(List<String> resolvers, DohQuery query, LongSupplier currentTimeMillis) {
+			this(resolvers, query, currentTimeMillis, DOH_DEADLINE);
+		}
+
+		public Resolver(List<String> resolvers, DohQuery query, LongSupplier currentTimeMillis, Duration dohDeadline) {
 			this.resolvers = List.copyOf(resolvers);
-			this.query = query;
+			this.query = Objects.requireNonNull(query, "query");
 			this.currentTimeMillis = currentTimeMillis;
+			this.dohDeadline = Objects.requireNonNull(dohDeadline, "dohDeadline");
 		}
 
 		public CompletableFuture<LookupResult> resolvePinAsync(String minecraftHost) {
@@ -124,30 +135,67 @@ public final class DnsPinResolver {
 			CompletableFuture<LookupResult> shared = inFlight.computeIfAbsent(host, ignored -> owner);
 			if (shared != owner) return shared;
 
-			// Registered before the query runs, so a synchronously completed query cannot leave the entry behind.
-			owner.whenComplete((result, error) -> inFlight.remove(host, owner));
-			queryResolvers(host).whenComplete((result, error) -> {
+			CompletableFuture<LookupResult> lookup = queryResolvers(host);
+			owner.whenComplete((result, error) -> {
+				inFlight.remove(host, owner);
+				if (owner.isCancelled()) lookup.cancel(false);
+			});
+			lookup.whenComplete((result, error) -> {
 				if (error != null) owner.completeExceptionally(error);
 				else owner.complete(result);
 			});
 			return owner;
 		}
 
+		/**
+		 * Fans out to every resolver in parallel and waits for all of them up to the DoH deadline. Nothing completes
+		 * early on a quorum: a dissenting or late fourth answer that arrives before the deadline still participates and
+		 * fails agreement closed. Unanswered slots at the deadline cancel their bodies and count as unavailable.
+		 */
 		private CompletableFuture<LookupResult> queryResolvers(String host) {
 			String name = RECORD_PREFIX + host;
-			List<CompletableFuture<Attempt>> futures = resolvers.stream().map(resolver -> {
+			HttpClientPool.CancelHandle cancel = new HttpClientPool.CancelHandle();
+			List<CompletableFuture<Attempt>> futures = new ArrayList<>(resolvers.size());
+			for (String resolver : resolvers) {
+				CompletableFuture<Attempt> future;
 				try {
-					return query.query(resolver, name).exceptionally(error -> unavailable());
+					future = query.query(resolver, name, dohDeadline, cancel);
+					if (future == null) future = CompletableFuture.completedFuture(unavailable());
 				} catch (Exception e) {
-					return CompletableFuture.completedFuture(unavailable());
+					future = CompletableFuture.completedFuture(unavailable());
 				}
-			}).toList();
-
-			return CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenApply(ignored -> {
-				Attempt combined = combineResolverResults(host, futures.stream().map(CompletableFuture::join).toList());
-				cache(host, combined);
-				return combined.result();
+				futures.add(future.exceptionally(error -> unavailable()));
+			}
+			CompletableFuture<LookupResult> result = new CompletableFuture<>();
+			AtomicBoolean settled = new AtomicBoolean();
+			ScheduledFuture<?> timer = DOH_DEADLINES.schedule(() -> {
+				if (!settled.compareAndSet(false, true)) return;
+				cancel.cancel();
+				result.complete(combine(host, futures));
+			}, dohDeadline.toNanos(), TimeUnit.NANOSECONDS);
+			CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) -> {
+				if (!settled.compareAndSet(false, true)) return;
+				timer.cancel(false);
+				result.complete(combine(host, futures));
 			});
+			result.whenComplete((ignored, error) -> {
+				if (result.isCancelled() && settled.compareAndSet(false, true)) {
+					timer.cancel(false);
+					cancel.cancel();
+				}
+			});
+			return result;
+		}
+
+		private LookupResult combine(String host, List<CompletableFuture<Attempt>> futures) {
+			List<Attempt> results = new ArrayList<>(futures.size());
+			for (CompletableFuture<Attempt> future : futures) {
+				Attempt attempt = future.getNow(null);
+				results.add(attempt == null ? unavailable() : attempt);
+			}
+			Attempt combined = PinQuorumPolicy.combine(host, results);
+			cache(host, combined);
+			return combined.result();
 		}
 
 		private LookupResult getCached(String host) {
@@ -185,107 +233,20 @@ public final class DnsPinResolver {
 		}
 	}
 
-	public static Attempt combineResolverResults(String host, List<Attempt> results) {
-		// Unreachable resolvers are left out because one provider can withdraw from a whole country (Quad9 in France,
-		// Cloudflare in Belgium). A DNSSEC-authenticated answer stands on its own, and DNSSEC contradictions or
-		// malformed records fail closed. Unsigned answers require UNSIGNED_QUORUM agreeing resolvers with zero
-		// disagreements; a lone dissenting or malformed unsigned resolver falls back to unavailable rather than vetoing
-		// first joins.
-		Authoritative pin = null;
-		int pinCount = 0;
-		boolean anyDnssecPin = false;
-		boolean disagreement = false;
-		boolean anyAbsent = false;
-		Misconfigured firstUnsignedMisconfigured = null;
-		int unsignedMisconfiguredCount = 0;
-		List<Attempt> answers = new ArrayList<>(results.size());
-		for (Attempt attempt : results) {
-			LookupResult result = attempt.result();
-			if (result instanceof Misconfigured misconfigured) {
-				if (misconfigured.dnssec()) {
-					LOGGER.error("DNSSEC AutoModpack fingerprint for {} is invalid: {}", host, misconfigured.reason());
-					return new Attempt(misconfigured, 0);
-				}
-				if (firstUnsignedMisconfigured == null) firstUnsignedMisconfigured = misconfigured;
-				unsignedMisconfiguredCount++;
-			} else if (result instanceof Authoritative authoritative) {
-				if (pin == null) {
-					pin = authoritative;
-				} else
-					if (!Objects.equals(pin.fingerprint(), authoritative.fingerprint())
-							|| !Objects.equals(pin.signingFingerprint(), authoritative.signingFingerprint())) {
-								disagreement = true;
-							}
-				pinCount++;
-				if (authoritative.dnssec()) anyDnssecPin = true;
-				answers.add(attempt);
-			} else if (result instanceof NoPolicy noPolicy) {
-				if (noPolicy.reason() == NoPolicyReason.ABSENT) {
-					anyAbsent = true;
-					answers.add(attempt);
-				}
-			} else {
-				// No lookup result is a policy statement here: a future variant fails closed instead of reading as absent.
-				return unavailable();
-			}
-		}
-
-		if (disagreement) {
-			if (anyDnssecPin) {
-				LOGGER.error("DNSSEC resolvers disagree on the AutoModpack fingerprint for {}", host);
-				return new Attempt(new Misconfigured("resolvers disagree on the fingerprint", true), 0);
-			}
-			LOGGER.warn("Unsigned DNS resolvers disagree on the AutoModpack fingerprint for {}", host);
-			return unavailable();
-		}
-		if (unsignedMisconfiguredCount > 0) {
-			if (unsignedMisconfiguredCount >= 2 && pinCount == 0) {
-				LOGGER.error(
-						"DNS AutoModpack fingerprint for {} is invalid: {}", host, firstUnsignedMisconfigured.reason());
-				return new Attempt(firstUnsignedMisconfigured, 0);
-			}
-			LOGGER.warn(
-					"Ignoring lone malformed unsigned DNS fingerprint for {}: {}", host,
-					firstUnsignedMisconfigured.reason());
-			return unavailable();
-		}
-
-		// A pin beside an absence is a record mid-propagation: neither side gets to decide.
-		if (pinCount > 0 && anyAbsent) return unavailable();
-		if (pinCount > 0) {
-			if (anyDnssecPin) {
-				return new Attempt(
-						new Authoritative(pin.fingerprint(), pin.signingFingerprint(), true), minimumTtl(answers));
-			}
-			if (pinCount >= UNSIGNED_QUORUM) {
-				return new Attempt(
-						new Authoritative(pin.fingerprint(), pin.signingFingerprint(), false), minimumTtl(answers));
-			}
-			return unavailable();
-		}
-		if (anyAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(answers));
-		return unavailable();
-	}
-
-	private static long minimumTtl(List<Attempt> answers) {
-		long minimum = Long.MAX_VALUE;
-		for (Attempt attempt : answers) {
-			if (attempt.ttlSeconds() <= 0) return 0;
-			minimum = Math.min(minimum, attempt.ttlSeconds());
-		}
-		return minimum == Long.MAX_VALUE ? 0 : minimum;
-	}
-
-	private static Attempt unavailable() {
+	static Attempt unavailable() {
 		return new Attempt(new NoPolicy(NoPolicyReason.UNAVAILABLE), 0);
 	}
 
-	private static CompletableFuture<Attempt> queryResolverAsync(String resolver, String name) {
+	static CompletableFuture<Attempt> queryHttp(
+			String resolver,
+			String name,
+			Duration deadline,
+			HttpClientPool.CancelHandle cancel) {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				String url = resolver + "?dns=" + DOH_QUERY_ENCODING.encodeToString(buildTxtQuery(name));
 				HttpClientPool.Response response = HttpClientPool
-						.request(url, Map.of("Accept", "application/dns-message"), null, false);
+						.request(url, Map.of("Accept", "application/dns-message"), null, false, deadline, cancel);
 				if (response.statusCode() < 200 || response.statusCode() >= 300) {
 					LOGGER.warn(
 							"DNS fingerprint resolver {} returned HTTP {} for {}", resolver, response.statusCode(),

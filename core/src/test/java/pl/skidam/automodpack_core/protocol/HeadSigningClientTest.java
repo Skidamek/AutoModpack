@@ -656,7 +656,7 @@ class HeadSigningClientTest {
 		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
 		AtomicInteger queries = new AtomicInteger();
 		DnsPinResolver.Resolver broken = new DnsPinResolver.Resolver(
-				List.of("r1", "r2", "r3", "r4"), (resolver, name) -> {
+				List.of("r1", "r2", "r3", "r4"), (resolver, name, deadline, cancel) -> {
 					queries.incrementAndGet();
 					return CompletableFuture.completedFuture(
 							new DnsPinResolver.Attempt(
@@ -1053,7 +1053,8 @@ class HeadSigningClientTest {
 
 	private static DnsPinResolver.Resolver stubAttemptResolver(DnsPinResolver.Attempt answer) {
 		return new DnsPinResolver.Resolver(
-				List.of("r1", "r2", "r3", "r4"), (resolver, name) -> CompletableFuture.completedFuture(answer),
+				List.of("r1", "r2", "r3", "r4"),
+				(resolver, name, deadline, cancel) -> CompletableFuture.completedFuture(answer),
 				System::currentTimeMillis);
 	}
 
