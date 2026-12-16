@@ -87,15 +87,11 @@ public final class EarlyServiceLayer {
 	private static final Set<Path> REGISTERED_JARS = ConcurrentHashMap.newKeySet();
 
 	static void register(List<Path> jars) {
-		for (Path jar : jars) REGISTERED_JARS.add(canonical(jar));
+		for (Path jar : jars) REGISTERED_JARS.add(ServiceJarIndex.canonical(jar));
 	}
 
 	public static boolean isEarlyServiceJar(Path jar) {
-		return jar != null && REGISTERED_JARS.contains(canonical(jar));
-	}
-
-	private static Path canonical(Path jar) {
-		return jar.toAbsolutePath().normalize();
+		return jar != null && REGISTERED_JARS.contains(ServiceJarIndex.canonical(jar));
 	}
 
 	private static ServiceJarIndex.Facts<Boolean> facts(Path jar) {

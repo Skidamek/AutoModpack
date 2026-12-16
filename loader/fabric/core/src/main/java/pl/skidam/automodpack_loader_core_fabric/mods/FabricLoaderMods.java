@@ -41,13 +41,8 @@ public class FabricLoaderMods {
 		return Collections.unmodifiableList(mods);
 	}
 
-	public static void addMod(Object mod) {
-		if (mod instanceof ModContainerImpl modContainer) {
-			mods.add(modContainer);
-			return;
-		}
-
-		throw new IllegalArgumentException("Mod must be an instance of ModContainerImpl");
+	public static void addMod(ModContainerImpl mod) {
+		mods.add(mod);
 	}
 
 	// Proxy is necessary to be able to add/remove mods there

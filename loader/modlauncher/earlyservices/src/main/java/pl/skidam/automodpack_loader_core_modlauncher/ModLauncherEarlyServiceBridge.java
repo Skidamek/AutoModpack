@@ -90,18 +90,18 @@ public final class ModLauncherEarlyServiceBridge {
 	private static final Set<String> BRIDGED_PACKAGES = ConcurrentHashMap.newKeySet();
 
 	public static void register(Path jar, ClassLoader serviceClassLoader, ModuleLayer childLayer, String moduleName) {
-		Path key = canonical(jar);
+		Path key = ServiceJarIndex.canonical(jar);
 		JAR_SERVICES.put(key, new JarService(serviceClassLoader, childLayer, moduleName));
 		if (!REGISTRATION_ORDER.contains(key)) REGISTRATION_ORDER.add(key);
 	}
 
 	public static boolean isEarlyServiceJar(Path jar) {
-		return jar != null && JAR_SERVICES.containsKey(canonical(jar));
+		return jar != null && JAR_SERVICES.containsKey(ServiceJarIndex.canonical(jar));
 	}
 
 	public static ClassLoader classLoaderFor(Path jar) {
 		if (jar == null) return null;
-		JarService service = JAR_SERVICES.get(canonical(jar));
+		JarService service = JAR_SERVICES.get(ServiceJarIndex.canonical(jar));
 		return service == null ? null : service.classLoader();
 	}
 
@@ -139,13 +139,6 @@ public final class ModLauncherEarlyServiceBridge {
 			JarService service = JAR_SERVICES.get(jar);
 			if (service != null) consumer.accept(jar, service.classLoader());
 		}
-	}
-
-	// Stable key so a jar matches whether reached via a relative or absolute path. Purely lexical
-	// (no toRealPath()): writer and readers all derive paths from listing the same modpack mods/
-	// folder, so lexical equality already holds and a real filesystem stat is avoided.
-	public static Path canonical(Path jar) {
-		return jar.toAbsolutePath().normalize();
 	}
 
 	/**
@@ -270,7 +263,7 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	public static void addTransformationService(Path jar, ITransformationService service) {
-		Path key = canonical(jar);
+		Path key = ServiceJarIndex.canonical(jar);
 		TRANSFORMATION_SERVICES.computeIfAbsent(key, k -> new ArrayList<>()).add(service);
 		if (!REGISTRATION_ORDER.contains(key)) REGISTRATION_ORDER.add(key);
 	}

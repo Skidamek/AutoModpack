@@ -31,10 +31,6 @@ repositories {
 	mavenCentral()
 	maven { url = uri("https://maven.fabricmc.net/") }
 	maven("https://skidamek.github.io/maven/") { name = "Skidamek" }
-	flatDir {
-		name = "mcholepunchLibs"
-		dirs(rootProject.file("libs"))
-	}
 }
 
 val nettyVersion = versionProperty("versionNetty")

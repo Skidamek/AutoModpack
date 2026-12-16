@@ -50,20 +50,10 @@ final class Fml4EarlyServiceGeneration {
 
 	private static final Logger LOGGER = LogManager.getLogger(Fml4EarlyServiceGeneration.class);
 
-	private static volatile Set<String> cachedHandledServices;
-
 	// Every service the running loader version actually handles, read from the loader itself
 	// (TransformerDiscovererConstants.SERVICES, plus ICoreMod/IModLanguageLoader which FML handles
 	// outside that set) rather than a hand-maintained cross-version list. The force-copy decision
 	// counts only services in here: one the loader doesn't handle can't be fixed by copying either.
-	private static Set<String> resolvedHandledServices() {
-		Set<String> services = cachedHandledServices;
-		if (services != null) return services;
-		services = computeHandledServices();
-		cachedHandledServices = services;
-		return services;
-	}
-
 	private static Set<String> computeHandledServices() {
 		Set<String> handled = new HashSet<>();
 		try {
@@ -82,7 +72,6 @@ final class Fml4EarlyServiceGeneration {
 					"[AutoModpack] Could not read the loader's early-service list (the internal constant may be absent on this version); using the built-in fallback",
 					t);
 			handled.addAll(HANDLEABLE_SERVICES);
-			handled.add(MOD_FILE_READER_SERVICE);
 			handled.add(LoaderServicePaths.NEOFORGE_IMMEDIATE_WINDOW_PROVIDER);
 		}
 		handled.add(COREMOD_SERVICE); // ICoreMod - collected by FML's coremod pass
@@ -91,7 +80,7 @@ final class Fml4EarlyServiceGeneration {
 	}
 
 	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(
-			TRANSFORMATION_SERVICE, resolvedHandledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
+			TRANSFORMATION_SERVICE, computeHandledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
 			"FML Early Services", zip -> zip.getEntry("META-INF/neoforge.mods.toml") != null, facts -> true,
 			Fml4EarlyServiceGeneration::skipGameBridge);
 

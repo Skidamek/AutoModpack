@@ -2,8 +2,6 @@ package pl.skidam.automodpack.buildlogic
 
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.tasks.TaskProvider
-import org.gradle.jvm.tasks.Jar
 
 class FabricPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
@@ -15,7 +13,7 @@ class FabricPlugin : Plugin<Project> {
             setupOldLoomFacade()
         }
 
-        extensions.create("fabric", FabricExtension::class.java, this, isUnobf)
+        extensions.create("fabric", FabricExtension::class.java, isUnobf)
     }
 
     private fun Project.isUnobfFabricTarget(): Boolean {
@@ -58,17 +56,9 @@ class FabricPlugin : Plugin<Project> {
         }
     }
 
-    open class FabricExtension(private val project: Project, val isUnobf: Boolean) {
+    open class FabricExtension(val isUnobf: Boolean) {
         val accessWidenerPath: String =
             if (isUnobf) "src/main/resources/automodpack.unobf.accesswidener"
             else "src/main/resources/automodpack.accesswidener"
-
-        val modJar: TaskProvider<Jar> by lazy {
-            project.tasks.named(if (isUnobf) "jar" else "remapJar", Jar::class.java)
-        }
-
-        val modSourcesJar: TaskProvider<Jar> by lazy {
-            project.tasks.named(if (isUnobf) "sourcesJar" else "remapSourcesJar", Jar::class.java)
-        }
     }
 }

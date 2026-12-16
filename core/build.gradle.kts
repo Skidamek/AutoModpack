@@ -18,10 +18,6 @@ base {
 repositories {
 	mavenCentral()
 	maven("https://skidamek.github.io/maven/") { name = "Skidamek" }
-	flatDir {
-		name = "mcholepunchLibs"
-		dirs(rootProject.file("libs"))
-	}
 }
 
 val nettyVersion = versionProperty("versionNetty")

@@ -25,11 +25,9 @@ import net.minecraftforge.forgespi.locating.IModFile;
  * already finished by the time this locator is appended); this class needs no arguments of its own.
  */
 public class HostedDependencyLocator extends AbstractJarFileDependencyLocator {
-	public static final String NAME = "automodpack_hosted";
-
 	@Override
 	public String name() {
-		return NAME;
+		return "automodpack_hosted";
 	}
 
 	@Override

@@ -54,7 +54,7 @@ public final class EarlyServiceLayer {
 	public static void runCandidateLocators(List<Path> jars, ILaunchContext context, IDiscoveryPipeline pipeline) {
 		EarlyServiceReplay.runCandidateLocators(
 				jars, jar -> serviceImpls(jar, Fml4EarlyServiceGeneration.CANDIDATE_LOCATOR_SERVICE),
-				EarlyServiceLayer::classLoaderFor, context, pipeline);
+				ModLauncherEarlyServiceBridge::classLoaderFor, context, pipeline);
 	}
 
 	/**
@@ -64,7 +64,7 @@ public final class EarlyServiceLayer {
 	public static void runDependencyLocators(List<Path> jars, List<IModFile> loadedMods, IDiscoveryPipeline pipeline) {
 		EarlyServiceReplay.runDependencyLocators(
 				jars, jar -> serviceImpls(jar, Fml4EarlyServiceGeneration.DEPENDENCY_LOCATOR_SERVICE),
-				EarlyServiceLayer::classLoaderFor, loadedMods, pipeline);
+				ModLauncherEarlyServiceBridge::classLoaderFor, loadedMods, pipeline);
 	}
 
 	/**
@@ -168,11 +168,6 @@ public final class EarlyServiceLayer {
 		return ModLauncherEarlyServiceBridge.isEarlyServiceJar(jar);
 	}
 
-	/** The child SERVICE layer classloader of a hosted jar, or null if it never registered - the replay source this generation binds to. */
-	static ClassLoader classLoaderFor(Path jar) {
-		return ModLauncherEarlyServiceBridge.classLoaderFor(jar);
-	}
-
 	/**
 	 * The client-side bootstrap shared with legacy Forge (see {@link
 	 * ModLauncherEarlyServiceBridge#bootstrap}). This generation's extra step is firing the hosted
@@ -195,7 +190,7 @@ public final class EarlyServiceLayer {
 			for (String impl : serviceImpls(jar, Fml4EarlyServiceGeneration.GRAPHICS_BOOTSTRAPPER_SERVICE)) {
 				try {
 					GraphicsBootstrapper bootstrapper = (GraphicsBootstrapper) Class
-							.forName(impl, true, classLoaderFor(jar))
+							.forName(impl, true, ModLauncherEarlyServiceBridge.classLoaderFor(jar))
 							.getDeclaredConstructor()
 							.newInstance();
 					LOGGER.debug(
