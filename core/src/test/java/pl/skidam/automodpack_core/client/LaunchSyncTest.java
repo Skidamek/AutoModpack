@@ -681,8 +681,9 @@ class LaunchSyncTest {
 		harness.updater().beginFirstInstallReview();
 		harness.actions().startConfirmedUpdate().run();
 
-		awaitTrue(() -> screens.last == RecordingScreens.Kind.FAILURE);
-		assertTrue(harness.actions().reviewClosed().getAsBoolean());
+		// The failure screen shows before applyApproved's finally closes the review, so wait for both.
+		awaitTrue(
+				() -> screens.last == RecordingScreens.Kind.FAILURE && harness.actions().reviewClosed().getAsBoolean());
 	}
 
 	@Test
