@@ -178,7 +178,6 @@ public final class StableSourceSnapshotter {
 	 */
 	private static Exclusion expectedContentExclusion(boolean autoExcludeServerMods, JarFacts inspection) {
 		if (!autoExcludeServerMods) return null;
-		if (!inspection.clientMayBeAbsent()) return null;
 		if (inspection.environment() != ModEnvironment.SERVER) return null;
 		return new Exclusion(ExcludedCandidate.Reason.SERVER_SIDE_MOD, "detected as a server-side mod");
 	}

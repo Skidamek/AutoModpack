@@ -169,7 +169,9 @@ final class FileInspection {
 		}
 		Set<String> ids = new HashSet<>(meta.provides());
 		ids.add(meta.modId());
-		boolean nested = meta.displayTest() != null && !jarJarEntries(zip).isEmpty();
+		// Only a client-optional display test can be overruled by nested jars; every other answer is final without listing them.
+		boolean nested = meta.displayTest() != null && meta.displayTest().permitsClientAbsence()
+				&& !jarJarEntries(zip).isEmpty();
 		return new JarFacts(
 				true, ids, hash, meta.version(), file, meta.deps(), scanForNestedMods(zip, meta.declaredJars()),
 				meta.modId(), meta.environment(), clientPresence(meta.displayTest(), nested), Set.of(), Set.of());
