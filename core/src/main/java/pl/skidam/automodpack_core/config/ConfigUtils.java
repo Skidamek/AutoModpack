@@ -13,17 +13,10 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 
 public class ConfigUtils {
 
-	/** One completed server-config reload: the config now installed as the running server config and whether hosting must restart. */
-	public record ReloadedServerConfig(
-			ServerConfigJsons.ServerConfigFieldsV3 config,
-			boolean connectionSettingsChanged) {}
+	/** One completed server-config reload: whether hosting must restart. */
+	public record ReloadedServerConfig(boolean connectionSettingsChanged) {}
 
 	/** Reads, normalizes and saves the server config file, then swaps it into the running document. Empty when no file exists; throws when it cannot be read, parsed or saved, leaving the running document untouched. */
-	public static Optional<ReloadedServerConfig> reloadServerConfig() {
-		return reloadServerConfig(SERVER_CONFIG_FILE);
-	}
-
-	/** The game-directory-aware sibling for callers that hold an explicit instance root. */
 	public static Optional<ReloadedServerConfig> reloadServerConfig(Path serverConfigFile) {
 		Optional<ServerConfigJsons.ServerConfigFieldsV3> read = TomlConfigs
 				.read(serverConfigFile, ServerConfigJsons.ServerConfigFieldsV3.class);
@@ -32,7 +25,7 @@ public class ConfigUtils {
 		saveServerConfig(serverConfigFile, config);
 		boolean connectionSettingsChanged = connectionRuntimeChanged(ServerConfigStore.current(), config);
 		ServerConfigStore.install(config);
-		return Optional.of(new ReloadedServerConfig(config, connectionSettingsChanged));
+		return Optional.of(new ReloadedServerConfig(connectionSettingsChanged));
 	}
 
 	private static boolean connectionRuntimeChanged(

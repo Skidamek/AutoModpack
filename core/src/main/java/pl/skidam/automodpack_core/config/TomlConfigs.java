@@ -530,10 +530,6 @@ public final class TomlConfigs {
 		}
 	}
 
-	static void normalizeServer(ServerConfigFieldsV3 config) {
-		normalize(config, SERVER);
-	}
-
 	private static void normalizeCategories(ServerConfigFieldsV3 config) {
 		for (var entry : config.modpack.categories.entrySet()) {
 			if (entry.getValue() == null) {
@@ -653,14 +649,14 @@ public final class TomlConfigs {
 		}
 	}
 
-	private static JsonElement first(JsonObject json, List<String> names) {
+	static JsonElement first(JsonObject json, List<String> names) {
 		for (String name : names) {
 			if (json.has(name)) return json.get(name);
 		}
 		return null;
 	}
 
-	private static List<String> stringList(JsonElement element) {
+	static List<String> stringList(JsonElement element) {
 		if (element == null || !element.isJsonArray()) return null;
 		List<String> out = new ArrayList<>();
 		for (JsonElement item : element.getAsJsonArray()) {

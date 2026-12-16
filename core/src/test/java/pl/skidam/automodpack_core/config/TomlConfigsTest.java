@@ -235,6 +235,66 @@ class TomlConfigsTest {
 	}
 
 	@Test
+	void readNormalizesEveryRuleListWithoutDroppingNegations() throws IOException {
+		Files.writeString(
+				server(),
+				"""
+						[modpack]
+						exclude = ["/logs/*.log", "!/logs/keep.log"]
+						editable = ["//options.txt", "!/config/locked.json"]
+						[groups.main]
+						from-server = ["/mods/*.jar", "/automodpack/host-modpack/main/extra", "!kubejs/server_scripts/**", "!/kubejs/assets/**"]
+						exclude = ["/automodpack/host-modpack/main/secret.bin", "!/automodpack/host-modpack/main/keep.bin"]
+						editable = ["//config/**"]
+						""",
+				StandardCharsets.UTF_8);
+		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
+		assertEquals(List.of("logs/*.log", "!logs/keep.log"), List.copyOf(config.modpack.exclude));
+		assertEquals(List.of("options.txt", "!config/locked.json"), List.copyOf(config.modpack.editable));
+		assertEquals(
+				List.of("mods/*.jar", "!kubejs/server_scripts/**", "!kubejs/assets/**"),
+				List.copyOf(config.modpack.groups.get("main").fromServer));
+		assertEquals(List.of("secret.bin", "!keep.bin"), List.copyOf(config.modpack.groups.get("main").exclude));
+		assertEquals(List.of("config/**"), List.copyOf(config.modpack.groups.get("main").editable));
+	}
+
+	@Test
+	void readDropsWholeDirectoryOwnGroupRulesAndKeepsForeignGroupsVerbatim() throws IOException {
+		Files.writeString(
+				server(),
+				"""
+						[groups.main]
+						from-server = ["automodpack/host-modpack/main/extra", "!automodpack/host-modpack/main/skip/**"]
+						exclude = ["automodpack/host-modpack/main/**", "automodpack/host-modpack/other/**", "/automodpack/host-modpack/main", "automodpack/host-modpack/main/**/**", "automodpack/host-modpack/main/**/*"]
+						""",
+				StandardCharsets.UTF_8);
+		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
+		assertEquals(
+				List.of(), List.copyOf(config.modpack.groups.get("main").fromServer),
+				"own-group synced rules are redundant: the directory is included in full");
+		assertEquals(
+				List.of("automodpack/host-modpack/other/**"), List.copyOf(config.modpack.groups.get("main").exclude),
+				"only whole-directory remainders collapse; a foreign group stays verbatim");
+	}
+
+	@Test
+	void saveRejectsNullCategoryAndGroupDeclarations() {
+		ServerConfigFieldsV3 nullCategory = new ServerConfigFieldsV3();
+		nullCategory.modpack.categories = new LinkedHashMap<>();
+		nullCategory.modpack.categories.put("broken", null);
+		assertThrows(
+				ConfigTools.ConfigParseException.class,
+				() -> TomlConfigs.save(dir.resolve("null-category.toml"), nullCategory, ServerConfigFieldsV3.class));
+		ServerConfigFieldsV3 nullGroup = new ServerConfigFieldsV3();
+		Map<String, ServerConfigJsons.GroupDeclaration> groups = new LinkedHashMap<>();
+		groups.put("main", null);
+		nullGroup.modpack.groups = groups;
+		assertThrows(
+				ConfigTools.ConfigParseException.class,
+				() -> TomlConfigs.save(dir.resolve("null-group.toml"), nullGroup, ServerConfigFieldsV3.class));
+	}
+
+	@Test
 	void unknownHumanEnumFailsLoudly() throws IOException {
 		Files.writeString(server(), "[network]\nconnection-mode = \"holepunchs\"\n", StandardCharsets.UTF_8);
 		ConfigTools.ConfigParseException error = assertThrows(
@@ -335,6 +395,6 @@ class TomlConfigsTest {
 	}
 
 	private Path server() {
-		return ConfigTestFixtures.server(dir);
+		return dir.resolve("server.toml");
 	}
 }

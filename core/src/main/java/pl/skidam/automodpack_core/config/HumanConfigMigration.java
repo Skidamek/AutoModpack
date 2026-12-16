@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.config;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -46,7 +45,8 @@ public final class HumanConfigMigration {
 	}
 
 	private static void applyTopLevelExclusion(ServerConfigJsons.ServerConfigFieldsV3 config, JsonObject json) {
-		JsonElement element = first(json, "auto-exclude-server-side-mods", "autoExcludeServerSideMods");
+		JsonElement element = TomlConfigs
+				.first(json, List.of("auto-exclude-server-side-mods", "autoExcludeServerSideMods"));
 		if (element == null) return;
 		if (!element.isJsonPrimitive()) {
 			throw new ConfigTools.ConfigParseException(
@@ -94,10 +94,10 @@ public final class HumanConfigMigration {
 		ServerConfigJsons.GroupDeclaration main = config.modpack.groups
 				.computeIfAbsent("main", ignored -> new ServerConfigJsons.GroupDeclaration());
 		main.selection = GroupSelectionMode.REQUIRED;
-		List<String> synced = stringList(json.get("syncedFiles"));
-		if (synced != null) main.fromServer = stripLeadingSlashes(synced);
-		List<String> editable = stringList(json.get("allowEditsInFiles"));
-		if (editable != null) config.modpack.editable = stripLeadingSlashes(editable);
+		List<String> synced = TomlConfigs.stringList(json.get("syncedFiles"));
+		if (synced != null) main.fromServer = new LinkedHashSet<>(synced);
+		List<String> editable = TomlConfigs.stringList(json.get("allowEditsInFiles"));
+		if (editable != null) config.modpack.editable = new LinkedHashSet<>(editable);
 		boolean skipJunk = !bool(json, "autoExcludeUnnecessaryFiles", true);
 		config.modpack.exclude = skipJunk ? new LinkedHashSet<>()
 				: new LinkedHashSet<>(ServerConfigJsons.FACTORY_JUNK_EXCLUDE);
@@ -214,7 +214,7 @@ public final class HumanConfigMigration {
 
 	private static ServerConfigJsons.GroupDeclaration mapGroup(JsonObject json, String groupId) {
 		ServerConfigJsons.GroupDeclaration group = new ServerConfigJsons.GroupDeclaration();
-		String displayName = string(first(json, "displayName", "display-name", "name"));
+		String displayName = string(TomlConfigs.first(json, List.of("displayName", "display-name", "name")));
 		if (displayName != null) group.name = displayName;
 		String description = string(json.get("description"));
 		if (description != null) group.description = description;
@@ -223,23 +223,27 @@ public final class HumanConfigMigration {
 		} else if (json.has("required") || json.has("defaultSelected") || json.has("default-selected")) {
 			group.selection = LegacyPolicyMigration.fromLegacyPair(json, "Group '" + groupId + "'");
 		}
-		JsonElement exclusion = first(json, "auto-exclude-server-side-mods", "autoExcludeServerSideMods");
+		JsonElement exclusion = TomlConfigs
+				.first(json, List.of("auto-exclude-server-side-mods", "autoExcludeServerSideMods"));
 		if (exclusion != null) {
 			group.autoExcludeServerSideMods = enumValue(
 					exclusion, ServerSideModExclusion.class, "auto-exclude-server-side-mods");
 		}
-		List<String> conflicts = stringList(first(json, "breaksWith", "breaks-with"));
+		List<String> conflicts = TomlConfigs.stringList(TomlConfigs.first(json, List.of("breaksWith", "breaks-with")));
 		if (conflicts != null) group.conflicts = new LinkedHashSet<>(conflicts);
-		List<String> requires = stringList(json.get("requires"));
+		List<String> requires = TomlConfigs.stringList(json.get("requires"));
 		if (requires != null) group.requires = new LinkedHashSet<>(requires);
-		List<String> platforms = stringList(first(json, "compatiblePlatforms", "compatible-platforms"));
+		List<String> platforms = TomlConfigs
+				.stringList(TomlConfigs.first(json, List.of("compatiblePlatforms", "compatible-platforms")));
 		if (platforms != null) group.compatiblePlatforms = new LinkedHashSet<>(platforms);
-		List<String> fromServer = stringList(first(json, "from-server", "fromServer", "syncedFiles"));
-		if (fromServer != null) group.fromServer = stripLeadingSlashes(fromServer);
-		List<String> exclude = stringList(first(json, "exclude", "excludedFiles"));
-		if (exclude != null) group.exclude = stripLeadingSlashes(exclude);
-		List<String> editable = stringList(first(json, "editable", "allowEditsInFiles"));
-		if (editable != null) group.editable = stripLeadingSlashes(editable);
+		List<String> fromServer = TomlConfigs
+				.stringList(TomlConfigs.first(json, List.of("from-server", "fromServer", "syncedFiles")));
+		if (fromServer != null) group.fromServer = new LinkedHashSet<>(fromServer);
+		List<String> exclude = TomlConfigs.stringList(TomlConfigs.first(json, List.of("exclude", "excludedFiles")));
+		if (exclude != null) group.exclude = new LinkedHashSet<>(exclude);
+		List<String> editable = TomlConfigs
+				.stringList(TomlConfigs.first(json, List.of("editable", "allowEditsInFiles")));
+		if (editable != null) group.editable = new LinkedHashSet<>(editable);
 		return group;
 	}
 
@@ -265,44 +269,16 @@ public final class HumanConfigMigration {
 		throw new ConfigTools.ConfigParseException(key + " must be an integer, got " + element);
 	}
 
-	private static Set<String> stripLeadingSlashes(List<String> rules) {
-		LinkedHashSet<String> out = new LinkedHashSet<>();
-		for (String rule : rules) {
-			if (rule == null) continue;
-			boolean negated = rule.startsWith("!");
-			String body = negated ? rule.substring(1) : rule;
-			while (body.startsWith("/")) body = body.substring(1);
-			out.add((negated ? "!" : "") + body);
-		}
-		return out;
-	}
-
 	private static ModpackConnectionMode connectionMode(JsonObject json) {
-		JsonElement element = first(json, "connectionMode", "connection-mode");
+		JsonElement element = TomlConfigs.first(json, List.of("connectionMode", "connection-mode"));
 		if (element == null || !element.isJsonPrimitive()) return null;
 		String raw = element.getAsString();
 		if ("DIRECT".equals(raw)) return ModpackConnectionMode.HTTP;
 		return ConfigTools.enumConstant(ModpackConnectionMode.class, raw);
 	}
 
-	private static JsonElement first(JsonObject json, String... names) {
-		for (String name : names) {
-			if (json.has(name)) return json.get(name);
-		}
-		return null;
-	}
-
 	private static String string(JsonElement element) {
 		return element != null && element.isJsonPrimitive() ? element.getAsString() : null;
-	}
-
-	private static List<String> stringList(JsonElement element) {
-		if (element == null || !element.isJsonArray()) return null;
-		List<String> out = new ArrayList<>();
-		for (JsonElement item : element.getAsJsonArray()) {
-			if (item.isJsonPrimitive() && item.getAsJsonPrimitive().isString()) out.add(item.getAsString());
-		}
-		return out;
 	}
 
 	private static void logDropped(JsonObject json, List<String> keys) {

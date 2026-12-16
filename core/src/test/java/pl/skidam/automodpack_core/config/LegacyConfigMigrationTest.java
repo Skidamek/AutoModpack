@@ -335,7 +335,7 @@ class LegacyConfigMigrationTest {
 	}
 
 	private Path server() {
-		return ConfigTestFixtures.server(dir);
+		return dir.resolve("server.toml");
 	}
 
 	private static ServerConfigFieldsV3 mappedGroup(String members) {

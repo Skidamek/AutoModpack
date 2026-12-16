@@ -174,7 +174,7 @@ class ConfigMigrationGoldenTest {
 	}
 
 	private Path server() {
-		return ConfigTestFixtures.server(dir);
+		return dir.resolve("server.toml");
 	}
 
 	private static final String V4_SERVER_JSON = """
