@@ -1,14 +1,18 @@
 package pl.skidam.automodpack_core.auth;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -28,6 +32,7 @@ import pl.skidam.automodpack_core.client.JoinSession;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -106,21 +111,61 @@ class JoinAndSecretsSafetyTest {
 
 	@Test
 	void stopPreventsSavesAndRevokesFromRevivingTheRefresher() throws Exception {
-		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(temporaryDirectory.resolve("secrets.json"));
+		Path file = temporaryDirectory.resolve("secrets.json");
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);
 		try {
 			store.stopRefresher();
-			assertFalse(store.isRefresherRunning());
 			String player = UUID.randomUUID().toString();
 			store.save(player, new Secrets.Secret("after-stop", now()), "alice");
-			assertFalse(store.isRefresherRunning(), "a save after stop must not revive the refresher");
+
+			String afterSave = "external-after-save";
+			Map<String, SecretsStore.IssuedSecret> document = new HashMap<>();
+			document.put(SecretsStore.hash("after-stop"), new SecretsStore.IssuedSecret(player, now(), "alice"));
+			document.put(
+					SecretsStore.hash(afterSave),
+					new SecretsStore.IssuedSecret(UUID.randomUUID().toString(), now(), "bob"));
+			writeExternalSecrets(file, document);
+			Thread.sleep(1_500);
+			assertNull(store.bySecret(afterSave), "a save after stop must not revive the refresher");
+
 			store.removeByPlayer(player);
-			assertFalse(store.isRefresherRunning(), "a revoke after stop must not revive the refresher");
+			assertNull(store.bySecret("after-stop"), "revoking removes the secret while the refresher stays stopped");
+
+			String afterRevoke = "external-after-revoke";
+			document.remove(SecretsStore.hash("after-stop"));
+			document.put(
+					SecretsStore.hash(afterRevoke),
+					new SecretsStore.IssuedSecret(UUID.randomUUID().toString(), now(), "carol"));
+			writeExternalSecrets(file, document);
+			Thread.sleep(1_500);
+			assertNull(store.bySecret(afterRevoke), "a revoke after stop must not revive the refresher");
 
 			store.startRefresher();
-			assertTrue(store.isRefresherRunning(), "an explicit hosting start still brings the refresher back");
+			awaitSecret(store, afterRevoke, "carol");
 		} finally {
 			store.stopRefresher();
 		}
+	}
+
+	private static void writeExternalSecrets(Path file, Map<String, SecretsStore.IssuedSecret> secrets)
+			throws IOException {
+		SecretsStore.SecretsFields fields = new SecretsStore.SecretsFields();
+		fields.secrets = new HashMap<>(secrets);
+		Files.writeString(file, ConfigTools.GSON.toJson(fields), StandardCharsets.UTF_8);
+	}
+
+	private static void awaitSecret(SecretsStore.SecretsCache store, String secret, String name)
+			throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_SECONDS);
+		while (System.nanoTime() < deadline) {
+			SecretsStore.IssuedSecret issued = store.bySecret(secret);
+			if (issued != null) {
+				assertEquals(name, issued.name());
+				return;
+			}
+			Thread.sleep(25);
+		}
+		throw new AssertionError("the shared document refresh never published " + secret);
 	}
 
 	private static long now() {

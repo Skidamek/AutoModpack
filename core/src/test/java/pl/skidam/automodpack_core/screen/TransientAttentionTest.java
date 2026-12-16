@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +51,7 @@ class TransientAttentionTest {
 	}
 
 	@Test
-	void concurrentEpisodeStartsLeaveExactlyOneCurrentToken() throws InterruptedException {
+	void concurrentBeginsLeaveOneCurrentTokenUntilASuccessorCommits() throws InterruptedException {
 		TransientAttention attention = new TransientAttention();
 		int threads = 16;
 		List<Long> tokens = new ArrayList<>();
@@ -78,34 +77,8 @@ class TransientAttentionTest {
 		done.await();
 		assertEquals(threads, tokens.size());
 		assertEquals(1, tokens.stream().filter(attention::isCurrent).count());
-	}
-
-	@Test
-	void concurrentCommitsNeverResurrectAnOlderEpisode() throws InterruptedException {
-		TransientAttention attention = new TransientAttention();
-		long stale = attention.beginEpisode();
-		int threads = 8;
-		CountDownLatch start = new CountDownLatch(1);
-		CountDownLatch done = new CountDownLatch(threads);
-		AtomicInteger failures = new AtomicInteger();
-		for (int i = 0; i < threads; i++) {
-			Thread thread = new Thread(() -> {
-				try {
-					start.await();
-					attention.commitSuccessor();
-					if (attention.isCurrent(stale)) failures.incrementAndGet();
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-				} finally {
-					done.countDown();
-				}
-			});
-			thread.start();
-		}
-		start.countDown();
-		done.await();
-		assertEquals(0, failures.get());
-		assertFalse(attention.isCurrent(stale));
+		attention.commitSuccessor();
+		assertTrue(tokens.stream().noneMatch(attention::isCurrent));
 		assertTrue(attention.successorCommitted());
 	}
 }

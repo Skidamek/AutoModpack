@@ -2,8 +2,10 @@ package pl.skidam.automodpack_core.storage;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static pl.skidam.automodpack_core.storage.OwnershipFixtures.hash;
+import static pl.skidam.automodpack_core.storage.OwnershipFixtures.location;
+import static pl.skidam.automodpack_core.storage.OwnershipFixtures.snapshotSeenBy;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
@@ -12,7 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.storage.DataRootResolver.Location;
-import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * The ownership receipts are what stops one instance deleting bytes another instance still references, so every
@@ -66,23 +67,4 @@ class SharedObjectOwnershipTest {
 				"a receipt is a complete statement of what the owner holds, not a growing log");
 	}
 
-	private static Set<String> snapshotSeenBy(Location location) throws Exception {
-		Set<String> seen = new HashSet<>();
-		SharedObjectOwnership.withGlobalReferences(location, "client", Set.of(), snapshot -> {
-			seen.addAll(snapshot);
-			return null;
-		});
-		return seen;
-	}
-
-	private static Location location(Path temp, String instance) {
-		Path root = temp.resolve("data");
-		Path instancePath = temp.resolve(instance);
-		return new Location(
-				root, HashUtils.sha1(instancePath.toString().getBytes(StandardCharsets.UTF_8)), instancePath);
-	}
-
-	private static String hash(String value) {
-		return HashUtils.sha1(value.getBytes(StandardCharsets.UTF_8));
-	}
 }

@@ -496,12 +496,16 @@ class AuthTest {
 	}
 
 	@Test
-	void unknownSecretsNeverTouchTheDocumentAndFreshSavesStayImmediate(@TempDir Path directory) {
-		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(directory.resolve("secrets.json"));
+	void unknownSecretsNeverTouchTheDocumentAndFreshSavesStayImmediate(@TempDir Path directory) throws Exception {
+		Path file = directory.resolve("secrets.json");
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);
 		try {
-			long reads = store.documentReads();
-			for (int i = 0; i < 1000; i++) assertNull(store.bySecret("bogus-" + i));
-			assertEquals(reads, store.documentReads(), "1000 unknown secrets must not read the document");
+			store.stopRefresher();
+			Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
+			try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+					FileLock ignored = channel.lock()) {
+				for (int i = 0; i < 1000; i++) assertNull(store.bySecret("bogus-" + i));
+			}
 			String secret = Secrets.generateSecret().secret();
 			String player = UUID.randomUUID().toString();
 			store.save(player, new Secrets.Secret(secret, now()), "alice");
@@ -521,7 +525,6 @@ class AuthTest {
 			String secret = Secrets.generateSecret().secret();
 			store.save(UUID.randomUUID().toString(), new Secrets.Secret(secret, now()), "alice");
 			store.stopRefresher();
-			long reads = store.documentReads();
 			Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
 			try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
 					FileLock ignored = channel.lock()) {
@@ -529,9 +532,6 @@ class AuthTest {
 				assertNotNull(
 						store.bySecret(secret),
 						"the snapshot still serves an issued secret while the document lock is held");
-				assertEquals(
-						reads, store.documentReads(),
-						"bySecret must not read the document or take its lock on the caller's thread");
 			}
 		} finally {
 			store.stopRefresher();
@@ -540,14 +540,34 @@ class AuthTest {
 
 	@Test
 	void theRefresherRunsOnItsOwnDaemonThreadRatherThanAnEventLoop(@TempDir Path directory) throws Exception {
-		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(directory.resolve("secrets.json"));
+		Path file = directory.resolve("secrets.json");
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);
 		try {
+			Thread refresher = null;
 			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-			while (store.refreshThreadName() == null && System.nanoTime() < deadline) Thread.sleep(25);
-			assertNotNull(store.refreshThreadName(), "the refresher never ran");
-			assertTrue(
-					store.refreshThreadName().startsWith("AutoModpack Secrets Refresher"), store.refreshThreadName());
-			assertFalse(store.refreshThreadName().contains("nioEventLoop"), store.refreshThreadName());
+			while (refresher == null && System.nanoTime() < deadline) {
+				for (Thread thread : Thread.getAllStackTraces().keySet()) {
+					if (thread.isAlive() && thread.getName().startsWith("AutoModpack Secrets Refresher")) {
+						refresher = thread;
+						break;
+					}
+				}
+				if (refresher == null) Thread.sleep(25);
+			}
+			assertNotNull(refresher, "the refresher thread never started");
+			assertTrue(refresher.isDaemon(), "the refresher must run on a daemon thread");
+			assertTrue(refresher.getName().startsWith("AutoModpack Secrets Refresher"), refresher.getName());
+
+			String external = "external-secret";
+			String player = UUID.randomUUID().toString();
+			Files.writeString(
+					file, "{\"secrets\":{\"" + SecretsStore.hash(external) + "\":{\"playerId\":\"" + player
+							+ "\",\"timestamp\":" + now() + ",\"name\":\"alice\"}}}",
+					StandardCharsets.UTF_8);
+			long refreshDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+			while (store.bySecret(external) == null && System.nanoTime() < refreshDeadline) Thread.sleep(25);
+			assertNotNull(
+					store.bySecret(external), "the refresher must publish a changed document from its own thread");
 		} finally {
 			store.stopRefresher();
 		}

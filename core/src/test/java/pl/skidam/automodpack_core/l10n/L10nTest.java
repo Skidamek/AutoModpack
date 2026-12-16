@@ -6,18 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,9 +25,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.text.L10n;
 
@@ -111,6 +104,8 @@ class L10nTest {
 
 	private static final Path LANG_DIRECTORY = Path.of("src/main/resources/assets/automodpack/lang");
 	private static final Set<String> SLAVIC_PLURAL_LANGUAGES = Set.of("pl_pl", "ru_ru", "szl", "uk_ua");
+	private static final Set<String> NO_CARDINAL_AGREEMENT = Set.of("zh_cn", "zh_tw", "ko_kr");
+	private static final List<String> PLURAL_SUFFIXES = List.of("one", "few", "many", "other");
 	/** A java-format placeholder and its optional positional index; '%%' is a literal percent, not an argument. */
 	private static final Pattern PLACEHOLDER = Pattern.compile("%(?:(\\d+)\\$)?[-#+ 0,(]*\\d*(?:\\.\\d+)?([a-zA-Z%])");
 
@@ -128,16 +123,11 @@ class L10nTest {
 	void everyBundledLocaleMirrorsTheEnglishKeysAndPlaceholderArity() throws IOException {
 		Path root = repoRoot();
 		Assumptions.assumeTrue(root != null, "run from the checkout root");
-		Map<String, Map<String, String>> locales = new TreeMap<>();
-		try (Stream<Path> files = Files.list(root.resolve(LANG_DIRECTORY))) {
-			for (Path file : files.filter(path -> path.getFileName().toString().endsWith(".json")).toList()) {
-				String fileName = file.getFileName().toString();
-				locales.put(fileName.substring(0, fileName.length() - ".json".length()), langEntries(file));
-			}
-		}
-		Map<String, String> english = locales.get("en_us");
+		LangCatalogFixture fixture = LangCatalogFixture.load();
+		Map<String, Map<String, String>> locales = fixture.locales();
+		Map<String, String> english = fixture.english();
 		assertNotNull(english, "en_us.json is the bundled fallback locale");
-		Set<String> pluralBases = pluralBases(english);
+		Set<String> pluralBases = fixture.pluralBases();
 
 		for (Map.Entry<String, Map<String, String>> locale : locales.entrySet()) {
 			String language = locale.getKey();
@@ -172,6 +162,10 @@ class L10nTest {
 				assertTrue(
 						used <= allowedArguments, () -> language + " key " + key + " uses argument " + used
 								+ " but en_us supplies " + allowedArguments + ": " + entry.getValue());
+				assertEquals(
+						LangCatalogFixture.formatArgumentCount(englishValue),
+						LangCatalogFixture.formatArgumentCount(entry.getValue()), () -> language + " key " + key
+								+ " changes the number of format arguments: " + entry.getValue());
 			}
 		}
 
@@ -194,10 +188,46 @@ class L10nTest {
 	}
 
 	@Test
+	void everyBundledLocaleShipsThePluralSuffixesItsLanguageNeeds() throws IOException {
+		Path root = repoRoot();
+		Assumptions.assumeTrue(root != null, "run from the checkout root");
+		LangCatalogFixture fixture = LangCatalogFixture.load();
+		Set<String> bases = fixture.pluralBases();
+		for (Map.Entry<String, Map<String, String>> locale : fixture.locales().entrySet()) {
+			String language = locale.getKey();
+			if (LangCatalogFixture.ENGLISH.equals(language)) continue;
+			Map<String, String> translated = locale.getValue();
+			Set<String> required = requiredPluralSuffixes(language);
+			List<String> missing = new ArrayList<>();
+			for (String base : bases) {
+				for (String suffix : required) {
+					if (!translated.containsKey(base + "." + suffix)) missing.add(base + "." + suffix);
+				}
+			}
+			List<String> interleaved = new ArrayList<>();
+			List<String> keys = List.copyOf(translated.keySet());
+			for (String base : bases) {
+				List<Integer> positions = new ArrayList<>();
+				for (int index = 0; index < keys.size(); index++) {
+					if (base.equals(pluralBaseOf(keys.get(index), bases))) positions.add(index);
+				}
+				if (!positions.isEmpty()
+						&& positions.get(positions.size() - 1) - positions.get(0) + 1 != positions.size()) {
+					interleaved.add(base);
+				}
+			}
+			assertTrue(
+					missing.isEmpty() && interleaved.isEmpty(),
+					() -> language + ".json plural keys violate CONTRIBUTING.md. Missing: " + missing
+							+ ". Families not kept together: " + interleaved);
+		}
+	}
+
+	@Test
 	void everyKeyInCodeResolvesFromTheBundledLangTable() throws IOException {
 		Path root = repoRoot();
 		Assumptions.assumeTrue(root != null, "run from the checkout root");
-		Map<String, String> english = englishKeys(root);
+		Map<String, String> english = LangCatalogFixture.load().english();
 		List<String> unresolved = keysInSources(root).stream()
 				.filter(key -> !NOT_LANG_KEYS.contains(key))
 				.filter(
@@ -242,29 +272,17 @@ class L10nTest {
 		return root;
 	}
 
-	private static Map<String, String> englishKeys(Path root) throws IOException {
-		return langEntries(root.resolve(LANG_DIRECTORY).resolve("en_us.json"));
+	private static Set<String> requiredPluralSuffixes(String locale) {
+		if (SLAVIC_PLURAL_LANGUAGES.contains(locale)) return Set.of("one", "few", "many", "other");
+		if (NO_CARDINAL_AGREEMENT.contains(locale)) return Set.of("other");
+		return Set.of("one", "other");
 	}
 
-	private static Map<String, String> langEntries(Path file) throws IOException {
-		try (InputStream input = Files.newInputStream(file)) {
-			JsonObject json = JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8))
-					.getAsJsonObject();
-			Map<String, String> keys = new HashMap<>();
-			for (var entry : json.entrySet()) keys.put(entry.getKey(), entry.getValue().getAsString());
-			return keys;
-		}
-	}
-
-	/** Keys translated through {@code UiFormat.plural}: an English one/other pair at the same base. */
-	private static Set<String> pluralBases(Map<String, String> english) {
-		Set<String> bases = new TreeSet<>();
-		for (String key : english.keySet()) {
-			if (!key.endsWith(".one")) continue;
-			String base = key.substring(0, key.length() - ".one".length());
-			if (english.containsKey(base + ".other")) bases.add(base);
-		}
-		return bases;
+	private static String pluralBaseOf(String key, Set<String> bases) {
+		int dot = key.lastIndexOf('.');
+		if (dot <= 0) return null;
+		String base = key.substring(0, dot);
+		return bases.contains(base) && PLURAL_SUFFIXES.contains(key.substring(dot + 1)) ? base : null;
 	}
 
 	private static String pluralBase(String key) {

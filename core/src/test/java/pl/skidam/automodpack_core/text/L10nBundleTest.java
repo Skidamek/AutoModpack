@@ -7,11 +7,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+
+import pl.skidam.automodpack_core.l10n.LangCatalogFixture;
 
 /** The packed build-time locale bundle must resolve every key exactly like the loose source JSON files. */
 class L10nBundleTest {
@@ -23,7 +26,8 @@ class L10nBundleTest {
 		Path bundle = root.resolve("build/generated/lang/assets/automodpack/lang.zst");
 		assertTrue(Files.isRegularFile(bundle), "Run :packLangBundle before this test: " + bundle);
 
-		L10n.Catalog loose = L10n.catalogFromLooseDirectory(langDirectory);
+		Map<String, Map<String, String>> locales = LangCatalogFixture.load().locales();
+		L10n.Catalog loose = new L10n.Catalog(Set.copyOf(locales.keySet()), locales, null);
 		L10n.Catalog packed;
 		try (InputStream input = Files.newInputStream(bundle)) {
 			packed = L10n.catalogFromBundle(input);

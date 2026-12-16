@@ -271,25 +271,6 @@ public final class L10n {
 		return decodeBundle(stream);
 	}
 
-	/** Package-private test entry point: load the same catalog shape from the loose JSON directory. */
-	static Catalog catalogFromLooseDirectory(Path directory) throws IOException {
-		TreeSet<String> shipped = new TreeSet<>();
-		Map<String, Map<String, String>> languages = new HashMap<>();
-		try (Stream<Path> files = Files.list(directory)) {
-			for (Path file : files.filter(path -> path.getFileName().toString().endsWith(LANGUAGE_FILE_SUFFIX))
-					.toList()) {
-				String fileName = file.getFileName().toString();
-				String code = fileName.substring(0, fileName.length() - LANGUAGE_FILE_SUFFIX.length())
-						.toLowerCase(Locale.ROOT);
-				try (InputStream stream = Files.newInputStream(file)) {
-					shipped.add(code);
-					languages.put(code, parseLoose(stream));
-				}
-			}
-		}
-		return new Catalog(Set.copyOf(shipped), Map.copyOf(languages), null);
-	}
-
 	/**
 	 * The language codes this jar bundles, listed once from the resource directory. The anchor is the fallback file,
 	 * which always exists, because a jar need not store its own directory entries. A classpath that cannot be listed

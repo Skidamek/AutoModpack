@@ -379,6 +379,14 @@ class LaunchSyncTest {
 		NEW_GENERATION {
 			@Override
 			void apply(World world, SelectedModpackTarget target) {}
+		},
+		POLICY_ONLY_GENERATION {
+			@Override
+			void apply(World world, SelectedModpackTarget target) {}
+		},
+		EDITABLE_DRIFT {
+			@Override
+			void apply(World world, SelectedModpackTarget target) {}
 		};
 
 		abstract void apply(World world, SelectedModpackTarget target) throws IOException;
@@ -386,11 +394,21 @@ class LaunchSyncTest {
 
 	static Stream<Arguments> verdicts() {
 		return Stream.of(
-				Arguments.of("a fresh instance needs the first install", false, State.UNCHANGED, true, true, true),
-				Arguments.of("an unchanged installed pack needs nothing", true, State.UNCHANGED, false, false, false),
-				Arguments.of("a damaged projection file needs work", true, State.DAMAGED_FILE, true, false, false),
-				Arguments.of("a missing projection needs work", true, State.MISSING_PROJECTION, true, false, true),
-				Arguments.of("a new generation needs work", true, State.NEW_GENERATION, true, false, false));
+				Arguments.of(
+						"a fresh instance needs the first install", false, State.UNCHANGED, true, true, true, false),
+				Arguments.of(
+						"an unchanged installed pack needs nothing", true, State.UNCHANGED, false, false, false, false),
+				Arguments
+						.of("a damaged projection file needs work", true, State.DAMAGED_FILE, true, false, false, true),
+				Arguments.of(
+						"a missing projection needs work", true, State.MISSING_PROJECTION, true, false, true, false),
+				Arguments.of("a new generation needs work", true, State.NEW_GENERATION, true, false, false, false),
+				Arguments.of(
+						"a republish that changes none of this client's files commits silently", true,
+						State.POLICY_ONLY_GENERATION, true, false, false, true),
+				Arguments.of(
+						"an editable drift needs no work and is not silent", true, State.EDITABLE_DRIFT, false, false,
+						false, false));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -401,13 +419,25 @@ class LaunchSyncTest {
 			State state,
 			boolean needsWork,
 			boolean firstInstall,
-			boolean projectionMissing) throws Exception {
+			boolean projectionMissing,
+			boolean silentCorrection) throws Exception {
 		World world = world();
-		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
+		SelectedModpackTarget target = state == State.EDITABLE_DRIFT
+				? target(world, null, files(CONFIG, "editable"), "1.20.1", true)
+				: target(world, null, files(CONFIG, "base"), "1.20.1");
 		if (installed) world.client().apply(target);
-		state.apply(world, target);
 		if (state == State.NEW_GENERATION) {
 			target = target(world, target, files(CONFIG, "base", ADDED, "added"), "1.20.1");
+		} else if (state == State.POLICY_ONLY_GENERATION) {
+			String basePolicy = target.document().policySha1();
+			target = TestPacks.generation(
+					world.storage(), PACK, "fabric", "0.16.0", "1.20.1", files(CONFIG, "base"), Set.of(), target,
+					target.document().createdAt().plusSeconds(1), "renamed");
+			assertNotEquals(basePolicy, target.document().policySha1());
+		} else if (state == State.EDITABLE_DRIFT) {
+			world.client().write(CONFIG, "player edit");
+		} else {
+			state.apply(world, target);
 		}
 
 		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
@@ -415,6 +445,7 @@ class LaunchSyncTest {
 		assertEquals(needsWork, verdict.needsWork(), name);
 		assertEquals(firstInstall, verdict.firstInstall(), name);
 		assertEquals(projectionMissing, verdict.activeProjectionMissing(), name);
+		assertEquals(silentCorrection, verdict.silentCorrection(), name);
 	}
 
 	@Test

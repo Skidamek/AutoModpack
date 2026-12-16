@@ -1,30 +1,20 @@
 package pl.skidam.automodpack_core.storage;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static pl.skidam.automodpack_core.storage.OwnershipFixtures.hash;
+import static pl.skidam.automodpack_core.storage.OwnershipFixtures.location;
+import static pl.skidam.automodpack_core.storage.OwnershipFixtures.snapshotSeenBy;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyStore;
-import java.security.MessageDigest;
-import java.security.cert.CertificateException;
-import java.security.cert.X509Certificate;
-import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.Set;
-
-import javax.net.ssl.X509ExtendedTrustManager;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.protocol.NetUtils;
-import pl.skidam.automodpack_core.protocol.OneCrl;
-import pl.skidam.automodpack_core.protocol.Trust;
 import pl.skidam.automodpack_core.storage.DataRootResolver.Location;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -96,58 +86,6 @@ class OwnershipLeaseTest {
 
 		assertFalse(Files.exists(lease), "a lease whose process is gone must not pin bytes forever");
 		assertFalse(seen.contains(stale));
-	}
-
-	@Test
-	void oneCrlGenerationAdvancesAndTheTrustManagerKeepsRejectingABlockedCertificate() throws Exception {
-		Trust.start();
-		X509Certificate certificate = NetUtils.selfSign(NetUtils.generateKeyPair());
-		KeyStore anchors = KeyStore.getInstance(KeyStore.getDefaultType());
-		anchors.load(null, null);
-		anchors.setCertificateEntry("lease-test-anchor", certificate);
-		X509ExtendedTrustManager manager = Trust.trustManager(anchors);
-		assertDoesNotThrow(() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
-
-		String spki = HexFormat.of()
-				.formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getPublicKey().getEncoded()));
-		long before = OneCrl.generation();
-		try {
-			OneCrl.applyFeed(Set.of(), Set.of(spki));
-			assertTrue(OneCrl.generation() > before, "applying a blocked set advances the generation");
-			CertificateException rejected = assertThrows(
-					CertificateException.class,
-					() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
-			assertTrue(rejected.getMessage().contains("OneCRL"), rejected::toString);
-			assertThrows(
-					CertificateException.class,
-					() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"),
-					"the same manager must reject on the cached handshake path too");
-		} finally {
-			OneCrl.applyFeed(Set.of(), Set.of());
-		}
-		assertDoesNotThrow(
-				() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"),
-				"the memoized anchors refresh when the blocked set changes");
-	}
-
-	private static Set<String> snapshotSeenBy(Location location) throws Exception {
-		Set<String> seen = new HashSet<>();
-		SharedObjectOwnership.withGlobalReferences(location, "client", Set.of(), snapshot -> {
-			seen.addAll(snapshot);
-			return null;
-		});
-		return seen;
-	}
-
-	private static Location location(Path temporaryDirectory, String instance) {
-		Path root = temporaryDirectory.resolve("data");
-		Path instancePath = temporaryDirectory.resolve(instance);
-		return new Location(
-				root, HashUtils.sha1(instancePath.toString().getBytes(StandardCharsets.UTF_8)), instancePath);
-	}
-
-	private static String hash(String value) {
-		return HashUtils.sha1(value.getBytes(StandardCharsets.UTF_8));
 	}
 
 	private static long deadPid() {

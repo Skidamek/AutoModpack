@@ -18,7 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -105,8 +104,6 @@ public class SecretsStore {
 		private volatile DocumentStamp stamp = DocumentStamp.ABSENT;
 		private volatile ScheduledExecutorService refresher;
 		private volatile boolean stopped;
-		private volatile String refreshThreadName;
-		private final AtomicLong documentReads = new AtomicLong();
 		private final Path file;
 		private final Durable.Rebuildable<SecretsFields> document;
 
@@ -124,16 +121,6 @@ public class SecretsStore {
 						e);
 			}
 			startRefresher();
-		}
-
-		/** How many times this cache read the secrets document, a direct measure of the reload traffic it causes. */
-		long documentReads() {
-			return documentReads.get();
-		}
-
-		/** The thread that last ran the refresher, so a test can prove the disk work never lands on an event loop. */
-		String refreshThreadName() {
-			return refreshThreadName;
 		}
 
 		/**
@@ -208,14 +195,8 @@ public class SecretsStore {
 			if (executor != null) executor.shutdownNow();
 		}
 
-		/** Whether the refresher daemon is currently running, so a test can prove a stopped store stays stopped. */
-		boolean isRefresherRunning() {
-			return refresher != null;
-		}
-
 		/** One refresh pass: stat first, and only take the lock and read when the document actually changed. */
 		private void refresh() {
-			refreshThreadName = Thread.currentThread().getName();
 			try {
 				if (stamp.matches(DocumentStamp.read(file))) return;
 				synchronized (this) {
@@ -248,7 +229,6 @@ public class SecretsStore {
 		}
 
 		private Map<String, IssuedSecret> readSecrets() {
-			documentReads.incrementAndGet();
 			try {
 				return new ConcurrentHashMap<>(
 						document.readUnlocked().map(fields -> fields.secrets).orElseGet(Map::of));

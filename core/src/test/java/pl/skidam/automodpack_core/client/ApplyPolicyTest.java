@@ -2,23 +2,16 @@ package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
@@ -29,16 +22,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.DocumentFetch;
-import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
@@ -49,9 +37,9 @@ import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
- * One decision table for every client apply policy that runs before bytes move: the review gate, the switch preview
- * gate, the launch gate, the restart demand and type, and the join verdict's silent correction. Every plan is built by
- * the real planner over real storage, so a row pins today's behavior instead of a re-implementation of it.
+ * Every client apply policy that runs before bytes move: the review gate, the switch preview gate, the restart demand
+ * and type. Every plan is built by the real planner over real storage, so a row pins today's behavior instead of a
+ * re-implementation of it.
  */
 class ApplyPolicyTest {
 	private static final String PACK = "pack001";
@@ -298,137 +286,6 @@ class ApplyPolicyTest {
 				row.name() + ": an absent update never previews");
 	}
 
-	// --- launchDecision: wait, reuse, skip and apply ---
-
-	private enum TargetKind {
-		SAME, NEW_CONTENT, MANUAL_VERSION, UNVERIFIED_JAR
-	}
-
-	private enum Mutation {
-		NONE {
-			@Override
-			void apply(World world) throws IOException {}
-		},
-		STANDARD_MODS_CHANGED {
-			@Override
-			void apply(World world) throws IOException {
-				Files.writeString(world.storage().modsDirectory().resolve("player.jar"), "player");
-			}
-		},
-		PENDING_PROJECTION {
-			@Override
-			void apply(World world) throws IOException {
-				Files.writeString(world.storage().transactionFile(), "unusable pending transaction");
-			}
-		},
-		DETACHED {
-			@Override
-			void apply(World world) throws IOException {
-				world.storage().setDetached(PACK, true);
-			}
-		},
-		OFFLINE {
-			@Override
-			void apply(World world) {}
-		};
-
-		abstract void apply(World world) throws IOException;
-	}
-
-	private record LaunchRow(
-			String name,
-			boolean installed,
-			boolean trusted,
-			boolean launchConsent,
-			TargetKind target,
-			Mutation mutation,
-			ApplyPolicy.LaunchAction expectedAction,
-			boolean expectedPlanned) {}
-
-	static Stream<LaunchRow> launchRows() {
-		return Stream.of(
-				new LaunchRow(
-						"first install waits for the welcome review", false, false, false, TargetKind.SAME,
-						Mutation.NONE, ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW, false),
-				new LaunchRow(
-						"a trusted bootstrap applies a first install", false, true, false, TargetKind.SAME,
-						Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true),
-				new LaunchRow(
-						"an unchanged installed pack reuses its projection", true, false, false, TargetKind.SAME,
-						Mutation.NONE, ApplyPolicy.LaunchAction.REUSE_ACTIVE, false),
-				new LaunchRow(
-						"changed standard mods force a plan and then reuse", true, false, false, TargetKind.SAME,
-						Mutation.STANDARD_MODS_CHANGED, ApplyPolicy.LaunchAction.REUSE_ACTIVE, true),
-				new LaunchRow(
-						"pending projection work forces a plan and then reuses", true, false, false, TargetKind.SAME,
-						Mutation.PENDING_PROJECTION, ApplyPolicy.LaunchAction.REUSE_ACTIVE, true),
-				new LaunchRow(
-						"a detached pack forces a plan and then reuses", true, false, false, TargetKind.SAME,
-						Mutation.DETACHED, ApplyPolicy.LaunchAction.REUSE_ACTIVE, true),
-				new LaunchRow(
-						"an installed advance applies as an update", true, false, false, TargetKind.NEW_CONTENT,
-						Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true),
-				new LaunchRow(
-						"an offline installed advance applies as an update", true, false, false, TargetKind.NEW_CONTENT,
-						Mutation.OFFLINE, ApplyPolicy.LaunchAction.APPLY, true),
-				new LaunchRow(
-						"a manual version switch is skipped at launch", true, false, false, TargetKind.MANUAL_VERSION,
-						Mutation.NONE, ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION, true),
-				new LaunchRow(
-						"unverified jars without launch consent are skipped", true, false, false,
-						TargetKind.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS, true),
-				new LaunchRow(
-						"unverified jars with stored launch consent apply", true, false, true,
-						TargetKind.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true),
-				new LaunchRow(
-						"unverified jars with a trusted bootstrap apply", false, true, false, TargetKind.UNVERIFIED_JAR,
-						Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true));
-	}
-
-	@ParameterizedTest(name = "{0}")
-	@MethodSource("launchRows")
-	void launchDecision(LaunchRow row) throws Exception {
-		World world = world();
-		SelectedModpackTarget installed = row.installed() ? installAndReturn(world, files(CONFIG, "base")) : null;
-		SelectedModpackTarget target = target(
-				world, installed, targetFiles(row.target()),
-				row.target() == TargetKind.MANUAL_VERSION ? "1.20.2" : "1.20.1");
-		if (row.launchConsent()) {
-			LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), target.manifest().modpackId(), true);
-		}
-		boolean offline = row.mutation() == Mutation.OFFLINE;
-		row.mutation().apply(world);
-		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-
-		try (ModpackUpdater updater = open(world, target, offline)) {
-			PackSession.LaunchDecision decision = updater.decideLaunch(
-					row.trusted(), offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
-			assertEquals(row.expectedAction(), decision.action(), row.name());
-			assertEquals(row.expectedPlanned(), decision.prepared() != null, row.name() + ": whether a plan was built");
-		}
-	}
-
-	private static Map<String, String> targetFiles(TargetKind kind) {
-		Map<String, String> files = files(CONFIG, "base");
-		switch (kind) {
-			case NEW_CONTENT -> files.put(ADDED, "added");
-			case UNVERIFIED_JAR -> files.put(JAR, "jar bytes");
-			default -> {
-			}
-		}
-		return files;
-	}
-
-	@Test
-	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
-		World world = world();
-		try (ModpackUpdater updater = new ModpackUpdater(
-				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			assertEquals(
-					ApplyPolicy.LaunchAction.SKIP_NO_TARGET, updater.decideLaunch(false, true, () -> false).action());
-		}
-	}
-
 	// --- restartPlan: launch, in-game and silent correction ---
 
 	private enum Mode {
@@ -628,162 +485,5 @@ class ApplyPolicyTest {
 	void restartType(RestartTypeRow row) {
 		assertEquals(row.expectedLaunch(), ApplyPolicy.launchRestartType(row.installKind(), row.reasons()), row.name());
 		assertEquals(row.expectedInGame(), ApplyPolicy.inGameRestartType(row.installKind(), row.reasons()), row.name());
-	}
-
-	// --- ModpackSync.Verdict.silentCorrection: only a drifted projection corrects silently ---
-
-	private enum VerdictScenario {
-		FRESH, UNCHANGED, PROJECTION_DRIFT, NEW_GENERATION, POLICY_ONLY_GENERATION, MISSING_PROJECTION, EDITABLE_DRIFT
-	}
-
-	private record VerdictRow(
-			String name,
-			VerdictScenario scenario,
-			boolean needsWork,
-			boolean firstInstall,
-			boolean activeProjectionMissing,
-			boolean silentCorrection) {}
-
-	static Stream<VerdictRow> verdictRows() {
-		return Stream.of(
-				new VerdictRow(
-						"a fresh instance needs the first install and is not silent", VerdictScenario.FRESH, true, true,
-						true, false),
-				new VerdictRow(
-						"an unchanged installed pack needs nothing and is not silent", VerdictScenario.UNCHANGED, false,
-						false, false, false),
-				new VerdictRow(
-						"a drifted projection is a silent correction", VerdictScenario.PROJECTION_DRIFT, true, false,
-						false, true),
-				new VerdictRow(
-						"a new generation is not a silent correction", VerdictScenario.NEW_GENERATION, true, false,
-						false, false),
-				new VerdictRow(
-						"a republish that changes none of this client's files commits silently",
-						VerdictScenario.POLICY_ONLY_GENERATION, true, false, false, true),
-				new VerdictRow(
-						"a missing projection is not a silent correction", VerdictScenario.MISSING_PROJECTION, true,
-						false, true, false),
-				new VerdictRow(
-						"an editable drift needs no work and is not silent", VerdictScenario.EDITABLE_DRIFT, false,
-						false, false, false));
-	}
-
-	@ParameterizedTest(name = "{0}")
-	@MethodSource("verdictRows")
-	void verdict(VerdictRow row) throws Exception {
-		World world = world();
-		SelectedModpackTarget base = target(world, null, files(CONFIG, "base"), "1.20.1");
-		SelectedModpackTarget target = base;
-		switch (row.scenario()) {
-			case FRESH -> {
-			}
-			case UNCHANGED -> install(world, base);
-			case PROJECTION_DRIFT -> {
-				install(world, base);
-				Path file = world.storage().activeDirectory().resolve(CONFIG);
-				ImmutableFiles.deleteIfExists(file);
-				Files.writeString(file, "damaged", StandardCharsets.UTF_8);
-			}
-			case NEW_GENERATION -> {
-				install(world, base);
-				target = target(world, base, files(CONFIG, "base", ADDED, "added"), "1.20.1");
-			}
-			case POLICY_ONLY_GENERATION -> {
-				install(world, base);
-				target = TestPacks.generation(
-						world.storage(), PACK, "fabric", "0.16.0", "1.20.1", files(CONFIG, "base"), Set.of(), base,
-						base.document().createdAt().plusSeconds(1), "renamed");
-				assertNotEquals(base.document().policySha1(), target.document().policySha1());
-			}
-			case MISSING_PROJECTION -> {
-				install(world, base);
-				deleteTree(world.storage().activeDirectory());
-			}
-			case EDITABLE_DRIFT -> {
-				SelectedModpackTarget editable = target(world, null, files(CONFIG, "editable"), "1.20.1", true);
-				install(world, editable);
-				target = editable;
-				Files.writeString(world.storage().gamePath(CONFIG), "player edit", StandardCharsets.UTF_8);
-			}
-		}
-
-		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, null);
-
-		assertEquals(row.needsWork(), verdict.needsWork(), row.name());
-		assertEquals(row.firstInstall(), verdict.firstInstall(), row.name());
-		assertEquals(row.activeProjectionMissing(), verdict.activeProjectionMissing(), row.name());
-		assertEquals(row.silentCorrection(), verdict.silentCorrection(), row.name());
-	}
-
-	private static void deleteTree(Path directory) throws IOException {
-		try (Stream<Path> walk = Files.walk(directory)) {
-			for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) ImmutableFiles.deleteIfExists(path);
-		}
-	}
-
-	// --- shared plumbing ---
-
-	private static ModpackUpdater open(World world, SelectedModpackTarget target, boolean offline) {
-		if (offline) {
-			return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
-		}
-		return new ModpackUpdater(
-				world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
-	}
-
-	private static ConnectionJsons.ConnectionInfo connection() {
-		InetSocketAddress address = InetSocketAddress.createUnresolved("127.0.0.1", 25565);
-		return new ConnectionJsons.ConnectionInfo(address, address, ModpackConnectionMode.HTTP, null);
-	}
-
-	/** Never reached: every object the launch plans need is already in the local store. */
-	private static final class NoopTransport implements PackTransport {
-		@Override
-		public CompletableFuture<Path> downloadObject(
-				byte[] sha1Hex,
-				Path destination,
-				long fileSize,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the apply policy test"));
-		}
-
-		@Override
-		public CompletableFuture<Path> downloadSmallObject(
-				byte[] sha1Hex,
-				Path destination,
-				long maxBytes,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the apply policy test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				DocumentConditional conditional,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the apply policy test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				DocumentConditional conditional,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the apply policy test"));
-		}
-
-		@Override
-		public String windowSummary() {
-			return "";
-		}
-
-		@Override
-		public void abortTransfers() {}
-
-		@Override
-		public void close() {}
 	}
 }

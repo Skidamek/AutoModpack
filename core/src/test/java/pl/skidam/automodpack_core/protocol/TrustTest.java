@@ -326,6 +326,34 @@ class TrustTest {
 	}
 
 	@Test
+	void oneCrlGenerationAdvancesAndTheTrustManagerKeepsRejectingABlockedCertificate() throws Exception {
+		X509Certificate certificate = NetUtils.selfSign(NetUtils.generateKeyPair());
+		var manager = Trust.trustManager(trusting(certificate));
+		assertDoesNotThrow(() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
+
+		String spki = HexFormat.of()
+				.formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getPublicKey().getEncoded()));
+		long before = OneCrl.generation();
+		try {
+			OneCrl.applyFeed(Set.of(), Set.of(spki));
+			assertTrue(OneCrl.generation() > before, "applying a blocked set advances the generation");
+			CertificateException rejected = assertThrows(
+					CertificateException.class,
+					() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
+			assertTrue(rejected.getMessage().contains("OneCRL"), rejected::toString);
+			assertThrows(
+					CertificateException.class,
+					() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"),
+					"the same manager must reject on the cached handshake path too");
+		} finally {
+			OneCrl.applyFeed(Set.of(), Set.of());
+		}
+		assertDoesNotThrow(
+				() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"),
+				"the memoized anchors refresh when the blocked set changes");
+	}
+
+	@Test
 	void aCompromisedIntermediateNeverCountsAsACaVouch() throws Exception {
 		X509Certificate certificate = pem(EM_OV_TLS_CA_G3C_PEM);
 		var trust = new CustomizableTrustManager.SessionTrust("origin.example:25565", null);

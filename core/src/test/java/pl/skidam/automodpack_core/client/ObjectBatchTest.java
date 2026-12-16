@@ -198,10 +198,10 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			assertEquals(DownloadManager.FailureCategory.REMOTE_SOURCE, task.lastFailureCategory);
 			assertFalse(Files.exists(layout.objectFile(sha1)), "unverified bytes never appear under a hash name");
 			assertNull(task.partialFile, "a mismatched partial is dropped so the retry starts from zero");
+			assertEquals(0, batch.size(), "nothing unverified is held for the store");
+			assertEquals(List.of(), stagingLeftovers(layout));
 		}
-		assertEquals(0, batch.size(), "nothing unverified is held for the store");
 		assertEquals(List.of(), staged(layout));
-		assertEquals(List.of(), stagingLeftovers(layout));
 	}
 
 	@Test
@@ -370,26 +370,6 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 				assertEquals(List.of(), batch.flush(), "the held object reached the store");
 				assertPublished(layout, sha1, data, cache);
 			}
-		}
-	}
-
-	@Test
-	void mismatchedBytesAreNeverPublishedAndLeaveNothingBehind() throws Exception {
-		DataRootResolver.Layout layout = layout();
-		ObjectBatch batch = new ObjectBatch(layout);
-		for (int size : new int[]{4096, NetUtils.WIRE_CHUNK_BYTES * 2 + 1}) {
-			byte[] advertised = bytes(size, 10 + size);
-			byte[] received = advertised.clone();
-			received[size - 1] ^= 1;
-			String sha1 = HashUtils.sha1(advertised);
-			QueuedDownload task = objectTask(sha1, size);
-			Path partial = stagePartial(batch, task, received);
-			assertFalse(batch.promote(task, partial), "size " + size);
-			assertEquals(0, batch.size(), "nothing unverified is held for the store");
-			assertEquals(DownloadManager.FailureCategory.REMOTE_SOURCE, task.lastFailureCategory);
-			assertFalse(Files.exists(layout.objectFile(sha1)), "unverified bytes never appear under a hash name");
-			assertNull(task.partialFile, "a mismatched partial is dropped so the retry starts from zero");
-			assertEquals(List.of(), stagingLeftovers(layout));
 		}
 	}
 
