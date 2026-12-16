@@ -171,8 +171,9 @@ public final class ModpackSync {
 		if (stored == null || stored.connectionMode == null || stored.origin == null || stored.endpoint == null) {
 			return null;
 		}
+		ConnectionJsons.CertificateTrustEntry pin = OriginTrustStore.get(storage, stored.origin);
 		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
-				stored.origin, stored.endpoint, stored.connectionMode, OriginTrustStore.getFingerprint(stored.origin));
+				stored.origin, stored.endpoint, stored.connectionMode, pin == null ? null : pin.fingerprint);
 		connection.expectedSigningFingerprint = OriginTrustStore.signingFingerprint(storage, stored.origin);
 		connection.marker = stored.marker;
 		stored.approvedOrigins().forEach(connection::approveOrigin);

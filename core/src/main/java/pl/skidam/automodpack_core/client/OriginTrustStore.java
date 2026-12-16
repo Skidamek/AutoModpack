@@ -137,13 +137,9 @@ public final class OriginTrustStore {
 		}
 	}
 
-	public static synchronized String getFingerprint(InetSocketAddress origin) {
-		ConnectionJsons.CertificateTrustEntry entry = get(origin);
-		return entry == null ? null : entry.fingerprint;
-	}
-
 	public static synchronized boolean matches(InetSocketAddress origin, String fingerprint) {
-		return Objects.equals(getFingerprint(origin), fingerprint);
+		ConnectionJsons.CertificateTrustEntry entry = get(origin);
+		return Objects.equals(entry == null ? null : entry.fingerprint, fingerprint);
 	}
 
 	/** The origin's pinned Server fingerprint, or null. */
