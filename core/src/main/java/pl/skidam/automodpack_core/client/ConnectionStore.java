@@ -13,7 +13,6 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
-import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.net.AddressHelpers;
@@ -28,24 +27,17 @@ public final class ConnectionStore {
 
 	public static ConnectionJsons.ConnectionRecordFields read(ClientStorage storage, String modpackId)
 			throws IOException {
-		Durable.Unique<ConnectionJsons.ConnectionRecordFields> document = document(storage, modpackId);
-		return FileLocks.withLock(
-				document.lockPath(),
-				() -> document.readUnlocked().orElseGet(ConnectionJsons.ConnectionRecordFields::new));
+		return document(storage, modpackId).read().orElseGet(ConnectionJsons.ConnectionRecordFields::new);
 	}
 
 	public static void update(
 			ClientStorage storage,
 			String modpackId,
 			Consumer<ConnectionJsons.ConnectionRecordFields> update) throws IOException {
-		Durable.Unique<ConnectionJsons.ConnectionRecordFields> document = document(storage, modpackId);
-		FileLocks.withLock(document.lockPath(), () -> {
-			ConnectionJsons.ConnectionRecordFields fields = document.readUnlocked()
-					.orElseGet(ConnectionJsons.ConnectionRecordFields::new);
+		document(storage, modpackId).updateIf(ConnectionJsons.ConnectionRecordFields::new, fields -> {
 			if (fields.secrets == null) fields.secrets = new HashMap<>();
 			update.accept(fields);
-			document.writeUnlocked(fields);
-			return null;
+			return true;
 		});
 	}
 

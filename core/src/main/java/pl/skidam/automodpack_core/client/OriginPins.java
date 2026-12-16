@@ -4,10 +4,8 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.HashMap;
 import java.util.Objects;
-import java.util.function.Function;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
-import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.ManualVerify;
@@ -27,9 +25,8 @@ public final class OriginPins {
 	public static ConnectionJsons.SignerTrustEntry signer(ClientStorage storage, InetSocketAddress origin)
 			throws IOException {
 		if (origin == null) return null;
-		Durable.Unique<ConnectionJsons.KnownSignersFields> document = document(storage);
-		return FileLocks.withLock(
-				document.lockPath(), () -> readUnlocked(document).hosts.get(AddressHelpers.formatAddress(origin)));
+		return document(storage).read().orElseGet(ConnectionJsons.KnownSignersFields::new).hosts
+				.get(AddressHelpers.formatAddress(origin));
 	}
 
 	/** The origin's pinned Server fingerprint, or null. */
@@ -48,7 +45,7 @@ public final class OriginPins {
 		ConnectionJsons.SignerTrustEntry entry = new ConnectionJsons.SignerTrustEntry(
 				NetUtils.normalizeFingerprint(fingerprint), HybridPublicKey.SUITE, reason.name());
 		String key = AddressHelpers.formatAddress(origin);
-		mutate(storage, fields -> {
+		document(storage).updateIf(ConnectionJsons.KnownSignersFields::new, fields -> {
 			ConnectionJsons.SignerTrustEntry existing = fields.hosts.put(key, entry);
 			return existing == null || !Objects.equals(existing.fingerprint, entry.fingerprint)
 					|| !Objects.equals(existing.suite, entry.suite) || !Objects.equals(existing.reason, entry.reason);
@@ -95,23 +92,9 @@ public final class OriginPins {
 
 	private static void removeSigner(ClientStorage storage, InetSocketAddress origin) throws IOException {
 		if (origin == null) return;
-		mutate(storage, fields -> fields.hosts.remove(AddressHelpers.formatAddress(origin)) != null);
-	}
-
-	private static void mutate(ClientStorage storage, Function<ConnectionJsons.KnownSignersFields, Boolean> change)
-			throws IOException {
-		Durable.Unique<ConnectionJsons.KnownSignersFields> document = document(storage);
-		FileLocks.withLock(document.lockPath(), () -> {
-			ConnectionJsons.KnownSignersFields fields = readUnlocked(document);
-			if (!change.apply(fields)) return null;
-			document.writeUnlocked(fields);
-			return null;
-		});
-	}
-
-	private static ConnectionJsons.KnownSignersFields readUnlocked(
-			Durable.Unique<ConnectionJsons.KnownSignersFields> document) throws IOException {
-		return document.readUnlocked().orElseGet(ConnectionJsons.KnownSignersFields::new);
+		document(storage).updateIf(
+				ConnectionJsons.KnownSignersFields::new,
+				fields -> fields.hosts.remove(AddressHelpers.formatAddress(origin)) != null);
 	}
 
 	private static Durable.Unique<ConnectionJsons.KnownSignersFields> document(ClientStorage storage) {

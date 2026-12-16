@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import com.google.gson.Gson;
@@ -155,6 +157,17 @@ public final class Durable {
 		public void write(T value) throws IOException {
 			FileLocks.withLock(lockPath, () -> {
 				writeUnlocked(value);
+				return null;
+			});
+		}
+
+		/** Reads, lets {@code change} mutate the current or supplied default value, and writes back only when it reports a change. */
+		public void updateIf(Supplier<T> defaultSupplier, Predicate<T> change) throws IOException {
+			Objects.requireNonNull(defaultSupplier, "defaultSupplier");
+			Objects.requireNonNull(change, "change");
+			FileLocks.withLock(lockPath, () -> {
+				T current = readUnlocked().orElseGet(defaultSupplier);
+				if (change.test(current)) writeUnlocked(current);
 				return null;
 			});
 		}
