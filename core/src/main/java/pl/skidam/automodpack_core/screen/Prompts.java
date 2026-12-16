@@ -224,31 +224,10 @@ public final class Prompts {
 		String presented = presentedFingerprint == null ? "" : presentedFingerprint;
 		String copy = "Origin: " + originText + "\nExpected fingerprint: " + expected + "\nPresented fingerprint: "
 				+ presented;
-		return base(Kind.PIN_MISMATCH, Text.of("automodpack.pinMismatch.title"), Tone.CRITICAL)
-				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.MUTED, false)))
-				.body(
-						List.of(
-								Paragraph.block(Text.of("automodpack.pinMismatch.happened"), Tone.NORMAL),
-								Paragraph
-										.block(fingerprintLine("automodpack.pinMismatch.pinned", expected), Tone.MUTED),
-								Paragraph.line(
-										fingerprintLine("automodpack.pinMismatch.presented", presented), Tone.MUTED),
-								Paragraph.block(Text.of("automodpack.pinMismatch.meaning"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.pinMismatch.do"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.pinMismatch.dont"), Tone.DANGER)))
-				.rows(
-						List.of(
-								ActionRow.auxiliary(
-										Action.copy(Text.of("automodpack.error.copyDetails")),
-										Action.openUri(
-												Text.of("automodpack.learnmore"),
-												SECURITY_DOCS_URL + "#certificate-mismatch")),
-								ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK))))
-				.closeAnswer(BACK)
-				.copyText(copy)
-				.parentAnswers(Set.of(BACK))
-				.returnTarget(returnTarget(destination))
-				.build();
+		return mismatch(
+				"automodpack.pinMismatch.title", "automodpack.pinMismatch", "automodpack.pinMismatch.dont", originText,
+				expected, fingerprintLine("automodpack.pinMismatch.presented", presented), copy,
+				"#certificate-mismatch", destination);
 	}
 
 	/**
@@ -270,24 +249,37 @@ public final class Prompts {
 				: fingerprintLine("automodpack.identityMismatch.presented", presentedFingerprint);
 		String copy = "Origin: " + originText + "\nExpected Server fingerprint: " + expected
 				+ "\nPresented Server fingerprint: " + (presentedFingerprint == null ? "none" : presentedFingerprint);
-		return base(Kind.PIN_MISMATCH, Text.of("automodpack.identityMismatch.title"), Tone.CRITICAL)
+		return mismatch(
+				"automodpack.identityMismatch.title", "automodpack.identityMismatch", "automodpack.pinMismatch.dont",
+				originText, expected, presented, copy, "#server-identity-mismatch", destination);
+	}
+
+	private static Prompt mismatch(
+			String titleKey,
+			String bodyPrefix,
+			String dontKey,
+			String originText,
+			String expected,
+			Line presented,
+			String copy,
+			String docsAnchor,
+			FailureDestination destination) {
+		return base(Kind.PIN_MISMATCH, Text.of(titleKey), Tone.CRITICAL)
 				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.MUTED, false)))
 				.body(
 						List.of(
-								Paragraph.block(Text.of("automodpack.identityMismatch.happened"), Tone.NORMAL),
-								Paragraph.block(
-										fingerprintLine("automodpack.identityMismatch.pinned", expected), Tone.MUTED),
+								Paragraph.block(Text.of(bodyPrefix + ".happened"), Tone.NORMAL),
+								Paragraph.block(fingerprintLine(bodyPrefix + ".pinned", expected), Tone.MUTED),
 								Paragraph.line(presented, Tone.MUTED),
-								Paragraph.block(Text.of("automodpack.identityMismatch.meaning"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.identityMismatch.do"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.pinMismatch.dont"), Tone.DANGER)))
+								Paragraph.block(Text.of(bodyPrefix + ".meaning"), Tone.NORMAL),
+								Paragraph.block(Text.of(bodyPrefix + ".do"), Tone.NORMAL),
+								Paragraph.block(Text.of(dontKey), Tone.DANGER)))
 				.rows(
 						List.of(
 								ActionRow.auxiliary(
 										Action.copy(Text.of("automodpack.error.copyDetails")),
 										Action.openUri(
-												Text.of("automodpack.learnmore"),
-												SECURITY_DOCS_URL + "#server-identity-mismatch")),
+												Text.of("automodpack.learnmore"), SECURITY_DOCS_URL + docsAnchor)),
 								ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK))))
 				.closeAnswer(BACK)
 				.copyText(copy)
