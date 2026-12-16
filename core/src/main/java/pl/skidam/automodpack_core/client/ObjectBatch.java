@@ -79,7 +79,8 @@ final class ObjectBatch {
 	private static final long MAX_ASYNC_FORCE_BYTES = 64L << 20;
 	// Receipt, 256 CAS shard directories forced: Linux NVMe 1 worker 90-390 ms, 4 workers 27-180 ms, 8 workers 74-90 ms;
 	// Windows 11 NTFS 15 ms vs 5 ms, where a directory cannot be opened for a force at all. Rotational stores never fan out.
-	// Join-time file forces share the cap unmeasured.
+	// Receipt, join-time file forces on Linux NVMe/btrfs: 64 x 256 KiB fresh files 1 worker 92-100 ms vs 4 workers 25-29 ms;
+	// 256 x 64 KiB files 1 worker 143-178 ms vs 4 workers 52-53 ms. The same cap serves both joins on solid-state stores.
 	private static final int MAX_PARALLEL_FORCES = 4;
 
 	private final Probe probe;
