@@ -13,11 +13,13 @@ import stat
 import subprocess
 import sys
 import urllib.request
+import uuid
 from pathlib import Path
 
 from filelock import FileLock
 
 from .config import Target, shared_cache_root
+from .java import fast_jvm_flags
 
 DEFAULT_REPO = "https://github.com/headlesshq/headlessmc"
 DEFAULT_REF = "3.0.0-RC9"
@@ -104,6 +106,20 @@ def target_hmc_cache(target: Target) -> Path:
     return shared_cache_root() / "hmc" / target.id
 
 
+def hmc_config_text(mc_cache: str, game_dir: str, java_home: str, *, xvfb_check: bool = False) -> str:
+    props = {
+        "hmc.files.mc": mc_cache.replace("\\", "/"),
+        "hmc.files.game": game_dir.replace("\\", "/"),
+        "hmc.files.game-for-each-version": "false",
+        "hmc.java.download": "false",
+        "hmc.java.versions": java_home.replace("\\", "/"),
+        "hmc.launcher.crash-report-watcher": "true",
+        "hmc.jline.enabled": "false",
+        "hmc.xvfb.check": "true" if xvfb_check else "false",
+    }
+    return "".join(f"{k}={v}\n" for k, v in props.items())
+
+
 def write_hmc_config(
     config_root: Path,
     mc_cache: Path,
@@ -114,17 +130,20 @@ def write_hmc_config(
 ) -> None:
     cfg_dir = config_root / "headlessmc"
     cfg_dir.mkdir(parents=True, exist_ok=True)
-    props = {
-        "hmc.files.mc": mc_cache.as_posix(),
-        "hmc.files.game": game_dir.as_posix(),
-        "hmc.files.game-for-each-version": "false",
-        "hmc.java.download": "false",
-        "hmc.java.versions": java_home.as_posix(),
-        "hmc.launcher.crash-report-watcher": "true",
-        "hmc.jline.enabled": "false",
-        "hmc.xvfb.check": "true" if xvfb_check else "false",
-    }
-    (cfg_dir / "config.properties").write_text("".join(f"{k}={v}\n" for k, v in props.items()), encoding="utf-8")
+    (cfg_dir / "config.properties").write_text(
+        hmc_config_text(mc_cache.as_posix(), game_dir.as_posix(), java_home.as_posix(), xvfb_check=xvfb_check),
+        encoding="utf-8",
+    )
+
+
+def offline_identity(name: str) -> tuple[str, str]:
+    player_name = f"amp_{name}"[:16]
+    return player_name, str(uuid.uuid3(uuid.NAMESPACE_DNS, f"OfflinePlayer:{player_name}"))
+
+
+def seed_options_text(gui_scale: int | None = None) -> str:
+    extra = f"guiScale:{gui_scale}\n" if gui_scale is not None else ""
+    return f"onboardAccessibility:false\nskipMultiplayerWarning:true\n{extra}"
 
 
 def offline_account_files(username: str, user_uuid: str) -> dict[str, str]:
@@ -149,15 +168,66 @@ def seed_offline_account(config_root: Path, username: str, user_uuid: str) -> No
         path.write_text(text, encoding="utf-8")
 
 
+def seed_fml_toml_text(target: Target) -> str | None:
+    return "earlyWindowControl = false\n" if target.has_early_window else None
+
+
 def seed_fml_toml(game_dir: Path, target: Target) -> None:
     """Prevent Forge/NeoForge earlyWindowControl crashes in headless runs on all OSes."""
-    if not target.has_early_window:
+    text = seed_fml_toml_text(target)
+    if text is None:
         return
     cfg = game_dir / "config" / "fml.toml"
     if cfg.is_file():
         return
     cfg.parent.mkdir(parents=True, exist_ok=True)
-    cfg.write_text("earlyWindowControl = false\n", encoding="utf-8")
+    cfg.write_text(text, encoding="utf-8")
+
+
+def client_jvm_args(
+    settings: dict,
+    memory: str,
+    game_dir: str,
+    token: str,
+    *,
+    fast_timers: bool,
+    render: bool,
+    extra_jvm_args: list[str] | None = None,
+) -> list[str]:
+    game_dir_posix = game_dir.replace("\\", "/")
+    return [
+        *fast_jvm_flags(settings, memory),
+        f"-Dautomodpack.autotest.gamedir={game_dir_posix}",
+        f"-Dautomodpack.autotest.token={token}",
+        "-Dautomodpack.autotest.port=0",
+        f"-Dautomodpack.autotest.fastTimers={'true' if fast_timers else 'false'}",
+        f"-Dautomodpack.autotest.render={'true' if render else 'false'}",
+        "-Dcom.mojang.text2speech=false",
+        "-Djava.awt.headless=true",
+        "-Dmcholepunch.debug=true",
+        *(extra_jvm_args or []),
+    ]
+
+
+def hmc_launch_argv(
+    hmc_bin: str,
+    target: Target,
+    jvm_args: list[str],
+    *,
+    render: bool,
+    width: int,
+    height: int,
+) -> list[str]:
+    return [
+        hmc_bin,
+        "launch",
+        *profile_args(target),
+        *([] if render else ["-lwjgl"]),
+        "--jvm",
+        " ".join(jvm_args),
+        "--resolution",
+        f"{width}x{height}",
+    ]
 
 
 def hmc_env(mc_cache: Path, java_home: Path, config_root: Path) -> dict[str, str]:

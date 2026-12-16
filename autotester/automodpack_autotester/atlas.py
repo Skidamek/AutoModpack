@@ -32,7 +32,6 @@ SIZES: tuple[tuple[int, int, str], ...] = (
     (960, 540, "1920x1080 at scale 2, roomy"),
 )
 DEFAULT_SIZE = (640, 360)
-MAX_WINDOW = (max(w for w, _, _ in SIZES) * GUI_SCALE, max(h for _, h, _ in SIZES) * GUI_SCALE)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 

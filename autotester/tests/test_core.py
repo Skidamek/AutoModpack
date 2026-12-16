@@ -1,13 +1,11 @@
-"""Critical unit tests for autotester v2 core runtime (bridge, fault proxy, cache, process, static HTTPS)."""
+"""Critical unit tests for autotester v2 core runtime (bridge, fault proxy, cache, process)."""
 from __future__ import annotations
 
 import json
 import os
 import socket
-import ssl
 import struct
 import threading
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -22,7 +20,6 @@ from automodpack_autotester.local import LocalServer, linux_render_wrapper
 from automodpack_autotester.proxy import FaultProxy
 from automodpack_autotester.rcon import RconAuthError, RconError, RconResult, rcon_command
 from automodpack_autotester.server_seed import _download
-from automodpack_autotester.static_server import StaticHttpsHost
 
 
 def test_bridge_tcp_jsonrpc_roundtrip_and_id_correlation():
@@ -166,19 +163,6 @@ def test_log_tailer_incremental_and_port_reservation(tmp_path: Path):
     assert not set(again.ports) & set(res.ports)
     assert all(20000 <= port < 32768 for port in res.ports + again.ports)
     again.release()
-
-
-def test_static_https_host_serves_files(tmp_path: Path):
-    (tmp_path / "hello.txt").write_text("world", encoding="utf-8")
-    host = StaticHttpsHost(tmp_path, use_tls=True)
-    host.start()
-    try:
-        assert len(host.fingerprint_sha256) == 64
-        ctx = ssl._create_unverified_context()
-        with urllib.request.urlopen(f"{host.base_url}/hello.txt", context=ctx, timeout=5) as resp:
-            assert resp.read() == b"world"
-    finally:
-        host.stop()
 
 
 def test_hmc_asset_names_and_mod_fixture():

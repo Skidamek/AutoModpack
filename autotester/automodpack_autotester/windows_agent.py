@@ -15,13 +15,10 @@ import json
 import os
 import platform
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
 import threading
-import time
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +87,6 @@ class GuestAgentState:
         self.work_root = work_root
         self.work_root.mkdir(parents=True, exist_ok=True)
         self.procs: dict[str, subprocess.Popen] = {}
-        self.logs: dict[str, Path] = {}
         self.locks = _LockTable()
 
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:
@@ -110,12 +106,6 @@ class GuestAgentState:
             return {"ok": True, "contentB64": base64.b64encode(p.read_bytes()).decode("ascii")}
         if op == "file_exists":
             return {"ok": True, "exists": Path(req["path"]).exists()}
-        if op == "fetch_url":
-            dest = Path(req["dest"])
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with urllib.request.urlopen(str(req["url"]), timeout=120) as resp, dest.open("wb") as out:
-                shutil.copyfileobj(resp, out)
-            return {"ok": True, "bytes": dest.stat().st_size}
         if op == "hold_file_lock":
             lock_id = self.locks.acquire(str(req["path"]))
             return {"ok": True, "lockId": lock_id}
@@ -144,7 +134,6 @@ class GuestAgentState:
                 kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
             proc = subprocess.Popen(argv, **kwargs)
             self.procs[proc_id] = proc
-            self.logs[proc_id] = log_path
             return {"ok": True, "pid": proc.pid, "logPath": str(log_path)}
         if op == "proc_status":
             proc = self.procs.get(str(req["id"]))

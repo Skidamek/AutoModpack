@@ -1,24 +1,18 @@
 """In-process asyncio programmable fault-injection TCP proxy.
 
 Works identically on Linux, macOS, and Windows with zero Docker, root, or `tc` requirements.
-Supports dynamic mid-transfer latency, jitter, bandwidth throttling, connection drops,
-and reset-after-N-bytes faults.
+Supports mid-transfer latency and reset-after-N-bytes faults.
 """
 from __future__ import annotations
 
 import asyncio
-import random
 import threading
-import time
 from dataclasses import dataclass
 
 
 @dataclass
 class FaultProfile:
     delay_ms: float = 0.0
-    jitter_ms: float = 0.0
-    rate_bytes_per_sec: int = 0
-    drop_new_connections: bool = False
     drop_after_bytes: int = 0  # closes server->client stream after N bytes transferred
     drop_once: bool = False  # if True, resets drop_after_bytes to 0 after triggering once
 
@@ -33,9 +27,6 @@ class FaultProxy:
         self._requested_port = bind_port
         self.port: int = 0
         self.profile = FaultProfile()
-        self.bytes_to_client = 0
-        self.bytes_to_server = 0
-        self.connections_total = 0
         self.drops_triggered = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -65,9 +56,6 @@ class FaultProxy:
                 raise AttributeError(f"Unknown FaultProfile field: {key}")
             setattr(self.profile, key, value)
 
-    def clear_faults(self) -> None:
-        self.profile = FaultProfile()
-
     def _run_loop(self) -> None:
         loop = asyncio.new_event_loop()
         self._loop = loop
@@ -95,12 +83,6 @@ class FaultProxy:
             loop.close()
 
     async def _handle_client(self, client_r: asyncio.StreamReader, client_w: asyncio.StreamWriter) -> None:
-        self.connections_total += 1
-        if self.profile.drop_new_connections:
-            self.drops_triggered += 1
-            client_w.close()
-            await client_w.wait_closed()
-            return
         try:
             upstream_r, upstream_w = await asyncio.open_connection(self.target_host, self.target_port)
         except OSError:
@@ -131,20 +113,13 @@ class FaultProxy:
                 return
             p = self.profile
             if direction == "down":
-                self.bytes_to_client += len(data)
                 conn_bytes += len(data)
                 if p.drop_after_bytes > 0 and conn_bytes >= p.drop_after_bytes:
                     self.drops_triggered += 1
                     if p.drop_once:
                         p.drop_after_bytes = 0
                     return
-                if p.delay_ms > 0 or p.jitter_ms > 0:
-                    delay = max(0.0, p.delay_ms + random.uniform(-p.jitter_ms, p.jitter_ms)) / 1000.0
-                    if delay > 0:
-                        await asyncio.sleep(delay)
-                if p.rate_bytes_per_sec > 0:
-                    await asyncio.sleep(len(data) / float(p.rate_bytes_per_sec))
-            else:
-                self.bytes_to_server += len(data)
+                if p.delay_ms > 0:
+                    await asyncio.sleep(p.delay_ms / 1000.0)
             writer.write(data)
             await writer.drain()

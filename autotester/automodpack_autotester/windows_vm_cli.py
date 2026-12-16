@@ -8,7 +8,6 @@ import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 from .windows_agent_client import AgentRpcClient
 from .windows_qemu import WindowsVmConfig, build_qemu_argv, disk_has_snapshot, start_swtpm
@@ -55,7 +54,6 @@ def cli_windows_vm(args, settings: dict) -> int:
                     host_agent_port=cfg.guest_agent_port,
                     qmp_socket=qmp,
                     tpm_socket=tpm_sock,
-                    load_snapshot=False,
                     ephemeral=False,
                     iso=args.iso,
                     virtio_iso=args.virtio_iso,
@@ -81,7 +79,6 @@ def cli_windows_vm(args, settings: dict) -> int:
             qmp_socket=qmp_path,
             tpm_socket=tpm_sock,
             ssh_host_port=2222,
-            load_snapshot=False,
             ephemeral=False,
         )
         proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

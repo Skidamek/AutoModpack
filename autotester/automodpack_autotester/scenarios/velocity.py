@@ -37,6 +37,26 @@ def _server_marker(name: str) -> str:
     return hashlib.sha256(f"automodpack-velocity:marker:{name}".encode()).hexdigest()[:20]
 
 
+def _proxy_mod_excludes(proxy_mod, *, exclude_pcf_config: bool = False) -> list[str]:
+    excludes = ["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**", f"mods/{proxy_mod.name}"]
+    if exclude_pcf_config:
+        # PCF rewrites its config on start, so a copied backend's copy would differ from the pack.
+        excludes.append("config/proxy-compatible-forge.toml")
+    return excludes
+
+
+def stage_proxy_backend(case: TestCase, files: dict[str, bytes], proxy_mod) -> None:
+    if proxy_mod is None:
+        case.configure_server(connection_mode="HOLEPUNCH")
+        return
+    case.configure_server(
+        connection_mode="HOLEPUNCH",
+        overrides={"groups": {"main": {"exclude": _proxy_mod_excludes(proxy_mod, exclude_pcf_config=True)}}},
+    )
+    files["config/proxy-compatible-forge.toml"] = PCF_CONFIG.encode()
+    files[f"mods/{proxy_mod.name}"] = proxy_mod.read_bytes()
+
+
 NEOVELOCITY_CONFIG = """[forwarding]
 forwarding-secret = "{secret}"
 forwarding-secret-type = "IN_LINE"
@@ -136,21 +156,17 @@ def velocity_lobby_first(case: TestCase) -> None:
     try:
         with case.step("start a backend without AutoModpack and a required AutoModpack backend"):
             proxy_mod = proxy_compatible_forge_jar(case.target.minecraft) if case.target.loader == "neoforge" else None
-            if proxy_mod is not None:
-                exclude = ["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**", f"mods/{proxy_mod.name}", "config/proxy-compatible-forge.toml"]
-                case.configure_server(connection_mode="HOLEPUNCH", overrides={"groups": {"main": {"exclude": exclude}}})
-                case.stage_server_file("config/proxy-compatible-forge.toml", PCF_CONFIG)
-                case.stage_server_file(f"mods/{proxy_mod.name}", proxy_mod.read_bytes())
-            else:
-                case.configure_server(connection_mode="HOLEPUNCH")
-            case.stage_server_file(marker_rel, "lobby-first\n")
+            files = {marker_rel: b"lobby-first\n"}
+            stage_proxy_backend(case, files, proxy_mod)
+            for rel, content in files.items():
+                case.stage_server_file(rel, content)
             fixture = case.case_dir / "lobby-fixture.jar"
             write_valid_mod_fixture(fixture, {"modId": "amp_lobby_fx", "version": "1.0.0", "marker": "lobby"}, case.target.minecraft)
             lobby = case.provider.create_server(case.target, case.settings, case.case_dir / "lobby" / "server", fixture)
             if proxy_mod is not None:
-                for rel, content in ((f"mods/{proxy_mod.name}", proxy_mod.read_bytes()), ("config/proxy-compatible-forge.toml", PCF_CONFIG.encode())):
+                for rel in (f"mods/{proxy_mod.name}", "config/proxy-compatible-forge.toml"):
                     (lobby.server_dir / rel).parent.mkdir(parents=True, exist_ok=True)
-                    (lobby.server_dir / rel).write_bytes(content)
+                    (lobby.server_dir / rel).write_bytes(files[rel])
             case.server.start()
             lobby.start()
             case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
@@ -194,14 +210,7 @@ def _velocity_switch(case: TestCase, *, proxy_plugins: tuple = (), reconnects: b
         with case.step("start two AutoModpack backends serving one modpack, and one with its own certificate"):
             files = {marker_rel: b"switch-v1\n"}
             proxy_mod = proxy_compatible_forge_jar(case.target.minecraft) if case.target.loader == "neoforge" else None
-            if proxy_mod is not None:
-                # PCF rewrites its config on start, so the copied backend's would differ from the pack.
-                exclude = ["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**", f"mods/{proxy_mod.name}", "config/proxy-compatible-forge.toml"]
-                case.configure_server(connection_mode="HOLEPUNCH", overrides={"groups": {"main": {"exclude": exclude}}})
-                files["config/proxy-compatible-forge.toml"] = PCF_CONFIG.encode()
-                files[f"mods/{proxy_mod.name}"] = proxy_mod.read_bytes()
-            else:
-                case.configure_server(connection_mode="HOLEPUNCH")
+            stage_proxy_backend(case, files, proxy_mod)
             for rel, content in files.items():
                 case.stage_server_file(rel, content)
             case.server.start()
@@ -357,7 +366,7 @@ def _velocity_holepunch(
                 case.stage_server_file("config/neovelocity-common.toml", NEOVELOCITY_CONFIG.format(secret=secret))
             if proxy_mod is not None:
                 # Server-side only: keep it out of the pack the client syncs.
-                exclude = ["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**", f"mods/{proxy_mod.name}"]
+                exclude = _proxy_mod_excludes(proxy_mod)
                 case.configure_server(connection_mode="HOLEPUNCH", overrides={"groups": {"main": {"exclude": exclude}}})
                 case.stage_server_file(f"mods/{proxy_mod.name}", proxy_mod.read_bytes())
             else:

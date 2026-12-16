@@ -11,7 +11,7 @@ from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
 from . import rcon_generate, scenario, wait_for_tls_fingerprint
 from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
-from .offline import _click_first
+from .offline import _click_first, create_singleplayer_world
 
 GROUPS = {
     "modpack": {"name": "Skyward SMP", "auto-exclude-server-side-mods": "METADATA"},
@@ -228,6 +228,11 @@ def atlas_manage(case: TestCase) -> None:
             _to_installed_modpacks(bridge)
             bridge.wait_until(lambda g: any("Skyward SMP" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack listed")
             _shoot(bridge, "installed-modpacks")
+            bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
+            bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+            bridge.wait_until(lambda g: len(_row_texts(g)) > 0, timeout=20.0, desc="timeline loaded")
+            _shoot(bridge, "timeline-and-storage")
+            _back_to(bridge, "InstalledModpacksScreen")
             bridge.click(Selector(role="button", key="automodpack.pinnedMods.button", enabled=True), timeout=15.0)
             bridge.wait_screen("PinnedModsScreen", timeout=30.0)
             time.sleep(1.0)
@@ -393,6 +398,9 @@ def atlas_version_switch(case: TestCase) -> None:
             client.start(fast_timers=case.fast_timers, render=True)
             bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
             bridge.wait_screen("TitleScreen")
+            assert "skipping launch sync and modpack load" in client.game_log() or "skipping modpack load" in client.game_log(), (
+                "expected preload version gate to skip incompatible active pack"
+            )
             time.sleep(0.35)
             # The toast slides out after a few seconds, so one size is all it gets.
             atlas.resize(bridge, *atlas.DEFAULT_SIZE)
@@ -432,27 +440,7 @@ def atlas_world(case: TestCase) -> None:
             client.start(fast_timers=case.fast_timers, render=True)
             bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
             bridge.wait_screen("TitleScreen")
-            bridge.click(Selector(role="button", text="Singleplayer"))
-            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Create New World")) or None, desc="world selection")
-            if select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")):
-                bridge.click(Selector(role="button", text="Create New World"))
-                bridge.wait_until(lambda g: not select_elements(g, Selector(role="button", text="Play Selected World")), desc="world creation")
-            try:
-                bridge.click(Selector(role="button", text="Create New World", enabled=True), timeout=30.0)
-            except Exception:
-                pass
-            deadline = time.monotonic() + 240.0
-            while True:
-                try:
-                    st = bridge.state()
-                    if st.get("inWorld") and st.get("screenName") is None:
-                        break
-                except Exception:
-                    if time.monotonic() > deadline:
-                        raise
-                if time.monotonic() > deadline:
-                    raise TimeoutError("the singleplayer world did not finish loading")
-                time.sleep(0.5)
+            create_singleplayer_world(bridge)
 
         with case.step("capture the LAN and hosting screens"):
             bridge.pause()

@@ -45,7 +45,7 @@ def _per_target(value, target_id, field: str):
     return value[target_id]
 
 
-def resolve_mod(entry, resolve=str, target_id=None, timeout=180) -> Path:
+def resolve_mod(entry, target_id=None, timeout=180) -> Path:
     """A scenario mod entry → a local jar Path (downloading + verifying if remote)."""
     if isinstance(entry, dict):
         if "url" not in entry or "sha512" not in entry:
@@ -54,9 +54,9 @@ def resolve_mod(entry, resolve=str, target_id=None, timeout=180) -> Path:
         sha512 = str(_per_target(entry["sha512"], target_id, "sha512")).lower()
         if re.fullmatch(r"[0-9a-f]{128}", sha512) is None:
             raise ValueError(f"invalid sha512 for {url!r}: {sha512!r}")
-        return _fetch(resolve(str(url)), sha512, entry.get("name"), timeout)
+        return _fetch(str(url), sha512, entry.get("name"), timeout)
 
-    path = Path(resolve(str(entry)))
+    path = Path(str(entry))
     if not path.is_absolute():
         path = REPO_ROOT / path
     path = path.resolve()

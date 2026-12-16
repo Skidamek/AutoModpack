@@ -15,7 +15,7 @@ from .windows_qemu import WindowsVmConfig, build_qemu_argv, start_swtpm
 
 
 class SharedVmSession:
-    """Owns one ephemeral -snapshot -loadvm Windows KVM worker per autotester run (or reuses a live agent)."""
+    """Owns one ephemeral snapshot Windows KVM worker per autotester run (or reuses a live agent)."""
 
     def __init__(self, cfg: WindowsVmConfig):
         self.cfg = cfg
@@ -75,14 +75,12 @@ class SharedVmSession:
             host_port = ports.ports[0]
             ports.release()
             qmp = tmp_dir / "qmp.sock"
-            # QEMU forbids combining -snapshot (anonymous overlay) with -loadvm (internal snapshot on the backing image);
-            # an ephemeral -snapshot boot starts Windows + AutoModpackWindowsAgent cleanly in ~25s without mutating golden_disk.
+            # An ephemeral -snapshot boot starts Windows + AutoModpackWindowsAgent cleanly in ~25s without mutating golden_disk.
             argv = build_qemu_argv(
                 self.cfg,
                 host_agent_port=host_port,
                 qmp_socket=qmp,
                 tpm_socket=tpm_sock,
-                load_snapshot=False,
                 ephemeral=True,
             )
             log = (tmp_dir / "qemu.log").open("wb")

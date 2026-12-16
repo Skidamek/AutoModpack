@@ -6,12 +6,20 @@ import json
 import secrets
 import threading
 import time
-import uuid
 from pathlib import Path
 
 from .bridge import BridgeClient
 from .config import Target
-from .hmc import offline_account_files, profile_args
+from .hmc import (
+    client_jvm_args,
+    hmc_config_text,
+    hmc_launch_argv,
+    offline_account_files,
+    offline_identity,
+    profile_args,
+    seed_fml_toml_text,
+    seed_options_text,
+)
 from .windows_agent_client import AgentRpcClient, VmBridgeClient
 from .windows_session import SharedVmSession
 
@@ -140,18 +148,8 @@ class WindowsVmClient:
         }
 
     def _write_guest_hmc_config(self, agent: AgentRpcClient) -> None:
-        player_name = f"amp_{self.name}"[:16]
-        player_uuid = str(uuid.uuid3(uuid.NAMESPACE_DNS, f"OfflinePlayer:{player_name}"))
-        props = (
-            f"hmc.files.mc={self._guest_hmc_cache.replace(chr(92), '/')}\n"
-            f"hmc.files.game={self._guest_game_dir.replace(chr(92), '/')}\n"
-            "hmc.files.game-for-each-version=false\n"
-            "hmc.java.download=false\n"
-            f"hmc.java.versions={self._guest_java_home.replace(chr(92), '/')}\n"
-            "hmc.launcher.crash-report-watcher=true\n"
-            "hmc.jline.enabled=false\n"
-            "hmc.xvfb.check=false\n"
-        )
+        player_name, player_uuid = offline_identity(self.name)
+        props = hmc_config_text(self._guest_hmc_cache, self._guest_game_dir, self._guest_java_home)
         self._write_win_text(agent, rf"{self._guest_appdata}\headlessmc\config.properties", props)
         for rel, text in offline_account_files(player_name, player_uuid).items():
             self._write_win_text(agent, rf"{self._guest_appdata}\headlessmc\{rel.replace('/', chr(92))}", text)
@@ -191,36 +189,17 @@ class WindowsVmClient:
         agent = self._agent()
         self._write_guest_hmc_config(agent)
         self._ensure_guest_profile(agent)
-        self._write_win_text(agent, rf"{self._guest_game_dir}\options.txt", "onboardAccessibility:false\nskipMultiplayerWarning:true\n")
-        if self.target.has_early_window:
-            self._write_win_text(agent, rf"{self._guest_game_dir}\config\fml.toml", "earlyWindowControl = false\n")
+        self._write_win_text(agent, rf"{self._guest_game_dir}\options.txt", seed_options_text())
+        fml_toml = seed_fml_toml_text(self.target)
+        if fml_toml is not None:
+            self._write_win_text(agent, rf"{self._guest_game_dir}\config\fml.toml", fml_toml)
         jar_b64 = base64.b64encode(self.artifact.read_bytes()).decode("ascii")
         agent.call("write_file", path=rf"{self._guest_game_dir}\mods\{self.artifact.name}", contentB64=jar_b64)
         memory = str((self.settings.get("jvm") or {}).get("clientMemory", "1G"))
-        jvm_args = [
-            "-Xms256M",
-            f"-Xmx{memory}",
-            "-XX:TieredStopAtLevel=1",
-            f"-Dautomodpack.autotest.gamedir={self._guest_game_dir.replace(chr(92), '/')}",
-            f"-Dautomodpack.autotest.token={self.token}",
-            "-Dautomodpack.autotest.port=0",
-            f"-Dautomodpack.autotest.fastTimers={'true' if fast_timers else 'false'}",
-            f"-Dautomodpack.autotest.render={'true' if render else 'false'}",
-            "-Dcom.mojang.text2speech=false",
-            "-Djava.awt.headless=true",
-            "-Dmcholepunch.debug=true",
-            *(extra_jvm_args or []),
-        ]
-        argv = [
-            r"C:\amp\hmc.exe",
-            "launch",
-            *profile_args(self.target),
-            *([] if render else ["-lwjgl"]),
-            "--jvm",
-            " ".join(jvm_args),
-            "--resolution",
-            f"{width}x{height}",
-        ]
+        jvm_args = client_jvm_args(
+            self.settings, memory, self._guest_game_dir, self.token, fast_timers=fast_timers, render=render,
+            extra_jvm_args=extra_jvm_args)
+        argv = hmc_launch_argv(r"C:\amp\hmc.exe", self.target, jvm_args, render=render, width=width, height=height)
         agent.call("spawn", id=self._proc_id, argv=argv, cwd=self._guest_game_dir, env=self._guest_env())
 
     def wait_ready(self, timeout: float = 180.0) -> BridgeClient:

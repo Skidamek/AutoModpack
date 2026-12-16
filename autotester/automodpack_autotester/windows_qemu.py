@@ -46,7 +46,6 @@ def build_qemu_argv(
     qmp_socket: Path,
     tpm_socket: Path | None = None,
     ssh_host_port: int | None = None,
-    load_snapshot: bool = True,
     ephemeral: bool = True,
     iso: Path | None = None,
     virtio_iso: Path | None = None,
@@ -94,8 +93,6 @@ def build_qemu_argv(
         )
     if ephemeral:
         argv.append("-snapshot")
-    elif load_snapshot and cfg.snapshot_name:
-        argv.extend(["-loadvm", cfg.snapshot_name])
     if iso is not None:
         argv.extend(["-cdrom", str(iso)])
     if virtio_iso is not None:

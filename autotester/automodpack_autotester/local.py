@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .bridge import BridgeClient
 from .config import Target
-from .hmc import ensure_hmc_binary, ensure_profile_prepared, hmc_env, profile_args, seed_fml_toml, seed_offline_account, write_hmc_config
+from .hmc import client_jvm_args, ensure_hmc_binary, ensure_profile_prepared, hmc_env, hmc_launch_argv, offline_identity, seed_fml_toml, seed_offline_account, seed_options_text, write_hmc_config
 from .java import fast_jvm_flags, java_bin, java_home
 from .process import ManagedProcess, PortReservation
 from .provider import Capabilities, ClientProcess, ServerProcess
@@ -78,10 +78,6 @@ class LocalServer:
                     pass
             self._proc.kill(force=True)
             self._proc = None
-
-    def restart(self) -> None:
-        self.stop(force=False)
-        self.start()
 
     def alive(self) -> bool:
         return self._proc is not None and self._proc.alive()
@@ -157,7 +153,6 @@ class LocalClient:
         self.bridge: BridgeClient | None = None
         self._proc: ManagedProcess | None = None
         self.log_path = client_root / f"client-{name}.log"
-        self._prepared = False
         self._render = False
 
     def _prepare(self, *, xvfb_check: bool = False, gui_scale: int | None = None) -> tuple[Path, Path, Path]:
@@ -172,20 +167,15 @@ class LocalClient:
         seed_fml_toml(self.game_dir, self.target)
         options_txt = self.game_dir / "options.txt"
         if not options_txt.is_file():
-            extra = f"guiScale:{gui_scale}\n" if gui_scale is not None else ""
-            options_txt.write_text(f"onboardAccessibility:false\nskipMultiplayerWarning:true\n{extra}", encoding="utf-8")
+            options_txt.write_text(seed_options_text(gui_scale), encoding="utf-8")
         elif gui_scale is not None:
             lines = [line for line in options_txt.read_text(encoding="utf-8").splitlines() if not line.startswith("guiScale:")]
             lines.append(f"guiScale:{gui_scale}")
             options_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        import uuid
-
-        player_name = f"amp_{self.name}"[:16]
-        player_uuid = str(uuid.uuid3(uuid.NAMESPACE_DNS, f"OfflinePlayer:{player_name}"))
+        player_name, player_uuid = offline_identity(self.name)
         cfg_root = self.client_root / "hmc-config"
         write_hmc_config(cfg_root, mc_cache, self.game_dir, home, xvfb_check=xvfb_check)
         seed_offline_account(cfg_root, player_name, player_uuid)
-        self._prepared = True
         return mc_cache, home, cfg_root
 
     def start(self, *, fast_timers: bool = True, render: bool = False, extra_jvm_args: list[str] | None = None, resolution: tuple[int, int] | None = None) -> None:
@@ -202,28 +192,10 @@ class LocalClient:
         mc_cache, home, cfg_root = self._prepare(xvfb_check=render, gui_scale=2 if render else None)
         hmc_bin = ensure_hmc_binary(self.settings)
         memory = str((self.settings.get("jvm") or {}).get("clientMemory", "1G"))
-        jvm_args = [
-            *fast_jvm_flags(self.settings, memory),
-            f"-Dautomodpack.autotest.gamedir={self.game_dir.as_posix()}",
-            f"-Dautomodpack.autotest.token={self.token}",
-            "-Dautomodpack.autotest.port=0",
-            f"-Dautomodpack.autotest.fastTimers={'true' if fast_timers else 'false'}",
-            f"-Dautomodpack.autotest.render={'true' if render else 'false'}",
-            "-Dcom.mojang.text2speech=false",
-            "-Djava.awt.headless=true",
-            "-Dmcholepunch.debug=true",
-            *(extra_jvm_args or []),
-        ]
-        argv = [
-            str(hmc_bin),
-            "launch",
-            *profile_args(self.target),
-            *([] if render else ["-lwjgl"]),
-            "--jvm",
-            " ".join(jvm_args),
-            "--resolution",
-            f"{width}x{height}",
-        ]
+        jvm_args = client_jvm_args(
+            self.settings, memory, self.game_dir.as_posix(), self.token, fast_timers=fast_timers, render=render,
+            extra_jvm_args=extra_jvm_args)
+        argv = hmc_launch_argv(str(hmc_bin), self.target, jvm_args, render=render, width=width, height=height)
         if render and not sys.platform.startswith("win"):
             # The virtual screen is larger than the window so the bridge can resize it (UI atlas shapes).
             wrapper = linux_render_wrapper(max(width, 2560), max(height, 1440))

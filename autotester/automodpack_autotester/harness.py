@@ -1,4 +1,4 @@
-"""Typed TestCase harness supporting multi-client, fault-injection proxy, static HTTPS, and auto-pruning."""
+"""Typed TestCase harness supporting multi-client, fault-injection proxy, and auto-pruning."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,6 @@ from .config import Target
 from .mod_fixtures import write_valid_mod_fixture
 from .provider import ClientProcess, Provider, ServerProcess
 from .proxy import FaultProxy
-from .static_server import StaticHttpsHost
 
 
 @dataclass
@@ -81,7 +80,6 @@ class TestCase:
         self._server_artifact: Path | None = None
         self._clients: dict[str, ClientProcess] = {}
         self._proxies: list[FaultProxy] = []
-        self._static_hosts: list[StaticHttpsHost] = []
 
     @contextmanager
     def step(self, name: str):
@@ -151,17 +149,9 @@ class TestCase:
         self._proxies.append(proxy)
         return proxy
 
-    def start_static_host(self, root: Path, *, use_tls: bool = True) -> StaticHttpsHost:
-        host = StaticHttpsHost(root, use_tls=use_tls)
-        host.start()
-        self._static_hosts.append(host)
-        return host
-
     def close(self, *, passed: bool) -> None:
         for proxy in self._proxies:
             proxy.stop()
-        for host in self._static_hosts:
-            host.stop()
         for cli in self._clients.values():
             try:
                 cli.stop(force=True)

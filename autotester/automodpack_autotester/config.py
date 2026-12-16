@@ -1,8 +1,6 @@
 """Configuration, target resolution, shared cache paths, and memoized artifact inspection."""
 from __future__ import annotations
 
-import hashlib
-import io
 import json
 import os
 import re
@@ -40,11 +38,6 @@ def shared_cache_root() -> Path:
 def resolve_settings_path(settings: dict, key: str, default: str) -> Path:
     path = Path(str((settings.get("paths") or {}).get(key, default))).expanduser()
     return (REPO_ROOT / path).resolve() if not path.is_absolute() else path.resolve()
-
-
-@lru_cache(maxsize=1)
-def checkout_tag() -> str:
-    return hashlib.sha256(str(REPO_ROOT.resolve()).encode("utf-8")).hexdigest()[:8]
 
 
 def load_yaml(path: Path) -> dict:
@@ -124,17 +117,7 @@ def _verify_autotest_jar_cached(path_str: str, mtime_ns: int, size: int) -> bool
             return False
         manifest = json.loads(jar.read("impl/manifest.json"))
         paths = manifest.get("paths")
-        if isinstance(paths, list):
-            return any(p.startswith("pl/skidam/automodpack/client/autotest/") and p.endswith(".class") for p in paths)
-        import zstandard
-
-        solid = zstandard.decompress(jar.read("impl/all.zst"))
-    for entry in manifest["impls"]:
-        chunk = solid[entry["offset"] : entry["offset"] + entry["length"]]
-        with zipfile.ZipFile(io.BytesIO(chunk)) as impl:
-            if any(n.startswith("pl/skidam/automodpack/client/autotest/") and n.endswith(".class") for n in impl.namelist()):
-                return True
-    return False
+        return isinstance(paths, list) and any(p.startswith("pl/skidam/automodpack/client/autotest/") and p.endswith(".class") for p in paths)
 
 
 def resolve_artifact(target: Target, artifact_dir: Path) -> Path:

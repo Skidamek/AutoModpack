@@ -68,6 +68,38 @@ def _click_first(bridge, labels: tuple[str, ...], *, timeout: float = 30.0) -> s
     return found
 
 
+def wait_until_in_world(bridge, *, timeout: float = 240.0) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            st = bridge.state()
+            if st.get("inWorld") and st.get("screenName") is None:
+                return
+        except (BridgeError, OSError):
+            if time.monotonic() > deadline:
+                raise
+        if time.monotonic() > deadline:
+            raise TimeoutError("the singleplayer world did not finish loading")
+        time.sleep(0.5)
+
+
+def create_singleplayer_world(bridge) -> None:
+    bridge.click(Selector(role="button", text="Singleplayer"))
+    # A fresh instance usually skips the world list and opens world creation directly; screen names are obfuscated on
+    # older Fabric versions, so the list is told apart by its Play button.
+    bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Create New World")) or None, desc="world selection")
+    if select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")):
+        bridge.click(Selector(role="button", text="Create New World"))
+        bridge.wait_until(lambda g: not select_elements(g, Selector(role="button", text="Play Selected World")), desc="world creation")
+    # The click starts loading the world inside its own handler, and older versions prepare spawn chunks on the
+    # render thread, so the bridge may not answer the click or anything else until the world is up.
+    try:
+        bridge.click(Selector(role="button", text="Create New World", enabled=True), timeout=30.0)
+    except (BridgeError, OSError):
+        pass
+    wait_until_in_world(bridge)
+
+
 @scenario("hosting-ui", description="Open a singleplayer world, then the LAN screen's Hosting button and the hosting screen, with screenshots", groups=("offline", "ui"))
 def hosting_ui(case: TestCase) -> None:
     client = case.client("default")
@@ -78,31 +110,7 @@ def hosting_ui(case: TestCase) -> None:
         bridge.wait_screen("TitleScreen")
 
     with case.step("create a singleplayer world"):
-        bridge.click(Selector(role="button", text="Singleplayer"))
-        # A fresh instance usually skips the world list and opens world creation directly; screen names are obfuscated on
-        # older Fabric versions, so the list is told apart by its Play button.
-        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Create New World")) or None, desc="world selection")
-        if select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")):
-            bridge.click(Selector(role="button", text="Create New World"))
-            bridge.wait_until(lambda g: not select_elements(g, Selector(role="button", text="Play Selected World")), desc="world creation")
-        # The click starts loading the world inside its own handler, and older versions prepare spawn chunks on the
-        # render thread, so the bridge may not answer the click or anything else until the world is up.
-        try:
-            bridge.click(Selector(role="button", text="Create New World", enabled=True), timeout=30.0)
-        except (BridgeError, OSError):
-            pass
-        deadline = time.monotonic() + 240.0
-        while True:
-            try:
-                st = bridge.state()
-                if st.get("inWorld") and st.get("screenName") is None:
-                    break
-            except (BridgeError, OSError):
-                if time.monotonic() > deadline:
-                    raise
-            if time.monotonic() > deadline:
-                raise TimeoutError("the singleplayer world did not finish loading")
-            time.sleep(0.5)
+        create_singleplayer_world(bridge)
 
     with case.step("open the LAN screen and check the Hosting button"):
         bridge.pause()
@@ -143,27 +151,7 @@ def world_guard_ui(case: TestCase) -> None:
         bridge.wait_screen("TitleScreen")
 
     with case.step("create a singleplayer world and return to title"):
-        bridge.click(Selector(role="button", text="Singleplayer"))
-        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Create New World")) or None, desc="world selection")
-        if select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")):
-            bridge.click(Selector(role="button", text="Create New World"))
-            bridge.wait_until(lambda g: not select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")), desc="world creation")
-        try:
-            bridge.click(Selector(role="button", text="Create New World", enabled=True), timeout=30.0)
-        except (BridgeError, OSError):
-            pass
-        deadline = time.monotonic() + 240.0
-        while True:
-            try:
-                st = bridge.state()
-                if st.get("inWorld") and st.get("screenName") is None:
-                    break
-            except (BridgeError, OSError):
-                if time.monotonic() > deadline:
-                    raise
-            if time.monotonic() > deadline:
-                raise TimeoutError("the singleplayer world did not finish loading")
-            time.sleep(0.5)
+        create_singleplayer_world(bridge)
 
         bridge.pause()
         _click_first(bridge, ("Save and Quit to Title",))
@@ -222,18 +210,7 @@ def world_guard_ui(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.worldGuard.action.backupAndContinue", enabled=True), timeout=30.0)
         except (BridgeError, OSError):
             pass
-        deadline = time.monotonic() + 240.0
-        while True:
-            try:
-                st = bridge.state()
-                if st.get("inWorld") and st.get("screenName") is None:
-                    break
-            except (BridgeError, OSError):
-                if time.monotonic() > deadline:
-                    raise
-            if time.monotonic() > deadline:
-                raise TimeoutError("world did not load after Back Up & Continue")
-            time.sleep(0.5)
+        wait_until_in_world(bridge)
 
         backups_dir = client.game_dir / "backups"
         zips = list(backups_dir.glob("*.zip")) if backups_dir.is_dir() else []

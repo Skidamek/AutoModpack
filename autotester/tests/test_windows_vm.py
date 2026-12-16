@@ -57,30 +57,20 @@ def test_guest_agent_bridge_call_proxy(tmp_path: Path):
     t.join(timeout=3)
 
 
+def _cfg(tmp_path: Path) -> WindowsVmConfig:
+    return WindowsVmConfig.from_settings({"windowsVm": {"dir": str(tmp_path)}})
+
+
 def test_qemu_argv_uses_kvm_snapshot_and_ephemeral_overlay(tmp_path: Path):
-    cfg = WindowsVmConfig(
-        vm_dir=tmp_path,
-        golden_disk=tmp_path / "windows-golden.qcow2",
-        memory="6G",
-        cpus=6,
-        machine="pc",
-        disk_interface="ide",
-        nic="e1000e",
-        tpm=True,
-        snapshot_name="ready",
-        guest_agent_port=19450,
-    )
+    cfg = _cfg(tmp_path)
     argv = build_qemu_argv(cfg, host_agent_port=29450, qmp_socket=tmp_path / "qmp.sock", tpm_socket=tmp_path / "swtpm.sock")
     assert "-enable-kvm" in argv
     assert "-snapshot" in argv
-    assert "-loadvm" not in argv
     assert "-tpmdev" in argv
     assert any("hostfwd=tcp:127.0.0.1:29450-:19450" in a for a in argv)
 
-    snap_argv = build_qemu_argv(cfg, host_agent_port=29450, qmp_socket=tmp_path / "qmp.sock", tpm_socket=tmp_path / "swtpm.sock", ephemeral=False, load_snapshot=True)
+    snap_argv = build_qemu_argv(cfg, host_agent_port=29450, qmp_socket=tmp_path / "qmp.sock", tpm_socket=tmp_path / "swtpm.sock", ephemeral=False)
     assert "-snapshot" not in snap_argv
-    assert "-loadvm" in snap_argv
-    assert "ready" in snap_argv
 
     provider = WindowsVmProvider({"windowsVm": {"dir": str(tmp_path)}})
     assert provider.capabilities.native_windows_ntfs is True
@@ -118,18 +108,7 @@ def test_windows_client_remove_game_file_clears_read_only_before_delete(tmp_path
 
 
 def test_prepared_targets_belong_to_one_vm_session(tmp_path: Path):
-    cfg = WindowsVmConfig(
-        vm_dir=tmp_path,
-        golden_disk=tmp_path / "windows-golden.qcow2",
-        memory="6G",
-        cpus=6,
-        machine="pc",
-        disk_interface="ide",
-        nic="e1000e",
-        tpm=True,
-        snapshot_name="ready",
-        guest_agent_port=19450,
-    )
+    cfg = _cfg(tmp_path)
     first = SharedVmSession(cfg)
     second = SharedVmSession(cfg)
 
