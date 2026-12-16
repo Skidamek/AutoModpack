@@ -11,14 +11,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
-import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
+import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
@@ -93,19 +94,20 @@ final class ApplyPlan {
 	final ModpackLoaderService loader;
 	private final String loaderType;
 	private final Acquisition acquisition;
-	private final LauncherVersionDirectory launcherVersions;
 
-	ApplyPlan(ClientStorage storage, ModpackLoaderService loader, String loaderType, Acquisition acquisition,
-			LauncherVersionDirectory launcherVersions) {
+	ApplyPlan(ClientStorage storage, ModpackLoaderService loader, String loaderType, Acquisition acquisition) {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.loader = Objects.requireNonNull(loader, "loader");
 		this.loaderType = Objects.requireNonNull(loaderType, "loaderType");
 		this.acquisition = acquisition;
-		this.launcherVersions = Objects.requireNonNull(launcherVersions, "launcherVersions");
 	}
 
-	PreparedPlan observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing)
-			throws Exception {
+	PreparedPlan observe(
+			SelectedModpackTarget target,
+			ExistingMods localMods,
+			boolean acquire,
+			boolean playerFacing,
+			BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		FileCache cache = storage.identity().files;
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.plan(storage, target, storage.clientConfig().current());
@@ -117,16 +119,19 @@ final class ApplyPlan {
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		observed = ClientGenerationMods.afterAcquisition(storage, observed, loader);
 		WorkStatus.phase(WorkStatus.Phase.PREPARING);
-		return planFrom(target, localMods, observed);
+		return planFrom(target, localMods, observed, launcherVersionKnown);
 	}
 
-	PreparedPlan planFrom(SelectedModpackTarget target, ExistingMods localMods, ClientGenerationDiff.Result observed)
-			throws IOException {
+	PreparedPlan planFrom(
+			SelectedModpackTarget target,
+			ExistingMods localMods,
+			ClientGenerationDiff.Result observed,
+			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(localMods));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
 				plan, LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.pending(),
-				observed.installed(), observed.planInputs().syncVersions);
+				observed.installed(), observed.planInputs().syncVersions, launcherVersionKnown);
 		return new PreparedPlan(
 				plan, observed.files(),
 				UnownedLocalMods.of(
@@ -150,7 +155,8 @@ final class ApplyPlan {
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput());
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
-				plan, null, reconciled.pending(), reconciled.installed(), reconciled.planInputs().syncVersions);
+				plan, null, reconciled.pending(), reconciled.installed(), reconciled.planInputs().syncVersions,
+				PrismMeta::isVersionResolvable);
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId)
 				.orElse(null);
 		return new Removal(
@@ -172,19 +178,19 @@ final class ApplyPlan {
 			LauncherVersionSwapper.Versions advertised,
 			PendingUpdateView pending,
 			ModpackJsons.ModpackContentFields installed,
-			boolean syncVersions) throws IOException {
+			boolean syncVersions,
+			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		LauncherVersionSwapper.Switch owed = pending.owedLauncherSwitch(installed);
 		LauncherVersionSwapper.Versions target = LauncherVersionSwapper.Versions
 				.merge(advertised, owed == null ? null : owed.versions());
 		if (target == null) return plan;
 		if (owed != null && target.equals(owed.versions())) return plan.withLauncherSwitch(owed);
-		LauncherVersionDirectory versionDirectory = (uid, version) -> owed != null && owed.vouchesFor(uid, version)
-				? LauncherVersionDirectory.KNOWN
-				: launcherVersions.lookup(uid, version);
+		BiPredicate<String, String> versionKnown = (uid, version) -> owed != null && owed.vouchesFor(uid, version)
+				|| launcherVersionKnown.test(uid, version);
 		LauncherVersionSwapper.SwitchPlan switchPlan = LauncherVersionSwapper.planSwitch(
 				target.loader(), target.loaderVersion(), target.mcVersion(), syncVersions, loaderType,
-				Environment.current().mcVersion(), LauncherVersionSwapper.detect(storage.gameDirectory()),
-				versionDirectory, ImplStore::runningJarCovers);
+				Environment.current().mcVersion(), LauncherVersionSwapper.detect(storage.gameDirectory()), versionKnown,
+				ImplStore::runningJarCovers);
 		if (switchPlan.refused()) throw new IOException(switchPlan.refusedReason());
 		if (!switchPlan.required()) return plan;
 		if (switchPlan.manual()) return plan.withRestartReason(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);

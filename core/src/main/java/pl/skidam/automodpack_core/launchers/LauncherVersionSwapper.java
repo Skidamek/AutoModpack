@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -146,11 +147,11 @@ public class LauncherVersionSwapper {
 			String clientLoader,
 			String clientMcVersion,
 			LauncherAdapter adapter,
-			LauncherVersionDirectory versionDirectory,
+			BiPredicate<String, String> versionKnown,
 			Coverage coverage) {
 		SwitchPlan plan = launcherPlan(
 				serverLoader, serverLoaderVersion, serverMcVersion, syncVersions, clientLoader, clientMcVersion,
-				adapter, versionDirectory);
+				adapter, versionKnown);
 		if (plan.refused() || !plan.axes().contains(Axis.GAME_VERSION) && !plan.axes().contains(Axis.LOADER_TYPE)) {
 			return plan;
 		}
@@ -175,7 +176,7 @@ public class LauncherVersionSwapper {
 			String clientLoader,
 			String clientMcVersion,
 			LauncherAdapter adapter,
-			LauncherVersionDirectory versionDirectory) {
+			BiPredicate<String, String> versionKnown) {
 		if (blank(serverLoader) && blank(serverLoaderVersion) && blank(serverMcVersion)) {
 			// The pack publishes no version metadata (advertise-versions-to-sync: false): the pack syncs as files and
 			// the launcher's own versions stand. The unsupported-loader refusal below needs a named loader to judge.
@@ -221,13 +222,7 @@ public class LauncherVersionSwapper {
 			Axis axis = iterator.next();
 			String uid = axis == Axis.GAME_VERSION ? MC_UID : loaderUid;
 			String version = axis == Axis.GAME_VERSION ? serverMcVersion : serverLoaderVersion;
-			LauncherVersionDirectory.Availability availability = versionDirectory.lookup(uid, version);
-			if (availability instanceof LauncherVersionDirectory.Known) continue;
-			if (!(availability instanceof LauncherVersionDirectory.Unknown)) {
-				return new SwitchPlan(
-						axes, false, "meta.prismlauncher.org is unavailable for " + uid + " " + version
-								+ ", so this switch cannot verify it; try again later");
-			}
+			if (versionKnown.test(uid, version)) continue;
 			if (axis == Axis.GAME_VERSION) {
 				return new SwitchPlan(
 						axes, false, "meta.prismlauncher.org does not know " + uid + " " + version

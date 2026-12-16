@@ -12,8 +12,6 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.launchers.LauncherVersionDirectory;
-import pl.skidam.automodpack_core.launchers.PrismMetaDirectory;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -161,17 +159,10 @@ public final class ModpackSync {
 
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
-	private final LauncherVersionDirectory launcherVersions;
 
 	public ModpackSync(ClientStorage storage, ModpackLoaderService modpackLoader) {
-		this(storage, modpackLoader, new PrismMetaDirectory());
-	}
-
-	public ModpackSync(ClientStorage storage, ModpackLoaderService modpackLoader,
-			LauncherVersionDirectory launcherVersions) {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.modpackLoader = Objects.requireNonNull(modpackLoader, "modpackLoader");
-		this.launcherVersions = Objects.requireNonNull(launcherVersions, "launcherVersions");
 	}
 
 	/** Loads the stored connection and seeds its fingerprint-checked connection and secret; null when no complete connection is stored. */
@@ -376,7 +367,7 @@ public final class ModpackSync {
 			if (SelfUpdater.update(selectedTarget.flatTarget())) return;
 			try (ModpackUpdater updater = new ModpackUpdater(
 					storage, modpackLoader, selectedTarget,
-					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()), launcherVersions)) {
+					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()))) {
 				updater.applyLaunch(
 						trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
 			}
@@ -393,7 +384,7 @@ public final class ModpackSync {
 		if (!hasActiveProjection()) return;
 		ModpackUpdater.Source source = route == null ? ModpackUpdater.Source.offline()
 				: ModpackUpdater.Source.live(route.connection(), null);
-		try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, null, source, launcherVersions)) {
+		try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, null, source)) {
 			updater.loadModpack();
 		} catch (MissingGenerationContentException e) {
 			BootRecovery.forgetUnresolvableModpack(storage, e);
@@ -416,8 +407,7 @@ public final class ModpackSync {
 				return;
 			}
 			try (ModpackUpdater updater = new ModpackUpdater(
-					storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null),
-					launcherVersions)) {
+					storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null))) {
 				updater.applyLaunch(false, true, () -> verdict(target, route.connection()).needsWork());
 			}
 		}

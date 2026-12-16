@@ -114,11 +114,9 @@ class LauncherTest {
 		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
 				c.loader(), c.loaderVersion(), c.mcVersion(), true, c.currentLoader(), c.currentMc(), launcher,
 				(uid, version) -> switch (c.known()) {
-					case ALL -> LauncherVersionDirectory.KNOWN;
-					case MINECRAFT ->
-						"net.minecraft".equals(uid) ? LauncherVersionDirectory.KNOWN : LauncherVersionDirectory.UNKNOWN;
-					case NOT_MINECRAFT -> !"net.minecraft".equals(uid) ? LauncherVersionDirectory.KNOWN
-							: LauncherVersionDirectory.UNKNOWN;
+					case ALL -> true;
+					case MINECRAFT -> "net.minecraft".equals(uid);
+					case NOT_MINECRAFT -> !"net.minecraft".equals(uid);
 				}, (loader, mcVersion) -> true);
 
 		assertEquals(c.refused(), plan.refused(), c.name());
@@ -127,26 +125,6 @@ class LauncherTest {
 			assertEquals(c.manual(), plan.manual(), c.name());
 			assertEquals(!c.axes().isEmpty(), plan.required(), c.name());
 		}
-	}
-
-	@Test
-	void switchPlanRefusesUnavailableMetaWithoutClaimingItDoesNotKnowOrDroppingTheLoaderAxis() throws IOException {
-		Path mmcPack = dir.resolve("mmc-pack.json");
-		Files.writeString(mmcPack, mmcPack("1.20.1", "net.minecraftforge", "47.4.0"));
-		MultiMCMeta prism = new MultiMCMeta(mmcPack);
-		LauncherVersionDirectory loaderOutage = (uid, version) -> "net.minecraft".equals(uid)
-				? LauncherVersionDirectory.KNOWN
-				: LauncherVersionDirectory.UNAVAILABLE;
-
-		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
-				"fabric", "0.16.14", "1.21.1", true, "forge", "1.20.1", prism, loaderOutage,
-				(loader, mcVersion) -> true);
-
-		assertTrue(plan.refused());
-		assertTrue(plan.refusedReason().contains("unavailable"), plan.refusedReason());
-		assertTrue(plan.refusedReason().contains("try again"), plan.refusedReason());
-		assertFalse(plan.refusedReason().contains("does not know"), plan.refusedReason());
-		assertTrue(plan.axes().contains(Axis.LOADER_TYPE), "an outage must not drop the loader axis");
 	}
 
 	@Test
@@ -161,32 +139,30 @@ class LauncherTest {
 		};
 
 		LauncherVersionSwapper.SwitchPlan automatic = LauncherVersionSwapper.planSwitch(
-				"NeoForge", "21.11.45", "1.21.11", true, "fabric", "1.21.1", prism,
-				(uid, version) -> LauncherVersionDirectory.KNOWN, only1211Fabric);
+				"NeoForge", "21.11.45", "1.21.11", true, "fabric", "1.21.1", prism, (uid, version) -> true,
+				only1211Fabric);
 		assertTrue(automatic.refused());
 		assertTrue(automatic.refusedReason().contains("1.21.11 on neoforge"), automatic.refusedReason());
 
 		LauncherVersionSwapper.SwitchPlan manual = LauncherVersionSwapper.planSwitch(
-				"fabric", "0.16.14", "26.4", true, "fabric", "1.21.1", null,
-				(uid, version) -> LauncherVersionDirectory.KNOWN, only1211Fabric);
+				"fabric", "0.16.14", "26.4", true, "fabric", "1.21.1", null, (uid, version) -> true, only1211Fabric);
 		assertTrue(manual.refused(), "a manual switch still leaves the player a jar that cannot start");
 
-		LauncherVersionSwapper.SwitchPlan loaderOnly = LauncherVersionSwapper.planSwitch(
-				"neoforge", "", "", true, "fabric", "1.21.1", null, (uid, version) -> LauncherVersionDirectory.KNOWN,
-				only1211Fabric);
+		LauncherVersionSwapper.SwitchPlan loaderOnly = LauncherVersionSwapper
+				.planSwitch("neoforge", "", "", true, "fabric", "1.21.1", null, (uid, version) -> true, only1211Fabric);
 		assertTrue(loaderOnly.refused(), "a blank advertised version is the running one");
 		assertEquals(List.of("1.21.11-neoforge", "26.4-fabric", "1.21.1-neoforge"), asked);
 
 		LauncherVersionSwapper.SwitchPlan bump = LauncherVersionSwapper.planSwitch(
-				"fabric", "0.17.0", "1.21.1", true, "fabric", "1.21.1", prism,
-				(uid, version) -> LauncherVersionDirectory.KNOWN, (loader, mcVersion) -> {
+				"fabric", "0.17.0", "1.21.1", true, "fabric", "1.21.1", prism, (uid, version) -> true,
+				(loader, mcVersion) -> {
 					throw new AssertionError("a loader version bump keeps the impl and must not ask");
 				});
 		assertEquals(EnumSet.of(Axis.LOADER_VERSION), bump.axes());
 
 		LauncherVersionSwapper.SwitchPlan unreadable = LauncherVersionSwapper.planSwitch(
-				"fabric", "0.16.14", "26.4", true, "fabric", "1.21.1", prism,
-				(uid, version) -> LauncherVersionDirectory.KNOWN, (loader, mcVersion) -> {
+				"fabric", "0.16.14", "26.4", true, "fabric", "1.21.1", prism, (uid, version) -> true,
+				(loader, mcVersion) -> {
 					throw new IOException("jar unreadable");
 				});
 		assertEquals("jar unreadable", unreadable.refusedReason());
@@ -255,7 +231,7 @@ class LauncherTest {
 
 		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
 				c.loader(), c.loaderVersion(), c.mcVersion(), false, c.currentLoader(), c.currentMc(), adapter,
-				(uid, version) -> LauncherVersionDirectory.KNOWN, (loader, mcVersion) -> true);
+				(uid, version) -> true, (loader, mcVersion) -> true);
 
 		assertFalse(plan.refused(), c.name());
 		assertEquals(c.axes(), plan.axes(), c.name());

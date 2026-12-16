@@ -7,7 +7,6 @@
 <root> -> fs
 <root> -> host
 <root> -> json
-<root> -> launchers
 <root> -> loader
 <root> -> protocol
 <root> -> storage
