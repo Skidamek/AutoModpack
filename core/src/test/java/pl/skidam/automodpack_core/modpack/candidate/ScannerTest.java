@@ -439,6 +439,19 @@ class ScannerTest {
 								"server_only", true, true, null)),
 				Arguments.of(
 						new Exclusion(
+								"strict drops server only", ServerSideModExclusion.PLATFORMS_STRICT, JarKind.FABRIC,
+								"server_only", false, false, "modrinth environment server_only")),
+				Arguments.of(
+						new Exclusion(
+								"strict drops client or server", ServerSideModExclusion.PLATFORMS_STRICT,
+								JarKind.FABRIC, "client_or_server", false, false,
+								"modrinth environment client_or_server")),
+				Arguments.of(
+						new Exclusion(
+								"strict keeps client extras", ServerSideModExclusion.PLATFORMS_STRICT, JarKind.FABRIC,
+								"server_only_client_optional", false, true, null)),
+				Arguments.of(
+						new Exclusion(
 								"preview reports without dropping", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,
 								"dedicated_server_only", true, true, "modrinth environment dedicated_server_only")),
 				Arguments.of(

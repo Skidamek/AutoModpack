@@ -4,6 +4,7 @@ import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -34,16 +35,18 @@ public final class PlatformSideVerdicts {
 		this.modrinth = Objects.requireNonNull(modrinth, "modrinth");
 	}
 
-	/** Exclusion reasons for the given mod jars, keyed by the same normalized sha1s; an absent key stays in the pack. */
-	public Map<String, String> excludeFromClientPack(Set<String> modJars) {
+	/** The lowercase Modrinth version environment of each given mod jar, keyed by the same normalized sha1s; an absent key has none. */
+	public Map<String, String> modrinthEnvironments(Set<String> modJars) {
 		if (modJars.isEmpty()) return Map.of();
 		try {
-			Map<String, String> reasons = new HashMap<>();
+			Map<String, String> environments = new HashMap<>();
 			cache.getAll(answered(modJars)).forEach((sha1, record) -> {
-				String reason = record.clientExclusionReason();
-				if (reason != null) reasons.put(sha1, reason);
+				String environment = record.modrinth() == null ? null : record.modrinth().environment();
+				if (environment != null && !environment.isBlank()) {
+					environments.put(sha1, environment.trim().toLowerCase(Locale.ROOT));
+				}
 			});
-			return reasons;
+			return environments;
 		} catch (UncheckedIOException e) {
 			LOGGER.error(
 					"The platform cache could not be read, so no mod jar among {} carries a client-side verdict",

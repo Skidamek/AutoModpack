@@ -9,7 +9,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 import pl.skidam.automodpack_core.fs.BinaryRecordCache;
 
@@ -150,12 +149,6 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	}
 
 	public static final class Record {
-		/**
-		 * The Modrinth version environments that mean clients never load the file. {@code server_only} is not one of them:
-		 * it stays usable in Singleplayer, so a client can carry it and the jar is never auto-excluded for it.
-		 */
-		private static final Set<String> CLIENT_UNSUPPORTED_MODRINTH = Set.of("dedicated_server_only");
-
 		private String sha1;
 		private ModrinthEntry modrinth;
 		private CurseForgeEntry curseforge;
@@ -172,14 +165,6 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 		public CurseForgeEntry curseforge() {
 			return curseforge;
-		}
-
-		/** Why a client does not run this file, or null to keep it in the pack: the Modrinth version environment decides whenever it is filled. */
-		public String clientExclusionReason() {
-			String environment = modrinth == null ? null : modrinth.environment;
-			if (environment == null || environment.isBlank()) return null;
-			String declared = environment.trim().toLowerCase(Locale.ROOT);
-			return CLIENT_UNSUPPORTED_MODRINTH.contains(declared) ? "modrinth environment " + declared : null;
 		}
 	}
 
@@ -216,6 +201,10 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 		public String mainPageUrl() {
 			return mainPageUrl;
+		}
+
+		public String environment() {
+			return environment;
 		}
 	}
 

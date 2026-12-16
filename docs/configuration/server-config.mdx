@@ -21,7 +21,7 @@ After an edit, run `/automodpack config reload`. Most settings apply right away,
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `name` | `""` | The pack name players see. |
-| `auto-exclude-server-side-mods` | `"METADATA"` | Leaves out mods that only run on a dedicated server: `DISABLED`, `METADATA`, or `PLATFORMS`. See [server-only mods](../pack-content#server-only-mods). |
+| `auto-exclude-server-side-mods` | `"METADATA"` | Which server-side mods to leave out: `DISABLED`, `METADATA`, `PLATFORMS`, or `PLATFORMS_STRICT`. See [server-only mods](../pack-content#server-only-mods). |
 | `exclude` | `["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**"]` | Files that never reach players. Your own list replaces this one, so keep these rules when you add yours. |
 | `editable` | `["options.txt", "config/**"]` | Files players may change, and their changes survive updates until you change the same file. |
 

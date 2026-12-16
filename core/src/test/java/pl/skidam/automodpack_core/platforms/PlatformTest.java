@@ -206,17 +206,6 @@ class PlatformTest {
 	}
 
 	@Test
-	void onlyDedicatedServerOnlyKeepsTheJarOffClients(@TempDir Path temporaryDirectory) throws IOException {
-		assertEquals(
-				"modrinth environment dedicated_server_only",
-				reason(temporaryDirectory, modrinth("Dedicated_Server_Only")));
-		assertNull(reason(temporaryDirectory.resolve("server-only"), modrinth("server_only")));
-		assertNull(reason(temporaryDirectory.resolve("unknown"), modrinth("unknown")));
-		assertNull(reason(temporaryDirectory.resolve("both"), modrinth("client_and_server")));
-		assertNull(reason(temporaryDirectory.resolve("optional"), modrinth("server_only_client_optional")));
-	}
-
-	@Test
 	void persistsModrinthAndCurseForgeEntriesAcrossRestarts(@TempDir Path temporaryDirectory) throws Exception {
 		Path cacheFile = temporaryDirectory.resolve("platform-cache.bin");
 		try (PlatformCache cache = new PlatformCache(cacheFile)) {
@@ -235,16 +224,8 @@ class PlatformTest {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache"))) {
 			cache.putModrinth(SHA1, modrinth("dedicated_server_only"), null);
 			assertEquals(
-					"modrinth environment dedicated_server_only",
-					cache.getAll(List.of(SHA1.toUpperCase(Locale.ROOT))).get(SHA1).clientExclusionReason());
-		}
-	}
-
-	private String reason(Path directory, ModrinthAPI modrinth) throws IOException {
-		try (PlatformCache cache = new PlatformCache(directory.resolve("platform-cache"))) {
-			cache.putModrinth(SHA1, modrinth, null);
-			PlatformCache.Record record = cache.getAll(List.of(SHA1)).get(SHA1);
-			return record == null ? null : record.clientExclusionReason();
+					"dedicated_server_only",
+					cache.getAll(List.of(SHA1.toUpperCase(Locale.ROOT))).get(SHA1).modrinth().environment());
 		}
 	}
 
@@ -261,22 +242,22 @@ class PlatformTest {
 			throws IOException {
 		String flagged = "b".repeat(40);
 		String corrected = "c".repeat(40);
-		Map<String, String> dropFlagged = Map.of(flagged, "modrinth environment dedicated_server_only");
+		Map<String, String> current = Map.of(flagged, "dedicated_server_only", corrected, "client_and_server");
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache"))) {
 			cache.putModrinth(corrected, modrinth(corrected, "dedicated_server_only"), null);
 			Map<String, ModrinthAPI> listed = Map.of(
-					flagged, modrinth(flagged, "dedicated_server_only"), corrected,
+					flagged, modrinth(flagged, " Dedicated_Server_Only"), corrected,
 					modrinth(corrected, "client_and_server"));
 
 			PlatformSideVerdicts online = new PlatformSideVerdicts(
 					cache, hashes -> hashes.stream().map(listed::get).filter(Objects::nonNull).toList());
-			assertEquals(dropFlagged, online.excludeFromClientPack(Set.of(flagged, corrected)));
+			assertEquals(current, online.modrinthEnvironments(Set.of(flagged, corrected)));
 
 			PlatformSideVerdicts unreachable = new PlatformSideVerdicts(cache, hashes -> null);
-			assertEquals(dropFlagged, unreachable.excludeFromClientPack(Set.of(flagged, corrected)));
+			assertEquals(current, unreachable.modrinthEnvironments(Set.of(flagged, corrected)));
 
 			PlatformSideVerdicts unlisted = new PlatformSideVerdicts(cache, hashes -> List.of());
-			assertEquals(Map.of(), unlisted.excludeFromClientPack(Set.of(flagged, corrected)));
+			assertEquals(Map.of(), unlisted.modrinthEnvironments(Set.of(flagged, corrected)));
 		}
 	}
 

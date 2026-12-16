@@ -309,7 +309,7 @@ class ConfigMigrationGoldenTest {
 			# host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.
 			[modpack]
 			name = "My Pack"
-			# DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.
+			# DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis. PLATFORMS_STRICT also drops server-side jars, which players then lack in singleplayer.
 			auto-exclude-server-side-mods = "PLATFORMS"
 			exclude = ["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}"]
 			editable = ["options.txt", "config/**"]
@@ -377,7 +377,7 @@ class ConfigMigrationGoldenTest {
 			# host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.
 			[modpack]
 			name = "RC Pack"
-			# DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.
+			# DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis. PLATFORMS_STRICT also drops server-side jars, which players then lack in singleplayer.
 			auto-exclude-server-side-mods = "DISABLED"
 			exclude = []
 			editable = []
@@ -450,7 +450,7 @@ class ConfigMigrationGoldenTest {
 			# host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.
 			[modpack]
 			name = "RC7 Pack"
-			# DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.
+			# DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis. PLATFORMS_STRICT also drops server-side jars, which players then lack in singleplayer.
 			auto-exclude-server-side-mods = "METADATA"
 			exclude = []
 			editable = []

@@ -364,12 +364,11 @@ public final class ModpackCandidateScanner {
 			askable.add(result.normalizedSha1);
 		}
 		if (askable.isEmpty()) return;
-		Map<String, String> reasons = sideVerdicts.excludeFromClientPack(askable);
-		if (reasons.isEmpty()) return;
+		Map<String, String> environments = sideVerdicts.modrinthEnvironments(askable);
 		Set<Integer> dropped = new TreeSet<>();
 		for (int i = 0; i < results.size(); i++) {
 			PathResult result = results.get(i);
-			if (result.exclusionMode.asksPlatforms() && reasons.containsKey(result.normalizedSha1)) dropped.add(i);
+			if (result.exclusionMode.dropsModrinthEnvironment(environments.get(result.normalizedSha1))) dropped.add(i);
 		}
 		for (boolean spared = true; spared;) {
 			Set<String> required = new HashSet<>();
@@ -384,7 +383,7 @@ public final class ModpackCandidateScanner {
 		boolean applied = request.applyPlatformExclusions();
 		for (int i : dropped) {
 			PathResult result = results.get(i);
-			String reason = reasons.get(result.normalizedSha1);
+			String reason = "modrinth environment " + environments.get(result.normalizedSha1);
 			List<ExcludedCandidate> exclusions = new ArrayList<>(result.exclusions);
 			exclusions.add(new ExcludedCandidate(result.selected, ExcludedCandidate.Reason.SERVER_SIDE_MOD, reason));
 			if (applied) {

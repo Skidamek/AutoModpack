@@ -117,7 +117,7 @@ public final class TomlConfigs {
 					c -> c.modpack.name),
 			enumField(
 					SERVER_DEFAULTS, "modpack", "auto-exclude-server-side-mods", NO_LEGACY,
-					"DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.",
+					"DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis. PLATFORMS_STRICT also drops server-side jars, which players then lack in singleplayer.",
 					(c, v) -> c.modpack.autoExcludeServerSideMods = v, c -> c.modpack.autoExcludeServerSideMods),
 			setField(
 					SERVER_DEFAULTS, "modpack", "exclude", NO_LEGACY, null, (c, v) -> c.modpack.exclude = v,
