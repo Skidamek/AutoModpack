@@ -23,14 +23,13 @@ public class CheckboxWidget extends VersionedControl {
 	protected static final int TEXT_SPACING = 4;
 	private static final int MAX_ROWS = 2;
 
-	/** Checked, unchecked, and the indeterminate dash for "some of it is in". */
+	/** Unchecked and checked states drawn from the shared box sprite strip. */
 	public enum State {
-		UNCHECKED, CHECKED, PARTIAL
+		UNCHECKED, CHECKED
 	}
 
 	private final Font font;
 	private final Consumer<Boolean> onValueChange;
-	private final int rightReserve;
 	private State state;
 	// The plain label we were given; on 26.x getMessage() swaps in a gray-styled copy while the widget is disabled, which must not reach the rendered lines.
 	private Component label;
@@ -38,22 +37,10 @@ public class CheckboxWidget extends VersionedControl {
 
 	public CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, boolean selected,
 			Consumer<Boolean> onValueChange) {
-		this(font, x, y, maxWidth, message, selected ? State.CHECKED : State.UNCHECKED, onValueChange, 0);
-	}
-
-	public CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, State state,
-			Consumer<Boolean> onValueChange) {
-		this(font, x, y, maxWidth, message, state, onValueChange, 0);
-	}
-
-	/** {@code rightReserve} is width kept clear right of the label for subclass dressing (a counter, for one). */
-	protected CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, State state,
-			Consumer<Boolean> onValueChange, int rightReserve) {
 		super(x, y, 1, 1, message);
 		this.font = font;
 		this.onValueChange = onValueChange;
-		this.state = state;
-		this.rightReserve = rightReserve;
+		this.state = selected ? State.CHECKED : State.UNCHECKED;
 		this.label = message;
 		setPressAction(button -> toggle());
 		relayout(maxWidth);
@@ -61,10 +48,6 @@ public class CheckboxWidget extends VersionedControl {
 
 	public boolean selected() {
 		return state == State.CHECKED;
-	}
-
-	public boolean partial() {
-		return state == State.PARTIAL;
 	}
 
 	@Override
@@ -82,7 +65,7 @@ public class CheckboxWidget extends VersionedControl {
 	}
 
 	private int textWidth(int maxWidth) {
-		return Math.max(1, maxWidth - BOX_SIZE - TEXT_SPACING - rightReserve);
+		return Math.max(1, maxWidth - BOX_SIZE - TEXT_SPACING);
 	}
 
 	private List<MutableComponent> wrapLabel(Component message, int textWidth) {
@@ -98,7 +81,6 @@ public class CheckboxWidget extends VersionedControl {
 	}
 
 	private void toggle() {
-		// An indeterminate box resolves to checked on click, like every tri-state checkbox players already know.
 		state = state == State.CHECKED ? State.UNCHECKED : State.CHECKED;
 		onValueChange.accept(selected());
 	}
@@ -116,7 +98,7 @@ public class CheckboxWidget extends VersionedControl {
 		}
 	}
 
-	/** Draws the box in one of its three states from the shared sprite strip. */
+	/** Draws the box in its checked or unchecked state from the shared sprite strip. */
 	protected static void drawBox(VersionedMatrices matrices, int x, int y, State state) {
 		VersionedScreen.drawTexture(
 				TEXTURE, matrices, x, y, state.ordinal() * BOX_SIZE, 0, BOX_SIZE, BOX_SIZE, BOX_SIZE * 3, BOX_SIZE);

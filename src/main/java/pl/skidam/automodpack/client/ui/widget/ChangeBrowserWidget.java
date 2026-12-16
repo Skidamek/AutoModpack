@@ -30,7 +30,7 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.fs.JarUtils;
 
 /** A native selection list for the shared grouped change projection. */
-public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.Entry> implements RowViewport {
+public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.Entry> {
 	private static final int ROW_HEIGHT = 30;
 	private final boolean referencesResolved;
 	private final Consumer<ChangeBrowserProjection.FileRow> selectionChanged;
@@ -85,7 +85,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		Entry entry = this.children().get(index);
 		boolean selectable = entry.row instanceof ChangeBrowserProjection.FileRow
 				|| entry.row instanceof ChangeBrowserProjection.FolderRow;
-		return new RowView(entry.browserText(), selectable, null, false);
+		return new RowView(entry.browserText(), selectable, null);
 	}
 
 	private void activate(Entry entry) {

@@ -87,11 +87,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private String factsLine = "";
 	private int factsLeft;
 
-	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes,
-			Map<String, String> groupNames, BrowserAction auxiliaryAction) {
-		this(parent, heading, description, changes, groupNames, auxiliaryAction, "", 0, "");
-	}
-
 	/** {@code notes} is Markdown (for example an entry's patch notes) shown between the description and the browser. */
 	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes,
 			Map<String, String> groupNames, BrowserAction auxiliaryAction, String notes, long downloadBytes,

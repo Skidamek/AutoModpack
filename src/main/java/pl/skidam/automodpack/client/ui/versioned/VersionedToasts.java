@@ -1,8 +1,5 @@
 package pl.skidam.automodpack.client.ui.versioned;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.components.toasts.Toast;
@@ -10,25 +7,27 @@ import net.minecraft.network.chat.Component;
 
 /** The one toast entry point; the toast manager accessor is renamed on every other version. */
 public final class VersionedToasts {
-	private static final List<Shown> shown = new ArrayList<>();
+	/** Receives every toast title and description; the test bridge installs its recorder. */
+	public interface ShownListener {
+		void shown(String title, String description);
+	}
+
+	private static volatile ShownListener shownListener;
 
 	private VersionedToasts() {}
 
-	/** The mod's one failure toast shape, recorded for the test bridge. */
+	public static void listenShown(ShownListener listener) {
+		shownListener = listener;
+	}
+
+	/** The mod's one failure toast shape. */
 	public static void add(Component title, Component description) {
-		synchronized (shown) {
-			shown.add(new Shown(title == null ? "" : title.getString(), description == null ? "" : description.getString()));
+		ShownListener listener = shownListener;
+		if (listener != null) {
+			listener.shown(title == null ? "" : title.getString(), description == null ? "" : description.getString());
 		}
 		add(new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE, title, description));
 	}
-
-	public static List<Shown> shown() {
-		synchronized (shown) {
-			return List.copyOf(shown);
-		}
-	}
-
-	public record Shown(String title, String description) {}
 
 	private static void add(Toast toast) {
 		/*? if <1.21.3 {*/

@@ -146,11 +146,9 @@ public class Common {
 	// two-arg constructor, so suppress the unavoidable removal warning there.
 	@SuppressWarnings("removal")
 	public static Identifier id(String path) {
-		/*? if >=1.21.11 {*/
+		/*? if >=1.19.2 {*/
 		return Identifier.tryBuild(AutoModpack.ID, path);
-		/*?} else if >=1.19.2 {*/
-		/*return Identifier.tryBuild(AutoModpack.ID, path);
-		*//*?} else {*/
+		/*?} else {*/
 		/*return new Identifier(AutoModpack.ID, path);
 		*//*?}*/
 	}

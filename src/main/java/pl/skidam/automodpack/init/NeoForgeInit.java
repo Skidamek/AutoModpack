@@ -8,9 +8,7 @@ import pl.skidam.automodpack_core.AutoModpack;
 import pl.skidam.automodpack_core.env.Environment;
 
 /*? if neoforge {*/
-/*/^? if >1.20.5 {^/
-import net.neoforged.fml.common.EventBusSubscriber;
-/^?}^/
+/*import net.neoforged.fml.common.EventBusSubscriber;
 import pl.skidam.automodpack.client.NeoForgeClientConfig;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.modpack.Commands;
@@ -44,11 +42,7 @@ public class NeoForgeInit {
 		LOGGER.debug("AutoModpack launched! took " + (System.currentTimeMillis() - start) + "ms");
 	}
 
-/^? if >1.20.5 {^/
 @EventBusSubscriber(modid = AutoModpack.ID + "_mod")
-/^?} else {^/
-/^@Mod.EventBusSubscriber(modid = AutoModpack.ID + "_mod")
-^//^?}^/
 	public static class events {
 		@SubscribeEvent
 		public static void onCommandsRegister(RegisterCommandsEvent event) {

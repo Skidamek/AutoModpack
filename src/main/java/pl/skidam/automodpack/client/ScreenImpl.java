@@ -60,40 +60,40 @@ public class ScreenImpl implements ScreenService {
 
 	@Override
 	public void download(DownloadView download, String modpackName, Runnable onCancel) {
-		long token = beginWait();
+		long token = ATTENTION.beginEpisode();
 		executeOnClient(() -> {
-			if (!waitIsCurrent(token)) return;
+			if (!ATTENTION.isCurrent(token)) return;
 			showDownload(download, modpackName, onCancel);
 		});
 	}
 
 	@Override
 	public void changelog(Changelogs changelogs) {
-		commitSuccessor();
+		ATTENTION.commitSuccessor();
 		executeOnClient(() -> setScreen(new ChangelogScreen(returnTarget(flowParent()), changelogs)));
 	}
 
 	@Override
 	public void restart(UpdateType updateType, Changelogs changelogs) {
-		commitSuccessor();
+		ATTENTION.commitSuccessor();
 		executeOnClient(() -> setScreen(new MessageScreen.Restart(Prompts.restart(updateType, changelogs), changelogs)));
 	}
 
 	@Override
 	public void completeWithoutRestart() {
-		commitSuccessor();
+		ATTENTION.commitSuccessor();
 		executeOnClient(ScreenImpl::multiplayer);
 	}
 
 	@Override
 	public void welcome(ReviewPayload payload) {
-		commitSuccessor();
+		ATTENTION.commitSuccessor();
 		executeOnClient(() -> setScreen(new PackConfirmScreen(payload)));
 	}
 
 	@Override
 	public boolean preview(PreviewPayload payload) {
-		commitSuccessor();
+		ATTENTION.commitSuccessor();
 		executeOnClient(() -> {
 			Screen parent = returnTarget(flowParent());
 			if (payload.requiresUnverifiedGate()) {
@@ -107,14 +107,14 @@ public class ScreenImpl implements ScreenService {
 
 	@Override
 	public void history(HistoryViewRequest request) {
-		commitSuccessor();
+		ATTENTION.commitSuccessor();
 		executeOnClient(() -> setScreen(new ContentHistoryScreen(returnTarget(flowParent()), request)));
 	}
 
 	@Override
 	public CompletableFuture<String> show(Prompt prompt) {
 		Objects.requireNonNull(prompt, "prompt");
-		commitSuccessor();
+		ATTENTION.commitSuccessor();
 		CompletableFuture<String> answered = new CompletableFuture<>();
 		executeOnClient(() -> {
 			Screen rawCurrent = getScreen();
@@ -144,9 +144,9 @@ public class ScreenImpl implements ScreenService {
 
 	@Override
 	public void waiting(Runnable onCancel) {
-		long token = beginWait();
+		long token = ATTENTION.beginEpisode();
 		executeOnClient(() -> {
-			if (!waitIsCurrent(token)) return;
+			if (!ATTENTION.isCurrent(token)) return;
 			setScreen(new DownloadScreen(null, "", () -> {
 				if (onCancel != null) onCancel.run();
 				restoreIfWaiting();
@@ -156,8 +156,8 @@ public class ScreenImpl implements ScreenService {
 
 	@Override
 	public void restore() {
-		if (successorCommitted()) return;
-		supersedeWait();
+		if (ATTENTION.successorCommitted()) return;
+		ATTENTION.supersede();
 		executeOnClient(ScreenImpl::restoreIfWaiting);
 	}
 
@@ -185,26 +185,6 @@ public class ScreenImpl implements ScreenService {
 			GroupManifest manifest = PackDocument.fromFields(fields).manifest();
 			setScreen(GroupSelectionScreen.repair(multiplayerScreen(), manifest, savedSelection, selectionAction, cancelAction));
 		});
-	}
-
-	private static long beginWait() {
-		return ATTENTION.beginEpisode();
-	}
-
-	private static boolean waitIsCurrent(long token) {
-		return ATTENTION.isCurrent(token);
-	}
-
-	private static void supersedeWait() {
-		ATTENTION.supersede();
-	}
-
-	private static void commitSuccessor() {
-		ATTENTION.commitSuccessor();
-	}
-
-	private static boolean successorCommitted() {
-		return ATTENTION.successorCommitted();
 	}
 
 	public static Screen getScreen() {
@@ -290,8 +270,8 @@ public class ScreenImpl implements ScreenService {
 
 	/** Leaves a wait/download episode for the remembered parent; no-op when a successor already replaced it. */
 	private static void restoreIfWaiting() {
-		if (successorCommitted()) return;
-		supersedeWait();
+		if (ATTENTION.successorCommitted()) return;
+		ATTENTION.supersede();
 		if (!transientAttention && !isTransient(getScreen())) return;
 		if (interactiveParent != null && !isReturnTarget(interactiveParent)) LOGGER.error("Refused to restore unrestorable screen {}", interactiveParent.getClass().getSimpleName());
 		setScreen(returnTarget(interactiveParent));

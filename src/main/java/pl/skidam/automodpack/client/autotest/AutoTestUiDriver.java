@@ -26,7 +26,8 @@ import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
-import pl.skidam.automodpack.client.ui.widget.RowViewport;
+import pl.skidam.automodpack.client.ui.widget.UniformList;
+import pl.skidam.automodpack.client.ui.widget.UnverifiedJarList;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.text.L10n;
 /*? if >= 1.21.10 {*/
@@ -46,6 +47,7 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Drives the Minecraft screens: inspecting widgets, clicking, typing, scrolling and moving between screens. */
 final class AutoTestUiDriver {
@@ -192,9 +194,7 @@ final class AutoTestUiDriver {
 				/*? if >= 1.20.4 {*/, ServerData.Type.OTHER/*?} else {*//*, false*//*?}*/);
 		/*? if >= 1.20.5 {*/
 		ConnectScreen.startConnecting(new TitleScreen(), c, address, serverData, false, (TransferState) null);
-		/*?} else if >= 1.20.4 {*/
-		/*ConnectScreen.startConnecting(new TitleScreen(), c, address, serverData, false);
-		*//*?} else if >= 1.20.1 {*/
+		/*?} else if >= 1.20.1 {*/
 		/*ConnectScreen.startConnecting(new TitleScreen(), c, address, serverData, false);
 		*//*?} else {*/
 		/*ConnectScreen.startConnecting(new TitleScreen(), c, address, serverData);
@@ -234,7 +234,7 @@ final class AutoTestUiDriver {
 		// Field scraping used to also pick up Screen.focused, which keeps the pre-rebuild widget with
 		// stale text and visible=true - a ghost that could satisfy wait_for/no_element.
 		LinkedHashSet<AbstractWidget> widgets = new LinkedHashSet<>();
-		List<RowViewport> rowViewports = new ArrayList<>();
+		List<UniformList<?>> rowViewports = new ArrayList<>();
 		for (GuiEventListener child : screen.children()) collectAttachedWidgets(child, widgets, rowViewports);
 		// Dropdown menus are not screen children (the frame renders them in its overlay pass), so their rows are
 		// collected through the screen itself.
@@ -248,17 +248,17 @@ final class AutoTestUiDriver {
 		// Scrollable lists are represented by one clickable element per row; the row's
 		// text, enabled and checked state covers the controls inside it. Row collection must not
 		// depend on the list being an AbstractWidget: older Minecraft lists are only GuiEventListeners.
-		for (RowViewport viewport : rowViewports) {
+		for (UniformList<?> viewport : rowViewports) {
 			for (int index = 0; index < viewport.rowCount(); index++) result.add(GuiElement.ofRow(id++, viewport, index));
 		}
 		return new GuiElements(result);
 	}
 
-	private static void collectAttachedWidgets(GuiEventListener listener, LinkedHashSet<AbstractWidget> widgets, List<RowViewport> rowViewports) {
+	private static void collectAttachedWidgets(GuiEventListener listener, LinkedHashSet<AbstractWidget> widgets, List<UniformList<?>> rowViewports) {
 		if (listener instanceof AbstractWidget widget) widgets.add(widget);
 		// Row viewport lists are emitted as one element per row carrying the row's text and
 		// checkbox state; buttons inside rows (a row's help control) stay individually addressable.
-		if (listener instanceof RowViewport viewport) {
+		if (listener instanceof UniformList<?> viewport && !(listener instanceof UnverifiedJarList)) {
 			rowViewports.add(viewport);
 			if (listener instanceof ContainerEventHandler container) {
 				viewport.syncLayout();
@@ -318,7 +318,7 @@ final class AutoTestUiDriver {
 
 	private static long hashListener(long revision, GuiEventListener listener) {
 		revision = revision * 31 + System.identityHashCode(listener);
-		if (listener instanceof RowViewport viewport) {
+		if (listener instanceof UniformList<?> viewport && !(listener instanceof UnverifiedJarList)) {
 			revision = revision * 31 + viewport.rowCount();
 		}
 		if (!(listener instanceof Screen) && listener instanceof ContainerEventHandler container) {
@@ -361,14 +361,14 @@ final class AutoTestUiDriver {
 	}
 
 	/** One clickable GUI thing: a regular widget, or one row of a scrollable list. */
-	record GuiElement(int id, AbstractWidget widget, RowViewport rows, int rowIndex, String rowText, boolean rowEnabled, Boolean rowChecked, boolean rowPartial) {
+	record GuiElement(int id, AbstractWidget widget, UniformList<?> rows, int rowIndex, String rowText, boolean rowEnabled, Boolean rowChecked) {
 		static GuiElement of(int id, AbstractWidget widget) {
-			return new GuiElement(id, widget, null, -1, "", false, null, false);
+			return new GuiElement(id, widget, null, -1, "", false, null);
 		}
 
-		static GuiElement ofRow(int id, RowViewport rows, int rowIndex) {
-			RowViewport.RowView view = rows.rowView(rowIndex);
-			return new GuiElement(id, null, rows, rowIndex, view.text(), view.enabled(), view.checked(), view.partial());
+		static GuiElement ofRow(int id, UniformList<?> rows, int rowIndex) {
+			UniformList.RowView view = rows.rowView(rowIndex);
+			return new GuiElement(id, null, rows, rowIndex, view.text(), view.enabled(), view.checked());
 		}
 
 		String text() {
@@ -429,12 +429,6 @@ final class AutoTestUiDriver {
 			return widget instanceof CheckboxWidget checkbox ? checkbox.selected() : null;
 		}
 
-		/** Indeterminate state of a tri-state checkbox row: some, but not all, of what it stands for is in. */
-		boolean partial() {
-			if (rows != null) return rowPartial;
-			return widget instanceof CheckboxWidget checkbox && checkbox.partial();
-		}
-
 		/**
 		 * How far the label runs past the room a vanilla-drawn label gets (the button less 2px a side), where it starts
 		 * to scroll; 0 for list rows and for controls that draw their own content in place of the label. A running
@@ -443,7 +437,7 @@ final class AutoTestUiDriver {
 		int labelOverflow() {
 			if (rows != null || !(widget instanceof Button)) return 0;
 			if (widget instanceof VersionedControl && !(widget instanceof DropdownWidget)) return 0;
-			String label = VersionedScreen.settledLabel(widget.getMessage().getString());
+			String label = settledLabel(widget.getMessage().getString());
 			return Math.max(0, Minecraft.getInstance().font.width(label) - (widget.getWidth() - 4));
 		}
 
@@ -457,5 +451,12 @@ final class AutoTestUiDriver {
 		String className() {
 			return rows != null ? rows.getClass().getName() : widget.getClass().getName();
 		}
+	}
+
+	private static final Pattern COUNTDOWN_SUFFIX = Pattern.compile(" \\(\\d+s\\)$");
+
+	/** A button label without its running countdown suffix: what it settles on once the countdown ends. */
+	private static String settledLabel(String label) {
+		return COUNTDOWN_SUFFIX.matcher(label).replaceFirst("");
 	}
 }

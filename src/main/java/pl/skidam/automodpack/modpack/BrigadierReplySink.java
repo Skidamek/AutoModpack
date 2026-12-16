@@ -13,7 +13,6 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.versioned.VersionedCommandSource;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.host.ReplySink;
 
@@ -29,7 +28,14 @@ final class BrigadierReplySink implements ReplySink {
 
 	@Override
 	public void send(List<Segment> message, boolean broadcast) {
-		sendOnServerThread(context, () -> VersionedCommandSource.sendFeedback(context, render(message), broadcast));
+		sendOnServerThread(context, () -> {
+			MutableComponent rendered = render(message);
+			/*? if >=1.20 {*/
+			context.getSource().sendSuccess(() -> rendered, broadcast);
+			/*?} else {*/
+			/*context.getSource().sendSuccess(rendered, broadcast);
+			*//*?}*/
+		});
 	}
 
 	private static MutableComponent render(List<Segment> message) {

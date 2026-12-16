@@ -7,13 +7,16 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.Screen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
-import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -27,8 +30,32 @@ import pl.skidam.automodpack_core.screen.ScreenshotSettler;
 final class AutoTestCapture {
 	private static final long SCREENSHOT_SETTLE_TIMEOUT_SECONDS = 30;
 	private static final AtomicReference<PendingScreenshot> PENDING_SCREENSHOT = new AtomicReference<>();
+	private static final List<Shown> TOASTS = new ArrayList<>();
+	private static final Map<VersionedScreen, List<String>> CUT_HEADERS = Collections.synchronizedMap(new WeakHashMap<>());
 
 	private AutoTestCapture() {
+	}
+
+	static void recordToast(String title, String description) {
+		synchronized (TOASTS) {
+			TOASTS.add(new Shown(title, description));
+		}
+	}
+
+	static void recordHeaderCut(VersionedScreen screen, List<String> cut) {
+		CUT_HEADERS.put(screen, cut);
+	}
+
+	private static List<Shown> toasts() {
+		synchronized (TOASTS) {
+			return List.copyOf(TOASTS);
+		}
+	}
+
+	private static List<String> cutHeaderText(Screen screen) {
+		if (!(screen instanceof VersionedScreen versioned)) return List.of();
+		List<String> cut = CUT_HEADERS.get(versioned);
+		return cut == null ? List.of() : cut;
 	}
 
 	static JsonObject state() {
@@ -56,7 +83,7 @@ final class AutoTestCapture {
 		o.addProperty("screenRevision", AutoTestUiDriver.screenRevision(s));
 		o.addProperty("language", Minecraft.getInstance().options.languageCode);
 		JsonArray cut = new JsonArray();
-		if (s instanceof VersionedScreen versioned) versioned.cutHeaderText().forEach(cut::add);
+		cutHeaderText(s).forEach(cut::add);
 		o.add("cutText", cut);
 		AutoTestUiDriver.GuiElements elements = AutoTestUiDriver.elements(s);
 		// Label fit is our copy's rule; vanilla screens and their mod-added buttons are not ours to judge.
@@ -65,7 +92,7 @@ final class AutoTestCapture {
 		o.add("textFields", elementsJson(elements.textFields(), ours));
 		o.add("other", elementsJson(elements.other(), ours));
 		JsonArray toasts = new JsonArray();
-		for (VersionedToasts.Shown toast : VersionedToasts.shown()) {
+		for (Shown toast : toasts()) {
 			JsonObject shown = new JsonObject();
 			shown.addProperty("title", toast.title());
 			shown.addProperty("description", toast.description());
@@ -99,7 +126,6 @@ final class AutoTestCapture {
 			o.addProperty("visible", e.visible());
 			Boolean checked = e.checked();
 			if (checked != null) o.addProperty("checked", checked);
-			if (e.partial()) o.addProperty("partial", true);
 			o.addProperty("type", e.type());
 			o.addProperty("class", e.className());
 			a.add(o);
@@ -189,6 +215,8 @@ final class AutoTestCapture {
 			pending.captured().completeExceptionally(e);
 		}
 	}
+
+	private record Shown(String title, String description) {}
 
 	private static final class PendingScreenshot {
 		private final CompletableFuture<String> captured;

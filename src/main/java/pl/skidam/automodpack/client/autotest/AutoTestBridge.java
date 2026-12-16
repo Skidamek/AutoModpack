@@ -9,6 +9,8 @@ import org.apache.logging.log4j.Logger;
 
 import net.minecraft.client.gui.screens.TitleScreen;
 
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
+import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
 import pl.skidam.automodpack.client.ui.widget.Countdown;
 
 /** Wiring for the autotest bridge: lifecycle signals, shared state and delegation to transport, capture and UI driver. */
@@ -35,6 +37,9 @@ public final class AutoTestBridge {
 			LOGGER.warn("AutoModpack bridge disabled: token is '{}', gamedir is '{}'", token, gameDir);
 			return;
 		}
+
+		VersionedToasts.listenShown(AutoTestCapture::recordToast);
+		VersionedScreen.listenHeaderCuts(AutoTestCapture::recordHeaderCut);
 
 		int requestedPort = Integer.getInteger("automodpack.autotest.port", 0);
 		Thread socketThread = new Thread(

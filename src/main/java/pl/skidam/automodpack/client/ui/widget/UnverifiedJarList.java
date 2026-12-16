@@ -47,6 +47,11 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 		return ListChrome.ACCENT_ERROR;
 	}
 
+	@Override
+	public RowView rowView(int index) {
+		return new RowView(this.children().get(index).file.path(), false, null);
+	}
+
 	public final class Entry extends Row<Entry> {
 		private final UnverifiedFile file;
 

@@ -15,7 +15,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
 /** One ObjectSelectionList of already-wrapped text lines for a pinned-title / pinned-footer dialog body. */
-public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> implements RowViewport {
+public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> {
 	private final boolean center;
 
 	public TextScrollWidget(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
@@ -44,7 +44,7 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 	@Override
 	public RowView rowView(int index) {
 		// Text rows are never interactive: enabled stays false, so click-style selectors cannot land on a body line.
-		return new RowView(this.children().get(index).line().getString(), false, null, false);
+		return new RowView(this.children().get(index).line().getString(), false, null);
 	}
 
 	public final class Entry extends Row<Entry> {

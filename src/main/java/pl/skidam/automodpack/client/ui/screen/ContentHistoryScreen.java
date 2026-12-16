@@ -136,7 +136,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		return null;
 	}
 
-	/** Resolves the cached Modrinth/CurseForge page references off the render thread, then opens the shared browser. */
+	/** Loads the restore diff and full generation contents off the render thread; the browser resolves cached references. */
 	private void openBrowserScreen(
 			Component heading,
 			Component description,
@@ -146,18 +146,14 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 			JournalEntry entry) {
 		JournalEntry current = restoreAction != null ? currentEntry() : null;
 		task(() -> {
-			ChangeSet referenced = controller.workspace().withCachedReferences(changes);
-			ChangeSet restoreDiff = current == null ? null
-					: controller.workspace()
-							.withCachedReferences(controller.workspace().generationDiff(current, entry));
-			ChangeSet allFiles = controller.workspace()
-					.withCachedReferences(controller.workspace().generationContents(entry));
-			return new BrowserData(referenced, restoreDiff, allFiles);
+			ChangeSet restoreDiff = current == null ? null : controller.workspace().generationDiff(current, entry);
+			ChangeSet allFiles = controller.workspace().generationContents(entry);
+			return new BrowserData(restoreDiff, allFiles);
 		}, data -> {
 			List<ChangeBrowserScreen.BrowserView> views = new ArrayList<>();
 			views.add(
 					new ChangeBrowserScreen.BrowserView(
-							VersionedText.text("automodpack.browser.view.changes"), description, data.referenced()));
+							VersionedText.text("automodpack.browser.view.changes"), description, changes));
 			if (data.restoreDiff() != null) {
 				views.add(
 						new ChangeBrowserScreen.BrowserView(
@@ -171,13 +167,12 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 								VersionedText.text("automodpack.history.allFilesDescription"), data.allFiles()));
 			}
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(
-					this, heading, description, data.referenced(), Map.of(), restoreAction, notes, 0, "")
-					.withViews(views);
+					this, heading, description, changes, Map.of(), restoreAction, notes, 0, "").withViews(views);
 			ScreenImpl.setScreen(browser);
 		});
 	}
 
-	private record BrowserData(ChangeSet referenced, ChangeSet restoreDiff, ChangeSet allFiles) {}
+	private record BrowserData(ChangeSet restoreDiff, ChangeSet allFiles) {}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {

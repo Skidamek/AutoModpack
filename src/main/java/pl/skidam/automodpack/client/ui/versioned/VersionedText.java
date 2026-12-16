@@ -10,7 +10,7 @@ import net.minecraft.resources.Identifier;
 /*? if >=1.21.9 {*/
 import net.minecraft.network.chat.FontDescription;
 /*?}*/
-/*? if <= 1.19.1 {*/
+/*? if <1.19.2 {*/
 /*import net.minecraft.network.chat.TextComponent;
 import net.minecraft.network.chat.TranslatableComponent;
 *//*?}*/
@@ -19,7 +19,7 @@ import pl.skidam.automodpack_core.text.L10n;
 
 public class VersionedText {
 
-	/*? if <=1.19.1 {*/
+	/*? if <1.19.2 {*/
 	/*public static MutableComponent translatable(String key, Object... args) {
 		return new TranslatableComponent(key, args);
 	}
@@ -71,7 +71,7 @@ public class VersionedText {
 		return args;
 	}
 
-	private static String languageCode() {
+	public static String languageCode() {
 		if (Environment.installed() != null && Environment.current().isClient()) {
 			/*? if <1.20 {*/
 			/*return Minecraft.getInstance().getLanguageManager().getSelected().getCode();

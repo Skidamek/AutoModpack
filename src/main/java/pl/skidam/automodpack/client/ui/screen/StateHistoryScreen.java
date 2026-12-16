@@ -518,49 +518,38 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		String heading = VersionedText
 				.str("automodpack.stateHistory.filesTitle", packName(view.snapshot().modpackId()));
 		hostTask(returnTo, () -> {
-			ChangeSet referencedRestore = restoreChanges == null ? null
-					: controller.workspace().withCachedReferences(restoreChanges);
-			ChangeSet referenced = controller.workspace().withCachedReferences(changes);
-			ChangeSet referencedAll = controller.workspace().withCachedReferences(allFiles);
 			Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of()
 					: controller.workspace().stateFileGates(gameDirPaths);
-			return new FilesData(referencedRestore, referenced, referencedAll, gates);
-		}, data -> {
+			return gates;
+		}, gates -> {
 			List<ChangeBrowserScreen.BrowserView> browserViews = new ArrayList<>();
-			if (data.restoreDiff() != null) {
+			if (restoreChanges != null) {
 				browserViews.add(
 						new ChangeBrowserScreen.BrowserView(
 								VersionedText.text("automodpack.browser.view.restoreDiff"),
-								VersionedText.text("automodpack.stateHistory.restoreDiffDescription"),
-								data.restoreDiff()));
+								VersionedText.text("automodpack.stateHistory.restoreDiffDescription"), restoreChanges));
 			}
 			browserViews.add(
 					new ChangeBrowserScreen.BrowserView(
 							VersionedText.text("automodpack.browser.view.changes"),
-							VersionedText.text("automodpack.stateHistory.filesDescription"), data.referenced()));
+							VersionedText.text("automodpack.stateHistory.filesDescription"), changes));
 			browserViews.add(
 					new ChangeBrowserScreen.BrowserView(
 							VersionedText.text("automodpack.browser.view.allFiles"),
-							VersionedText.text("automodpack.stateHistory.allFilesDescription"), data.allFiles()));
+							VersionedText.text("automodpack.stateHistory.allFilesDescription"), allFiles));
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(
 					returnTo, VersionedText.literal(heading), browserViews.get(0).description(),
 					browserViews.get(0).changes(), Map.of(), null, "", 0, "").withViews(browserViews)
 					.withBroughtBack(broughtBack);
 			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
 			if (!gameDirFiles.isEmpty()) {
-				browser.withFileActions(restoreFileAction(browser, seq, data.gates()), save);
+				browser.withFileActions(restoreFileAction(browser, seq, gates), save);
 			} else if (!view.tree().files().isEmpty()) {
 				browser.withFileActions(null, save);
 			}
 			ScreenImpl.setScreen(browser);
 		});
 	}
-
-	private record FilesData(
-			ChangeSet restoreDiff,
-			ChangeSet referenced,
-			ChangeSet allFiles,
-			Map<String, FileGate> gates) {}
 
 	private ChangeBrowserScreen.BrowserFileAction restoreFileAction(
 			ChangeBrowserScreen browser,

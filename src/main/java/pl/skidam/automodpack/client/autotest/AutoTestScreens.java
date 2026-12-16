@@ -201,7 +201,8 @@ final class AutoTestScreens {
 				.of("main", "main", "complementary", "Complementary Reimagined", "extras", "Extras");
 		ChangeBrowserScreen browser = new ChangeBrowserScreen(
 				ScreenImpl.currentScreen(), VersionedText.literal("Skyward SMP files at #12"),
-				VersionedText.text("automodpack.stateHistory.filesDescription"), ChangeSet.of(changes), groups, null);
+				VersionedText.text("automodpack.stateHistory.filesDescription"), ChangeSet.of(changes), groups, null,
+				"", 0, "");
 		ChangeBrowserScreen.BrowserFileAction restore = new ChangeBrowserScreen.BrowserFileAction(
 				VersionedText.text("automodpack.browser.restoreFile"), path -> true, null, path -> {});
 		ChangeBrowserScreen.BrowserFileAction save = new ChangeBrowserScreen.BrowserFileAction(

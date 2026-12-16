@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -62,19 +61,27 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 *//*?}*/
 
 import pl.skidam.automodpack.client.ClientTextures;
+import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.net.UriOpener;
 
 public class VersionedScreen extends Screen {
 	private static final Logger LOGGER = LogManager.getLogger(VersionedScreen.class);
 
-	/** One instance owns this screen's task counter, closed flag and busy indicator. */
-	private final ScreenTasks tasks = new ScreenTasks();
+	private static final long BUSY_DEFER_MILLIS = 500L;
+
+	/** True from {@link #removed()} until the next {@link #init()}; task deliveries are dropped while it is set. */
+	private boolean closed;
+	private int tasksInFlight;
+	private boolean busyPending;
+	private boolean busyShown;
+	private long busyStartedAt;
 
 	/** True while the screen has been removed and not reopened yet; subclasses read it but never change it. */
 	protected final boolean isScreenClosed() {
-		return tasks.isClosed();
+		return closed;
 	}
 
 	protected VersionedScreen(Component title) {
@@ -91,12 +98,36 @@ public class VersionedScreen extends Screen {
 
 	/** The error path is only delivered while the screen is open too; a close drops the screen's reaction, not the work. */
 	protected final <T> Future<?> task(Callable<T> work, Consumer<T> onResult, Consumer<Throwable> onError) {
-		return tasks.task(work, onResult, onError);
+		tasksInFlight++;
+		try {
+			return ScreenManager.background(() -> {
+				T result;
+				try {
+					result = work.call();
+				} catch (Throwable failure) {
+					deliver(() -> onError.accept(failure));
+					return;
+				}
+				deliver(() -> onResult.accept(result));
+			});
+		} catch (RuntimeException rejected) {
+			// The executor refused the work, so nothing will ever deliver and clear the counter.
+			tasksInFlight--;
+			throw rejected;
+		}
+	}
+
+	private void deliver(Runnable delivery) {
+		ScreenManager.clientThread(() -> {
+			if (tasksInFlight > 0) tasksInFlight--;
+			if (closed) return;
+			delivery.run();
+		});
 	}
 
 	/** True while at least one task started by {@link #task} has not delivered yet; screens use it to stop re-entry. */
 	protected final boolean taskBusy() {
-		return tasks.busy();
+		return tasksInFlight > 0;
 	}
 
 	/**
@@ -105,7 +136,13 @@ public class VersionedScreen extends Screen {
 	 * failure is logged instead of disappearing into the executor.
 	 */
 	public static Future<?> backgroundTask(Runnable work) {
-		return ScreenTasks.background(work, failure -> LOGGER.error("A screen background task failed", failure));
+		return ScreenManager.background(() -> {
+			try {
+				work.run();
+			} catch (Throwable failure) {
+				LOGGER.error("A screen background task failed", failure);
+			}
+		});
 	}
 
 	// Vanilla keeps its render list private on every version, so the screen mirrors it to control when widgets draw.
@@ -241,7 +278,7 @@ public class VersionedScreen extends Screen {
 		return open;
 	}
 
-	/** The open menu panels, for the frame overlay and the test bridge. */
+	/** The open menu panels, for the test bridge. */
 	public final List<RowListWidget> openMenus() {
 		List<RowListWidget> menus = new ArrayList<>();
 		for (DropdownWidget dropdown : dropdowns) {
@@ -370,16 +407,6 @@ public class VersionedScreen extends Screen {
 		return new ActionRow(kind, List.of(actions));
 	}
 
-	/** Fills rows of {@code perRow} buttons in order; the last row takes the rest. */
-	protected final ActionRow[] rowsOf(int perRow, ActionAreaLayout.RowKind kind, List<ActionDefinition> actions) {
-		int count = (actions.size() + perRow - 1) / perRow;
-		ActionRow[] rows = new ActionRow[count];
-		for (int index = 0; index < count; index++) {
-			rows[index] = new ActionRow(kind, List.copyOf(actions.subList(index * perRow, Math.min(actions.size(), (index + 1) * perRow))));
-		}
-		return rows;
-	}
-
 	/** The height the rows take once laid out. */
 	protected final int actionAreaHeight(ActionRow... rows) {
 		return this.height - actionAreaTop(this.height - ActionAreaLayout.BUTTON_HEIGHT, rows);
@@ -403,8 +430,6 @@ public class VersionedScreen extends Screen {
 	public static final int PAGE_TITLE_Y = 10;
 	public static final int PAGE_SUBTITLE_Y = 22;
 	public static final int PAGE_TOP = 36;
-	/** Small controls in the header band sit at its right edge, 16px tall around the title line. */
-	public static final int PAGE_AUX_Y = 6;
 
 	protected final int pageWidth() {
 		return Math.max(1, Math.min(PAGE_WIDTH, this.width - 20));
@@ -412,6 +437,17 @@ public class VersionedScreen extends Screen {
 
 	protected final int pageLeft() {
 		return (this.width - pageWidth()) / 2;
+	}
+
+	/** Receives the header text cut to fit; the test bridge installs its recorder. */
+	public interface HeaderCutListener {
+		void headerCut(VersionedScreen screen, List<String> cut);
+	}
+
+	private static volatile HeaderCutListener headerCutListener;
+
+	public static void listenHeaderCuts(HeaderCutListener listener) {
+		headerCutListener = listener;
 	}
 
 	/**
@@ -423,16 +459,17 @@ public class VersionedScreen extends Screen {
 		String titleText = title.getString();
 		String titleShown = truncateToWidth(this.font, titleText, titleWidth);
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(titleShown).withStyle(ChatFormatting.BOLD), this.width / 2, PAGE_TITLE_Y, TextColors.WHITE);
-		List<String> cut = new ArrayList<>(2);
-		if (!titleShown.equals(titleText)) cut.add(titleText);
+		HeaderCutListener listener = headerCutListener;
+		List<String> cut = listener == null ? null : new ArrayList<>(2);
+		if (cut != null && !titleShown.equals(titleText)) cut.add(titleText);
 		if (subtitle == null) {
-			cutHeaderText = List.copyOf(cut);
+			reportHeaderCut(listener, cut);
 			return;
 		}
 		String full = subtitle.getString();
 		String shown = truncateToWidth(this.font, full, pageWidth());
-		if (!shown.equals(full)) cut.add(full);
-		cutHeaderText = List.copyOf(cut);
+		if (cut != null && !shown.equals(full)) cut.add(full);
+		reportHeaderCut(listener, cut);
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY), this.width / 2, PAGE_SUBTITLE_Y, TextColors.WHITE);
 		int shownWidth = this.font.width(shown);
 		if (!shown.equals(full) && mouseY >= PAGE_SUBTITLE_Y && mouseY < PAGE_SUBTITLE_Y + LINE_HEIGHT && Math.abs(mouseX - this.width / 2) <= shownWidth / 2) {
@@ -440,13 +477,8 @@ public class VersionedScreen extends Screen {
 		}
 	}
 
-	private static final Pattern COUNTDOWN_SUFFIX = Pattern.compile(" \\(\\d+s\\)$");
-
-	/** The header text the last frame cut to fit; the test bridge reports it, since our own copy should never need cutting. */
-	private volatile List<String> cutHeaderText = List.of();
-
-	public final List<String> cutHeaderText() {
-		return cutHeaderText;
+	private void reportHeaderCut(HeaderCutListener listener, List<String> cut) {
+		if (listener != null && cut != null) listener.headerCut(this, List.copyOf(cut));
 	}
 
 	/** Dialog paragraphs wrap in min(screen - 40, 360): vanilla confirm text width, with room for a scrollbar. */
@@ -518,7 +550,6 @@ public class VersionedScreen extends Screen {
 		}
 	}
 
-	/** The dialog body: centered lines in the dialog column, scrolling only when the window is shorter than the text. */
 	/**
 	 * Lays out and adds a dialog body whose last part is server-written notes in their own left-aligned scroll box, the
 	 * way Pack history shows them, so lists and code keep their shape. Our lines take the height they need first, so the
@@ -545,6 +576,7 @@ public class VersionedScreen extends Screen {
 		return dialog;
 	}
 
+	/** The dialog body: centered lines in the dialog column, scrolling only when the window is shorter than the text. */
 	protected final TextScrollWidget addDialogBody(Dialog dialog, List<? extends Component> lines) {
 		return addScrollBodyAt(dialogWidth(), dialog.bodyTop(), dialog.bodyBottom(), lines, true);
 	}
@@ -625,13 +657,9 @@ public class VersionedScreen extends Screen {
 		*//*?}*/
 	}
 
-	/** The screen the game currently shows when it is one of ours; the accessor is renamed on 26.2. */
+	/** The screen the game currently shows when it is one of ours. */
 	protected static VersionedScreen currentScreen() {
-		/*? if >=26.2 {*/
-		return Minecraft.getInstance().gui.screen() instanceof VersionedScreen versioned ? versioned : null;
-		/*?} else {*/
-		/*return Minecraft.getInstance().screen instanceof VersionedScreen versioned ? versioned : null;
-		*//*?}*/
+		return ScreenImpl.getScreen() instanceof VersionedScreen versioned ? versioned : null;
 	}
 
 	// One tooltip per frame: a row or list hover claims it first, else the first hovered widget with a registered tooltip draws.
@@ -644,7 +672,7 @@ public class VersionedScreen extends Screen {
 	protected void init() {
 		super.init();
 		// A screen can come back after a temporary replacement, so init reopens a lifecycle removed() had closed.
-		tasks.reopen();
+		closed = false;
 		// Cleared on re-init so replaced widgets cannot answer for their successors.
 		widgetTooltips.clear();
 		dropdowns.clear();
@@ -652,7 +680,7 @@ public class VersionedScreen extends Screen {
 
 	@Override
 	public void removed() {
-		tasks.close();
+		closed = true;
 		super.removed();
 	}
 
@@ -742,11 +770,6 @@ public class VersionedScreen extends Screen {
 		return label.copy().append(" (" + seconds + "s)");
 	}
 
-	/** A button label without its running countdown suffix: what it settles on once the countdown ends. */
-	public static String settledLabel(String label) {
-		return COUNTDOWN_SUFFIX.matcher(label).replaceFirst("");
-	}
-
 	public static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {
 		return UiText.wrapParagraph(font, text, maxWidth, styles);
 	}
@@ -804,11 +827,7 @@ public class VersionedScreen extends Screen {
 	/*? if <=1.20 {*/
 	/*public static void drawTexture(Identifier textureID, VersionedMatrices matrices, int x, int y, int u, int v, int width, int height, int textureWidth, int textureHeight) {
 		ClientTextures.ensureRegistered();
-		/^? if <=1.16.5 {^/
-		/^Minecraft.getInstance().getTextureManager().bindTexture(textureID);
-		^//^?} else {^/
 		RenderSystem.setShaderTexture(0, textureID);
-		/^?}^/
 		GuiComponent.blit(matrices.getContext(), x, y, u, v, width, height, textureWidth, textureHeight);
 	}
 	*//*?} else {*/
@@ -827,29 +846,44 @@ public class VersionedScreen extends Screen {
 
 	// One consistent, non-flashing, non-layout-shifting busy indicator shared by every async screen button.
 	protected final void beginBusy() {
-		tasks.beginBusy();
+		busyPending = true;
+		busyShown = false;
+		busyStartedAt = System.currentTimeMillis();
 	}
 
 	protected final void endBusy() {
-		tasks.endBusy();
+		busyPending = false;
+		busyShown = false;
 	}
 
 	protected final boolean isBusy() {
-		return tasks.isBusy();
+		return busyPending;
 	}
 
 	protected final boolean isBusyVisible() {
-		return tasks.isBusyVisible();
+		return busyShown;
 	}
 
 	/** Advances the deferred busy timer; calls {@code onVisible} once when the indicator crosses 500ms. */
 	protected final void tickBusy(Runnable onVisible) {
-		tasks.tickBusy(onVisible);
+		if (!busyPending || busyShown || System.currentTimeMillis() - busyStartedAt < BUSY_DEFER_MILLIS) return;
+		busyShown = true;
+		if (onVisible != null) onVisible.run();
 	}
 
 	/** Draws a calm, fixed-position animated busy indicator without shifting any widgets or scroll content. */
 	protected final void drawBusyStatus(VersionedMatrices matrices, int y) {
-		tasks.drawBusyStatus(matrices, this.font, this.width, y);
+		if (!busyShown) return;
+		int dots = (int) (((System.currentTimeMillis() - busyStartedAt) / 350L) % 3L) + 1;
+		// Frame-rate path: strip the catalog's trailing dots without compiling a regex every frame.
+		String base = VersionedText.str("automodpack.packDetails.working");
+		int end = base.length();
+		while (end > 0 && base.charAt(end - 1) == '.') end--;
+		if (end != base.length()) base = base.substring(0, end);
+		String text = base + ".".repeat(dots);
+		drawCenteredTextWithShadow(
+				matrices, this.font, VersionedText.literal(text).withStyle(ChatFormatting.YELLOW), this.width / 2, y,
+				TextColors.WHITE);
 	}
 
 	/*? if >= 1.21.9 {*/

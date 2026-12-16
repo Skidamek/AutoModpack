@@ -138,6 +138,11 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return this.children().size();
 	}
 
+	/** What tooling sees in one row: its text, whether it accepts clicks and, for checkbox rows, its checked state. */
+	public abstract RowView rowView(int index);
+
+	public record RowView(String text, boolean enabled, Boolean checked) {}
+
 	public final int rowLeft() {
 		return this.getRowLeft();
 	}

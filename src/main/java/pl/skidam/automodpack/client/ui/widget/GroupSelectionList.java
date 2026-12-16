@@ -24,7 +24,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** Scrolling list of group cards and section headers. */
-public final class GroupSelectionList extends UniformList<GroupSelectionList.Entry> implements RowViewport {
+public final class GroupSelectionList extends UniformList<GroupSelectionList.Entry> {
 	private static final int ROW_HEIGHT = 34;
 	private static final int CARD_HEIGHT = 32;
 	private static final int RADIO_SIZE = 13;
@@ -84,9 +84,9 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		if (!badge.isBlank()) text.append(' ').append(badge);
 		String subtitle = item.subtitle().getString();
 		if (!subtitle.isBlank()) text.append(" | ").append(subtitle);
-		if (item.kind() == Kind.HEADER) return new RowView(text.toString(), !item.actionLabel().isBlank(), null, false);
-		if (item.kind() == Kind.INCLUDED_GROUP) return new RowView(text.toString(), false, null, false);
-		return new RowView(text.toString(), item.canToggle(), item.selected(), false);
+		if (item.kind() == Kind.HEADER) return new RowView(text.toString(), !item.actionLabel().isBlank(), null);
+		if (item.kind() == Kind.INCLUDED_GROUP) return new RowView(text.toString(), false, null);
+		return new RowView(text.toString(), item.canToggle(), item.selected());
 	}
 
 	@Override
