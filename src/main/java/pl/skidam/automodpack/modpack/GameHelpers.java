@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,8 +41,10 @@ import static pl.skidam.automodpack.init.Common.server;
 public class GameHelpers {
 	private static final Logger LOGGER = LogManager.getLogger(GameHelpers.class);
 
-	private static final int ACCESS_SNAPSHOT_TICK_INTERVAL = 20; // 1 s cadence beats the 30 s revocation SLA while staying off every tick
+	/** 1 s beats the 30 s revocation SLA while staying off every tick; wall time, because tickCount stops while a 1.21.2+ server pauses when empty. */
+	private static final long ACCESS_SNAPSHOT_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
 	private static NettyServer lastPublishedHost;
+	private static long lastPublishedNanos;
 
 	/** Captures the live whitelist, operator, ban and IP-ban lists and publishes them when they changed. */
 	public static void publishPlayerAccessSnapshot(MinecraftServer minecraftServer) {
@@ -51,18 +54,21 @@ public class GameHelpers {
 			return;
 		}
 		lastPublishedHost = host;
+		lastPublishedNanos = System.nanoTime();
 		host.publishPlayerAccess(capturePlayerAccess(minecraftServer));
 	}
 
-	/** Refreshes the snapshot on a 1 s tick cadence, or immediately when a newly started host appears. */
+	/** Refreshes the snapshot every second of server ticks, paused ones included, or immediately for a newly started host. */
 	public static void tickPlayerAccessSnapshot(MinecraftServer minecraftServer) {
 		NettyServer host = Hosting.serverOrNull();
 		if (host == null) {
 			lastPublishedHost = null;
 			return;
 		}
-		if (host == lastPublishedHost && minecraftServer.getTickCount() % ACCESS_SNAPSHOT_TICK_INTERVAL != 0) return;
+		long now = System.nanoTime();
+		if (host == lastPublishedHost && now - lastPublishedNanos < ACCESS_SNAPSHOT_INTERVAL_NANOS) return;
 		lastPublishedHost = host;
+		lastPublishedNanos = now;
 		host.publishPlayerAccess(capturePlayerAccess(minecraftServer));
 	}
 
