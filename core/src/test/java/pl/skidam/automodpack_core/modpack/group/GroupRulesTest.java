@@ -1025,16 +1025,14 @@ class GroupRulesTest {
 		assertFalse(ModpackPathPolicy.isActiveMod("mods/README.txt"));
 		assertFalse(ModpackPathPolicy.isActiveMod("config/main.jar"));
 		assertFalse(ModpackPathPolicy.isActiveMod("mods/../config/main.jar"));
-		assertFalse(ModpackPathPolicy.isValidPublishedPath("automodpack-bootstrap.json"));
-		assertFalse(ModpackPathPolicy.isValidPublishedPath("automodpack/automodpack-bootstrap.json"));
+		assertFalse(ModpackPathPolicy.isValidCanonicalPublishedPath("automodpack-bootstrap.json"));
+		assertFalse(ModpackPathPolicy.isValidCanonicalPublishedPath("automodpack/automodpack-bootstrap.json"));
 		for (String path : List.of(
 				"/mods/main.jar", "mods/../config/main.jar", "mods//main.jar", "mods/./main.jar", "mods\\main.jar",
 				"../mods/main.jar", "")) {
 			assertFalse(ModpackPathPolicy.isActiveMod(path), path);
-			assertFalse(ModpackPathPolicy.isValidPublishedPath(path), path);
 		}
 		assertFalse(ModpackPathPolicy.isActiveMod(null));
-		assertFalse(ModpackPathPolicy.isValidPublishedPath(null));
 	}
 
 	@Test
@@ -1045,9 +1043,6 @@ class GroupRulesTest {
 				"mods/automodpack-generated.jar", "automodpack-bootstrap.json")) {
 			LogicalPath.requireCanonical(path);
 			assertEquals(ModpackPathPolicy.isActiveMod(path), ModpackPathPolicy.isActiveCanonicalMod(path));
-			assertEquals(
-					ModpackPathPolicy.isValidPublishedPath(path),
-					ModpackPathPolicy.isValidCanonicalPublishedPath(path));
 		}
 		assertEquals(LogicalPath.normalize("mods/automodpack-generated.jar"), ModpackPathPolicy.generatedBundlePath());
 	}
@@ -1136,12 +1131,6 @@ class GroupRulesTest {
 				  }
 				}
 				""", StandardCharsets.UTF_8);
-		Files.writeString(
-				temporaryDirectory.resolve("active-state.json"),
-				"""
-						{"modpackId": "abc1234", "selection": {"enabled": ["old-applied"], "disabled": ["applied-off"], "platform": "linux"}}
-						""",
-				StandardCharsets.UTF_8);
 		LegacyGroupSelectionMigration.migrateClientSelections(path, policyLookup());
 		ClientSelectionStore store = new ClientSelectionStore(path);
 		SelectionIntent intent = store.get("abc1234").orElseThrow();

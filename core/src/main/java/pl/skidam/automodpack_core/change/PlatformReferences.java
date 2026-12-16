@@ -25,13 +25,6 @@ import pl.skidam.automodpack_core.platforms.PlatformCache;
 public final class PlatformReferences {
 	private PlatformReferences() {}
 
-	/** Returns the cached project pages of one sha1 digest, Modrinth first. */
-	public static List<Page> cachedPages(PlatformCache cache, String sha1) {
-		Objects.requireNonNull(cache, "platform cache");
-		if (sha1 == null || sha1.isBlank()) return List.of();
-		return pagesOf(cache.getAll(List.of(sha1)).get(sha1));
-	}
-
 	public static ChangeSet withCachedReferences(ChangeSet changes, PlatformCache cache) {
 		Objects.requireNonNull(changes, "change set");
 		Objects.requireNonNull(cache, "platform cache");
@@ -43,7 +36,7 @@ public final class PlatformReferences {
 			}
 		}
 		if (hashes.isEmpty()) return changes;
-		Map<String, List<Page>> pagesBySha1 = cachedPagesBySha1(cache, hashes);
+		Map<String, List<String>> pagesBySha1 = cachedPagesBySha1(cache, hashes);
 		if (pagesBySha1.isEmpty()) return changes;
 		Map<String, List<String>> referencesByPath = new LinkedHashMap<>();
 		for (ChangeSet.Change change : changes.changes()) {
@@ -52,9 +45,9 @@ public final class PlatformReferences {
 					.anyMatch(occurrence -> occurrence.afterHash() != null);
 			Set<String> references = new LinkedHashSet<>();
 			for (ChangeSet.Occurrence occurrence : change.occurrences()) {
-				addPages(
-						references,
-						pagesBySha1.get(writesAfterState ? occurrence.afterHash() : occurrence.beforeHash()));
+				List<String> pages = pagesBySha1
+						.get(writesAfterState ? occurrence.afterHash() : occurrence.beforeHash());
+				if (pages != null) references.addAll(pages);
 			}
 			if (!references.isEmpty()) referencesByPath.put(change.logicalPath(), List.copyOf(references));
 		}
@@ -62,43 +55,30 @@ public final class PlatformReferences {
 		return changes.withReferences((location, path) -> referencesByPath.getOrDefault(path, List.of()));
 	}
 
-	private static Map<String, List<Page>> cachedPagesBySha1(PlatformCache cache, Collection<String> sha1s) {
-		Map<String, List<Page>> pages = new LinkedHashMap<>();
+	private static Map<String, List<String>> cachedPagesBySha1(PlatformCache cache, Collection<String> sha1s) {
+		Map<String, List<String>> pages = new LinkedHashMap<>();
 		Map<String, PlatformCache.Record> records = cache.getAll(sha1s);
 		for (String sha1 : sha1s) {
-			List<Page> found = pagesOf(records.get(sha1));
+			List<String> found = pagesOf(records.get(sha1));
 			if (!found.isEmpty()) pages.put(sha1.toLowerCase(Locale.ROOT), found);
 		}
 		return pages;
 	}
 
-	private static void addPages(Set<String> references, List<Page> pages) {
-		if (pages == null) return;
-		for (Page page : pages) references.add(page.url());
-	}
-
-	private static List<Page> pagesOf(PlatformCache.Record record) {
+	private static List<String> pagesOf(PlatformCache.Record record) {
 		if (record == null) return List.of();
-		List<Page> pages = new ArrayList<>();
+		List<String> pages = new ArrayList<>();
 		if (record.modrinth() != null && isPresent(record.modrinth().mainPageUrl())) {
-			pages.add(new Page("modrinth", record.modrinth().mainPageUrl()));
+			pages.add(record.modrinth().mainPageUrl());
 		}
 		if (record.curseforge() != null && isPresent(record.curseforge().projectPageUrl())
 				&& !CurseForgeAPI.isPlaceholderProjectPage(record.curseforge().projectPageUrl())) {
-			pages.add(new Page("curseforge", record.curseforge().projectPageUrl()));
+			pages.add(record.curseforge().projectPageUrl());
 		}
 		return List.copyOf(pages);
 	}
 
 	private static boolean isPresent(String url) {
 		return url != null && !url.isBlank();
-	}
-
-	/** One cached project page; the platform id doubles as the {@code automodpack.browser.<platform>} label key suffix. */
-	public record Page(String platform, String url) {
-		public Page {
-			Objects.requireNonNull(platform, "page platform");
-			Objects.requireNonNull(url, "page url");
-		}
 	}
 }

@@ -84,11 +84,25 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 			assertInstanceOf(UpdateCommit.Applied.class, outcome, setting);
 			assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
 		}
-		assertEquals(saved, storage.clientConfig().current(), setting);
-		assertEquals(
+		assertSameClientConfig(saved, storage.clientConfig().current(), setting);
+		assertSameClientConfig(
 				saved, TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 						.orElseThrow(),
 				setting);
+	}
+
+	private static void assertSameClientConfig(
+			ClientConfigJsons.ClientConfigFieldsV3 expected,
+			ClientConfigJsons.ClientConfigFieldsV3 actual,
+			String setting) {
+		for (Field field : ClientConfigJsons.ClientConfigFieldsV3.class.getFields()) {
+			if (Modifier.isStatic(field.getModifiers())) continue;
+			try {
+				assertEquals(field.get(expected), field.get(actual), setting + "." + field.getName());
+			} catch (IllegalAccessException e) {
+				throw new AssertionError(e);
+			}
+		}
 	}
 
 	static Stream<String> clientSettings() {

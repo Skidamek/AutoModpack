@@ -10,7 +10,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import com.google.gson.Gson;
@@ -109,10 +108,6 @@ public final class Durable {
 					: resolved.lockPath();
 		}
 
-		public Path file() {
-			return file;
-		}
-
 		public Path lockPath() {
 			return lockPath;
 		}
@@ -162,23 +157,6 @@ public final class Durable {
 				writeUnlocked(value);
 				return null;
 			});
-		}
-
-		/** Reads, folds the current or supplied default value, and writes it back in one locked operation. */
-		public T update(Supplier<T> defaultSupplier, UnaryOperator<T> transform) throws IOException {
-			Objects.requireNonNull(defaultSupplier, "defaultSupplier");
-			Objects.requireNonNull(transform, "transform");
-			return FileLocks.withLock(lockPath, () -> {
-				T current = readUnlocked().orElseGet(defaultSupplier);
-				T updated = transform.apply(current);
-				writeUnlocked(updated);
-				return updated;
-			});
-		}
-
-		/** Updates a document that must already exist; a missing document is a contract break, never a silent default. */
-		public T update(UnaryOperator<T> transform) throws IOException {
-			return update(() -> { throw new IllegalStateException(description + " is missing: " + file); }, transform);
 		}
 
 		private void writeBytes(T value) throws IOException {

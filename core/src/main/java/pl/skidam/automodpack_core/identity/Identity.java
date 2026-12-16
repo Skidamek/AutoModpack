@@ -9,8 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.CacheFileNames;
 import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 
@@ -24,9 +24,9 @@ public final class Identity {
 	public final PlatformCache platforms;
 
 	private Identity(Path root) throws IOException {
-		files = new FileCache(root.resolve("file-cache.bin"));
-		mods = new ModFileCache(root.resolve("mod-cache.bin"));
-		platforms = new PlatformCache(root.resolve("platform-cache.bin"));
+		files = new FileCache(root.resolve(CacheFileNames.FILE_CACHE));
+		mods = new ModFileCache(root.resolve(CacheFileNames.MOD_CACHE));
+		platforms = new PlatformCache(root.resolve(CacheFileNames.PLATFORM_CACHE));
 		if (SHUTDOWN_HOOK.compareAndSet(false, true)) {
 			Runtime.getRuntime()
 					.addShutdownHook(new Thread(Identity::checkpointAll, "automodpack-identity-checkpoint"));
@@ -42,10 +42,6 @@ public final class Identity {
 				throw new IllegalStateException("Cannot open the AutoModpack identity caches under " + path, e);
 			}
 		});
-	}
-
-	public JarFacts jarFacts(Path path, String sha1) throws IOException {
-		return mods.inspect(path, sha1, files);
 	}
 
 	public void checkpoint() throws IOException {

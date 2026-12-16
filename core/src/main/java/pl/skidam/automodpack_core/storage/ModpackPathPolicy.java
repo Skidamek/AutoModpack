@@ -84,16 +84,6 @@ public final class ModpackPathPolicy {
 		return ModpackContentType.OTHER;
 	}
 
-	public static boolean isValidPublishedPath(String logicalPath) {
-		final String normalized;
-		try {
-			normalized = LogicalPath.requireCanonical(logicalPath);
-		} catch (RuntimeException e) {
-			return false;
-		}
-		return isValidCanonicalPublishedPath(normalized);
-	}
-
 	/** For callers that already validated this exact immutable path string. */
 	public static boolean isValidCanonicalPublishedPath(String normalized) {
 		if (isReservedPath(normalized) || isAutoModpackFile(normalized)) return false;

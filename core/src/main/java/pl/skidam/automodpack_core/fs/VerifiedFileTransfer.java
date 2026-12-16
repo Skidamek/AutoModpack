@@ -1,8 +1,6 @@
 package pl.skidam.automodpack_core.fs;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
@@ -11,11 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -32,8 +27,6 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * exactly once, published on match, and the resulting hash is recorded.
  */
 public final class VerifiedFileTransfer {
-	private static final ConcurrentHashMap<Path, ReentrantLock> PUBLICATION_LOCKS = new ConcurrentHashMap<>();
-
 	private VerifiedFileTransfer() {}
 
 	/**
@@ -542,11 +535,7 @@ public final class VerifiedFileTransfer {
 			String expectedSha1,
 			FileCache cache) throws IOException {
 		Path lockFile = publicationLockPath(parent);
-		ReentrantLock jvmLock = PUBLICATION_LOCKS.computeIfAbsent(lockFile, ignored -> new ReentrantLock());
-		jvmLock.lock();
-		try (FileChannel channel = FileChannel
-				.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-				FileLock ignored = channel.lock()) {
+		return FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
 			if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
 				if (!matchesExpected(target, expectedSize, expectedSha1, cache)) {
 					throw new IOException("Refusing to overwrite a different file at " + target);
@@ -562,9 +551,7 @@ public final class VerifiedFileTransfer {
 				}
 				return false;
 			}
-		} finally {
-			jvmLock.unlock();
-		}
+		});
 	}
 
 	private static boolean matchesExpected(Path file, long expectedSize, String expectedSha1, FileCache cache) {

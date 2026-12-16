@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.config;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 import com.google.gson.annotations.SerializedName;
 
@@ -60,25 +59,6 @@ public class ClientConfigJsons {
 			ClientConfigFieldsV3 copy = new ClientConfigFieldsV3(this);
 			copy.pinnedModIds = new ArrayList<>(PinnedMods.normalize(pinnedModIds));
 			return copy;
-		}
-
-		@Override
-		public boolean equals(Object object) {
-			if (this == object) return true;
-			if (!(object instanceof ClientConfigFieldsV3 other)) return false;
-			return updateSelectedModpackOnLaunch == other.updateSelectedModpackOnLaunch
-					&& selfUpdater == other.selfUpdater && syncAutoModpackVersion == other.syncAutoModpackVersion
-					&& syncVersions == other.syncVersions && playMusic == other.playMusic
-					&& showModpackSettingsButton == other.showModpackSettingsButton
-					&& autoPruneStorage == other.autoPruneStorage && autoPruneDays == other.autoPruneDays
-					&& Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(other.pinnedModIds));
-		}
-
-		@Override
-		public int hashCode() {
-			return Objects.hash(
-					updateSelectedModpackOnLaunch, selfUpdater, syncAutoModpackVersion, syncVersions, playMusic,
-					showModpackSettingsButton, autoPruneStorage, autoPruneDays, PinnedMods.normalize(pinnedModIds));
 		}
 	}
 

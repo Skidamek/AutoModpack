@@ -16,6 +16,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.CacheFileNames;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -53,15 +54,15 @@ public final class DataRootResolver {
 		}
 
 		public Path fileCacheFile() {
-			return root.resolve("file-cache.bin").normalize();
+			return root.resolve(CacheFileNames.FILE_CACHE).normalize();
 		}
 
 		public Path modCacheFile() {
-			return root.resolve("mod-cache.bin").normalize();
+			return root.resolve(CacheFileNames.MOD_CACHE).normalize();
 		}
 
 		public Path platformCacheFile() {
-			return root.resolve("platform-cache.bin").normalize();
+			return root.resolve(CacheFileNames.PLATFORM_CACHE).normalize();
 		}
 
 		public Path hostValidatorsFile() {

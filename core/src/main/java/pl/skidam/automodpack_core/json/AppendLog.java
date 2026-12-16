@@ -85,10 +85,6 @@ public final class AppendLog {
 		this.lockPath = file.resolveSibling(file.getFileName().toString() + ".lock");
 	}
 
-	public Path file() {
-		return file;
-	}
-
 	/** Locked. Repairs the tail and applies the fate; returns the usable entries in file order. Returns empty without locking when the file is absent. */
 	public <V> List<V> read(Function<String, V> parser) throws IOException {
 		Objects.requireNonNull(parser, "parser");

@@ -121,14 +121,15 @@ class ChangeTextTest {
 		ChangeSet catalogue = ChangeSet
 				.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(5, false, NEW_HASH, null))));
 		ChangeBrowserProjection.FileRow row = ChangeBrowserProjection
-				.project(catalogue, ChangeBrowserProjection.Mode.LIST)
+				.project(catalogue, ChangeBrowserProjection.Mode.LIST, ChangeBrowserProjection.Filter.all())
 				.files()
 				.get(0);
 		assertEquals(ChangeSet.Kind.PRESERVED, row.kind());
 		assertEquals(Set.of("mod"), row.contentKinds());
 		assertEquals(
 				new ChangeBrowserProjection.KindAggregate(1, 5),
-				ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.TREE)
+				ChangeBrowserProjection
+						.project(catalogue, ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all())
 						.total()
 						.forKind(ChangeSet.Kind.PRESERVED));
 	}
@@ -142,7 +143,7 @@ class ChangeTextTest {
 	@Test
 	void projectionsAndFiltersAreImmutable() {
 		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(changes(), ChangeBrowserProjection.Mode.TREE);
+				.project(changes(), ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all());
 		assertThrows(UnsupportedOperationException.class, () -> projection.rows().clear());
 		assertThrows(UnsupportedOperationException.class, () -> projection.total().byKind().clear());
 	}
@@ -150,7 +151,7 @@ class ChangeTextTest {
 	@Test
 	void treeCollapseKeepsTheFolderAndFullTotals() {
 		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(changes(), ChangeBrowserProjection.Mode.TREE);
+				.project(changes(), ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all());
 		ChangeBrowserProjection.Projection collapsed = projection.collapse(Set.of("config"));
 		assertEquals(
 				List.of("config", "mods", "mods/removed.jar", "resourcepacks", "resourcepacks/kept.zip"),
@@ -163,7 +164,7 @@ class ChangeTextTest {
 		ChangeSet changes = ChangeSet.empty()
 				.withEffects(List.of(new ChangeSet.Effect("pack.modified", "modpackName")));
 		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(changes, ChangeBrowserProjection.Mode.TREE);
+				.project(changes, ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all());
 		assertEquals(
 				List.of(new ChangeSet.Effect("pack.modified", "modpackName")),
 				projection.effects().stream().map(ChangeBrowserProjection.EffectRow::effect).toList());

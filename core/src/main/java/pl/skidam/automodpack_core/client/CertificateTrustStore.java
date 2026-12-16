@@ -8,7 +8,6 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.ManualVerify;
-import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
@@ -35,24 +34,6 @@ public final class CertificateTrustStore {
 		return Objects.equals(getFingerprint(origin), fingerprint);
 	}
 
-	public static synchronized void save(InetSocketAddress origin, String fingerprint, ConnectionJsons.Reason reason) {
-		if (origin == null || reason == null) {
-			throw new IllegalArgumentException("Origin and trust reason are required");
-		}
-		String normalized = NetUtils.normalizeFingerprint(fingerprint);
-		ConnectionJsons.CertificateTrustEntry existing = get(origin);
-		if (existing != null && Objects.equals(existing.fingerprint, normalized)
-				&& Objects.equals(existing.reason, reason.name())) {
-			return;
-		}
-		try {
-			OriginTrustStore
-					.save(storage(), origin, new ConnectionJsons.CertificateTrustEntry(normalized, reason.name()));
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to save certificate trust", e);
-		}
-	}
-
 	/** The origin's pinned Server fingerprint, or null. */
 	public static synchronized String getSigningFingerprint(InetSocketAddress origin) {
 		if (origin == null) return null;
@@ -61,17 +42,6 @@ public final class CertificateTrustStore {
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException(
 					"Failed to load the signing pin for " + AddressHelpers.formatAddress(origin), e);
-		}
-	}
-
-	public static synchronized void saveSigner(
-			InetSocketAddress origin,
-			String fingerprint,
-			ConnectionJsons.Reason reason) {
-		try {
-			OriginPins.saveSigner(storage(), origin, fingerprint, reason);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to save the signing pin", e);
 		}
 	}
 

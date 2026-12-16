@@ -159,35 +159,6 @@ class DurableFateTest {
 	}
 
 	@Test
-	void uniqueUpdateCreatesTheDefaultThenFoldsTheCurrentValue() throws Exception {
-		Path path = temporaryDirectory.resolve("update.json");
-		Durable.Unique<Document> document = Durable.unique(path, Document.class, "Test update", Document::valid);
-		assertEquals(2, document.update(() -> Document.of(1), current -> {
-			current.value++;
-			return current;
-		}).value);
-		assertEquals(3, document.update(() -> Document.of(99), current -> {
-			current.value++;
-			return current;
-		}).value);
-		assertEquals(3, document.read().orElseThrow().value);
-	}
-
-	@Test
-	void rebuildableUpdateReplacesCorruptContentWithTheDefault() throws Exception {
-		Path path = Files
-				.writeString(temporaryDirectory.resolve("rebuild-update.json"), "{bad", StandardCharsets.UTF_8);
-		Durable.Rebuildable<Document> document = Durable
-				.rebuildable(path, Document.class, "Test rebuild", Document::valid);
-		assertEquals(4, document.update(() -> Document.of(3), current -> {
-			current.value++;
-			return current;
-		}).value);
-		assertEquals(1, asides(path).size());
-		assertEquals(4, document.read().orElseThrow().value);
-	}
-
-	@Test
 	void prettyBytesMatchTheHistoricalGoldenOutput() throws Exception {
 		Document value = Document.of(7);
 		value.note = "hello";

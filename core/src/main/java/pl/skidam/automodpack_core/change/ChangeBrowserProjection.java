@@ -26,10 +26,6 @@ public final class ChangeBrowserProjection {
 			.thenComparing(Map.Entry::getKey);
 	private ChangeBrowserProjection() {}
 
-	public static Projection project(ChangeSet changes, Mode mode) {
-		return project(changes, mode, Filter.all());
-	}
-
 	public static Projection project(ChangeSet changes, Mode mode, Filter filter) {
 		Objects.requireNonNull(changes, "changes");
 		Objects.requireNonNull(mode, "projection mode");
