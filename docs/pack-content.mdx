@@ -63,9 +63,9 @@ The default is `options.txt` and `config/**`, so players can change their settin
 | --- | --- |
 | `DISABLED` | Ships every mod. |
 | `METADATA` | Leaves out Fabric mods marked server-only. This is the default. |
-| `PLATFORMS` | Does what `METADATA` does, and also leaves out mods that Modrinth marks as dedicated-server only. |
+| `PLATFORMS` | Leaves out what `METADATA` does, plus mods Modrinth marks dedicated-server only. |
 
-AutoModpack only leaves out a mod when it is sure players can join without it, so when Modrinth cannot be reached, the mod stays in the pack. `/automodpack generate preview` lists every mod it left out and why, and a server-only mod that still ships can go in `exclude`.
+`PLATFORMS` keeps any mod that a shipped mod needs. AutoModpack only leaves out a mod when it is sure players can join without it, so when Modrinth cannot be reached, the mod stays in the pack. `/automodpack generate preview` lists every mod it left out and why, and a server-only mod that still ships can go in `exclude`.
 
 ## What never ships
 

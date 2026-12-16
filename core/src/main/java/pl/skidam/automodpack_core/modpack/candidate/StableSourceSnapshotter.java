@@ -51,7 +51,7 @@ public final class StableSourceSnapshotter {
 			if (!before.regularFile()) throw new IOException("Source is not a regular file");
 			FileCache.FileFingerprint beforeFingerprint = before.fingerprint();
 			Exclusion exclusion = expectedPathExclusion(source);
-			if (exclusion != null) return new Snapshot(null, exclusion, null, null, true, false);
+			if (exclusion != null) return new Snapshot(null, exclusion, null, null);
 
 			String sha1 = fileCache != null ? fileCache.getOrComputeHash(source.sourcePath())
 					: HashUtils.hashFile(source.sourcePath());
@@ -62,24 +62,20 @@ public final class StableSourceSnapshotter {
 			JarFacts inspection = modFileCache == null ? JarFacts.inspect(source.sourcePath(), fileCache)
 					: modFileCache.inspect(source.sourcePath(), fileCache);
 			if (isSelfFile(inspection)) return Snapshot.SKIPPED;
-			ModEnvironment environment = inspection.environment();
-			boolean clientMayBeAbsent = inspection.clientMayBeAbsent();
 			exclusion = expectedContentExclusion(autoExcludeServerMods, inspection);
-			if (exclusion != null) {
-				return new Snapshot(null, exclusion, null, environment, clientMayBeAbsent, inspection.mod());
-			}
+			if (exclusion != null) return new Snapshot(null, exclusion, null, inspection);
 			boolean lookup = ModpackContentType.needsPlatformLookup(source.logicalPath());
 			// A changed file is read once cold per need: the identity hash first, then the staging copy; the murmur
 			// rides the staged bytes - page-warm and proven equal by the copy's own SHA-1 - instead of re-reading the source.
 			if (!materializeMissing) {
 				return new Snapshot(
 						groupFile(source, before, sha1, lookup ? sourceMurmur(source, fileCache) : null, fileCache),
-						null, null, environment, clientMayBeAbsent, inspection.mod());
+						null, null, inspection);
 			}
 			if (trustedObject(objectStoreDirectory, sha1, before.size(), fileCache)) {
 				return new Snapshot(
 						groupFile(source, before, sha1, lookup ? sourceMurmur(source, fileCache) : null, fileCache),
-						null, null, environment, clientMayBeAbsent, inspection.mod());
+						null, null, inspection);
 			}
 
 			FileTrees.createManagedDirectory(stagingDirectory, "staging directory");
@@ -103,7 +99,7 @@ public final class StableSourceSnapshotter {
 			}
 			return new Snapshot(
 					groupFile(source, before, sha1, murmur, fileCache), null, new StagedObject(sha1, size, staged),
-					environment, clientMayBeAbsent, inspection.mod());
+					inspection);
 		} catch (CandidateBuildException e) {
 			delete(staged, e);
 			throw e;
@@ -206,15 +202,9 @@ public final class StableSourceSnapshotter {
 		String copy(Path source, Path staged) throws IOException;
 	}
 
-	public record Snapshot(
-			GroupManifest.GroupFile file,
-			Exclusion exclusion,
-			StagedObject object,
-			ModEnvironment environment,
-			boolean clientMayBeAbsent,
-			boolean mod) {
+	public record Snapshot(GroupManifest.GroupFile file, Exclusion exclusion, StagedObject object, JarFacts facts) {
 		/** The source is neither a candidate nor an exclusion event; it never reaches any report. */
-		public static final Snapshot SKIPPED = new Snapshot(null, null, null, null, true, false);
+		public static final Snapshot SKIPPED = new Snapshot(null, null, null, null);
 	}
 
 	public record Exclusion(ExcludedCandidate.Reason reason, String message) {}

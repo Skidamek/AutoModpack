@@ -11,8 +11,10 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,6 +36,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModEnvironment;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -322,9 +325,8 @@ public final class ModpackCandidateScanner {
 		}
 		return new PathResult(
 				selected, file, object, exclusions, pair.explicit != null ? pair.explicit : pair.synced,
-				snapshot == null ? null : snapshot.environment(), snapshot == null || snapshot.clientMayBeAbsent(),
-				file != null && HashUtils.isSha1(file.sha1()) ? HashUtils.normalizeSha1(file.sha1()) : null, exclusion,
-				snapshot != null && snapshot.mod());
+				snapshot == null ? null : snapshot.facts(),
+				file != null && HashUtils.isSha1(file.sha1()) ? HashUtils.normalizeSha1(file.sha1()) : null, exclusion);
 	}
 
 	/** A file the host placed in a group folder is the host's choice; only a synced file can be an installed pack's leftover. */
@@ -354,21 +356,35 @@ public final class ModpackCandidateScanner {
 		Set<String> askable = new LinkedHashSet<>();
 		for (PathResult result : results) {
 			if (!result.exclusionMode.asksPlatforms()) continue;
+			JarFacts facts = result.facts;
+			if (result.file == null || result.normalizedSha1 == null || facts == null || !facts.mod()) continue;
 			// A jar the loader would kick clients without (a Forge jar without a client-optional displayTest) stays whatever the platform says.
-			if (!result.clientMayBeAbsent) continue;
-			if (result.file == null || result.normalizedSha1 == null || !result.mod()) continue;
-			if (result.environment == ModEnvironment.CLIENT || result.environment == ModEnvironment.SERVER) continue;
+			if (!facts.clientMayBeAbsent()) continue;
+			if (facts.environment() == ModEnvironment.CLIENT || facts.environment() == ModEnvironment.SERVER) continue;
 			askable.add(result.normalizedSha1);
 		}
 		if (askable.isEmpty()) return;
 		Map<String, String> reasons = sideVerdicts.excludeFromClientPack(askable);
 		if (reasons.isEmpty()) return;
-		boolean applied = request.applyPlatformExclusions();
+		Set<Integer> dropped = new TreeSet<>();
 		for (int i = 0; i < results.size(); i++) {
 			PathResult result = results.get(i);
-			if (!result.exclusionMode.asksPlatforms()) continue;
-			String reason = result.normalizedSha1 == null ? null : reasons.get(result.normalizedSha1);
-			if (reason == null) continue;
+			if (result.exclusionMode.asksPlatforms() && reasons.containsKey(result.normalizedSha1)) dropped.add(i);
+		}
+		for (boolean spared = true; spared;) {
+			Set<String> required = new HashSet<>();
+			for (int i = 0; i < results.size(); i++) {
+				PathResult result = results.get(i);
+				if (result.file != null && result.facts != null && !dropped.contains(i)) {
+					required.addAll(result.facts.deps());
+				}
+			}
+			spared = dropped.removeIf(i -> !Collections.disjoint(results.get(i).facts.ids(), required));
+		}
+		boolean applied = request.applyPlatformExclusions();
+		for (int i : dropped) {
+			PathResult result = results.get(i);
+			String reason = reasons.get(result.normalizedSha1);
 			List<ExcludedCandidate> exclusions = new ArrayList<>(result.exclusions);
 			exclusions.add(new ExcludedCandidate(result.selected, ExcludedCandidate.Reason.SERVER_SIDE_MOD, reason));
 			if (applied) {
@@ -384,15 +400,14 @@ public final class ModpackCandidateScanner {
 				results.set(
 						i,
 						new PathResult(
-								null, null, null, exclusions, result.sourceForOrdering, result.environment,
-								result.clientMayBeAbsent, null, result.exclusionMode, false));
+								null, null, null, exclusions, result.sourceForOrdering, result.facts, null,
+								result.exclusionMode));
 			} else {
 				results.set(
 						i,
 						new PathResult(
 								result.selected, result.file, result.object, exclusions, result.sourceForOrdering,
-								result.environment, result.clientMayBeAbsent, result.normalizedSha1,
-								result.exclusionMode, result.mod()));
+								result.facts, result.normalizedSha1, result.exclusionMode));
 			}
 		}
 	}
@@ -809,11 +824,9 @@ public final class ModpackCandidateScanner {
 			StagedObject object,
 			List<ExcludedCandidate> exclusions,
 			CandidateSource sourceForOrdering,
-			ModEnvironment environment,
-			boolean clientMayBeAbsent,
+			JarFacts facts,
 			String normalizedSha1,
-			ServerSideModExclusion exclusionMode,
-			boolean mod) {}
+			ServerSideModExclusion exclusionMode) {}
 
 	public record Request(
 			String modpackId,

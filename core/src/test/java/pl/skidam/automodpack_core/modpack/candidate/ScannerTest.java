@@ -27,6 +27,7 @@ import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assumptions;
@@ -398,7 +399,7 @@ class ScannerTest {
 		ServerConfigJsons.GroupDeclaration main = group();
 		main.autoExcludeServerSideMods = exclusion.mode();
 		PlatformSideVerdicts verdicts = exclusion.environment() == null ? null
-				: cacheAnsweringModrinth(jar, exclusion.environment());
+				: cacheAnsweringModrinth(exclusion.environment(), jar);
 		var candidate = scan(server, groups, Map.of("main", main), !exclusion.preview(), verdicts);
 		boolean present = candidate.manifest().groups().get("main").files().containsKey("example.jar");
 		assertEquals(exclusion.present(), present, exclusion.name());
@@ -459,6 +460,35 @@ class ScannerTest {
 	}
 
 	@Test
+	void platformExclusionDropsOnlyJarsNoShippedJarRequires() throws Exception {
+		Path server = Files.createDirectories(tempDir.resolve("server"));
+		Path main = Files.createDirectories(tempDir.resolve("groups/main"));
+		writeFabricMod(main.resolve("client.jar"), "client", "lib");
+		writeFabricMod(main.resolve("lib.jar"), "lib", "lib_core");
+		writeFabricMod(main.resolve("lib-core.jar"), "lib_core");
+		writeFabricMod(main.resolve("server.jar"), "server", "server_lib");
+		writeFabricMod(main.resolve("server-lib.jar"), "server_lib");
+		ServerConfigJsons.GroupDeclaration group = group();
+		group.autoExcludeServerSideMods = ServerSideModExclusion.PLATFORMS;
+
+		var candidate = scan(
+				server, tempDir.resolve("groups"), Map.of("main", group), true,
+				cacheAnsweringModrinth(
+						"dedicated_server_only", main.resolve("lib.jar"), main.resolve("lib-core.jar"),
+						main.resolve("server.jar"), main.resolve("server-lib.jar")));
+
+		assertEquals(
+				Set.of("client.jar", "lib.jar", "lib-core.jar"),
+				candidate.manifest().groups().get("main").files().keySet());
+		assertEquals(
+				Set.of("server.jar", "server-lib.jar"),
+				candidate.exclusions()
+						.stream()
+						.map(exclusion -> exclusion.source().logicalPath())
+						.collect(Collectors.toSet()));
+	}
+
+	@Test
 	void platformExclusionAppliesOnlyToTheGroupThatAsked() throws Exception {
 		Path server = Files.createDirectories(tempDir.resolve("server"));
 		Path groups = tempDir.resolve("groups");
@@ -473,7 +503,7 @@ class ScannerTest {
 		push.autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
 		var candidate = scan(
 				server, groups, Map.of("main", main, "push", push), true,
-				cacheAnsweringModrinth(universal, "dedicated_server_only"));
+				cacheAnsweringModrinth("dedicated_server_only", universal));
 		assertFalse(candidate.manifest().groups().get("main").files().containsKey("universal.jar"));
 		assertTrue(candidate.manifest().groups().get("push").files().containsKey("universal.jar"));
 	}
@@ -691,14 +721,15 @@ class ScannerTest {
 		return new ModpackCandidateScanner(sideVerdicts).scan(request);
 	}
 
-	private PlatformSideVerdicts cacheAnsweringModrinth(Path jar, String environment) throws IOException {
+	private PlatformSideVerdicts cacheAnsweringModrinth(String environment, Path... jars) throws IOException {
 		Path cacheDirectory = tempDir.resolve("platform-cache");
 		PlatformCache cache = Identity.of(cacheDirectory).platforms;
-		cache.putModrinth(
-				HashUtils.getHash(jar),
-				new ModrinthAPI(
-						"mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, HashUtils.getHash(jar), environment),
-				null);
+		for (Path jar : jars) {
+			String sha1 = HashUtils.getHash(jar);
+			cache.putModrinth(
+					sha1, new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, sha1, environment),
+					null);
+		}
 		return new PlatformSideVerdicts(cache);
 	}
 
@@ -756,6 +787,18 @@ class ScannerTest {
 		String json = environment == null ? "{\"schemaVersion\":1,\"id\":\"testmod\",\"version\":\"1.0.0\"}"
 				: "{\"schemaVersion\":1,\"id\":\"testmod\",\"version\":\"1.0.0\",\"environment\":\"" + environment
 						+ "\"}";
+		try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(path))) {
+			jar.putNextEntry(new JarEntry("fabric.mod.json"));
+			jar.write(json.getBytes(StandardCharsets.UTF_8));
+			jar.closeEntry();
+		}
+	}
+
+	private static void writeFabricMod(Path path, String id, String... requires) throws IOException {
+		String depends = Stream.of(requires)
+				.map(required -> "\"" + required + "\":\"*\"")
+				.collect(Collectors.joining(","));
+		String json = "{\"schemaVersion\":1,\"id\":\"" + id + "\",\"version\":\"1.0.0\",\"depends\":{" + depends + "}}";
 		try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(path))) {
 			jar.putNextEntry(new JarEntry("fabric.mod.json"));
 			jar.write(json.getBytes(StandardCharsets.UTF_8));
