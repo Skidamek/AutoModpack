@@ -58,6 +58,46 @@ class WindowsVmClient:
     def write_game_file(self, rel_path: str, content: bytes) -> None:
         self._agent().call("write_file", path=self._win_path(rel_path), contentB64=base64.b64encode(content).decode("ascii"))
 
+    def remove_game_file(self, rel_path: str) -> None:
+        """Clear the read-only attribute that immutable pack files carry on Windows, then delete the name."""
+        agent = self._agent()
+        proc_id = f"{self._proc_id}-rm-{secrets.token_hex(2)}"
+        path = self._win_path(rel_path).replace("'", "''")
+        script = (
+            "$ErrorActionPreference = 'Stop'; "
+            f"$p = '{path}'; "
+            "if (Test-Path -LiteralPath $p) { "
+            "(Get-Item -LiteralPath $p -Force).IsReadOnly = $false; "
+            "Remove-Item -LiteralPath $p -Force }"
+        )
+        spawned = agent.call(
+            "spawn",
+            id=proc_id,
+            argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            cwd=self._guest_case_dir,
+        )
+        deadline = time.monotonic() + 60.0
+        while time.monotonic() < deadline:
+            st = agent.call("proc_status", id=proc_id)
+            if not st.get("alive"):
+                if int(st.get("returncode") or 0) != 0:
+                    raise RuntimeError(
+                        f"Windows VM client {self.name!r} failed to remove {rel_path!r} (code={st.get('returncode')})\n--- log ---\n{self._read_guest_log(spawned['logPath'])}"
+                    )
+                return
+            time.sleep(0.05)
+        agent.call("kill", id=proc_id)
+        raise TimeoutError(
+            f"Windows VM client {self.name!r} timed out removing {rel_path!r}\n--- log ---\n{self._read_guest_log(spawned['logPath'])}"
+        )
+
+    def _read_guest_log(self, path: str) -> str:
+        try:
+            res = self._agent().call("read_file", path=path)
+            return base64.b64decode(res["contentB64"]).decode("utf-8", errors="replace")
+        except Exception:
+            return ""
+
     def game_file_exists(self, rel_path: str) -> bool:
         return bool(self._agent().call("file_exists", path=self._win_path(rel_path)).get("exists"))
 

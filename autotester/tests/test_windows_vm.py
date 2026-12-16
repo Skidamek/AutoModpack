@@ -7,7 +7,9 @@ import socket
 import threading
 from pathlib import Path
 
+from automodpack_autotester.config import Target
 from automodpack_autotester.windows_agent import GuestAgentState
+from automodpack_autotester.windows_client import WindowsVmClient
 from automodpack_autotester.windows_qemu import WindowsVmConfig, build_qemu_argv
 from automodpack_autotester.windows_session import SharedVmSession
 from automodpack_autotester.windows_vm import WindowsVmProvider
@@ -84,6 +86,35 @@ def test_qemu_argv_uses_kvm_snapshot_and_ephemeral_overlay(tmp_path: Path):
     assert provider.capabilities.native_windows_ntfs is True
     assert provider.capabilities.os_family == "windows"
     assert provider.capabilities.rendered_ui is False
+
+
+def test_windows_client_remove_game_file_clears_read_only_before_delete(tmp_path: Path):
+    calls: list[tuple[str, dict]] = []
+
+    class FakeAgent:
+        def call(self, op: str, **params):
+            calls.append((op, params))
+            if op == "spawn":
+                return {"ok": True, "pid": 7, "logPath": r"C:\amp\work\case-default\rm.stdout.log"}
+            if op == "proc_status":
+                return {"ok": True, "alive": False, "returncode": 0}
+            raise AssertionError(f"unexpected agent op {op!r}")
+
+    class FakeSession:
+        def agent(self) -> FakeAgent:
+            return FakeAgent()
+
+    target = Target(id="1.21.11-fabric", minecraft="1.21.11", loader="fabric", java=21)
+    client = WindowsVmClient("default", target, {}, tmp_path / "case" / "clients" / "default", tmp_path / "artifact.jar", FakeSession())
+    rel = "automodpack/client/active/config/amp-drift.cfg"
+    client.remove_game_file(rel)
+
+    assert [op for op, _ in calls] == ["spawn", "proc_status"]
+    argv = calls[0][1]["argv"]
+    assert argv[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+    script = argv[4]
+    assert r"C:\amp\work\case-default\game\automodpack\client\active\config\amp-drift.cfg" in script
+    assert "IsReadOnly = $false" in script and "Remove-Item -LiteralPath $p -Force" in script
 
 
 def test_prepared_targets_belong_to_one_vm_session(tmp_path: Path):

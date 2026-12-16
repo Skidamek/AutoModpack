@@ -75,7 +75,7 @@ def _assert_tree_unchanged(before: dict[str, tuple[int, int, str]], after: dict[
 
 def _replace_game_file(client, relative: str, content: str) -> None:
     """Replace the path so a hardlink to the CAS object is never truncated in place."""
-    (client.game_dir / relative).unlink(missing_ok=True)
+    client.remove_game_file(relative)
     client.write_game_file(relative, content.encode("utf-8"))
 
 

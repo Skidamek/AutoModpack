@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -311,6 +312,14 @@ class LocalClient:
         p = self.game_dir / rel_path
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(content)
+
+    def remove_game_file(self, rel_path: str) -> None:
+        p = self.game_dir / rel_path
+        try:
+            p.unlink(missing_ok=True)
+        except PermissionError:
+            os.chmod(p, stat.S_IWRITE)
+            p.unlink()
 
     def game_file_exists(self, rel_path: str) -> bool:
         return (self.game_dir / rel_path).is_file()
