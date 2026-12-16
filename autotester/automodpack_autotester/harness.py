@@ -98,6 +98,7 @@ class TestCase:
         for name, client in self._clients.items():
             try:
                 (self.case_dir / f"client-{name}.log").write_text(client.logs(2000), encoding="utf-8")
+                (self.case_dir / f"client-{name}-latest.log").write_text(client.game_log(), encoding="utf-8")
             except Exception as e:
                 print(f"could not save the log of client {name!r}: {e}")
 

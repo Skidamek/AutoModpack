@@ -222,7 +222,30 @@ class WindowsVmClient:
                 except Exception as e:
                     last_err = e
             time.sleep(0.2)
-        raise TimeoutError(f"Windows VM client {self.name!r} bridge did not become ready within {timeout:.0f}s (last={last_err})\n--- log ---\n{self.logs(60)}")
+        raise TimeoutError(f"Windows VM client {self.name!r} bridge did not become ready within {timeout:.0f}s (last={last_err})\n--- guest ---\n{self.guest_snapshot()}\n--- log ---\n{self.logs(60)}")
+
+    def guest_snapshot(self) -> str:
+        """Free memory, the largest guest processes, and what each launcher is doing (CPU, children, sockets), so a client that never starts leaves evidence."""
+        agent = self._agent()
+        proc_id = f"{self._proc_id}-snapshot-{secrets.token_hex(2)}"
+        script = (
+            "$os = Get-CimInstance Win32_OperatingSystem; "
+            "'free MiB: ' + [int]($os.FreePhysicalMemory / 1024) + ' of ' + [int]($os.TotalVisibleMemorySize / 1024); "
+            "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 15 Name, Id, "
+            "@{n='MiB';e={[int]($_.WorkingSet64 / 1MB)}}, StartTime | Format-Table -AutoSize | Out-String -Width 200; "
+            "Get-Process hmc -ErrorAction SilentlyContinue | ForEach-Object { "
+            "'hmc ' + $_.Id + ' cpu ' + [int]$_.TotalProcessorTime.TotalSeconds + 's'; "
+            "Get-CimInstance Win32_Process -Filter \"ParentProcessId=$($_.Id)\" | Select-Object Name, ProcessId, CommandLine | Format-List | Out-String -Width 400; "
+            "Get-NetTCPConnection -OwningProcess $_.Id -ErrorAction SilentlyContinue | Select-Object RemoteAddress, RemotePort, State | Format-Table -AutoSize | Out-String }"
+        )
+        try:
+            log_path = agent.call("spawn", id=proc_id, argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script], cwd=self._guest_case_dir)["logPath"]
+            deadline = time.monotonic() + 30.0
+            while time.monotonic() < deadline and agent.call("proc_status", id=proc_id).get("alive"):
+                time.sleep(0.2)
+            return self._read_guest_log(log_path)
+        except Exception as e:
+            return f"(guest snapshot failed: {e})"
 
     def wait_exit(self, timeout: float = 60.0) -> int:
         deadline = time.monotonic() + timeout
