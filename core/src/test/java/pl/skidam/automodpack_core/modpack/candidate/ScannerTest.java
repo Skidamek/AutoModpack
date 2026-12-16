@@ -417,16 +417,16 @@ class ScannerTest {
 								null, false, false, "detected as a server-side mod")),
 				Arguments.of(
 						new Exclusion(
-								"forge ignore server version", ServerSideModExclusion.METADATA, JarKind.FORGE_IGNORE,
-								null, true, false, "detected as a server-side mod")),
+								"forge ignore server version ships", ServerSideModExclusion.METADATA,
+								JarKind.FORGE_IGNORE, null, true, true, null)),
 				Arguments.of(
 						new Exclusion(
 								"forge match version never trusts the platform", ServerSideModExclusion.PLATFORMS,
 								JarKind.FORGE_MATCH, "dedicated_server_only", true, true, null)),
 				Arguments.of(
 						new Exclusion(
-								"nested jars withhold the display test", ServerSideModExclusion.METADATA,
-								JarKind.FORGE_NESTED_IGNORE, null, true, true, null)),
+								"nested jars withhold the display test", ServerSideModExclusion.PLATFORMS,
+								JarKind.FORGE_NESTED_IGNORE, "dedicated_server_only", false, true, null)),
 				Arguments.of(
 						new Exclusion(
 								"universal jar dedicated server only", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,

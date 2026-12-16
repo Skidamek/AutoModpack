@@ -109,10 +109,6 @@ public record JarFacts(
 		return clientPresence != ClientPresence.REQUIRED;
 	}
 
-	public boolean declaresServerOnly() {
-		return clientPresence == ClientPresence.SERVER_ONLY;
-	}
-
 	/** The same jar with the incoming facts only the outer mount can answer: the services it ships and its loaders. */
 	JarFacts withIncomingFacts(Set<String> services, Set<String> compatibleLoaders) {
 		return new JarFacts(

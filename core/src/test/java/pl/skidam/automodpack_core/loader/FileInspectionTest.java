@@ -98,32 +98,29 @@ class FileInspectionTest {
 			String metadataFile,
 			String displayTest,
 			ClientPresence presence,
-			boolean mayBeAbsent,
-			boolean serverOnly) throws IOException {
+			boolean mayBeAbsent) throws IOException {
 		Path jar = write(temporaryDirectory, name + ".jar", jar(Map.of(metadataFile, bytes(toml(displayTest)))));
 
 		JarFacts inspection = inspection(jar);
 
 		assertEquals(presence, inspection.clientPresence(), name);
 		assertEquals(mayBeAbsent, inspection.clientMayBeAbsent(), name);
-		assertEquals(serverOnly, inspection.declaresServerOnly(), name);
 	}
 
 	static Stream<Arguments> displayTests() {
 		return Stream.of(
-				Arguments.of("forge-default", "META-INF/mods.toml", "", ClientPresence.REQUIRED, false, false),
+				Arguments.of("forge-default", "META-INF/mods.toml", "", ClientPresence.REQUIRED, false),
 				Arguments.of(
 						"forge-server", "META-INF/mods.toml", "displayTest = \"IGNORE_SERVER_VERSION\"\n",
-						ClientPresence.SERVER_ONLY, true, true),
+						ClientPresence.OPTIONAL, true),
 				Arguments.of(
 						"forge-optional", "META-INF/mods.toml", "displayTest = \"IGNORE_ALL_VERSION\"\n",
-						ClientPresence.OPTIONAL, true, false),
+						ClientPresence.OPTIONAL, true),
 				Arguments.of(
-						"forge-none", "META-INF/mods.toml", "displayTest = \"NONE\"\n", ClientPresence.REQUIRED, false,
-						false),
+						"forge-none", "META-INF/mods.toml", "displayTest = \"NONE\"\n", ClientPresence.REQUIRED, false),
 				Arguments.of(
 						"neoforge-dropped-key", "META-INF/neoforge.mods.toml",
-						"displayTest = \"IGNORE_SERVER_VERSION\"\n", ClientPresence.OPTIONAL, true, false));
+						"displayTest = \"IGNORE_SERVER_VERSION\"\n", ClientPresence.OPTIONAL, true));
 	}
 
 	@Test
@@ -144,7 +141,6 @@ class FileInspectionTest {
 		assertEquals(
 				ClientPresence.REQUIRED, inspection.clientPresence(), "the root entry cannot speak for nested jars");
 		assertFalse(inspection.clientMayBeAbsent());
-		assertFalse(inspection.declaresServerOnly());
 	}
 
 	@Test

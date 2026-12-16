@@ -4,8 +4,6 @@ package pl.skidam.automodpack_core.loader;
 public enum ClientPresence {
 	/** The loader would kick a client that lacks this jar. */
 	REQUIRED,
-	/** The loader lets a client run without this jar, and the jar does not name itself server-only. */
-	OPTIONAL,
-	/** The jar's own metadata names it server-only. */
-	SERVER_ONLY;
+	/** The loader lets a client run without this jar. */
+	OPTIONAL;
 }

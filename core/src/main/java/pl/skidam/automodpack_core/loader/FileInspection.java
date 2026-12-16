@@ -491,7 +491,6 @@ final class FileInspection {
 	private static ClientPresence clientPresence(DisplayTest displayTest, boolean shipsNestedJars) {
 		if (displayTest == null) return ClientPresence.OPTIONAL;
 		if (shipsNestedJars) return ClientPresence.REQUIRED;
-		if (displayTest == DisplayTest.IGNORE_SERVER_VERSION) return ClientPresence.SERVER_ONLY;
 		return displayTest.permitsClientAbsence() ? ClientPresence.OPTIONAL : ClientPresence.REQUIRED;
 	}
 
