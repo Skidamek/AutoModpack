@@ -9,7 +9,6 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -429,8 +428,7 @@ public final class ModpackCandidateScanner {
 		PathRuleSet excludeRules = compileRuleSet(exclude, groupId, "exclude");
 		PathRuleSet editableRules = compileRuleSet(
 				mergeRules(modpack.editable, declaration.editable), groupId, "editable");
-		return new GroupRules(
-				groupId, fromServerRules, excludeRules, editableRules, RulePaths.of(fromServer), RulePaths.of(exclude));
+		return new GroupRules(groupId, fromServerRules, excludeRules, editableRules);
 	}
 
 	private static List<String> mergeRules(Set<String> packRules, Set<String> groupRules) {
@@ -661,13 +659,7 @@ public final class ModpackCandidateScanner {
 		return values == null ? Set.of() : new LinkedHashSet<>(new TreeSet<>(values));
 	}
 
-	private record GroupRules(
-			String groupId,
-			PathRuleSet fromServer,
-			PathRuleSet exclude,
-			PathRuleSet editableRules,
-			RulePaths fromServerPaths,
-			RulePaths excludePaths) {
+	private record GroupRules(String groupId, PathRuleSet fromServer, PathRuleSet exclude, PathRuleSet editableRules) {
 		private PathRuleSet.Decision synced(String path) {
 			return fromServer.evaluate(path);
 		}
@@ -682,14 +674,12 @@ public final class ModpackCandidateScanner {
 
 		/** The exclude rule that closes a whole tree, or null when some descendant survives the negated rules. */
 		private String excludedTreeRule(String logicalDirectory) {
-			return excludePaths.coversEveryPathBelow(logicalDirectory) ? excludePaths.coveringRule(logicalDirectory)
-					: null;
+			return exclude.coversEveryPathBelow(logicalDirectory) ? exclude.coveringRule(logicalDirectory) : null;
 		}
 
 		/** The rule reporting a whole synced tree as excluded, or null when the group would have reported nothing there. */
 		private String syncedExcludedTreeRule(String logicalDirectory) {
-			if (!fromServerPaths.couldMatchBelow(logicalDirectory)
-					|| fromServerPaths.vetoesEveryPathBelow(logicalDirectory)) {
+			if (!fromServer.couldMatchBelow(logicalDirectory) || fromServer.vetoesEveryPathBelow(logicalDirectory)) {
 				return null;
 			}
 			return excludedTreeRule(logicalDirectory);
@@ -697,111 +687,9 @@ public final class ModpackCandidateScanner {
 
 		/** Whether the synced walk might still find a file for this group beneath the logical directory. */
 		private boolean couldIncludeBelow(String logicalDirectory) {
-			return fromServerPaths.couldMatchBelow(logicalDirectory)
-					&& !fromServerPaths.vetoesEveryPathBelow(logicalDirectory)
-					&& !excludePaths.coversEveryPathBelow(logicalDirectory);
+			return fromServer.couldMatchBelow(logicalDirectory) && !fromServer.vetoesEveryPathBelow(logicalDirectory)
+					&& !exclude.coversEveryPathBelow(logicalDirectory);
 		}
-	}
-
-	/**
-	 * A rule set reduced to the two questions a subtree decision needs: can a positive rule still match below a
-	 * directory, and do the negated rules leave any descendant unmatched. Every answer errs toward "a rule may still
-	 * match", because skipping a directory that holds a shipped file would silently change the pack, while a wrong
-	 * answer in the other direction only costs a deeper walk.
-	 */
-	private record RulePaths(List<String> positive, List<String> negative) {
-		private static RulePaths of(Collection<String> rules) {
-			Set<String> positive = new TreeSet<>();
-			Set<String> negative = new TreeSet<>();
-			if (rules != null) {
-				for (String raw : rules) {
-					boolean negated = raw.startsWith("!");
-					(negated ? negative : positive).add(canonical(negated ? raw.substring(1) : raw));
-				}
-			}
-			return new RulePaths(List.copyOf(positive), List.copyOf(negative));
-		}
-
-		/** The same canonical shape {@link PathRuleSet} compiles, so both speak about the same globs. */
-		private static String canonical(String pattern) {
-			String normalized = pattern.replace('\\', '/');
-			while (normalized.startsWith("/")) normalized = normalized.substring(1);
-			while (normalized.contains("**/**")) normalized = normalized.replace("**/**", "**");
-			return normalized;
-		}
-
-		private boolean couldMatchBelow(String logicalDirectory) {
-			String[] directory = components(logicalDirectory);
-			return positive.stream().anyMatch(pattern -> globCouldMatchBelow(pattern, directory));
-		}
-
-		private boolean vetoesEveryPathBelow(String logicalDirectory) {
-			String[] directory = components(logicalDirectory);
-			return negative.stream().anyMatch(pattern -> globCoversEveryPathBelow(pattern, directory));
-		}
-
-		/** The first positive rule that matches every path beneath the directory, or null when none does. */
-		private String coveringRule(String logicalDirectory) {
-			String[] directory = components(logicalDirectory);
-			for (String pattern : positive) {
-				if (globCoversEveryPathBelow(pattern, directory)) return pattern;
-			}
-			return null;
-		}
-
-		/** Whether every descendant path is matched by a positive rule and no negated rule spares one of them. */
-		private boolean coversEveryPathBelow(String logicalDirectory) {
-			if (coveringRule(logicalDirectory) == null) return false;
-			String[] directory = components(logicalDirectory);
-			return negative.stream().noneMatch(pattern -> globCouldMatchBelow(pattern, directory));
-		}
-	}
-
-	private static String[] components(String logicalDirectory) {
-		return logicalDirectory.split("/", -1);
-	}
-
-	/**
-	 * Whether this glob can match any path strictly beneath {@code directory}. It over-approximates: any glob syntax
-	 * that does not fit the segment model (braces and character classes, which may contain a separator) answers yes, and
-	 * any {@code **} may span as many segments as it likes.
-	 */
-	private static boolean globCouldMatchBelow(String pattern, String[] directory) {
-		if (pattern.indexOf('{') >= 0 || pattern.indexOf('[') >= 0) return true;
-		String[] segments = pattern.split("/", -1);
-		int literal = 0;
-		while (literal < segments.length && !segments[literal].isEmpty() && !hasGlob(segments[literal])) literal++;
-		if (literal > 0) {
-			int shared = 0;
-			while (shared < literal && shared < directory.length && segments[shared].equals(directory[shared])) {
-				shared++;
-			}
-			if (shared < literal && shared < directory.length) return false;
-			// A rule that lives deeper than the directory can match inside it; one that merely starts here is decided below.
-			if (shared < literal) return true;
-		}
-		if (String.join("/", Arrays.copyOfRange(segments, literal, segments.length)).contains("**")) return true;
-		// Each remaining segment consumes exactly one path component, so a deeper path needs more segments than the directory has.
-		return segments.length >= directory.length + 1;
-	}
-
-	/** Whether this glob matches every path strictly beneath {@code directory}; only a whole-subtree wildcard promises that. */
-	private static boolean globCoversEveryPathBelow(String pattern, String[] directory) {
-		if (pattern.equals("**")) return true;
-		if (!pattern.endsWith("/**")) return false;
-		String root = pattern.substring(0, pattern.length() - 3);
-		if (root.isEmpty() || hasGlob(root)) return false;
-		String[] rootSegments = root.split("/", -1);
-		if (rootSegments.length > directory.length) return false;
-		for (int index = 0; index < rootSegments.length; index++) {
-			if (rootSegments[index].isEmpty() || !rootSegments[index].equals(directory[index])) return false;
-		}
-		return true;
-	}
-
-	private static boolean hasGlob(String component) {
-		return component.indexOf('*') >= 0 || component.indexOf('?') >= 0 || component.indexOf('[') >= 0
-				|| component.indexOf('{') >= 0;
 	}
 
 	private static String sourceKey(String groupId, String logicalPath) {
