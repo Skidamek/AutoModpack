@@ -547,13 +547,9 @@ class ContractFetchTest {
 		server = new TlsPeer();
 		GroupManifest manifest = TestPacks.manifest("mirror chain test", "config/example.txt", "chain-content");
 		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
-		byte[] headBytes = ConfigTools.GSON.toJson(head).getBytes(StandardCharsets.UTF_8);
-		server.store.put("head", headBytes);
-		server.store.put("journal", journalBytes(head.contentToken, manifest));
+		byte[] headBytes = seedKnownHead(server, manifest);
 		ClientStorage storage = storage();
-		var first = ManifestFetcher
-				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
-				.get(20, TimeUnit.SECONDS);
+		var first = fetchServerPack(storage);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		assertTrue(
 				Files.exists(storage.historyHeadFile(MODPACK_ID)),
@@ -604,13 +600,9 @@ class ContractFetchTest {
 		server = new TlsPeer();
 		GroupManifest manifest = TestPacks.manifest("notes caption", "config/example.txt", "chain-content");
 		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
-		byte[] headBytes = ConfigTools.GSON.toJson(head).getBytes(StandardCharsets.UTF_8);
-		server.store.put("head", headBytes);
-		server.store.put("journal", journalBytes(head.contentToken, manifest, "First"));
+		byte[] headBytes = seedKnownHead(server, manifest);
 		ClientStorage storage = storage();
-		var first = ManifestFetcher
-				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
-				.get(20, TimeUnit.SECONDS);
+		var first = fetchServerPack(storage);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		assertEquals("First", Journal.openComplete(storage.historyJournalFile(MODPACK_ID)).head().notes());
@@ -631,13 +623,9 @@ class ContractFetchTest {
 		server = new TlsPeer();
 		GroupManifest manifest = TestPacks.manifest("close framed recheck", "config/example.txt", "chain-content");
 		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
-		byte[] headBytes = ConfigTools.GSON.toJson(head).getBytes(StandardCharsets.UTF_8);
-		server.store.put("head", headBytes);
-		server.store.put("journal", journalBytes(head.contentToken, manifest));
+		byte[] headBytes = seedKnownHead(server, manifest);
 		ClientStorage storage = storage();
-		var first = ManifestFetcher
-				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
-				.get(20, TimeUnit.SECONDS);
+		var first = fetchServerPack(storage);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		assertTrue(
 				Files.exists(storage.historyHeadFile(MODPACK_ID)),
@@ -664,13 +652,9 @@ class ContractFetchTest {
 		server.foreignEtags = true;
 		GroupManifest manifest = TestPacks.manifest("foreign etag test", "config/example.txt", "chain-content");
 		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
-		byte[] headBytes = ConfigTools.GSON.toJson(head).getBytes(StandardCharsets.UTF_8);
-		server.store.put("head", headBytes);
-		server.store.put("journal", journalBytes(head.contentToken, manifest));
+		byte[] headBytes = seedKnownHead(server, manifest);
 		ClientStorage storage = storage();
-		var first = ManifestFetcher
-				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
-				.get(20, TimeUnit.SECONDS);
+		var first = fetchServerPack(storage);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		int afterFirst = server.requests.size();
@@ -719,6 +703,19 @@ class ContractFetchTest {
 		assertTrue(
 				lastTwo.get(1).contains(TlsPeer.foreignEtag(newJournalBytes)),
 				"journal validator must be the new generation's etag");
+	}
+
+	private byte[] seedKnownHead(TlsPeer peer, GroupManifest manifest) throws IOException {
+		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
+		byte[] headBytes = ConfigTools.GSON.toJson(head).getBytes(StandardCharsets.UTF_8);
+		peer.store.put("head", headBytes);
+		peer.store.put("journal", journalBytes(head.contentToken, manifest));
+		return headBytes;
+	}
+
+	private ManifestFetcher.ManifestFetchResult fetchServerPack(ClientStorage storage) throws Exception {
+		return ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 	}
 
 	private byte[] journalBytes(String headToken, GroupManifest manifest) throws IOException {

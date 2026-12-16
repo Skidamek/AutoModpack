@@ -249,11 +249,7 @@ class DownloadClientTest {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
 		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient
-					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
-						parked.countDown();
-						return decision;
-					});
+			CompletableFuture<DownloadClient> clientFuture = parkOnTrustDecision(peer, decision, parked);
 			assertTrue(parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 			// The Verify step's one request: /head.sig on the unbound lane, never with the secret.
 			assertEquals(List.of("/head.sig"), peer.requests);
@@ -322,11 +318,7 @@ class DownloadClientTest {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
 		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient
-					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
-						parked.countDown();
-						return decision;
-					});
+			CompletableFuture<DownloadClient> clientFuture = parkOnTrustDecision(peer, decision, parked);
 			assertTrue(parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 			assertEquals(List.of("/head.sig"), peer.requests);
 			assertNull(peer.requestLog.get(0).authorization());
@@ -341,11 +333,7 @@ class DownloadClientTest {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
 		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient
-					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
-						parked.countDown();
-						return decision;
-					});
+			CompletableFuture<DownloadClient> clientFuture = parkOnTrustDecision(peer, decision, parked);
 			assertTrue(
 					parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
 					"the candidate must park on the player's decision");
@@ -364,6 +352,16 @@ class DownloadClientTest {
 			}
 			assertEquals(1, peer.connections.get(), "the live parked lane is handed over, not replaced");
 		}
+	}
+
+	private static CompletableFuture<DownloadClient> parkOnTrustDecision(
+			TlsPeer peer,
+			CompletableFuture<Boolean> decision,
+			CountDownLatch parked) {
+		return DownloadClient.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
+			parked.countDown();
+			return decision;
+		});
 	}
 
 	@Test

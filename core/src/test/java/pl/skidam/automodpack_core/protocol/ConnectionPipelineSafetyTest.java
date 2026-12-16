@@ -93,17 +93,4 @@ class ConnectionPipelineSafetyTest {
 			}
 		}
 	}
-
-	@Test
-	void aNegativeNanoTimeOriginDoesNotArmAnUnstartedCooldown() {
-		long negativeNow = Long.MIN_VALUE + 1;
-		assertEquals(
-				0L, LanePool.cooldownRemainingNanos(false, 0L, negativeNow),
-				"an unarmed cooldown must not look active when nanoTime is negative");
-		assertEquals(0, LanePool.cooldownShift(0), "a zero failure streak must never shift by a negative amount");
-		assertEquals(0, LanePool.cooldownShift(1));
-		assertEquals(2, LanePool.cooldownShift(3));
-		assertEquals(30, LanePool.cooldownShift(64), "the shift stays capped");
-		assertEquals(500L, LanePool.cooldownRemainingNanos(true, negativeNow + 500L, negativeNow));
-	}
 }

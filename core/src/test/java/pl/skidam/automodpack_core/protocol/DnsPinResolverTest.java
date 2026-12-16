@@ -30,10 +30,6 @@ class DnsPinResolverTest {
 		return new DnsPinResolver.Attempt(new DnsPinResolver.Authoritative(fingerprint, null, false), 300);
 	}
 
-	private static DnsPinResolver.Attempt unavailable() {
-		return new DnsPinResolver.Attempt(new DnsPinResolver.NoPolicy(DnsPinResolver.NoPolicyReason.UNAVAILABLE), 0);
-	}
-
 	@Test
 	void aSlowDissentingFourthResolverAnsweringBeforeTheDeadlineStillFailsClosed() {
 		CompletableFuture<DnsPinResolver.Attempt> dissenting = new CompletableFuture<>();
