@@ -15,10 +15,12 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Executor;
@@ -52,7 +54,6 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
-import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSideVerdicts;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -399,7 +400,7 @@ class ScannerTest {
 		ServerConfigJsons.GroupDeclaration main = group();
 		main.autoExcludeServerSideMods = exclusion.mode();
 		PlatformSideVerdicts verdicts = exclusion.environment() == null ? null
-				: cacheAnsweringModrinth(exclusion.environment(), jar);
+				: modrinthAnswering(exclusion.environment(), jar);
 		var candidate = scan(server, groups, Map.of("main", main), !exclusion.preview(), verdicts);
 		boolean present = candidate.manifest().groups().get("main").files().containsKey("example.jar");
 		assertEquals(exclusion.present(), present, exclusion.name());
@@ -473,7 +474,7 @@ class ScannerTest {
 
 		var candidate = scan(
 				server, tempDir.resolve("groups"), Map.of("main", group), true,
-				cacheAnsweringModrinth(
+				modrinthAnswering(
 						"dedicated_server_only", main.resolve("lib.jar"), main.resolve("lib-core.jar"),
 						main.resolve("server.jar"), main.resolve("server-lib.jar")));
 
@@ -503,7 +504,7 @@ class ScannerTest {
 		push.autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
 		var candidate = scan(
 				server, groups, Map.of("main", main, "push", push), true,
-				cacheAnsweringModrinth("dedicated_server_only", universal));
+				modrinthAnswering("dedicated_server_only", universal));
 		assertFalse(candidate.manifest().groups().get("main").files().containsKey("universal.jar"));
 		assertTrue(candidate.manifest().groups().get("push").files().containsKey("universal.jar"));
 	}
@@ -721,16 +722,16 @@ class ScannerTest {
 		return new ModpackCandidateScanner(sideVerdicts).scan(request);
 	}
 
-	private PlatformSideVerdicts cacheAnsweringModrinth(String environment, Path... jars) throws IOException {
-		Path cacheDirectory = tempDir.resolve("platform-cache");
-		PlatformCache cache = Identity.of(cacheDirectory).platforms;
+	private PlatformSideVerdicts modrinthAnswering(String environment, Path... jars) throws IOException {
+		Map<String, ModrinthAPI> listed = new HashMap<>();
 		for (Path jar : jars) {
-			String sha1 = HashUtils.getHash(jar);
-			cache.putModrinth(
-					sha1, new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, sha1, environment),
-					null);
+			String sha1 = HashUtils.normalizeSha1(HashUtils.getHash(jar));
+			listed.put(
+					sha1, new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, sha1, environment));
 		}
-		return new PlatformSideVerdicts(cache);
+		return new PlatformSideVerdicts(
+				Identity.of(tempDir.resolve("platform-cache")).platforms,
+				hashes -> hashes.stream().map(listed::get).filter(Objects::nonNull).toList());
 	}
 
 	private static ServerConfigJsons.GroupDeclaration group(String... rules) {

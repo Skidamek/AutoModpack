@@ -54,32 +54,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 				page = null;
 			}
 			record.modrinth = new ModrinthEntry(info, page);
-			record.modrinthChecked = true;
 			writeRecord(normalizedHash, record);
-		}
-	}
-
-	/** Records that Modrinth answered with no listing for {@code sha1}, so later server scans do not re-query it. */
-	public void putModrinthMiss(String sha1) {
-		if (sha1 == null || sha1.isBlank()) return;
-		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
-		synchronized (lock(normalizedHash)) {
-			Record record = readOrCreateRecord(normalizedHash);
-			if (record.modrinthChecked) return;
-			record.modrinthChecked = true;
-			writeRecord(normalizedHash, record);
-		}
-	}
-
-	/** Whether Modrinth already answered for {@code sha1} (either a hit carrying an environment or a recorded miss). */
-	public boolean isModrinthChecked(String sha1) {
-		if (sha1 == null || sha1.isBlank()) return false;
-		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
-		synchronized (lock(normalizedHash)) {
-			Record record = readRecord(normalizedHash);
-			if (record == null) return false;
-			if (record.modrinth != null) return record.modrinth.environment != null;
-			return record.modrinthChecked;
 		}
 	}
 
@@ -123,7 +98,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	@Override
 	protected void writeValue(DataOutputStream out, Record record) throws IOException {
 		writeString(out, record.sha1);
-		out.writeBoolean(record.modrinthChecked);
+		out.writeBoolean(false); // retired "Modrinth checked" flag; format 4 keeps its byte
 		out.writeBoolean(record.modrinth != null);
 		if (record.modrinth != null) {
 			writeString(out, record.modrinth.downloadUrl);
@@ -146,7 +121,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	@Override
 	protected Record readValue(DataInputStream in) throws IOException {
 		Record record = new Record(readString(in));
-		record.modrinthChecked = in.readBoolean();
+		in.readBoolean();
 		if (in.readBoolean()) {
 			ModrinthEntry m = new ModrinthEntry();
 			m.downloadUrl = readString(in);
@@ -182,7 +157,6 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		private static final Set<String> CLIENT_UNSUPPORTED_MODRINTH = Set.of("dedicated_server_only");
 
 		private String sha1;
-		private boolean modrinthChecked;
 		private ModrinthEntry modrinth;
 		private CurseForgeEntry curseforge;
 

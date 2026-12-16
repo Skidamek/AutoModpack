@@ -1,13 +1,13 @@
 package pl.skidam.automodpack_core.platforms;
 
 import java.io.UncheckedIOException;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -15,25 +15,31 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
- * Asks Modrinth whether clients run the leftover universal mod jars, fills the platform cache, and returns the exclusion
- * reasons. A round that could not be asked leaves the jar in the pack, never reported as the platform matched nothing.
+ * Asks Modrinth on every scan whether clients run the leftover universal mod jars, since an author can re-tag a version
+ * at any time. The cache keeps the last answer for a scan that cannot reach Modrinth.
  */
 public final class PlatformSideVerdicts {
 	private static final Logger LOGGER = LogManager.getLogger(PlatformSideVerdicts.class);
 
 	private final PlatformCache cache;
+	private final Function<List<String>, List<ModrinthAPI>> modrinth;
 
 	public PlatformSideVerdicts(PlatformCache cache) {
+		this(cache, ModrinthAPI::getModsInfosFromListOfSHA1);
+	}
+
+	/** {@code modrinth} answers a hash batch with the listed versions, or null when it could not be asked. */
+	public PlatformSideVerdicts(PlatformCache cache, Function<List<String>, List<ModrinthAPI>> modrinth) {
 		this.cache = Objects.requireNonNull(cache, "platform cache");
+		this.modrinth = Objects.requireNonNull(modrinth, "modrinth");
 	}
 
 	/** Exclusion reasons for the given mod jars, keyed by the same normalized sha1s; an absent key stays in the pack. */
 	public Map<String, String> excludeFromClientPack(Set<String> modJars) {
 		if (modJars.isEmpty()) return Map.of();
 		try {
-			askModrinth(cache, modJars);
 			Map<String, String> reasons = new HashMap<>();
-			cache.getAll(modJars).forEach((sha1, record) -> {
+			cache.getAll(answered(modJars)).forEach((sha1, record) -> {
 				String reason = record.clientExclusionReason();
 				if (reason != null) reasons.put(sha1, reason);
 			});
@@ -46,29 +52,21 @@ public final class PlatformSideVerdicts {
 		}
 	}
 
-	private static void askModrinth(PlatformCache cache, Set<String> modJars) {
-		List<String> missing = new ArrayList<>();
-		for (String sha1 : modJars) {
-			if (!cache.isModrinthChecked(sha1)) missing.add(sha1);
-		}
-		if (missing.isEmpty()) return;
-		List<ModrinthAPI> hits = ModrinthAPI.getModsInfosFromListOfSHA1(missing);
+	/** The jars whose cached verdict counts: those Modrinth lists now, or all of them when it cannot be asked. */
+	private Set<String> answered(Set<String> modJars) {
+		List<ModrinthAPI> hits = modrinth.apply(List.copyOf(modJars));
 		if (hits == null) {
 			LOGGER.warn(
-					"Modrinth could not be asked about {} mod hashes; those jars stay in the pack until a later scan answers",
-					missing.size());
-			return;
+					"Modrinth could not be asked about {} mod hashes; their last known verdicts apply", modJars.size());
+			return modJars;
 		}
-		Set<String> matched = new HashSet<>();
+		Set<String> listed = new HashSet<>();
 		for (ModrinthAPI hit : hits) {
-			if (hit != null && HashUtils.isSha1(hit.SHA1Hash())) {
-				String normalized = HashUtils.normalizeSha1(hit.SHA1Hash());
-				cache.putModrinth(normalized, hit, null);
-				matched.add(normalized);
-			}
+			if (hit == null || !HashUtils.isSha1(hit.SHA1Hash())) continue;
+			String normalized = HashUtils.normalizeSha1(hit.SHA1Hash());
+			cache.putModrinth(normalized, hit, null);
+			listed.add(normalized);
 		}
-		for (String sha1 : missing) {
-			if (!matched.contains(HashUtils.normalizeSha1(sha1))) cache.putModrinthMiss(sha1);
-		}
+		return listed;
 	}
 }

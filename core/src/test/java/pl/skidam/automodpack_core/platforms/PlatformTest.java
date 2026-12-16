@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -248,7 +249,35 @@ class PlatformTest {
 	}
 
 	private static ModrinthAPI modrinth(String environment) {
-		return new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, SHA1, environment);
+		return modrinth(SHA1, environment);
+	}
+
+	private static ModrinthAPI modrinth(String sha1, String environment) {
+		return new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, sha1, environment);
+	}
+
+	@Test
+	void sideVerdictsFollowModrinthsCurrentAnswerAndFallBackToTheLastOne(@TempDir Path temporaryDirectory)
+			throws IOException {
+		String flagged = "b".repeat(40);
+		String corrected = "c".repeat(40);
+		Map<String, String> dropFlagged = Map.of(flagged, "modrinth environment dedicated_server_only");
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache"))) {
+			cache.putModrinth(corrected, modrinth(corrected, "dedicated_server_only"), null);
+			Map<String, ModrinthAPI> listed = Map.of(
+					flagged, modrinth(flagged, "dedicated_server_only"), corrected,
+					modrinth(corrected, "client_and_server"));
+
+			PlatformSideVerdicts online = new PlatformSideVerdicts(
+					cache, hashes -> hashes.stream().map(listed::get).filter(Objects::nonNull).toList());
+			assertEquals(dropFlagged, online.excludeFromClientPack(Set.of(flagged, corrected)));
+
+			PlatformSideVerdicts unreachable = new PlatformSideVerdicts(cache, hashes -> null);
+			assertEquals(dropFlagged, unreachable.excludeFromClientPack(Set.of(flagged, corrected)));
+
+			PlatformSideVerdicts unlisted = new PlatformSideVerdicts(cache, hashes -> List.of());
+			assertEquals(Map.of(), unlisted.excludeFromClientPack(Set.of(flagged, corrected)));
+		}
 	}
 
 	@Test
