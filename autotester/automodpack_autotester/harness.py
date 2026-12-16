@@ -88,9 +88,18 @@ class TestCase:
             yield
         except Exception as e:
             self.steps.append(StepRecord(name=name, duration=time.monotonic() - t0, ok=False, error=str(e)))
+            self._save_client_logs()
             raise
         else:
             self.steps.append(StepRecord(name=name, duration=time.monotonic() - t0, ok=True))
+
+    def _save_client_logs(self) -> None:
+        """A failed step keeps every client's game log next to the server log; a Windows VM guest log is otherwise gone."""
+        for name, client in self._clients.items():
+            try:
+                (self.case_dir / f"client-{name}.log").write_text(client.logs(2000), encoding="utf-8")
+            except Exception as e:
+                print(f"could not save the log of client {name!r}: {e}")
 
     def use_server_artifact(self, artifact: Path) -> None:
         """Runs this case's server with another AutoModpack jar (an older release); call before anything touches case.server."""
