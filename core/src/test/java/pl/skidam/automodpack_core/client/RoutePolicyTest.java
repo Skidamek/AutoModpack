@@ -88,7 +88,7 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 		Path directory = PartialResume.directory(layout.stagingDirectory(), task.sha1);
 		byte[] served = new byte[(int) NetUtils.WIRE_CHUNK_BYTES];
 		AtomicLong requested = new AtomicLong();
-		long tileStart = DownloadManager.HostProbe.takeableTile(directory, task.fileSize);
+		long tileStart = HostProbePolicy.tileToProbe(directory, task.fileSize);
 		assertEquals(
 				4 * MiB, tileStart,
 				"the far end is where the platform has not reached, so neither side sends the same bytes");
@@ -110,8 +110,56 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 				"the probe wrote its tile at its absolute offset in the one data file");
 		assertEquals(1, countTiles(directory, task.fileSize), "one tile is whole, the rest are untouched");
 		assertEquals(
-				0, DownloadManager.HostProbe.takeableTile(directory, task.fileSize),
+				0, HostProbePolicy.tileToProbe(directory, task.fileSize),
 				"the far end is now whole, so the only thing left to take is the last tile the platform has not reached, and it is not in reach of the same probe");
+	}
+
+	@Test
+	void smallPlatformFilesStillOfferABoundedProbeWhenThePlatformIsSlow() throws Exception {
+		RoutePolicy policy = policy();
+		measure(policy, "cdn.example.com", 100 * 1024);
+		DataRootResolver.Layout layout = layout();
+		QueuedDownload task = task("small.jar", 1 * MiB, List.of("cdn.example.com"));
+		task.route = QueuedDownload.Route.PLATFORM;
+		Path directory = PartialResume.directory(layout.stagingDirectory(), task.sha1);
+		Files.createDirectories(directory);
+		HostProbePolicy.Candidate candidate = new HostProbePolicy(policy, layout.stagingDirectory())
+				.choose(List.of(task))
+				.orElseThrow();
+		assertEquals(task, candidate.task());
+		assertEquals(0, candidate.tileStart(), "the one-tile file is probed from its first tile");
+		byte[] served = new byte[(int) task.fileSize];
+		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
+		new DownloadManager.HostProbe(policy)
+				.probe(new StubTransport(served, new AtomicLong()), directory, task, 0, settled::offer);
+		assertEquals(DownloadManager.HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
+		assertEquals(
+				List.of(RoutePolicy.HOST_DOMAIN, "cdn.example.com"), policy.offer(List.of("cdn.example.com")),
+				"the measured LAN host rescues a platform running below the adequacy bar");
+	}
+
+	@Test
+	void aTinyFarTailUsesAFullTileInsteadOfLoopingOnTooLittle() throws Exception {
+		long fileSize = NetUtils.WIRE_CHUNK_BYTES + 100;
+		Path directory = PartialResume.directory(layout().stagingDirectory(), "b".repeat(40));
+		Files.createDirectories(directory);
+		long tile = HostProbePolicy.tileToProbe(directory, fileSize);
+		assertEquals(
+				0, tile, "the 100-byte far tail is below MIN_SAMPLE_BYTES, so the probe takes the full 4 MiB tile");
+		RoutePolicy policy = policy();
+		measure(policy, "cdn.example.com", 100 * 1024);
+		QueuedDownload task = task("tiny-tail.jar", fileSize, List.of("cdn.example.com"));
+		task.route = QueuedDownload.Route.PLATFORM;
+		byte[] served = new byte[(int) NetUtils.WIRE_CHUNK_BYTES];
+		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
+		new DownloadManager.HostProbe(policy)
+				.probe(new StubTransport(served, new AtomicLong()), directory, task, tile, settled::offer);
+		assertEquals(
+				DownloadManager.HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS),
+				"a full tile gives a real sample, never TOO_LITTLE");
+		assertEquals(
+				-1, HostProbePolicy.tileToProbe(directory, fileSize),
+				"only the unmeasurable tail remains, so probing stops instead of retrying the tiny tile");
 	}
 
 	@Test
@@ -124,7 +172,7 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
 		probe.probe(
 				new StubTransport(null, new AtomicLong()), directory, task,
-				DownloadManager.HostProbe.takeableTile(directory, task.fileSize), settled::offer);
+				HostProbePolicy.tileToProbe(directory, task.fileSize), settled::offer);
 		assertEquals(DownloadManager.HostProbe.Outcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
 		assertEquals(
 				task.fileSize, task.remainingBytes.get(),

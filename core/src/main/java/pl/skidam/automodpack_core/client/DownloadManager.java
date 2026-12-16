@@ -81,6 +81,7 @@ public class DownloadManager implements DownloadView {
 	private final HttpFileDownloader httpDownloader = new HttpFileDownloader();
 	private final RoutePolicy route = new RoutePolicy();
 	private final HostProbe hostProbe = new HostProbe(route);
+	private final HostProbePolicy hostProbePolicy;
 	private final Queue queue = new Queue();
 	private final ObjectBatch batch;
 	private final FetchManager metadataFetcher;
@@ -139,6 +140,7 @@ public class DownloadManager implements DownloadView {
 		speedometer.setExpectedBytes(bytesToDownload);
 		this.dataLayout = Objects.requireNonNull(dataLayout, "dataLayout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
+		this.hostProbePolicy = new HostProbePolicy(route, this.stagingDirectory);
 		this.metadataFetcher = Objects.requireNonNull(metadataFetcher, "metadataFetcher");
 		this.fileCache = Objects.requireNonNull(fileCache, "fileCache");
 		this.speedSampleWindowNanos = speedSampleWindowNanos;
@@ -208,44 +210,26 @@ public class DownloadManager implements DownloadView {
 		probeHost();
 	}
 
-	/** The host's first fact when it has none: one tile from the far end of an object the platform is already sending, never charged. */
+	/** The host's first fact when it has none: one bounded tile of a queued file the platform is already sending, never charged. */
 	private void probeHost() {
 		if (hostTiles == null) return;
 		List<QueuedDownload> candidates;
 		synchronized (this) {
 			if (hostUnprobeable || probing) return;
-			candidates = new ArrayList<>();
-			for (QueuedDownload inFlight : queue.platformInFlightTasks()) {
-				if (inFlight.route == Route.PLATFORM && route.worthProbing(inFlight.domains)) candidates.add(inFlight);
-			}
-			if (candidates.isEmpty()) return;
 			probing = true;
+			candidates = queue.platformInFlightTasks();
 		}
 		// Listing the slice directories is disk work, so it runs outside the monitor; a candidate that finished in the
 		// meantime fails its take on the missing directory and reports OBJECT_FINISHED.
-		QueuedDownload task = null;
-		long tileStart = -1;
-		for (QueuedDownload candidate : candidates) {
-			long tile;
-			try {
-				tile = HostProbe
-						.takeableTile(PartialResume.directory(stagingDirectory, candidate.sha1), candidate.fileSize);
-			} catch (IOException e) {
-				continue;
-			}
-			if (tile < 0) continue;
-			task = candidate;
-			tileStart = tile;
-			break;
-		}
-		if (task == null) {
+		HostProbePolicy.Candidate chosen = hostProbePolicy.choose(candidates).orElse(null);
+		if (chosen == null) {
 			synchronized (this) {
 				probing = false;
 			}
 			return;
 		}
-		final QueuedDownload probed = task;
-		final long measuredTile = tileStart;
+		final QueuedDownload probed = chosen.task();
+		final long measuredTile = chosen.tileStart();
 		LOGGER.debug("[download] measuring the host wire from tile {} of {}", measuredTile, probed.name);
 		hostProbe.probe(
 				hostTiles, PartialResume.directory(stagingDirectory, probed.sha1), probed, measuredTile, outcome -> {
@@ -560,7 +544,11 @@ public class DownloadManager implements DownloadView {
 				retry(task, outcome);
 			}
 		} finally {
-			if (queue.inFlight.isEmpty() && queue.queued.isEmpty() && transport != null) {
+			boolean queueDrained;
+			synchronized (this) {
+				queueDrained = queue.inFlight.isEmpty() && queue.queued.isEmpty();
+			}
+			if (queueDrained && transport != null) {
 				LOGGER.info("[download] {} transfer summary: {}", task.name, transport.windowSummary());
 			}
 			if (outcome != AttemptOutcome.CANCELLED && !cancelled && !downloadExecutor.isShutdown()) downloadNext();
@@ -891,20 +879,7 @@ public class DownloadManager implements DownloadView {
 			this.route = route;
 		}
 
-		/** The last tile the platform has not reached and nobody has filled, or -1 when there is none. */
-		static long takeableTile(Path sliceDirectory, long fileSize) throws IOException {
-			if (fileSize <= NetUtils.WIRE_CHUNK_BYTES) return -1;
-			PartialResume.Tiles tiles = PartialResume.scan(sliceDirectory, fileSize);
-			long frontier = tiles.nextByte();
-			for (long start = (fileSize - 1) / NetUtils.WIRE_CHUNK_BYTES
-					* (long) NetUtils.WIRE_CHUNK_BYTES; start >= frontier; start -= NetUtils.WIRE_CHUNK_BYTES) {
-				if (tiles.whole(start)) continue;
-				return start;
-			}
-			return -1;
-		}
-
-		/** Takes one far tile and reports its rate as the host's speed. */
+		/** Takes one bounded tile and reports its rate as the host's speed. */
 		void probe(
 				HostTiles tiles,
 				Path sliceDirectory,
