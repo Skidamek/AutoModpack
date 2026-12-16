@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.auth;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -37,6 +39,7 @@ import pl.skidam.automodpack_core.client.ConnectionStore;
 import pl.skidam.automodpack_core.client.OriginTrustStore;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -496,6 +499,24 @@ class AuthTest {
 	}
 
 	@Test
+	void fileStampFollowsSymlinksOnlyWhenAsked(@TempDir Path directory) throws Exception {
+		Path target = directory.resolve("target");
+		Files.writeString(target, "one", StandardCharsets.UTF_8);
+		Path link = directory.resolve("link");
+		try {
+			Files.createSymbolicLink(link, target.getFileName());
+		} catch (UnsupportedOperationException | IOException e) {
+			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
+		}
+		FileStamp unfollowed = FileStamp.read(link, LinkOption.NOFOLLOW_LINKS);
+		FileStamp followed = FileStamp.read(link);
+		assertEquals(FileStamp.read(target), followed);
+		Files.writeString(target, "a longer secret", StandardCharsets.UTF_8);
+		assertFalse(followed.matches(FileStamp.read(link)));
+		assertEquals(unfollowed, FileStamp.read(link, LinkOption.NOFOLLOW_LINKS));
+	}
+
+	@Test
 	void unknownSecretsNeverTouchTheDocumentAndFreshSavesStayImmediate(@TempDir Path directory) throws Exception {
 		Path file = directory.resolve("secrets.json");
 		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);
@@ -587,6 +608,26 @@ class AuthTest {
 			awaitProvisioningValidity(secret, false);
 		} finally {
 			ProvisioningSecretStore.reset();
+		}
+	}
+
+	@Test
+	void provisioningSecretRefusesADanglingSymlinkInsteadOfTreatingItAsAbsent(@TempDir Path directory)
+			throws Exception {
+		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
+		Files.deleteIfExists(file);
+		Files.createDirectories(file.getParent());
+		try {
+			Files.createSymbolicLink(file, directory.resolve("missing-secret"));
+		} catch (UnsupportedOperationException | IOException e) {
+			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
+		}
+		try {
+			ProvisioningSecretStore.reset();
+			assertThrows(ConfigTools.ConfigException.class, ProvisioningSecretStore::get);
+		} finally {
+			ProvisioningSecretStore.reset();
+			Files.deleteIfExists(file);
 		}
 	}
 

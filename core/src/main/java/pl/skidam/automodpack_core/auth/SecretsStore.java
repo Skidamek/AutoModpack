@@ -2,22 +2,15 @@ package pl.skidam.automodpack_core.auth;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -29,7 +22,6 @@ import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.storage.StoragePaths;
-import pl.skidam.automodpack_core.utils.Threads;
 
 public class SecretsStore {
 	private static final Logger LOGGER = LogManager.getLogger(SecretsStore.class);
@@ -67,25 +59,6 @@ public class SecretsStore {
 		public Map<String, IssuedSecret> secrets = new HashMap<>();
 	}
 
-	/** The identity of the secrets document as the refresher last saw it, so an unchanged file is never read again. */
-	private record DocumentStamp(FileTime lastModified, long size, Object fileKey) {
-		static final DocumentStamp ABSENT = new DocumentStamp(null, -1L, null);
-
-		static DocumentStamp read(Path file) throws IOException {
-			try {
-				BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
-				return new DocumentStamp(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey());
-			} catch (NoSuchFileException e) {
-				return ABSENT;
-			}
-		}
-
-		boolean matches(DocumentStamp other) {
-			return other != null && size == other.size && Objects.equals(lastModified, other.lastModified)
-					&& Objects.equals(fileKey, other.fileKey);
-		}
-	}
-
 	static String hash(String secret) {
 		try {
 			return HexFormat.of()
@@ -98,10 +71,9 @@ public class SecretsStore {
 	static class SecretsCache {
 		private static final Pattern KEY_SHAPE = Pattern.compile("[0-9a-f]{64}");
 		private static final String DESCRIPTION = "Host secrets";
-		private static final long REFRESH_INTERVAL_MILLIS = TimeUnit.SECONDS.toMillis(1);
 
 		private volatile Map<String, IssuedSecret> secrets = Map.of();
-		private volatile DocumentStamp stamp = DocumentStamp.ABSENT;
+		private volatile FileStamp stamp = FileStamp.ABSENT;
 		private volatile ScheduledExecutorService refresher;
 		private volatile boolean stopped;
 		private final Path file;
@@ -112,7 +84,7 @@ public class SecretsStore {
 			this.document = Durable.rebuildable(file, SecretsFields.class, DESCRIPTION, SecretsCache::validated);
 			try {
 				FileLocks.withLock(document.lockPath(), () -> {
-					reload(DocumentStamp.read(file));
+					reload(FileStamp.read(file));
 					return null;
 				});
 			} catch (IOException | ConfigTools.ConfigException e) {
@@ -174,11 +146,7 @@ public class SecretsStore {
 		public synchronized void startRefresher() {
 			stopped = false;
 			if (refresher != null) return;
-			ScheduledExecutorService executor = Executors
-					.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Secrets Refresher #%d"));
-			refresher = executor;
-			executor.scheduleWithFixedDelay(
-					this::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS, TimeUnit.MILLISECONDS);
+			refresher = RefreshLoop.start("AutoModpack Secrets Refresher #%d", this::refresh);
 		}
 
 		/** A save or revoke keeps the daemon alive, but never revives it after the hosting it served stopped. */
@@ -198,11 +166,11 @@ public class SecretsStore {
 		/** One refresh pass: stat first, and only take the lock and read when the document actually changed. */
 		private void refresh() {
 			try {
-				if (stamp.matches(DocumentStamp.read(file))) return;
+				if (stamp.matches(FileStamp.read(file))) return;
 				synchronized (this) {
-					if (stamp.matches(DocumentStamp.read(file))) return;
+					if (stamp.matches(FileStamp.read(file))) return;
 					FileLocks.withLock(document.lockPath(), () -> {
-						reload(DocumentStamp.read(file));
+						reload(FileStamp.read(file));
 						return null;
 					});
 				}
@@ -218,13 +186,13 @@ public class SecretsStore {
 				if (!change.apply(fresh)) return null;
 				write(fresh);
 				secrets = Map.copyOf(fresh);
-				stamp = DocumentStamp.read(file);
+				stamp = FileStamp.read(file);
 				return null;
 			});
 		}
 
-		private void reload(DocumentStamp current) {
-			secrets = current.equals(DocumentStamp.ABSENT) ? Map.of() : Map.copyOf(readSecrets());
+		private void reload(FileStamp current) {
+			secrets = current.equals(FileStamp.ABSENT) ? Map.of() : Map.copyOf(readSecrets());
 			stamp = current;
 		}
 

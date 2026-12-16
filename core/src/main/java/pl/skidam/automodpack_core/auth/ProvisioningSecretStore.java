@@ -6,47 +6,18 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
-import java.util.Objects;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
-import pl.skidam.automodpack_core.utils.Threads;
 
 /** Operator provisioning secret. Lives in credentials/, not server.conf. */
 public final class ProvisioningSecretStore {
 	private static final Logger LOGGER = LogManager.getLogger(ProvisioningSecretStore.class);
-	// Receipt: one stat per second over a tiny operator-written file; rotation and creation land well inside a login while the IO is negligible.
-	private static final long REFRESH_INTERVAL_MILLIS = TimeUnit.SECONDS.toMillis(1);
-
-	/** The provisioning file as the refresher last saw it; a matching stamp never re-reads it. */
-	private record FileStamp(FileTime lastModified, long size, Object fileKey) {
-		static final FileStamp ABSENT = new FileStamp(null, -1L, null);
-
-		static FileStamp read(Path file) throws IOException {
-			try {
-				BasicFileAttributes attributes = Files
-						.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-				return new FileStamp(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey());
-			} catch (NoSuchFileException e) {
-				return ABSENT;
-			}
-		}
-
-		boolean matches(FileStamp other) {
-			return other != null && size == other.size && Objects.equals(lastModified, other.lastModified)
-					&& Objects.equals(fileKey, other.fileKey);
-		}
-	}
 
 	private static volatile String cached;
 	private static volatile boolean loaded;
@@ -137,12 +108,8 @@ public final class ProvisioningSecretStore {
 
 	private static void startRefresher() {
 		if (inMemory || refresher != null) return;
-		ScheduledExecutorService executor = Executors
-				.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Provisioning Secret Refresher #%d"));
-		refresher = executor;
-		executor.scheduleWithFixedDelay(
-				ProvisioningSecretStore::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS,
-				TimeUnit.MILLISECONDS);
+		refresher = RefreshLoop
+				.start("AutoModpack Provisioning Secret Refresher #%d", ProvisioningSecretStore::refresh);
 	}
 
 	private static void stopRefresher() {
@@ -153,7 +120,7 @@ public final class ProvisioningSecretStore {
 
 	private static FileStamp readStamp() {
 		try {
-			return FileStamp.read(PROVISIONING_SECRET_FILE);
+			return FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
 		} catch (IOException e) {
 			return FileStamp.ABSENT;
 		}
