@@ -172,9 +172,8 @@ public final class ModpackSync {
 			return null;
 		}
 		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
-				stored.origin, stored.endpoint, stored.connectionMode,
-				CertificateTrustStore.getFingerprint(stored.origin));
-		connection.expectedSigningFingerprint = OriginPins.signingFingerprint(storage, stored.origin);
+				stored.origin, stored.endpoint, stored.connectionMode, OriginTrustStore.getFingerprint(stored.origin));
+		connection.expectedSigningFingerprint = OriginTrustStore.signingFingerprint(storage, stored.origin);
 		connection.marker = stored.marker;
 		stored.approvedOrigins().forEach(connection::approveOrigin);
 		return new Seeded(connection, ConnectionStore.getClientSecret(storage, modpackId, stored.origin));

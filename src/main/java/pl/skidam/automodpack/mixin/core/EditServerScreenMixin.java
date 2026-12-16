@@ -23,7 +23,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.net.AddressHelpers;
-import pl.skidam.automodpack_core.client.CertificateTrustStore;
+import pl.skidam.automodpack_core.client.OriginTrustStore;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -58,8 +58,8 @@ public abstract class EditServerScreenMixin extends Screen {
 	private void automodpack$addPinStatus(Operation<Void> original) {
 		original.call();
 		var origin = toOrigin(serverData.ip);
-		var trust = CertificateTrustStore.get(origin);
-		if (trust == null && CertificateTrustStore.getSigningFingerprint(origin) == null) return;
+		var trust = OriginTrustStore.get(origin);
+		if (trust == null && OriginTrustStore.getSigningFingerprint(origin) == null) return;
 		pinRemoveArmed = false;
 
 		Button button = VersionedScreen.buttonWidget(width / 2 - 100, height / 2 + 105, 200, 20,
@@ -69,7 +69,7 @@ public abstract class EditServerScreenMixin extends Screen {
 						pressed.setMessage(VersionedText.text("automodpack.pin.removeConfirm"));
 						return;
 					}
-					CertificateTrustStore.remove(origin);
+					OriginTrustStore.remove(origin);
 					pressed.setMessage(VersionedText.text("automodpack.pin.removed"));
 					pressed.active = false;
 				});
@@ -91,7 +91,7 @@ public abstract class EditServerScreenMixin extends Screen {
 	private String automodpack$importPin(String address) {
 		ServerAddressPin.Parsed parsed = ServerAddressPin.parse(address);
 		if (parsed.fingerprint() != null || parsed.signingFingerprint() != null) {
-			CertificateTrustStore.replace(
+			OriginTrustStore.replace(
 					toOrigin(parsed.address()), parsed.fingerprint(), parsed.signingFingerprint(),
 					ConnectionJsons.Reason.ADDRESS_PIN);
 		}

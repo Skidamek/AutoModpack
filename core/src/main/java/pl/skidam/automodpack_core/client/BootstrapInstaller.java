@@ -66,7 +66,7 @@ public final class BootstrapInstaller {
 		try {
 			previousTrust = OriginTrustStore.get(storage, bootstrap.origin());
 			if (bootstrap.statesPins()) {
-				OriginPins.replace(
+				OriginTrustStore.replace(
 						storage, bootstrap.origin(), bootstrap.fingerprint(), bootstrap.signingFingerprint(),
 						ConnectionJsons.Reason.SEED);
 			}

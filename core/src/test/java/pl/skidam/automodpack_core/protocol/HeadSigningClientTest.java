@@ -8,9 +8,11 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -37,7 +39,6 @@ import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.BootstrapConfig;
 import pl.skidam.automodpack_core.client.BootstrapInstaller;
 import pl.skidam.automodpack_core.client.ManifestFetcher;
-import pl.skidam.automodpack_core.client.OriginPins;
 import pl.skidam.automodpack_core.client.OriginTrustStore;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -104,7 +105,7 @@ class HeadSigningClientTest {
 		assertTrue(first.successful(), () -> "first contact failed: " + first.failure());
 		assertShown(screens.prompts.get(0), peer.fingerprint());
 		assertEquals(peer.fingerprint(), OriginTrustStore.get(storage, ORIGIN).fingerprint);
-		assertNull(OriginPins.signer(storage, ORIGIN), "an rc.8 host has no Server fingerprint to pin");
+		assertNull(OriginTrustStore.signer(storage, ORIGIN), "an rc.8 host has no Server fingerprint to pin");
 
 		int before = peer.requestLog.size();
 		var pinned = fetch(storage, pinned(peer, null), secret, false);
@@ -115,7 +116,7 @@ class HeadSigningClientTest {
 		assertTrue(
 				recheck.stream().allMatch(request -> ("Bearer " + secret.secret()).equals(request.authorization())),
 				"a pinned lane is bound and carries the secret on every request");
-		assertNull(OriginPins.signer(storage, ORIGIN));
+		assertNull(OriginTrustStore.signer(storage, ORIGIN));
 	}
 
 	@Test
@@ -518,7 +519,7 @@ class HeadSigningClientTest {
 			assertTrue(result.successful(), () -> "unsigned DNS fetch failed: " + result.failure());
 			result.transport().close();
 		}
-		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, dnsOrigin));
+		assertEquals(signer.fingerprint(), OriginTrustStore.signingFingerprint(storage, dnsOrigin));
 	}
 
 	@Test
@@ -536,7 +537,7 @@ class HeadSigningClientTest {
 			result.transport().close();
 		}
 		assertNoSecretSent(peer);
-		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, dnsOrigin));
+		assertEquals(signer.fingerprint(), OriginTrustStore.signingFingerprint(storage, dnsOrigin));
 	}
 
 	@Test
@@ -546,7 +547,7 @@ class HeadSigningClientTest {
 		serve(peer, pack, signed(foreignSigner, pack, peer.fingerprint()));
 		ClientStorage storage = storage("unsigned-dns-hijack");
 		InetSocketAddress dnsOrigin = InetSocketAddress.createUnresolved("play.example.com", 25565);
-		OriginPins.saveSigner(storage, dnsOrigin, signer.fingerprint(), ConnectionJsons.Reason.RATCHET);
+		OriginTrustStore.saveSigner(storage, dnsOrigin, signer.fingerprint(), ConnectionJsons.Reason.RATCHET);
 		ConnectionJsons.ConnectionInfo info = dnsUnpinned(peer, dnsOrigin, signer.fingerprint());
 		// Attacker publishes both amp1=<attacker leaf> and amp2=<attacker key> in unsigned DNS.
 		try (AutoCloseable ignored = DnsPinResolver
@@ -556,7 +557,7 @@ class HeadSigningClientTest {
 			assertInstanceOf(SigningPinMismatchException.class, Throwables.unwrap(result.failure()));
 		}
 		assertNoSecretSent(peer);
-		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, dnsOrigin));
+		assertEquals(signer.fingerprint(), OriginTrustStore.signingFingerprint(storage, dnsOrigin));
 	}
 
 	@Test
@@ -592,7 +593,7 @@ class HeadSigningClientTest {
 			result.transport().close();
 		}
 		assertFalse(Files.exists(storage.knownSignersFile()));
-		assertNull(OriginPins.signer(storage, dnsOrigin));
+		assertNull(OriginTrustStore.signer(storage, dnsOrigin));
 	}
 
 	@Test
@@ -699,13 +700,14 @@ class HeadSigningClientTest {
 
 		var first = fetch(storage, pinned(peer, null), secret(peer), false);
 		assertTrue(first.successful(), () -> "ratchet fetch failed: " + first.failure());
-		ConnectionJsons.SignerTrustEntry saved = OriginPins.signer(storage, ORIGIN);
+		ConnectionJsons.SignerTrustEntry saved = OriginTrustStore.signer(storage, ORIGIN);
 		assertEquals(signer.fingerprint(), saved.fingerprint);
 		assertEquals(HybridPublicKey.SUITE, saved.suite);
 		assertEquals(ConnectionJsons.Reason.RATCHET.name(), saved.reason);
 
 		peer.store.put("head.sig", signed(foreignSigner, pack, peer.fingerprint()));
-		var next = fetch(storage, pinned(peer, OriginPins.signingFingerprint(storage, ORIGIN)), secret(peer), false);
+		var next = fetch(
+				storage, pinned(peer, OriginTrustStore.signingFingerprint(storage, ORIGIN)), secret(peer), false);
 		var mismatch = assertInstanceOf(SigningPinMismatchException.class, next.failure());
 		assertEquals(foreignSigner.fingerprint(), mismatch.getPresentedFingerprint());
 	}
@@ -720,7 +722,7 @@ class HeadSigningClientTest {
 		var first = fetch(storage, pinned(peer, null), secret(peer), false);
 		assertTrue(first.successful(), () -> "session-pinned fetch failed: " + first.failure());
 		assertNull(
-				OriginPins.signer(storage, ORIGIN),
+				OriginTrustStore.signer(storage, ORIGIN),
 				"a session-only #amp1= pin must never persist a signing pin into known-signers.json");
 	}
 
@@ -751,12 +753,42 @@ class HeadSigningClientTest {
 		assertEquals(rc8Fingerprint, OriginTrustStore.get(storage, rc8Origin).fingerprint);
 		var ratcheted = fetch(storage, pinned(peer, null), secret(peer), false);
 		assertTrue(ratcheted.successful(), () -> "fetch failed: " + ratcheted.failure());
-		OriginPins.saveSigner(storage, rc8Origin, foreignSigner.fingerprint(), ConnectionJsons.Reason.ADDRESS_PIN);
-		OriginPins.remove(storage, ORIGIN);
-		assertNull(OriginPins.signer(storage, ORIGIN));
-		assertNotNull(OriginPins.signer(storage, rc8Origin));
+		OriginTrustStore
+				.saveSigner(storage, rc8Origin, foreignSigner.fingerprint(), ConnectionJsons.Reason.ADDRESS_PIN);
+		OriginTrustStore.remove(storage, ORIGIN);
+		assertNull(OriginTrustStore.signer(storage, ORIGIN));
+		assertNotNull(OriginTrustStore.signer(storage, rc8Origin));
 		assertEquals(rc8Fingerprint, OriginTrustStore.get(storage, rc8Origin).fingerprint);
 		assertArrayEquals(fixture, Files.readAllBytes(storage.knownHostsFile()), "known-hosts.json stays rc.8's");
+	}
+
+	@Test
+	void unchangedPinsDoNotRewriteEitherFileAndBothKeepTheirShippedLocks() throws Exception {
+		ClientStorage storage = storage();
+		InetSocketAddress origin = AddressHelpers.parseOrigin("play.example.com");
+		String certificate = "11".repeat(32);
+		OriginTrustStore
+				.replace(storage, origin, certificate, foreignSigner.fingerprint(), ConnectionJsons.Reason.TOFU);
+		Path hosts = storage.knownHostsFile();
+		Path signers = storage.knownSignersFile();
+		assertTrue(Files.exists(storage.knownHostsLockFile()), "known-hosts.json.lock is the shipped lock");
+		assertTrue(Files.exists(storage.knownSignersLockFile()), "known-signers.json.lock is the shipped lock");
+		FileTime old = FileTime.from(Instant.parse("2000-01-01T00:00:00Z"));
+		Files.setLastModifiedTime(hosts, old);
+		Files.setLastModifiedTime(signers, old);
+		FileTime hostsStamp = Files.getLastModifiedTime(hosts);
+		FileTime signersStamp = Files.getLastModifiedTime(signers);
+
+		OriginTrustStore.save(
+				storage, origin,
+				new ConnectionJsons.CertificateTrustEntry(certificate, ConnectionJsons.Reason.TOFU.name()));
+		OriginTrustStore.saveSigner(storage, origin, foreignSigner.fingerprint(), ConnectionJsons.Reason.TOFU);
+		OriginTrustStore
+				.replace(storage, origin, certificate, foreignSigner.fingerprint(), ConnectionJsons.Reason.TOFU);
+
+		assertEquals(hostsStamp, Files.getLastModifiedTime(hosts), "an unchanged certificate pin is not rewritten");
+		assertEquals(
+				signersStamp, Files.getLastModifiedTime(signers), "an unchanged Server fingerprint is not rewritten");
 	}
 
 	@Test
@@ -775,7 +807,7 @@ class HeadSigningClientTest {
 		assertTrue(acceptsPaste(shown, peer.fingerprint()));
 		assertFalse(acceptsPaste(shown, foreignSigner.fingerprint()));
 		assertEquals(peer.fingerprint(), OriginTrustStore.get(signedStorage, ORIGIN).fingerprint);
-		ConnectionJsons.SignerTrustEntry signerPin = OriginPins.signer(signedStorage, ORIGIN);
+		ConnectionJsons.SignerTrustEntry signerPin = OriginTrustStore.signer(signedStorage, ORIGIN);
 		assertEquals(signer.fingerprint(), signerPin.fingerprint);
 		assertEquals(ConnectionJsons.Reason.TOFU.name(), signerPin.reason);
 
@@ -788,7 +820,7 @@ class HeadSigningClientTest {
 		assertShown(screens.prompts.get(0), peer.fingerprint());
 		assertFalse(acceptsPaste(screens.prompts.get(0), signer.fingerprint()));
 		assertEquals(peer.fingerprint(), OriginTrustStore.get(rc8Storage, ORIGIN).fingerprint);
-		assertNull(OriginPins.signer(rc8Storage, ORIGIN));
+		assertNull(OriginTrustStore.signer(rc8Storage, ORIGIN));
 
 		// A relay of the real signed head: its leaf is not the one named, so only the certificate is offered.
 		peer.store.put("head.sig", signed(signer, pack, REAL_LEAF));
@@ -799,7 +831,7 @@ class HeadSigningClientTest {
 		assertShown(screens.prompts.get(0), peer.fingerprint());
 		assertFalse(acceptsPaste(screens.prompts.get(0), signer.fingerprint()));
 		// The Verify step saved no signer; the later pin is the content ratchet over the lane the player bound.
-		assertEquals(ConnectionJsons.Reason.RATCHET.name(), OriginPins.signer(relayStorage, ORIGIN).reason);
+		assertEquals(ConnectionJsons.Reason.RATCHET.name(), OriginTrustStore.signer(relayStorage, ORIGIN).reason);
 	}
 
 	@Test
@@ -810,21 +842,24 @@ class HeadSigningClientTest {
 		String oldCertificate = "11".repeat(32);
 		String newCertificate = "22".repeat(32);
 		String lastCertificate = "33".repeat(32);
-		OriginPins.replace(storage, origin, oldCertificate, foreignSigner.fingerprint(), ConnectionJsons.Reason.TOFU);
+		OriginTrustStore
+				.replace(storage, origin, oldCertificate, foreignSigner.fingerprint(), ConnectionJsons.Reason.TOFU);
 
 		importBootstrap(storage, origin, newCertificate, signer.fingerprint());
 		assertEquals(newCertificate, OriginTrustStore.get(storage, origin).fingerprint);
-		assertEquals(signer.fingerprint(), OriginPins.signingFingerprint(storage, origin));
-		assertEquals(ConnectionJsons.Reason.SEED.name(), OriginPins.signer(storage, origin).reason);
+		assertEquals(signer.fingerprint(), OriginTrustStore.signingFingerprint(storage, origin));
+		assertEquals(ConnectionJsons.Reason.SEED.name(), OriginTrustStore.signer(storage, origin).reason);
 
 		importBootstrap(storage, origin, lastCertificate, null);
 		assertEquals(lastCertificate, OriginTrustStore.get(storage, origin).fingerprint);
-		assertNull(OriginPins.signer(storage, origin), "a bootstrap naming no Server fingerprint drops the stale one");
+		assertNull(
+				OriginTrustStore.signer(storage, origin),
+				"a bootstrap naming no Server fingerprint drops the stale one");
 
-		OriginPins.saveSigner(storage, origin, signer.fingerprint(), ConnectionJsons.Reason.ADDRESS_PIN);
-		OriginPins.remove(storage, origin);
+		OriginTrustStore.saveSigner(storage, origin, signer.fingerprint(), ConnectionJsons.Reason.ADDRESS_PIN);
+		OriginTrustStore.remove(storage, origin);
 		assertNull(OriginTrustStore.get(storage, origin));
-		assertNull(OriginPins.signer(storage, origin));
+		assertNull(OriginTrustStore.signer(storage, origin));
 	}
 
 	/**

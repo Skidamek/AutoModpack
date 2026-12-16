@@ -559,7 +559,7 @@ public final class ManifestFetcher {
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			HeadSignature signature) {
 		try {
-			OriginPins.saveSigner(
+			OriginTrustStore.saveSigner(
 					storage, connectionInfo.origin, signature.fingerprint(), ConnectionJsons.Reason.RATCHET);
 			LOGGER.info(
 					"Pinned Server fingerprint {} for {}", NetUtils.shortenFingerprint(signature.fingerprint()),
@@ -768,7 +768,7 @@ public final class ManifestFetcher {
 	}
 
 	private static boolean storedPinMatches(ClientStorage storage, InetSocketAddress origin, String fingerprint) {
-		if (storage == null) return CertificateTrustStore.matches(origin, fingerprint);
+		if (storage == null) return OriginTrustStore.matches(origin, fingerprint);
 		try {
 			ConnectionJsons.CertificateTrustEntry entry = OriginTrustStore.get(storage, origin);
 			return entry != null && fingerprint.equals(entry.fingerprint);
@@ -802,10 +802,10 @@ public final class ManifestFetcher {
 		Runnable trustAction = () -> {
 			LOGGER.info("Certificate trust accepted by the player for {}", originHost);
 			if (storage == null) {
-				CertificateTrustStore.saveVerified(connectionInfo.origin, verify);
+				OriginTrustStore.saveVerified(connectionInfo.origin, verify);
 			} else {
 				try {
-					OriginPins.saveVerified(storage, connectionInfo.origin, verify);
+					OriginTrustStore.saveVerified(storage, connectionInfo.origin, verify);
 				} catch (IOException e) {
 					throw new ConfigTools.ConfigException("Failed to save certificate trust", e);
 				}

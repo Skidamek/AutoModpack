@@ -17,7 +17,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 import pl.skidam.automodpack_core.net.AddressHelpers;
-import pl.skidam.automodpack_core.client.CertificateTrustStore;
+import pl.skidam.automodpack_core.client.OriginTrustStore;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -41,9 +41,9 @@ public abstract class ConnectScreenMixin {
 		if (transferState != null) {
 			// A transfer target is its own origin: its own saved trust, never the pin of the server list entry it left.
 			var target = AddressHelpers.format(address.getHost(), address.getPort());
-			var targetTrust = CertificateTrustStore.get(target);
+			var targetTrust = OriginTrustStore.get(target);
 			ModPackets.setConnectionAttempt(new ModPackets.ConnectionAttempt(target, targetTrust == null ? null : targetTrust.fingerprint,
-					CertificateTrustStore.getSigningFingerprint(target)));
+					OriginTrustStore.getSigningFingerprint(target)));
 			original.call(parent, client, address, info, quickPlay, transferState);
 			return;
 		}
@@ -64,7 +64,7 @@ public abstract class ConnectScreenMixin {
 		}
 
 		var originAddress = AddressHelpers.format(address.getHost(), address.getPort());
-		var savedTrust = CertificateTrustStore.get(originAddress);
+		var savedTrust = OriginTrustStore.get(originAddress);
 		// A pin from the address pins this session only; trust is imported solely by adding the server (or accepting a cert by hand).
 		String expectedFingerprint;
 		String expectedSigningFingerprint;
@@ -73,7 +73,7 @@ public abstract class ConnectScreenMixin {
 			expectedSigningFingerprint = parsed.signingFingerprint();
 		} else {
 			expectedFingerprint = savedTrust == null ? null : savedTrust.fingerprint;
-			expectedSigningFingerprint = CertificateTrustStore.getSigningFingerprint(originAddress);
+			expectedSigningFingerprint = OriginTrustStore.getSigningFingerprint(originAddress);
 		}
 		ModPackets.setConnectionAttempt(new ModPackets.ConnectionAttempt(originAddress, expectedFingerprint, expectedSigningFingerprint));
 	/*? if >= 1.20.5 {*/
