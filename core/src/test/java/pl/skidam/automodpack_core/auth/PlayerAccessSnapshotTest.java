@@ -7,6 +7,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -77,6 +78,56 @@ class PlayerAccessSnapshotTest {
 		assertEquals(
 				banned ? AccessVerdict.DENIED : AccessVerdict.ALLOWED, snapshot.check(PLAYER_ID, PLAYER_NAME, remote),
 				bannedIp + " vs " + remote);
+	}
+
+	private record IpNormalizationRow(String input, String expected) {}
+
+	private static final List<IpNormalizationRow> IP_NORMALIZATION_TABLE = List.of(
+			new IpNormalizationRow("010.0.0.1", "10.0.0.1"), new IpNormalizationRow("001.002.003.004", "1.2.3.4"),
+			new IpNormalizationRow("1.2.3", "1.2.3"), new IpNormalizationRow("127.1", "127.1"),
+			new IpNormalizationRow("256.0.0.1", "256.0.0.1"), new IpNormalizationRow("999.1.1.1", "999.1.1.1"),
+			new IpNormalizationRow("::ffff:1.2.3.4", "1.2.3.4"), new IpNormalizationRow("::FFFF:1.2.3.4", "1.2.3.4"),
+			new IpNormalizationRow("::ffff:0:0", "0.0.0.0"), new IpNormalizationRow("::1.2.3.4", "0:0:0:0:0:0:102:304"),
+			new IpNormalizationRow("00001::1", "1:0:0:0:0:0:0:1"),
+			new IpNormalizationRow("2001:0000ffff::1", "2001:ffff:0:0:0:0:0:1"),
+			new IpNormalizationRow("::00001:2", "0:0:0:0:0:0:1:2"),
+			new IpNormalizationRow("::ffff:0001.2.3.4", "1.2.3.4"),
+			new IpNormalizationRow("::0001.2.3.4", "0:0:0:0:0:0:102:304"),
+			new IpNormalizationRow("fe80::1%eth0", "fe80:0:0:0:0:0:0:1"),
+			new IpNormalizationRow("fe80::1%1", "fe80:0:0:0:0:0:0:1"),
+			new IpNormalizationRow("::%eth0", "0:0:0:0:0:0:0:0"),
+			new IpNormalizationRow("[2001:DB8::1]", "2001:db8:0:0:0:0:0:1"),
+			new IpNormalizationRow("[::1]", "0:0:0:0:0:0:0:1"), new IpNormalizationRow("[127.0.0.1]", "127.0.0.1"),
+			new IpNormalizationRow("[::1]:24444", "[::1]:24444"),
+			new IpNormalizationRow("2001:DB8::1", "2001:db8:0:0:0:0:0:1"),
+			new IpNormalizationRow("ABCD:EF01::1", "abcd:ef01:0:0:0:0:0:1"),
+			new IpNormalizationRow("::", "0:0:0:0:0:0:0:0"), new IpNormalizationRow("::1", "0:0:0:0:0:0:0:1"),
+			new IpNormalizationRow("1::", "1:0:0:0:0:0:0:0"),
+			new IpNormalizationRow("0:0:0:0:0:0:0:0", "0:0:0:0:0:0:0:0"), new IpNormalizationRow(":1", ":1"),
+			new IpNormalizationRow("1:", "1:"), new IpNormalizationRow(":::", ":::"),
+			new IpNormalizationRow("1::2::3", "1::2::3"), new IpNormalizationRow(".1.2.3.4", ".1.2.3.4"),
+			new IpNormalizationRow("1.2.3.4.", "1.2.3.4."), new IpNormalizationRow("example.com.", "example.com."),
+			new IpNormalizationRow("::1.", "::1."), new IpNormalizationRow(".::1", ".::1"),
+			new IpNormalizationRow("1.2.3.4..", "1.2.3.4.."),
+			new IpNormalizationRow(" 2001:DB8::1 ", "2001:db8:0:0:0:0:0:1"),
+			new IpNormalizationRow(" 010.0.0.1 ", "10.0.0.1"), new IpNormalizationRow("2001: db8::1", "2001: db8::1"),
+			new IpNormalizationRow("   ", ""), new IpNormalizationRow("", ""),
+			new IpNormalizationRow("cafe.de", "cafe.de"), new IpNormalizationRow("CAFE.DE", "cafe.de"),
+			new IpNormalizationRow("dead.ee", "dead.ee"), new IpNormalizationRow("beef.ca", "beef.ca"),
+			new IpNormalizationRow("facade.ac", "facade.ac"), new IpNormalizationRow("1234", "1234"),
+			new IpNormalizationRow("1.2.3.4.5", "1.2.3.4.5"), new IpNormalizationRow("123.456.789.0", "123.456.789.0"),
+			new IpNormalizationRow("0x7f.0.0.1", "0x7f.0.0.1"),
+			new IpNormalizationRow("1.2.3.4.example", "1.2.3.4.example"),
+			new IpNormalizationRow("cafe:dead", "cafe:dead"), new IpNormalizationRow("abc:def", "abc:def"));
+
+	@Test
+	void normalizeIpPinsTheCurrentTable() {
+		for (IpNormalizationRow row : IP_NORMALIZATION_TABLE) {
+			PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(
+					false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(row.input()));
+			Set<String> expected = row.expected().isEmpty() ? Set.of() : Set.of(row.expected());
+			assertEquals(expected, snapshot.bannedIps(), row.input());
+		}
 	}
 
 	@Test
