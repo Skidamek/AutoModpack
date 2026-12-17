@@ -57,7 +57,9 @@ class WindowsVmClient:
         self.token = secrets.token_hex(16)
         self.bridge: BridgeClient | None = None
         case_tag = f"{client_root.parent.parent.name}-{name}"
-        self._proc_id = f"{case_tag}-{secrets.token_hex(2)}"
+        self._proc_base = f"{case_tag}-{secrets.token_hex(2)}"
+        self._proc_id = self._proc_base
+        self._launch_ids: list[str] = []
         self._guest_case_dir = rf"C:\amp\work\{case_tag}"
         self._guest_game_dir = rf"{self._guest_case_dir}\game"
         self._guest_appdata = rf"{self._guest_case_dir}\appdata"
@@ -292,6 +294,9 @@ class WindowsVmClient:
             self.settings, memory, self._guest_game_dir, self.token, fast_timers=fast_timers, render=render,
             extra_jvm_args=extra_jvm_args)
         argv = hmc_launch_argv(r"C:\amp\hmc.exe", self.target, jvm_args, render=render, width=width, height=height)
+        # A fresh id per launch keeps every launch's output: a relaunch would otherwise overwrite the one before it.
+        self._proc_id = f"{self._proc_base}-launch{len(self._launch_ids) + 1}"
+        self._launch_ids.append(self._proc_id)
         agent.call("spawn", id=self._proc_id, argv=argv, cwd=self._guest_game_dir, env=self._guest_env())
 
     def wait_ready(self, timeout: float = 180.0) -> BridgeClient:
@@ -370,12 +375,16 @@ class WindowsVmClient:
             return False
 
     def logs(self, tail: int = 120) -> str:
-        try:
-            res = self._agent().call("read_file", path=rf"{self._guest_game_dir}\{self._proc_id}.stdout.log")
-            text = base64.b64decode(res["contentB64"]).decode("utf-8", errors="replace")
-            return "\n".join(text.splitlines()[-tail:])
-        except Exception:
-            return ""
+        """The last `tail` lines across every launch of this client, each launch under its own header."""
+        lines: list[str] = []
+        for number, proc_id in enumerate(self._launch_ids, start=1):
+            try:
+                res = self._agent().call("read_file", path=rf"{self._guest_game_dir}\{proc_id}.stdout.log")
+            except Exception:
+                continue
+            lines.append(f"--- launch {number} ---")
+            lines.extend(base64.b64decode(res["contentB64"]).decode("utf-8", errors="replace").splitlines())
+        return "\n".join(lines[-tail:])
 
     def game_log(self) -> str:
         return self.read_game_file("logs/latest.log") or ""

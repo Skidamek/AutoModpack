@@ -124,7 +124,8 @@ def restart_deletion(case: TestCase) -> None:
         client.stop(force=False)
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
-        assert client.read_game_file(keep_rel) == "keep-v2\n"
+        keep = client.read_game_file(keep_rel)
+        assert keep == "keep-v2\n", f"{keep_rel} is {keep!r} after restart, expected v2"
         assert client.read_game_file(doomed_rel) is None, "Removed file reappeared after restart"
         client.stop(force=False)
 
