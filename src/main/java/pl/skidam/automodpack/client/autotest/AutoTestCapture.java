@@ -283,7 +283,7 @@ final class AutoTestCapture {
 			image.setRGB(0, 0, source.getWidth(), source.getHeight(), source.makePixelArray(), 0, source.getWidth());
 			if (!ImageIO.write(image, "png", path.toFile())) throw new IOException("Java PNG encoder is unavailable");
 			JsonObject response = AutoTestTransport.base();
-			response.addProperty("path", "automodpack/autotest/screenshots/" + path.getFileName());
+			response.addProperty("path", AutoTestTransport.BRIDGE_DIR + "/screenshots/" + path.getFileName());
 			response.addProperty("width", source.getWidth());
 			response.addProperty("height", source.getHeight());
 			captured.complete(response.toString());

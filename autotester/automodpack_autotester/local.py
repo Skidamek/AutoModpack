@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from .bridge import BridgeClient
+from .bridge import BridgeClient, BRIDGE_STATE_REL
 from .config import Target
 from .hmc import client_jvm_args, ensure_hmc_binary, ensure_profile_prepared, hmc_env, hmc_launch_argv, offline_identity, seed_fml_toml, seed_offline_account, seed_options_text, write_hmc_config
 from .java import fast_jvm_flags, java_bin, java_home
@@ -183,7 +183,7 @@ class LocalClient:
             self.bridge.close()
             self.bridge = None
         # Clear previous bridge-state.json so wait_ready waits for THIS launch's port.
-        state_file = self.game_dir / "automodpack" / "autotest" / "bridge-state.json"
+        state_file = self.game_dir / BRIDGE_STATE_REL
         state_file.unlink(missing_ok=True)
 
         render = render or self.target.needs_render

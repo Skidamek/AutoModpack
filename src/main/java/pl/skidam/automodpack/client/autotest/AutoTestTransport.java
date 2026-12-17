@@ -26,6 +26,7 @@ import pl.skidam.automodpack_core.fs.DurableFiles;
 
 /** Socket and file transport between the autotest harness and the in-game bridge. */
 final class AutoTestTransport {
+	static final String BRIDGE_DIR = "automodpack-autotest";
 	private static final long MAIN_THREAD_TIMEOUT_SECONDS = 15;
 	private static final int FILE_MOVE_RETRIES = 10;
 	private static final Object READY_STATE_LOCK = new Object();
@@ -35,7 +36,7 @@ final class AutoTestTransport {
 	private AutoTestTransport() {}
 
 	static Path ensureBridgeDir(Path gameDir) throws IOException {
-		Path dir = gameDir.resolve("automodpack/autotest");
+		Path dir = gameDir.resolve(BRIDGE_DIR);
 		Files.createDirectories(dir);
 		AutoTestBridge.bridgeDir(dir);
 		return dir;

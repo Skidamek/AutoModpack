@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from .bridge import BridgeClient
+from .bridge import BridgeClient, BRIDGE_STATE_REL
 from .config import Target
 from .hmc import (
     client_jvm_args,
@@ -210,7 +210,7 @@ class WindowsVmClient:
             st = agent.call("proc_status", id=self._proc_id)
             if not st.get("alive"):
                 raise RuntimeError(f"Windows VM client {self.name!r} exited early (code={st.get('returncode')})\n--- log ---\n{self.logs(60)}")
-            raw = self.read_game_file("automodpack/autotest/bridge-state.json")
+            raw = self.read_game_file(BRIDGE_STATE_REL)
             if raw:
                 try:
                     data = json.loads(raw)

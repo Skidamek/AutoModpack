@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .bridge import BridgeClient, layout_problems
+from .bridge import AUTOTEST_DIR, BridgeClient, layout_problems
 
 GUI_SCALE = 2
 
@@ -105,7 +105,7 @@ def _hard_checked(size: str) -> bool:
 
 
 def _shots_dir(game_dir: Path) -> Path:
-    return game_dir / "automodpack" / "autotest" / "screenshots"
+    return game_dir / AUTOTEST_DIR / "screenshots"
 
 
 def collect(game_dir: Path, target_id: str) -> Path:

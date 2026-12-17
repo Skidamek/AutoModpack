@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+AUTOTEST_DIR = "automodpack-autotest"
+BRIDGE_STATE_REL = f"{AUTOTEST_DIR}/bridge-state.json"
+
 
 class BridgeError(RuntimeError):
     def __init__(self, message: str, code: str = ""):
@@ -82,7 +85,7 @@ class BridgeClient:
 
     @classmethod
     def from_state_file(cls, game_dir: Path, token: str, host: str = "127.0.0.1", timeout: float = 20.0) -> "BridgeClient | None":
-        state_file = game_dir / "automodpack" / "autotest" / "bridge-state.json"
+        state_file = game_dir / BRIDGE_STATE_REL
         if not state_file.is_file():
             return None
         try:

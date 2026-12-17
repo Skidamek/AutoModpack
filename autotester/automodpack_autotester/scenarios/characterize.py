@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..bridge import BridgeClient, Selector, select_elements
+from ..bridge import AUTOTEST_DIR, BridgeClient, Selector, select_elements
 from ..harness import TestCase
 from . import (
     UPDATE_JOURNAL_REL,
@@ -24,8 +24,8 @@ _ACTIVE_DIR = "automodpack/client/active"
 _VOLATILE_PREFIXES = (
     "logs",
     "crash-reports",
-    "automodpack/autotest",
     "automodpack/helper",
+    AUTOTEST_DIR,
 )
 
 
