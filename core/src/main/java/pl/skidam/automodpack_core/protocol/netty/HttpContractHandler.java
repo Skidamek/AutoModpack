@@ -647,6 +647,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private long stallDeadlineNanos = Long.MAX_VALUE;
 		private int draining; // buffers handed to the socket and not yet fully written
 		private boolean reading; // a read task is queued or running
+		private boolean installed; // the response head is written; pump stays inert before that
 		private boolean eof; // the file has no bytes left
 		private boolean done; // finished or failed; every later callback is ignored
 		private ScheduledFuture<?> fuse;
@@ -733,8 +734,12 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 							status, chunked ? null : length, etag, contentRange, chunked ? codec.wireName() : null,
 							chunked, !keepAlive))
 					.addListener(future -> {
-						if (future.isSuccess()) pump();
-						else fail(causeOf(future));
+						if (future.isSuccess()) {
+							installed = true;
+							pump();
+						} else {
+							fail(causeOf(future));
+						}
 					});
 		}
 
@@ -762,7 +767,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		private void pump() {
-			if (done || eof || reading || draining >= 2 || !mayServe(ctx)) return;
+			if (!installed || done || eof || reading || draining >= 2 || !mayServe(ctx)) return;
 			reading = true;
 			long position = offset + (length - fileRemaining);
 			long remaining = fileRemaining;

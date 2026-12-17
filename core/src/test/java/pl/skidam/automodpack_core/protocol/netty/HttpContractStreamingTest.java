@@ -10,7 +10,9 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
@@ -132,6 +134,42 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		FileChannel file = openedFile(handler);
 		assertNotNull(file, "the object open ran");
 		assertFalse(file.isOpen(), "a disconnect during the open must close the opened file channel");
+	}
+
+	@Test
+	void aWritabilityChangeBeforeTheStreamInstallsNeverStartsAReadOrReordersTheHead() throws Exception {
+		byte[] body = "body-after-head".repeat(64).getBytes(StandardCharsets.UTF_8);
+		Path object = tempDir.resolve("early-writability.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		NettyServer earlyServer = serverWithObject(hash, object, body.length);
+		List<Runnable> diskReads = new ArrayList<>();
+		HttpContractHandler handler = new HttpContractHandler(earlyServer, diskReads::add, false);
+		EmbeddedChannel channel = new EmbeddedChannel(handler);
+		channels.add(channel);
+		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + hash).getBytes(StandardCharsets.UTF_8)));
+		assertFalse(diskReads.isEmpty(), "the object open is queued off the loop");
+
+		channel.pipeline().fireChannelWritabilityChanged();
+
+		int idle = 0;
+		while (idle < 2) {
+			boolean progressed = false;
+			if (!diskReads.isEmpty()) {
+				// A read scheduled by an early pump can beat the open on a parallel read pool; run it first.
+				diskReads.remove(diskReads.size() - 1).run();
+				progressed = true;
+			}
+			int outbound = channel.outboundMessages().size();
+			channel.runPendingTasks();
+			if (channel.outboundMessages().size() != outbound) progressed = true;
+			if (progressed) idle = 0;
+			else idle++;
+		}
+		byte[] wire = drained(channel);
+		String head = headOf(wire);
+		assertTrue(head.startsWith("HTTP/1.1 200 OK\r\n"), head);
+		assertArrayEquals(body, bodyOf(wire), "the body streams after the response head");
 	}
 
 	@Test
