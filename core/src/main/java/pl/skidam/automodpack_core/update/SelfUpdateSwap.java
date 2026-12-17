@@ -17,6 +17,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
@@ -36,7 +37,55 @@ public final class SelfUpdateSwap {
 	private static final Logger LOGGER = LogManager.getLogger(SelfUpdateSwap.class);
 	private SelfUpdateSwap() {}
 
-	public static void commit(
+	/** APPLIED: the swap is done. DEFERRED: the record is durable and only a held file blocked finishing it. */
+	public enum CommitResult {
+		APPLIED, DEFERRED
+	}
+
+	@FunctionalInterface
+	interface Retire {
+		void retire(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException;
+	}
+
+	public enum Recovery {
+		COMPLETE, BUSY, RETIRE_LOCKED
+	}
+
+	/**
+	 * Refuses before any download starts when a pending swap for a different plan already exists; commit repeats the
+	 * check under its lock so two swaps can never stack.
+	 */
+	public static void requireNoConflictingPending(
+			Path gameDirectory,
+			String currentPath,
+			String targetPath,
+			String targetSha1,
+			long targetSize,
+			String currentSha1) throws IOException {
+		StorageJsons.SelfUpdateFields swap = validated(currentPath, targetPath, targetSha1, targetSize, currentSha1);
+		Path lockFile = gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize();
+		FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
+			StorageJsons.SelfUpdateFields pending = record(gameDirectory).readUnlocked().orElse(null);
+			requireCompatible(pending, swap);
+			return null;
+		});
+	}
+
+	private static void requireCompatible(StorageJsons.SelfUpdateFields pending, StorageJsons.SelfUpdateFields next)
+			throws IOException {
+		if (pending != null && !samePlan(pending, next)) {
+			throw new IOException(
+					"Another AutoModpack self-update is already pending for " + pending.targetPath
+							+ "; restart to finish it before installing " + next.targetPath);
+		}
+	}
+
+	/**
+	 * Applies the swap strictly, or leaves a durable record when a held file blocks it. A target that changed after
+	 * planning is a failed update, not a deferred one, and a different pending swap refuses a second one so two swaps
+	 * never stack.
+	 */
+	public static CommitResult commit(
 			Path gameDirectory,
 			DataRootResolver.Location dataLocation,
 			String currentPath,
@@ -44,21 +93,47 @@ public final class SelfUpdateSwap {
 			String targetSha1,
 			long targetSize,
 			String currentSha1) throws IOException {
-		StorageJsons.SelfUpdateFields swap = validated(currentPath, targetPath, targetSha1, targetSize, currentSha1);
-		record(gameDirectory).write(swap);
-		// Strict on purpose, and deliberately not recover's aside-and-continue: a swap failing moments after it was
-		// planned means the plan is wrong now, so this update must fail loudly instead of quietly staying on the old jar.
-		installTarget(gameDirectory, dataLocation, swap);
-		retireSupersededJar(gameDirectory, swap);
-		Files.deleteIfExists(gameDirectory.resolve(SELF_UPDATE_FILE).normalize());
+		return commit(
+				gameDirectory, dataLocation, currentPath, targetPath, targetSha1, targetSize, currentSha1,
+				SelfUpdateSwap::retireSupersededJar);
 	}
 
-	public enum Recovery {
-		COMPLETE, BUSY, RETIRE_LOCKED
+	static CommitResult commit(
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation,
+			String currentPath,
+			String targetPath,
+			String targetSha1,
+			long targetSize,
+			String currentSha1,
+			Retire retire) throws IOException {
+		StorageJsons.SelfUpdateFields swap = validated(currentPath, targetPath, targetSha1, targetSize, currentSha1);
+		Path recordFile = gameDirectory.resolve(SELF_UPDATE_FILE).normalize();
+		Path lockFile = gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize();
+		return FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
+			Durable.Rebuildable<StorageJsons.SelfUpdateFields> record = record(gameDirectory);
+			StorageJsons.SelfUpdateFields pending = record.readUnlocked().orElse(null);
+			requireCompatible(pending, swap);
+			// Strict on purpose: a swap failing moments after it was planned means the plan is wrong now, so it fails
+			// before a record exists instead of quietly staying on the old jar.
+			installTargetPreflight(gameDirectory, dataLocation, swap);
+			record.writeUnlocked(swap);
+			try {
+				installTarget(gameDirectory, dataLocation, swap);
+				retire.retire(gameDirectory, swap);
+				Files.deleteIfExists(recordFile);
+				return CommitResult.APPLIED;
+			} catch (IOException e) {
+				if (StorageConditions.isLockFailure(e)) return CommitResult.DEFERRED;
+				throw e;
+			}
+		});
 	}
-	@FunctionalInterface
-	interface Retire {
-		void retire(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException;
+
+	private static boolean samePlan(StorageJsons.SelfUpdateFields pending, StorageJsons.SelfUpdateFields next) {
+		return pending.currentPath.equals(next.currentPath) && pending.targetPath.equals(next.targetPath)
+				&& pending.targetSha1.equals(next.targetSha1) && pending.targetSize == next.targetSize
+				&& pending.currentSha1.equals(next.currentSha1);
 	}
 
 	/**
@@ -123,7 +198,8 @@ public final class SelfUpdateSwap {
 				}, Durable.Options.defaults().withLockPath(gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize()));
 	}
 
-	private static void installTarget(
+	/** Refuses a target changed after planning and a missing source object before the swap record exists. */
+	private static void installTargetPreflight(
 			Path gameDirectory,
 			DataRootResolver.Location dataLocation,
 			StorageJsons.SelfUpdateFields swap) throws IOException {
@@ -136,6 +212,16 @@ public final class SelfUpdateSwap {
 		if (!FileIntegrity.matches(source, swap.targetSize, swap.targetSha1)) {
 			throw new IOException("Self-update CAS object is missing or corrupt: " + source);
 		}
+	}
+
+	private static void installTarget(
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation,
+			StorageJsons.SelfUpdateFields swap) throws IOException {
+		Path target = LogicalPath.resolve(gameDirectory, swap.targetPath);
+		if (FileIntegrity.matches(target, swap.targetSize, swap.targetSha1)) return;
+		installTargetPreflight(gameDirectory, dataLocation, swap);
+		Path source = dataLocation.layout().objectFile(swap.targetSha1);
 		Files.createDirectories(target.getParent());
 		VerifiedFileTransfer.publish(
 				VerifiedFileTransfer.Request.of(

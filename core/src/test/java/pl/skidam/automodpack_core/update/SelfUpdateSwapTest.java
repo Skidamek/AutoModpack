@@ -37,13 +37,90 @@ class SelfUpdateSwapTest {
 		String replacementHash = store(storage, replacement);
 		String currentHash = HashUtils.getHash(current);
 
-		SelfUpdateSwap.commit(
-				storage.gameDirectory(), storage.dataLocation(), relative(storage, current), relative(storage, target),
-				replacementHash, replacement.length, currentHash);
+		assertEquals(
+				SelfUpdateSwap.CommitResult.APPLIED,
+				SelfUpdateSwap.commit(
+						storage.gameDirectory(), storage.dataLocation(), relative(storage, current),
+						relative(storage, target), replacementHash, replacement.length, currentHash));
 
 		assertFalse(Files.exists(current));
 		assertTrue(FileIntegrity.matches(target, replacement.length, replacementHash));
 		assertFalse(Files.exists(recordFile(storage)));
+	}
+
+	@Test
+	void aCommitWhoseTargetHasOtherBytesFailsBeforeWritingARecord() throws Exception {
+		ClientStorage storage = storage();
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path target = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-new.jar"), "other", StandardCharsets.UTF_8);
+		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
+		String replacementHash = store(storage, replacement);
+
+		IOException failure = assertThrows(
+				IOException.class,
+				() -> SelfUpdateSwap.commit(
+						storage.gameDirectory(), storage.dataLocation(), relative(storage, current),
+						relative(storage, target), replacementHash, replacement.length, HashUtils.getHash(current)));
+
+		assertTrue(failure.getMessage().contains("Self-update target changed after planning"));
+		assertEquals("other", Files.readString(target, StandardCharsets.UTF_8));
+		assertTrue(Files.exists(current));
+		assertFalse(Files.exists(recordFile(storage)));
+	}
+
+	@Test
+	void aCommitWhoseSupersededJarIsLockedIsDeferredWithTheRecordKept() throws Exception {
+		ClientStorage storage = storage();
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
+		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
+		String replacementHash = store(storage, replacement);
+
+		SelfUpdateSwap.CommitResult result = SelfUpdateSwap.commit(
+				storage.gameDirectory(), storage.dataLocation(), relative(storage, current), relative(storage, target),
+				replacementHash, replacement.length, HashUtils.getHash(current), (gameDirectory, swap) -> {
+					throw new FileSystemException(
+							current.toString(), null,
+							"The process cannot access the file because it is being used by another process");
+				});
+
+		assertEquals(SelfUpdateSwap.CommitResult.DEFERRED, result);
+		assertTrue(Files.exists(current));
+		assertTrue(FileIntegrity.matches(target, replacement.length, replacementHash));
+		assertTrue(Files.exists(recordFile(storage)));
+	}
+
+	@Test
+	void aCommitRefusesWhileAnotherSwapIsPending() throws Exception {
+		ClientStorage storage = storage();
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		String currentHash = HashUtils.getHash(current);
+		Path targetA = storage.modsDirectory().resolve("automodpack-a.jar");
+		byte[] replacementA = "replacement-a".getBytes(StandardCharsets.UTF_8);
+		String replacementAHash = store(storage, replacementA);
+		writeRecord(
+				storage, relative(storage, current), relative(storage, targetA), replacementAHash, replacementA.length,
+				currentHash);
+		Path targetB = storage.modsDirectory().resolve("automodpack-b.jar");
+		byte[] replacementB = "replacement-b".getBytes(StandardCharsets.UTF_8);
+		String replacementBHash = store(storage, replacementB);
+
+		IOException failure = assertThrows(
+				IOException.class,
+				() -> SelfUpdateSwap.commit(
+						storage.gameDirectory(), storage.dataLocation(), relative(storage, current),
+						relative(storage, targetB), replacementBHash, replacementB.length, currentHash));
+
+		assertTrue(failure.getMessage().contains("already pending"));
+		assertTrue(Files.exists(recordFile(storage)));
+		assertTrue(Files.readString(recordFile(storage), StandardCharsets.UTF_8).contains("automodpack-a.jar"));
+		assertTrue(Files.notExists(targetA));
+		assertTrue(Files.notExists(targetB));
+		assertTrue(Files.exists(current));
 	}
 
 	@Test

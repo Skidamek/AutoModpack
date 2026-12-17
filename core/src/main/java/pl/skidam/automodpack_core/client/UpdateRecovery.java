@@ -130,13 +130,16 @@ public final class UpdateRecovery {
 	/**
 	 * Starts the helper now, while this process is still alive. The helper waits for this PID to exit and then
 	 * recovers; a shutdown hook is too late (Windows can skip it, and the JVM is already tearing down). A launch
-	 * failure leaves the journal pending so the next boot retries.
+	 * failure leaves the journal pending so the next boot retries, and is returned so a caller promising a deferred
+	 * restart can fail instead; null means the helper started or one is already running.
 	 */
-	public static void handoffToHelper() {
+	public static IOException handoffToHelper() {
 		try {
 			DetachedUpdateHelper.launch();
+			return null;
 		} catch (IOException launchFailure) {
 			PreloadErrors.error(LOGGER, "Could not launch the detached update helper", launchFailure);
+			return launchFailure;
 		}
 	}
 

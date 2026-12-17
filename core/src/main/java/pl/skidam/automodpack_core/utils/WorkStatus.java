@@ -17,6 +17,13 @@ public final class WorkStatus {
 
 	private WorkStatus() {}
 
+	/** Restores the initial phase and clears progress so a new wait episode cannot inherit a previous flow's phase. */
+	public static void reset() {
+		phase = Phase.READING;
+		completed = -1;
+		total = -1;
+	}
+
 	public static void phase(Phase next) {
 		phase = Objects.requireNonNull(next, "phase");
 		completed = -1;

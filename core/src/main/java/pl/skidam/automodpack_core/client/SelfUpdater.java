@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -44,14 +45,31 @@ public class SelfUpdater {
 	// Logic: 5.0.0-beta1 < 5.0.0 Stable. This prevents downgrading to unsafe betas.
 	private static final SemanticVersion MINIMUM_SAFE_VERSION = new SemanticVersion(5, 0, 0, List.of());
 
+	public sealed interface InstallOutcome permits InstallOutcome.Restarting, InstallOutcome.Failed {
+		/** The swap applied or is durably deferred to the helper; the caller decides how to restart. */
+		record Restarting() implements InstallOutcome {}
+		/** Nothing restarted; the caller decides how to report the cause. */
+		record Failed(Throwable cause) implements InstallOutcome {
+			public Failed {
+				Objects.requireNonNull(cause, "cause");
+			}
+		}
+	}
+
 	public static boolean update() {
 		return update(null);
 	}
 
 	public static boolean update(ModpackJsons.ModpackContentFields serverModpackContent) {
 		Optional<ModrinthAPI> update = findUpdate(serverModpackContent);
-		update.ifPresent(SelfUpdater::installModVersion);
-		return update.isPresent();
+		if (update.isEmpty()) return false;
+		InstallOutcome outcome = installModVersion(update.get());
+		if (outcome instanceof InstallOutcome.Failed failed) {
+			PreloadErrors.error(LOGGER, "Failed to update AutoModpack", failed.cause());
+		} else {
+			new ReLauncher(UpdateType.AUTOMODPACK).restart(true);
+		}
+		return true;
 	}
 
 	public static Optional<ModrinthAPI> findUpdate(ModpackJsons.ModpackContentFields serverModpackContent) {
@@ -226,7 +244,71 @@ public class SelfUpdater {
 				: advertisedMcVersion;
 	}
 
-	public static void installModVersion(ModrinthAPI automodpack) {
+	@FunctionalInterface
+	interface SwapCommit {
+		SelfUpdateSwap.CommitResult commit(
+				Path gameDirectory,
+				DataRootResolver.Location dataLocation,
+				String currentPath,
+				String targetPath,
+				String targetSha1,
+				long targetSize,
+				String currentSha1) throws IOException;
+	}
+
+	@FunctionalInterface
+	interface HelperHandoff {
+		/** Starts the detached helper; returns null on success or the launch failure. */
+		IOException launch();
+	}
+
+	static InstallOutcome commitDownloaded(
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation,
+			Path currentJar,
+			Path targetJar,
+			String targetSha1,
+			long targetSize,
+			String currentSha1) {
+		return commitDownloaded(
+				gameDirectory, dataLocation, currentJar, targetJar, targetSha1, targetSize, currentSha1,
+				SelfUpdateSwap::commit, UpdateRecovery::handoffToHelper);
+	}
+
+	static InstallOutcome commitDownloaded(
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation,
+			Path currentJar,
+			Path targetJar,
+			String targetSha1,
+			long targetSize,
+			String currentSha1,
+			SwapCommit committer,
+			HelperHandoff handoff) {
+		String currentPath = LogicalPath.normalize(gameDirectory.relativize(currentJar).toString());
+		String targetPath = LogicalPath.normalize(gameDirectory.relativize(targetJar).toString());
+		SelfUpdateSwap.CommitResult result;
+		try {
+			result = committer
+					.commit(gameDirectory, dataLocation, currentPath, targetPath, targetSha1, targetSize, currentSha1);
+		} catch (Exception e) {
+			return new InstallOutcome.Failed(e);
+		}
+		if (result == SelfUpdateSwap.CommitResult.DEFERRED) {
+			LOGGER.debug("Self-update swap deferred to the helper; the running jar is still in use");
+			IOException handoffFailure = handoff.launch();
+			if (handoffFailure != null) {
+				return new InstallOutcome.Failed(
+						new IOException(
+								"Could not launch the detached update helper to finish the self-update",
+								handoffFailure));
+			}
+		}
+		LOGGER.info("AutoModpack update is ready; restart required");
+		return new InstallOutcome.Restarting();
+	}
+
+	public static InstallOutcome installModVersion(ModrinthAPI automodpack) {
 		Path gameDirectory = GameDirectory.current();
 		DataRootResolver.Location dataLocation = DataRootResolver.resolve(gameDirectory);
 		try {
@@ -237,6 +319,14 @@ public class SelfUpdater {
 				throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
 			}
 			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
+			String currentHash = FileIntegrity.identityHash(currentJar, null);
+			if (currentHash == null || !Files.isRegularFile(currentJar)) {
+				throw new IllegalStateException("Loaded AutoModpack JAR cannot be verified");
+			}
+			SelfUpdateSwap.requireNoConflictingPending(
+					gameDirectory, LogicalPath.normalize(gameDirectory.relativize(currentJar).toString()),
+					LogicalPath.normalize(gameDirectory.relativize(targetJar).toString()), automodpack.SHA1Hash(),
+					automodpack.fileSize(), currentHash);
 
 			Identity identity = Identity.of(dataLocation.root());
 			DownloadManager downloadManager = new DownloadManager(
@@ -261,26 +351,11 @@ public class SelfUpdater {
 			if (!FileIntegrity.matches(storeObject, automodpack.fileSize(), automodpack.SHA1Hash())) {
 				throw new IllegalStateException("Downloaded official AutoModpack JAR failed verification");
 			}
-			String currentHash = FileIntegrity.identityHash(currentJar, null);
-			if (currentHash == null || !Files.isRegularFile(currentJar)) {
-				throw new IllegalStateException("Loaded AutoModpack JAR cannot be verified");
-			}
-
-			String currentPath = LogicalPath.normalize(gameDirectory.relativize(currentJar).toString());
-			String targetPath = LogicalPath.normalize(gameDirectory.relativize(targetJar).toString());
-			try {
-				SelfUpdateSwap.commit(
-						gameDirectory, dataLocation, currentPath, targetPath, automodpack.SHA1Hash(),
-						automodpack.fileSize(), currentHash);
-			} catch (IOException e) {
-				// The running jar stays locked on Windows until this process exits; the helper finishes the swap then.
-				LOGGER.debug("Self-update swap deferred to the helper; the running jar is still in use", e);
-				UpdateRecovery.handoffToHelper();
-			}
-			LOGGER.info("AutoModpack update is ready; restart required");
-			new ReLauncher(UpdateType.AUTOMODPACK).restart(true);
+			return commitDownloaded(
+					gameDirectory, dataLocation, currentJar, targetJar, automodpack.SHA1Hash(), automodpack.fileSize(),
+					currentHash);
 		} catch (Exception e) {
-			PreloadErrors.error(LOGGER, "Failed to update AutoModpack", e);
+			return new InstallOutcome.Failed(e);
 		} finally {
 			try {
 				SharedObjectOwnership.publish(dataLocation, SELF_UPDATE_OWNER, Set.of());

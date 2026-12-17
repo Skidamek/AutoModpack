@@ -26,6 +26,7 @@ import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.client.JoinVersionPolicy;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.ReLauncher;
 import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -37,6 +38,7 @@ import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.Throwables;
@@ -362,7 +364,15 @@ public class ConnectC2SPacket {
 	private static void installServerBuild(JoinListener handler, ModrinthAPI build) {
 		ScreenManager.waiting();
 		ClientLoginDisconnect.disconnect(handler);
-		SelfUpdater.installModVersion(build);
+		SelfUpdater.InstallOutcome outcome = SelfUpdater.installModVersion(build);
+		if (outcome instanceof SelfUpdater.InstallOutcome.Failed failed) {
+			ScreenManager.failure(
+					FailureRequest.of(
+							failed.cause(), "automodpack.error.update", FailureCategory.UPDATE,
+							FailureDestination.MULTIPLAYER, null));
+			return;
+		}
+		new ReLauncher(UpdateType.AUTOMODPACK).restart(true);
 	}
 
 	private static boolean installIfFound(JoinListener handler, WireJsons.AdvertiseFields ad) {

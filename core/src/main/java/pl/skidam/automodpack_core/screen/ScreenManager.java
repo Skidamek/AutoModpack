@@ -11,6 +11,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.protocol.ManualVerify;
 import pl.skidam.automodpack_core.utils.Throwables;
+import pl.skidam.automodpack_core.utils.WorkStatus;
 
 public final class ScreenManager {
 	private static final Logger LOGGER = LogManager.getLogger(ScreenManager.class);
@@ -25,7 +26,7 @@ public final class ScreenManager {
 	}
 
 	public static void download(DownloadView download, String modpackName) {
-		instance.download(download, modpackName, null);
+		download(download, modpackName, null);
 	}
 
 	public static void download(DownloadView download, String modpackName, Runnable onCancel) {
@@ -152,7 +153,7 @@ public final class ScreenManager {
 	}
 
 	public static void waiting() {
-		instance.waiting(null);
+		waiting(null);
 	}
 
 	/** Runs a task on the client thread; headless adapters run it inline. */
@@ -166,6 +167,7 @@ public final class ScreenManager {
 	}
 
 	public static void waiting(Runnable onCancel) {
+		WorkStatus.reset();
 		instance.waiting(onCancel);
 	}
 
