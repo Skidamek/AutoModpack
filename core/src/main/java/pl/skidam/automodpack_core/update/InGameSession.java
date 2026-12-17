@@ -122,6 +122,7 @@ public final class InGameSession {
 				diverged.put(written, state);
 			}
 			captures.persist();
+			Set<String> retained = new HashSet<>(owed);
 			if (!diverged.isEmpty()) {
 				Set<InstanceTree.Key> keys = new TreeSet<>(InstanceTree.Key.ORDER);
 				for (SessionWrites.Entry written : diverged.keySet()) {
@@ -130,12 +131,20 @@ public final class InGameSession {
 				String modpackId = activeModpackId(storage);
 				StateHistory.snapshotIfDirty(
 						storage, keys, ClientStateJournal.Kind.LIVE, modpackId, "before-session-settle");
-				for (SessionWrites.Entry written : diverged.keySet()) restoreWritten(storage, cache, written);
-				StateHistory.snapshotIfDirty(
-						storage, keys, ClientStateJournal.Kind.SYNC_BACK, modpackId,
-						"session-settle-" + diverged.size());
+				int restored = 0;
+				for (SessionWrites.Entry written : diverged.keySet()) {
+					if (restoreWritten(storage, cache, written)) {
+						restored++;
+					} else {
+						retained.add(PathFold.key(written.path()));
+					}
+				}
+				if (restored > 0) {
+					StateHistory.snapshotIfDirty(
+							storage, keys, ClientStateJournal.Kind.SYNC_BACK, modpackId, "session-settle-" + restored);
+				}
 			}
-			storage.writeSessionWrites(owed.isEmpty() ? SessionWrites.NONE : current.retainEntries(owed));
+			storage.writeSessionWrites(retained.isEmpty() ? SessionWrites.NONE : current.retainEntries(retained));
 			return null;
 		});
 	}
@@ -182,20 +191,20 @@ public final class InGameSession {
 		return new FileState(cache.getOrComputeHashEditable(live, snapshot), snapshot.size(), true);
 	}
 
-	private static void restoreWritten(ClientStorage storage, FileCache cache, SessionWrites.Entry written)
+	private static boolean restoreWritten(ClientStorage storage, FileCache cache, SessionWrites.Entry written)
 			throws IOException {
 		Path live = storage.gamePath(written.path());
 		if (!written.written().regularFile()) {
 			if (Files.deleteIfExists(live)) {
 				LOGGER.info("Removed {} again: the running game wrote it back", written.path());
 			}
-			return;
+			return true;
 		}
 		Path object = storage.objectFile(written.written().sha1());
 		if (!FileIntegrity.matchesNamed(object, written.written().size(), written.written().sha1(), cache)) {
 			LOGGER.warn(
 					"The updated version of {} is unavailable locally; keeping what the game wrote", written.path());
-			return;
+			return false;
 		}
 		ClientObjectStore.leaseForPlan(storage, Set.of(written.written().sha1()));
 		VerifiedFileTransfer.publish(
@@ -203,6 +212,7 @@ public final class InGameSession {
 						object, live, written.written().size(), written.written().sha1(), VerifiedFileTransfer.How.COPY,
 						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
 		LOGGER.info("Put the updated {} back: the running game wrote its launched copy over it", written.path());
+		return true;
 	}
 
 	private static String activeModpackId(ClientStorage storage) throws IOException {

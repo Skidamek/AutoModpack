@@ -80,7 +80,7 @@ public final class ClientGenerationReconcile {
 				continue;
 			}
 			if (!capture) continue;
-			captured.add(relative);
+			captured.add(PathFold.key(relative));
 			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED
 					: new FileState(live.sha1(), live.size(), true);
 			if (observed.pending().isOwedGamePath(relative)
@@ -98,7 +98,7 @@ public final class ClientGenerationReconcile {
 		}
 		// A session write the installed generation no longer ships as editable still came from the launched game.
 		for (SessionWrites.Entry written : session.entries().values()) {
-			if (!written.hasBase() || captured.contains(written.path())) continue;
+			if (!written.hasBase() || captured.contains(PathFold.key(written.path()))) continue;
 			FileState live = files.get(new FileKey(Root.GAME_DIR, written.path()));
 			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED : live;
 			if (!written.holds(state)) {

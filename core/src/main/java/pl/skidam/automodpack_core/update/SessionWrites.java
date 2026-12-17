@@ -74,7 +74,9 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 		Map<String, Base> byKey = new TreeMap<>();
 		for (Base base : launched.values()) byKey.put(PathFold.key(base.path()), base);
 		launched = Map.copyOf(byKey);
-		entries = Map.copyOf(entries);
+		Map<String, Entry> entriesByKey = new TreeMap<>();
+		for (Entry entry : entries.values()) entriesByKey.put(PathFold.key(entry.path()), entry);
+		entries = Map.copyOf(entriesByKey);
 		if (!started && (!pack.isEmpty() || !launched.isEmpty() || !entries.isEmpty())) {
 			throw new IllegalArgumentException("Session writes need the launched versions first");
 		}
@@ -102,13 +104,14 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 		if (!started) return NONE;
 		Map<String, Entry> retained = new TreeMap<>();
 		for (Entry entry : entries.values()) {
-			if (foldedKeys.contains(PathFold.key(entry.path()))) retained.put(entry.path(), entry);
+			String key = PathFold.key(entry.path());
+			if (foldedKeys.contains(key)) retained.put(key, entry);
 		}
 		return new SessionWrites(true, pack, launched, retained);
 	}
 
 	public Entry get(String path) {
-		return entries.get(LogicalPath.normalize(path));
+		return entries.get(PathFold.key(LogicalPath.normalize(path)));
 	}
 
 	/** True when no commit this session wrote a file; a started session may still have none. */
@@ -125,9 +128,10 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 		Map<String, Entry> merged = new TreeMap<>(entries);
 		for (Map.Entry<String, UpdatePlan.FileState> write : writes.entrySet()) {
 			String path = LogicalPath.requireCanonical(write.getKey());
-			Base base = launched.get(PathFold.key(path));
+			String key = PathFold.key(path);
+			Base base = launched.get(key);
 			merged.put(
-					path, base == null ? new Entry(path, "", "", -1, write.getValue())
+					key, base == null ? new Entry(path, "", "", -1, write.getValue())
 							: new Entry(path, pack, base.sha1(), base.size(), write.getValue()));
 		}
 		return new SessionWrites(true, pack, launched, merged);

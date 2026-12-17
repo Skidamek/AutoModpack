@@ -9,18 +9,26 @@ import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.G;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.files;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
+import pl.skidam.automodpack_core.update.ClientGenerationInventory;
+import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.update.SessionWrites;
+import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -158,6 +166,49 @@ class InGameEditableWritesTest {
 		InGameSession.settle(client.storage);
 
 		assertFalse(client.storage.sessionWrites().started());
+	}
+
+	@Test
+	void respelledSessionWritesFoldToOneEntry() {
+		SessionWrites session = SessionWrites
+				.launched(PACK, List.of(new SessionWrites.Base("config/Mod.cfg", sha1("a1"), 2)))
+				.plus(Map.of("config/Mod.cfg", new UpdatePlan.FileState(sha1("a2"), 2, true)))
+				.plus(Map.of("config/mod.cfg", new UpdatePlan.FileState(sha1("a3"), 2, true)));
+		assertEquals(1, session.entries().size());
+		assertEquals(sha1("a3"), session.get("config/Mod.cfg").written().sha1());
+		assertEquals(sha1("a3"), session.get("config/mod.cfg").written().sha1());
+		assertEquals(sha1("a1"), session.get("config/mod.cfg").baseSha1());
+	}
+
+	@Test
+	void missingCasDuringSettleRetainsSessionEntrySoNextReconcileDoesNotMislabelNewVersion() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1", G, "g1"), E));
+		client.gameRunning(true);
+		SelectedModpackTarget second = client.apply(client.next(launched, files(E, "a2", G, "g1"), E));
+		client.write(E, "a1 saved on exit");
+		client.gameRunning(false);
+
+		Path missingObject = client.storage.objectFile(sha1("a2"));
+		missingObject.toFile().setWritable(true);
+		Files.delete(missingObject);
+		Path activeCopy = client.storage.activePath(E);
+		activeCopy.toFile().setWritable(true);
+		Files.delete(activeCopy);
+
+		InGameSession.settle(client.storage);
+
+		assertTrue(client.storage.sessionWrites().started(), "unrestored entry stays in session");
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+		assertNull(OverlayRows.row(client.storage, PACK, E, sha1("a2"), 2));
+
+		// A later reconcile while the game's bytes are still on disk must not mislabel them as an edit of a2.
+		SelectedModpackTarget third = client.next(second, files(E, "a3", G, "g2"), E);
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.plan(client.storage, third, new ClientConfigJsons.ClientConfigFieldsV3());
+		ClientGenerationReconcile.reconcile(client.storage, observed);
+		assertNull(OverlayRows.row(client.storage, PACK, E, sha1("a2"), 2));
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
 	}
 
 	private static String sha1(String content) {

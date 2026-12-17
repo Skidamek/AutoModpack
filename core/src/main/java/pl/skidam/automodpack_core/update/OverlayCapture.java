@@ -22,7 +22,7 @@ final class OverlayCapture {
 	private final ClientStorage storage;
 	private final FileCache cache;
 	private final Map<String, ClientOverlaySnapshot> overlays = new HashMap<>();
-	private final Map<String, List<ClientOverlaySnapshot.Row>> puts = new TreeMap<>();
+	private final Map<String, Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row>> puts = new TreeMap<>();
 	private final Map<String, Set<ClientOverlaySnapshot.Key>> removals = new TreeMap<>();
 
 	OverlayCapture(ClientStorage storage) {
@@ -53,6 +53,8 @@ final class OverlayCapture {
 		boolean packVersion = state.regularFile() && state.size() == baseSize
 				&& baseSha1.equalsIgnoreCase(state.sha1());
 		if (packVersion) {
+			Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> packPuts = puts.get(pack);
+			if (packPuts != null) packPuts.remove(key);
 			if (existing != null) {
 				removals.computeIfAbsent(pack, ignored -> new TreeSet<>(ClientOverlaySnapshot.Key.ORDER)).add(key);
 			}
@@ -60,7 +62,10 @@ final class OverlayCapture {
 		}
 		if (state.regularFile() && (!HashUtils.isSha1(state.sha1()) || state.size() < 0)) return;
 		ClientOverlaySnapshot.Row row = new ClientOverlaySnapshot.Row(path, baseSha1, baseSize, state);
-		if (existing != null && existing.state().equals(row.state())) return;
+		Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> packPuts = puts.get(pack);
+		ClientOverlaySnapshot.Row effective = packPuts != null && packPuts.containsKey(key) ? packPuts.get(key)
+				: existing;
+		if (effective != null && effective.state().equals(row.state())) return;
 		if (state.regularFile()) {
 			Path object = storage.objectFile(state.sha1());
 			// A planned object is unpinned until the overlay row names it: hold a planning lease across the write so a
@@ -76,7 +81,9 @@ final class OverlayCapture {
 								.cache(cache));
 			}
 		}
-		puts.computeIfAbsent(pack, ignored -> new ArrayList<>()).add(row);
+		Set<ClientOverlaySnapshot.Key> packRemovals = removals.get(pack);
+		if (packRemovals != null) packRemovals.remove(key);
+		puts.computeIfAbsent(pack, ignored -> new TreeMap<>(ClientOverlaySnapshot.Key.ORDER)).put(key, row);
 	}
 
 	/**
@@ -125,7 +132,9 @@ final class OverlayCapture {
 		Set<String> packs = new TreeSet<>(puts.keySet());
 		packs.addAll(removals.keySet());
 		for (String pack : packs) {
-			storage.applyOverlayRows(pack, puts.getOrDefault(pack, List.of()), removals.getOrDefault(pack, Set.of()));
+			Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> packPuts = puts.get(pack);
+			List<ClientOverlaySnapshot.Row> rows = packPuts == null ? List.of() : new ArrayList<>(packPuts.values());
+			storage.applyOverlayRows(pack, rows, removals.getOrDefault(pack, Set.of()));
 		}
 	}
 }
