@@ -114,11 +114,21 @@ class AddressHelpersTest {
 					"::ffff:0:0", "IllegalArgumentException: Invalid IPv6 address: ::ffff:0:0",
 					"IllegalArgumentException: Invalid IPv6 address: ::ffff:0:0"),
 			new AddressRow("::1.2.3.4", "::102:304", "::102:304 port=25565"),
-			new AddressRow("00001::1", "1::1", "1::1 port=25565"),
-			new AddressRow("2001:0000ffff::1", "2001:ffff::1", "2001:ffff::1 port=25565"),
-			new AddressRow("[00001::1]", "1::1", "1::1 port=25565"),
-			new AddressRow("::00001:2", "::1:2", "::1:2 port=25565"),
-			new AddressRow("::0001.2.3.4", "::102:304", "::102:304 port=25565"),
+			new AddressRow(
+					"00001::1", "IllegalArgumentException: Invalid IPv6 address: 00001::1",
+					"IllegalArgumentException: Invalid IPv6 address: 00001::1"),
+			new AddressRow(
+					"2001:0000ffff::1", "IllegalArgumentException: Invalid IPv6 address: 2001:0000ffff::1",
+					"IllegalArgumentException: Invalid IPv6 address: 2001:0000ffff::1"),
+			new AddressRow(
+					"[00001::1]", "IllegalArgumentException: Invalid IPv6 address: [00001::1]",
+					"IllegalArgumentException: Invalid IPv6 address: 00001::1"),
+			new AddressRow(
+					"::00001:2", "IllegalArgumentException: Invalid IPv6 address: ::00001:2",
+					"IllegalArgumentException: Invalid IPv6 address: ::00001:2"),
+			new AddressRow(
+					"::0001.2.3.4", "IllegalArgumentException: Invalid IPv6 address: ::0001.2.3.4",
+					"IllegalArgumentException: Invalid IPv6 address: ::0001.2.3.4"),
 			new AddressRow(
 					"::ffff:0001.2.3.4", "IllegalArgumentException: Invalid IPv6 address: ::ffff:0001.2.3.4",
 					"IllegalArgumentException: Invalid IPv6 address: ::ffff:0001.2.3.4"),
@@ -213,7 +223,7 @@ class AddressHelpersTest {
 					"IllegalArgumentException: Port must be numeric"));
 
 	@Test
-	void normalizationPinsTheCurrentTable() {
+	void normalizationKeepsCanonicalFormsAndRejectsOverlongGroups() {
 		for (AddressRow row : ADDRESS_TABLE) {
 			assertEquals(row.formatOutcome(), formatOutcome(row.input()), "format " + row.input());
 			assertEquals(row.originOutcome(), originOutcome(row.input()), "parseOrigin " + row.input());

@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.net;
 
 import java.net.IDN;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
@@ -188,47 +187,10 @@ public class AddressHelpers {
 
 	private static String normalizeIpv6(String host) {
 		if (host.contains("%")) throw new IllegalArgumentException("Scoped IPv6 addresses are not supported: " + host);
-		try {
-			InetAddress parsed = InetAddress.getByName(host);
-			if (!(parsed instanceof Inet6Address)) throw new IllegalArgumentException("Invalid IPv6 address: " + host);
-			return formatIpv6(parsed.getAddress());
-		} catch (UnknownHostException e) {
-			throw new IllegalArgumentException("Invalid IPv6 address: " + host, e);
+		byte[] address = IpLiteral.parse(host);
+		if (address == null || IpLiteral.mappedIpv4(address) != null) {
+			throw new IllegalArgumentException("Invalid IPv6 address: " + host);
 		}
-	}
-
-	private static String formatIpv6(byte[] bytes) {
-		int[] groups = new int[8];
-		for (int i = 0; i < groups.length; i++) {
-			groups[i] = (Byte.toUnsignedInt(bytes[i * 2]) << 8) | Byte.toUnsignedInt(bytes[i * 2 + 1]);
-		}
-
-		int bestStart = -1;
-		int bestLength = 0;
-		for (int i = 0; i < groups.length;) {
-			if (groups[i] != 0) {
-				i++;
-				continue;
-			}
-			int start = i;
-			while (i < groups.length && groups[i] == 0) i++;
-			int length = i - start;
-			if (length > bestLength && length >= 2) {
-				bestStart = start;
-				bestLength = length;
-			}
-		}
-
-		StringBuilder result = new StringBuilder();
-		for (int i = 0; i < groups.length; i++) {
-			if (i == bestStart) {
-				result.append("::");
-				i += bestLength - 1;
-				continue;
-			}
-			if (!result.isEmpty() && result.charAt(result.length() - 1) != ':') result.append(':');
-			result.append(Integer.toHexString(groups[i]));
-		}
-		return result.toString();
+		return IpLiteral.format(address);
 	}
 }

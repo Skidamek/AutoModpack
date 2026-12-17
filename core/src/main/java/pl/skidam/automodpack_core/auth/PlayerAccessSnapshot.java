@@ -3,11 +3,12 @@ package pl.skidam.automodpack_core.auth;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.net.UnknownHostException;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+
+import pl.skidam.automodpack_core.net.IpLiteral;
 
 /**
  * Immutable, tick-published view of the game server's whitelist and bans. Checking it is pure and lock-free, so the
@@ -93,29 +94,9 @@ public record PlayerAccessSnapshot(
 		int zone = value.indexOf('%');
 		if (zone > 0) value = value.substring(0, zone);
 		if (value.isEmpty()) return null;
-		if (isNumericLiteral(value)) {
-			try {
-				return InetAddress.getByName(value).getHostAddress().toLowerCase(Locale.ROOT);
-			} catch (UnknownHostException ignored) {
-				// Not a valid literal after all; fall back to the lowercased text for hostname entries.
-			}
-		}
-		return value.toLowerCase(Locale.ROOT);
-	}
-
-	private static boolean isNumericLiteral(String value) {
-		if (value.indexOf(':') >= 0) {
-			for (int i = 0; i < value.length(); i++) {
-				char c = value.charAt(i);
-				boolean hex = c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F';
-				if (c != ':' && c != '.' && !hex) return false;
-			}
-			return true;
-		}
-		if (!value.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return false;
-		for (String octet : value.split("\\.")) {
-			if (Integer.parseInt(octet) > 255) return false;
-		}
-		return true;
+		byte[] address = IpLiteral.parse(value);
+		if (address == null) return value.toLowerCase(Locale.ROOT);
+		byte[] ipv4 = IpLiteral.mappedIpv4(address);
+		return IpLiteral.format(ipv4 != null ? ipv4 : address);
 	}
 }
