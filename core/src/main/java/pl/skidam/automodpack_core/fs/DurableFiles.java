@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -38,6 +39,14 @@ public final class DurableFiles {
 
 	private static final AtomicBoolean NON_ATOMIC_RENAME_WARNED = new AtomicBoolean();
 
+	/** Test seam: replaces the platform move to reproduce Windows' refusal to rename over a read-only target. */
+	@FunctionalInterface
+	interface MoveOperation {
+		void move(Path source, Path target, CopyOption... options) throws IOException;
+	}
+
+	static volatile MoveOperation moveOperation;
+
 	private DurableFiles() {}
 
 	/**
@@ -55,7 +64,13 @@ public final class DurableFiles {
 
 	/** Atomic rename only; for callers such as cross-filesystem promotion that own a stronger verified fallback. */
 	static void replaceAtomically(Path temporary, Path target) throws IOException {
-		Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+	}
+
+	private static void move(Path source, Path target, CopyOption... options) throws IOException {
+		MoveOperation operation = moveOperation;
+		if (operation != null) operation.move(source, target, options);
+		else Files.move(source, target, options);
 	}
 
 	/** The caller must have forced the temporary to stable storage; this publishes it and forces the directory entry. */
@@ -66,7 +81,7 @@ public final class DurableFiles {
 					"The filesystem hosting {} lacks atomic rename; falling back to plain moves for durable replacement, where a power cut can lose the newest file but never corrupts the previous one",
 					target.toAbsolutePath().normalize(), cause);
 		}
-		Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+		move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
 		Path parent = target.toAbsolutePath().normalize().getParent();
 		if (parent != null) FileTrees.forceDirectory(parent);
 	}

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileStore;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -211,6 +212,36 @@ class VerifiedFileTransferTest {
 		} finally {
 			ImmutableFiles.unprotect(control);
 		}
+	}
+
+	@Test
+	void sealedMoveReplacesAProtectedTargetAndConsumesTheSealedSource() throws IOException {
+		assumeTrue(readOnlyPolicyWorks(), "filesystem cannot enforce read-only files");
+		Path source = Files
+				.writeString(temporaryDirectory.resolve("move-source"), "verified content", StandardCharsets.UTF_8);
+		Path targetDirectory = Files.createDirectories(temporaryDirectory.resolve("objects"));
+		Path target = Files
+				.writeString(targetDirectory.resolve("corrupt-object"), "corrupt content", StandardCharsets.UTF_8);
+		ImmutableFiles.protect(target);
+		assertTrue(ImmutableFiles.isProtected(target));
+		String hash = HashUtils.getHash(source);
+		long size = Files.size(source);
+		DurableFiles.moveOperation = (from, to, options) -> {
+			if (ImmutableFiles.isProtected(to)) throw new AccessDeniedException(to.toString());
+			Files.move(from, to, options);
+		};
+		try {
+			assertTrue(
+					publish(
+							source, target, size, hash, VerifiedFileTransfer.How.MOVE,
+							VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+							.changed());
+		} finally {
+			DurableFiles.moveOperation = null;
+		}
+		assertTrue(FileIntegrity.matches(target, size, hash));
+		assertTrue(ImmutableFiles.isProtected(target));
+		assertFalse(Files.exists(source));
 	}
 
 	@Test

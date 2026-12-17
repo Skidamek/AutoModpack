@@ -21,6 +21,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
@@ -324,7 +325,7 @@ public final class WaitingMusic {
 
 		private void deleteQuietly(Path path) {
 			try {
-				Files.deleteIfExists(path);
+				ImmutableFiles.deleteIfExists(path);
 			} catch (IOException ignored) {
 				// Best-effort cleanup; callers do not depend on the file being gone.
 			}

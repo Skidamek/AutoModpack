@@ -247,13 +247,13 @@ public final class VerifiedFileTransfer {
 				}
 			} else {
 				if (immutable) ImmutableFiles.protect(temporary);
-				replaceMaybeProtected(request, temporary, target, source);
+				replaceTarget(request, temporary, target, source, DurableFiles::replace);
 			}
 			if (immutable) ImmutableFiles.protect(target);
 			finish(request, target, parent, expectedSha1);
 			return new Publication(true, null, parent);
 		} finally {
-			Files.deleteIfExists(temporary);
+			ImmutableFiles.deleteIfExists(temporary);
 		}
 	}
 
@@ -309,7 +309,7 @@ public final class VerifiedFileTransfer {
 			}
 			// A hard link is the verified source inode, whose size the source check already proved; a post-link size
 			// stat would only tell the same inode about itself.
-			replaceMaybeProtected(request, temporary, target, source);
+			replaceTarget(request, temporary, target, source, DurableFiles::replace);
 			published = true;
 			if (immutable) ImmutableFiles.protect(target);
 			finish(request, target, parent, expectedSha1);
@@ -397,15 +397,13 @@ public final class VerifiedFileTransfer {
 			Path parent,
 			long expectedSize,
 			String expectedSha1) throws IOException {
-		boolean crossFileSystem = false;
 		try {
-			DurableFiles.replaceAtomically(source, target);
+			replaceTarget(request, source, target, source, DurableFiles::replaceAtomically);
 		} catch (AtomicMoveNotSupportedException crossFileSystemFailure) {
 			promoteAcrossFileSystems(
 					request, source, target, parent, expectedSize, expectedSha1, crossFileSystemFailure);
-			crossFileSystem = true;
+			ImmutableFiles.deleteIfExists(source);
 		}
-		if (crossFileSystem) ImmutableFiles.deleteIfExists(source);
 	}
 
 	private static void promoteAcrossFileSystems(
@@ -428,9 +426,9 @@ public final class VerifiedFileTransfer {
 						crossFileSystem);
 			}
 			if (request.protection() == Protection.IMMUTABLE) ImmutableFiles.protect(targetTemporary);
-			DurableFiles.replace(targetTemporary, target);
+			replaceTarget(request, targetTemporary, target, temporary, DurableFiles::replace);
 		} finally {
-			Files.deleteIfExists(targetTemporary);
+			ImmutableFiles.deleteIfExists(targetTemporary);
 		}
 	}
 
@@ -568,32 +566,64 @@ public final class VerifiedFileTransfer {
 		return ancestor.resolve("." + name + ".publication.lock").normalize();
 	}
 
+	@FunctionalInterface
+	private interface Replacement {
+		void replace(Path temporary, Path target) throws IOException;
+	}
+
 	/**
-	 * Replaces a destination that may be read-only or share the source inode with a private copy. Protection is
-	 * per-inode, so unprotecting a hard-linked projection would otherwise make the content-addressed object writable;
-	 * the target's shared object and the source's policy are restored after the retry.
+	 * Replaces a destination that may be read-only or share the source inode with a private copy. Every publication
+	 * mode routes its final replacement through here. Protection is per-inode, so unprotecting a hard-linked projection
+	 * would otherwise make the content-addressed object writable; the target's shared object, the old target inode and
+	 * the source's policy are restored after the retry.
 	 */
-	private static void replaceMaybeProtected(Request request, Path temporary, Path target, Path source)
-			throws IOException {
+	private static void replaceTarget(
+			Request request,
+			Path temporary,
+			Path target,
+			Path source,
+			Replacement replacement) throws IOException {
 		try {
-			DurableFiles.replace(temporary, target);
+			replacement.replace(temporary, target);
 		} catch (AccessDeniedException denied) {
 			if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw denied;
 			// The target is usually another generation's sealed hard link. Resolve the object it shares before the
 			// target name disappears, because after the replace no path to that inode remains besides the store's own.
 			Path targetObject = sharedObjectPath(request, target);
+			boolean targetProtected = ImmutableFiles.isProtected(target);
+			FileCache.StatSnapshot targetBefore = targetSnapshot(target);
 			boolean sourceProtected = ImmutableFiles.isProtected(source);
 			boolean targetSharedSource = FileIntegrity.sameInode(target, source);
 			ImmutableFiles.unprotect(target);
 			try {
-				DurableFiles.replace(temporary, target);
+				replacement.replace(temporary, target);
 			} finally {
 				if (targetObject != null) {
 					ImmutableFiles.protect(targetObject);
-				} else if (sourceProtected && targetSharedSource) {
+				} else if (targetProtected && stillSameInode(target, targetBefore)) {
+					ImmutableFiles.protect(target);
+				} else if (sourceProtected && targetSharedSource && Files.exists(source, LinkOption.NOFOLLOW_LINKS)) {
 					ImmutableFiles.protect(source);
 				}
 			}
+		}
+	}
+
+	private static FileCache.StatSnapshot targetSnapshot(Path target) {
+		try {
+			return FileCache.statSnapshot(target);
+		} catch (IOException unreadable) {
+			return null;
+		}
+	}
+
+	private static boolean stillSameInode(Path target, FileCache.StatSnapshot before) {
+		if (before == null || !before.isTrackedRegularFile() || before.fileKey() == null) return false;
+		try {
+			FileCache.StatSnapshot after = FileCache.statSnapshot(target);
+			return after.isTrackedRegularFile() && before.fileKey().equals(after.fileKey());
+		} catch (IOException gone) {
+			return false;
 		}
 	}
 
