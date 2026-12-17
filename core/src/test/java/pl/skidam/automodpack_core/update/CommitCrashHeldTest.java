@@ -262,6 +262,89 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertFalse(storage.sessionWrites().started());
 	}
 
+	/**
+	 * A player who quits right after an in-game update wrote its files can stop the game before the commit retires its
+	 * journal. The next boot finishes that journal and may apply a newer pack right after; the boot after it must run on
+	 * the newest files, never put the in-game update's editable files back.
+	 */
+	@Test
+	void anInGameWriteNeverReturnsAfterItsCommittedJournalAndALaterUpdate() throws Exception {
+		ClientStorage storage = storage();
+		ServerGeneration installed = install(storage, 0);
+		ServerGeneration next = generation(storage, installed, 1, 1);
+		UpdatePlan plan = stackedPlan(storage, installed, next);
+		UpdateCommit quitAtCommitted = new UpdateCommit(storage, new UpdateCommit.Probe() {
+			@Override
+			public void reached(UpdateCommit.Step step) {
+				if (step == UpdateCommit.Step.COMMITTED) throw new GameStopped();
+			}
+		}).gameRunning(true);
+		assertThrows(
+				GameStopped.class,
+				() -> quitAtCommitted.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null)));
+		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(storage).read().phase());
+		assertFalse(storage.sessionWrites().isEmpty());
+
+		InGameSession.settle(storage);
+		assertInstanceOf(
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
+		ServerGeneration newer = generation(storage, next, 2, 2);
+		UpdatePlan newerPlan = stackedPlan(storage, next, newer);
+		assertInstanceOf(
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false)
+						.run(new UpdateCommit.Fresh(() -> built(storage, newerPlan, newer.target), null)));
+		assertArrayEquals(bytes(EDITABLE, 2), Files.readAllBytes(storage.gamePath(EDITABLE)));
+
+		InGameSession.settle(storage);
+		assertArrayEquals(
+				bytes(EDITABLE, 2), Files.readAllBytes(storage.gamePath(EDITABLE)),
+				"the boot after keeps the newest editable file");
+		assertFalse(storage.sessionWrites().started());
+	}
+
+	/**
+	 * One in-game update writes an editable file; a newer one in the same session finds it held and owes it. The boot
+	 * that replays the newer update writes that file, so the boot after must keep it instead of the first update's copy.
+	 */
+	@Test
+	void anInGameWriteNeverReturnsOverTheReplayOfALaterHeldUpdate() throws Exception {
+		ClientStorage storage = storage();
+		ServerGeneration installed = install(storage, 0);
+		ServerGeneration first = generation(storage, installed, 1, 1);
+		UpdatePlan firstPlan = stackedPlan(storage, installed, first);
+		assertInstanceOf(
+				UpdateCommit.Deferred.class,
+				HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
+						.gameRunning(true)
+						.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
+		assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
+		ServerGeneration second = generation(storage, first, 2, 2);
+		UpdatePlan secondPlan = stackedPlan(storage, first, second);
+		String supersedes = UpdateTestFixtures.pendingId(storage);
+		assertInstanceOf(
+				UpdateCommit.Deferred.class,
+				HeldFiles
+						.inGame(
+								storage,
+								path -> path.equals(storage.gamePath(MANAGED))
+										|| path.equals(storage.gamePath(EDITABLE)))
+						.gameRunning(true)
+						.run(
+								new UpdateCommit.Fresh(
+										() -> built(storage, secondPlan, second.target), supersedes, null)));
+
+		InGameSession.settle(storage);
+		assertInstanceOf(
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
+		assertArrayEquals(bytes(EDITABLE, 2), Files.readAllBytes(storage.gamePath(EDITABLE)));
+
+		InGameSession.settle(storage);
+		assertArrayEquals(
+				bytes(EDITABLE, 2), Files.readAllBytes(storage.gamePath(EDITABLE)),
+				"the boot after keeps the replayed editable file");
+		assertFalse(storage.sessionWrites().started());
+	}
+
 	@Test
 	void anActionReplacingAJournalWithAnOwedLivePathConvergesOntoItsOwnTarget() throws Exception {
 		ClientStorage storage = storage();
@@ -504,4 +587,6 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 			throws IOException {
 		return new UpdateCommit.Built(UpdateTestFixtures.createTransaction(storage, plan, target), target);
 	}
+
+	private static final class GameStopped extends Error {}
 }

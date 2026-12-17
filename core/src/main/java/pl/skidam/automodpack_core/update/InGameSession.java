@@ -90,7 +90,8 @@ public final class InGameSession {
 	 * The boot's first step after a session whose in-game commits wrote editable files: the game that kept running may
 	 * have written its launched copy back over them. Its bytes are kept as an edit of the version it launched with, the
 	 * written bytes go back in place so this boot runs on the new version, and the record is cleared. A path the pending
-	 * transaction still owes is left to its replay.
+	 * transaction still owes is left to its replay; a transaction that already published its live files never writes them
+	 * again, so its paths are settled here.
 	 */
 	public static void settle(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
@@ -100,7 +101,7 @@ public final class InGameSession {
 			if (!current.started()) return null;
 			Set<String> owed = new HashSet<>();
 			UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
-			if (pending != null) {
+			if (pending != null && !pending.published()) {
 				for (FileEdit operation : pending.transaction().plan().operations()) {
 					if (operation.root() == Root.GAME_DIR) {
 						owed.add(PathFold.key(LogicalPath.normalize(operation.relativePath())));
@@ -147,6 +148,31 @@ public final class InGameSession {
 			storage.writeSessionWrites(retained.isEmpty() ? SessionWrites.NONE : current.retainEntries(retained));
 			return null;
 		});
+	}
+
+	/**
+	 * A commit that finished while the game is stopped wrote the final bytes of its paths, so no session write over them
+	 * is owed anymore and a later boot must not put one back.
+	 */
+	static void supersede(ClientStorage storage, UpdateTransaction transaction) throws IOException {
+		SessionWrites session = storage.sessionWrites();
+		if (!session.started()) return;
+		Set<String> written = new HashSet<>();
+		for (FileEdit file : transaction.plan().files()) {
+			if (file.root() == Root.GAME_DIR && file.hasWork()) {
+				written.add(PathFold.key(LogicalPath.normalize(file.relativePath())));
+			}
+		}
+		Set<String> kept = new HashSet<>();
+		for (SessionWrites.Entry entry : session.entries().values()) {
+			String key = PathFold.key(entry.path());
+			if (!written.contains(key)) kept.add(key);
+		}
+		if (kept.isEmpty()) {
+			storage.writeSessionWrites(SessionWrites.NONE);
+		} else if (kept.size() < session.entries().size()) {
+			storage.writeSessionWrites(session.retainEntries(kept));
+		}
 	}
 
 	/**

@@ -603,9 +603,7 @@ public final class UpdateCommit {
 			List<Lock> held = writeProjection(transaction, current, resolved, List.of());
 			if (!held.isEmpty()) return held;
 		}
-		if (!gameRunning.getAsBoolean() && storage.sessionWrites().started() && storage.sessionWrites().isEmpty()) {
-			storage.writeSessionWrites(SessionWrites.NONE);
-		}
+		if (!gameRunning.getAsBoolean()) InGameSession.supersede(storage, transaction);
 		probe.reached(Step.FINALIZED);
 		return List.of();
 	}
