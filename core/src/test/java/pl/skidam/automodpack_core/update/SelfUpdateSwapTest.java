@@ -358,7 +358,7 @@ class SelfUpdateSwapTest {
 		record.targetSha1 = targetSha1;
 		record.targetSize = targetSize;
 		record.currentSha1 = currentSha1;
-		Durable.unique(recordFile(storage), StorageJsons.SelfUpdateFields.class, "Pending self-update record")
+		Durable.rebuildable(recordFile(storage), StorageJsons.SelfUpdateFields.class, "Pending self-update record")
 				.write(record);
 	}
 

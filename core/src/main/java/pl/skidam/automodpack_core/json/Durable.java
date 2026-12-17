@@ -77,6 +77,7 @@ public final class Durable {
 	public static final class Unique<T> extends Document<T> {
 		Unique(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
 			super(Fate.UNIQUE, file, type, description, validator, options);
+			DurableFiles.registerUnique(file);
 		}
 	}
 
@@ -128,15 +129,30 @@ public final class Durable {
 			try {
 				return readDocument();
 			} catch (Unusable unusable) {
-				if (fate == Fate.UNIQUE) {
-					throw new IOException(
-							description + " is unusable at " + file
-									+ "; it fails in place until a human moves, fixes, or deletes it",
-							unusable);
-				}
+				if (fate == Fate.UNIQUE) throw unusableInPlace(unusable);
 				DurableFiles.setAside(file, description, unusable);
 				return Optional.empty();
 			}
+		}
+
+		/**
+		 * Reads while the caller already holds {@link #lockPath()} and refuses unusable content as an IOException
+		 * without applying the document's fate, so a rebuildable document can escalate to its own locked repair before
+		 * anything is moved aside.
+		 */
+		public Optional<T> readUnlockedStrict() throws IOException {
+			try {
+				return readDocument();
+			} catch (Unusable unusable) {
+				throw new IOException(description + " is unusable at " + file, unusable);
+			}
+		}
+
+		private IOException unusableInPlace(Unusable unusable) {
+			return new IOException(
+					description + " is unusable at " + file
+							+ "; it fails in place until a human moves, fixes, or deletes it",
+					unusable);
 		}
 
 		/** Writes while the caller already holds {@link #lockPath()}, the symmetric partner of {@link #readUnlocked()}. */

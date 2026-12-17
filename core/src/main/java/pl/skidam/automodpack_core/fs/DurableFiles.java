@@ -20,8 +20,10 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.logging.log4j.LogManager;
@@ -36,6 +38,7 @@ public final class DurableFiles {
 	/** Infix of {@link #setAside} evidence names; the sweepers that must recognize set-aside state match this spelling. */
 	public static final String CORRUPT_ASIDE_MARKER = ".corrupt-";
 	private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
+	private static final Set<Path> UNIQUE_DOCUMENTS = ConcurrentHashMap.newKeySet();
 
 	private static final AtomicBoolean NON_ATOMIC_RENAME_WARNED = new AtomicBoolean();
 
@@ -48,6 +51,11 @@ public final class DurableFiles {
 	static volatile MoveOperation moveOperation;
 
 	private DurableFiles() {}
+
+	/** Marks {@code file} as backing a Durable.Unique document so {@link #setAside} refuses it and it can only fail in place. */
+	public static void registerUnique(Path file) {
+		UNIQUE_DOCUMENTS.add(Objects.requireNonNull(file, "file").toAbsolutePath().normalize());
+	}
 
 	/**
 	 * Replaces one file with a same-filesystem temporary. Atomic rename is the primary path; on a filesystem without
@@ -101,11 +109,17 @@ public final class DurableFiles {
 
 	/**
 	 * Moves a persisted state file that cannot be understood aside as evidence, renamed in place next to where it
-	 * lived, so callers can treat it as absent instead of crashing. A failed move is IO trouble and propagates: the
-	 * poison is still at the live path, so continuing as empty would re-log every boot. The evidence stays until a
-	 * human removes it.
+	 * lived, so callers can treat it as absent instead of crashing. A path registered by a Durable.Unique document is
+	 * refused with an {@link IllegalStateException}: unique state must fail in place and never be moved aside. A failed
+	 * move is IO trouble and propagates: the poison is still at the live path, so continuing as empty would re-log
+	 * every boot. The evidence stays until a human removes it.
 	 */
 	public static void setAside(Path file, String description, Exception cause) throws IOException {
+		if (UNIQUE_DOCUMENTS.contains(file.toAbsolutePath().normalize())) {
+			throw new IllegalStateException(
+					"Refusing to set aside " + description + " at " + file
+							+ ": it is a Durable.Unique document and must fail in place");
+		}
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return;
 		Path aside = file.resolveSibling(file.getFileName() + CORRUPT_ASIDE_MARKER + UUID.randomUUID());
 		try {

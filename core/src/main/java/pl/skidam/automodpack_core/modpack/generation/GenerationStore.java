@@ -55,7 +55,6 @@ public final class GenerationStore {
 	private final Path journalFile;
 	private final Path projectionFile;
 	private final Path lockFile;
-	private final Durable.Unique<GenerationJsons.HeadDocumentFields> uniqueProjection;
 	private final Durable.Rebuildable<GenerationJsons.HeadDocumentFields> rebuildableProjection;
 	private final ServerObjectStore objectStore;
 	private final Path objectsDirectory;
@@ -90,9 +89,6 @@ public final class GenerationStore {
 		// The store lock already serializes every projection write and the locked repair path, so the documents only
 		// declare its path and every caller uses the unlocked operations symmetric with that lock.
 		Durable.Options projectionOptions = Durable.Options.compact().withLockPath(lockFile);
-		this.uniqueProjection = Durable.unique(
-				projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION,
-				GenerationStore::complete, projectionOptions);
 		this.rebuildableProjection = Durable.rebuildable(
 				projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION,
 				GenerationStore::complete, projectionOptions);
@@ -223,10 +219,10 @@ public final class GenerationStore {
 			LegacyPolicyMigration.migrateProjection(projectionFile);
 		}
 		FileCache.FileFingerprint projectionFingerprint = fingerprintOrNull(projectionFile);
-		// A cold read fails in place on unusable bytes and escalates to the locked repair below; the repair path sets
-		// the same projection aside as evidence and rebuilds it from the journal.
+		// A cold read refuses unusable bytes without moving them and escalates to the locked repair below; the repair
+		// path sets the same projection aside as evidence and rebuilds it from the journal.
 		GenerationJsons.HeadDocumentFields fields = (repairing ? rebuildableProjection.readUnlocked()
-				: uniqueProjection.readUnlocked()).orElse(null);
+				: rebuildableProjection.readUnlockedStrict()).orElse(null);
 		if (fields == null) return null;
 		JournalEntry head = journal.head();
 		if (fields.journalHead != head.seq() || !fields.contentToken.equals(head.contentToken())

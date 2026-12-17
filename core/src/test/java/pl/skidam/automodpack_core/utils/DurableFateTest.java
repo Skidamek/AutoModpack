@@ -43,6 +43,22 @@ class DurableFateTest {
 		assertThrows(NoSuchMethodException.class, () -> Durable.Unique.class.getMethod("setAside"));
 	}
 
+	@Test
+	void setAsideRefusesARegisteredUniqueDocument() throws Exception {
+		Path path = temporaryDirectory.resolve("protected-unique.json");
+		byte[] original = "{\"value\":7}".getBytes(StandardCharsets.UTF_8);
+		Files.write(path, original);
+		Durable.unique(path, Document.class, "Protected unique", Document::valid);
+
+		IllegalStateException failure = assertThrows(
+				IllegalStateException.class,
+				() -> DurableFiles.setAside(path, "Protected unique", new IOException("unusable")));
+
+		assertTrue(failure.getMessage().contains("Unique"), failure.getMessage());
+		assertArrayEquals(original, Files.readAllBytes(path));
+		assertTrue(asides(path).isEmpty());
+	}
+
 	@ParameterizedTest(name = "{0}")
 	@EnumSource(Scenario.class)
 	void uniqueFailsInPlaceWithoutTouchingTheEvidence(Scenario scenario) throws Exception {
