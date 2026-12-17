@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.DosFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributeView;
@@ -635,6 +637,95 @@ class OfflineRepairTest {
 
 		assertEquals(List.of(), before.ledgerTombstonePaths(), "the tombstoned spelling is the shipped file");
 		assertTrue(Files.exists(shipped));
+	}
+
+	@Test
+	void aDirectoryAtAnEditablePathIsReportedUnsupportedAndOtherRepairsContinue() throws Exception {
+		ClientStorage storage = storage();
+		byte[] editableDefault = "server-config".getBytes(StandardCharsets.UTF_8);
+		String editableHash = HashUtils.sha1(editableDefault);
+		byte[] mod = "pack-mod".getBytes(StandardCharsets.UTF_8);
+		String modHash = HashUtils.sha1(mod);
+		SelectedModpackTarget target = install(
+				storage, new FileSpec("config/settings.json", true, editableHash, editableDefault.length),
+				new FileSpec("mods/a.jar", false, modHash, mod.length));
+		write(storage.objectFile(editableHash), editableDefault);
+		write(storage.objectFile(modHash), mod);
+		write(storage.activePath("config/settings.json"), editableDefault);
+		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		Path editableLive = storage.gamePath("config/settings.json");
+		Files.createDirectories(editableLive);
+		Path kept = write(editableLive.resolve("kept.txt"), "kept".getBytes(StandardCharsets.UTF_8));
+		OfflineRepair repair = new OfflineRepair(storage);
+
+		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		assertUnsupportedEditableFinding(before, editableHash);
+		OfflineRepair.Receipt receipt = repair.apply(before);
+
+		assertEquals(1, receipt.repairedMaterializedFiles());
+		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), mod.length, modHash));
+		assertTrue(Files.isDirectory(editableLive, LinkOption.NOFOLLOW_LINKS));
+		assertEquals("kept", Files.readString(kept, StandardCharsets.UTF_8));
+		assertTrue(
+				receipt.after()
+						.findings()
+						.stream()
+						.allMatch(finding -> finding.condition() == OfflineRepair.Condition.UNSUPPORTED_PATH));
+	}
+
+	@Test
+	void aSymlinkAtAnEditablePathIsReportedUnsupportedAndOtherRepairsContinue() throws Exception {
+		ClientStorage storage = storage();
+		byte[] editableDefault = "server-config".getBytes(StandardCharsets.UTF_8);
+		String editableHash = HashUtils.sha1(editableDefault);
+		byte[] mod = "pack-mod".getBytes(StandardCharsets.UTF_8);
+		String modHash = HashUtils.sha1(mod);
+		SelectedModpackTarget target = install(
+				storage, new FileSpec("config/settings.json", true, editableHash, editableDefault.length),
+				new FileSpec("mods/a.jar", false, modHash, mod.length));
+		write(storage.objectFile(editableHash), editableDefault);
+		write(storage.objectFile(modHash), mod);
+		write(storage.activePath("config/settings.json"), editableDefault);
+		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		Path editableLive = storage.gamePath("config/settings.json");
+		Files.createDirectories(editableLive.getParent());
+		Path playerFile = write(
+				temporaryDirectory.resolve("player-settings.json"), "player-owned".getBytes(StandardCharsets.UTF_8));
+		try {
+			Files.createSymbolicLink(editableLive, playerFile);
+		} catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
+			assumeTrue(false, "symbolic links are unavailable here: " + unavailable.getMessage());
+		}
+		OfflineRepair repair = new OfflineRepair(storage);
+
+		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		assertUnsupportedEditableFinding(before, editableHash);
+		OfflineRepair.Receipt receipt = repair.apply(before);
+
+		assertEquals(1, receipt.repairedMaterializedFiles());
+		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), mod.length, modHash));
+		assertTrue(Files.isSymbolicLink(editableLive), "the symlink stays untouched");
+		assertEquals("player-owned", Files.readString(playerFile, StandardCharsets.UTF_8));
+		assertTrue(
+				receipt.after()
+						.findings()
+						.stream()
+						.allMatch(finding -> finding.condition() == OfflineRepair.Condition.UNSUPPORTED_PATH));
+	}
+
+	private static void assertUnsupportedEditableFinding(OfflineRepair.Prepared prepared, String expectedHash) {
+		assertTrue(
+				prepared.findings()
+						.stream()
+						.anyMatch(
+								finding -> finding.place() == OfflineRepair.Place.LIVE
+										&& finding.logicalPath().equals("config/settings.json")
+										&& finding.condition() == OfflineRepair.Condition.UNSUPPORTED_PATH
+										&& !finding.locallyRepairable() && finding.expectedHash().equals(expectedHash)),
+				() -> "expected an unsupported editable finding: " + prepared.findings());
+		assertTrue(
+				prepared.editableResetCandidates().isEmpty(),
+				"an unsupported path cannot be offered as an editable reset candidate");
 	}
 
 	private void link(Path existing, Path linkPath) throws Exception {

@@ -445,11 +445,17 @@ public final class OfflineRepair {
 			if (item.editable) {
 				Observation live = observe(livePath, storage.gameDirectory(), observations, observationsByFileKey);
 				if (!matches(live, content)) {
-					editable.put(
-							logicalPath,
-							new EditableResetCandidate(
-									logicalPath, content.sha1(), content.size(), live == null ? null : live.hash(),
-									live == null ? -1 : live.size(), live == null));
+					if (live != null && live.unsupported()) {
+						addExpected(
+								expected,
+								new Expected(Place.LIVE, logicalPath, storage.gameDirectory(), livePath, content));
+					} else {
+						editable.put(
+								logicalPath,
+								new EditableResetCandidate(
+										logicalPath, content.sha1(), content.size(), live == null ? null : live.hash(),
+										live == null ? -1 : live.size(), live == null));
+					}
 				}
 				UpdatePlan.FileState kept = overlay.intent(logicalPath, item.sha1, item.size);
 				if (kept != null && kept.regularFile()) {
