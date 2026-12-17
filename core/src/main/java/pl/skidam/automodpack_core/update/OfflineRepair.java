@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
@@ -55,7 +57,7 @@ public final class OfflineRepair {
 	}
 
 	public enum Condition {
-		MISSING, DAMAGED, UNSUPPORTED_PATH
+		MISSING, DAMAGED, UNSUPPORTED_PATH, UNEXPECTED
 	}
 
 	/** {@code pinnedModPaths} are the jars the player pinned: repair never archives or removes them. */
@@ -91,11 +93,17 @@ public final class OfflineRepair {
 		public Finding {
 			place = Objects.requireNonNull(place, "repair place");
 			logicalPath = Objects.requireNonNull(logicalPath, "logical path");
-			expectedHash = HashUtils.normalizeSha1(expectedHash);
-			if (expectedSize < 0 || observedSize < -1) {
-				throw new IllegalArgumentException("Repair finding sizes are invalid");
-			}
 			condition = Objects.requireNonNull(condition, "repair condition");
+			if (condition == Condition.UNEXPECTED) {
+				if (expectedHash != null || expectedSize != -1 || observedSize < -1) {
+					throw new IllegalArgumentException("Unexpected repair finding metadata is invalid");
+				}
+			} else {
+				expectedHash = HashUtils.normalizeSha1(expectedHash);
+				if (expectedSize < 0 || observedSize < -1) {
+					throw new IllegalArgumentException("Repair finding sizes are invalid");
+				}
+			}
 			if (observedHash != null) observedHash = HashUtils.normalizeSha1(observedHash);
 		}
 	}
@@ -202,6 +210,9 @@ public final class OfflineRepair {
 		requireSelections(current.prepared(), requestedEditableResets, requestedUnownedMods);
 		RepairWork work = buildRepair(current, requestedEditableResets, requestedUnownedMods);
 		if (!work.rows().isEmpty()) commitRepair(current, work.rows());
+		if (!work.clearedOverlays().isEmpty()) {
+			storage.applyOverlayRows(current.prepared().modpackId(), List.of(), work.clearedOverlays());
+		}
 		Prepared after = analyze(request).prepared();
 		requireSamePinnedIdentity(prepared, after);
 		return new Receipt(
@@ -247,7 +258,18 @@ public final class OfflineRepair {
 							content(expected.content()), Boolean.TRUE, null, null, null));
 			repairedFiles++;
 		}
+		for (String extraPath : current.extraProjectionPaths()) {
+			Path target = storage.activePath(extraPath).normalize();
+			Observation observation = current.observations().get(target);
+			if (observation == null || observation.unsupported()) continue;
+			rows.add(
+					new UpdatePlan.FileEdit(
+							Root.PROJECTION, extraPath, before(observation), null, Boolean.TRUE, null, null, null));
+			repairedFiles++;
+		}
 		long resets = 0;
+		Set<ClientOverlaySnapshot.Key> clearedOverlays = new TreeSet<>(ClientOverlaySnapshot.Key.ORDER);
+		ClientOverlaySnapshot overlay = storage.overlaySnapshot(current.prepared().modpackId());
 		Map<String, EditableResetCandidate> editable = current.prepared()
 				.editableResetCandidates()
 				.stream()
@@ -265,8 +287,16 @@ public final class OfflineRepair {
 							Root.GAME_DIR, candidate.logicalPath(), before(candidate),
 							content(candidate.defaultHash(), candidate.defaultSize()), Boolean.TRUE,
 							UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null));
-			// The overlay row of this version goes with the next reconcile, which sees the pack version live again.
+			collectOverlayRemoval(
+					overlay, clearedOverlays, candidate.logicalPath(), candidate.defaultHash(),
+					candidate.defaultSize());
 			resets++;
+		}
+		for (var item : current.prepared().request().activeTarget().flatTarget().list) {
+			if (item == null || !item.editable || item.file == null || item.sha1 == null) continue;
+			String logicalPath = LogicalPath.normalize(item.file);
+			if (editable.containsKey(logicalPath)) continue;
+			collectOverlayRemoval(overlay, clearedOverlays, logicalPath, item.sha1, item.size);
 		}
 		long archived = 0;
 		TreeSet<String> unowned = new TreeSet<>(unownedModPaths);
@@ -291,7 +321,20 @@ public final class OfflineRepair {
 		rows.sort(
 				Comparator.comparingInt((UpdatePlan.FileEdit file) -> file.root().ordinal())
 						.thenComparing(UpdatePlan.FileEdit::relativePath));
-		return new RepairWork(List.copyOf(rows), repairedCas, repairedFiles, resets, archived);
+		return new RepairWork(
+				List.copyOf(rows), repairedCas, repairedFiles, resets, archived, Set.copyOf(clearedOverlays));
+	}
+
+	private static void collectOverlayRemoval(
+			ClientOverlaySnapshot overlay,
+			Set<ClientOverlaySnapshot.Key> removals,
+			String logicalPath,
+			String baseSha1,
+			long baseSize) {
+		ClientOverlaySnapshot.Key exact = ClientOverlaySnapshot.Key.of(logicalPath, baseSha1, baseSize);
+		if (overlay.rows().containsKey(exact)) removals.add(exact);
+		ClientOverlaySnapshot.Key legacy = ClientOverlaySnapshot.Key.of(logicalPath, "", -1);
+		if (overlay.rows().containsKey(legacy)) removals.add(legacy);
 	}
 
 	/** Rebuilds a corrupt CAS object from any other path the analysis hash-proved as the same bytes. */
@@ -462,9 +505,13 @@ public final class OfflineRepair {
 				.filter(path -> !request.pinnedModPaths().contains(path))
 				.toList();
 		List<String> tombstoned = inspectTombstones(request.activeTarget(), observations, observationsByFileKey);
+		Set<String> expectedProjectionKeys = new HashSet<>();
 		for (Expected value : expected.values()) {
+			if (value.place() == Place.PROJECTION) expectedProjectionKeys.add(PathFold.key(value.logicalPath()));
 			observe(value.path(), value.root(), observations, observationsByFileKey);
 		}
+		List<String> extraProjectionPaths = inspectExtraProjectionFiles(
+				projectionRoot, expectedProjectionKeys, observations, observationsByFileKey);
 
 		// Twins recorded under both paths share one Observation, so the distinct view is the honest source list and
 		// direct-hash receipt: one entry per file actually hashed, not one per path that saw the hash.
@@ -502,13 +549,44 @@ public final class OfflineRepair {
 							condition, observation == null || observation.unsupported() ? null : observation.hash(),
 							observation == null || observation.unsupported() ? -1 : observation.size(), repairable));
 		}
+		for (String extraPath : extraProjectionPaths) {
+			Observation observation = observations.get(projectionRoot.resolve(extraPath).normalize());
+			if (observation == null) continue;
+			findings.add(
+					new Finding(
+							Place.PROJECTION, extraPath, null, -1, Condition.UNEXPECTED,
+							observation.unsupported() ? null : observation.hash(),
+							observation.unsupported() ? -1 : observation.size(), !observation.unsupported()));
+		}
 		List<EditableResetCandidate> editableCandidates = editable.values().stream().sorted(EDITABLE_ORDER).toList();
 		long bytes = 0;
 		for (Observation observation : hashed) bytes = Math.addExact(bytes, observation.size());
 		Prepared prepared = new Prepared(
 				modpackId, contentToken, selectionDigest, request, findings, editableCandidates, unownedMods,
 				tombstoned, hashed.size(), bytes);
-		return new Analysis(prepared, Map.copyOf(expected), Map.copyOf(observations), immutableSources(sources));
+		return new Analysis(
+				prepared, Map.copyOf(expected), Map.copyOf(observations), immutableSources(sources),
+				extraProjectionPaths);
+	}
+
+	private List<String> inspectExtraProjectionFiles(
+			Path projectionRoot,
+			Set<String> expectedProjectionKeys,
+			Map<Path, Observation> observations,
+			Map<Object, Observation> observationsByFileKey) throws IOException {
+		if (!Files.isDirectory(projectionRoot, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		List<String> extras = new ArrayList<>();
+		FileCache.walkTree(projectionRoot, new FileCache.TreeVisitor() {
+			@Override
+			public void regularFile(Path file, FileCache.StatSnapshot snapshot) throws IOException {
+				String logicalPath = LogicalPath.normalize(projectionRoot.relativize(file).toString());
+				if (expectedProjectionKeys.contains(PathFold.key(logicalPath))) return;
+				observe(file.toAbsolutePath().normalize(), projectionRoot, observations, observationsByFileKey);
+				extras.add(logicalPath);
+			}
+		});
+		extras.sort(String::compareTo);
+		return List.copyOf(extras);
 	}
 
 	/**
@@ -674,12 +752,14 @@ public final class OfflineRepair {
 			Prepared prepared,
 			Map<Path, Expected> expected,
 			Map<Path, Observation> observations,
-			Map<ContentRef, List<Path>> sources) {}
+			Map<ContentRef, List<Path>> sources,
+			List<String> extraProjectionPaths) {}
 
 	private record RepairWork(
 			List<UpdatePlan.FileEdit> rows,
 			long repairedCasObjects,
 			long repairedMaterializedFiles,
 			long resetEditableFiles,
-			long archivedUnownedMods) {}
+			long archivedUnownedMods,
+			Set<ClientOverlaySnapshot.Key> clearedOverlays) {}
 }

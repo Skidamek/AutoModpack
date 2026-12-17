@@ -33,6 +33,7 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
@@ -823,6 +824,22 @@ public final class UpdateCommit {
 							"Operation target");
 			try {
 				if (inFlight(target, operation) == InFlight.DESTINATION) continue;
+				String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
+				if (operation.operation() == OperationType.DELETE) {
+					probe.beforeWrite(target);
+					boolean removed = ImmutableFiles.deleteIfExists(target);
+					if (removed) {
+						FileTrees.pruneEmptyAncestors(target, projectionRoot);
+						Path parent = target.getParent();
+						if (parent != null && Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+							FileTrees.forceDirectory(parent);
+						}
+						proofs.removed(Root.PROJECTION, target);
+						probe.afterRemoval(target);
+						if (ModpackPathPolicy.isModPath(path)) scannedChanges.add("deleted " + path);
+					}
+					continue;
+				}
 				Path object = storage.objectFile(operation.expectedHash());
 				if (!FileIntegrity
 						.matchesNamed(object, operation.expectedSize(), operation.expectedHash(), fileCache)) {
@@ -843,12 +860,12 @@ public final class UpdateCommit {
 				if (written) {
 					Path parent = target.getParent();
 					if (parent != null) FileTrees.forceDirectory(parent);
-					String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
 					fileCache.overwriteCache(target, operation.expectedHash());
 					if (ModpackPathPolicy.isModPath(path)) scannedChanges.add("wrote " + path);
 				}
 			} catch (IOException e) {
-				long required = Math.max(0, operation.expectedSize());
+				long required = operation.operation() == OperationType.DELETE ? 0
+						: Math.max(0, operation.expectedSize());
 				if (!StorageConditions.isLockFailure(e, required)) throw StorageConditions.classified(e, required);
 				locks.add(new Lock(operation, target, e));
 			}

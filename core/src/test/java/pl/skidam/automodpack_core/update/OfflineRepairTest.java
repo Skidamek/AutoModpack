@@ -3,6 +3,8 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -183,6 +185,70 @@ class OfflineRepairTest {
 		assertTrue(Files.exists(protectedJar));
 		assertFalse(ClientStateJournal.open(storage).entries().isEmpty());
 		assertEquals(ClientStateJournal.Kind.REPAIR, ClientStateJournal.open(storage).head().kind());
+	}
+
+	@Test
+	void editableResetClearsOverlayRowsImmediately() throws Exception {
+		ClientStorage storage = storage();
+		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(expectedBytes);
+		byte[] editBytes = "my-local-edit".getBytes(StandardCharsets.UTF_8);
+		String editHash = HashUtils.sha1(editBytes);
+		SelectedModpackTarget target = install(
+				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
+		write(storage.objectFile(hash), expectedBytes);
+		write(storage.objectFile(editHash), editBytes);
+		write(storage.activePath("config/settings.json"), expectedBytes);
+		write(storage.gamePath("config/settings.json"), editBytes);
+		storage.applyOverlayRows(
+				target.manifest().modpackId(),
+				List.of(
+						new ClientOverlaySnapshot.Row(
+								"config/settings.json", hash, expectedBytes.length,
+								new UpdatePlan.FileState(editHash, editBytes.length, true))),
+				Set.of());
+		assertNotNull(
+				OverlayRows.row(
+						storage, target.manifest().modpackId(), "config/settings.json", hash, expectedBytes.length));
+
+		OfflineRepair repair = new OfflineRepair(storage);
+		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		repair.apply(prepared, Set.of("config/settings.json"), Set.of());
+
+		assertNull(
+				OverlayRows.row(
+						storage, target.manifest().modpackId(), "config/settings.json", hash, expectedBytes.length),
+				"resetting an editable file clears its overlay row immediately");
+		assertEquals("server-default", Files.readString(storage.gamePath("config/settings.json")));
+	}
+
+	@Test
+	void repairDetectsAndRemovesUnexpectedExtraFilesInActiveProjection() throws Exception {
+		ClientStorage storage = storage();
+		byte[] expectedBytes = "expected-mod".getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(expectedBytes);
+		SelectedModpackTarget target = install(
+				storage, new FileSpec("mods/expected.jar", false, hash, expectedBytes.length));
+		write(storage.objectFile(hash), expectedBytes);
+		write(storage.activePath("mods/expected.jar"), expectedBytes);
+		Path stray = write(storage.activePath("mods/stray-extra.jar"), "stray".getBytes(StandardCharsets.UTF_8));
+		OfflineRepair repair = new OfflineRepair(storage);
+
+		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		assertFalse(prepared.healthy());
+		assertTrue(
+				prepared.findings()
+						.stream()
+						.anyMatch(
+								finding -> finding.place() == OfflineRepair.Place.PROJECTION
+										&& finding.logicalPath().equals("mods/stray-extra.jar")
+										&& finding.condition() == OfflineRepair.Condition.UNEXPECTED
+										&& finding.locallyRepairable()));
+
+		OfflineRepair.Receipt receipt = repair.apply(prepared, Set.of(), Set.of());
+		assertTrue(receipt.after().healthy());
+		assertFalse(Files.exists(stray));
+		assertTrue(Files.exists(storage.activePath("mods/expected.jar")));
 	}
 
 	@Test
