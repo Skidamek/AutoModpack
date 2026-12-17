@@ -7,6 +7,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from .bridge import BridgeClient, BRIDGE_STATE_REL
 from .config import Target
@@ -24,6 +25,22 @@ from .windows_agent_client import AgentRpcClient, VmBridgeClient
 from .windows_session import SharedVmSession
 
 _GUEST_PREP_LOCK = threading.Lock()
+
+
+class _DiagnosingAgent:
+    """Delegates to the guest agent and captures guest evidence when a call times out."""
+
+    def __init__(self, raw: AgentRpcClient, client: "WindowsVmClient"):
+        self.raw = raw
+        self._client = client
+
+    def call(self, op: str, **params: Any) -> dict[str, Any]:
+        try:
+            return self.raw.call(op, **params)
+        except Exception as e:
+            if isinstance(e, TimeoutError) or (op == "bridge_call" and "timed out" in str(e).lower()):
+                self._client._capture_timeout_diagnostics(self.raw)
+            raise
 
 
 class WindowsVmClient:
@@ -46,9 +63,15 @@ class WindowsVmClient:
         self._guest_appdata = rf"{self._guest_case_dir}\appdata"
         self._guest_hmc_cache = rf"C:\amp\hmc-cache\{target.id}"
         self._guest_java_home = rf"C:\jdk{target.java}"
+        self._diagnosing_agent: _DiagnosingAgent | None = None
+        self._timeout_diagnostics_lock = threading.Lock()
+        self._timeout_diagnostics_captured = False
 
     def _agent(self) -> AgentRpcClient:
-        return self._session.agent()
+        raw = self._session.agent()
+        if self._diagnosing_agent is None or self._diagnosing_agent.raw is not raw:
+            self._diagnosing_agent = _DiagnosingAgent(raw, self)
+        return self._diagnosing_agent
 
     def _win_path(self, rel_path: str) -> str:
         return self._guest_game_dir + "\\" + rel_path.replace("/", "\\")
@@ -99,12 +122,75 @@ class WindowsVmClient:
             f"Windows VM client {self.name!r} timed out removing {rel_path!r}\n--- log ---\n{self._read_guest_log(spawned['logPath'])}"
         )
 
-    def _read_guest_log(self, path: str) -> str:
+    def _read_guest_log(self, path: str, agent: AgentRpcClient | None = None) -> str:
         try:
-            res = self._agent().call("read_file", path=path)
+            res = (agent or self._agent()).call("read_file", path=path)
             return base64.b64decode(res["contentB64"]).decode("utf-8", errors="replace")
         except Exception:
             return ""
+
+    def _diagnostic_agent(self, raw: AgentRpcClient) -> AgentRpcClient:
+        return AgentRpcClient(raw.host, raw.port, timeout=5.0)
+
+    def _capture_timeout_diagnostics(self, raw: AgentRpcClient) -> None:
+        with self._timeout_diagnostics_lock:
+            if self._timeout_diagnostics_captured:
+                return
+            self._timeout_diagnostics_captured = True
+        try:
+            try:
+                agent = self._diagnostic_agent(raw)
+                agent.call("ping")
+            except Exception as e:
+                print(f"Windows VM client {self.name!r} timeout diagnostics failed: guest agent unreachable ({e})", flush=True)
+                return
+            case_dir = self.client_root.parent.parent
+            captures = (
+                (f"client-{self.name}-timeout-thread-dump.log", lambda: self._timeout_thread_dump(agent)),
+                (f"client-{self.name}-timeout-processes.log", lambda: self._timeout_process_snapshot(agent)),
+            )
+            for filename, capture in captures:
+                try:
+                    text = capture()
+                except Exception as e:
+                    print(f"Windows VM client {self.name!r} timeout capture {filename} failed: {e}", flush=True)
+                    continue
+                try:
+                    (case_dir / filename).write_text(text, encoding="utf-8")
+                except OSError as e:
+                    print(f"Windows VM client {self.name!r} could not write {filename}: {e}", flush=True)
+        except Exception as e:
+            print(f"Windows VM client {self.name!r} timeout diagnostics failed: {e}", flush=True)
+
+    def _timeout_thread_dump(self, agent: AgentRpcClient) -> str:
+        proc_id = f"{self._proc_id}-threads-{secrets.token_hex(2)}"
+        jcmd = rf"{self._guest_java_home}\bin\jcmd.exe"
+        if agent.call("file_exists", path=jcmd).get("exists"):
+            argv = [jcmd, "0", "Thread.print"]
+        else:
+            jstack = rf"{self._guest_java_home}\bin\jstack.exe"
+            script = (
+                f"$p = Get-Process java -ErrorAction SilentlyContinue | Sort-Object CPU -Descending | Select-Object -First 1; "
+                f"if ($p) {{ & '{jstack}' $p.Id }} else {{ 'no java process' }}"
+            )
+            argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+        return self._run_guest_capture(agent, proc_id, argv)
+
+    def _timeout_process_snapshot(self, agent: AgentRpcClient) -> str:
+        proc_id = f"{self._proc_id}-procs-{secrets.token_hex(2)}"
+        script = (
+            "$os = Get-CimInstance Win32_OperatingSystem; "
+            "'free MiB: ' + [int]($os.FreePhysicalMemory / 1024) + ' of ' + [int]($os.TotalVisibleMemorySize / 1024); "
+            "Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name, Id, CPU, WorkingSet64 | Format-Table -AutoSize | Out-String -Width 200"
+        )
+        return self._run_guest_capture(agent, proc_id, ["powershell", "-NoProfile", "-NonInteractive", "-Command", script])
+
+    def _run_guest_capture(self, agent: AgentRpcClient, proc_id: str, argv: list[str], timeout: float = 30.0) -> str:
+        log_path = agent.call("spawn", id=proc_id, argv=argv, cwd=self._guest_case_dir)["logPath"]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and agent.call("proc_status", id=proc_id).get("alive"):
+            time.sleep(0.2)
+        return self._read_guest_log(log_path, agent=agent)
 
     def game_file_exists(self, rel_path: str) -> bool:
         return bool(self._agent().call("file_exists", path=self._win_path(rel_path)).get("exists"))

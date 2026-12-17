@@ -7,6 +7,8 @@ import socket
 import threading
 from pathlib import Path
 
+import pytest
+
 from automodpack_autotester.config import Target
 from automodpack_autotester.windows_agent import GuestAgentState
 from automodpack_autotester.windows_client import WindowsVmClient
@@ -141,6 +143,102 @@ def test_windows_provider_recycles_session_only_after_last_case_finishes(tmp_pat
     assert client_b._session is provider._session
     assert client_b._session is not first
     provider.case_finished()
+
+
+class _CaptureAgent:
+    def __init__(self, *, jcmd_exists: bool = True):
+        self.jcmd_exists = jcmd_exists
+        self.spawn_argv: list[list[str]] = []
+        self.logs: dict[str, str] = {}
+
+    def call(self, op: str, **params):
+        if op == "ping":
+            return {"ok": True}
+        if op == "file_exists":
+            return {"ok": True, "exists": self.jcmd_exists}
+        if op == "spawn":
+            argv = params["argv"]
+            self.spawn_argv.append(argv)
+            log_path = rf"{params['cwd']}\{params['id']}.stdout.log"
+            if argv[0].endswith("jcmd.exe"):
+                self.logs[log_path] = '"main" #1 prio=5 waiting\n'
+            elif argv[0] == "powershell" and "jstack.exe" in argv[-1]:
+                self.logs[log_path] = "jstack thread dump\n"
+            else:
+                self.logs[log_path] = "free MiB: 1234 of 6144\n"
+            return {"ok": True, "logPath": log_path}
+        if op == "proc_status":
+            return {"ok": True, "alive": False, "returncode": 0}
+        if op == "read_file":
+            return {"ok": True, "contentB64": base64.b64encode(self.logs[params["path"]].encode("ascii")).decode("ascii")}
+        raise AssertionError(f"unexpected agent op {op!r}")
+
+
+def _diagnostic_client(tmp_path: Path, raw_agent, diag_agent) -> WindowsVmClient:
+    class FakeSession:
+        def agent(self):
+            return raw_agent
+
+    target = Target(id="1.21.11-fabric", minecraft="1.21.11", loader="fabric", java=21)
+    case_dir = tmp_path / "case"
+    case_dir.mkdir(parents=True, exist_ok=True)
+    client = WindowsVmClient("default", target, {}, case_dir / "clients" / "default", tmp_path / "artifact.jar", FakeSession())
+    client._diagnostic_agent = lambda raw: diag_agent
+    return client
+
+
+def test_windows_client_timeout_captures_thread_dump_and_process_snapshot(tmp_path: Path):
+    class TimeoutAgent:
+        def call(self, op, **params):
+            raise TimeoutError("timed out")
+
+    diag = _CaptureAgent()
+    client = _diagnostic_client(tmp_path, TimeoutAgent(), diag)
+    with pytest.raises(TimeoutError, match="timed out"):
+        client._agent().call("ping")
+
+    case_dir = tmp_path / "case"
+    assert '"main" #1' in (case_dir / "client-default-timeout-thread-dump.log").read_text(encoding="utf-8")
+    assert "free MiB: 1234 of 6144" in (case_dir / "client-default-timeout-processes.log").read_text(encoding="utf-8")
+    assert diag.spawn_argv[0] == [r"C:\jdk21\bin\jcmd.exe", "0", "Thread.print"]
+    snapshot_script = diag.spawn_argv[1][-1]
+    assert "Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name, Id, CPU, WorkingSet64" in snapshot_script
+    assert "FreePhysicalMemory" in snapshot_script
+
+    with pytest.raises(TimeoutError, match="timed out"):
+        client._agent().call("ping")
+    assert len(diag.spawn_argv) == 2
+
+
+def test_windows_client_bridge_call_timeout_uses_jstack_fallback(tmp_path: Path):
+    class TimeoutAgent:
+        def call(self, op, **params):
+            raise RuntimeError("Windows guest agent 'bridge_call' failed: timed out")
+
+    diag = _CaptureAgent(jcmd_exists=False)
+    client = _diagnostic_client(tmp_path, TimeoutAgent(), diag)
+    with pytest.raises(RuntimeError, match="bridge_call.*timed out"):
+        client._agent().call("bridge_call", port=1, payload={}, timeout=1.0)
+
+    assert len(diag.spawn_argv) == 2
+    assert r"C:\jdk21\bin\jstack.exe" in diag.spawn_argv[0][-1]
+    assert "Get-Process java" in diag.spawn_argv[0][-1]
+    assert (tmp_path / "case" / "client-default-timeout-thread-dump.log").is_file()
+
+
+def test_windows_client_timeout_diagnostics_never_mask_original_error(tmp_path: Path, capsys):
+    class TimeoutAgent:
+        def call(self, op, **params):
+            raise TimeoutError("timed out")
+
+    class DeadDiagnosticsAgent:
+        def call(self, op, **params):
+            raise TimeoutError("agent dead")
+
+    client = _diagnostic_client(tmp_path, TimeoutAgent(), DeadDiagnosticsAgent())
+    with pytest.raises(TimeoutError, match="^timed out$"):
+        client._agent().call("ping")
+    assert "timeout diagnostics failed" in capsys.readouterr().out
 
 
 def test_run_scenario_notifies_provider_case_hooks(tmp_path: Path):
