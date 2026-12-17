@@ -52,6 +52,13 @@ public final class ClientGenerationCatalog {
 	private static final Logger LOGGER = LogManager.getLogger(ClientGenerationCatalog.class);
 	private static final int SCHEMA_VERSION = 1;
 	private static final String INITIALIZED_MARKER = ".initialized";
+	private static final SeedProbe NO_SEED_PROBE = generation -> {};
+
+	/** Test seam: runs after each seeded record is ensured, so a test can stop between records like a killed process. */
+	@FunctionalInterface
+	interface SeedProbe {
+		void afterRecord(RetainedGeneration generation) throws IOException;
+	}
 
 	public enum LookupStatus {
 		FOUND, NOT_RETAINED, UNREADABLE
@@ -150,9 +157,15 @@ public final class ClientGenerationCatalog {
 
 	private final ClientStorage storage;
 	private final PackMirror mirror;
+	private final SeedProbe seedProbe;
 
 	public ClientGenerationCatalog(ClientStorage storage) {
+		this(storage, NO_SEED_PROBE);
+	}
+
+	ClientGenerationCatalog(ClientStorage storage, SeedProbe seedProbe) {
 		this.storage = Objects.requireNonNull(storage, "storage");
+		this.seedProbe = Objects.requireNonNull(seedProbe, "seed probe");
 		this.mirror = new PackMirror(this.storage);
 	}
 
@@ -305,9 +318,8 @@ public final class ClientGenerationCatalog {
 		return new RecordClaims(fields.policySha1, contentRefs(fields.contentRefs, file));
 	}
 
-	private boolean isInitialized(String modpackId) throws IOException {
-		Path directory = storage.generationPackDirectory(modpackId);
-		return hasMarker(directory) || hasRecordFiles(directory);
+	private boolean isInitialized(String modpackId) {
+		return hasMarker(storage.generationPackDirectory(modpackId));
 	}
 
 	/** Records one exact generation locally when it is fetched, installed, or committed. */
@@ -452,10 +464,6 @@ public final class ClientGenerationCatalog {
 		requireMutationLock();
 		Path directory = storage.generationPackDirectory(modpackId);
 		if (hasMarker(directory)) return;
-		if (hasRecordFiles(directory)) {
-			markInitialized(directory);
-			return;
-		}
 		seedExisting(modpackId);
 	}
 
@@ -523,10 +531,8 @@ public final class ClientGenerationCatalog {
 	private void seedExisting(String modpackId) throws IOException {
 		requireMutationLock();
 		Path directory = storage.generationPackDirectory(modpackId);
-		if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-			FileTrees.requireDirectory(directory, "client generation catalog");
-			if (hasRecordFiles(directory)) return;
-		}
+		boolean directoryExists = Files.exists(directory, LinkOption.NOFOLLOW_LINKS);
+		if (directoryExists) FileTrees.requireDirectory(directory, "client generation catalog");
 		ActiveState active = storage.activeState();
 		List<JournalEntry> entries = mirror.journalEntries(modpackId);
 		GenerationJsons.HeadDocumentFields head = mirror.headDocumentForCollection(modpackId);
@@ -580,10 +586,13 @@ public final class ClientGenerationCatalog {
 							contentRefs(manifest)));
 		}
 		if (seeded.isEmpty()) {
-			if (hadSource) markInitialized(directory);
+			if (hadSource || directoryExists) markInitialized(directory);
 			return;
 		}
-		for (RetainedGeneration generation : seeded.values()) writeRecordIfAbsent(generation);
+		for (RetainedGeneration generation : seeded.values()) {
+			writeRecordIfAbsent(generation);
+			seedProbe.afterRecord(generation);
+		}
 		markInitialized(directory);
 	}
 
@@ -680,7 +689,6 @@ public final class ClientGenerationCatalog {
 		}
 		FileTrees.createManagedDirectory(file.getParent(), "client generation catalog");
 		DurableFiles.writeAtomic(file, bytes);
-		markInitialized(file.getParent());
 	}
 
 	private static ClientStorageJsons.RetainedGenerationFields toFields(RetainedGeneration generation) {
