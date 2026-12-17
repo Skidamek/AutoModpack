@@ -76,6 +76,7 @@ public class SecretsStore {
 		private volatile FileStamp stamp = FileStamp.ABSENT;
 		private volatile ScheduledExecutorService refresher;
 		private volatile boolean stopped;
+		private boolean ioFailing;
 		private final Path file;
 		private final Durable.Rebuildable<SecretsFields> document;
 
@@ -87,7 +88,10 @@ public class SecretsStore {
 					reload(FileStamp.read(file));
 					return null;
 				});
-			} catch (IOException | ConfigTools.ConfigException e) {
+			} catch (IOException e) {
+				ioFailed(e);
+			} catch (RuntimeException e) {
+				secrets = Map.of();
 				LOGGER.error(
 						"Failed to read the shared host secrets, every host secret stays rejected until the document is readable",
 						e);
@@ -165,18 +169,49 @@ public class SecretsStore {
 
 		/** One refresh pass: stat first, and only take the file lock and read when the document actually changed. */
 		synchronized void refresh() {
+			FileStamp current;
 			try {
-				if (stamp.matches(FileStamp.read(file))) return;
+				current = FileStamp.read(file);
+			} catch (IOException e) {
+				ioFailed(e);
+				return;
+			}
+			if (stamp.matches(current)) {
+				ioFailing = false;
+				return;
+			}
+			if (current.equals(FileStamp.ABSENT)) {
+				stamp = current;
+				secrets = Map.of();
+				ioFailing = false;
+				return;
+			}
+			try {
 				FileLocks.withLock(document.lockPath(), () -> {
 					reload(FileStamp.read(file));
 					return null;
 				});
-			} catch (IOException | RuntimeException e) {
+			} catch (IOException e) {
+				// Leave the stamp stale so the next tick retries an unreadable document instead of latching on its failed read.
+				ioFailed(e);
+			} catch (RuntimeException e) {
 				secrets = Map.of();
+				stamp = current;
+				ioFailing = false;
 				LOGGER.error(
 						"Failed to refresh the shared host secrets, every host secret stays rejected until the document is readable",
 						e);
 			}
+		}
+
+		private void ioFailed(IOException failure) {
+			secrets = Map.of();
+			stamp = FileStamp.ABSENT;
+			if (ioFailing) return;
+			ioFailing = true;
+			LOGGER.error(
+					"Failed to refresh the shared host secrets, every host secret stays rejected until the document is readable",
+					failure);
 		}
 
 		/** Applies one change under the file lock and republishes the secrets; false leaves the file untouched. */
@@ -187,22 +222,20 @@ public class SecretsStore {
 				write(fresh);
 				secrets = Map.copyOf(fresh);
 				stamp = FileStamp.read(file);
+				ioFailing = false;
 				return null;
 			});
 		}
 
-		private void reload(FileStamp current) {
+		private void reload(FileStamp current) throws IOException {
+			Map<String, IssuedSecret> fresh = current.equals(FileStamp.ABSENT) ? Map.of() : readSecrets();
 			stamp = current;
-			secrets = current.equals(FileStamp.ABSENT) ? Map.of() : Map.copyOf(readSecrets());
+			secrets = current.equals(FileStamp.ABSENT) ? Map.of() : Map.copyOf(fresh);
+			ioFailing = false;
 		}
 
-		private Map<String, IssuedSecret> readSecrets() {
-			try {
-				return new ConcurrentHashMap<>(
-						document.readUnlocked().map(fields -> fields.secrets).orElseGet(Map::of));
-			} catch (IOException e) {
-				throw new ConfigTools.ConfigException("Failed to read " + DESCRIPTION, e);
-			}
+		private Map<String, IssuedSecret> readSecrets() throws IOException {
+			return new ConcurrentHashMap<>(document.readUnlocked().map(fields -> fields.secrets).orElseGet(Map::of));
 		}
 
 		private void write(Map<String, IssuedSecret> secrets) throws IOException {

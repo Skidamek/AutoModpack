@@ -24,6 +24,7 @@ public final class ProvisioningSecretStore {
 	// Guarded by the class lock, together with the refresher and the non-volatile fields below.
 	private static boolean inMemory;
 	private static FileStamp stamp = FileStamp.ABSENT;
+	private static boolean ioFailing;
 	private static ScheduledExecutorService refresher;
 
 	private ProvisioningSecretStore() {}
@@ -39,12 +40,19 @@ public final class ProvisioningSecretStore {
 
 	private static synchronized void initialize() {
 		if (loaded) return;
-		FileStamp current = readStamp();
-		String value = current.equals(FileStamp.ABSENT) ? null : readFile();
+		FileStamp current;
+		String value;
+		try {
+			current = FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
+			value = current.equals(FileStamp.ABSENT) ? null : readFile();
+		} catch (IOException e) {
+			throw new ConfigTools.ConfigException("Failed to read provisioning secret", e);
+		}
 		cached = value;
 		stamp = current;
 		loaded = true;
 		inMemory = false;
+		ioFailing = false;
 		startRefresher();
 	}
 
@@ -54,7 +62,11 @@ public final class ProvisioningSecretStore {
 		if (cached != null) return cached;
 		cached = Secrets.generateSecret().secret();
 		writeFile(PROVISIONING_SECRET_FILE, cached);
-		stamp = readStamp();
+		try {
+			stamp = FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
+		} catch (IOException e) {
+			stamp = FileStamp.ABSENT;
+		}
 		inMemory = false;
 		startRefresher();
 		return cached;
@@ -64,7 +76,12 @@ public final class ProvisioningSecretStore {
 	public static synchronized String ensure(Path file) {
 		Path normalized = file.toAbsolutePath().normalize();
 		if (normalized.equals(PROVISIONING_SECRET_FILE.toAbsolutePath().normalize())) return ensure();
-		String existing = readFile(normalized);
+		String existing;
+		try {
+			existing = readFile(normalized);
+		} catch (IOException e) {
+			throw new ConfigTools.ConfigException("Failed to read provisioning secret", e);
+		}
 		if (existing != null) return existing;
 		String generated = Secrets.generateSecret().secret();
 		writeFile(normalized, generated);
@@ -90,17 +107,49 @@ public final class ProvisioningSecretStore {
 	/** One refresh pass: stat first, and only read the file when its stamp actually changed. Deletions revoke; creations appear. */
 	static synchronized void refresh() {
 		if (!loaded || inMemory) return;
-		FileStamp current = readStamp();
-		if (current.matches(stamp)) return;
-		stamp = current;
-		cached = null;
-		if (current.equals(FileStamp.ABSENT)) return;
+		FileStamp current;
 		try {
-			cached = readFile();
+			current = FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
+		} catch (IOException e) {
+			ioFailed(e);
+			return;
+		}
+		if (current.matches(stamp)) {
+			ioFailing = false;
+			return;
+		}
+		if (current.equals(FileStamp.ABSENT)) {
+			stamp = current;
+			cached = null;
+			ioFailing = false;
+			return;
+		}
+		String value;
+		try {
+			value = readFile();
+		} catch (IOException e) {
+			// Leave the stamp stale so the next tick retries an unreadable file instead of latching on its failed read.
+			ioFailed(e);
+			return;
 		} catch (RuntimeException e) {
 			// A bad rotation must revoke, not keep the previous secret alive; the next file change retries the read.
+			stamp = current;
+			cached = null;
+			ioFailing = false;
 			LOGGER.error("Failed to refresh the provisioning secret; it stays rejected until the file is fixed", e);
+			return;
 		}
+		stamp = current;
+		cached = value;
+		ioFailing = false;
+	}
+
+	private static void ioFailed(IOException failure) {
+		cached = null;
+		stamp = FileStamp.ABSENT;
+		if (ioFailing) return;
+		ioFailing = true;
+		LOGGER.error("Failed to read the provisioning secret; it stays rejected until it is readable", failure);
 	}
 
 	private static void startRefresher() {
@@ -115,31 +164,17 @@ public final class ProvisioningSecretStore {
 		if (executor != null) executor.shutdownNow();
 	}
 
-	private static FileStamp readStamp() {
-		try {
-			return FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
-		} catch (IOException e) {
-			LOGGER.error("Failed to inspect the provisioning secret; it stays rejected until it is readable", e);
-			return FileStamp.ABSENT;
-		}
-	}
-
-	private static String readFile() {
+	private static String readFile() throws IOException {
 		return readFile(PROVISIONING_SECRET_FILE);
 	}
 
-	private static String readFile(Path file) {
+	private static String readFile(Path file) throws IOException {
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new ConfigTools.ConfigException(
 					"Provisioning secret is not a regular file: " + file.toAbsolutePath().normalize());
 		}
-		String value;
-		try {
-			value = Files.readString(file, StandardCharsets.UTF_8).trim();
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to read provisioning secret", e);
-		}
+		String value = Files.readString(file, StandardCharsets.UTF_8).trim();
 		if (value.isEmpty()) return null;
 		try {
 			return Secrets.normalizeProvisioningSecret(value);
