@@ -37,6 +37,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -583,6 +584,8 @@ class TrustTest {
 	private record Served(byte[] body, long delayMillis, WireCodec encoding) {}
 
 	private final Map<String, Served> served = new ConcurrentHashMap<>();
+	private final AtomicLong revocationRequests = new AtomicLong();
+	private volatile CountDownLatch holdRevocation;
 	private HttpServer revocationServer;
 	private static KeyPair caKeys;
 	private static X509Certificate ca;
@@ -594,6 +597,15 @@ class TrustTest {
 		revocationServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		revocationServer.setExecutor(Executors.newCachedThreadPool());
 		revocationServer.createContext("/", exchange -> {
+			revocationRequests.incrementAndGet();
+			CountDownLatch hold = holdRevocation;
+			if (hold != null) {
+				try {
+					hold.await(10, TimeUnit.SECONDS);
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+				}
+			}
 			Served answer = served.get(exchange.getRequestURI().getPath());
 			try {
 				if (answer != null && answer.delayMillis() > 0) Thread.sleep(answer.delayMillis());
@@ -628,6 +640,34 @@ class TrustTest {
 		serve(HTTP, crl(caKeys, Instant.now().plusSeconds(3600), null, revoked.getSerialNumber()));
 		assertEquals(Status.REVOKED, check(revoked, new FetchCache(null)));
 		assertEquals(Status.GOOD, check(good, new FetchCache(null)));
+	}
+
+	@Test
+	void concurrentLeavesSharingOneCrlUrlEachKeepTheirOwnVerdict() throws Exception {
+		X509Certificate revoked = leaf(HTTP);
+		X509Certificate good = leaf(HTTP);
+		serve(HTTP, crl(caKeys, Instant.now().plusSeconds(3600), null, revoked.getSerialNumber()));
+		FetchCache cache = new FetchCache(null);
+		CountDownLatch hold = new CountDownLatch(1);
+		holdRevocation = hold;
+		try {
+			CompletableFuture<Status> revokedCheck = LeafRevocation.check(
+					revoked, new X509Certificate[]{revoked, ca}, List.of(url(HTTP), url(TLS)), cache, DEADLINE,
+					() -> {});
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+			while (revocationRequests.get() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
+			assertTrue(revocationRequests.get() > 0, "the first CRL request never reached the server");
+			CompletableFuture<Status> goodCheck = LeafRevocation.check(
+					good, new X509Certificate[]{good, ca}, List.of(url(HTTP), url(TLS)), cache, DEADLINE, () -> {});
+			hold.countDown();
+			assertEquals(Status.REVOKED, revokedCheck.get(10, TimeUnit.SECONDS));
+			assertEquals(
+					Status.GOOD, goodCheck.get(10, TimeUnit.SECONDS),
+					"a waiter sharing the CRL fetch must evaluate its own leaf, not the winner's verdict");
+		} finally {
+			hold.countDown();
+			holdRevocation = null;
+		}
 	}
 
 	@Test

@@ -44,11 +44,11 @@ public final class FetchCache {
 
 	private final Path directory;
 	private final Duration exchangeDeadline;
-	// One in-flight fetch per URL carries the body and the value its winner already parsed, so waiters never re-parse it.
+	// One in-flight fetch per URL carries the body and the value its winner's own parse produced.
 	private final Map<String, CompletableFuture<Fetched>> inFlight = new ConcurrentHashMap<>();
 
-	/** A fetch winner: the bytes the cache keeps on disk and the parsed value every waiter shares. */
-	private record Fetched(byte[] body, Object parsed) {}
+	/** A fetch winner: the bytes the cache keeps on disk and the value {@code parse} gave them, owned by that caller only. */
+	private record Fetched(byte[] body, Function<?, ?> parse, Object parsed) {}
 
 	public FetchCache(Path directory) {
 		this(directory, HttpClientPool.EXCHANGE_DEADLINE);
@@ -72,8 +72,9 @@ public final class FetchCache {
 	 * The parsed body kept under the first URL: the disk copy while it is younger than {@link #MAX_AGE}, otherwise a
 	 * fetch that races every URL and stores the first body {@code parse} accepts, cancelling the rest. A fetch that
 	 * fails, or is still running after {@code wait}, resolves to the old copy, or null when there is none.
-	 * {@code parse} returns null, or throws, for a body it cannot use; the future never fails. Every waiter for a URL
-	 * shares the winner's parsed value, so a large feed is parsed once per fetch rather than once per caller.
+	 * {@code parse} returns null, or throws, for a body it cannot use; the future never fails. Waiters share one fetch
+	 * but each parses its body once with its own {@code parse}: a parse is caller-specific (a CRL settles one leaf), so
+	 * a waiter must never read another caller's verdict.
 	 */
 	@SuppressWarnings("unchecked")
 	public <T> CompletableFuture<T> get(List<String> urls, Function<byte[], T> parse, Duration wait) {
@@ -98,7 +99,9 @@ public final class FetchCache {
 			});
 		}
 		return fetch.copy().completeOnTimeout(null, wait.toMillis(), TimeUnit.MILLISECONDS).thenApplyAsync(fetched -> {
-			if (fetched != null) return (T) fetched.parsed();
+			if (fetched != null && fetched.parse() == parse) return (T) fetched.parsed();
+			T own = fetched == null ? null : parseQuietly(fetched.body(), parse);
+			if (own != null) return own;
 			return parseQuietly(file == null ? null : read(file), parse);
 		}, FETCHES);
 	}
@@ -146,7 +149,7 @@ public final class FetchCache {
 			if (response.statusCode() < 200 || response.statusCode() >= 300) return "HTTP " + response.statusCode();
 			T parsed = parseQuietly(response.body(), parse);
 			if (parsed == null) return "an unusable body";
-			winner.complete(new Fetched(response.body(), parsed));
+			winner.complete(new Fetched(response.body(), parse, parsed));
 			return null;
 		} catch (IOException | RuntimeException e) {
 			return e.toString();
