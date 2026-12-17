@@ -137,7 +137,7 @@ public final class ClientObjectStore {
 		}
 	}
 
-	/** A deterministic receipt for client CAS health; the counts are the storage screen's verify line. */
+	/** A deterministic receipt for client CAS health: totals for the storage bar, reference counts for collection checks. */
 	public record StorageReport(
 			long objectCount,
 			long objectBytes,

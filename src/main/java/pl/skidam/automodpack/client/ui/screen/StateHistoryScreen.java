@@ -75,7 +75,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private int autoPruneDays;
 	private StorageReport storageReport;
 	private String storageFeedback;
-	private boolean storageFeedbackWarn;
 	private int detailsTop;
 	private String resultKey;
 	private Map<String, String> packNames = Map.of();
@@ -106,9 +105,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 						isArmed(Step.COMPACT) ? "automodpack.storage.confirmArmedShort"
 								: "automodpack.storage.cleanupShort"),
 				!isBusy() && !loading, this::compactPressed, VersionedText.text("automodpack.storage.removes"));
-		rightX = addStorageControl(
-				rightX, controlY, 46, VersionedText.text("automodpack.storage.verifyShort"), !isBusy() && !loading,
-				this::verifyStorage, null);
 		addStorageControl(
 				rightX, controlY, 82,
 				VersionedText.text(autoPrune ? "automodpack.storage.autoPruneOn" : "automodpack.storage.autoPruneOff"),
@@ -168,18 +164,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		super.rebuild();
 	}
 
-	private void verifyStorage() {
-		runStorageWork(controller.workspace()::inspectStorage, report -> {
-			storageReport = report;
-			boolean issues = report.missingReferencedObjectCount() > 0 || report.invalidReferencedObjectCount() > 0;
-			storageFeedbackWarn = issues;
-			storageFeedback = VersionedText.str(
-					"automodpack.storage.verifySummary", report.validReferencedObjectCount(),
-					report.referencedObjectCount(),
-					report.missingReferencedObjectCount() + report.invalidReferencedObjectCount());
-		});
-	}
-
 	private void compactPressed() {
 		if (isBusy() || isScreenClosed()) return;
 		if (!confirm(Step.COMPACT)) {
@@ -192,7 +176,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 					long freed = compacted.getKey().collection().deletedObjectBytes()
 							+ compacted.getKey().collection().deletedStagingBytes();
 					storageReport = compacted.getValue();
-					storageFeedbackWarn = false;
 					storageFeedback = VersionedText
 							.str("automodpack.storage.cleanedSummary", UiFormat.formatSize(freed));
 					loading = true;
@@ -706,7 +689,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			barColor = ChatFormatting.YELLOW;
 		} else if (storageFeedback != null) {
 			barText = storageFeedback;
-			barColor = storageFeedbackWarn ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
+			barColor = ChatFormatting.GREEN;
 		} else if (storageReport != null) {
 			barText = VersionedText.str(
 					"automodpack.storage.barSummary", UiFormat.formatSize(storageReport.objectBytes()),
