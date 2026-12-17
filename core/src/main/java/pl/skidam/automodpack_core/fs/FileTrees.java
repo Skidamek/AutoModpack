@@ -360,7 +360,12 @@ public final class FileTrees {
 		});
 	}
 
-	/** Removes empty parent directories without removing the retained root. If a directory cannot be removed, stop. */
+	/**
+	 * Removes empty parent directories without removing the retained root. Cleanup stops at the retained root, at a
+	 * redirecting link (a root someone else owns, never deleted or traversed), and at the first directory that is not
+	 * empty or cannot be removed; a missing ancestor is skipped. A genuinely non-directory ancestor violates the contract
+	 * that {@code removedPath} named a child beneath it and throws.
+	 */
 	public static void pruneEmptyAncestors(Path removedPath, Path retainedRoot) throws IOException {
 		Path root = retainedRoot.toAbsolutePath().normalize();
 		Path removed = removedPath.toAbsolutePath().normalize();
@@ -370,7 +375,8 @@ public final class FileTrees {
 		for (Path directory = removed.getParent(); directory != null
 				&& !directory.equals(root); directory = directory.getParent()) {
 			if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) continue;
-			if (isRedirectingLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+			if (isRedirectingLink(directory)) return;
+			if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
 				throw new IOException("Empty-directory cleanup found a non-directory ancestor: " + directory);
 			}
 			try {

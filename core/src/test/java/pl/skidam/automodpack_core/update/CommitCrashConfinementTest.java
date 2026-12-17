@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -79,6 +80,47 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 		assertTrue(refused.getMessage().contains("contains a symbolic link: " + config), refused.getMessage());
 		assertTrue(Files.isSymbolicLink(config));
 		assertFalse(Files.exists(outside.resolve("b.toml")));
+	}
+
+	@Test
+	void aGameDirDeleteThroughARelocatedModsDirectoryCompletes() throws Exception {
+		ClientStorage storage = storage();
+		Path mods = storage.modsDirectory();
+		Path relocatedMods = Files.createDirectories(temporaryDirectory.resolve("relocated-mods"));
+		Files.delete(mods);
+		try {
+			Files.createSymbolicLink(mods, relocatedMods);
+		} catch (IOException | UnsupportedOperationException e) {
+			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
+		}
+		byte[] kept = bytes("kept");
+		String keptHash = store(storage, kept);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/kept.jar", "mods", false, keptHash, kept.length);
+		byte[] dropped = bytes("dropped");
+		Path droppedFile = Files.write(relocatedMods.resolve("dropped.jar"), dropped);
+		UpdatePlan plan = UpdateTestFixtures.plan(
+				target, List
+						.of(
+								PlanRows.operation(
+										Root.PROJECTION, "mods/kept.jar", OperationType.INSTALL_OBJECT, keptHash,
+										kept.length, null),
+								PlanRows.operation(
+										Root.GAME_DIR, "mods/dropped.jar", OperationType.DELETE, null, -1,
+										HashUtils.sha1(dropped)))
+						.stream()
+						.sorted(FileEdit.ORDER)
+						.toList(),
+				List.of(
+						PlanRows.projected(Root.PROJECTION, "mods/kept.jar", true, keptHash, kept.length),
+						PlanRows.projected(Root.GAME_DIR, "mods/dropped.jar", false, null, -1)));
+
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
+
+		assertFalse(Files.exists(droppedFile));
+		assertTrue(Files.isSymbolicLink(mods), "the commit must keep the player's mods redirect");
+		assertTrue(Files.isDirectory(relocatedMods), "the commit must keep the redirect target");
+		assertTrue(FileIntegrity.matches(storage.activePath("mods/kept.jar"), kept.length, keptHash));
 	}
 
 	@Test

@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.fs;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -7,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -151,6 +153,25 @@ class FileTreesTest {
 		IOException inner = assertThrows(
 				IOException.class, () -> relocated.resolve("mods/nested/nested.jar", "Pack path"));
 		assertEquals("Pack path contains a symbolic link: " + game.resolve("mods/nested"), inner.getMessage());
+	}
+
+	@Test
+	void pruningEmptyAncestorsStopsAtARedirectedAncestor() throws IOException {
+		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
+		Path relocatedMods = Files.createDirectories(temporaryDirectory.resolve("relocated-mods"));
+		Path mods = game.resolve("mods");
+		try {
+			Files.createSymbolicLink(mods, relocatedMods);
+		} catch (IOException | UnsupportedOperationException e) {
+			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
+		}
+		Path dropped = Files.writeString(mods.resolve("generated.jar"), "generated", StandardCharsets.UTF_8);
+		assertTrue(Files.deleteIfExists(dropped));
+
+		assertDoesNotThrow(() -> FileTrees.pruneEmptyAncestors(dropped, game));
+
+		assertTrue(Files.isSymbolicLink(mods), "empty-directory cleanup must keep the player's mods redirect");
+		assertTrue(Files.isDirectory(relocatedMods), "empty-directory cleanup must keep the redirect target");
 	}
 
 	@Test

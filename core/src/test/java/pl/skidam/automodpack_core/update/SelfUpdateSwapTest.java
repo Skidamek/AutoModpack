@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -66,6 +67,39 @@ class SelfUpdateSwapTest {
 		// A boot after a completed swap finds no record and changes nothing.
 		SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation());
 		assertTrue(FileIntegrity.matches(target, replacement.length, replacementHash));
+	}
+
+	@Test
+	void recoveryRetiresTheCurrentJarThroughARelocatedModsDirectory() throws Exception {
+		ClientStorage storage = storage();
+		Path mods = storage.modsDirectory();
+		Path relocatedMods = Files.createDirectories(temporaryDirectory.resolve("relocated-mods"));
+		Files.delete(mods);
+		try {
+			Files.createSymbolicLink(mods, relocatedMods);
+		} catch (IOException | UnsupportedOperationException e) {
+			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
+		}
+		Path current = Files.writeString(mods.resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path target = mods.resolve("automodpack-new.jar");
+		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
+		String replacementHash = store(storage, replacement);
+		String currentHash = HashUtils.getHash(current);
+		writeRecord(
+				storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length,
+				currentHash);
+
+		assertEquals(
+				SelfUpdateSwap.Recovery.COMPLETE,
+				SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation()));
+
+		assertFalse(Files.exists(relocatedMods.resolve("automodpack-old.jar")));
+		assertTrue(
+				FileIntegrity
+						.matches(relocatedMods.resolve("automodpack-new.jar"), replacement.length, replacementHash));
+		assertTrue(Files.isSymbolicLink(mods), "self-update recovery must keep the player's mods redirect");
+		assertTrue(Files.isDirectory(relocatedMods), "self-update recovery must keep the redirect target");
+		assertFalse(Files.exists(recordFile(storage)));
 	}
 
 	@Test
