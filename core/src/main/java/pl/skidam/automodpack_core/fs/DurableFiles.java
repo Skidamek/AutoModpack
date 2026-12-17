@@ -5,6 +5,8 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -57,6 +59,23 @@ public final class DurableFiles {
 		UNIQUE_DOCUMENTS.add(Objects.requireNonNull(file, "file").toAbsolutePath().normalize());
 	}
 
+	/** Outcome of one hard-link attempt; callers handle {@link #EXISTS} and {@link #UNSUPPORTED} explicitly. */
+	public enum LinkOutcome {
+		LINKED, EXISTS, UNSUPPORTED
+	}
+
+	/** One hard-link attempt; an existing name or any filesystem refusal is returned so the caller owns its fallback. */
+	public static LinkOutcome tryHardLink(Path link, Path target) throws IOException {
+		try {
+			Files.createLink(link, target);
+			return LinkOutcome.LINKED;
+		} catch (FileAlreadyExistsException exists) {
+			return LinkOutcome.EXISTS;
+		} catch (UnsupportedOperationException | FileSystemException unsupported) {
+			return LinkOutcome.UNSUPPORTED;
+		}
+	}
+
 	/**
 	 * Replaces one file with a same-filesystem temporary. Atomic rename is the primary path; on a filesystem without
 	 * it, the plain fallback publishes the caller-synced temporary with a normal move plus a parent directory force.
@@ -65,8 +84,25 @@ public final class DurableFiles {
 	public static void replace(Path temporary, Path target) throws IOException {
 		try {
 			replaceAtomically(temporary, target);
-		} catch (AtomicMoveNotSupportedException e) {
+		} catch (AtomicMoveNotSupportedException | UnsupportedOperationException e) {
 			replaceWithoutAtomicRename(temporary, target, e);
+		}
+	}
+
+	/**
+	 * Moves {@code temporary} to {@code target} without replacing an existing entry. Atomic rename is the primary path;
+	 * on a filesystem without it, falls back to a plain move and propagates {@link FileAlreadyExistsException}.
+	 */
+	public static void moveCreateOnly(Path temporary, Path target) throws IOException {
+		try {
+			move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+		} catch (AtomicMoveNotSupportedException | UnsupportedOperationException atomicMoveFailure) {
+			try {
+				move(temporary, target);
+			} catch (IOException e) {
+				e.addSuppressed(atomicMoveFailure);
+				throw e;
+			}
 		}
 	}
 
@@ -82,8 +118,7 @@ public final class DurableFiles {
 	}
 
 	/** The caller must have forced the temporary to stable storage; this publishes it and forces the directory entry. */
-	static void replaceWithoutAtomicRename(Path temporary, Path target, AtomicMoveNotSupportedException cause)
-			throws IOException {
+	static void replaceWithoutAtomicRename(Path temporary, Path target, Exception cause) throws IOException {
 		if (NON_ATOMIC_RENAME_WARNED.compareAndSet(false, true)) {
 			LOGGER.warn(
 					"The filesystem hosting {} lacks atomic rename; falling back to plain moves for durable replacement, where a power cut can lose the newest file but never corrupts the previous one",

@@ -23,6 +23,7 @@ import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -118,7 +119,9 @@ final class ActiveProjection {
 		};
 	}
 
-	private static final Linker HARD_LINK = hardLinker(Files::createLink);
+	private static final Linker HARD_LINK = (
+			link,
+			source) -> DurableFiles.tryHardLink(link, source) == DurableFiles.LinkOutcome.LINKED;
 
 	/**
 	 * Test seam: whether deleting a projection file restores the seal on the CAS inode it shares. Only NTFS shares the

@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -275,13 +274,13 @@ public final class VerifiedFileTransfer {
 		FileCache.FileFingerprint proven = proveLinkedSource(request, source, expectedSize, expectedSha1);
 
 		if (request.collision() == Collision.KEEP_EXISTING) {
-			LinkOutcome direct = tryLink(target, source);
-			if (direct == LinkOutcome.LINKED) {
+			DurableFiles.LinkOutcome direct = DurableFiles.tryHardLink(target, source);
+			if (direct == DurableFiles.LinkOutcome.LINKED) {
 				if (immutable) ImmutableFiles.protect(target);
 				finish(request, target, parent, expectedSha1);
 				return new Publication(true, proven, parent);
 			}
-			if (direct == LinkOutcome.EXISTS) {
+			if (direct == DurableFiles.LinkOutcome.EXISTS) {
 				if (!targetMatches(request, target, expectedSize, expectedSha1, immutable)) {
 					throw new IOException("Refusing to overwrite a different file at " + target);
 				}
@@ -291,7 +290,7 @@ public final class VerifiedFileTransfer {
 			return publishCreateOnlyCopy(source, target, parent, expectedSize, expectedSha1, request, immutable);
 		}
 
-		if (tryLink(target, source) == LinkOutcome.LINKED) {
+		if (DurableFiles.tryHardLink(target, source) == DurableFiles.LinkOutcome.LINKED) {
 			if (immutable) ImmutableFiles.protect(target);
 			finish(request, target, parent, expectedSha1);
 			return new Publication(true, proven, parent);
@@ -301,7 +300,7 @@ public final class VerifiedFileTransfer {
 				.resolve("." + target.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
 		boolean published = false;
 		try {
-			boolean linked = tryLink(temporary, source) == LinkOutcome.LINKED;
+			boolean linked = DurableFiles.tryHardLink(temporary, source) == DurableFiles.LinkOutcome.LINKED;
 			if (!linked) {
 				copyNamedOrHashed(source, temporary, expectedSize, expectedSha1, request.cache(), true);
 				FileTrees.forceFile(temporary);
@@ -483,25 +482,9 @@ public final class VerifiedFileTransfer {
 		if (request.durability() == Durability.INLINE) record(request.cache(), target, expectedSha1);
 	}
 
-	/** One hard-link attempt; an existing name and any filesystem refusal are reported to the caller's fallback. */
-	private static LinkOutcome tryLink(Path link, Path source) throws IOException {
-		try {
-			Files.createLink(link, source);
-			return LinkOutcome.LINKED;
-		} catch (FileAlreadyExistsException exists) {
-			return LinkOutcome.EXISTS;
-		} catch (UnsupportedOperationException | FileSystemException unsupportedLink) {
-			return LinkOutcome.UNSUPPORTED;
-		}
-	}
-
-	private enum LinkOutcome {
-		LINKED, EXISTS, UNSUPPORTED
-	}
-
 	/**
 	 * Publishes a private temporary without replacing an existing target. A link creates the name atomically; where the
-	 * filesystem refuses links, one publication lock serializes the atomic move so two writers cannot both win.
+	 * filesystem refuses links, one publication lock serializes the move so two writers cannot both win.
 	 */
 	private static boolean publishCreateOnly(
 			Path temporary,
@@ -510,13 +493,13 @@ public final class VerifiedFileTransfer {
 			long expectedSize,
 			String expectedSha1,
 			FileCache cache) throws IOException {
-		LinkOutcome outcome = tryLink(target, temporary);
-		if (outcome == LinkOutcome.LINKED) {
+		DurableFiles.LinkOutcome outcome = DurableFiles.tryHardLink(target, temporary);
+		if (outcome == DurableFiles.LinkOutcome.LINKED) {
 			// The link owns the inode now; drop this directory entry while the inode is still unprotected.
 			Files.deleteIfExists(temporary);
 			return true;
 		}
-		if (outcome == LinkOutcome.EXISTS) {
+		if (outcome == DurableFiles.LinkOutcome.EXISTS) {
 			if (!matchesExpected(target, expectedSize, expectedSha1, cache)) {
 				throw new IOException("Refusing to overwrite a different file at " + target);
 			}
@@ -541,7 +524,7 @@ public final class VerifiedFileTransfer {
 				return false;
 			}
 			try {
-				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+				DurableFiles.moveCreateOnly(temporary, target);
 				return true;
 			} catch (FileAlreadyExistsException exists) {
 				if (!matchesExpected(target, expectedSize, expectedSha1, cache)) {

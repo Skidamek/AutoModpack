@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.host;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -17,6 +16,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.modpack.Refusal;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -196,11 +196,7 @@ public final class HttpExporter {
 	}
 
 	private static void publish(Path temporary, Path destination) throws IOException {
-		try {
-			Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-		} catch (AtomicMoveNotSupportedException e) {
-			Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
-		}
+		DurableFiles.replace(temporary, destination);
 	}
 
 	/** head/journal: served beside the content-addressed objects, exported to the target root, never pruned. The waiting track is an object like any other. */

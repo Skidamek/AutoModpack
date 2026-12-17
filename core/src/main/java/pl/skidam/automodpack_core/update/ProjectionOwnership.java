@@ -317,10 +317,11 @@ public final class ProjectionOwnership {
 		Path temporary = file.resolveSibling("." + file.getFileName() + DurableFiles.TEMPORARY_SUFFIX);
 		try {
 			Files.deleteIfExists(temporary);
-			Files.createLink(temporary, object);
-		} catch (IOException | UnsupportedOperationException unsupported) {
-			return unsupported instanceof IOException failure ? failure
-					: new IOException("This filesystem cannot create hard links", unsupported);
+			if (DurableFiles.tryHardLink(temporary, object) != DurableFiles.LinkOutcome.LINKED) {
+				return new IOException("This filesystem cannot create hard links between store and projection");
+			}
+		} catch (IOException failure) {
+			return failure;
 		}
 		try {
 			DurableFiles.replace(temporary, file);

@@ -11,7 +11,6 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -22,6 +21,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import net.minecraft.client.Minecraft;
+
+import pl.skidam.automodpack_core.fs.DurableFiles;
 
 /** Socket and file transport between the autotest harness and the in-game bridge. */
 final class AutoTestTransport {
@@ -215,16 +216,10 @@ final class AutoTestTransport {
 		IOException last = null;
 		for (int attempt = 0; attempt < FILE_MOVE_RETRIES; attempt++) {
 			try {
-				Files.move(t, p, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+				DurableFiles.replace(t, p);
 				return;
 			} catch (IOException e) {
 				last = e;
-				try {
-					Files.move(t, p, StandardCopyOption.REPLACE_EXISTING);
-					return;
-				} catch (IOException retryable) {
-					last = retryable;
-				}
 				try {
 					Thread.sleep(25);
 				} catch (InterruptedException interrupted) {

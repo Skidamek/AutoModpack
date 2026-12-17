@@ -165,8 +165,49 @@ tasks.register("checkNoFullyQualifiedNames") {
 	}
 }
 
+tasks.register("checkNoBareFsOps") {
+	group = "verification"
+	description = "Fails on bare Files.createLink, ATOMIC_MOVE, or setPosixFilePermissions outside automodpack_core/fs."
+	doLast {
+		val bareFsOp =
+			Regex(
+				"""\b(?:Files\.createLink\s*\(|StandardCopyOption\.ATOMIC_MOVE\b|Files\.setPosixFilePermissions\s*\()""",
+			)
+		val violations = mutableListOf<String>()
+		for (root in listOf("src/main/java", "core/src/main/java", "loader")) {
+			fileTree(root) { include("**/*.java") }.visit {
+				if (isDirectory) return@visit
+				val normalized = path.replace('\\', '/')
+				if (normalized.contains("/versions/") || normalized.contains("pl/skidam/automodpack_core/fs/")) {
+					return@visit
+				}
+				file.readLines().forEachIndexed { idx, line ->
+					val code = line.substringBefore("//")
+					if (!code.trimStart().startsWith("*") && bareFsOp.containsMatchIn(code)) {
+						violations.add("$path:${idx + 1}: ${line.trim()}")
+					}
+				}
+			}
+		}
+		if (violations.isNotEmpty()) {
+			throw GradleException(
+				"Bare OS/FS primitives (Files.createLink, ATOMIC_MOVE, setPosixFilePermissions) are forbidden outside automodpack_core/fs:\n" +
+					violations.sorted().joinToString("\n"),
+			)
+		}
+	}
+}
+
 tasks.register("checkGuards") {
 	group = "verification"
 	description = "Runs every repo-wide source guard."
-	dependsOn("checkNoFullyQualifiedNames", "checkNoBareGson", "checkNoDirectClientStoreInUi", "checkNoEmDashes", "checkJUnitOnlyInCore", "checkJavaStyle")
+	dependsOn(
+		"checkNoFullyQualifiedNames",
+		"checkNoBareGson",
+		"checkNoBareFsOps",
+		"checkNoDirectClientStoreInUi",
+		"checkNoEmDashes",
+		"checkJUnitOnlyInCore",
+		"checkJavaStyle",
+	)
 }

@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.fs;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileSystemException;
 import java.nio.file.FileVisitResult;
@@ -10,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
@@ -34,16 +32,7 @@ public final class FileTrees {
 		if (sourceParent == null || targetParent == null) {
 			throw new IOException("Directory move requires concrete parent directories");
 		}
-		try {
-			Files.move(sourceDirectory, targetDirectory, StandardCopyOption.ATOMIC_MOVE);
-		} catch (AtomicMoveNotSupportedException | UnsupportedOperationException atomicMoveFailure) {
-			try {
-				Files.move(sourceDirectory, targetDirectory);
-			} catch (IOException e) {
-				e.addSuppressed(atomicMoveFailure);
-				throw e;
-			}
-		}
+		DurableFiles.moveCreateOnly(sourceDirectory, targetDirectory);
 		forceDirectory(sourceParent);
 		if (!sourceParent.equals(targetParent)) forceDirectory(targetParent);
 	}
@@ -77,9 +66,8 @@ public final class FileTrees {
 		}
 		Path link = targetDirectory.resolve(probe.getFileName() + ".link");
 		try {
-			Files.createLink(link, probe);
-			return true;
-		} catch (UnsupportedOperationException | IOException e) {
+			return DurableFiles.tryHardLink(link, probe) == DurableFiles.LinkOutcome.LINKED;
+		} catch (IOException e) {
 			return false;
 		} finally {
 			try {
