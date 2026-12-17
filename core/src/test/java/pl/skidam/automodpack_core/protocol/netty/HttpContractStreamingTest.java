@@ -41,6 +41,7 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		String hash = HashUtils.sha1(body);
 		NettyServer pipelineServer = serverWithObject(hash, object, body.length);
 		HoldableChannel channel = holdableChannel(pipelineServer, "/objects/" + hash);
+		assertFalse(channel.config().isAutoRead(), "socket reads pause while the streaming drain is held");
 		channel.writeInbound(Unpooled.wrappedBuffer(request("/journal").getBytes(StandardCharsets.UTF_8)));
 		channel.runPendingTasks();
 		assertEquals(1, channel.outboundMessages().size(), "a pipelined request must be held while a body streams");

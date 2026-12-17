@@ -33,6 +33,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelConfig;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
@@ -139,6 +140,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				return;
 			}
 			if (activeStream == null) serveLoop(ctx);
+			else syncAutoRead(ctx);
 		} finally {
 			input.release();
 		}
@@ -151,8 +153,12 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 	@Override
 	public void channelWritabilityChanged(ChannelHandlerContext ctx) {
-		// Writability is the stream scheduler's tick.
-		if (activeStream != null) activeStream.pump();
+		// Writability is both the stream scheduler's tick and the request pipeline's gate.
+		syncAutoRead(ctx);
+		if (mayServe(ctx)) {
+			if (activeStream != null) activeStream.pump();
+			else serveLoop(ctx);
+		}
 		ctx.fireChannelWritabilityChanged();
 	}
 
@@ -235,7 +241,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private void serveLoop(ChannelHandlerContext ctx) {
-		while (ctx.channel().isActive() && activeStream == null && cumulation != null) {
+		while (mayServe(ctx) && activeStream == null && cumulation != null) {
 			int headerEnd = headerEnd(cumulation);
 			// The cap binds the block whether or not a terminator arrived: junk followed by a terminator must find no
 			// richer welcome than an unterminated trickle.
@@ -243,10 +249,23 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				if (headerEnd > MAX_HEADER_BLOCK_BYTES || cumulation.readableBytes() > MAX_HEADER_BLOCK_BYTES) {
 					rejectUnparseable(ctx, MAX_HEADER_BLOCK_BYTES);
 				}
-				return;
+				break;
 			}
-			if (!handleRequest(ctx, headerEnd)) return;
+			if (!handleRequest(ctx, headerEnd)) break;
 		}
+		syncAutoRead(ctx);
+	}
+
+	/** The one backpressure gate: parsing, serving, and socket reads all stop while the outbound queue is backed up. */
+	private static boolean mayServe(ChannelHandlerContext ctx) {
+		return ctx.channel().isActive() && ctx.channel().isWritable();
+	}
+
+	/** Applies the backpressure gate to socket reads; channelWritabilityChanged resumes both reads and serving. */
+	private void syncAutoRead(ChannelHandlerContext ctx) {
+		boolean read = mayServe(ctx);
+		ChannelConfig config = ctx.channel().config();
+		if (config.isAutoRead() != read) config.setAutoRead(read);
 	}
 
 	private void rejectUnparseable(ChannelHandlerContext ctx, int capBytes) {
@@ -743,7 +762,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		private void pump() {
-			if (done || eof || reading || draining >= 2 || !ctx.channel().isWritable()) return;
+			if (done || eof || reading || draining >= 2 || !mayServe(ctx)) return;
 			reading = true;
 			long position = offset + (length - fileRemaining);
 			long remaining = fileRemaining;

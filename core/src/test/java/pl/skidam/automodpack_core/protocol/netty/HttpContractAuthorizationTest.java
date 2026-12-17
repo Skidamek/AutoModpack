@@ -181,7 +181,6 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 		};
 		HoldableChannel channel = new HoldableChannel(new HttpContractHandler(objectServer, Runnable::run, false));
 		channels.add(channel);
-		channel.writable = false;
 		channel.writeInbound(
 				Unpooled.copiedBuffer(
 						request("/objects/" + hash, "Authorization: Bearer " + BEARER), StandardCharsets.UTF_8));

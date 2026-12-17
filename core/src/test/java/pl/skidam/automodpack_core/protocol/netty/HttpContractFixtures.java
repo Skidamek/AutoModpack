@@ -278,6 +278,7 @@ abstract class HttpContractFixtures {
 
 	static final class HoldableChannel extends EmbeddedChannel {
 		volatile boolean writable = true;
+		private boolean holdNextWrite = true;
 
 		HoldableChannel(ChannelHandler handler) {
 			super(handler);
@@ -286,6 +287,16 @@ abstract class HttpContractFixtures {
 		@Override
 		public boolean isWritable() {
 			return writable;
+		}
+
+		@Override
+		protected void handleOutboundMessage(Object msg) {
+			super.handleOutboundMessage(msg);
+			if (holdNextWrite) {
+				holdNextWrite = false;
+				writable = false;
+				pipeline().fireChannelWritabilityChanged();
+			}
 		}
 
 		void resume() {
@@ -297,7 +308,6 @@ abstract class HttpContractFixtures {
 	HoldableChannel holdableChannel(NettyServer server, String target) {
 		HoldableChannel channel = new HoldableChannel(new HttpContractHandler(server, Runnable::run, false));
 		channels.add(channel);
-		channel.writable = false;
 		channel.writeInbound(Unpooled.wrappedBuffer(request(target).getBytes(StandardCharsets.UTF_8)));
 		channel.runPendingTasks();
 		assertEquals(
