@@ -135,9 +135,40 @@ public final class InGameSession {
 						storage, keys, ClientStateJournal.Kind.SYNC_BACK, modpackId,
 						"session-settle-" + diverged.size());
 			}
-			storage.writeSessionWrites(SessionWrites.NONE);
+			storage.writeSessionWrites(owed.isEmpty() ? SessionWrites.NONE : current.retainEntries(owed));
 			return null;
 		});
+	}
+
+	/**
+	 * Before replaying an owed in-game transaction after the game has exited (either in boot recovery or the detached
+	 * helper), captures any live edits the exiting game made to owed editable files against the version it launched
+	 * with, before replay overwrites them.
+	 */
+	static void captureOwedBeforeReplay(ClientStorage storage, UpdateTransaction transaction) throws IOException {
+		SessionWrites session = storage.sessionWrites();
+		if (!session.started() || session.pack().isEmpty()) return;
+		FileCache cache = storage.identity().files;
+		OverlayCapture captures = new OverlayCapture(storage);
+		for (FileEdit operation : transaction.plan().operations()) {
+			if (operation.root() != Root.GAME_DIR) continue;
+			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
+			SessionWrites.Base base = session.launchedBase(path);
+			if (base == null) continue;
+			FileState live = observeLive(storage.gamePath(path), cache);
+			FileState destination = operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
+					: new FileState(operation.expectedHash(), operation.expectedSize(), true);
+			if (matchesState(destination, live)) continue;
+			FileState state = live == null ? ClientOverlaySnapshot.REMOVED : live;
+			captures.record(session.pack(), path, base.sha1(), base.size(), state, false);
+		}
+		captures.persist();
+	}
+
+	private static boolean matchesState(FileState expected, FileState observed) {
+		if (!expected.regularFile()) return observed == null || !observed.regularFile();
+		return observed != null && observed.regularFile() && observed.size() == expected.size()
+				&& expected.sha1().equalsIgnoreCase(observed.sha1());
 	}
 
 	private static FileState observeLive(Path live, FileCache cache) throws IOException {

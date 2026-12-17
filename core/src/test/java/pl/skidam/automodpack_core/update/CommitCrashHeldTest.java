@@ -228,6 +228,41 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	}
 
 	@Test
+	void aHeldEditableFileStillKeepsTheRunningGamesShutdownWriteWhenReplayedAtBoot() throws Exception {
+		ClientStorage storage = storage();
+		ServerGeneration installed = install(storage, 0);
+		ServerGeneration next = generation(storage, installed, 1, 1);
+		UpdatePlan plan = stackedPlan(storage, installed, next);
+		UpdateCommit inGame = HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(EDITABLE)))
+				.gameRunning(true);
+		assertInstanceOf(
+				UpdateCommit.Deferred.class,
+				inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null)));
+		assertTrue(storage.sessionWrites().started());
+
+		byte[] shutdownWrite = bytes("a1 saved on exit");
+		write(storage.gamePath(EDITABLE), shutdownWrite);
+		InGameSession.settle(storage);
+		assertTrue(storage.sessionWrites().started(), "launched bases stay until the owed transaction replays");
+
+		assertInstanceOf(
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
+		assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
+		byte[] launchedBase = bytes(EDITABLE, 0);
+		var overlay = OverlayRows.row(
+				storage, installed.target.manifest().modpackId(), EDITABLE, HashUtils.sha1(launchedBase),
+				launchedBase.length);
+		assertNotNull(overlay, "the game's exit write is kept against the launched version");
+		assertEquals(HashUtils.sha1(shutdownWrite), overlay.state().sha1());
+		byte[] targetBase = bytes(EDITABLE, 1);
+		assertNull(
+				OverlayRows.row(
+						storage, installed.target.manifest().modpackId(), EDITABLE, HashUtils.sha1(targetBase),
+						targetBase.length));
+		assertFalse(storage.sessionWrites().started());
+	}
+
+	@Test
 	void anActionReplacingAJournalWithAnOwedLivePathConvergesOntoItsOwnTarget() throws Exception {
 		ClientStorage storage = storage();
 		ServerGeneration installed = install(storage, 0);

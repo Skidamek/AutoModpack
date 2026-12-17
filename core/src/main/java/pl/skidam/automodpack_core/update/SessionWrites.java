@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.update;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 
 import pl.skidam.automodpack_core.fs.PathFold;
@@ -88,7 +89,22 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 
 	/** Whether the launched game shipped an editable version at {@code path}. */
 	public boolean launchedEditable(String path) {
-		return launched.containsKey(PathFold.key(LogicalPath.normalize(path)));
+		return launchedBase(path) != null;
+	}
+
+	/** The editable version the launched game shipped at {@code path}, or null when it shipped none. */
+	public Base launchedBase(String path) {
+		return launched.get(PathFold.key(LogicalPath.normalize(path)));
+	}
+
+	/** Keeps the launched versions and only the entries whose folded path is in {@code foldedKeys}. */
+	public SessionWrites retainEntries(Set<String> foldedKeys) {
+		if (!started) return NONE;
+		Map<String, Entry> retained = new TreeMap<>();
+		for (Entry entry : entries.values()) {
+			if (foldedKeys.contains(PathFold.key(entry.path()))) retained.put(entry.path(), entry);
+		}
+		return new SessionWrites(true, pack, launched, retained);
 	}
 
 	public Entry get(String path) {

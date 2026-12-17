@@ -556,6 +556,7 @@ public final class UpdateCommit {
 		List<Lock> owed = List.of();
 		if (!published) {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
+			if (!gameRunning.getAsBoolean()) InGameSession.captureOwedBeforeReplay(storage, transaction);
 			owed = applyOperations(transaction, current);
 			current.set(null);
 			if (gameRunning.getAsBoolean()) {
@@ -587,6 +588,9 @@ public final class UpdateCommit {
 			}
 			recordOwedOperations(transaction, List.of());
 			FileTrees.forceDirectory(storage.clientDirectory());
+			if (!gameRunning.getAsBoolean() && storage.sessionWrites().started() && storage.sessionWrites().isEmpty()) {
+				storage.writeSessionWrites(SessionWrites.NONE);
+			}
 			probe.reached(Step.FINALIZED);
 			return List.of();
 		}
@@ -600,6 +604,9 @@ public final class UpdateCommit {
 		List<Lock> held = convergeProjection(transaction);
 		if (!held.isEmpty()) return held;
 		finalizeModpackState(transaction, resolved);
+		if (!gameRunning.getAsBoolean() && storage.sessionWrites().started() && storage.sessionWrites().isEmpty()) {
+			storage.writeSessionWrites(SessionWrites.NONE);
+		}
 		probe.reached(Step.FINALIZED);
 		return List.of();
 	}
