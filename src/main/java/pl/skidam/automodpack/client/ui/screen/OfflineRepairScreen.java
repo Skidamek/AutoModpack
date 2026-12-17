@@ -137,7 +137,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 					.join("\n", wrapToWidth(this.font, String.join(", ", prepared.unownedModPaths()), 240, 8));
 			AbstractWidget keep = new CheckboxWidget(
 					this.font, checkboxX, keepCheckboxY(), x + width - checkboxX,
-					VersionedText.text("automodpack.confirm.keepExistingMods", prepared.unownedModPaths().size()),
+					UiFormat.plural(prepared.unownedModPaths().size(), "automodpack.confirm.keepExistingMods"),
 					keepUnownedMods, value -> {
 						keepUnownedMods = value;
 						rebuild();
@@ -163,9 +163,11 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	/** Where the working/receipt/update-needed line sits: under the wrapped unowned line, never above the fixed band. */
 	private int statusBandTop() {
 		if (prepared.unownedModPaths().isEmpty()) return CHOICES_Y + 12;
-		String unownedState = VersionedText.str(
-				keepUnownedMods ? "automodpack.repair.unownedKept" : "automodpack.repair.unownedArchived",
-				prepared.unownedModPaths().size());
+		String unownedState = UiFormat
+				.plural(
+						prepared.unownedModPaths().size(),
+						keepUnownedMods ? "automodpack.repair.unownedKept" : "automodpack.repair.unownedArchived")
+				.getString();
 		return CHOICES_Y + wrapToWidth(this.font, unownedState, pageWidth(), 2).size() * 11 + 1;
 	}
 
@@ -301,9 +303,11 @@ public final class OfflineRepairScreen extends VersionedScreen {
 						.withStyle(prepared.findings().isEmpty() ? ChatFormatting.GREEN : ChatFormatting.YELLOW),
 				this.width / 2, PAGE_TOP, TextColors.WHITE);
 		if (!prepared.unownedModPaths().isEmpty()) {
-			String unownedState = VersionedText.str(
-					keepUnownedMods ? "automodpack.repair.unownedKept" : "automodpack.repair.unownedArchived",
-					prepared.unownedModPaths().size());
+			String unownedState = UiFormat
+					.plural(
+							prepared.unownedModPaths().size(),
+							keepUnownedMods ? "automodpack.repair.unownedKept" : "automodpack.repair.unownedArchived")
+					.getString();
 			List<String> unownedLines = wrapToWidth(this.font, unownedState, pageWidth(), 2);
 			for (int index = 0; index < unownedLines.size(); index++) {
 				drawCenteredTextWithShadow(

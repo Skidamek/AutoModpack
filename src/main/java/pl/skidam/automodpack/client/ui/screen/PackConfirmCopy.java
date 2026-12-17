@@ -142,7 +142,7 @@ final class PackConfirmCopy {
 	}
 
 	static Component leftoverLabel(int count) {
-		return VersionedText.text("automodpack.confirm.keepExistingMods", count);
+		return UiFormat.plural(count, "automodpack.confirm.keepExistingMods");
 	}
 
 	static MutableComponent launchWritesLabel() {
