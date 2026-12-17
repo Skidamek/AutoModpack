@@ -5,8 +5,9 @@ import java.nio.file.Path;
 /**
  * The process facts every flow needs: which side this JVM is, which loader and versions it runs, where this mod's jar
  * sits, and which phase the process is in.
- * Installed once by {@link Preload}; the facts never change afterwards, so a reader cannot observe a half-seeded
- * environment. Reading the facts before the install throws instead of returning null.
+ * Installed once by the process entrypoint (Preload for a game launch, Server for a standalone host); the facts never
+ * change afterwards, so a reader cannot observe a half-seeded environment. Reading the facts before the install throws
+ * instead of returning null.
  */
 public record Environment(
 		EnvironmentType side,

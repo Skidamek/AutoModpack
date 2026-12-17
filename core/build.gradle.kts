@@ -189,6 +189,7 @@ tasks.named<ShadowJar>("shadowJar") {
 	manifest {
 		attributes(
 			"Main-Class" to "pl.skidam.automodpack_core.Server",
+			"Implementation-Version" to project.version,
 		)
 	}
 }

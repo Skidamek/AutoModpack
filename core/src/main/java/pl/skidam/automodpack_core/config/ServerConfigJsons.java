@@ -39,12 +39,13 @@ public class ServerConfigJsons {
 	}
 
 	/**
-	 * Defaults for a fresh standalone host config: no game handshake exists to provision secrets, and nothing is synced from the host directory unless the admin adds rules. Values land in the file once and are the
+	 * Defaults for a fresh standalone host config: no game handshake exists to provision secrets, no game versions exist to advertise, and nothing is synced from the host directory unless the admin adds rules. Values land in the file once and are the
 	 * admin's to change.
 	 */
 	public static ServerConfigFieldsV3 standalone() {
 		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
 		config.validateSecrets = false;
+		config.advertiseVersionsToSync = false;
 		config.modpack = ModpackFields.withStandaloneMain();
 		return config;
 	}
