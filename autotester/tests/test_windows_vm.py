@@ -117,3 +117,56 @@ def test_prepared_targets_belong_to_one_vm_session(tmp_path: Path):
 
     assert first.target_prepared("26.1-fabric") is True
     assert second.target_prepared("26.1-fabric") is False
+
+
+def test_windows_provider_recycles_session_only_after_last_case_finishes(tmp_path: Path):
+    provider = WindowsVmProvider({"windowsVm": {"dir": str(tmp_path)}})
+    target = Target(id="26.1-fabric", minecraft="26.1", loader="fabric", java=21)
+    first = provider._session
+    first.mark_target_prepared("26.1-fabric")
+
+    provider.case_started()
+    provider.case_started()
+    client_a = provider.create_client("a", target, {}, tmp_path / "case-a" / "clients" / "a", tmp_path / "artifact.jar")
+    provider.case_finished()
+    assert provider._session is first
+    assert client_a._session is first
+
+    provider.case_finished()
+    assert provider._session is not first
+    assert provider._session.target_prepared("26.1-fabric") is False
+
+    provider.case_started()
+    client_b = provider.create_client("b", target, {}, tmp_path / "case-b" / "clients" / "b", tmp_path / "artifact.jar")
+    assert client_b._session is provider._session
+    assert client_b._session is not first
+    provider.case_finished()
+
+
+def test_run_scenario_notifies_provider_case_hooks(tmp_path: Path):
+    from automodpack_autotester.harness import run_scenario_fn
+
+    events: list[str] = []
+
+    class HookProvider:
+        capabilities = None
+
+        def case_started(self) -> None:
+            events.append("started")
+
+        def case_finished(self) -> None:
+            events.append("finished")
+
+    target = Target(id="26.1-fabric", minecraft="26.1", loader="fabric", java=21)
+    result = run_scenario_fn(
+        lambda case: events.append("ran"),
+        target=target,
+        scenario_id="hook-test",
+        provider=HookProvider(),
+        settings={},
+        artifact=tmp_path / "artifact.jar",
+        out_dir=tmp_path,
+        prune_passed=False,
+    )
+    assert result.ok is True
+    assert events == ["started", "ran", "finished"]

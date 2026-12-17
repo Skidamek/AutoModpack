@@ -237,25 +237,31 @@ def run_scenario_fn(
     prune_passed: bool = True,
 ) -> CaseResult:
     started = time.monotonic()
-    case = TestCase(
-        target=target,
-        scenario_id=scenario_id,
-        provider=provider,
-        settings=settings,
-        artifact=artifact,
-        out_dir=out_dir,
-        fast_timers=fast_timers,
-        prune_passed=prune_passed,
-    )
-    passed = False
-    error: str | None = None
+    if hasattr(provider, "case_started"):
+        provider.case_started()
     try:
-        fn(case)
-        passed = True
-    except Exception as e:
-        error = f"{type(e).__name__}: {e}"
+        case = TestCase(
+            target=target,
+            scenario_id=scenario_id,
+            provider=provider,
+            settings=settings,
+            artifact=artifact,
+            out_dir=out_dir,
+            fast_timers=fast_timers,
+            prune_passed=prune_passed,
+        )
+        passed = False
+        error: str | None = None
+        try:
+            fn(case)
+            passed = True
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
+        finally:
+            case.close(passed=passed)
     finally:
-        case.close(passed=passed)
+        if hasattr(provider, "case_finished"):
+            provider.case_finished()
     return CaseResult(
         target=target.id,
         scenario=scenario_id,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 from pathlib import Path
 
 from .config import Target
@@ -18,8 +19,24 @@ class WindowsVmProvider:
 
     def __init__(self, settings: dict):
         self.vm_cfg = WindowsVmConfig.from_settings(settings)
+        self._lock = threading.Lock()
+        self._running_cases = 0
         self._session = SharedVmSession(self.vm_cfg)
         self.capabilities = Capabilities(name="windows-vm", os_family="windows", native_windows_ntfs=True, rendered_ui=False)
+
+    def case_started(self) -> None:
+        with self._lock:
+            self._running_cases += 1
+
+    def case_finished(self) -> None:
+        with self._lock:
+            self._running_cases -= 1
+            if self._running_cases == 0:
+                self._recycle_locked()
+
+    def _recycle_locked(self) -> None:
+        self._session.close()
+        self._session = SharedVmSession(self.vm_cfg)
 
     def prerequisites(self, settings: dict, targets: list[Target]) -> list[tuple[str, bool, str]]:
         kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
@@ -41,7 +58,10 @@ class WindowsVmProvider:
         return LocalServer(target, settings, server_dir, artifact, bind_ip="0.0.0.0", advertise_host="10.0.2.2")
 
     def create_client(self, name: str, target: Target, settings: dict, client_root: Path, artifact: Path) -> WindowsVmClient:
-        return WindowsVmClient(name, target, settings, client_root, artifact, self._session)
+        with self._lock:
+            session = self._session
+        return WindowsVmClient(name, target, settings, client_root, artifact, session)
 
     def close(self) -> None:
-        self._session.close()
+        with self._lock:
+            self._session.close()
