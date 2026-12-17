@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -23,16 +25,20 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -40,11 +46,16 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ActivePointer;
+import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientOverlaySnapshot;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PlanInputs;
 import pl.skidam.automodpack_core.update.PlanRows;
 import pl.skidam.automodpack_core.update.PlannedAgainst;
+import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateJournal;
@@ -164,21 +175,78 @@ class BootSelfUpdateTest {
 	}
 
 	@Test
-	void forgettingAnUnresolvableModpackTwiceLeavesExactlyOneAsideArtifactAndNoStateFile() throws Exception {
+	void forgettingAnUnresolvableModpackClearsOnlyTheActivePointerAndKeepsTheRestOfState() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
-		Files.createDirectories(storage.stateFile().getParent());
-		Files.writeString(storage.stateFile(), "{}", StandardCharsets.UTF_8);
-		MissingGenerationContentException cause = new MissingGenerationContentException("test");
+		GroupManifest activeManifest = TestPacks.manifest("active pack", "config/active.txt", "active");
+		PackDocument activeDocument = TestPacks.document(activeManifest);
+		TestPacks.stageGeneration(storage, activeDocument);
+		storage.writeActiveState(new ActivePointer(activeDocument, SelectionIntent.ofEnabled(Set.of("main"))));
 
-		BootRecovery.forgetUnresolvableModpack(storage, cause);
-		BootRecovery.forgetUnresolvableModpack(storage, cause);
+		String otherPack = "def5678";
+		SelectionIntent otherSelection = SelectionIntent.ofEnabled(Set.of("main"));
+		storage.selections().put(otherPack, otherSelection);
+		byte[] editBytes = "player edit".getBytes(StandardCharsets.UTF_8);
+		String editHash = HashUtils.sha1(editBytes);
+		ClientObjectStore.storeObject(storage, editHash, editBytes);
+		byte[] baseBytes = "base".getBytes(StandardCharsets.UTF_8);
+		storage.applyOverlayRows(
+				otherPack,
+				List.of(
+						new ClientOverlaySnapshot.Row(
+								"config/player.txt", HashUtils.sha1(baseBytes), baseBytes.length,
+								new UpdatePlan.FileState(editHash, editBytes.length, true))),
+				List.of());
+		storage.writePendingInstall(otherPack);
 
-		assertFalse(Files.exists(storage.stateFile()));
-		try (Stream<Path> files = Files.list(storage.stateFile().getParent())) {
+		JsonObject before = JsonParser.parseString(Files.readString(storage.stateFile(), StandardCharsets.UTF_8))
+				.getAsJsonObject();
+		JsonObject retiredPointer = before.getAsJsonObject("active");
+		assertNotNull(retiredPointer, "the fixture starts with an active pointer");
+		Set<String> preservedSections = new TreeSet<>(before.keySet());
+		preservedSections.remove("active");
+
+		BootRecovery.forgetUnresolvableModpack(storage, new MissingGenerationContentException("missing"));
+
+		assertTrue(Files.exists(storage.stateFile()), "state.json stays in place");
+		assertNull(storage.activePointer(), "only the active pointer is cleared");
+		assertEquals(
+				otherSelection, storage.selections().get(otherPack).orElseThrow(), "the other pack's selection stays");
+		assertEquals(otherPack, storage.pendingInstallId(), "the other pack's pending install stays");
+		assertEquals(1, storage.readOverlayRows(otherPack).size(), "the overlay row stays");
+		JsonObject after = JsonParser.parseString(Files.readString(storage.stateFile(), StandardCharsets.UTF_8))
+				.getAsJsonObject();
+		Set<String> afterSections = new TreeSet<>(after.keySet());
+		afterSections.remove("active");
+		assertEquals(preservedSections, afterSections);
+		for (String section : preservedSections) {
 			assertEquals(
-					1, files.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER))
-							.count());
+					ConfigTools.GSON.toJson(before.get(section)), ConfigTools.GSON.toJson(after.get(section)),
+					section + " is preserved byte for byte");
+		}
+
+		List<Path> evidence;
+		try (Stream<Path> siblings = Files.list(storage.stateFile().getParent())) {
+			evidence = siblings.filter(path -> path.getFileName().toString().startsWith("state.json.active-pointer-"))
+					.toList();
+		}
+		assertEquals(1, evidence.size(), "the retired pointer is saved as its own evidence file");
+		String evidenceJson = Files.readString(evidence.get(0), StandardCharsets.UTF_8);
+		assertEquals(ConfigTools.GSON.toJson(retiredPointer), evidenceJson, "the evidence holds only the pointer JSON");
+		ClientStorageJsons.ClientGenerationStateFields savedPointer = ConfigTools.GSON
+				.fromJson(evidenceJson, ClientStorageJsons.ClientGenerationStateFields.class);
+		assertEquals(activeManifest.modpackId(), savedPointer.modpackId);
+		assertEquals(activeDocument.contentToken(), savedPointer.contentToken);
+
+		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+		assertTrue(Files.exists(storage.objectFile(editHash)), "the overlay CAS object stays a GC root");
+
+		BootRecovery.forgetUnresolvableModpack(storage, new MissingGenerationContentException("missing again"));
+		try (Stream<Path> siblings = Files.list(storage.stateFile().getParent())) {
+			assertEquals(
+					1, siblings.filter(path -> path.getFileName().toString().startsWith("state.json.active-pointer-"))
+							.count(),
+					"a repeated forget writes no second evidence file");
 		}
 	}
 

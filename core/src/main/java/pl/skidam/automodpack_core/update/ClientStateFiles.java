@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -48,6 +49,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  */
 public final class ClientStateFiles {
 	private static final Logger LOGGER = LogManager.getLogger(ClientStateFiles.class);
+	private static final String ACTIVE_POINTER_EVIDENCE_INFIX = ".active-pointer-";
 
 	private final Path stateFile;
 	private final Path runtimeFile;
@@ -188,6 +190,27 @@ public final class ClientStateFiles {
 		mutate(state -> {
 			state.clearActive();
 			return null;
+		});
+	}
+
+	/**
+	 * Clears the active pointer under the mutation lock and writes the pointer it retired as its own JSON document
+	 * next to the state file, so evidence of the pointer survives while every other section stays untouched. Returns
+	 * the evidence file, or null when no pointer was active.
+	 */
+	Path retireActivePointerForEvidence() throws IOException {
+		return ClientStorageMutation.run(mutationLockFile, () -> {
+			ClientStorageJsons.ClientStateFields current = read();
+			if (current.active == null) return null;
+			Path file = stateFile.resolveSibling(
+					stateFile.getFileName() + ACTIVE_POINTER_EVIDENCE_INFIX + UUID.randomUUID() + ".json");
+			byte[] pointer = ConfigTools.GSON.toJson(current.active).getBytes(StandardCharsets.UTF_8);
+			DurableFiles.writeAtomic(file, pointer);
+			mutate(state -> {
+				state.clearActive();
+				return null;
+			});
+			return file;
 		});
 	}
 

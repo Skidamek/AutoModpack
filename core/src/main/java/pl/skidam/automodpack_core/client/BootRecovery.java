@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Objects;
 
@@ -76,15 +77,23 @@ public final class BootRecovery {
 
 	/**
 	 * The pointer is fine but its generation content is gone (data root deleted, moved, or not mounted), so the pack
-	 * cannot load this boot. Retire the pointer as evidence and continue without the modpack; joining the server again
-	 * reinstalls it, and the planner repairs the stale instance files as drifted live state.
+	 * cannot load this boot. Clear only the active pointer from the shared state document and save that pointer alone
+	 * as evidence next to it, so selections, relay consents, pending installs, overlays, and compaction receipts stay
+	 * untouched. Continue without the modpack; joining the server again reinstalls it, and the planner repairs the
+	 * stale instance files as drifted live state.
 	 */
 	static void forgetUnresolvableModpack(ClientStorage storage, MissingGenerationContentException e)
 			throws IOException {
-		DurableFiles.setAside(storage.stateFile(), "Client active state", e);
+		Path evidence = storage.retireActivePointerForEvidence();
+		if (evidence == null) {
+			LOGGER.warn(
+					"The installed modpack's records are missing from the shared data root: it was deleted, moved, or the drive is not mounted. Starting without the modpack; join the server again to reinstall it.",
+					e);
+			return;
+		}
 		LOGGER.warn(
-				"The installed modpack's records are missing from the shared data root: it was deleted, moved, or the drive is not mounted. Starting without the modpack; join the server again to reinstall it. The old pointer was saved aside next to the state file as evidence.",
-				e);
+				"The installed modpack's records are missing from the shared data root: it was deleted, moved, or the drive is not mounted. Starting without the modpack; join the server again to reinstall it. Only the old active pointer was cleared from the state file and saved next to it as {}.",
+				evidence.getFileName(), e);
 	}
 
 	/**

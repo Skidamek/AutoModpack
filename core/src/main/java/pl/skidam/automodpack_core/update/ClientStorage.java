@@ -582,6 +582,15 @@ public final class ClientStorage {
 		stateFiles.clearActive();
 	}
 
+	/**
+	 * Clears the active pointer under the state mutation lock and saves that pointer alone as its own JSON evidence
+	 * file next to the state file, so every other section stays untouched. Returns the evidence file, or null when no
+	 * pointer was active.
+	 */
+	public Path retireActivePointerForEvidence() throws IOException {
+		return stateFiles.retireActivePointerForEvidence();
+	}
+
 	/** One atomic state commit for a removal or deactivation: the active pointer and pending install clear together. */
 	public void clearActiveStateClearingPending() throws IOException {
 		stateFiles.clearActiveAndPending();
