@@ -160,8 +160,8 @@ class ModpackCandidateScannerPruningTest {
 		modpack.groups = new LinkedHashMap<>(Map.of("main", group));
 		Executor direct = Runnable::run;
 		ModpackCandidateScanner.Request request = new ModpackCandidateScanner.Request(
-				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, true, tempDir.resolve("staging"),
-				direct, null, null, null, true, PackOwnedFiles.NONE);
+				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, tempDir.resolve("staging"), direct,
+				null, null, null, true, PackOwnedFiles.NONE);
 		return new ModpackCandidateScanner(null).scan(request);
 	}
 

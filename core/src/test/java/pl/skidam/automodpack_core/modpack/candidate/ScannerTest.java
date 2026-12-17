@@ -241,7 +241,7 @@ class ScannerTest {
 		modpack.editable = Set.of();
 		modpack.groups = Map.of("main", group("/config/**"));
 		var request = new ModpackCandidateScanner.Request(
-				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, true, tempDir.resolve("staging"),
+				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, tempDir.resolve("staging"),
 				Runnable::run, null, null, null, true, owned);
 		var candidate = new ModpackCandidateScanner(null).scan(request);
 		var files = candidate.manifest().groups().get("main").files();
@@ -337,7 +337,7 @@ class ScannerTest {
 		Files.writeString(freshGroups.resolve("main/config/old.bak"), "backup", StandardCharsets.UTF_8);
 		Files.writeString(freshGroups.resolve("main/config/.gitkeep"), "keep", StandardCharsets.UTF_8);
 		Files.writeString(freshGroups.resolve("main/config/kept.txt"), "kept", StandardCharsets.UTF_8);
-		var fresh = scan(freshServer, freshGroups, new ServerConfigJsons.ServerConfigFieldsV3().modpack, true, null);
+		var fresh = scan(freshServer, freshGroups, new ServerConfigJsons.ServerConfigFieldsV3().modpack, null);
 		var freshFiles = fresh.manifest().groups().get("main").files();
 		assertTrue(freshFiles.containsKey("config/kept.txt"));
 		assertFalse(freshFiles.containsKey("config/old.bak"));
@@ -370,7 +370,7 @@ class ScannerTest {
 		extras.exclude = new LinkedHashSet<>(List.of("!config/skip.txt"));
 		extras.editable = new LinkedHashSet<>(List.of("!config/extra-client.txt"));
 		modpack.groups = new LinkedHashMap<>(Map.of("main", main, "extras", extras));
-		var candidate = scan(server, groups, modpack, true, null);
+		var candidate = scan(server, groups, modpack, null);
 		var mainFiles = candidate.manifest().groups().get("main").files();
 		var extrasFiles = candidate.manifest().groups().get("extras").files();
 		assertFalse(mainFiles.containsKey("config/skip.txt"));
@@ -386,7 +386,6 @@ class ScannerTest {
 			ServerSideModExclusion mode,
 			JarKind kind,
 			String environment,
-			boolean preview,
 			boolean present,
 			String message) {}
 
@@ -402,7 +401,7 @@ class ScannerTest {
 		main.autoExcludeServerSideMods = exclusion.mode();
 		PlatformSideVerdicts verdicts = exclusion.environment() == null ? null
 				: modrinthAnswering(exclusion.environment(), jar);
-		var candidate = scan(server, groups, Map.of("main", main), !exclusion.preview(), verdicts);
+		var candidate = scan(server, groups, Map.of("main", main), verdicts);
 		boolean present = candidate.manifest().groups().get("main").files().containsKey("example.jar");
 		assertEquals(exclusion.present(), present, exclusion.name());
 		assertEquals(!present || exclusion.message() != null ? 1 : 0, candidate.exclusions().size(), exclusion.name());
@@ -417,60 +416,55 @@ class ScannerTest {
 				Arguments.of(
 						new Exclusion(
 								"fabric server environment", ServerSideModExclusion.METADATA, JarKind.FABRIC_SERVER,
-								null, false, false, "detected as a server-side mod")),
+								null, false, "detected as a server-side mod")),
 				Arguments.of(
 						new Exclusion(
 								"forge ignore server version ships", ServerSideModExclusion.METADATA,
-								JarKind.FORGE_IGNORE, null, true, true, null)),
+								JarKind.FORGE_IGNORE, null, true, null)),
 				Arguments.of(
 						new Exclusion(
 								"forge match version never trusts the platform", ServerSideModExclusion.PLATFORMS,
-								JarKind.FORGE_MATCH, "dedicated_server_only", true, true, null)),
+								JarKind.FORGE_MATCH, "dedicated_server_only", true, null)),
 				Arguments.of(
 						new Exclusion(
 								"nested jars withhold the display test", ServerSideModExclusion.PLATFORMS,
-								JarKind.FORGE_NESTED_IGNORE, "dedicated_server_only", false, true, null)),
+								JarKind.FORGE_NESTED_IGNORE, "dedicated_server_only", true, null)),
 				Arguments.of(
 						new Exclusion(
 								"universal jar dedicated server only", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,
-								"dedicated_server_only", false, false, "modrinth environment dedicated_server_only")),
+								"dedicated_server_only", false, "modrinth environment dedicated_server_only")),
 				Arguments.of(
 						new Exclusion(
 								"server only environment stays", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,
-								"server_only", true, true, null)),
+								"server_only", true, null)),
 				Arguments.of(
 						new Exclusion(
 								"strict drops server only", ServerSideModExclusion.PLATFORMS_STRICT, JarKind.FABRIC,
-								"server_only", false, false, "modrinth environment server_only")),
+								"server_only", false, "modrinth environment server_only")),
 				Arguments.of(
 						new Exclusion(
 								"strict drops client or server", ServerSideModExclusion.PLATFORMS_STRICT,
-								JarKind.FABRIC, "client_or_server", false, false,
-								"modrinth environment client_or_server")),
+								JarKind.FABRIC, "client_or_server", false, "modrinth environment client_or_server")),
 				Arguments.of(
 						new Exclusion(
 								"strict keeps client extras", ServerSideModExclusion.PLATFORMS_STRICT, JarKind.FABRIC,
-								"server_only_client_optional", false, true, null)),
-				Arguments.of(
-						new Exclusion(
-								"preview reports without dropping", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,
-								"dedicated_server_only", true, true, "modrinth environment dedicated_server_only")),
+								"server_only_client_optional", true, null)),
 				Arguments.of(
 						new Exclusion(
 								"disabled keeps the metadata drop", ServerSideModExclusion.DISABLED,
-								JarKind.FABRIC_SERVER, null, true, true, null)),
+								JarKind.FABRIC_SERVER, null, true, null)),
 				Arguments.of(
 						new Exclusion(
 								"metadata keeps the platform verdict", null, JarKind.FABRIC, "dedicated_server_only",
-								true, true, null)),
+								true, null)),
 				Arguments.of(
 						new Exclusion(
 								"neoforge metadata keeps a server-declared side", ServerSideModExclusion.METADATA,
-								JarKind.NEOFORGE_SERVER, null, true, true, null)),
+								JarKind.NEOFORGE_SERVER, null, true, null)),
 				Arguments.of(
 						new Exclusion(
 								"neoforge platform drops a server-declared side", ServerSideModExclusion.PLATFORMS,
-								JarKind.NEOFORGE_SERVER, "dedicated_server_only", false, false,
+								JarKind.NEOFORGE_SERVER, "dedicated_server_only", false,
 								"modrinth environment dedicated_server_only")));
 	}
 
@@ -487,7 +481,7 @@ class ScannerTest {
 		group.autoExcludeServerSideMods = ServerSideModExclusion.PLATFORMS;
 
 		var candidate = scan(
-				server, tempDir.resolve("groups"), Map.of("main", group), true,
+				server, tempDir.resolve("groups"), Map.of("main", group),
 				modrinthAnswering(
 						"dedicated_server_only", main.resolve("lib.jar"), main.resolve("lib-core.jar"),
 						main.resolve("server.jar"), main.resolve("server-lib.jar")));
@@ -517,7 +511,7 @@ class ScannerTest {
 		ServerConfigJsons.GroupDeclaration push = group();
 		push.autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
 		var candidate = scan(
-				server, groups, Map.of("main", main, "push", push), true,
+				server, groups, Map.of("main", main, "push", push),
 				modrinthAnswering("dedicated_server_only", universal));
 		assertFalse(candidate.manifest().groups().get("main").files().containsKey("universal.jar"));
 		assertTrue(candidate.manifest().groups().get("push").files().containsKey("universal.jar"));
@@ -772,32 +766,30 @@ class ScannerTest {
 			Path server,
 			Path groups,
 			Map<String, ServerConfigJsons.GroupDeclaration> declarations) throws Exception {
-		return scan(server, groups, declarations, true, null);
+		return scan(server, groups, declarations, null);
 	}
 
 	private ModpackCandidate scan(
 			Path server,
 			Path groups,
 			Map<String, ServerConfigJsons.GroupDeclaration> declarations,
-			boolean applyPlatformExclusions,
 			PlatformSideVerdicts sideVerdicts) throws Exception {
 		var modpack = new ServerConfigJsons.ModpackFields();
 		modpack.exclude = Set.of();
 		modpack.editable = Set.of();
 		modpack.groups = declarations;
-		return scan(server, groups, modpack, applyPlatformExclusions, sideVerdicts);
+		return scan(server, groups, modpack, sideVerdicts);
 	}
 
 	private ModpackCandidate scan(
 			Path server,
 			Path groups,
 			ServerConfigJsons.ModpackFields modpack,
-			boolean applyPlatformExclusions,
 			PlatformSideVerdicts sideVerdicts) throws Exception {
 		Executor direct = Runnable::run;
 		var request = new ModpackCandidateScanner.Request(
-				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, applyPlatformExclusions,
-				tempDir.resolve("staging"), direct, null, null, null, true, PackOwnedFiles.NONE);
+				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, tempDir.resolve("staging"), direct,
+				null, null, null, true, PackOwnedFiles.NONE);
 		return new ModpackCandidateScanner(sideVerdicts).scan(request);
 	}
 

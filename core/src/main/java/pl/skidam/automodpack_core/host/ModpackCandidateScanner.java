@@ -233,7 +233,7 @@ public final class ModpackCandidateScanner {
 		}
 		results.sort(
 				Comparator.comparing(result -> result.selected == null ? result.sourceForOrdering() : result.selected));
-		applyPlatformSideVerdicts(results, request);
+		applyPlatformSideVerdicts(results);
 
 		Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> filesByGroup = new TreeMap<>();
 		for (String groupId : modpack.groups.keySet()) filesByGroup.put(groupId, new TreeMap<>());
@@ -347,10 +347,10 @@ public final class ModpackCandidateScanner {
 	}
 
 	/**
-	 * A publish drops the jars the platforms say clients cannot run; a preview only reports them, so what a generate would
-	 * publish is read from the report instead of from a second network round that may answer differently tomorrow.
+	 * Drops the jars the platforms say clients cannot run, unless a shipped jar depends on them. Every scan applies the
+	 * same rule, so a preview and the publish after it build one manifest and one guard token.
 	 */
-	private void applyPlatformSideVerdicts(List<PathResult> results, Request request) {
+	private void applyPlatformSideVerdicts(List<PathResult> results) {
 		if (sideVerdicts == null) return;
 		Set<String> askable = new LinkedHashSet<>();
 		for (PathResult result : results) {
@@ -379,34 +379,25 @@ public final class ModpackCandidateScanner {
 			}
 			spared = dropped.removeIf(i -> !Collections.disjoint(results.get(i).facts.ids(), required));
 		}
-		boolean applied = request.applyPlatformExclusions();
 		for (int i : dropped) {
 			PathResult result = results.get(i);
 			String reason = "modrinth environment " + environments.get(result.normalizedSha1);
 			List<ExcludedCandidate> exclusions = new ArrayList<>(result.exclusions);
 			exclusions.add(new ExcludedCandidate(result.selected, ExcludedCandidate.Reason.SERVER_SIDE_MOD, reason));
-			if (applied) {
-				if (result.object != null) {
-					try {
-						result.object.delete();
-					} catch (IOException e) {
-						LOGGER.error(
-								"Could not delete the staged object of the platform-excluded {}",
-								result.selected.logicalPath(), e);
-					}
+			if (result.object != null) {
+				try {
+					result.object.delete();
+				} catch (IOException e) {
+					LOGGER.error(
+							"Could not delete the staged object of the platform-excluded {}",
+							result.selected.logicalPath(), e);
 				}
-				results.set(
-						i,
-						new PathResult(
-								null, null, null, exclusions, result.sourceForOrdering, result.facts, null,
-								result.exclusionMode));
-			} else {
-				results.set(
-						i,
-						new PathResult(
-								result.selected, result.file, result.object, exclusions, result.sourceForOrdering,
-								result.facts, result.normalizedSha1, result.exclusionMode));
 			}
+			results.set(
+					i,
+					new PathResult(
+							null, null, null, exclusions, result.sourceForOrdering, result.facts, null,
+							result.exclusionMode));
 		}
 	}
 
@@ -725,7 +716,6 @@ public final class ModpackCandidateScanner {
 			Path serverRoot,
 			Path groupRoot,
 			ServerConfigJsons.ModpackFields modpack,
-			boolean applyPlatformExclusions,
 			Path stagingDirectory,
 			Executor executor,
 			Path objectStoreDirectory,

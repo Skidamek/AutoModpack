@@ -461,12 +461,11 @@ public class ModpackExecutor {
 		// A loaderless standalone host has no game to advertise; a loader that cannot name its own version still can.
 		boolean advertiseVersions = serverConfig.advertiseVersionsToSync && present(environment.loader())
 				&& present(environment.mcVersion());
-		// A preview reports the files a publish would drop; only a publish takes them out of the manifest.
 		ModpackCandidateScanner.Request request = new ModpackCandidateScanner.Request(
 				modpackId, serverConfig.modpack.name, environment.modVersion(),
 				advertiseVersions ? environment.loader() : null, advertiseVersions ? environment.loaderVersion() : null,
 				advertiseVersions ? environment.mcVersion() : null, serverRoot, groupRoot, serverConfig.modpack,
-				materializeMissingObjects, generationRoot.resolve(SERVER_STAGING_DIR.getFileName()), creationExecutor,
+				generationRoot.resolve(SERVER_STAGING_DIR.getFileName()), creationExecutor,
 				generationStore.objectRoot(), fileCache, Identity.of(dataLayout.root()).mods, materializeMissingObjects,
 				ownedElsewhere.read());
 		ModpackCandidate candidate = candidateScan.scan(request);
