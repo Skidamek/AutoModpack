@@ -441,12 +441,14 @@ public final class PackConfirmScreen extends VersionedScreen {
 							PackConfirmCopy.selectedBytes(target()), ""));
 			return;
 		}
-		ScreenImpl.setScreen(
-				new ChangeBrowserScreen(
-						this, VersionedText.text("automodpack.browser.previewTitle"),
-						VersionedText.text(UpdatePreviewScreen.reviewKey(laterPreview.mode())),
-						laterPreview.changeSet(), laterPreview.featureNames(), null, "",
-						laterPreview.uncachedAcquisitionBytes(), ""));
+		ChangeBrowserScreen browser = new ChangeBrowserScreen(
+				this, VersionedText.text("automodpack.browser.previewTitle"),
+				VersionedText.text(UpdatePreviewScreen.reviewKey(laterPreview.mode())), laterPreview.changeSet(),
+				laterPreview.featureNames(), null, "", laterPreview.uncachedAcquisitionBytes(), "");
+		if (laterPreview.mode() == UpdatePreview.Mode.UPDATE || laterPreview.mode() == UpdatePreview.Mode.ROLLBACK) {
+			browser.withAllFiles(laterPreview.finalContents());
+		}
+		ScreenImpl.setScreen(browser);
 	}
 
 	private void openHistory() {
