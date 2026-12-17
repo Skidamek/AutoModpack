@@ -72,8 +72,19 @@ def _unverified_jar(path: Path, marker: str) -> None:
         zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Atlas: {marker}\n")
 
 
-def _stage_pack(case: TestCase) -> None:
-    case.configure_server(connection_mode="HOLEPUNCH", overrides=json.loads(json.dumps(GROUPS)))
+MANAGE_EDITABLE = ["config/main.txt"]
+
+
+def _overrides(*, editable: list[str] | None = None) -> dict:
+    overrides = json.loads(json.dumps(GROUPS))
+    if editable is not None:
+        overrides["modpack"]["editable"] = editable
+        overrides["groups"]["main"]["editable"] = editable
+    return overrides
+
+
+def _stage_pack(case: TestCase, *, editable: list[str] | None = None) -> None:
+    case.configure_server(connection_mode="HOLEPUNCH", overrides=_overrides(editable=editable))
     for gid in GROUP_IDS:
         _stage_group_file(case.server.server_dir, gid, f"{gid}-content\n")
 
@@ -220,7 +231,7 @@ def atlas_manage(case: TestCase) -> None:
     client = None
     try:
         with case.step("install the pack"):
-            _stage_pack(case)
+            _stage_pack(case, editable=MANAGE_EDITABLE)
             client, bridge, fp = _boot_with_server(case)
             _install(case, bridge, fp)
 
@@ -264,7 +275,7 @@ def atlas_manage(case: TestCase) -> None:
 
         with case.step("publish v2 with a new group and capture the update preview, its files, and the restart prompt"):
             _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
-            overrides = json.loads(json.dumps(GROUPS))
+            overrides = _overrides(editable=MANAGE_EDITABLE)
             overrides["groups"]["sky"] = {"name": "Sky Tweaks", "description": "Brighter sunsets", "category": "extras", "selection": "OPTIONAL"}
             case.configure_server(connection_mode="HOLEPUNCH", overrides=overrides)
             _stage_group_file(case.server.server_dir, "sky", "sky-content\n")
@@ -377,6 +388,20 @@ def atlas_manage(case: TestCase) -> None:
             _after_fingerprint(bridge, fp, ("UpdatePreviewScreen", "PackConfirmScreen"))
             _shoot(bridge, "update-preview-trusted-unverified")
             _back_to(bridge, "ModpackSettingsScreen")
+
+        with case.step("capture offline repair with editable changes, findings, and an unowned mod"):
+            client.remove_game_file("config/main.txt")
+            client.write_game_file("config/main.txt", b"edited locally\n")
+            client.remove_game_file("config/complementary.txt")
+            client.write_game_file("config/complementary.txt", b"damaged locally\n")
+            _unverified_jar(client.game_dir / "mods" / "atlas-player-mod.jar", "unowned")
+            bridge.click(Selector(role="button", key="automodpack.management.repair", enabled=True), timeout=15.0)
+            bridge.wait_screen("OfflineRepairScreen", timeout=60.0)
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.repair.apply")) or None, timeout=60.0, desc="repair inspected")
+            _shoot(bridge, "offline-repair-findings")
+            bridge.click(Selector(role="button", key="automodpack.repair.keepAllEditable", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.repair.resetAllEditable", enabled=True)) or None, timeout=15.0, desc="editable toggle flipped")
+            _shoot(bridge, "offline-repair-findings-reset")
     finally:
         if client is not None:
             atlas.collect(client.game_dir, case.target.id)
