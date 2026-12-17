@@ -64,7 +64,6 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	protected void init() {
 		super.init();
 		int width = pageWidth();
-		int x = pageLeft();
 
 		List<OfflineRepair.EditableResetCandidate> candidates = prepared.editableResetCandidates();
 		boolean needsUpdate = prepared.requiresUpdate();
@@ -131,12 +130,10 @@ public final class OfflineRepairScreen extends VersionedScreen {
 			this.addRenderableWidget(list);
 		}
 		if (!prepared.unownedModPaths().isEmpty()) {
-			// The checkbox anchors to the list's real row left, so it and the row checkboxes share one x on every version.
-			int checkboxX = list == null ? x : list.rowLeft();
 			String files = String
 					.join("\n", wrapToWidth(this.font, String.join(", ", prepared.unownedModPaths()), 240, 8));
 			AbstractWidget keep = new CheckboxWidget(
-					this.font, checkboxX, keepCheckboxY(), x + width - checkboxX,
+					this.font, checkboxLeft(), keepCheckboxY(), checkboxWidth(),
 					UiFormat.plural(prepared.unownedModPaths().size(), "automodpack.confirm.keepExistingMods"),
 					keepUnownedMods, value -> {
 						keepUnownedMods = value;
