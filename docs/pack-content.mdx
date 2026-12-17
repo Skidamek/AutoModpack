@@ -47,7 +47,7 @@ from-server = ["mods/*.jar", "kubejs/**", "emotes/*", "config/**", "resourcepack
 | `[abc]` | One of the characters `a`, `b`, or `c`. |
 | `!rule` | An exception: `!kubejs/server_scripts/**` takes those files back out of the list. |
 
-Use `/` between folders on every operating system, and match letter case exactly, since `Mods/` and `mods/` are different. `from-server` paths start at the server folder, while `exclude` and `editable` paths start at the player's game folder. The `[modpack]` lists apply to every group, a group's own `exclude` and `editable` lists add to them, and a `!` rule in a group can cancel a pack rule for that group. `exclude` and `editable` only change files that are already in the pack.
+Use `/` between folders on every operating system, and match letter case exactly, since `config/Mod.cfg` and `config/mod.cfg` are different. `from-server` paths start at the server folder, while `exclude` and `editable` paths start at the player's game folder. The `[modpack]` lists apply to every group, a group's own `exclude` and `editable` lists add to them, and a `!` rule in a group can cancel a pack rule for that group. `exclude` and `editable` only change files that are already in the pack.
 
 ## Editable files
 

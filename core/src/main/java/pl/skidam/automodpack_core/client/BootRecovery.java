@@ -34,9 +34,9 @@ import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 
 /**
- * The client boot ordering: load the config, recover the offline repair, settle the last session's in-game writes,
- * recover the pending update transaction, and import a bootstrap install, in that order, once, before any update work runs. Preload is its thin loader adapter; the
- * deferred-transaction policy itself lives in {@link UpdateRecovery}.
+ * The client boot ordering: load the config, settle the last session's in-game writes, recover the pending update
+ * transaction, and import a bootstrap install, in that order, once, before any update work runs. Preload is its thin
+ * loader adapter; the deferred-transaction policy itself lives in {@link UpdateRecovery}.
  */
 public final class BootRecovery {
 	private static final Logger LOGGER = LogManager.getLogger(BootRecovery.class);
