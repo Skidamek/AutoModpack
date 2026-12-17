@@ -9,6 +9,9 @@
   "contact": {},
   "license": "LGPL-3.0-or-later",
   "environment": "*",
+  "depends": {
+    "fabricloader": ">=0.16.1"
+  },
   "custom": {
     "modmenu": {
       "badges": [
