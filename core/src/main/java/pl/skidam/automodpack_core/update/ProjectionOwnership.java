@@ -174,8 +174,9 @@ public final class ProjectionOwnership {
 
 	/**
 	 * One pass that puts projection ownership back where the durable flag says it belongs, and does nothing when it
-	 * already is. Attaching re-seals what a detach left private; detaching frees what an attach left sealed. Every
-	 * attach exit and every projection commit calls it, so a crash in either direction is repaired by the next run instead
+	 * already is. Attaching re-seals what a detach left private; detaching frees what an attach left sealed, copying only
+	 * rows that still share a CAS object's inode. {@link UpdateCommit} runs it after every projection commit through its
+	 * one write funnel and every attach exit runs it, so a crash in either direction is repaired by the next run instead
 	 * of leaving a half-owned projection behind.
 	 */
 	public void reconcile() throws IOException {

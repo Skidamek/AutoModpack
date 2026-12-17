@@ -589,36 +589,48 @@ public final class UpdateCommit {
 				WorkStatus.phase(WorkStatus.Phase.FINISHING);
 			}
 			// A targeted repair is idempotent too: a crash after LIVE_APPLIED may have relinked only some paths.
-			StageResult repair = applyRepairProjection(transaction, current);
-			List<FileEdit> completed = new ArrayList<>(liveCompleted);
-			completed.addAll(repair.completed());
-			recordCompletedOperations(transaction, completed);
-			if (!repair.locks().isEmpty()) return repair.locks();
+			List<Lock> held = writeProjection(transaction, current, resolved, liveCompleted);
+			if (!held.isEmpty()) return held;
 			FileTrees.forceDirectory(storage.clientDirectory());
-			if (!gameRunning.getAsBoolean() && storage.sessionWrites().started() && storage.sessionWrites().isEmpty()) {
-				storage.writeSessionWrites(SessionWrites.NONE);
-			}
-			probe.reached(Step.FINALIZED);
-			return List.of();
+		} else {
+			recordCompletedOperations(transaction, liveCompleted);
+			if (!published) track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
+			// LIVE_APPLIED is durable only after every live operation landed and before the projection converges, so a
+			// replay never writes a landed file again (an editable one is the player's) and only finishes held projection paths.
+			// A journal of an older version proved its publication only by these directories; LIVE_APPLIED is durable now.
+			PublicationSweep.settleLegacyDirectories(storage);
+			WorkStatus.phase(WorkStatus.Phase.FINISHING);
+			List<Lock> held = writeProjection(transaction, current, resolved, List.of());
+			if (!held.isEmpty()) return held;
 		}
-		recordCompletedOperations(transaction, liveCompleted);
-		if (!published) track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
-		// LIVE_APPLIED is durable only after every live operation landed and before the projection converges, so a
-		// replay never writes a landed file again (an editable one is the player's) and only finishes held projection paths.
-		// A journal of an older version proved its publication only by these directories; LIVE_APPLIED is durable now.
-		PublicationSweep.settleLegacyDirectories(storage);
-		WorkStatus.phase(WorkStatus.Phase.FINISHING);
-		List<Lock> held = convergeProjection(transaction);
-		// The convergence stage ran over the whole target; its rows land before a held journal is persisted.
-		recordCompletedOperations(
-				transaction,
-				transaction.plan().files().stream().filter(file -> file.root() == Root.PROJECTION).toList());
-		if (!held.isEmpty()) return held;
-		finalizeModpackState(transaction, resolved);
 		if (!gameRunning.getAsBoolean() && storage.sessionWrites().started() && storage.sessionWrites().isEmpty()) {
 			storage.writeSessionWrites(SessionWrites.NONE);
 		}
 		probe.reached(Step.FINALIZED);
+		return List.of();
+	}
+
+	/**
+	 * The one projection commit funnel: full convergence and targeted repair both write their rows through here, so
+	 * the state that owns the projection and the rows themselves land in one order. Rows complete first, then the
+	 * active state finalizes, then reconciliation gives every row the ownership that state declares. A held path
+	 * returns before state or ownership changes; a crash at any point replays this funnel on recovery, where row
+	 * reconciliation is idempotent and only privatizes rows that still share a CAS object's inode.
+	 */
+	private List<Lock> writeProjection(
+			UpdateTransaction transaction,
+			AtomicReference<FileEdit> current,
+			SelectedModpackTarget resolved,
+			List<FileEdit> liveCompleted) throws IOException {
+		boolean repair = transaction.purpose == UpdateTransaction.Purpose.REPAIR;
+		StageResult result = repair ? applyRepairProjection(transaction, current) : convergeProjection(transaction);
+		List<FileEdit> completed = new ArrayList<>(liveCompleted.size() + result.completed().size());
+		completed.addAll(liveCompleted);
+		completed.addAll(result.completed());
+		recordCompletedOperations(transaction, completed);
+		if (!result.locks().isEmpty()) return result.locks();
+		if (!repair) finalizeModpackState(transaction, resolved);
+		new ProjectionOwnership(storage).reconcile();
 		return List.of();
 	}
 
@@ -634,8 +646,7 @@ public final class UpdateCommit {
 			applyLauncherSwitch(transaction, null);
 			InstanceTree target = ClientStateJournal.open(storage)
 					.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
-			ProjectionOwnership ownership = new ProjectionOwnership(storage);
-			if (ownership.reconcileActiveClaim(target, true)) ownership.reconcile();
+			new ProjectionOwnership(storage).reconcileActiveClaim(target, true);
 			return;
 		}
 		completeModpackState(transaction, resolved);
@@ -1053,14 +1064,20 @@ public final class UpdateCommit {
 
 	/**
 	 * Converges the plan's whole final projection into {@code active/} in place, so a stacked plan or a replay from any
-	 * crash point ends in the same tree and only the rows that differ are touched. Returns the paths another process
-	 * still holds, so the journal stays at LIVE_APPLIED and its replay finishes only those paths.
+	 * crash point ends in the same tree and only the rows that differ are touched. Returns the projection rows that
+	 * complete here and any paths another process still holds, so the journal stays at LIVE_APPLIED and its replay
+	 * finishes only those paths.
 	 */
-	private List<Lock> convergeProjection(UpdateTransaction transaction) throws IOException {
+	private StageResult convergeProjection(UpdateTransaction transaction) throws IOException {
 		List<ActiveProjection.Row> target = projectionRows(transaction.plan());
+		List<FileEdit> completed = transaction.plan()
+				.files()
+				.stream()
+				.filter(file -> file.root() == Root.PROJECTION)
+				.toList();
 		if (ActiveProjection.matchesActive(storage, target, fileCache)) {
 			probe.reached(Step.PROJECTION_CONVERGED);
-			return List.of();
+			return new StageResult(List.of(), completed);
 		}
 		ActiveProjection.Result result = new ActiveProjection(storage, fileCache, validatedSources)
 				.converge(target, new ActiveProjection.Hooks() {
@@ -1078,7 +1095,7 @@ public final class UpdateCommit {
 		recordProjectionScannedChange(result.changed());
 		List<Lock> locks = new ArrayList<>(result.held().size());
 		for (ActiveProjection.Held held : result.held()) locks.add(new Lock(null, held.path(), held.cause()));
-		return locks;
+		return new StageResult(locks, completed);
 	}
 
 	private void recordProjectionScannedChange(boolean changed) {
