@@ -94,6 +94,7 @@ public final class ModpackApply implements AutoCloseable {
 		private final ApplyPlan.PreparedPlan update;
 		private final ApplyPlan.Removal removal;
 		private final boolean objectsPrepared;
+		private final boolean acquired;
 		private final UpdatePreview.Mode mode;
 		private final boolean mirrorHeadFallback;
 		private final InstallKind installKind;
@@ -104,12 +105,13 @@ public final class ModpackApply implements AutoCloseable {
 		private boolean touchedStandardEarlyServiceMod;
 
 		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal,
-				boolean objectsPrepared, UpdatePreview.Mode mode, boolean mirrorHeadFallback, InstallKind installKind,
-				ExistingMods localMods, String modpackName) {
+				boolean objectsPrepared, boolean acquired, UpdatePreview.Mode mode, boolean mirrorHeadFallback,
+				InstallKind installKind, ExistingMods localMods, String modpackName) {
 			this.target = target;
 			this.update = update;
 			this.removal = removal;
 			this.objectsPrepared = objectsPrepared;
+			this.acquired = acquired;
 			this.mode = mode;
 			this.mirrorHeadFallback = mirrorHeadFallback;
 			this.installKind = installKind;
@@ -153,6 +155,7 @@ public final class ModpackApply implements AutoCloseable {
 	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 	private volatile FetchManager sourceFetchManager;
 	private volatile DownloadManager downloadManager;
+	private volatile Thread prefetch;
 	private volatile Prepared last;
 	private volatile SelectedModpackTarget selectedTarget;
 	private ConnectionJsons.ConnectionInfo connectionInfo;
@@ -238,6 +241,7 @@ public final class ModpackApply implements AutoCloseable {
 	/** Sets the player's cancellation once; the flow has already refused a cancel past the commit gate. */
 	boolean cancelFromPlayer() {
 		if (!cancelled.compareAndSet(false, true)) return false;
+		cancelBackgroundPrefetch();
 		cancelSourceFetch();
 		drainDownload();
 		return true;
@@ -268,13 +272,14 @@ public final class ModpackApply implements AutoCloseable {
 			ExistingMods localMods,
 			boolean playerFacing,
 			boolean prepareObjects,
+			boolean acquire,
 			UpdatePreview.Mode mode,
 			boolean mirrorHeadFallback,
 			InstallKind installKind,
 			String modpackName) throws Exception {
 		ApplyPlan.PreparedPlan observed = plans
-				.observe(target, localMods, true, playerFacing, PrismMeta::isVersionResolvable);
-		if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
+				.observe(target, localMods, acquire, playerFacing, PrismMeta::isVersionResolvable);
+		if (acquire && prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
 		InstallKind kind = installKind;
 		if (kind == null) {
 			kind = new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId())
@@ -282,7 +287,8 @@ public final class ModpackApply implements AutoCloseable {
 					: InstallKind.FIRST_INSTALL;
 		}
 		return new Prepared(
-				target, observed, null, prepareObjects, mode, mirrorHeadFallback, kind, localMods, modpackName);
+				target, observed, null, prepareObjects, acquire, mode, mirrorHeadFallback, kind, localMods,
+				modpackName);
 	}
 
 	private Prepared track(Prepared next) {
@@ -292,11 +298,92 @@ public final class ModpackApply implements AutoCloseable {
 
 	Prepared planUpdate(InstallKind installKind, ExistingMods localMods, boolean playerFacing, boolean prepareObjects)
 			throws Exception {
+		return planUpdate(installKind, localMods, playerFacing, prepareObjects, true);
+	}
+
+	Prepared planUpdate(
+			InstallKind installKind,
+			ExistingMods localMods,
+			boolean playerFacing,
+			boolean prepareObjects,
+			boolean acquire) throws Exception {
 		SelectedModpackTarget target = requireTarget();
 		return track(
 				prepare(
-						target, localMods, playerFacing, prepareObjects, UpdatePreview.Mode.UPDATE, false, installKind,
-						target.flatTarget().modpackName));
+						target, localMods, playerFacing, prepareObjects, acquire, UpdatePreview.Mode.UPDATE, false,
+						installKind, target.flatTarget().modpackName));
+	}
+
+	/**
+	 * Downloads an installed pack's missing objects in the background while its update preview is open. The player sees
+	 * nothing until they approve the update, when {@link #completeAcquiredPlan} shows the running download.
+	 */
+	void startBackgroundPrefetch(Prepared prepared) {
+		if (prepared == null || prepared.acquired || prepared.installKind != InstallKind.INSTALLED
+				|| prepared.target == null || cancelled.get() || closed.get()) {
+			return;
+		}
+		cancelBackgroundPrefetch();
+		SelectedModpackTarget target = prepared.target;
+		Thread worker = new Thread(() -> {
+			try {
+				ClientGenerationDiff.Result diff = ClientGenerationInventory
+						.plan(storage, target, storage.clientConfig().current());
+				acquire(diff.objects(), storage.identity().files, false);
+			} catch (Exception e) {
+				LOGGER.debug("Background update download stopped; the approved update downloads what is left", e);
+			}
+		}, "AutoModpack-Prefetch");
+		worker.setDaemon(true);
+		prefetch = worker;
+		worker.start();
+	}
+
+	/**
+	 * Stops the background download without waiting, so the player's Cancel never blocks the game. The interrupt makes
+	 * {@link #beginDownload} refuse it if it has not claimed the download slot yet.
+	 */
+	void cancelBackgroundPrefetch() {
+		Thread worker = prefetch;
+		prefetch = null;
+		if (worker == null) return;
+		worker.interrupt();
+		drainDownload();
+	}
+
+	/**
+	 * Turns a preview-only plan into one with every object acquired and its jars inspected. A background download
+	 * already running gets the download screen; one that has not started downloading yet is stopped. Either way it is
+	 * awaited before the foreground acquire, so the two never share the download slot.
+	 */
+	Prepared completeAcquiredPlan(Prepared prepared, boolean playerFacing) throws Exception {
+		if (prepared == null || prepared.acquired || prepared.target == null) return prepared;
+		Thread worker = prefetch;
+		prefetch = null;
+		if (worker != null) {
+			if (playerFacing && !showDownload()) {
+				worker.interrupt();
+				drainDownload();
+			}
+			joinUninterruptibly(worker);
+		}
+		if (cancelled.get()) throw new InterruptedException("Modpack update cancelled by the player");
+		return track(
+				prepare(
+						prepared.target, prepared.localMods, playerFacing, prepared.objectsPrepared, true,
+						prepared.mode, prepared.mirrorHeadFallback, prepared.installKind, prepared.modpackName));
+	}
+
+	private static void joinUninterruptibly(Thread worker) {
+		boolean interrupted = false;
+		while (worker.isAlive()) {
+			try {
+				worker.join();
+			} catch (InterruptedException e) {
+				interrupted = true;
+			}
+		}
+		if (interrupted) Thread.currentThread().interrupt();
 	}
 
 	/**
@@ -312,7 +399,7 @@ public final class ModpackApply implements AutoCloseable {
 		return Optional.of(
 				track(
 						prepare(
-								target, ExistingMods.NONE, true, true, UpdatePreview.Mode.UPDATE, true,
+								target, ExistingMods.NONE, true, true, true, UpdatePreview.Mode.UPDATE, true,
 								InstallKind.INSTALLED, target.flatTarget().modpackName)));
 	}
 
@@ -330,7 +417,7 @@ public final class ModpackApply implements AutoCloseable {
 		return Optional.of(
 				track(
 						prepare(
-								target, ExistingMods.NONE, true, true, UpdatePreview.Mode.ROLLBACK, true,
+								target, ExistingMods.NONE, true, true, true, UpdatePreview.Mode.ROLLBACK, true,
 								InstallKind.INSTALLED, target.flatTarget().modpackName)));
 	}
 
@@ -340,7 +427,8 @@ public final class ModpackApply implements AutoCloseable {
 				: UpdatePreview.Mode.DEACTIVATION;
 		return track(
 				new Prepared(
-						null, null, removal, true, mode, false, InstallKind.INSTALLED, ExistingMods.NONE, modpackName));
+						null, null, removal, true, true, mode, false, InstallKind.INSTALLED, ExistingMods.NONE,
+						modpackName));
 	}
 
 	private boolean switchAlreadyApplied(SelectedModpackTarget target) throws IOException {
@@ -373,7 +461,7 @@ public final class ModpackApply implements AutoCloseable {
 			ExistingMods archived = ExistingMods.archive(plan.update.unownedLocalMods().keySet());
 			approved = track(
 					prepare(
-							plan.target, archived, true, plan.objectsPrepared, plan.mode, plan.mirrorHeadFallback,
+							plan.target, archived, true, plan.objectsPrepared, true, plan.mode, plan.mirrorHeadFallback,
 							plan.installKind, plan.modpackName));
 		}
 		approved.launchWritesUnverified = consent.launchWritesUnverified();
@@ -591,7 +679,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception {
-		WorkStatus.phase(WorkStatus.Phase.CHECKING);
+		if (playerFacing) WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		failed.clear();
 		reserveObjects(objects.targetHashes());
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = objects.items();
@@ -609,27 +697,24 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		if (missing.isEmpty()) {
 			LOGGER.info("All {} selected modpack objects are already acquired locally", objects.targetHashes().size());
-			WorkStatus.phase(WorkStatus.Phase.PREPARING);
+			if (playerFacing) WorkStatus.phase(WorkStatus.Phase.PREPARING);
 			return;
 		}
 
 		PackTransport transport = requireTransferTransport();
 		long start = System.currentTimeMillis();
 		long totalBytes = remainingBytes(missing);
-		if (playerFacing) WaitingMusic.start(transport, storage, waitingMusicSha1);
 		FetchManager fetchManager = sourceFetch(missing);
 		try {
 			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache)) {
 				throw new IOException("One or more selected modpack objects could not be acquired");
 			}
 		} catch (Exception | Error e) {
-			if (downloadManager != null) {
-				if (downloadManager.isCancelled()) cancelled.compareAndSet(false, true);
-				else downloadManager.cancelAllAndShutdown();
-			}
+			DownloadManager manager = downloadManager;
+			if (manager != null && !manager.isCancelled()) manager.cancelAllAndShutdown();
 			throw e;
 		}
-		WorkStatus.phase(WorkStatus.Phase.PREPARING);
+		if (playerFacing) WorkStatus.phase(WorkStatus.Phase.PREPARING);
 	}
 
 	/**
@@ -676,10 +761,7 @@ public final class ModpackApply implements AutoCloseable {
 			return false;
 		}
 		try {
-			WorkStatus.phase(WorkStatus.Phase.DOWNLOADING);
-			if (playerFacing && !cancelled.get()) {
-				ScreenManager.download(manager, modpackName(), this::cancelFromPlayer);
-			}
+			if (playerFacing) showDownload();
 			manager.attachTransport(transport);
 			for (var serverItem : files) {
 				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
@@ -714,10 +796,27 @@ public final class ModpackApply implements AutoCloseable {
 		}
 	}
 
-	/** Claims the download slot only while the player has not cancelled, so a cancel that raced the waiting music or lookup cannot be followed by a fresh run. */
+	/**
+	 * Claims the download slot only while the player has not cancelled, so a cancel that raced the lookup cannot be
+	 * followed by a fresh run. An interrupted thread is a background download that was stopped the same way.
+	 */
 	private synchronized boolean beginDownload(DownloadManager manager) {
-		if (cancelled.get() || closed.get()) return false;
+		if (cancelled.get() || closed.get() || Thread.currentThread().isInterrupted()) return false;
 		downloadManager = manager;
+		return true;
+	}
+
+	/** Shows the running download with its screen, waiting music and status, and says whether one was running. */
+	private boolean showDownload() {
+		DownloadManager manager = downloadManager;
+		if (manager == null || !manager.isRunning() || cancelled.get()) return false;
+		try {
+			WaitingMusic.start(requireTransferTransport(), storage, waitingMusicSha1);
+		} catch (IOException e) {
+			LOGGER.debug("No transport for the waiting music", e);
+		}
+		WorkStatus.phase(WorkStatus.Phase.DOWNLOADING);
+		ScreenManager.download(manager, modpackName(), this::cancelFromPlayer);
 		return true;
 	}
 
@@ -1022,6 +1121,7 @@ public final class ModpackApply implements AutoCloseable {
 	@Override
 	public void close() {
 		last = null;
+		cancelBackgroundPrefetch();
 		cancelSourceFetch();
 		drainDownload();
 		releaseReservations();

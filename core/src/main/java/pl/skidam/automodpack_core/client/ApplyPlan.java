@@ -115,10 +115,14 @@ final class ApplyPlan {
 			Objects.requireNonNull(acquisition, "acquisition").acquire(observed.objects(), cache, playerFacing);
 			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
 			if (playerFacing) acquisition.awaitSourceLookup();
+		} else if (playerFacing && acquisition != null) {
+			acquisition.awaitSourceLookup();
 		}
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
-		observed = ClientGenerationMods.afterAcquisition(storage, observed, loader);
-		WorkStatus.phase(WorkStatus.Phase.PREPARING);
+		if (acquire) {
+			observed = ClientGenerationMods.afterAcquisition(storage, observed, loader);
+			if (playerFacing) WorkStatus.phase(WorkStatus.Phase.PREPARING);
+		}
 		return planFrom(target, localMods, observed, launcherVersionKnown);
 	}
 

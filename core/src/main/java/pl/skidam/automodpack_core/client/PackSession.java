@@ -248,6 +248,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	void reselectAndPreview(SelectionIntent intent) {
 		if (!reviewActive()) throw new IllegalStateException("Modpack review is no longer open");
+		apply.cancelBackgroundPrefetch();
 		apply.reselectTarget(intent);
 		if (installKind == InstallKind.FIRST_INSTALL) {
 			review();
@@ -264,8 +265,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		if (isCancelledByPlayer()) throw new InterruptedException("Modpack update cancelled by the player");
 		apply.startSourceFetch();
 		if (isCancelledByPlayer()) throw new InterruptedException("Modpack update cancelled by the player");
+		boolean acquireUpFront = installKind == InstallKind.FIRST_INSTALL;
 		return apply.planUpdate(
-				installKind, installKind == InstallKind.FIRST_INSTALL ? existingMods : ExistingMods.NONE, true, false);
+				installKind, installKind == InstallKind.FIRST_INSTALL ? existingMods : ExistingMods.NONE, true, false,
+				acquireUpFront);
 	}
 
 	private UpdateOutcome startUpdate() {
@@ -281,22 +284,26 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				Confirmation confirmation = installKind == InstallKind.FIRST_INSTALL ? Confirmation.ACCEPT_UNVERIFIED
 						: Confirmation.ACCEPT;
 				UpdateOutcome outcome = commit(
-						review, () -> prepared, new ModpackApply.Consent(false, launchConsent), confirmation,
-						this::applyApproved);
+						review, () -> apply.completeAcquiredPlan(prepared, true),
+						new ModpackApply.Consent(false, launchConsent), confirmation, this::applyApproved);
 				return outcome == null ? UpdateOutcome.INCOMPLETE : outcome;
 			}
 			Review previewReview = review(prepared);
+			apply.startBackgroundPrefetch(prepared);
 			Runnable continueAction = () -> {
 				try {
+					WorkStatus.phase(WorkStatus.Phase.APPLYING);
 					commit(
-							previewReview, null, new ModpackApply.Consent(archiveLocalMods, launchConsent),
-							Confirmation.ACCEPT_UNVERIFIED, this::applyApproved);
+							previewReview, () -> apply.completeAcquiredPlan(prepared, true),
+							new ModpackApply.Consent(archiveLocalMods, launchConsent), Confirmation.ACCEPT_UNVERIFIED,
+							this::applyApproved);
 				} catch (Exception e) {
 					if (isCancelledByPlayer()) close();
 					else failed(e);
 				}
 			};
 			Runnable cancelAction = () -> {
+				apply.cancelBackgroundPrefetch();
 				cancelReview();
 				detachOnDeclinedUpdate();
 				close();
@@ -304,7 +311,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			UpdateOutcome outcome = confirm(prepared, prepared.modpackName(), continueAction, cancelAction)
 					? UpdateOutcome.REVIEW_OPENED
 					: UpdateOutcome.INCOMPLETE;
-			if (outcome != UpdateOutcome.REVIEW_OPENED) close();
+			if (outcome != UpdateOutcome.REVIEW_OPENED) {
+				apply.cancelBackgroundPrefetch();
+				close();
+			}
 			return outcome;
 		} catch (Exception e) {
 			return failed(e);
@@ -709,6 +719,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			ModpackApply.Prepared approved,
 			UpdateType deferredRestart,
 			Predicate<Throwable> quiet) {
+		WorkStatus.phase(WorkStatus.Phase.APPLYING);
 		return runCommit(() -> apply.apply(approved), false, deferredRestart, quiet);
 	}
 
