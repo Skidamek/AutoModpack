@@ -558,7 +558,7 @@ class Connection implements AutoCloseable {
 		}
 		if (consumeBody(
 				head, request.destination, take.writeAt(), request.chunks, null, take.tap(), false, take.limitBytes(),
-				bound)) {
+				bound, "object answer")) {
 			request.future.completeExceptionally(
 					new IOException(
 							"Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
@@ -592,7 +592,11 @@ class Connection implements AutoCloseable {
 		}
 		if (head.status() == 200) {
 			MessageDigest hash = sha1Hex == null ? null : HashUtils.newSha1Digest();
-			consumeBody(head, request.destination, 0, request.chunks, hash, tap, true, -1L, -1L);
+			// Receipt: a 300-mod, 1500-config pack's head is 904_125 bytes and journal 216_050 bytes, far below the
+			// pool's 8 MiB decoded-body tripwire; an undecoded document has no caller-owned bound.
+			consumeBody(
+					head, request.destination, 0, request.chunks, hash, tap, true, -1L, HttpClientPool.MAX_BODY_BYTES,
+					"document limit");
 			boolean unchanged = hash != null && HexFormat.of().formatHex(hash.digest()).equals(sha1Hex);
 			request.future.complete(new DocumentFetch(request.destination, unchanged, head.etag()));
 			return;
@@ -712,7 +716,8 @@ class Connection implements AutoCloseable {
 			OutputStream tap,
 			boolean truncate,
 			long limitBytes,
-			long failPastBytes) throws IOException {
+			long failPastBytes,
+			String failPastWhat) throws IOException {
 		if (head.status() == 204 || head.status() == 304) {
 			if (head.connectionClose()) unhealthy = true;
 			return false;
@@ -741,11 +746,11 @@ class Connection implements AutoCloseable {
 				decoded = codec.unwrap(framed);
 				source = decoded;
 			}
-			LimitedBody limited = limitBytes >= 0 ? new LimitedBody(source, limitBytes, false) : null;
+			LimitedBody limited = limitBytes >= 0 ? new LimitedBody(source, limitBytes, false, null) : null;
 			if (limited != null) {
 				source = limited;
 			} else if (failPastBytes >= 0) {
-				source = new LimitedBody(source, failPastBytes, true);
+				source = new LimitedBody(source, failPastBytes, true, failPastWhat);
 			}
 			if (closeFramed) retiring = true;
 			transfer(source, destination, writeOffset, chunkCallback, hash, head.contentLength(), tap, truncate);
@@ -804,7 +809,7 @@ class Connection implements AutoCloseable {
 	}
 
 	private void discardBody(ResponseHead head) throws IOException {
-		consumeBody(head, null, 0, null, null, null, false, -1L, -1L);
+		consumeBody(head, null, 0, null, null, null, false, -1L, -1L, null);
 	}
 
 	private static int readOne(InputStream source) throws IOException {
@@ -818,13 +823,15 @@ class Connection implements AutoCloseable {
 		private final InputStream source;
 		private final long limit;
 		private final boolean failFast;
+		private final String failPastWhat;
 		private long remaining;
 		private boolean exceeded;
 
-		LimitedBody(InputStream source, long limit, boolean failFast) {
+		LimitedBody(InputStream source, long limit, boolean failFast, String failPastWhat) {
 			this.source = source;
 			this.limit = limit;
 			this.failFast = failFast;
+			this.failPastWhat = failPastWhat;
 			this.remaining = limit;
 		}
 
@@ -843,7 +850,7 @@ class Connection implements AutoCloseable {
 				exceeded = source.read() >= 0;
 				if (exceeded && failFast) {
 					unhealthy = true;
-					throw new IOException("Body ran past the " + limit + " byte object answer");
+					throw new IOException("Body ran past the " + limit + " byte " + failPastWhat);
 				}
 				return -1;
 			}

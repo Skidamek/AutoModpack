@@ -249,6 +249,30 @@ class ContractFetchTest {
 	}
 
 	@Test
+	void aDecodedDocumentBombPastTheTripwireIsRejected(@TempDir Path directory) throws Exception {
+		for (String key : List.of("head", "journal")) {
+			for (boolean zstd : new boolean[]{false, true}) {
+				try (TlsPeer peer = new TlsPeer()) {
+					peer.compressDocuments = zstd;
+					peer.gzipDocuments = !zstd;
+					byte[] bomb = new byte[HttpClientPool.MAX_BODY_BYTES + 1];
+					peer.store.put(key, bomb);
+					try (DownloadClient client = peer.client("test-secret")) {
+						Path destination = directory.resolve(key + (zstd ? "-zstd" : "-gzip"));
+						var future = client.downloadDocument(
+								key.getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null);
+						ExecutionException thrown = assertThrows(
+								ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+						String message = TlsPeer.rootCause(thrown).getMessage();
+						assertTrue(message.contains("document limit"), message);
+						assertTrue(message.contains(String.valueOf(HttpClientPool.MAX_BODY_BYTES)), message);
+					}
+				}
+			}
+		}
+	}
+
+	@Test
 	void objectRequestsAreNeverCompressed(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			peer.compressDocuments = true;
