@@ -25,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -499,6 +500,32 @@ class AuthTest {
 	}
 
 	@Test
+	void aFailedHostSecretsRefreshRejectsThePreviousSnapshotAndRecovers(@TempDir Path directory) throws Exception {
+		Path file = directory.resolve("secrets.json");
+		Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);
+		try {
+			String secret = Secrets.generateSecret().secret();
+			store.save(UUID.randomUUID().toString(), new Secrets.Secret(secret, now()), "alice");
+			assertNotNull(store.bySecret(secret));
+			Files.delete(lockFile);
+			Files.createDirectory(lockFile);
+			String replacement = "restored-host-secret";
+			SecretsStore.SecretsFields fields = new SecretsStore.SecretsFields();
+			fields.secrets = Map
+					.of(SecretsStore.hash(replacement), new IssuedSecret(UUID.randomUUID().toString(), now(), "bob"));
+			Files.writeString(file, ConfigTools.GSON.toJson(fields), StandardCharsets.UTF_8);
+			store.refresh();
+			assertNull(store.bySecret(secret), "a failed refresh must revoke the previous host secret snapshot");
+			Files.delete(lockFile);
+			awaitSecret(store, replacement, "bob");
+		} finally {
+			store.stopRefresher();
+			if (Files.isDirectory(lockFile)) Files.deleteIfExists(lockFile);
+		}
+	}
+
+	@Test
 	void fileStampFollowsSymlinksOnlyWhenAsked(@TempDir Path directory) throws Exception {
 		Path target = directory.resolve("target");
 		Files.writeString(target, "one", StandardCharsets.UTF_8);
@@ -625,6 +652,53 @@ class AuthTest {
 		try {
 			ProvisioningSecretStore.reset();
 			assertThrows(ConfigTools.ConfigException.class, ProvisioningSecretStore::get);
+		} finally {
+			ProvisioningSecretStore.reset();
+			Files.deleteIfExists(file);
+		}
+	}
+
+	@Test
+	void provisioningSecretRevokesTheOldSecretWhenTheFileBecomesInvalidContent() throws Exception {
+		assertProvisioningSecretRevokesInvalidContent(secret -> "this is not a provisioning secret!");
+	}
+
+	@Test
+	void provisioningSecretRevokesTheOldSecretOnATruncatedPartialWrite() throws Exception {
+		assertProvisioningSecretRevokesInvalidContent(secret -> secret.substring(0, 16));
+	}
+
+	@Test
+	void provisioningSecretReadSurfacesInvalidContentAsConfigError() throws Exception {
+		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
+		Files.deleteIfExists(file);
+		Files.createDirectories(file.getParent());
+		ProvisioningSecretStore.reset();
+		try {
+			Files.writeString(file, "this is not a provisioning secret!", StandardCharsets.UTF_8);
+			assertThrows(ConfigTools.ConfigException.class, ProvisioningSecretStore::get);
+		} finally {
+			ProvisioningSecretStore.reset();
+			Files.deleteIfExists(file);
+		}
+	}
+
+	private void assertProvisioningSecretRevokesInvalidContent(Function<String, String> invalidContent)
+			throws Exception {
+		ServerConfigStore.current().validateSecrets = true;
+		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
+		Files.deleteIfExists(file);
+		ProvisioningSecretStore.reset();
+		try {
+			String secret = ProvisioningSecretStore.ensure();
+			assertTrue(provisioningAllows(secret), "the freshly written provisioning secret must be accepted");
+			Files.writeString(file, invalidContent.apply(secret), StandardCharsets.UTF_8);
+			ProvisioningSecretStore.refresh();
+			assertFalse(provisioningAllows(secret), "invalid content must revoke the previous provisioning secret");
+			assertNull(ProvisioningSecretStore.get());
+			String replacement = Secrets.generateSecret().secret();
+			Files.writeString(file, replacement + "\n", StandardCharsets.UTF_8);
+			awaitProvisioningValidity(replacement, true);
 		} finally {
 			ProvisioningSecretStore.reset();
 			Files.deleteIfExists(file);

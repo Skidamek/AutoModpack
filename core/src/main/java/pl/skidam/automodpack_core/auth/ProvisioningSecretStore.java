@@ -88,21 +88,18 @@ public final class ProvisioningSecretStore {
 	}
 
 	/** One refresh pass: stat first, and only read the file when its stamp actually changed. Deletions revoke; creations appear. */
-	private static synchronized void refresh() {
+	static synchronized void refresh() {
 		if (!loaded || inMemory) return;
 		FileStamp current = readStamp();
 		if (current.matches(stamp)) return;
 		stamp = current;
-		if (current.equals(FileStamp.ABSENT)) {
-			cached = null;
-			return;
-		}
+		cached = null;
+		if (current.equals(FileStamp.ABSENT)) return;
 		try {
 			cached = readFile();
-		} catch (ConfigTools.ConfigException e) {
+		} catch (RuntimeException e) {
 			// A bad rotation must revoke, not keep the previous secret alive; the next file change retries the read.
 			LOGGER.error("Failed to refresh the provisioning secret; it stays rejected until the file is fixed", e);
-			cached = null;
 		}
 	}
 
@@ -122,6 +119,7 @@ public final class ProvisioningSecretStore {
 		try {
 			return FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
 		} catch (IOException e) {
+			LOGGER.error("Failed to inspect the provisioning secret; it stays rejected until it is readable", e);
 			return FileStamp.ABSENT;
 		}
 	}
@@ -136,12 +134,17 @@ public final class ProvisioningSecretStore {
 			throw new ConfigTools.ConfigException(
 					"Provisioning secret is not a regular file: " + file.toAbsolutePath().normalize());
 		}
+		String value;
 		try {
-			String value = Files.readString(file, StandardCharsets.UTF_8).trim();
-			if (value.isEmpty()) return null;
-			return Secrets.normalizeProvisioningSecret(value);
+			value = Files.readString(file, StandardCharsets.UTF_8).trim();
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to read provisioning secret", e);
+		}
+		if (value.isEmpty()) return null;
+		try {
+			return Secrets.normalizeProvisioningSecret(value);
+		} catch (IllegalArgumentException e) {
+			throw new ConfigTools.ConfigParseException("Provisioning secret content is invalid", e);
 		}
 	}
 

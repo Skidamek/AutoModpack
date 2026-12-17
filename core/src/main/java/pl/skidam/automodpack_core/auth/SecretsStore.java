@@ -163,19 +163,19 @@ public class SecretsStore {
 			if (executor != null) executor.shutdownNow();
 		}
 
-		/** One refresh pass: stat first, and only take the lock and read when the document actually changed. */
-		private void refresh() {
+		/** One refresh pass: stat first, and only take the file lock and read when the document actually changed. */
+		synchronized void refresh() {
 			try {
 				if (stamp.matches(FileStamp.read(file))) return;
-				synchronized (this) {
-					if (stamp.matches(FileStamp.read(file))) return;
-					FileLocks.withLock(document.lockPath(), () -> {
-						reload(FileStamp.read(file));
-						return null;
-					});
-				}
-			} catch (IOException | ConfigTools.ConfigException e) {
-				LOGGER.error("Failed to refresh the shared host secrets, the previous snapshot stays in force", e);
+				FileLocks.withLock(document.lockPath(), () -> {
+					reload(FileStamp.read(file));
+					return null;
+				});
+			} catch (IOException | RuntimeException e) {
+				secrets = Map.of();
+				LOGGER.error(
+						"Failed to refresh the shared host secrets, every host secret stays rejected until the document is readable",
+						e);
 			}
 		}
 
@@ -192,8 +192,8 @@ public class SecretsStore {
 		}
 
 		private void reload(FileStamp current) {
-			secrets = current.equals(FileStamp.ABSENT) ? Map.of() : Map.copyOf(readSecrets());
 			stamp = current;
+			secrets = current.equals(FileStamp.ABSENT) ? Map.of() : Map.copyOf(readSecrets());
 		}
 
 		private Map<String, IssuedSecret> readSecrets() {
