@@ -116,8 +116,20 @@ def _to_installed_modpacks(bridge: BridgeClient) -> None:
     bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
 
 
+def _open_pack_settings(bridge: BridgeClient, address: str) -> None:
+    _to_installed_modpacks(bridge)
+    bridge.click(Selector(role="other", text=address), timeout=15.0)
+    bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+
+
 def _pack_address(case: TestCase) -> str:
     return f"{case.server.host}:{case.server.game_port}"
+
+
+def _client_state(client) -> dict:
+    raw = client.read_game_file("automodpack/client/state.json")
+    assert raw is not None, "client state.json is missing"
+    return json.loads(raw)
 
 
 @scenario(
@@ -445,4 +457,81 @@ def retention_prune_rollback(case: TestCase) -> None:
         wait_for_client_file(client, active_marker_rel, expected_text="gen-2\n", timeout=30.0)
         wait_for_update_journal_settled(client, stable_seconds=0.5)
         assert not client.game_file_exists(pruned_object), "the pruned generation object reappeared after rollback"
+        client.stop(force=False)
+
+
+@scenario(
+    "detach-edit-isolation",
+    description="A detached active projection file is a private copy: editing it leaves the shared object intact and resuming syncing puts the original bytes back",
+    groups=("characterize",),
+)
+def detach_edit_isolation(case: TestCase) -> None:
+    marker_rel = "config/amp-detach-marker.txt"
+    active_rel = f"{_ACTIVE_DIR}/{marker_rel}"
+    original = "detach-original\n"
+    edited = "detach-edited-locally\n"
+    object_rel = _object_rel(original)
+    original_sha1 = hashlib.sha1(original.encode("utf-8")).hexdigest()
+    client = case.client("default")
+
+    with case.step("stage the pack and install it with a hard-linked active projection"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={"modpack": {"editable": []}, "groups": {"main": {"editable": []}}},
+        )
+        case.stage_server_file(marker_rel, original)
+        _install_via_join(case, client, marker_rel, original)
+        assert client.read_game_file(active_rel) == original
+        assert client.read_game_file(object_rel) == original
+        assert _client_state(client)["active"]["detached"] is False
+        client.stop(force=False)
+
+    with case.step("relaunch and detach through the pack settings Stop syncing button"):
+        client.start(fast_timers=case.fast_timers)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        assert bridge.state().get("screenName") == "TitleScreen"
+        _open_pack_settings(bridge, _pack_address(case))
+        bridge.click(Selector(role="button", key="automodpack.management.stopSyncing", enabled=True), timeout=15.0)
+        bridge.wait_until(
+            lambda g: select_elements(g, Selector(role="button", key="automodpack.management.resumeSyncing", enabled=True)),
+            timeout=30.0,
+            desc="the settings screen offers Resume syncing after detach",
+        )
+        assert _client_state(client)["active"]["detached"] is True
+        assert client.read_game_file(active_rel) == original
+
+    with case.step("edit the detached projection file and prove the object store copy is unchanged"):
+        client.write_game_file(active_rel, edited.encode("utf-8"))
+        assert client.read_game_file(active_rel) == edited, "the detached projection file did not keep the edit"
+        store_copy = client.read_game_file(object_rel)
+        assert store_copy == original, "editing the detached file changed the shared object store copy"
+        assert hashlib.sha1(store_copy.encode("utf-8")).hexdigest() == original_sha1
+
+    with case.step("resume syncing so the object store original bytes are re-applied"):
+        bridge.click(Selector(role="button", key="automodpack.management.resumeSyncing", enabled=True), timeout=15.0)
+        deadline = time.monotonic() + 120.0
+        while time.monotonic() < deadline:
+            state = bridge.state()
+            screen = state.get("screenName")
+            if screen in ("UpdatePreviewScreen", "PackConfirmScreen"):
+                g = bridge.gui()
+                for key in ("automodpack.update.apply", "automodpack.confirm", "automodpack.firstConnect.download"):
+                    if select_elements(g, Selector(role="button", key=key, enabled=True)):
+                        bridge.click(Selector(role="button", key=key, enabled=True), timeout=15.0)
+                        break
+                time.sleep(0.1)
+                continue
+            active_state = _client_state(client)["active"]
+            if active_state["detached"] is False and client.read_game_file(active_rel) == original:
+                break
+            time.sleep(0.05)
+        else:
+            raise TimeoutError(
+                f"resuming syncing did not re-attach and restore the original bytes; screen={bridge.state().get('screenName')!r}"
+            )
+        assert client.read_game_file(active_rel) == original, "re-attaching did not restore the object's original bytes"
+        assert client.read_game_file(marker_rel) == original
+        store_copy = client.read_game_file(object_rel)
+        assert store_copy == original
+        assert hashlib.sha1(store_copy.encode("utf-8")).hexdigest() == original_sha1
         client.stop(force=False)
