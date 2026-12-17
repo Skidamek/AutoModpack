@@ -353,21 +353,14 @@ public final class StateHistory {
 		storage.apply(() -> {
 			FileCache cache = storage.identity().files;
 			InstanceTree live = InstanceTree.observe(storage, extraPaths);
+			Predicate<InstanceTree> alreadyRecorded = head -> live.sameAs(head)
+					|| toward != null && alreadyMovedTowardPlan(live, head, toward);
 			ClientStateJournal observedJournal = ClientStateJournal.open(storage);
-			if (!observedJournal.entries().isEmpty()) {
-				InstanceTree head = observedJournal.head().tree();
-				if (live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward)) return null;
+			if (!observedJournal.entries().isEmpty() && alreadyRecorded.test(observedJournal.head().tree())) {
+				return null;
 			}
 			acquireTreeBlobs(storage, live, cache);
-			ClientStorageMutation.run(storage, () -> {
-				ClientStateJournal journal = ClientStateJournal.open(storage);
-				if (!journal.entries().isEmpty()) {
-					InstanceTree head = journal.head().tree();
-					if (live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward)) return null;
-				}
-				journal.append(live, kind, modpackId, transactionId);
-				return null;
-			});
+			settleSnapshot(storage, live, alreadyRecorded, kind, modpackId, transactionId);
 			return null;
 		});
 	}
@@ -386,15 +379,35 @@ public final class StateHistory {
 		storage.apply(() -> {
 			FileCache cache = storage.identity().files;
 			InstanceTree live = InstanceTree.observe(storage, planPaths(plan), plan);
+			Predicate<InstanceTree> alreadyRecorded = live::sameAs;
 			ClientStateJournal observedJournal = ClientStateJournal.open(storage);
-			if (!observedJournal.entries().isEmpty() && live.sameAs(observedJournal.head().tree())) return null;
-			acquireTreeBlobs(storage, live, cache);
-			ClientStorageMutation.run(storage, () -> {
-				ClientStateJournal journal = ClientStateJournal.open(storage);
-				if (!journal.entries().isEmpty() && live.sameAs(journal.head().tree())) return null;
-				journal.append(live, kind, modpackId, transactionId);
+			if (!observedJournal.entries().isEmpty() && alreadyRecorded.test(observedJournal.head().tree())) {
 				return null;
-			});
+			}
+			acquireTreeBlobs(storage, live, cache);
+			settleSnapshot(storage, live, alreadyRecorded, kind, modpackId, transactionId);
+			return null;
+		});
+	}
+
+	/**
+	 * Records the tree under the mutation lock unless its head already matches, publishing its blobs in this
+	 * instance's durable ownership receipt first: collection keeps them after the planning lease lapses.
+	 */
+	private static void settleSnapshot(
+			ClientStorage storage,
+			InstanceTree live,
+			Predicate<InstanceTree> alreadyRecorded,
+			Kind kind,
+			String modpackId,
+			String transactionId) throws IOException {
+		Set<String> hashes = new HashSet<>();
+		for (TrackedFile file : live.instanceFiles()) hashes.add(file.sha1());
+		ClientObjectStore.publishOwnership(storage, hashes);
+		ClientStorageMutation.run(storage, () -> {
+			ClientStateJournal journal = ClientStateJournal.open(storage);
+			if (!journal.entries().isEmpty() && alreadyRecorded.test(journal.head().tree())) return null;
+			journal.append(live, kind, modpackId, transactionId);
 			return null;
 		});
 	}

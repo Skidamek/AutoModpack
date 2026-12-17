@@ -343,7 +343,7 @@ class ClientObjectStoreTest {
 	}
 
 	@Test
-	void aTimelineSnapshotLeasesItsBlobsBeforeCopyingUntilTheNextReceiptNamesThem() throws Exception {
+	void aTimelineSnapshotOwnsItsBlobsWhenItSettles() throws Exception {
 		ClientStorage storage = storage();
 		ClientObjectStore.publishOwnership(storage);
 		byte[] bytes = "player-edit".getBytes(StandardCharsets.UTF_8);
@@ -356,16 +356,12 @@ class ClientObjectStoreTest {
 				ClientStateJournal.Kind.LIVE, "", "dirty");
 		assertTrue(Files.exists(storage.objectFile(hash)));
 		assertTrue(
-				leasedHashes(storage).contains(hash),
-				"the new timeline blob must be leased before the append names it");
+				publishedReceiptHashes(storage).contains(hash), "the receipt that settles the snapshot names its blob");
+		assertEquals(Set.of(), leasedHashes(storage), "the durable receipt releases the planning lease it superseded");
 		assertEquals(
 				0, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
-				"an active lease keeps the blob through a same-instance collection");
-		ClientObjectStore.publishOwnership(storage);
-		assertTrue(
-				publishedReceiptHashes(storage).contains(hash),
-				"the receipt that names the appended timeline takes the lease over");
-		assertEquals(Set.of(), leasedHashes(storage), "a receipt releases the planning lease it superseded");
+				"the settled receipt keeps the blob through a same-instance collection");
+		assertTrue(Files.exists(storage.objectFile(hash)));
 	}
 
 	@Test

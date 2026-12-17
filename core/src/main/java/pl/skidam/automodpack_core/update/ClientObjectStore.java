@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -182,7 +183,17 @@ public final class ClientObjectStore {
 	 * this; there is no automatic prune.
 	 */
 	public static void publishOwnership(ClientStorage storage) throws IOException {
+		publishOwnership(storage, Set.of());
+	}
+
+	/**
+	 * Publishes the owner's durable receipt plus {@code settlingHashes} that a durable state write is about to
+	 * reference, so ownership is durable before that state starts depending on the blobs and before the planning lease
+	 * covering them is released.
+	 */
+	static void publishOwnership(ClientStorage storage, Set<String> settlingHashes) throws IOException {
 		Objects.requireNonNull(storage, "storage");
+		Objects.requireNonNull(settlingHashes, "settling hashes");
 		ObservedReferences[] observed = {observeConsistentReferences(storage, true)};
 		Runnable hook = beforePublish;
 		if (hook != null) hook.run();
@@ -190,9 +201,13 @@ public final class ClientObjectStore {
 			if (!observationRevision(storage).equals(observed[0].revision())) {
 				observed[0] = observeConsistentReferences(storage, true);
 			}
-			return observed[0].references().hashes();
+			Set<String> references = observed[0].references().hashes();
+			if (settlingHashes.isEmpty()) return references;
+			Set<String> union = new HashSet<>(references);
+			union.addAll(settlingHashes);
+			return union;
 		}, globallyReferenced -> null);
-		// The receipt now names everything durable; a planning lease only covered the gap until this point.
+		// The receipt now names everything durable and settling; a planning lease only covered the gap until this point.
 		releasePlanLeases(storage);
 	}
 
