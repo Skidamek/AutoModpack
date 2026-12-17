@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..bridge import BridgeClient
+from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
 from . import (
     UPDATE_JOURNAL_REL,
@@ -102,6 +102,22 @@ def _install_via_join(case: TestCase, client, marker_rel: str, marker_value: str
     wait_for_client_file(client, marker_rel, expected_text=marker_value, timeout=150.0)
     wait_for_update_journal_settled(client, stable_seconds=0.5)
     return bridge
+
+
+def _object_rel(content: str) -> str:
+    sha1 = hashlib.sha1(content.encode("utf-8")).hexdigest()
+    return f"automodpack/objects/{sha1[:2]}/{sha1[2:]}"
+
+
+def _to_installed_modpacks(bridge: BridgeClient) -> None:
+    bridge.click(Selector(role="button", key="menu.multiplayer", enabled=True), timeout=15.0)
+    bridge.wait_screen("JoinMultiplayerScreen", timeout=30.0)
+    bridge.click(Selector(role="button", key="automodpack.packManager.button", enabled=True), timeout=15.0)
+    bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+
+
+def _pack_address(case: TestCase) -> str:
+    return f"{case.server.host}:{case.server.game_port}"
 
 
 @scenario(
@@ -324,4 +340,109 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
     with case.step("join and verify the recovered client boots into the world"):
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "Restart"))
+        client.stop(force=False)
+
+
+@scenario(
+    "retention-prune-rollback",
+    description="Publishing six generations keeps all six until the timeline forgets older snapshots, then the retention window prunes the oldest while a retained rollback applies",
+    groups=("characterize",),
+)
+def retention_prune_rollback(case: TestCase) -> None:
+    marker_rel = "config/amp-retention-marker.txt"
+    active_marker_rel = f"{_ACTIVE_DIR}/{marker_rel}"
+    generations = 6
+    client = case.client("default")
+
+    with case.step("stage the server and install generation 1"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={"modpack": {"editable": []}, "groups": {"main": {"editable": []}}},
+        )
+        case.stage_server_file(marker_rel, "gen-1\n")
+        case.stage_server_file("automodpack/host-modpack/patch-notes.md", "gen-1\n")
+        case.server.start()
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        client.start(fast_timers=case.fast_timers)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(_pack_address(case))
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        wait_for_client_file(client, marker_rel, expected_text="gen-1\n", timeout=150.0)
+        wait_for_client_file(client, active_marker_rel, expected_text="gen-1\n", timeout=30.0)
+        wait_for_update_journal_settled(client, stable_seconds=0.5)
+        client.stop(force=False)
+
+    for generation in range(2, generations + 1):
+        with case.step(f"publish generation {generation} and launch-apply it"):
+            case.stage_server_file(marker_rel, f"gen-{generation}\n")
+            rcon_generate(case, notes=f"gen-{generation}")
+            client.start(fast_timers=case.fast_timers)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            wait_for_client_file(client, marker_rel, expected_text=f"gen-{generation}\n", timeout=150.0)
+            wait_for_client_file(client, active_marker_rel, expected_text=f"gen-{generation}\n", timeout=30.0)
+            wait_for_update_journal_settled(client, stable_seconds=0.5)
+            if generation < generations:
+                client.stop(force=False)
+
+    with case.step("forget older timeline snapshots so the retention window prunes generation 1"):
+        assert bridge.state().get("screenName") == "TitleScreen"
+        for generation in range(1, generations + 1):
+            assert client.game_file_exists(_object_rel(f"gen-{generation}\n")), f"generation {generation} object was not kept before pruning"
+        _to_installed_modpacks(bridge)
+        bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
+        bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+        bridge.wait_until(
+            lambda g: len(select_elements(g, Selector(role="other", text="updated"))) >= generations - 1,
+            timeout=30.0,
+            desc="the timeline lists every applied generation",
+        )
+        bridge.click(Selector(role="other", text="updated", index=1), timeout=15.0)
+        bridge.click(Selector(role="button", text="Forget older", enabled=True), timeout=15.0)
+        bridge.click(Selector(role="button", text="Click again to forget older snapshots", enabled=True), timeout=15.0)
+        deadline = time.monotonic() + 60.0
+        pruned_object = _object_rel("gen-1\n")
+        while time.monotonic() < deadline:
+            if not client.game_file_exists(pruned_object):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("generation 1 object survived the retention prune")
+        assert client.game_file_exists(_object_rel("gen-2\n")), "the retained rollback target lost its object"
+
+    with case.step("assert generation 1 is no longer offered and roll back to retained generation 2"):
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        bridge.click(Selector(role="other", text=_pack_address(case)), timeout=15.0)
+        bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+        bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True), timeout=15.0)
+        bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
+        bridge.wait_until(
+            lambda g: any("gen-1" in str(e.get("text") or "") for e in g.get("other") or ())
+            and any("gen-2" in str(e.get("text") or "") for e in g.get("other") or ()),
+            timeout=20.0,
+            desc="both the pruned and retained generations are listed",
+        )
+        rows = [str(e.get("text") or "") for e in bridge.gui().get("other") or ()]
+        pruned_row = next(text for text in rows if "gen-1" in text)
+        retained_row = next(text for text in rows if "gen-2" in text)
+        assert "Not kept on this computer" in pruned_row, f"the pruned generation must be marked not restorable: {pruned_row}"
+        assert "You had this" not in pruned_row, f"the pruned generation must not be offered a rollback: {pruned_row}"
+        assert "You had this" in retained_row, f"generation 2 must be offered a rollback: {retained_row}"
+        bridge.click(Selector(role="other", text="gen-1"), timeout=15.0)
+        bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+        assert not select_elements(
+            bridge.gui(), Selector(role="button", key="automodpack.history.restore")
+        ), "the pruned generation still offered a restore button"
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
+        bridge.click(Selector(role="other", text="gen-2"), timeout=15.0)
+        bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+        restore = Selector(role="button", key="automodpack.history.restore", enabled=True)
+        bridge.click(restore, timeout=15.0)
+        bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
+        bridge.click(Selector(role="button", key="automodpack.update.rollbackApply", enabled=True), timeout=15.0)
+        wait_for_client_file(client, marker_rel, expected_text="gen-2\n", timeout=120.0)
+        wait_for_client_file(client, active_marker_rel, expected_text="gen-2\n", timeout=30.0)
+        wait_for_update_journal_settled(client, stable_seconds=0.5)
+        assert not client.game_file_exists(pruned_object), "the pruned generation object reappeared after rollback"
         client.stop(force=False)
