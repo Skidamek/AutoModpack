@@ -286,6 +286,7 @@
   "automodpack.repair.hashed": "已在磁盘上检查 %s 个文件（%s）。未使用缓存结果。",
   "automodpack.repair.choices": "恢复为服务器默认：%s/%s",
   "automodpack.repair.keepAllEditable": "保留全部可编辑更改",
+  "automodpack.repair.resetAllEditable": "重置全部可编辑文件",
   "automodpack.repair.apply": "修复",
   "automodpack.repair.updateAndFinish": "更新并完成修复",
   "automodpack.repair.updateNeeded": "本地缺少部分文件。更新可以下载替换文件。",

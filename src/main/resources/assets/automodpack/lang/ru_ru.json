@@ -302,6 +302,7 @@
   "automodpack.repair.hashed": "Проверено файлов на диске: %s (%s). Кэш не использовался.",
   "automodpack.repair.choices": "Сброс к серверным: %s/%s",
   "automodpack.repair.keepAllEditable": "Оставить все правки",
+  "automodpack.repair.resetAllEditable": "Сбросить все изменяемые файлы",
   "automodpack.repair.apply": "Исправить",
   "automodpack.repair.updateAndFinish": "Обновить и закончить исправление",
   "automodpack.repair.updateNeeded": "Некоторых файлов нет на этом компьютере. Обновление может скачать замену.",

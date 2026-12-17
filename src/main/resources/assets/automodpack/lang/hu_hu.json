@@ -286,6 +286,7 @@
   "automodpack.repair.hashed": "%s fájl ellenőrizve a lemezen (%s). Gyorsítótárazott eredményt nem használtunk újra.",
   "automodpack.repair.choices": "Választott visszaállítások: %s/%s",
   "automodpack.repair.keepAllEditable": "Minden szerkeszthető módosítás megtartása",
+  "automodpack.repair.resetAllEditable": "Minden szerkeszthető fájl visszaállítása",
   "automodpack.repair.apply": "Javítás",
   "automodpack.repair.updateAndFinish": "Frissítés és javítás befejezése",
   "automodpack.repair.updateNeeded": "Néhány fájl hiányzik helyben. A frissítés letöltheti a pótlásokat.",

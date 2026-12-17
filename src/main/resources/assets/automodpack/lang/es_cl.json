@@ -286,6 +286,7 @@
   "automodpack.repair.hashed": "Se revisaron %s archivos (%s) en el disco. No se reutilizaron resultados en caché.",
   "automodpack.repair.choices": "Editables a restablecer: %s/%s",
   "automodpack.repair.keepAllEditable": "Dejar todos los cambios editables",
+  "automodpack.repair.resetAllEditable": "Restablecer todos los archivos editables",
   "automodpack.repair.apply": "Reparar",
   "automodpack.repair.updateAndFinish": "Actualizar y terminar la reparación",
   "automodpack.repair.updateNeeded": "Faltan algunos archivos en local. Una actualización puede descargar los reemplazos.",

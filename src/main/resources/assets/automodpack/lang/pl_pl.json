@@ -302,6 +302,7 @@
   "automodpack.repair.hashed": "Sprawdzono na dysku %s plików (%s). Wyników z pamięci podręcznej nie użyto ponownie.",
   "automodpack.repair.choices": "Wybrane resetowania: %s/%s",
   "automodpack.repair.keepAllEditable": "Zachowaj wszystkie zmiany plików edytowalnych",
+  "automodpack.repair.resetAllEditable": "Przywróć wszystkie pliki edytowalne",
   "automodpack.repair.apply": "Napraw",
   "automodpack.repair.updateAndFinish": "Aktualizuj i dokończ naprawę",
   "automodpack.repair.updateNeeded": "Niektórych plików brakuje lokalnie. Aktualizacja może pobrać zamienniki.",

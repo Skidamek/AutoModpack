@@ -286,6 +286,7 @@
   "automodpack.repair.hashed": "Checked %s files (%s) on disk. Cached results were not reused.",
   "automodpack.repair.choices": "Editable resets selected: %s/%s",
   "automodpack.repair.keepAllEditable": "Keep all editable changes",
+  "automodpack.repair.resetAllEditable": "Reset all editable files",
   "automodpack.repair.apply": "Repair",
   "automodpack.repair.updateAndFinish": "Update and finish repair",
   "automodpack.repair.updateNeeded": "Some files are missing locally. An update can download replacements.",

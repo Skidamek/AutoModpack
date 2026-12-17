@@ -286,6 +286,7 @@
   "automodpack.repair.hashed": "chekd %s filez (%s) on disk. no cheetz from cache.",
   "automodpack.repair.choices": "editabul resets pickd: %s/%s",
   "automodpack.repair.keepAllEditable": "kep all editabul changz",
+  "automodpack.repair.resetAllEditable": "rezet all editabul filez",
   "automodpack.repair.apply": "fix",
   "automodpack.repair.updateAndFinish": "updayt an finish fix",
   "automodpack.repair.updateNeeded": "sum filez r missin heer. an updayt can get replacemints.",

@@ -286,6 +286,7 @@
   "automodpack.repair.hashed": "%s Dateien auf der Festplatte geprüft (%s). Zwischengespeicherte Ergebnisse wurden nicht wiederverwendet.",
   "automodpack.repair.choices": "Zurücksetzen gewählt: %s/%s",
   "automodpack.repair.keepAllEditable": "Alle bearbeitbaren Änderungen behalten",
+  "automodpack.repair.resetAllEditable": "Alle bearbeitbaren Dateien zurücksetzen",
   "automodpack.repair.apply": "Reparieren",
   "automodpack.repair.updateAndFinish": "Aktualisieren und Reparatur abschließen",
   "automodpack.repair.updateNeeded": "Einige Dateien fehlen lokal. Ein Update kann Ersatz herunterladen.",

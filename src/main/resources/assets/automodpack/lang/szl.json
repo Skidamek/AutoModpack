@@ -302,6 +302,7 @@
   "automodpack.repair.hashed": "Na dysku sprawdzōno %s plikōw (%s). Wynikōw z pamiyńci podryncznyj niy użyto.",
   "automodpack.repair.choices": "Wybrane resetowania: %s/%s",
   "automodpack.repair.keepAllEditable": "Ôstŏw wszyjske zmiōny edytowalnych plikōw",
+  "automodpack.repair.resetAllEditable": "Prziwrōć wszyjske edytowalne pliki",
   "automodpack.repair.apply": "Napraw",
   "automodpack.repair.updateAndFinish": "Aktualizuj i dokōńcz naprawa",
   "automodpack.repair.updateNeeded": "Niykere pliki chybiajōm lokalnie. Aktualizacyjo może sćiōngnōńć zastympcze.",

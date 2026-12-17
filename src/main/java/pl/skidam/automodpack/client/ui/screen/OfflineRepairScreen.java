@@ -70,14 +70,20 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		boolean needsUpdate = prepared.requiresUpdate();
 		boolean canUpdate = needsUpdate && updateAction != null;
 		List<ActionRow> actions = new ArrayList<>();
-		boolean showKeepAll = !candidates.isEmpty() && !selectedEditablePaths.isEmpty();
-		if (showKeepAll) {
+		boolean showEditableToggle = !candidates.isEmpty();
+		boolean keepAllMode = !selectedEditablePaths.isEmpty();
+		if (showEditableToggle) {
 			actions.add(
 					actionRow(
 							ActionAreaLayout.RowKind.AUXILIARY,
 							optionalAction(
-									VersionedText.text("automodpack.repair.keepAllEditable"),
-									press -> keepAllEditable())));
+									VersionedText.text(
+											keepAllMode ? "automodpack.repair.keepAllEditable"
+													: "automodpack.repair.resetAllEditable"),
+									press -> {
+										if (keepAllMode) keepAllEditable();
+										else resetAllEditable();
+									})));
 		}
 		List<ActionDefinition> primaryActions = new ArrayList<>();
 		primaryActions.add(secondaryAction(VersionedText.text("automodpack.back"), press -> back()));
@@ -111,7 +117,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		int listBottom = actionAreaTop(actionsBottom, actionRows) - 8;
 		List<AbstractWidget> actionButtons = addActionArea(actionsBottom, actionRows);
 		int actionIndex = 0;
-		if (showKeepAll) actionButtons.get(actionIndex++).active = !busy;
+		if (showEditableToggle) actionButtons.get(actionIndex++).active = !busy;
 		actionIndex++; // Back leads the footer row and stays live.
 		actionButtons.get(actionIndex++).active = !busy && hasRepairWork();
 		if (canUpdate) actionButtons.get(actionIndex).active = !busy;
@@ -173,6 +179,11 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		rebuild();
 	}
 
+	private void resetAllEditable() {
+		prepared.editableResetCandidates().forEach(candidate -> selectedEditablePaths.add(candidate.logicalPath()));
+		rebuild();
+	}
+
 	/** Same help for an editable row: unchecked consents to reset, checked keeps the player's changes. */
 	private Component editableTooltip(boolean resetConsent, String path) {
 		return VersionedText.text(
@@ -212,7 +223,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		Set<String> remaining = new HashSet<>();
 		prepared.editableResetCandidates().forEach(candidate -> remaining.add(candidate.logicalPath()));
 		selectedEditablePaths.retainAll(remaining);
-		keepUnownedMods = false;
+		if (prepared.unownedModPaths().isEmpty()) keepUnownedMods = false;
 		busy = false;
 		endBusy();
 		rebuild();
