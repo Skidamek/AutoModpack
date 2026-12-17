@@ -27,7 +27,7 @@ class ProjectionAndPlanSafetyTest {
 	// ---- UpdatePlan row identity ----
 
 	@Test
-	void aDeferredPlanMarksLandedConsentAndProjectionRowsDoneAndKeepsTheirProof() {
+	void aDeferredPlanMarksOnlyCompletedRowsLandedAndKeepsTheirProof() {
 		Content before = new Content("a".repeat(40), 4);
 		Content after = new Content("b".repeat(40), 5);
 		FileEdit consent = new FileEdit(
@@ -40,7 +40,7 @@ class ProjectionAndPlanSafetyTest {
 		UpdatePlan plan = UpdatePlan
 				.forTimelineRestore("abc1234", List.of(consent, projection, owed), Set.of(), ChangeSet.empty());
 
-		UpdatePlan remaining = plan.withOperations(List.of(owed));
+		UpdatePlan remaining = plan.withCompletedRows(List.of(consent, projection));
 
 		assertEquals(
 				List.of(owed.key()), remaining.operations().stream().map(FileEdit::key).toList(),
@@ -61,7 +61,16 @@ class ProjectionAndPlanSafetyTest {
 						.findFirst()
 						.orElseThrow()
 						.landed(),
-				"a landed projection row must not be converged again by a replay");
+				"a completed projection row must not be converged again by a replay");
+		UpdatePlan unfinished = plan.withCompletedRows(List.of(consent));
+		assertFalse(
+				unfinished.files()
+						.stream()
+						.filter(file -> file.key().equals(projection.key()))
+						.findFirst()
+						.orElseThrow()
+						.landed(),
+				"a row whose stage did not run stays owed");
 	}
 
 	@Test

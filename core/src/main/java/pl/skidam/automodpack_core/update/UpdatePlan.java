@@ -140,15 +140,18 @@ public final class UpdatePlan {
 		return new UpdatePlan(modpackId, packTarget(), kept, restartReasons, conflicts, consequences);
 	}
 
-	UpdatePlan withOperations(List<FileEdit> remaining) {
-		Set<FileKey> owed = remaining.stream().map(FileEdit::key).collect(Collectors.toSet());
+	/**
+	 * Marks exactly the rows a stage completed as landed and leaves every other row untouched, so a row whose stage has
+	 * not run yet stays owed: a replay never writes its own before-state back over a player's edit and never restages a
+	 * finished projection.
+	 */
+	UpdatePlan withCompletedRows(List<FileEdit> completed) {
+		Set<FileKey> done = completed.stream().map(FileEdit::key).collect(Collectors.toSet());
 		List<FileEdit> kept = new ArrayList<>(files.size());
-		// Every row this apply did not leave owed is landed, including a consented game-dir file and the projection rows:
-		// a replay must never write its own before-state back over a player's edit or restage a finished projection.
-		for (FileEdit file : files) kept.add(owed.contains(file.key()) ? file : file.done());
+		for (FileEdit file : files) kept.add(done.contains(file.key()) ? file.done() : file);
 		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
-		Set<String> owedGamePaths = remaining.stream()
-				.filter(file -> file.root() == Root.GAME_DIR)
+		Set<String> owedGamePaths = kept.stream()
+				.filter(file -> file.root() == Root.GAME_DIR && file.hasWork() && !file.landed())
 				.map(file -> LogicalPath.normalize(file.relativePath()))
 				.collect(Collectors.toSet());
 		List<Conflict> owedConflicts = conflicts.stream()

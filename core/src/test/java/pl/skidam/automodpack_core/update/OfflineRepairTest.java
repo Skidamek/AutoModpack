@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.DosFileAttributeView;
@@ -85,6 +86,62 @@ class OfflineRepairTest {
 
 		assertEquals(1, receipt.repairedMaterializedFiles());
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), expectedBytes.length, hash));
+	}
+
+	/** A held live reset only lands the live stage; the projection stage it never reached stays owed and its replay repairs the jar. */
+	@Test
+	void aHeldResetLeavesTheUnrunProjectionRepairOwedForTheReplay() throws Exception {
+		ClientStorage storage = storage();
+		byte[] configBytes = "server-default".getBytes(StandardCharsets.UTF_8);
+		String configHash = HashUtils.sha1(configBytes);
+		byte[] jarBytes = "mod-bytes".getBytes(StandardCharsets.UTF_8);
+		String jarHash = HashUtils.sha1(jarBytes);
+		SelectedModpackTarget target = install(
+				storage, new FileSpec("config/settings.json", true, configHash, configBytes.length),
+				new FileSpec("mods/a.jar", false, jarHash, jarBytes.length));
+		write(storage.objectFile(configHash), configBytes);
+		write(storage.objectFile(jarHash), jarBytes);
+		write(storage.activePath("config/settings.json"), configBytes);
+		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		Path liveConfig = write(
+				storage.gamePath("config/settings.json"), "my-local-edit".getBytes(StandardCharsets.UTF_8));
+		Path normalizedLiveConfig = liveConfig.toAbsolutePath().normalize();
+		OfflineRepair.Prepared prepared = new OfflineRepair(storage)
+				.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair repair = new OfflineRepair(storage, new UpdateCommit.Probe() {
+			@Override
+			public void beforeWrite(Path path) throws FileSystemException {
+				if (path.equals(normalizedLiveConfig)) {
+					throw new FileSystemException(
+							path.toString(), null,
+							"The process cannot access the file because it is being used by another process");
+				}
+			}
+		});
+
+		UpdateDeferredException deferred = assertThrows(
+				UpdateDeferredException.class, () -> repair.apply(prepared, Set.of("config/settings.json"), Set.of()));
+		assertEquals(normalizedLiveConfig, deferred.getBlockedPath());
+		UpdateJournal.Cursor owed = new UpdateJournal(storage).read();
+		assertNotNull(owed);
+		assertEquals(UpdateTransaction.Phase.PREPARING, owed.phase());
+		assertTrue(
+				owed.transaction()
+						.plan()
+						.files()
+						.stream()
+						.filter(row -> row.root() == UpdatePlan.Root.PROJECTION)
+						.anyMatch(row -> !row.landed()),
+				"the unrun projection repair must stay owed after the live row is held");
+		assertEquals("damaged", Files.readString(storage.activePath("mods/a.jar"), StandardCharsets.UTF_8));
+
+		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover(null)));
+
+		assertTrue(
+				FileIntegrity.matches(storage.activePath("mods/a.jar"), jarBytes.length, jarHash),
+				"the replay repairs the projection jar whose stage had not run");
+		assertEquals("server-default", Files.readString(liveConfig, StandardCharsets.UTF_8));
+		assertFalse(Files.exists(storage.transactionFile()));
 	}
 
 	@Test

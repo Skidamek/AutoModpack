@@ -42,6 +42,7 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdateTransactionValidator.MutableInputDrift;
@@ -211,6 +212,8 @@ public final class UpdateCommit {
 	}
 	/** One operation a sharing violation left owed; the journal keeps it for the next attempt. */
 	record Lock(FileEdit operation, Path path, IOException cause) {}
+	/** What one apply stage finished: the paths it could not mutate, and the rows it completed. */
+	private record StageResult(List<Lock> locks, List<FileEdit> completed) {}
 	private record LiveInstallTask(FileEdit operation, Path target) {}
 	private record LiveInstallOutcome(
 			FileEdit operation,
@@ -558,7 +561,8 @@ public final class UpdateCommit {
 		if (!published) {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			if (!gameRunning.getAsBoolean()) InGameSession.captureOwedBeforeReplay(storage, transaction);
-			owed = applyOperations(transaction, current);
+			StageResult live = applyOperations(transaction, current);
+			owed = live.locks();
 			current.set(null);
 			if (gameRunning.getAsBoolean()) {
 				Set<FileEdit> held = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -567,14 +571,17 @@ public final class UpdateCommit {
 				}
 				InGameSession.recordWrites(storage, transaction, resolved, held);
 			}
-		}
-		if (!published) {
 			probe.reached(Step.LIVE_APPLIED);
 			if (!owed.isEmpty()) {
-				recordOwedOperations(transaction, owed);
+				recordCompletedOperations(transaction, live.completed());
 				return owed;
 			}
 		}
+		List<FileEdit> liveCompleted = transaction.plan()
+				.files()
+				.stream()
+				.filter(file -> file.root() != Root.PROJECTION)
+				.toList();
 		if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) {
 			if (!published) {
 				track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
@@ -582,12 +589,11 @@ public final class UpdateCommit {
 				WorkStatus.phase(WorkStatus.Phase.FINISHING);
 			}
 			// A targeted repair is idempotent too: a crash after LIVE_APPLIED may have relinked only some paths.
-			List<Lock> held = applyRepairProjection(transaction, current);
-			if (!held.isEmpty()) {
-				recordOwedOperations(transaction, held);
-				return held;
-			}
-			recordOwedOperations(transaction, List.of());
+			StageResult repair = applyRepairProjection(transaction, current);
+			List<FileEdit> completed = new ArrayList<>(liveCompleted);
+			completed.addAll(repair.completed());
+			recordCompletedOperations(transaction, completed);
+			if (!repair.locks().isEmpty()) return repair.locks();
 			FileTrees.forceDirectory(storage.clientDirectory());
 			if (!gameRunning.getAsBoolean() && storage.sessionWrites().started() && storage.sessionWrites().isEmpty()) {
 				storage.writeSessionWrites(SessionWrites.NONE);
@@ -595,7 +601,7 @@ public final class UpdateCommit {
 			probe.reached(Step.FINALIZED);
 			return List.of();
 		}
-		recordOwedOperations(transaction, owed);
+		recordCompletedOperations(transaction, liveCompleted);
 		if (!published) track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
 		// LIVE_APPLIED is durable only after every live operation landed and before the projection converges, so a
 		// replay never writes a landed file again (an editable one is the player's) and only finishes held projection paths.
@@ -603,6 +609,10 @@ public final class UpdateCommit {
 		PublicationSweep.settleLegacyDirectories(storage);
 		WorkStatus.phase(WorkStatus.Phase.FINISHING);
 		List<Lock> held = convergeProjection(transaction);
+		// The convergence stage ran over the whole target; its rows land before a held journal is persisted.
+		recordCompletedOperations(
+				transaction,
+				transaction.plan().files().stream().filter(file -> file.root() == Root.PROJECTION).toList());
 		if (!held.isEmpty()) return held;
 		finalizeModpackState(transaction, resolved);
 		if (!gameRunning.getAsBoolean() && storage.sessionWrites().started() && storage.sessionWrites().isEmpty()) {
@@ -612,13 +622,9 @@ public final class UpdateCommit {
 		return List.of();
 	}
 
-	/** Keeps exactly the owed rows as work in the durable plan, so a replay resumes what a held path left behind. */
-	private static void recordOwedOperations(UpdateTransaction transaction, List<Lock> owed) {
-		List<FileEdit> remaining = owed.stream()
-				.map(Lock::operation)
-				.filter(Objects::nonNull)
-				.collect(Collectors.toCollection(ArrayList::new));
-		transaction.plan = transaction.plan().withOperations(remaining);
+	/** Marks exactly the completed rows landed in the durable plan, so a replay resumes only what a held path left behind. */
+	private static void recordCompletedOperations(UpdateTransaction transaction, List<FileEdit> completed) {
+		transaction.plan = transaction.plan().withCompletedRows(completed);
 		transaction.planDigest = UpdateTransaction.planDigest(transaction.plan());
 	}
 
@@ -728,7 +734,7 @@ public final class UpdateCommit {
 	}
 
 	/** Lands every owed live operation; installs before deletes, a drifted path is written over, and a held path stays owed. */
-	private List<Lock> applyOperations(UpdateTransaction transaction, AtomicReference<FileEdit> current)
+	private StageResult applyOperations(UpdateTransaction transaction, AtomicReference<FileEdit> current)
 			throws IOException {
 		List<Lock> locks = new ArrayList<>();
 		Set<Path> touchedDirectories = new LinkedHashSet<>();
@@ -806,17 +812,21 @@ public final class UpdateCommit {
 				if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
 			}
 		}
-		return locks;
+		return new StageResult(List.copyOf(locks), completedRows(operations, locks));
 	}
 
 	/** Repair relinks only the projection paths the findings named, instead of converging onto a whole generation. */
-	private List<Lock> applyRepairProjection(UpdateTransaction transaction, AtomicReference<FileEdit> current)
+	private StageResult applyRepairProjection(UpdateTransaction transaction, AtomicReference<FileEdit> current)
 			throws IOException {
 		List<Lock> locks = new ArrayList<>();
 		// The same projection root the offline analysis inspected: active/ is the only projection directory.
 		Path projectionRoot = storage.activeDirectory();
-		for (FileEdit operation : transaction.plan().files()) {
-			if (operation.root() != Root.PROJECTION || !operation.hasWork() || operation.landed()) continue;
+		List<FileEdit> operations = transaction.plan()
+				.files()
+				.stream()
+				.filter(operation -> operation.root() == Root.PROJECTION && operation.hasWork() && !operation.landed())
+				.toList();
+		for (FileEdit operation : operations) {
 			current.set(operation);
 			Path target = proofs.under(Root.PROJECTION, projectionRoot)
 					.resolve(
@@ -870,7 +880,17 @@ public final class UpdateCommit {
 				locks.add(new Lock(operation, target, e));
 			}
 		}
-		return locks;
+		return new StageResult(List.copyOf(locks), completedRows(operations, locks));
+	}
+
+	/** The rows a stage attempted and did not report locked; a stage keeps every row it never reached out of this list. */
+	private static List<FileEdit> completedRows(List<FileEdit> operations, List<Lock> locks) {
+		Set<FileKey> owed = locks.stream()
+				.map(Lock::operation)
+				.filter(Objects::nonNull)
+				.map(FileEdit::key)
+				.collect(Collectors.toSet());
+		return operations.stream().filter(operation -> !owed.contains(operation.key())).toList();
 	}
 
 	/** Refuses a planned version switch whose launcher metadata cannot be written before the first live mutation. */
@@ -1038,11 +1058,7 @@ public final class UpdateCommit {
 	 */
 	private List<Lock> convergeProjection(UpdateTransaction transaction) throws IOException {
 		List<ActiveProjection.Row> target = projectionRows(transaction.plan());
-		boolean projectionWork = transaction.plan()
-				.files()
-				.stream()
-				.anyMatch(file -> file.root() == Root.PROJECTION && file.hasWork() && !file.landed());
-		if (!projectionWork && ActiveProjection.matchesActive(storage, target, fileCache)) {
+		if (ActiveProjection.matchesActive(storage, target, fileCache)) {
 			probe.reached(Step.PROJECTION_CONVERGED);
 			return List.of();
 		}
