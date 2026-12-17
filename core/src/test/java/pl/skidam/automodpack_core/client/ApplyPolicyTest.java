@@ -280,9 +280,9 @@ class ApplyPolicyTest {
 	void fatalVersionSwitchesPreview(VersionSwitchRow row) {
 		boolean fatal = ApplyPolicy.hasFatalVersionSwitch(row.reasons());
 		assertEquals(row.expected(), fatal, row.name());
-		assertEquals(row.expected(), ApplyPolicy.switchNeedsPreview(true, fatal, 0, false, false), row.name());
+		assertEquals(row.expected(), ApplyPolicy.switchNeedsPreview(true, fatal, false, false, false), row.name());
 		assertFalse(
-				ApplyPolicy.switchNeedsPreview(false, fatal, 0, false, false),
+				ApplyPolicy.switchNeedsPreview(false, fatal, false, false, false),
 				row.name() + ": an absent update never previews");
 	}
 

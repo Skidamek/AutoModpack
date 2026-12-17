@@ -353,7 +353,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	/**
 	 * Commits with no update screen: a write-back of a drifted projection, or a new generation that changes nothing the
-	 * player would review. A plan that does need review is handed back uncommitted.
+	 * player would review. A plan that does need review, or writes a jar the pack's stored launch consent has not
+	 * trusted, is handed back uncommitted.
 	 */
 	public SilentOutcome processSilentUpdate() {
 		boolean handedBack = false;
@@ -363,13 +364,17 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				handedBack = true;
 				return SilentOutcome.NEEDS_REVIEW;
 			}
-			Outcome outcome = runCommit(() -> {
+			if (!allowsUnverified(prepared, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT)) {
+				// A platform hit missing from the local cache is not unverified: ask the lookup before blocking an untrusted write.
+				apply.startSourceFetch();
 				if (!allowsUnverified(prepared, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT)) {
-					throw new IllegalStateException(
-							"Refusing to write an unverified jar without an explicit acknowledgement");
+					handedBack = true;
+					return SilentOutcome.NEEDS_REVIEW;
 				}
-				return apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
-			}, true, UpdateType.UPDATE, e -> false);
+			}
+			Outcome outcome = runCommit(
+					() -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE)), true, UpdateType.UPDATE,
+					e -> false);
 			if (outcome.result() != Result.NO_RESTART) return SilentOutcome.UPDATING;
 			LOGGER.info("Committed the modpack without an update screen");
 			return SilentOutcome.CONTINUE;
@@ -534,7 +539,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	private boolean launchWritesUnverified() {
 		SelectedModpackTarget target = apply.targetOrNull();
-		return target != null && LaunchApplyState.allowsUnverifiedLaunchWrites(storage, target.manifest().modpackId());
+		return storage != null && target != null
+				&& LaunchApplyState.allowsUnverifiedLaunchWrites(storage, target.manifest().modpackId());
 	}
 
 	private void rememberLaunchConsent() {
@@ -629,30 +635,39 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		return false;
 	}
 
-	/** A switch previews for a fatal version switch, a jar it would write without the launch consent, or a local mod it would leave behind. */
+	/** A switch previews for a fatal version switch, a jar it would write without stored launch consent, or a local mod it would leave behind. */
 	boolean switchNeedsPreview(ModpackApply.Prepared plan) {
-		if (plan.update() == null) return ApplyPolicy.switchNeedsPreview(false, false, 0, false, false);
+		if (plan.update() == null) {
+			return ApplyPolicy.switchNeedsPreview(false, false, false, false, false);
+		}
 		try {
 			UpdatePreview preview = apply.preview(plan);
 			return ApplyPolicy.switchNeedsPreview(
 					true, ApplyPolicy.hasFatalVersionSwitch(plan.plan().restartReasons()),
-					apply.planUnverifiedJarCount(preview.plan()), launchWritesUnverified(),
+					apply.planWritesUnverifiedJar(preview.plan()), launchWritesUnverified(),
 					!preview.unownedLocalMods().isEmpty());
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
 	}
 
-	private void applySwitch(Review review, ModpackApply.Prepared prepared, boolean reviewed, Runnable released)
+	void applySwitch(Review review, ModpackApply.Prepared prepared, boolean reviewed, Runnable released)
 			throws Exception {
 		Outcome outcome = commit(
 				review, null, new ModpackApply.Consent(reviewed && archiveLocalMods, reviewed ? launchConsent : null),
 				reviewed ? Confirmation.ACCEPT_UNVERIFIED : Confirmation.ACCEPT,
 				approved -> commitApproved(approved, UpdateType.SELECT, e -> apply.isCancelled()));
-		if (outcome == null) return;
+		if (outcome == null) {
+			closeAndRelease(released);
+			return;
+		}
+		boolean committed = outcome.result() == Result.NO_RESTART || outcome.result() == Result.RESTART_ASKED;
+		if (!committed) {
+			closeAndRelease(released);
+			return;
+		}
 		if (outcome.result() == Result.NO_RESTART) completeWithoutRestart(outcome.applied());
-		if (outcome.result() == Result.FAILED) closeAndRelease(released);
-		else close();
+		close();
 	}
 
 	private void remove(ModpackApply.RemovalKind kind, String modpackName, Runnable released, Runnable removed)
@@ -663,7 +678,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			Outcome outcome = commit(
 					review, null, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT,
 					approved -> commitApproved(approved, UpdateType.UPDATE, e -> false));
-			if (outcome == null) return;
+			if (outcome == null) {
+				closeAndRelease(released);
+				return;
+			}
 			close();
 			boolean navigate = removed != null && outcome.result() == Result.NO_RESTART;
 			ScreenManager.clientThread(() -> {
@@ -985,14 +1003,17 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			ModpackApply.Prepared plan,
 			ModpackApply.Consent consent,
 			Confirmation confirmation) {
-		if (plan == null || !apply.planWritesUnverifiedJar(plan.plan())) return true;
-		if (confirmation == Confirmation.ACCEPT_UNVERIFIED) return true;
-		return consent != null && Boolean.TRUE.equals(consent.launchWritesUnverified());
+		if (plan == null) return true;
+		boolean acknowledged = confirmation == Confirmation.ACCEPT_UNVERIFIED
+				|| consent != null && Boolean.TRUE.equals(consent.launchWritesUnverified());
+		return ApplyPolicy.allowsUnverifiedJarWrite(
+				apply.planWritesUnverifiedJar(plan.plan()), acknowledged, launchWritesUnverified());
 	}
 
+	/** Unreachable while the previews ask the same gate, so reaching it is a bug that must surface, not a quiet no-op. */
 	private static <T> T refuseUnverified() {
-		LOGGER.warn("Refusing to commit an unverified jar without an explicit acknowledgement");
-		return null;
+		throw new IllegalStateException(
+				"Refusing to commit an unverified jar without an explicit acknowledgement or stored launch consent");
 	}
 
 	/** Cancels the current review or the idle session; a started commit is a durable fact and refuses the cancel. */

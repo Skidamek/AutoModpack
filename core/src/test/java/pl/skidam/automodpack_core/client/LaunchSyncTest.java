@@ -527,6 +527,47 @@ class LaunchSyncTest {
 	}
 
 	@Test
+	void aSilentRepairWithATrustedUnverifiedJarCommits() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base", JAR, "jar bytes"), "1.20.1");
+		world.client().apply(target);
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), PACK, true);
+		Path jar = world.storage().activeDirectory().resolve(JAR);
+		ImmutableFiles.deleteIfExists(jar);
+		Files.writeString(jar, "damaged", StandardCharsets.UTF_8);
+		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(target, connection()).silentCorrection());
+
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+			assertEquals(PackSession.SilentOutcome.UPDATING, updater.processSilentUpdate());
+		}
+
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertTrue(screens.restart, "the repaired mod jar requires a restart");
+		assertEquals("jar bytes", Files.readString(jar, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void aSilentRepairWithAnUntrustedUnverifiedJarHandsBackForReview() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base", JAR, "jar bytes"), "1.20.1");
+		world.client().apply(target);
+		Path jar = world.storage().activeDirectory().resolve(JAR);
+		ImmutableFiles.deleteIfExists(jar);
+		Files.writeString(jar, "damaged", StandardCharsets.UTF_8);
+		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(target, connection()).silentCorrection());
+
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+			assertEquals(PackSession.SilentOutcome.NEEDS_REVIEW, updater.processSilentUpdate());
+		}
+
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertFalse(screens.restart, "an untrusted unverified jar does not restart or commit");
+		assertEquals("damaged", Files.readString(jar, StandardCharsets.UTF_8));
+	}
+
+	@Test
 	void aLoginCommitHandsBackAVersionSwitchForReview() throws Exception {
 		World world = world();
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
@@ -594,6 +635,55 @@ class LaunchSyncTest {
 		assertNull(storage.readActiveState());
 		assertTrue(storage.selections().get(PACK).isEmpty());
 		assertFalse(screens.completed, "removal keeps the caller's navigation instead of completing the update screen");
+	}
+
+	@Test
+	void aTrustedSwitchWithAnUnverifiedJarSkipsPreviewAndCommits() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, null, files(CONFIG, "v1"), "1.20.1");
+		world.client().apply(installed);
+		SelectedModpackTarget next = target(world, installed, files(CONFIG, "v1", JAR, "jar bytes"), "1.20.1");
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), PACK, true);
+		world.storage().selections().put(PACK, next.selection().intent());
+		boolean[] released = new boolean[1];
+
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
+			assertFalse(
+					updater.select(updater.apply::planSwitch, "Flow", () -> released[0] = true, false),
+					"the stored launch consent skips the unverified preview");
+		}
+
+		assertNull(screens.preview, "a trusted pack does not show the unverified preview");
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertFalse(released[0], "a committed switch owns the screen instead of releasing it");
+		assertTrue(screens.restart, "the switched jar offers the in-game restart");
+		assertEquals(next.packTarget().contentToken(), world.storage().readActiveState().contentToken);
+	}
+
+	@Test
+	void anUnacknowledgedUnverifiedSwitchFailsLoudlyAndLeavesTheActivePackAlone() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
+		world.client().apply(installed);
+		SelectedModpackTarget next = target(world, installed, files(CONFIG, "base", JAR, "jar bytes"), "1.20.1");
+		String installedToken = world.storage().readActiveState().contentToken;
+		int[] releases = new int[1];
+
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
+			ModpackApply.Prepared prepared = updater.apply.planSwitch().orElseThrow();
+			PackSession.Review review = updater.review(prepared);
+
+			assertThrows(
+					IllegalStateException.class,
+					() -> updater.applySwitch(review, prepared, false, () -> releases[0]++),
+					"an unacknowledged unverified jar reaching the commit gate is a bug that must surface");
+			assertEquals(0, releases[0], "the background runner, not the refused commit, releases the caller");
+		}
+
+		assertFalse(screens.restart);
+		assertEquals(installedToken, world.storage().readActiveState().contentToken);
 	}
 
 	@Test

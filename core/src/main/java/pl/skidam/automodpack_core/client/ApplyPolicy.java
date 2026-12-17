@@ -46,15 +46,27 @@ final class ApplyPolicy {
 				|| reasons.contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);
 	}
 
-	/** A switch previews for a fatal version switch, a jar it would write without the launch consent, or a local mod it would leave behind. */
+	/**
+	 * The one decision for whether a commit may write a jar the platform lookup did not verify: only an explicit
+	 * acknowledgement or the pack's stored launch consent allows it. The preview gate asks it with no acknowledgement,
+	 * so a preview and its commit cannot disagree about the same plan and stored consent.
+	 */
+	static boolean allowsUnverifiedJarWrite(
+			boolean writesUnverifiedJar,
+			boolean acknowledged,
+			boolean storedLaunchConsent) {
+		return !writesUnverifiedJar || acknowledged || storedLaunchConsent;
+	}
+
+	/** A switch previews for a fatal version switch, a jar it would write without the stored launch consent, or a local mod it would leave behind. */
 	static boolean switchNeedsPreview(
 			boolean updatePresent,
 			boolean fatalVersionSwitch,
-			int unverifiedJarCount,
-			boolean launchWritesUnverified,
+			boolean writesUnverifiedJar,
+			boolean storedLaunchConsent,
 			boolean unownedLocalMods) {
-		return updatePresent
-				&& (unownedLocalMods || fatalVersionSwitch || unverifiedJarCount > 0 && !launchWritesUnverified);
+		return updatePresent && (unownedLocalMods || fatalVersionSwitch
+				|| !allowsUnverifiedJarWrite(writesUnverifiedJar, false, storedLaunchConsent));
 	}
 
 	/**
@@ -68,10 +80,10 @@ final class ApplyPolicy {
 			boolean manualVersionSwitch,
 			boolean writesUnverifiedJar,
 			boolean trustedBootstrap,
-			boolean launchWritesUnverified,
+			boolean storedLaunchConsent,
 			boolean needsReview) {
 		if (manualVersionSwitch) return LaunchAction.SKIP_MANUAL_VERSION;
-		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified) {
+		if (!allowsUnverifiedJarWrite(writesUnverifiedJar, trustedBootstrap, storedLaunchConsent)) {
 			return LaunchAction.SKIP_UNVERIFIED_JARS;
 		}
 		return installKind == InstallKind.INSTALLED && !needsReview ? LaunchAction.REUSE_ACTIVE : LaunchAction.APPLY;

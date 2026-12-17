@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -175,12 +176,13 @@ class ReviewTest {
 		PackSession.Review review = world.session().review(plan(world));
 		AtomicInteger commits = new AtomicInteger();
 
-		Object refused = world.session()
-				.commit(
-						review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
-						approved -> commits.incrementAndGet());
-
-		assertNull(refused, "the session refuses an unverified jar without the explicit confirmation");
+		assertThrows(
+				IllegalStateException.class,
+				() -> world.session()
+						.commit(
+								review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+								approved -> commits.incrementAndGet()),
+				"the session refuses an unverified jar without the explicit confirmation");
 		assertEquals(0, commits.get());
 		assertNotNull(
 				world.session()
