@@ -5,9 +5,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
@@ -179,18 +181,41 @@ public final class UpdatePlan {
 	public boolean sameOutcome(UpdatePlan candidate) {
 		Objects.requireNonNull(candidate, "candidate plan");
 		return modpackId().equals(candidate.modpackId()) && Objects.equals(packTarget(), candidate.packTarget())
-				&& destination().equals(candidate.destination())
-				&& generatedCopies().equals(candidate.generatedCopies());
+				&& sameDestinations(candidate) && generatedCopies().equals(candidate.generatedCopies());
+	}
+
+	/**
+	 * Compares the approved destinations: every projection row and every game-directory row touched by either plan must
+	 * land on the exact same state, while untouched no-work game-directory rows (such as an editable config the game
+	 * edited between plan and replan) do not invalidate an unrelated outcome.
+	 */
+	private boolean sameDestinations(UpdatePlan candidate) {
+		Map<FileKey, FileEdit> ours = destinationByKey();
+		Map<FileKey, FileEdit> theirs = candidate.destinationByKey();
+		Set<FileKey> keys = new LinkedHashSet<>(ours.keySet());
+		keys.addAll(theirs.keySet());
+		for (FileKey key : keys) {
+			FileEdit first = ours.get(key);
+			FileEdit second = theirs.get(key);
+			if (key.root() == Root.GAME_DIR && (first == null || !first.hasWork())
+					&& (second == null || !second.hasWork())) {
+				continue;
+			}
+			if (first == null || second == null) return false;
+			if (!Objects.equals(first.after(), second.after()) || first.generatedCopy() != second.generatedCopy()) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** The approved destinations that remain, never leftover absent rows from already-applied deletes. */
-	private List<FileEdit> destination() {
-		return files.stream()
-				.filter(file -> file.after() != null)
-				.sorted(
-						Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
-								.thenComparing(FileEdit::relativePath))
-				.toList();
+	private Map<FileKey, FileEdit> destinationByKey() {
+		Map<FileKey, FileEdit> byKey = new LinkedHashMap<>();
+		for (FileEdit file : files) {
+			if (file.after() != null) byKey.put(file.key(), file);
+		}
+		return byKey;
 	}
 
 	public UpdatePlan withRestartReason(RestartReason reason) {

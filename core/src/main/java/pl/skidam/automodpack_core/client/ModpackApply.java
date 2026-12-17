@@ -449,7 +449,8 @@ public final class ModpackApply implements AutoCloseable {
 								() -> UpdateCommit.Built.of(
 										ApplyPlan
 												.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
-								plan.removal.plannedAgainst().supersedes(), null))
+								plan.removal.plannedAgainst().supersedes(),
+								cause -> rebuildRemoval(plan, remove, cause)))
 				.requireApplied();
 		prune("The modpack was " + (remove ? "removed" : "deactivated") + ", but automatic storage pruning failed");
 		plan.changelogs.replaceWith(appliedPreview);
@@ -535,6 +536,27 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		recordChangelogs(plan, observed);
 		return observed;
+	}
+
+	private UpdateCommit.Built rebuildRemoval(Prepared plan, boolean remove, UpdateCommit.Cause cause)
+			throws IOException {
+		ApplyPlan.Removal rebuilt;
+		try {
+			rebuilt = plans.prepareRemoval();
+		} catch (IOException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new IOException("Pending modpack removal could not be replanned", e);
+		}
+		if (!plan.removal.plan().sameOutcome(rebuilt.plan())) {
+			LOGGER.error(
+					"The rebuilt removal plan no longer matches the reviewed outcome; the first apply failed with: {}",
+					cause.message());
+			throw new UpdateReplanRequiredException(
+					cause.blockedPath(), "Mutable input changed the reviewed removal consequences");
+		}
+		return UpdateCommit.Built
+				.of(ApplyPlan.transactionOf(rebuilt, remove, storage.overlayDigest(rebuilt.installed().modpackId)));
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {

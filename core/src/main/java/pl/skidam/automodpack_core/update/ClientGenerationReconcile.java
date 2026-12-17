@@ -83,7 +83,10 @@ public final class ClientGenerationReconcile {
 			captured.add(relative);
 			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED
 					: new FileState(live.sha1(), live.size(), true);
-			if (observed.pending().matchesPendingGameState(relative, state)) continue;
+			if (observed.pending().isOwedGamePath(relative)
+					|| observed.pending().matchesPendingGameState(relative, state)) {
+				continue;
+			}
 			SessionWrites.Entry written = session.get(relative);
 			if (written != null && !written.holds(state)) {
 				if (written.hasBase()) {

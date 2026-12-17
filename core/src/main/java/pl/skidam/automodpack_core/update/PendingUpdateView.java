@@ -13,6 +13,7 @@ import java.util.TreeSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -112,6 +113,20 @@ public final class PendingUpdateView {
 					new UpdatePlan.FileState(projected.expectedHash(), projected.expectedSize(), true));
 		}
 		return Collections.unmodifiableMap(files);
+	}
+
+	/** Whether {@code relativePath} still has an unlanded game-directory operation in a started, unpublished transaction. */
+	public boolean isOwedGamePath(String relativePath) {
+		UpdateTransaction pending = pending();
+		if (pending == null || !started() || published()) return false;
+		String key = PathFold.key(LogicalPath.normalize(relativePath));
+		for (UpdatePlan.FileEdit operation : pending.plan().operations()) {
+			if (operation.root() == UpdatePlan.Root.GAME_DIR
+					&& key.equals(PathFold.key(LogicalPath.normalize(operation.relativePath())))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Returns whether the observed live state is one of the states already owned by a pending transaction. */

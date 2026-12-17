@@ -917,6 +917,32 @@ class TransactionTest {
 		assertFalse(reviewed.sameOutcome(drifted));
 	}
 
+	@Test
+	void untouchedGameDirEditableChangesDoNotInvalidateSameOutcome() {
+		FileEdit noWorkFirst = new FileEdit(
+				Root.GAME_DIR, "config/options.txt", new UpdatePlan.Content("1".repeat(40), 5),
+				new UpdatePlan.Content("1".repeat(40), 5), Boolean.TRUE, null, null, null);
+		FileEdit noWorkSecond = new FileEdit(
+				Root.GAME_DIR, "config/options.txt", new UpdatePlan.Content("2".repeat(40), 6),
+				new UpdatePlan.Content("2".repeat(40), 6), Boolean.TRUE, null, null, null);
+		UpdatePlan reviewed = outcomePlan(
+				List.of(outcomeOperation("mods/a.jar", "3".repeat(40))),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/a.jar", true, "3".repeat(40), 1), noWorkFirst));
+		UpdatePlan replanned = outcomePlan(
+				List.of(outcomeOperation("mods/a.jar", "3".repeat(40))),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/a.jar", true, "3".repeat(40), 1), noWorkSecond));
+		assertTrue(reviewed.sameOutcome(replanned));
+
+		// When the reviewed plan actually writes that game-dir file, changing its destination still fails sameOutcome.
+		FileEdit writtenFirst = new FileEdit(
+				Root.GAME_DIR, "config/options.txt", new UpdatePlan.Content("1".repeat(40), 5),
+				new UpdatePlan.Content("4".repeat(40), 7), Boolean.TRUE, null, null, null);
+		UpdatePlan reviewedWrite = outcomePlan(
+				List.of(writtenFirst),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/a.jar", true, "3".repeat(40), 1), writtenFirst));
+		assertFalse(reviewedWrite.sameOutcome(replanned));
+	}
+
 	private static UpdatePlan outcomePlan(List<FileEdit> operations) {
 		return outcomePlan(operations, List.of(), ChangeSet.empty(), List.of());
 	}

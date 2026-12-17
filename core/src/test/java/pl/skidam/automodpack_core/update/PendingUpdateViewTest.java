@@ -80,12 +80,14 @@ class PendingUpdateViewTest {
 		assertEquals(target.packTarget().contentToken(), preparing.installed(target.flatTarget()).contentToken);
 		assertEquals(new UpdatePlan.FileState(modHash, mod.length, true), preparing.stagedProjectionFiles().get(MOD));
 		assertTrue(preparing.gamePaths().contains(CONFIG));
+		assertTrue(preparing.isOwedGamePath(CONFIG));
 		assertTrue(
 				preparing.matchesPendingGameState(CONFIG, new UpdatePlan.FileState(configHash, config.length, true)));
 
 		journal.advance(transaction, UpdateTransaction.Phase.LIVE_APPLIED);
 		PendingUpdateView published = PendingUpdateView.observe(storage);
 		assertTrue(published.published());
+		assertFalse(published.isOwedGamePath(CONFIG));
 		assertTrue(published.owed().operations().isEmpty());
 	}
 
