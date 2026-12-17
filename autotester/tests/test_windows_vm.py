@@ -80,7 +80,7 @@ def test_qemu_argv_uses_kvm_snapshot_and_ephemeral_overlay(tmp_path: Path):
     assert provider.capabilities.rendered_ui is False
 
 
-def test_windows_client_remove_game_file_clears_read_only_before_delete(tmp_path: Path):
+def test_windows_client_remove_game_file_moves_read_only_files_to_trash(tmp_path: Path):
     calls: list[tuple[str, dict]] = []
 
     class FakeAgent:
@@ -106,7 +106,10 @@ def test_windows_client_remove_game_file_clears_read_only_before_delete(tmp_path
     assert argv[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
     script = argv[4]
     assert r"C:\amp\work\case-default\game\automodpack\client\active\config\amp-drift.cfg" in script
-    assert "IsReadOnly = $false" in script and "Remove-Item -LiteralPath $p -Force" in script
+    assert r"C:\amp\work\case-default\trash" in script
+    assert "IsReadOnly = $false" not in script
+    assert "Move-Item -LiteralPath $p -Destination $dest" in script
+    assert "Remove-Item -LiteralPath $p -Force" in script
 
 
 def test_prepared_targets_belong_to_one_vm_session(tmp_path: Path):

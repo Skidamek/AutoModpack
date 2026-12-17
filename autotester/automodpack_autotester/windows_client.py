@@ -90,16 +90,22 @@ class WindowsVmClient:
         self._agent().call("write_file", path=self._win_path(rel_path), contentB64=base64.b64encode(content).decode("ascii"))
 
     def remove_game_file(self, rel_path: str) -> None:
-        """Clear the read-only attribute that immutable pack files carry on Windows, then delete the name."""
+        """Delete a game file; a read-only hardlink is renamed into the case trash so the shared CAS object stays sealed."""
         agent = self._agent()
         proc_id = f"{self._proc_id}-rm-{secrets.token_hex(2)}"
         path = self._win_path(rel_path).replace("'", "''")
+        trash = rf"{self._guest_case_dir}\trash".replace("'", "''")
         script = (
             "$ErrorActionPreference = 'Stop'; "
             f"$p = '{path}'; "
+            f"$trash = '{trash}'; "
             "if (Test-Path -LiteralPath $p) { "
-            "(Get-Item -LiteralPath $p -Force).IsReadOnly = $false; "
-            "Remove-Item -LiteralPath $p -Force }"
+            "$item = Get-Item -LiteralPath $p -Force; "
+            "if ($item.IsReadOnly) { "
+            "New-Item -ItemType Directory -Force -Path $trash | Out-Null; "
+            "$dest = Join-Path $trash ([guid]::NewGuid().ToString('N') + '-' + $item.Name); "
+            "Move-Item -LiteralPath $p -Destination $dest } "
+            "else { Remove-Item -LiteralPath $p -Force } }"
         )
         spawned = agent.call(
             "spawn",
