@@ -66,13 +66,11 @@ public final class UpdatePlanner {
 			Map<String, ModpackContentItem> installedItems,
 			ClientOverlaySnapshot targetOverlay) {
 		public Input {
+			existingMods = existingMods == null ? ExistingMods.NONE : existingMods;
 			if (installedManifest != null && installedManifest.modpackId.equals(targetManifest.modpackId)
-					&& existingMods != null && !existingMods.archived().isEmpty()) {
+					&& (existingMods.keepExisting() || !existingMods.archived().isEmpty())) {
 				throw new IllegalArgumentException(
-						"Local-mod consent cannot be used for the installed pack's own update");
-			}
-			if (installedManifest != null && existingMods != null && existingMods.keepExisting()) {
-				throw new IllegalArgumentException("Keeping existing mods can only be used on first install");
+						"Existing-mod consent cannot be used for the installed pack's own update");
 			}
 			files = Collections.unmodifiableMap(new LinkedHashMap<>(files));
 			forceCopyServicePaths = Collections.unmodifiableSet(new LinkedHashSet<>(forceCopyServicePaths));
@@ -445,7 +443,7 @@ public final class UpdatePlanner {
 					installedLedger, installedItems.keySet(), targetItems.keySet(), baselines, baselineObjects,
 					switchesPack, listedPins, standardModsByPath, session);
 		}
-		if (!(installedLedger == null && input.existingMods().keepExisting())) {
+		if (!input.existingMods().keepExisting()) {
 			planServerKnownCleanup(
 					ledger.tombstonesSince(installedLedger, targetItems.keySet()), listedPins, standardModsByPath,
 					session);
@@ -594,10 +592,6 @@ public final class UpdatePlanner {
 			PlanningSession session) {
 		if (input.installedManifest() != null
 				&& input.installedManifest().modpackId.equals(input.targetManifest().modpackId)) {
-			if (!input.existingMods().archived().isEmpty()) {
-				throw new IllegalArgumentException(
-						"Local-mod consent cannot be used for the installed pack's own update");
-			}
 			return;
 		}
 		Set<String> listedPins = listedPins(input);

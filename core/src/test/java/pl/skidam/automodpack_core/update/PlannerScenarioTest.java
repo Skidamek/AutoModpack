@@ -54,14 +54,18 @@ class PlannerScenarioTest {
 	void consentForTheInstalledPacksOwnUpdateIsRejected() {
 		ModpackJsons.ModpackContentFields installed = packManifest(PACK, Map.of());
 		ModpackJsons.ModpackContentFields target = packManifest(PACK, Map.of());
+		Map<FileKey, FileState> files = files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8)));
 		assertThrows(
 				IllegalArgumentException.class,
-				() -> UpdatePlanner.Input
-						.builder(
-								installed, target,
-								files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8))))
+				() -> UpdatePlanner.Input.builder(installed, target, files)
 						.planInputs(config())
 						.existingMods(ExistingMods.archive(Set.of("mods/local.jar")))
+						.build());
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> UpdatePlanner.Input.builder(installed, target, files)
+						.planInputs(config())
+						.existingMods(ExistingMods.keep())
 						.build());
 	}
 
