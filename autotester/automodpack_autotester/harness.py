@@ -237,8 +237,7 @@ def run_scenario_fn(
     prune_passed: bool = True,
 ) -> CaseResult:
     started = time.monotonic()
-    if hasattr(provider, "case_started"):
-        provider.case_started()
+    case: TestCase | None = None
     try:
         case = TestCase(
             target=target,
@@ -260,8 +259,8 @@ def run_scenario_fn(
         finally:
             case.close(passed=passed)
     finally:
-        if hasattr(provider, "case_finished"):
-            provider.case_finished()
+        if case is not None and hasattr(provider, "case_finished"):
+            provider.case_finished(case.case_dir)
     return CaseResult(
         target=target.id,
         scenario=scenario_id,

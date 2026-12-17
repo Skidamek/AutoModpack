@@ -15,6 +15,7 @@ from automodpack_autotester.windows_client import WindowsVmClient
 from automodpack_autotester.windows_qemu import WindowsVmConfig, build_qemu_argv
 from automodpack_autotester.windows_session import SharedVmSession
 from automodpack_autotester.windows_vm import WindowsVmProvider
+from automodpack_autotester import windows_warm
 
 
 def test_guest_agent_file_ops_and_exclusive_lock_lifecycle(tmp_path: Path):
@@ -112,6 +113,30 @@ def test_windows_client_remove_game_file_moves_read_only_files_to_trash(tmp_path
     assert "Remove-Item -LiteralPath $p -Force" in script
 
 
+def test_warm_snapshot_is_stale_once_golden_image_or_vm_shape_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    class _Version:
+        stdout = "QEMU emulator version 11.1.4\n"
+
+    monkeypatch.setattr(windows_warm.subprocess, "run", lambda *a, **k: _Version())
+    cfg = _cfg(tmp_path)
+    cfg.golden_disk.write_bytes(b"golden")
+    warm = windows_warm.WarmSnapshot(cfg)
+    warm.disk.write_bytes(b"overlay")
+    warm.state.write_bytes(b"ram")
+    warm.meta.write_text(json.dumps(warm._fingerprint()), encoding="utf-8")
+    assert warm._valid(warm._fingerprint())
+
+    cfg.golden_disk.write_bytes(b"re-imaged golden")
+    assert not warm._valid(warm._fingerprint())
+
+    warm.meta.write_text(json.dumps(warm._fingerprint()), encoding="utf-8")
+    bigger = windows_warm.WarmSnapshot(WindowsVmConfig.from_settings({"windowsVm": {"dir": str(tmp_path), "memory": "8G"}}))
+    assert not bigger._valid(bigger._fingerprint())
+
+    warm.state.unlink()
+    assert not warm._valid(warm._fingerprint())
+
+
 def test_prepared_targets_belong_to_one_vm_session(tmp_path: Path):
     cfg = _cfg(tmp_path)
     first = SharedVmSession(cfg)
@@ -124,28 +149,20 @@ def test_prepared_targets_belong_to_one_vm_session(tmp_path: Path):
     assert second.target_prepared("26.1-fabric") is False
 
 
-def test_windows_provider_recycles_session_only_after_last_case_finishes(tmp_path: Path):
+def test_windows_provider_gives_each_case_its_own_session(tmp_path: Path):
     provider = WindowsVmProvider({"windowsVm": {"dir": str(tmp_path)}})
     target = Target(id="26.1-fabric", minecraft="26.1", loader="fabric", java=21)
-    first = provider._session
-    first.mark_target_prepared("26.1-fabric")
+    jar = tmp_path / "artifact.jar"
+    a1 = provider.create_client("a1", target, {}, tmp_path / "case-a" / "clients" / "a1", jar)
+    a2 = provider.create_client("a2", target, {}, tmp_path / "case-a" / "clients" / "a2", jar)
+    b = provider.create_client("b", target, {}, tmp_path / "case-b" / "clients" / "b", jar)
+    assert a1._session is a2._session
+    assert b._session is not a1._session
 
-    provider.case_started()
-    provider.case_started()
-    client_a = provider.create_client("a", target, {}, tmp_path / "case-a" / "clients" / "a", tmp_path / "artifact.jar")
-    provider.case_finished()
-    assert provider._session is first
-    assert client_a._session is first
-
-    provider.case_finished()
-    assert provider._session is not first
-    assert provider._session.target_prepared("26.1-fabric") is False
-
-    provider.case_started()
-    client_b = provider.create_client("b", target, {}, tmp_path / "case-b" / "clients" / "b", tmp_path / "artifact.jar")
-    assert client_b._session is provider._session
-    assert client_b._session is not first
-    provider.case_finished()
+    provider.case_finished(tmp_path / "case-a")
+    again = provider.create_client("a3", target, {}, tmp_path / "case-a" / "clients" / "a3", jar)
+    assert again._session is not a1._session
+    assert provider.create_client("b2", target, {}, tmp_path / "case-b" / "clients" / "b2", jar)._session is b._session
 
 
 class _CaptureAgent:
@@ -252,11 +269,8 @@ def test_run_scenario_notifies_provider_case_hooks(tmp_path: Path):
     class HookProvider:
         capabilities = None
 
-        def case_started(self) -> None:
-            events.append("started")
-
-        def case_finished(self) -> None:
-            events.append("finished")
+        def case_finished(self, case_dir: Path) -> None:
+            events.append(f"finished {case_dir.parent == tmp_path}")
 
     target = Target(id="26.1-fabric", minecraft="26.1", loader="fabric", java=21)
     result = run_scenario_fn(
@@ -270,4 +284,4 @@ def test_run_scenario_notifies_provider_case_hooks(tmp_path: Path):
         prune_passed=False,
     )
     assert result.ok is True
-    assert events == ["started", "ran", "finished"]
+    assert events == ["ran", "finished True"]

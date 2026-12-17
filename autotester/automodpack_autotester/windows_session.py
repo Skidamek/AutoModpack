@@ -1,6 +1,7 @@
-"""One ephemeral Windows KVM worker per autotester run, or reuse of a live guest agent."""
+"""One ephemeral Windows KVM worker per case, or reuse of a live guest agent."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -10,12 +11,22 @@ import time
 from pathlib import Path
 
 from .process import PortReservation
-from .windows_agent_client import AgentRpcClient
-from .windows_qemu import WindowsVmConfig, build_qemu_argv, start_swtpm
+from .windows_agent_client import AgentRpcClient, run_powershell, wait_for_agent
+from .windows_qemu import QmpClient, WindowsVmConfig, build_qemu_argv, start_swtpm
+from .windows_warm import WarmSnapshot
+
+# Each guest takes its full configured RAM (6G by default); a host with ~18G free fits two next to the Linux servers.
+_VM_SLOTS: dict[int, threading.BoundedSemaphore] = {}
+_VM_SLOTS_LOCK = threading.Lock()
+
+
+def _vm_slots(limit: int) -> threading.BoundedSemaphore:
+    with _VM_SLOTS_LOCK:
+        return _VM_SLOTS.setdefault(limit, threading.BoundedSemaphore(max(1, limit)))
 
 
 class SharedVmSession:
-    """Owns one ephemeral snapshot Windows KVM worker per autotester run (or reuses a live agent)."""
+    """Owns one ephemeral Windows KVM worker (restored from the warm snapshot, else cold-booted), or reuses a live agent."""
 
     def __init__(self, cfg: WindowsVmConfig):
         self.cfg = cfg
@@ -25,6 +36,7 @@ class SharedVmSession:
         self._vm_proc: subprocess.Popen | None = None
         self._tpm_proc: subprocess.Popen | None = None
         self._tmp_dir: Path | None = None
+        self._slot: threading.BoundedSemaphore | None = None
         self._prepared_targets: set[str] = set()
         self._prepared_lock = threading.Lock()
 
@@ -62,47 +74,55 @@ class SharedVmSession:
                 )
                 self._failed = err
                 raise err
-            tmp_dir = Path(tempfile.mkdtemp(prefix="amp-winvm-"))
-            self._tmp_dir = tmp_dir
-            tpm_sock: Path | None = None
-            if self.cfg.tpm:
-                tpm_copy = tmp_dir / "tpm"
-                golden_tpm = self.cfg.vm_dir / "tpm"
-                if golden_tpm.is_dir():
-                    shutil.copytree(golden_tpm, tpm_copy, ignore=shutil.ignore_patterns("*.sock"))
-                self._tpm_proc, tpm_sock = start_swtpm(tpm_copy)
-            ports = PortReservation(1)
-            host_port = ports.ports[0]
-            ports.release()
-            qmp = tmp_dir / "qmp.sock"
-            # An ephemeral -snapshot boot starts Windows + AutoModpackWindowsAgent cleanly in ~25s without mutating golden_disk.
-            argv = build_qemu_argv(
-                self.cfg,
-                host_agent_port=host_port,
-                qmp_socket=qmp,
-                tpm_socket=tpm_sock,
-                ephemeral=True,
-            )
-            log = (tmp_dir / "qemu.log").open("wb")
-            self._vm_proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
-            probe_agent = AgentRpcClient("127.0.0.1", host_port, timeout=3.0)
-            deadline = time.monotonic() + 180.0
-            while time.monotonic() < deadline:
-                if self._vm_proc.poll() is not None:
-                    err = RuntimeError(f"QEMU exited early (code={self._vm_proc.returncode})\n{(tmp_dir / 'qemu.log').read_text(errors='replace')}")
-                    self._failed = err
-                    self._close_locked()
-                    raise err
-                try:
-                    probe_agent.call("ping")
-                    self._agent = AgentRpcClient("127.0.0.1", host_port, timeout=30.0)
-                    return self._agent
-                except Exception:
-                    time.sleep(0.25)
-            self._close_locked()
-            err = TimeoutError("Windows KVM worker agent did not respond after boot/snapshot restore")
-            self._failed = err
-            raise err
+            try:
+                self._agent = self._launch_locked()
+                return self._agent
+            except Exception as err:
+                self._close_locked()
+                self._failed = err
+                raise
+
+    def _launch_locked(self) -> AgentRpcClient:
+        warm = WarmSnapshot(self.cfg) if self.cfg.warm else None
+        if warm is not None:
+            warm.ensure()
+        self._slot = _vm_slots(self.cfg.max_vms)
+        self._slot.acquire()
+        tmp_dir = Path(tempfile.mkdtemp(prefix="amp-winvm-"))
+        self._tmp_dir = tmp_dir
+        tpm_sock: Path | None = None
+        if self.cfg.tpm:
+            tpm_copy = tmp_dir / "tpm"
+            golden_tpm = self.cfg.vm_dir / "tpm"
+            if golden_tpm.is_dir():
+                shutil.copytree(golden_tpm, tpm_copy, ignore=shutil.ignore_patterns("*.sock"))
+            self._tpm_proc, tpm_sock = start_swtpm(tpm_copy)
+        ports = PortReservation(1)
+        host_port = ports.ports[0]
+        ports.release()
+        qmp = tmp_dir / "qmp.sock"
+        log = tmp_dir / "qemu.log"
+        # -snapshot keeps every write in a throwaway overlay, so neither the golden image nor the warm one changes.
+        cfg = self.cfg if warm is None else dataclasses.replace(self.cfg, golden_disk=warm.disk)
+        argv = build_qemu_argv(
+            cfg, host_agent_port=host_port, qmp_socket=qmp, tpm_socket=tpm_sock, ephemeral=True,
+            incoming=None if warm is None else warm.incoming_uri())
+        with log.open("wb") as out:
+            self._vm_proc = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT)
+        if warm is None:
+            return wait_for_agent(host_port, self._vm_proc, 180.0, log)
+        monitor = QmpClient(qmp)
+        try:
+            status = monitor.wait_migration(120.0)
+            if status != "completed":
+                raise RuntimeError(f"restoring the warm Windows snapshot ended {status!r}\n{log.read_text(errors='replace')}")
+            # The snapshot was saved paused, so the guest resumes only when told to.
+            monitor.command("cont")
+        finally:
+            monitor.close()
+        agent = wait_for_agent(host_port, self._vm_proc, 60.0, log)
+        _sync_guest_clock(agent)
+        return agent
 
     def close(self) -> None:
         with self._lock:
@@ -126,4 +146,15 @@ class SharedVmSession:
         if self._tmp_dir is not None:
             shutil.rmtree(self._tmp_dir, ignore_errors=True)
             self._tmp_dir = None
+        if self._slot is not None:
+            self._slot.release()
+            self._slot = None
         self._agent = None
+
+
+def _sync_guest_clock(agent: AgentRpcClient) -> None:
+    """A restored guest wakes with the clock of the moment it was saved; certificates and file times need the real one."""
+    millis = int(time.time() * 1000)
+    run_powershell(
+        agent, "clock-sync",
+        f"Set-Date -Date ([DateTimeOffset]::FromUnixTimeMilliseconds({millis}).LocalDateTime) | Out-Null", 30.0)

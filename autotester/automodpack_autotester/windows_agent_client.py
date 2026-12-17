@@ -1,9 +1,13 @@
 """Host-side JSON-RPC transport to the Windows guest agent, including bridge tunneling."""
 from __future__ import annotations
 
+import base64
 import json
 import socket
+import subprocess
 import threading
+import time
+from pathlib import Path
 from typing import Any
 
 from .bridge import BridgeClient, BridgeError
@@ -53,3 +57,34 @@ class VmBridgeClient(BridgeClient):
         if not inner.get("ok"):
             raise BridgeError(str(inner.get("error", "bridge call failed")), code=str(inner.get("code", "")))
         return inner
+
+
+def wait_for_agent(port: int, vm: subprocess.Popen, timeout: float, log: Path) -> AgentRpcClient:
+    probe = AgentRpcClient("127.0.0.1", port, timeout=3.0)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if vm.poll() is not None:
+            raise RuntimeError(f"QEMU exited early (code={vm.returncode})\n{log.read_text(errors='replace')}")
+        try:
+            probe.call("ping")
+            return AgentRpcClient("127.0.0.1", port, timeout=30.0)
+        except Exception:
+            time.sleep(0.25)
+    raise TimeoutError(f"Windows KVM worker agent did not answer within {timeout:.0f}s")
+
+
+def run_powershell(agent: AgentRpcClient, proc_id: str, script: str, timeout: float) -> str:
+    spawned = agent.call("spawn", id=proc_id, argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script], cwd="C:\\")
+    deadline = time.monotonic() + timeout
+    while True:
+        status = agent.call("proc_status", id=proc_id)
+        if not status.get("alive"):
+            break
+        if time.monotonic() > deadline:
+            agent.call("kill", id=proc_id)
+            raise TimeoutError(f"guest PowerShell {proc_id!r} ran past {timeout:.0f}s")
+        time.sleep(0.25)
+    log = base64.b64decode(agent.call("read_file", path=spawned["logPath"])["contentB64"]).decode("utf-8", errors="replace")
+    if int(status.get("returncode") or 0) != 0:
+        raise RuntimeError(f"guest PowerShell {proc_id!r} failed (code={status.get('returncode')})\n{log}")
+    return log

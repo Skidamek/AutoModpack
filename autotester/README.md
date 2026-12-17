@@ -23,9 +23,10 @@ uv run --directory autotester autotester run --target 26.2-fabric --scenario tra
 uv run --directory autotester autotester windows-vm status
 uv run --directory autotester autotester windows-vm init --iso /path/to/windows.iso --virtio-iso /path/to/virtio-win.iso
 # Inside Windows: install JDK 17/21/25, C:\amp\hmc.exe, and autostart windows_agent.py
-uv run --directory autotester autotester windows-vm snapshot
 uv run --directory autotester autotester run --provider windows-vm --target 26.3-neoforge --scenario all --jobs 2
 ```
+
+Each case gets its own guest, restored from a warm RAM snapshot (`warm.*` next to the golden image, about 1.2 GiB). The first run builds it in about 80s, and a new golden image, QEMU version, or guest memory, CPU, or device setting rebuilds it. At most `windowsVm.maxVms` guests (default 2) run at once; set `windowsVm.warmSnapshot: false` in `settings.yaml` to cold-boot every case instead.
 
 If a Windows KVM guest running `windows_agent.py` is already listening on `127.0.0.1:19450` (or `AUTOMODPACK_WINDOWS_AGENT=host:port`), `--provider windows-vm` reuses it directly without rebooting the VM.
 

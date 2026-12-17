@@ -85,7 +85,7 @@ automodpack:
           - "config/**"
 
 windowsVm:
-  # Default location for the KVM/QEMU golden image and live snapshot.
+  # Default location for the KVM/QEMU golden image and the warm snapshot.
   dir: "~/.cache/automodpack-autotest/windows-vm"
   memory: "6G"
   cpus: 6
@@ -93,5 +93,8 @@ windowsVm:
   diskInterface: "ide"
   nic: "e1000e"
   tpm: true
-  snapshotName: "ready"
+  # Restore each case from a warm RAM snapshot instead of cold-booting Windows.
+  warmSnapshot: true
+  # Guests running at once; each takes `memory` of host RAM.
+  maxVms: 2
   agentPort: 19450

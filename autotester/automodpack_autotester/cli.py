@@ -219,7 +219,6 @@ def main(argv: list[str] | None = None) -> int:
     vm_init.add_argument("--iso", type=Path, help="Path to Windows 11 / Server ISO")
     vm_init.add_argument("--virtio-iso", type=Path, help="Path to virtio-win ISO")
     vm_init.add_argument("--disk-size", default="40G")
-    vm_sub.add_parser("snapshot", help="Boot the golden image and save a live 'ready' RAM snapshot via QMP")
 
     args = parser.parse_args(argv)
     if args.command == "list":
