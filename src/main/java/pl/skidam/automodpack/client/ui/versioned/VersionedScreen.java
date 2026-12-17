@@ -874,16 +874,18 @@ public class VersionedScreen extends Screen {
 	/** Draws a calm, fixed-position animated busy indicator without shifting any widgets or scroll content. */
 	protected final void drawBusyStatus(VersionedMatrices matrices, int y) {
 		if (!busyShown) return;
+		drawCenteredTextWithShadow(matrices, this.font, busyStatus(), this.width / 2, y, TextColors.WHITE);
+	}
+
+	/** The animated busy line, for screens that place it themselves; only meaningful while {@link #isBusyVisible()}. */
+	protected final MutableComponent busyStatus() {
 		int dots = (int) (((System.currentTimeMillis() - busyStartedAt) / 350L) % 3L) + 1;
 		// Frame-rate path: strip the catalog's trailing dots without compiling a regex every frame.
 		String base = VersionedText.str("automodpack.packDetails.working");
 		int end = base.length();
 		while (end > 0 && base.charAt(end - 1) == '.') end--;
 		if (end != base.length()) base = base.substring(0, end);
-		String text = base + ".".repeat(dots);
-		drawCenteredTextWithShadow(
-				matrices, this.font, VersionedText.literal(text).withStyle(ChatFormatting.YELLOW), this.width / 2, y,
-				TextColors.WHITE);
+		return VersionedText.literal(base + ".".repeat(dots)).withStyle(ChatFormatting.YELLOW);
 	}
 
 	/*? if >= 1.21.9 {*/

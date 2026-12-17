@@ -303,7 +303,6 @@
   "automodpack.repair.healthy": "Zarządzane pliki przeszły wszystkie kontrole integralności",
   "automodpack.repair.findings": "Brakujące: %s  Uszkodzone: %s  Do naprawy tutaj: %s",
   "automodpack.repair.hashed": "Sprawdzono na dysku %s plików (%s). Wyników z pamięci podręcznej nie użyto ponownie.",
-  "automodpack.repair.choices": "Wybrane resetowania: %s/%s",
   "automodpack.repair.keepAllEditable": "Zachowaj wszystkie zmiany plików edytowalnych",
   "automodpack.repair.resetAllEditable": "Przywróć wszystkie pliki edytowalne",
   "automodpack.repair.apply": "Napraw",

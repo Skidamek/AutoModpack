@@ -303,7 +303,6 @@
   "automodpack.repair.healthy": "Управляемые файлы прошли все проверки целостности",
   "automodpack.repair.findings": "Нет на диске: %s  Повреждены: %s  Можно исправить здесь: %s",
   "automodpack.repair.hashed": "Проверено файлов на диске: %s (%s). Кэш не использовался.",
-  "automodpack.repair.choices": "Сброс к серверным: %s/%s",
   "automodpack.repair.keepAllEditable": "Оставить все правки",
   "automodpack.repair.resetAllEditable": "Сбросить все изменяемые файлы",
   "automodpack.repair.apply": "Исправить",

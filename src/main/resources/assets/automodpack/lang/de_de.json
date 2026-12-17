@@ -285,7 +285,6 @@
   "automodpack.repair.healthy": "Verwaltete Dateien haben jede Integritätsprüfung bestanden",
   "automodpack.repair.findings": "Fehlend: %s  Beschädigt: %s  Hier reparierbar: %s",
   "automodpack.repair.hashed": "%s Dateien auf der Festplatte geprüft (%s). Zwischengespeicherte Ergebnisse wurden nicht wiederverwendet.",
-  "automodpack.repair.choices": "Zurücksetzen gewählt: %s/%s",
   "automodpack.repair.keepAllEditable": "Alle bearbeitbaren Änderungen behalten",
   "automodpack.repair.resetAllEditable": "Alle bearbeitbaren Dateien zurücksetzen",
   "automodpack.repair.apply": "Reparieren",

@@ -303,7 +303,6 @@
   "automodpack.repair.healthy": "Zarzōndzane pliki przeszły wszyjske sprawdzania spōjności",
   "automodpack.repair.findings": "Brakujōnce: %s  Uszkodzone: %s  Idzie naprawić sam: %s",
   "automodpack.repair.hashed": "Na dysku sprawdzōno %s plikōw (%s). Wynikōw z pamiyńci podryncznyj niy użyto.",
-  "automodpack.repair.choices": "Wybrane resetowania: %s/%s",
   "automodpack.repair.keepAllEditable": "Ôstŏw wszyjske zmiōny edytowalnych plikōw",
   "automodpack.repair.resetAllEditable": "Prziwrōć wszyjske edytowalne pliki",
   "automodpack.repair.apply": "Napraw",

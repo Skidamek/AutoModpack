@@ -285,7 +285,6 @@
   "automodpack.repair.healthy": "Los ficheros gestionados han pasado todas las comprobaciones de integridad",
   "automodpack.repair.findings": "Faltan: %s  Dañados: %s  Reparables aquí: %s",
   "automodpack.repair.hashed": "Comprobados %s ficheros (%s) en el disco. No se han reutilizado resultados en caché.",
-  "automodpack.repair.choices": "Editables a restablecer: %s/%s",
   "automodpack.repair.keepAllEditable": "Mantener todos los cambios editables",
   "automodpack.repair.resetAllEditable": "Restablecer todos los archivos editables",
   "automodpack.repair.apply": "Reparar",

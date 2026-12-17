@@ -285,7 +285,6 @@
   "automodpack.repair.healthy": "A kezelt fájlok minden integritás-ellenőrzésen átmentek",
   "automodpack.repair.findings": "Hiányzó: %s  Sérült: %s  Itt javítható: %s",
   "automodpack.repair.hashed": "%s fájl ellenőrizve a lemezen (%s). Gyorsítótárazott eredményt nem használtunk újra.",
-  "automodpack.repair.choices": "Választott visszaállítások: %s/%s",
   "automodpack.repair.keepAllEditable": "Minden szerkeszthető módosítás megtartása",
   "automodpack.repair.resetAllEditable": "Minden szerkeszthető fájl visszaállítása",
   "automodpack.repair.apply": "Javítás",

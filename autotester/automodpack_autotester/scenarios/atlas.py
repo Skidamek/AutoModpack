@@ -72,7 +72,7 @@ def _unverified_jar(path: Path, marker: str) -> None:
         zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Atlas: {marker}\n")
 
 
-MANAGE_EDITABLE = ["config/main.txt"]
+MANAGE_EDITABLE = ["config/main.txt", "config/main-keys.txt"]
 
 
 def _overrides(*, editable: list[str] | None = None) -> dict:
@@ -232,6 +232,8 @@ def atlas_manage(case: TestCase) -> None:
     try:
         with case.step("install the pack"):
             _stage_pack(case, editable=MANAGE_EDITABLE)
+            keys = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "config" / "main-keys.txt"
+            keys.write_text("main-keys\n", encoding="utf-8")
             client, bridge, fp = _boot_with_server(case)
             _install(case, bridge, fp)
 
@@ -392,6 +394,8 @@ def atlas_manage(case: TestCase) -> None:
         with case.step("capture offline repair with editable changes, findings, and an unowned mod"):
             client.remove_game_file("config/main.txt")
             client.write_game_file("config/main.txt", b"edited locally\n")
+            client.remove_game_file("config/main-keys.txt")
+            client.write_game_file("config/main-keys.txt", b"edited locally\n")
             client.remove_game_file("config/complementary.txt")
             client.write_game_file("config/complementary.txt", b"damaged locally\n")
             _unverified_jar(client.game_dir / "mods" / "atlas-player-mod.jar", "unowned")

@@ -285,7 +285,6 @@
   "automodpack.repair.healthy": "관리 파일이 모든 무결성 검사를 통과했습니다",
   "automodpack.repair.findings": "없음: %s  손상: %s  여기서 복구 가능: %s",
   "automodpack.repair.hashed": "디스크에서 파일 %s개(%s)를 확인했습니다. 캐시 결과는 쓰지 않았습니다.",
-  "automodpack.repair.choices": "서버 기본값으로 되돌리기: %s/%s",
   "automodpack.repair.keepAllEditable": "편집 내용 모두 유지",
   "automodpack.repair.resetAllEditable": "편집 가능 파일 모두 초기화",
   "automodpack.repair.apply": "복구",

@@ -285,7 +285,6 @@
   "automodpack.repair.healthy": "受管理檔案已通過全部完整性檢查",
   "automodpack.repair.findings": "缺少：%s  損壞：%s  可在此修復：%s",
   "automodpack.repair.hashed": "已在磁碟上檢查 %s 個檔案（%s）。未使用快取結果。",
-  "automodpack.repair.choices": "還原為伺服器預設：%s/%s",
   "automodpack.repair.keepAllEditable": "保留全部可編輯變更",
   "automodpack.repair.resetAllEditable": "重設全部可編輯檔案",
   "automodpack.repair.apply": "修復",

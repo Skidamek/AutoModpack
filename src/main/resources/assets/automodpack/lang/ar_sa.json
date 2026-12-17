@@ -285,7 +285,6 @@
   "automodpack.repair.healthy": "اجتازت الملفات المُدارة جميع فحوص السلامة",
   "automodpack.repair.findings": "مفقودة: %s  تالفة: %s  قابلة للإصلاح هنا: %s",
   "automodpack.repair.hashed": "فُحص %s من الملفات (%s) على القرص. لم يُعَد استخدام النتائج المخزنة مؤقتًا.",
-  "automodpack.repair.choices": "إعادة تعيين الملفات القابلة للتعديل المحددة: %s/%s",
   "automodpack.repair.keepAllEditable": "الإبقاء على جميع التغييرات القابلة للتعديل",
   "automodpack.repair.resetAllEditable": "إعادة تعيين جميع الملفات القابلة للتعديل",
   "automodpack.repair.apply": "إصلاح",

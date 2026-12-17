@@ -303,7 +303,6 @@
   "automodpack.repair.healthy": "Керовані файли пройшли всі перевірки цілісності",
   "automodpack.repair.findings": "Немає на диску: %s  Пошкоджені: %s  Можна виправити тут: %s",
   "automodpack.repair.hashed": "Перевірено файлів на диску: %s (%s). Кеш не використовувався.",
-  "automodpack.repair.choices": "Скидання до серверних: %s/%s",
   "automodpack.repair.keepAllEditable": "Залишити всі правки",
   "automodpack.repair.resetAllEditable": "Скинути всі змінювані файли",
   "automodpack.repair.apply": "Виправити",

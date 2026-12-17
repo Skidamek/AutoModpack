@@ -285,7 +285,6 @@
   "automodpack.repair.healthy": "Managed files passed every integrity check. Shipshape.",
   "automodpack.repair.findings": "Missin': %s  Damaged: %s  Repairable here: %s",
   "automodpack.repair.hashed": "Checked %s files (%s) on disk. No cached result was reused.",
-  "automodpack.repair.choices": "Editable resets picked: %s/%s",
   "automodpack.repair.keepAllEditable": "Keep every one o' yer changes",
   "automodpack.repair.resetAllEditable": "Reset every editable parchment",
   "automodpack.repair.apply": "Patch her up",
