@@ -36,11 +36,17 @@ Selecting a **You had this** version offers **Restore version**, which installs 
 
 ## Repair
 
-**Repair** reads every file of the active pack from disk, compares it with what the pack should have, and shows how many files are missing or damaged and how many it can fix without the server.
+**Repair** reads every file of the active pack from disk and shows how many are missing or damaged.
 
-- **Keep changes in ...** appears unticked for each editable file you changed. Leave it unticked to restore the pack's version and save your copy in Timeline & Storage, or tick it to keep your change.
-- **Keep N existing mod files** appears unticked when your `mods` folder has mods that are not part of the pack. Leave it unticked to move them to Timeline & Storage, or tick it to keep them.
-- **Update and finish repair** appears when some files must come from the server, and repairs first before downloading the rest.
+If you added mods or changed the pack's config files, Repair shows a card for each, with a line saying what will happen to them:
+
+- **Keep N mods you added**: unticked, Repair moves those mods out of the `mods` folder. Tick it to leave them in place.
+- **Keep your changes to N config files**: unticked, Repair resets those files to the pack version. Tick it to keep your changes.
+- **Choose files** appears when a card covers more than one file and lets you pick them one by one.
+
+Moved and reset files are saved in [Timeline & Storage](#timeline-and-storage), so you can get them back.
+
+**Update and finish repair** appears when some files must come from the server.
 
 ## Timeline and storage
 

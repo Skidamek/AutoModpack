@@ -31,35 +31,47 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.OfflineRepair;
 
 /**
- * Reviews one cache-bypassing offline integrity inspection before any files are changed: a summary card, one checkbox
- * list for every choice the repair needs, the consequences above the footer, then the footer.
+ * Reviews one cache-bypassing offline integrity inspection before any files are changed: a summary card, then at most
+ * two decision cards (mods the player added, config files they changed) that each say what Repair does to them, with
+ * file-by-file choices one page deeper.
  */
 public final class OfflineRepairScreen extends VersionedScreen {
 	private static final int CARD_TOP = PAGE_TOP;
 	private static final int CARD_HEIGHT = 28;
-	private static final int LIST_TOP = CARD_TOP + CARD_HEIGHT + 6;
-	private static final int ROW_HEIGHT = 24;
+	private static final int DECISION_HEIGHT = 36;
+	private static final int DECISION_GAP = 4;
 	private static final int NOTE_LINE = 11;
-	private static final int MAX_NOTE_LINES = 4;
 
 	private final Screen parent;
 	private final String modpackName;
 	private final ClientOfflineRepair repair;
 	private final Runnable updateAction;
 	private final Runnable closedCallback;
-	private final Set<String> selectedEditablePaths = new TreeSet<>();
+	/** Editable files Repair resets; every other candidate keeps the player's changes. */
+	private final Set<String> resetConfigs = new TreeSet<>();
+	/** Mods outside the pack that Repair moves out of the mods folder; every other one stays. */
+	private final Set<String> movedMods = new TreeSet<>();
 	private OfflineRepair.Prepared prepared;
 	private OfflineRepair.Receipt receipt;
-	// Checkbox convention: [x] checked keeps the files in place; unchecked is the removal consent
-	// (copies land in the recovered folder). Same meaning on every screen.
-	private boolean keepUnownedMods;
 	private boolean busy;
 	private boolean presentingFailure;
+	private boolean presentingFiles;
 	private boolean callbackRan;
-	private List<MutableComponent> notes = List.of();
+	private List<Decision> decisions = List.of();
 	private int notesTop;
-	/** The card width the bulk toggle takes from the summary line, zero without one. */
-	private int toggleRoom;
+	private int notesBottom;
+
+	/** One decision card: the group's files, the live set Repair will change, and the words for both outcomes. */
+	private record Decision(
+			List<String> paths,
+			Set<String> changed,
+			Component label,
+			String changedKey,
+			String keptKey,
+			Component filesTitle,
+			Component filesHint,
+			Component changedBadge,
+			int top) {}
 
 	public OfflineRepairScreen(Screen parent, String modpackName, ClientOfflineRepair repair,
 			OfflineRepair.Prepared prepared, Runnable updateAction, Runnable closedCallback) {
@@ -70,7 +82,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		this.prepared = prepared;
 		this.updateAction = updateAction;
 		this.closedCallback = closedCallback;
-		prepared.editableResetCandidates().forEach(candidate -> selectedEditablePaths.add(candidate.logicalPath()));
+		prepared.editableResetCandidates().forEach(candidate -> resetConfigs.add(candidate.logicalPath()));
+		movedMods.addAll(prepared.unownedModPaths());
 	}
 
 	@Override
@@ -78,26 +91,36 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		super.init();
 		int left = pageLeft();
 		int width = pageWidth();
-		List<OfflineRepair.EditableResetCandidate> candidates = prepared.editableResetCandidates();
-		List<String> unowned = prepared.unownedModPaths();
 
-		// One bulk control only once there is more than one file to flip; a single row is its own toggle.
-		toggleRoom = 0;
-		if (candidates.size() > 1) {
-			boolean keepAllMode = !selectedEditablePaths.isEmpty();
-			Component label = VersionedText
-					.text(keepAllMode ? "automodpack.repair.keepAllEditable" : "automodpack.repair.resetAllEditable");
-			int controlWidth = this.font.width(label) + 12;
-			ListControlButton toggle = ListControlButton.label(
-					this.font, left + width - 6 - controlWidth, CARD_TOP + (CARD_HEIGHT - 16) / 2, controlWidth, 16,
-					label, press -> {
-						if (keepAllMode) keepAllEditable();
-						else resetAllEditable();
-					});
-			toggle.active = !busy;
-			toggleRoom = controlWidth + 8;
-			this.addRenderableWidget(toggle);
+		List<Decision> built = new ArrayList<>(2);
+		int top = CARD_TOP + CARD_HEIGHT + 6;
+		List<String> mods = prepared.unownedModPaths();
+		if (!mods.isEmpty()) {
+			built.add(
+					new Decision(
+							mods, movedMods, UiFormat.plural(mods.size(), "automodpack.confirm.keepExistingMods"),
+							"automodpack.repair.modsMoved", "automodpack.repair.modsKept",
+							VersionedText.text("automodpack.repair.modsTitle"),
+							VersionedText.text("automodpack.repair.modsHint"),
+							VersionedText.text("automodpack.repair.badgeMoved"), top));
+			top += DECISION_HEIGHT + DECISION_GAP;
 		}
+		List<String> configs = prepared.editableResetCandidates()
+				.stream()
+				.map(OfflineRepair.EditableResetCandidate::logicalPath)
+				.toList();
+		if (!configs.isEmpty()) {
+			built.add(
+					new Decision(
+							configs, resetConfigs, UiFormat.plural(configs.size(), "automodpack.repair.keepConfigs"),
+							"automodpack.repair.configsReset", "automodpack.repair.configsKept",
+							VersionedText.text("automodpack.repair.configsTitle"),
+							VersionedText.text("automodpack.repair.configsHint"),
+							VersionedText.text("automodpack.repair.badgeReset"), top));
+			top += DECISION_HEIGHT + DECISION_GAP;
+		}
+		decisions = List.copyOf(built);
+		for (Decision decision : decisions) addDecision(decision, left, width);
 
 		boolean canUpdate = prepared.requiresUpdate() && updateAction != null;
 		List<ActionDefinition> footer = new ArrayList<>();
@@ -110,105 +133,56 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		}
 		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
 		int railBottom = this.height - 28;
-		int railTop = actionAreaTop(railBottom, rail);
-		notes = notes(width - 16);
-		int notesHeight = notes.isEmpty() ? 0 : notes.size() * NOTE_LINE + 13;
-		notesTop = railTop - 4 - notesHeight;
+		notesTop = top + 2;
+		notesBottom = actionAreaTop(railBottom, rail) - 4;
 		List<AbstractWidget> buttons = addActionArea(railBottom, rail);
 		buttons.get(1).active = !busy && hasRepairWork();
 		if (canUpdate) buttons.get(2).active = !busy;
+	}
 
-		List<RowListWidget.Row> rows = new ArrayList<>(candidates.size() + 1);
-		if (!unowned.isEmpty()) {
-			String files = String.join(", ", unowned);
-			Component tooltip = VersionedText.text(
-					"automodpack.confirm.leftoverTooltip", String.join("\n", wrapToWidth(this.font, files, 240, 8)));
-			rows.add(
-					new RowListWidget.Row(
-							List.of(UiFormat.plural(unowned.size(), "automodpack.confirm.keepExistingMods")), tooltip,
-							keepUnownedMods ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED,
-							VersionedText.literal(truncateToWidth(this.font, files, width / 2 - 20))
-									.withStyle(ChatFormatting.GRAY),
-							0));
+	/** The card's checkbox keeps or changes the whole group; with more than one file, Choose files picks them one by one. The outcome line spans the card under both. */
+	private void addDecision(Decision decision, int left, int width) {
+		int chooseRoom = 0;
+		if (decision.paths().size() > 1) {
+			Component label = VersionedText.text("automodpack.repair.chooseFiles");
+			int controlWidth = this.font.width(label) + 12;
+			ListControlButton choose = ListControlButton.label(
+					this.font, left + width - 6 - controlWidth, decision.top() + 4, controlWidth, 16, label,
+					press -> openFiles(decision));
+			choose.active = !busy;
+			this.addRenderableWidget(choose);
+			chooseRoom = controlWidth + 8;
 		}
-		for (OfflineRepair.EditableResetCandidate candidate : candidates) {
-			// Membership in selectedEditablePaths is the reset consent, so the row renders unchecked
-			// while it consents and checked once the player's changes are kept.
-			boolean resetConsent = selectedEditablePaths.contains(candidate.logicalPath());
-			rows.add(
-					new RowListWidget.Row(
-							List.of(VersionedText.text("automodpack.repair.editableKeep", candidate.logicalPath())),
-							editableTooltip(resetConsent, candidate.logicalPath()),
-							resetConsent ? CheckboxWidget.State.UNCHECKED : CheckboxWidget.State.CHECKED));
-		}
-		if (!rows.isEmpty()) {
-			int unownedRows = unowned.isEmpty() ? 0 : 1;
-			int listBottom = (notes.isEmpty() ? railTop : notesTop) - 6;
-			this.addRenderableWidget(
-					new RowListWidget(
-							this.minecraft, this.width, this.height, width, 0, LIST_TOP, listBottom, ROW_HEIGHT, rows,
-							index -> {
-								if (busy) return;
-								if (index < unownedRows) toggleUnowned();
-								else toggleEditable(candidates.get(index - unownedRows).logicalPath());
-							}));
-		}
+		int changed = decision.changed().size();
+		CheckboxWidget keep = new CheckboxWidget(
+				this.font, left + 6, decision.top() + 4, width - 12 - chooseRoom, decision.label(), changed == 0,
+				value -> {
+					if (value) decision.changed().clear();
+					else decision.changed().addAll(decision.paths());
+					rebuild();
+				});
+		if (changed > 0 && changed < decision.paths().size()) keep.setState(CheckboxWidget.State.PARTIAL);
+		keep.active = !busy;
+		this.addRenderableWidget(keep);
 	}
 
-	/** What the repair will leave behind that the rows cannot show: a needed update and where unowned mods go. */
-	private List<MutableComponent> notes(int width) {
-		List<MutableComponent> lines = new ArrayList<>();
-		if (prepared.requiresUpdate()) {
-			String message = VersionedText.str(
-					updateAction == null ? "automodpack.repair.updateNeededOffline"
-							: "automodpack.repair.updateNeeded");
-			wrapToWidth(this.font, message, width, 2)
-					.forEach(line -> lines.add(VersionedText.literal(line).withStyle(ChatFormatting.YELLOW)));
-		}
-		if (!prepared.unownedModPaths().isEmpty()) {
-			String message = UiFormat
-					.plural(
-							prepared.unownedModPaths().size(),
-							keepUnownedMods ? "automodpack.repair.unownedKept" : "automodpack.repair.unownedArchived")
-					.getString();
-			ChatFormatting color = keepUnownedMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY;
-			wrapToWidth(this.font, message, width, 2)
-					.forEach(line -> lines.add(VersionedText.literal(line).withStyle(color)));
-		}
-		return lines.size() > MAX_NOTE_LINES ? lines.subList(0, MAX_NOTE_LINES) : lines;
+	private void openFiles(Decision decision) {
+		if (busy || isScreenClosed()) return;
+		presentingFiles = true;
+		ScreenImpl.setScreen(
+				new RepairFilesScreen(
+						this, decision.filesTitle(), decision.filesHint(), decision.paths(), decision.changed(),
+						decision.changedBadge()));
 	}
 
-	private void toggleUnowned() {
-		keepUnownedMods = !keepUnownedMods;
-		rebuild();
-	}
-
-	private void toggleEditable(String path) {
-		if (!selectedEditablePaths.remove(path)) selectedEditablePaths.add(path);
-		rebuild();
-	}
-
-	private void keepAllEditable() {
-		selectedEditablePaths.clear();
-		rebuild();
-	}
-
-	private void resetAllEditable() {
-		prepared.editableResetCandidates().forEach(candidate -> selectedEditablePaths.add(candidate.logicalPath()));
-		rebuild();
-	}
-
-	/** Same help for an editable row: unchecked consents to reset, checked keeps the player's changes. */
-	private Component editableTooltip(boolean resetConsent, String path) {
-		return VersionedText.text(
-				resetConsent ? "automodpack.repair.editableTooltipReset" : "automodpack.repair.editableTooltipKeep",
-				path);
+	/** File names only: the card line is a reminder of which files, the Choose files page shows full paths. */
+	private static String names(List<String> paths) {
+		return String.join(", ", paths.stream().map(path -> path.substring(path.lastIndexOf('/') + 1)).toList());
 	}
 
 	private boolean hasRepairWork() {
 		return prepared.findings().stream().anyMatch(OfflineRepair.Finding::locallyRepairable)
-				|| !selectedEditablePaths.isEmpty() || !keepUnownedMods && !prepared.unownedModPaths().isEmpty()
-				|| !prepared.ledgerTombstonePaths().isEmpty();
+				|| !resetConfigs.isEmpty() || !movedMods.isEmpty() || !prepared.ledgerTombstonePaths().isEmpty();
 	}
 
 	private void apply() {
@@ -220,8 +194,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		busy = true;
 		beginBusy();
 		rebuild();
-		Set<String> editable = Set.copyOf(selectedEditablePaths);
-		Set<String> unowned = keepUnownedMods ? Set.of() : Set.copyOf(prepared.unownedModPaths());
+		Set<String> editable = Set.copyOf(resetConfigs);
+		Set<String> unowned = Set.copyOf(movedMods);
 		task(() -> repair.apply(prepared, editable, unowned), result -> applied(result, updateAfterRepair), this::fail);
 	}
 
@@ -236,8 +210,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		prepared = result.after();
 		Set<String> remaining = new HashSet<>();
 		prepared.editableResetCandidates().forEach(candidate -> remaining.add(candidate.logicalPath()));
-		selectedEditablePaths.retainAll(remaining);
-		if (prepared.unownedModPaths().isEmpty()) keepUnownedMods = false;
+		resetConfigs.retainAll(remaining);
+		movedMods.retainAll(prepared.unownedModPaths());
 		busy = false;
 		endBusy();
 		rebuild();
@@ -273,8 +247,9 @@ public final class OfflineRepairScreen extends VersionedScreen {
 
 	@Override
 	public void removed() {
-		if (presentingFailure) {
+		if (presentingFailure || presentingFiles) {
 			presentingFailure = false;
+			presentingFiles = false;
 			super.removed();
 			return;
 		}
@@ -289,6 +264,15 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	public void tick() {
 		super.tick();
 		tickBusy(null);
+	}
+
+	@Override
+	protected void versionedRenderBehind(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		int left = pageLeft();
+		int width = pageWidth();
+		for (Decision decision : decisions) {
+			ListChrome.drawPanel(matrices, left, decision.top(), left + width, decision.top() + DECISION_HEIGHT, 0);
+		}
 	}
 
 	@Override
@@ -307,39 +291,56 @@ public final class OfflineRepairScreen extends VersionedScreen {
 			summary = busyStatus();
 			accent = ListChrome.ACCENT_PENDING;
 		} else if (receipt != null) {
-			summary = VersionedText.text(
-					"automodpack.repair.receipt", receipt.repairedCasObjects(), receipt.repairedMaterializedFiles(),
-					receipt.resetEditableFiles(), receipt.archivedUnownedMods())
-					.withStyle(receipt.complete() ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
-			accent = receipt.complete() ? ListChrome.ACCENT_ACTIVE : ListChrome.ACCENT_ATTENTION;
+			boolean done = receipt.complete();
+			summary = VersionedText.text(done ? "automodpack.repair.done" : "automodpack.repair.doneIncomplete")
+					.withStyle(done ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
+			accent = done ? ListChrome.ACCENT_ACTIVE : ListChrome.ACCENT_ATTENTION;
 		} else if (prepared.findings().isEmpty()) {
 			summary = VersionedText.text("automodpack.repair.healthy").withStyle(ChatFormatting.GREEN);
 			accent = ListChrome.ACCENT_ACTIVE;
 		} else {
-			long missing = prepared.findings()
-					.stream()
-					.filter(finding -> finding.condition() == OfflineRepair.Condition.MISSING)
-					.count();
-			long repairable = prepared.findings().stream().filter(OfflineRepair.Finding::locallyRepairable).count();
-			summary = VersionedText
-					.text("automodpack.repair.findings", missing, prepared.findings().size() - missing, repairable)
+			summary = UiFormat.plural(prepared.findings().size(), "automodpack.repair.broken")
 					.withStyle(ChatFormatting.YELLOW);
 			accent = ListChrome.ACCENT_ATTENTION;
 		}
 		ListChrome.drawPanel(matrices, left, CARD_TOP, left + width, CARD_TOP + CARD_HEIGHT, accent);
 		drawTextWithShadow(
 				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, summary.getString(), width - 16 - toggleRoom))
+				VersionedText.literal(truncateToWidth(this.font, summary.getString(), width - 16))
 						.withStyle(summary.getStyle()),
 				left + 8, CARD_TOP + (CARD_HEIGHT - this.font.lineHeight) / 2 + 1, TextColors.WHITE);
 
-		if (!notes.isEmpty()) {
-			ListChrome.drawPanel(matrices, left, notesTop, left + width, notesTop + notes.size() * NOTE_LINE + 13, 0);
-			for (int index = 0; index < notes.size(); index++) {
-				drawTextWithShadow(
-						matrices, this.font, notes.get(index), left + 8, notesTop + 7 + index * NOTE_LINE,
-						TextColors.WHITE);
-			}
+		for (Decision decision : decisions) {
+			int top = decision.top();
+			List<String> changed = decision.paths().stream().filter(decision.changed()::contains).toList();
+			MutableComponent outcome = changed.isEmpty()
+					? VersionedText.text(decision.keptKey(), names(decision.paths())).withStyle(ChatFormatting.GRAY)
+					: VersionedText.text(decision.changedKey(), names(changed)).withStyle(ChatFormatting.YELLOW);
+			int textLeft = left + 6 + RowListWidget.CHECKBOX_RESERVE;
+			drawTextWithShadow(
+					matrices, this.font,
+					VersionedText.literal(truncateToWidth(this.font, outcome.getString(), left + width - 8 - textLeft))
+							.withStyle(outcome.getStyle()),
+					textLeft, top + 24, TextColors.WHITE);
+		}
+
+		List<MutableComponent> notes = new ArrayList<>();
+		if (prepared.requiresUpdate()) {
+			String key = updateAction == null ? "automodpack.repair.updateNeededOffline"
+					: "automodpack.repair.updateNeeded";
+			notes.addAll(wrapParagraph(this.font, VersionedText.str(key), width - 16, ChatFormatting.YELLOW));
+		}
+		if (!resetConfigs.isEmpty() || !movedMods.isEmpty()) {
+			notes.addAll(
+					wrapParagraph(
+							this.font, VersionedText.str("automodpack.repair.copiesKept"), width - 16,
+							ChatFormatting.GRAY));
+		}
+		int y = notesTop + 4;
+		for (MutableComponent note : notes) {
+			if (y + this.font.lineHeight > notesBottom) break;
+			drawTextWithShadow(matrices, this.font, note, left + 8, y, TextColors.WHITE);
+			y += NOTE_LINE;
 		}
 	}
 

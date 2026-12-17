@@ -23,9 +23,9 @@ public class CheckboxWidget extends VersionedControl {
 	protected static final int TEXT_SPACING = 4;
 	private static final int MAX_ROWS = 2;
 
-	/** Unchecked and checked states drawn from the shared box sprite strip. */
+	/** The box states, in the order of the shared sprite strip; PARTIAL marks a group whose members disagree. */
 	public enum State {
-		UNCHECKED, CHECKED
+		UNCHECKED, CHECKED, PARTIAL
 	}
 
 	private final Font font;
@@ -48,6 +48,11 @@ public class CheckboxWidget extends VersionedControl {
 
 	public boolean selected() {
 		return state == State.CHECKED;
+	}
+
+	/** Shows a group's mixed state; a press from PARTIAL checks the box, like any select-all. */
+	public void setState(State state) {
+		this.state = state;
 	}
 
 	@Override
@@ -98,7 +103,7 @@ public class CheckboxWidget extends VersionedControl {
 		}
 	}
 
-	/** Draws the box in its checked or unchecked state from the shared sprite strip. */
+	/** Draws the box in its state's cell of the shared sprite strip. */
 	protected static void drawBox(VersionedMatrices matrices, int x, int y, State state) {
 		VersionedScreen.drawTexture(
 				TEXTURE, matrices, x, y, state.ordinal() * BOX_SIZE, 0, BOX_SIZE, BOX_SIZE, BOX_SIZE * 3, BOX_SIZE);

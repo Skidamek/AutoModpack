@@ -207,8 +207,8 @@ public class VersionedScreen extends Screen {
 	/*?}*/
 
 	/**
-	 * The one frame order on every version: background, widgets, the screen's own content over them, then the
-	 * tooltip on top. Vanilla splits these phases differently per version (widgets over custom content on the
+	 * The one frame order on every version: background, content behind widgets, widgets, the screen's own content over
+	 * them, then the tooltip on top. Vanilla splits these phases differently per version (widgets over custom content on the
 	 * legacy render, custom content over widgets since 1.20.6), which made every overlay's stacking a gamble.
 	 * Since 1.21.8 vanilla draws the background itself before {@code render} (its blur budget allows exactly one
 	 * blur per frame), so there we must not touch the background again.
@@ -218,6 +218,7 @@ public class VersionedScreen extends Screen {
 	public void render(PoseStack matrix, int mouseX, int mouseY, float delta) {
 		VersionedMatrices matrices = new VersionedMatrices();
 		super.renderBackground(matrix);
+		versionedRenderBehind(matrices, mouseX, mouseY, delta);
 		this.renderWidgets(matrix, mouseX, mouseY, delta);
 	*//*?} elif >=26.4 {*/
 	@Override
@@ -226,28 +227,33 @@ public class VersionedScreen extends Screen {
 		int mouseX = matrix.mouseX();
 		int mouseY = matrix.mouseY();
 		float delta = matrix.partialTicks();
+		versionedRenderBehind(matrices, mouseX, mouseY, delta);
 		super.extractRenderState(matrix);
 	/*?} elif >=26.1 {*/
 	/*@Override
 	public void extractRenderState(GuiGraphicsExtractor matrix, int mouseX, int mouseY, float delta) {
 		VersionedMatrices matrices = new VersionedMatrices(matrix);
+		versionedRenderBehind(matrices, mouseX, mouseY, delta);
 		super.extractRenderState(matrix, mouseX, mouseY, delta);
 	*//*?} elif <1.20.2 {*/
 	/*@Override
 	public void render(GuiGraphics matrix, int mouseX, int mouseY, float delta) {
 		VersionedMatrices matrices = new VersionedMatrices(matrix);
 		super.renderBackground(matrices.getContext());
+		versionedRenderBehind(matrices, mouseX, mouseY, delta);
 		this.renderWidgets(matrices.getContext(), mouseX, mouseY, delta);
 	*//*?} elif <1.21.8 {*/
 	/*@Override
 	public void render(GuiGraphics matrix, int mouseX, int mouseY, float delta) {
 		VersionedMatrices matrices = new VersionedMatrices(matrix);
 		super.renderBackground(matrices.getContext(), mouseX, mouseY, delta);
+		versionedRenderBehind(matrices, mouseX, mouseY, delta);
 		this.renderWidgets(matrices.getContext(), mouseX, mouseY, delta);
 	*//*?} else {*/
 	/*@Override
 	public void render(GuiGraphics matrix, int mouseX, int mouseY, float delta) {
 		VersionedMatrices matrices = new VersionedMatrices(matrix);
+		versionedRenderBehind(matrices, mouseX, mouseY, delta);
 		this.renderWidgets(matrices.getContext(), mouseX, mouseY, delta);
 	*//*?}*/
 		versionedRender(matrices, mouseX, mouseY, delta);
@@ -335,6 +341,9 @@ public class VersionedScreen extends Screen {
 	/*?}*/
 
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) { }
+
+	/** The screen's own content under its widgets, such as the card behind a checkbox; {@link #versionedRender} draws over them. */
+	protected void versionedRenderBehind(VersionedMatrices matrices, int mouseX, int mouseY, float delta) { }
 
 	/** Re-runs init so every widget reflects the current fields; for when one change reshapes the whole screen. */
 	protected void rebuild() {
