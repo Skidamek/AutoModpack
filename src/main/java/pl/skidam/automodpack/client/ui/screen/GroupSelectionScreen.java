@@ -135,6 +135,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private final String origin;
 	private final Session session;
 	private final SelectionIntent initialSelection;
+	private final Set<String> initialSelectedGroups;
 	private final ClientPlatform detectedPlatform;
 
 	private SelectionIntent draft;
@@ -208,13 +209,17 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (initial == null) initial = SelectionIntent.DEFAULTS;
 		this.initialSelection = initial;
 		this.draft = initial;
+		Set<String> initialResolved = null;
 		try {
-			useSelection(SelectedModpackTarget.resolve(manifest, draft, effectivePlatform()));
+			GroupSelection resolved = SelectedModpackTarget.resolve(manifest, draft, effectivePlatform());
+			useSelection(resolved);
+			initialResolved = resolved.selectedGroups();
 		} catch (SelectionResolutionException e) {
 			useSelection(
 					Objects.requireNonNull(e.selection(), "Invalid selection did not include a partial resolution"));
 			this.resolutionError = VersionedText.str("automodpack.selection.savedInvalid");
 		}
+		this.initialSelectedGroups = initialResolved;
 	}
 
 	@Override
@@ -258,6 +263,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 			this.platformDropdown.setOptions(
 					platformOptions(choices), Math.max(0, selected), listBottom,
 					index -> pickPlatform(choices.get(index)));
+			this.platformDropdown.active = !submitting;
 		}
 	}
 
@@ -495,6 +501,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private void onListToggle(GroupSelectionList.Item item) {
+		if (submitting) return;
 		if (item.kind() == GroupSelectionList.Kind.HEADER) {
 			List<String> toggleable = SelectedModpackTarget
 					.bulkToggleTargets(manifest, resolution, item.categoryId(), effectivePlatform());
@@ -542,9 +549,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private void resetToDefaults() {
-		SelectionIntent reset = SelectionIntent.DEFAULTS.withPlatform(override());
+		if (submitting) return;
+		SelectionIntent reset = SelectionIntent.DEFAULTS;
 		try {
-			GroupSelection resolved = SelectedModpackTarget.resolve(manifest, reset, effectivePlatform());
+			GroupSelection resolved = SelectedModpackTarget.resolve(manifest, reset, ClientPlatform.effective(reset));
 			this.draft = reset;
 			useSelection(resolved);
 			this.resolutionError = "";
@@ -557,6 +565,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private void onListInspect(GroupSelectionList.Item item) {
+		if (submitting) return;
 		if (item.kind() != GroupSelectionList.Kind.HEADER && !item.id().isEmpty()) inspect(item.id());
 	}
 
@@ -599,7 +608,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private void save() {
 		if (!canSave()) return;
 		submitting = true;
-		if (saveButton != null) saveButton.active = false;
+		rebuild();
 		session.submit(draft, this::releaseSubmit);
 	}
 
@@ -641,6 +650,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private void pickPlatform(ClientPlatform platform) {
+		if (submitting) return;
 		ClientPlatform nextOverride = Objects.equals(detectedPlatform, platform) ? null : platform;
 		ClientPlatform effective = nextOverride != null ? nextOverride : detectedPlatform;
 		applyUpdate(SelectedModpackTarget.withPlatform(manifest, draft, nextOverride, effective));
@@ -648,8 +658,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private boolean canSave() {
 		boolean platformChanged = !Objects.equals(ClientPlatform.effective(initialSelection), effectivePlatform());
+		boolean selectionChanged = initialSelectedGroups == null
+				|| !initialSelectedGroups.equals(resolution.selectedGroups());
 		return !submitting && resolutionError.isEmpty()
-				&& (session.allowSubmitUnchanged() || !initialSelection.equals(draft) || platformChanged);
+				&& (session.allowSubmitUnchanged() || selectionChanged || platformChanged);
 	}
 
 	private static long groupBytes(GroupManifest.Group group) {
