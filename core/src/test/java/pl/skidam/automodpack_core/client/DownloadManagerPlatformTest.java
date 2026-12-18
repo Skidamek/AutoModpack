@@ -479,7 +479,35 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertTrue(
 				RANGE_SERVED_BYTES.get() < newer.length / 4,
 				"20 of 300 entries changed, so the wire carries a fraction: " + RANGE_SERVED_BYTES.get());
-		assertTrue(RANGE_REQUESTS.stream().allMatch(range -> range.startsWith("bytes=")), RANGE_REQUESTS::toString);
+		assertTrue(
+				RANGE_REQUESTS.stream().filter(range -> range != null).allMatch(range -> range.startsWith("bytes=")),
+				RANGE_REQUESTS::toString);
+		assertEquals(
+				1L, RANGE_REQUESTS.stream().filter(DownloadManagerPlatformTest::isCountedByCdn).count(),
+				"one plain GET counts the update, and no fallback or body range counts a second time: "
+						+ RANGE_REQUESTS);
+		assertTrue(RANGE_REQUESTS.contains(null), "the counted request carries no Range header: " + RANGE_REQUESTS);
+		assertTrue(
+				RANGE_REQUESTS.stream().filter(range -> range != null).allMatch(range -> !range.startsWith("bytes=0-")),
+				"the staged first byte keeps later ranges from starting at byte 0: " + RANGE_REQUESTS);
+	}
+
+	@Test
+	void aCurseForgeRebuildUsesTheSameOneCountedRequest() throws Exception {
+		byte[] newer = jar(3, 20);
+		CONTENTS.put("rebuilt-cf-1.1.jar", newer);
+		Path stored = downloadWithBase(
+				"rebuilt-cf-1.1.jar", "/ranges/rebuilt-cf-1.1.jar", jar(3, 0), DownloadSource.Provider.CURSEFORGE);
+		assertArrayEquals(newer, Files.readAllBytes(stored));
+		assertEquals(
+				1L, RANGE_REQUESTS.stream().filter(DownloadManagerPlatformTest::isCountedByCdn).count(),
+				"CurseForge gets the same single counted request as Modrinth: " + RANGE_REQUESTS);
+		assertTrue(RANGE_REQUESTS.contains(null), "the counted request carries no Range header: " + RANGE_REQUESTS);
+	}
+
+	/** Current Modrinth counts only a plain GET with no Range header. */
+	private static boolean isCountedByCdn(String range) {
+		return range == null;
 	}
 
 	@Test
@@ -488,7 +516,17 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		CONTENTS.put("ignored-1.1.jar", newer);
 		Path stored = downloadWithBase("ignored-1.1.jar", "/ranges-ignored/ignored-1.1.jar", jar(2, 0));
 		assertArrayEquals(newer, Files.readAllBytes(stored));
-		assertEquals(2, RANGE_REQUESTS.size(), "one refused tail probe, then one whole download: " + RANGE_REQUESTS);
+		assertEquals(
+				3, RANGE_REQUESTS.size(),
+				"one counted plain GET, one refused tail probe, then one ranged resume behind byte 0: "
+						+ RANGE_REQUESTS);
+		assertTrue(RANGE_REQUESTS.contains(null), "the counted request carries no Range header: " + RANGE_REQUESTS);
+		assertEquals(
+				1L, RANGE_REQUESTS.stream().filter(DownloadManagerPlatformTest::isCountedByCdn).count(),
+				"the fallback must not count the author again: " + RANGE_REQUESTS);
+		assertTrue(
+				RANGE_REQUESTS.stream().filter(range -> range != null).allMatch(range -> !range.startsWith("bytes=0-")),
+				"no later request may start a range at byte 0: " + RANGE_REQUESTS);
 	}
 
 	@Test
@@ -544,6 +582,11 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	}
 
 	private Path downloadWithBase(String name, String serverPath, byte[] base) throws Exception {
+		return downloadWithBase(name, serverPath, base, DownloadSource.Provider.MODRINTH);
+	}
+
+	private Path downloadWithBase(String name, String serverPath, byte[] base, DownloadSource.Provider provider)
+			throws Exception {
 		DataRootResolver.Layout layout = layout();
 		byte[] content = CONTENTS.get(name);
 		Path baseFile = temporaryDirectory.resolve("base-" + name);
@@ -553,10 +596,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		DownloadManager manager = new DownloadManager(
 				content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
-		List<DownloadSource> sources = List.of(
-				new DownloadSource(
-						"http://127.0.0.1:" + server.getAddress().getPort() + serverPath,
-						DownloadSource.Provider.MODRINTH));
+		List<DownloadSource> sources = List
+				.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + serverPath, provider));
 		String sha1 = HashUtils.getHash(writeExpected(name, content));
 		manager.enqueueOnly(name, sha1, null, "mods", sources, content.length, baseFile, () -> {}, category -> {});
 		manager.startQueued();

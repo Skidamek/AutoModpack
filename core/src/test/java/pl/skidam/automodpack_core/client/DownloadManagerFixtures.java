@@ -250,11 +250,15 @@ class DownloadManagerFixtures {
 		String path = exchange.getRequestURI().getPath();
 		byte[] body = CONTENTS.get(path.substring(path.indexOf('/', 1) + 1));
 		String range = exchange.getRequestHeaders().getFirst("Range");
-		RANGE_REQUESTS.add(String.valueOf(range));
+		RANGE_REQUESTS.add(range);
 		if (range == null || !honorRange) {
-			RANGE_SERVED_BYTES.addAndGet(body.length);
+			if (range != null) RANGE_SERVED_BYTES.addAndGet(body.length);
 			exchange.sendResponseHeaders(200, body.length);
-			exchange.getResponseBody().write(body);
+			try (OutputStream out = exchange.getResponseBody()) {
+				out.write(body);
+			} catch (IOException closedByTheClient) {
+				// A counted download or a cancelled fallback may close after its needed bytes.
+			}
 			exchange.close();
 			return;
 		}
@@ -264,7 +268,9 @@ class DownloadManagerFixtures {
 		RANGE_SERVED_BYTES.addAndGet(end - start + 1);
 		exchange.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + body.length);
 		exchange.sendResponseHeaders(206, end - start + 1);
-		exchange.getResponseBody().write(body, start, end - start + 1);
+		try (OutputStream out = exchange.getResponseBody()) {
+			out.write(body, start, end - start + 1);
+		}
 		exchange.close();
 	}
 

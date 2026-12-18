@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
@@ -45,6 +46,8 @@ public class QueuedDownload {
 	public volatile HttpFileDownloader.AttemptControl attemptControl;
 	/** The installed object this one most likely updates, rebuilt from once and then cleared; null when there is none. */
 	public Path deltaBase;
+	/** One author-counted request per platform update, kept across retries so a fallback does not count again. */
+	public final AtomicBoolean platformCounted = new AtomicBoolean();
 
 	public QueuedDownload(String sha1, String name, List<DownloadSource> sources, String murmur, String fileType,
 			long fileSize, int seq, Runnable successCallback,

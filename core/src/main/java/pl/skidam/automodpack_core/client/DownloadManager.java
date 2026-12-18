@@ -462,9 +462,10 @@ public class DownloadManager implements DownloadView {
 		// A cancel that lands between the executor's check and this registration is latched here, so the body cannot open unclosed.
 		if (cancelled) control.cancel();
 		try {
+			HttpFileDownloader.RangeState rangeState = new HttpFileDownloader.RangeState(task.platformCounted, partial);
 			rebuildFromBase(
-					task, partial, sampler, (file, ranges, progress) -> httpDownloader
-							.fetchRanges(source, file, task.fileSize, ranges, progress, control, downloadExecutor));
+					task, partial, sampler, (file, ranges, progress) -> httpDownloader.fetchRanges(
+							source, file, task.fileSize, ranges, progress, control, downloadExecutor, rangeState));
 			// A request stops at a tile the other side already filled, so one attempt can be several requests.
 			while (true) {
 				PartialResume.Tiles tiles = PartialResume.scan(partial, task.fileSize);

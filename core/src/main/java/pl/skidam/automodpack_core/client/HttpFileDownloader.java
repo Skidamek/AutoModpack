@@ -29,6 +29,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
 
@@ -69,6 +70,10 @@ public class HttpFileDownloader {
 	// stops delivering still meets the stall fuse. Two windows corroborate a trickle: at 4 KiB/s one 15 s window still carries
 	// ~60 KB, 8x the read granularity.
 	private static final int CORROBORATING_WINDOWS = 2;
+	// Current Modrinth counts only a plain GET with no Range header; ranged 206 responses do not count. The counted
+	// request reads one byte, stages it at offset 0, and closes; it runs beside the first range wave, and a whole-download
+	// fallback resumes behind that byte instead of fetching byte 0 again.
+	private static final int COUNTED_PREFIX_BYTES = 1;
 	// Receipt (live Modrinth, gigabit link, 2026-12-18): rebuilding iris (18 ranges) took 150 ms at 4 ranges in flight,
 	// 102 at 8, 79 at 16 and 65 at 32 against a 51-109 ms whole download, while create (32 MB) rebuilt in about 210 ms
 	// at every width against 600 for the whole jar. 16 keeps most of the gain.
@@ -126,10 +131,40 @@ public class HttpFileDownloader {
 			IntConsumer progressAction,
 			AttemptControl control,
 			Executor executor) throws IOException, InterruptedException {
+		fetchRanges(
+				source, file, fileSize, ranges, progressAction, control, executor,
+				new RangeState(new AtomicBoolean(true)));
+	}
+
+	/**
+	 * The same ranged fetch with the task's author-count state: the counted plain GET runs beside the first range
+	 * wave, and its first byte is staged and seeded so no later request starts at byte 0 again.
+	 */
+	public void fetchRanges(
+			DownloadSource source,
+			Path file,
+			long fileSize,
+			List<long[]> ranges,
+			IntConsumer progressAction,
+			AttemptControl control,
+			Executor executor,
+			RangeState state) throws IOException, InterruptedException {
 		DownloadSource resolved = rangeSource(source, file, fileSize);
-		Queue<long[]> work = new ConcurrentLinkedQueue<>(ranges);
+		boolean count = state.needsCount();
+		int prefix = count ? COUNTED_PREFIX_BYTES : state.prefixLength();
+		Queue<long[]> work = new ConcurrentLinkedQueue<>(state.withoutPrefix(ranges, prefix));
 		List<CompletableFuture<Void>> runs = new ArrayList<>();
-		for (int i = 0; i < Math.min(RANGE_PARALLELISM, ranges.size()); i++) {
+		if (count) {
+			runs.add(CompletableFuture.runAsync(() -> {
+				try {
+					countOnce(resolved, fileSize, control, state);
+				} catch (IOException | InterruptedException e) {
+					work.clear();
+					throw new CompletionException(e);
+				}
+			}, executor));
+		}
+		for (int i = 0; i < Math.min(RANGE_PARALLELISM, work.size()); i++) {
 			runs.add(CompletableFuture.runAsync(() -> {
 				for (long[] range; (range = work.poll()) != null;) {
 					try {
@@ -148,6 +183,125 @@ public class HttpFileDownloader {
 			if (cause instanceof IOException io) throw io;
 			if (cause instanceof InterruptedException interrupted) throw interrupted;
 			throw new IOException("Range fetch failed for " + file.getFileName(), cause);
+		}
+		state.seedPrefix(file);
+	}
+
+	/**
+	 * The counted request: one plain GET with no Range for every platform source. It reads one byte, stages it at
+	 * offset 0, and closes; a failed rebuild's whole-download fallback resumes behind byte 0 with bytes=1-.
+	 */
+	private void countOnce(DownloadSource source, long fileSize, AttemptControl control, RangeState state)
+			throws IOException, InterruptedException {
+		if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
+		URI uri;
+		try {
+			uri = URI.create(source.url());
+		} catch (IllegalArgumentException e) {
+			throw new IOException("Invalid download URI", e);
+		}
+		STREAMS.acquire();
+		try {
+			HttpRequest request = HttpRequest.newBuilder(uri)
+					.header("User-Agent", NetUtils.userAgent())
+					.header("Accept-Encoding", "identity")
+					.timeout(NetUtils.NETWORK_TIMEOUT)
+					.GET()
+					.build();
+			long sent = System.nanoTime();
+			HttpResponse<InputStream> response = HttpClientPool.stream(request, true);
+			roundTrips.merge(uri.getHost(), System.nanoTime() - sent, Math::min);
+			OutputStream staged = null;
+			try (InputStream rawIn = response.body()) {
+				int status = response.statusCode();
+				if (status != 200) throw HttpStatusException.of(status, false, -1);
+				String coding = response.headers().firstValue("Content-Encoding").orElse("identity").trim();
+				if (!coding.isEmpty() && !"identity".equalsIgnoreCase(coding)) {
+					throw new IOException(
+							"The counted download of " + uri.getPath() + " is coded " + coding
+									+ " although identity was requested");
+				}
+				if (response.headers().firstValue("Content-Range").isPresent()) {
+					throw new IOException(
+							"HTTP 200 for a counted download of " + uri.getPath() + " carried Content-Range");
+				}
+				long declared = response.headers().firstValueAsLong("Content-Length").orElse(fileSize);
+				if (declared != fileSize) {
+					throw new ObjectSizeMismatchException(declared, fileSize, uri.getPath());
+				}
+				if (control != null) control.attach(rawIn);
+				Path staging = state.stagingDirectory();
+				if (staging != null) staged = PartialResume.writer(staging, fileSize, 0);
+				int first = rawIn.read();
+				if (first < 0) {
+					throw new IOException("The counted download of " + uri.getPath() + " returned no body");
+				}
+				byte[] prefix = {(byte) first};
+				if (staged != null) staged.write(prefix);
+				state.rememberPrefix(prefix);
+				state.markCounted();
+			} finally {
+				if (staged != null) staged.close();
+			}
+		} finally {
+			STREAMS.release();
+		}
+	}
+
+	/** One rebuild's author-count state: whether the platform counted the update and the staged byte at offset 0. */
+	public static final class RangeState {
+		private final AtomicBoolean counted;
+		private final Path stagingDirectory;
+		private byte[] prefix = new byte[0];
+		private Path seededFile;
+
+		public RangeState(AtomicBoolean counted) {
+			this(counted, null);
+		}
+
+		RangeState(AtomicBoolean counted, Path stagingDirectory) {
+			this.counted = counted;
+			this.stagingDirectory = stagingDirectory;
+		}
+
+		boolean needsCount() {
+			return !this.counted.get();
+		}
+
+		void markCounted() {
+			this.counted.set(true);
+		}
+
+		Path stagingDirectory() {
+			return this.stagingDirectory;
+		}
+
+		synchronized void rememberPrefix(byte[] bytes) {
+			this.prefix = bytes.clone();
+		}
+
+		synchronized int prefixLength() {
+			return this.prefix.length;
+		}
+
+		/** Copies the counted first byte into a rebuild file at offset 0, once per file. */
+		synchronized void seedPrefix(Path file) throws IOException {
+			if (this.prefix.length == 0 || file.equals(this.seededFile)) return;
+			try (OutputStream out = LocalFileWriter.openAt(file, 0)) {
+				out.write(this.prefix);
+			}
+			this.seededFile = file;
+		}
+
+		/** Drops the part of a range at [0, prefix) already supplied by the counted download. */
+		synchronized List<long[]> withoutPrefix(List<long[]> ranges, int prefixBytes) {
+			if (prefixBytes <= 0) return ranges;
+			List<long[]> adjusted = new ArrayList<>();
+			for (long[] range : ranges) {
+				long start = range[0] == 0 ? prefixBytes : range[0];
+				if (start < range[1]) adjusted.add(new long[]{start, range[1]});
+			}
+			return adjusted;
 		}
 	}
 
