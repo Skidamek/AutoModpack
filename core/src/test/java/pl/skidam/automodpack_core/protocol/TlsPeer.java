@@ -176,8 +176,10 @@ final class TlsPeer implements AutoCloseable {
 	volatile boolean gzipDocuments;
 	volatile boolean chunkedDocuments;
 	volatile boolean chunkedObjects;
-	/** Ranges asked with TE: zstd answer zstd-compressed under chunked framing, the way the real server does. */
-	volatile boolean transferCodedRanges;
+	/** Requests offering TE: zstd answer it under chunked framing, the way the real server does. */
+	volatile boolean honorTe;
+	/** A whole object asked with Accept-Encoding: zstd answers content-coded, the way the real server does. */
+	volatile boolean codedWholeObjects;
 	volatile boolean delayFinalChunk;
 	volatile boolean foreignEtags;
 	volatile boolean answerEmpty;
@@ -538,18 +540,25 @@ final class TlsPeer implements AutoCloseable {
 						? Response.ok(overlong, contentRange).asChunked().withStatus("206 Partial Content")
 						: Response.ok(overlong, contentRange).withStatus("206 Partial Content");
 			}
-			if (transferCodedRanges && request.te() != null && request.te().contains("zstd")) {
+			if (honorTe && request.te() != null && request.te().contains("zstd")) {
 				return Response.ok(zstdCompress(slice), contentRange, "Transfer-Encoding: zstd, chunked")
 						.asChunked()
 						.withStatus("206 Partial Content");
 			}
 			return Response.ok(slice, contentRange).withStatus("206 Partial Content");
 		}
+		if (codedWholeObjects && request.object() && request.acceptEncoding() != null
+				&& request.acceptEncoding().contains("zstd")) {
+			return Response.ok(zstdCompress(content), "Content-Encoding: zstd").asChunked();
+		}
 		lastResponseZstd.set(false);
 		if (compressDocuments && !request.object() && request.acceptEncoding != null
 				&& request.acceptEncoding.toLowerCase(Locale.ROOT).contains("zstd")) {
 			lastResponseZstd.set(true);
 			byte[] compressed = zstdCompress(content);
+			if (honorTe && request.te() != null && request.te().contains("zstd")) {
+				return Response.ok(compressed, "Transfer-Encoding: zstd, chunked").asChunked();
+			}
 			return chunkedDocuments ? Response.ok(compressed, "Content-Encoding: zstd").asChunked()
 					: Response.ok(compressed, "Content-Encoding: zstd");
 		}
@@ -746,7 +755,8 @@ final class TlsPeer implements AutoCloseable {
 		tls.startHandshake();
 		tls.setSoTimeout(0);
 		return new Connection(
-				tls, plain, () -> LaneTrust.BOUND, secret, hostHeader, DownloadClient.NET_EXECUTOR, onSlotFreed);
+				tls, plain, () -> LaneTrust.BOUND, secret, hostHeader, DownloadClient.NET_EXECUTOR, onSlotFreed,
+				new CodingLedger());
 	}
 
 	private static SSLContext trustAllContext() throws Exception {

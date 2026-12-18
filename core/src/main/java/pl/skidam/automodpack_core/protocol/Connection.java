@@ -45,9 +45,10 @@ class Connection implements AutoCloseable {
 	private static final byte[] CRLF = {'\r', '\n'};
 	private static final String ACCEPT_ENCODING = "Accept-Encoding: " + WireCodec.offeredEncodings() + "\r\n";
 	// RFC 9110 §10.1.4: a range is of the identity bytes, so it compresses only as a hop-by-hop transfer coding, and
-	// TE is a connection option the sender must name in Connection. Accept-Encoding stays for servers before 5.0.0
-	// stable, which code the range itself; the object hash still judges every byte either way.
-	private static final String RANGED_ENCODING = "TE: " + WireCodec.offeredEncodings() + "\r\nConnection: TE\r\n"
+	// TE is a connection option the sender must name in Connection. Every coded request offers both: an answer coded
+	// in content although TE was offered shows a hop dropped TE. Accept-Encoding also serves servers before 5.0.0
+	// stable, which code a range itself; the object hash still judges every byte either way.
+	private static final String CODINGS_OFFER = "TE: " + WireCodec.offeredEncodings() + "\r\nConnection: TE\r\n"
 			+ ACCEPT_ENCODING;
 	// Our own server never redirects; the cap exists for foreign static hosts, so only a misconfigured redirect loop touches it.
 	private static final int MAX_REDIRECTS = 3;
@@ -72,6 +73,7 @@ class Connection implements AutoCloseable {
 	private final BufferedInputStream in;
 	private final BufferedOutputStream out;
 	private final byte[] requestLinePrefix;
+	private final CodingLedger codings;
 	private final byte[] requestLineSuffix;
 	// The download secret's header, written only while the lane reads BOUND; null when the session carries no secret.
 	private final byte[] authorization;
@@ -95,7 +97,7 @@ class Connection implements AutoCloseable {
 	}
 
 	Connection(SSLSocket socket, Socket transport, Supplier<LaneTrust> laneTrust, String secret, String hostHeader,
-			Executor executor, Runnable onSlotFreed) throws IOException {
+			Executor executor, Runnable onSlotFreed, CodingLedger codings) throws IOException {
 		if (socket == null || socket.isClosed()) throw new IOException("Server connection is closed");
 		if (transport != null && transport.isClosed()) throw new IOException("Server connection is closed");
 		this.socket = socket;
@@ -104,6 +106,7 @@ class Connection implements AutoCloseable {
 		this.in = new BufferedInputStream(socket.getInputStream(), 64 * 1024);
 		this.out = new BufferedOutputStream(socket.getOutputStream(), 32 * 1024);
 		this.onSlotFreed = onSlotFreed;
+		this.codings = codings;
 		this.requestLinePrefix = "GET ".getBytes(StandardCharsets.UTF_8);
 		this.laneTrust = laneTrust;
 		this.authorization = secret == null ? null
@@ -492,8 +495,7 @@ class Connection implements AutoCloseable {
 		String end = take.endInclusive() >= 0 ? "-" + take.endInclusive() : "-";
 		String range = take.endInclusive() >= 0 || take.offset() > 0 ? "Range: bytes=" + take.offset() + end + "\r\n"
 				: "";
-		if (!take.offerEncoding()) return range;
-		return range + (range.isEmpty() ? ACCEPT_ENCODING : RANGED_ENCODING);
+		return range + (take.offerEncoding() ? CODINGS_OFFER : "");
 	}
 
 	private void deliverObject(Pending<Path> request, ObjectTake take, ResponseHead head) throws IOException {
@@ -554,6 +556,7 @@ class Connection implements AutoCloseable {
 		if (head.status() == 200 && take.offset() > 0 && head.contentRange() != null) {
 			PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
 		}
+		if (take.offerEncoding()) observeCoding(head);
 		long bound = -1;
 		if (take.limitBytes() < 0) {
 			if (take.endInclusive() >= 0) {
@@ -582,6 +585,12 @@ class Connection implements AutoCloseable {
 		}
 	}
 
+	/** One answer to a request that offered TE and Accept-Encoding; an empty body is never coded and proves nothing. */
+	private void observeCoding(ResponseHead head) throws IOException {
+		if (head.contentLength() != null && head.contentLength() == 0) return;
+		codings.answer(head.transferCoding() != null, WireCodec.responseCoding(head.contentEncoding()) != null);
+	}
+
 	private static long retryAfterMillis(ResponseHead head) {
 		return head.retryAfterSeconds() == null ? -1
 				: Math.min(Math.max(head.retryAfterSeconds(), 0), NETWORK_TIMEOUT.toSeconds()) * 1000L;
@@ -589,7 +598,7 @@ class Connection implements AutoCloseable {
 
 	private static String documentHeaders(DocumentConditional conditional) {
 		String ifNoneMatch = conditional == null ? null : conditional.ifNoneMatchValue();
-		return ifNoneMatch == null ? ACCEPT_ENCODING : "If-None-Match: " + ifNoneMatch + "\r\n" + ACCEPT_ENCODING;
+		return ifNoneMatch == null ? CODINGS_OFFER : "If-None-Match: " + ifNoneMatch + "\r\n" + CODINGS_OFFER;
 	}
 
 	private void deliverDocument(
@@ -605,6 +614,7 @@ class Connection implements AutoCloseable {
 			request.future.complete(new DocumentFetch(null, true, null));
 			return;
 		}
+		if (head.status() == 200) observeCoding(head);
 		if (head.status() == 200) {
 			MessageDigest hash = sha1Hex == null ? null : HashUtils.newSha1Digest();
 			// Receipt: a 300-mod, 1500-config pack's head is 904_125 bytes and journal 216_050 bytes, far below the

@@ -407,10 +407,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// identity bytes (RFC 9110 §14.4 counts Content-Range in the representation, coding included), so a ranged
 		// answer compresses only as a hop-by-hop transfer coding its request asked for in TE (RFC 9110 §10.1.4).
 		BodyCoding coding = null;
-		if (head.http11()) {
-			coding = byteRange == null ? BodyCoding.content(WireCodec.negotiate(head.acceptEncoding()))
-					: BodyCoding.transfer(WireCodec.negotiate(head.te()));
-		}
+		if (head.http11()) coding = BodyCoding.offered(head, byteRange == null);
 		if (head.method().equals("HEAD")) {
 			return finishHead(
 					ctx, span, status, coding == null ? length : null, etag, contentRange, coding, head.keepAlive());
@@ -448,10 +445,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		if (length == 0) return finishBodyless(ctx, span, status, 0, etag, contentRange, head.keepAlive());
 
-		// A range selects raw bytes, and only full documents are cached coded; a partial body is served identity so a
-		// document request never runs a compressor.
-		WireCodec codec = byteRange == null && head.http11() ? WireCodec.negotiate(head.acceptEncoding()) : null;
-		BodyCoding coding = BodyCoding.content(codec);
+		// A range selects raw bytes, and only full documents are cached coded.
+		BodyCoding coding = byteRange == null && head.http11() ? BodyCoding.offered(head, true) : null;
+		WireCodec codec = coding == null ? null : coding.codec();
 		if (head.method().equals("HEAD")) {
 			return finishHead(
 					ctx, span, status, codec == null ? length : null, etag, contentRange, coding, head.keepAlive());
@@ -967,6 +963,15 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		static BodyCoding transfer(WireCodec codec) {
 			return codec == null ? null : new BodyCoding(codec, true);
+		}
+
+		/**
+		 * The coding a request asked for: a TE offer first, because a transfer coding leaves every hop the plain
+		 * representation and tells the client whether its TE arrived; Accept-Encoding only for a whole body.
+		 */
+		static BodyCoding offered(RequestHead head, boolean whole) {
+			BodyCoding transfer = transfer(WireCodec.negotiate(head.te()));
+			return transfer != null || !whole ? transfer : content(WireCodec.negotiate(head.acceptEncoding()));
 		}
 	}
 

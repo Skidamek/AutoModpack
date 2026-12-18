@@ -70,9 +70,11 @@ final class ObjectTransfer {
 		this.lanes = lanes;
 		this.epoch = epoch;
 		this.client = client;
-		this.openEnded = client.rangeIgnoredHost();
 		this.submittedEpoch = epoch.getAsInt();
 		this.remaining = new ArrayDeque<>(PartialResume.remaining(directory, fileSize));
+		// A whole take restarts from zero, so only an object with nothing stored yet trades its tiles for one.
+		boolean fresh = PartialResume.presentBytes(directory, fileSize) == 0;
+		this.openEnded = client.rangeIgnoredHost() || (fresh && fileSize > WIRE_CHUNK_BYTES && client.wholeTakesPay());
 	}
 
 	CompletableFuture<Path> start() {

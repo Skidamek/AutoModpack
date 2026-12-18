@@ -69,7 +69,7 @@ class ObjectTransferTest {
 	@Test
 	void rangedTakesAskForAndDecodeTheZstdTransferCoding(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
-			peer.transferCodedRanges = true;
+			peer.honorTe = true;
 			// Compressible bytes, so a coded answer is visibly smaller than the slice it carries.
 			byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 1234];
 			for (int i = 0; i < object.length; i++) object[i] = (byte) (i % 61);
@@ -86,6 +86,38 @@ class ObjectTransferTest {
 			assertTrue(
 					ranged.stream().allMatch(request -> request.te() != null && request.te().contains("zstd")),
 					ranged::toString);
+		}
+	}
+
+	@ParameterizedTest(name = "TE honored: {0}")
+	@ValueSource(booleans = {true, false})
+	void aFrontDroppingTeGetsLargeObjectsInOneCodedTake(boolean honorTe, @TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer()) {
+			// Dropping TE is the AutoModpack server behind nginx, Caddy or HAProxy: Accept-Encoding still arrives.
+			peer.honorTe = honorTe;
+			peer.compressDocuments = true;
+			peer.codedWholeObjects = !honorTe;
+			peer.store().put("head", "head-document".getBytes(StandardCharsets.UTF_8));
+			byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 1234];
+			for (int i = 0; i < object.length; i++) object[i] = (byte) (i % 61);
+			String sha1 = HashUtils.sha1(object);
+			peer.store().put(sha1, object);
+			try (DownloadClient client = peer.client("test-secret")) {
+				TlsPeer.downloadDocument(client, "head", directory.resolve("head"));
+				Path destination = directory.resolve("object");
+				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
+			}
+			List<TlsPeer.Request> takes = peer.requestLog.stream()
+					.filter(request -> request.path().endsWith(sha1))
+					.toList();
+			if (honorTe) {
+				assertEquals(3, takes.size(), "TE arrives, so tiles compress hop by hop: " + takes);
+			} else {
+				assertEquals(1, takes.size(), "the document showed TE dropped, so one coded whole take: " + takes);
+				assertNull(takes.get(0).range(), takes::toString);
+			}
 		}
 	}
 

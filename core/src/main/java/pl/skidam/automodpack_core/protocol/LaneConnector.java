@@ -52,8 +52,15 @@ final class LaneConnector {
 	private final CustomizableTrustManager trustManager;
 	private final SSLContext sslContext;
 
+	private final CodingLedger codings = new CodingLedger();
+
 	CustomizableTrustManager.SessionTrust sessionTrust() {
 		return sessionTrust;
+	}
+
+	/** The compression every lane of this host has observed. */
+	CodingLedger codings() {
+		return codings;
 	}
 
 	/** {@code trustStore} is the CA set; null is the JDK's, and only tests pass their own. */
@@ -185,7 +192,7 @@ final class LaneConnector {
 						candidate.socket().setSoTimeout(TRANSFER_IDLE_TIMEOUT_MILLIS);
 						connection = new Connection(
 								candidate.socket(), candidate.transport(), () -> sessionTrust.trustOf(leafFingerprint),
-								secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed);
+								secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed, codings);
 						if (validated.verdict() != CandidateTrustValidation.Verdict.PLAYER) {
 							return CompletableFuture.completedFuture(connection);
 						}

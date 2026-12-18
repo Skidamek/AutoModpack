@@ -243,6 +243,12 @@ class HttpContractTest extends HttpContractFixtures {
 				headOf(ranged).contains("Content-Range: bytes 0-4/" + fixture.objectContent().length() + "\r\n"),
 				headOf(ranged));
 		assertArrayEquals(expectedRange, zstdDecode(deframe(ranged)));
+		// A TE offer wins on a whole body too, so the client learns whether its TE arrived.
+		byte[] wholeOffer = exchangeBytes(
+				channel, request("/head", "Accept-Encoding: zstd", "TE: zstd", "Connection: TE"));
+		assertFalse(headOf(wholeOffer).contains("Content-Encoding"), headOf(wholeOffer));
+		assertTrue(headOf(wholeOffer).contains("Transfer-Encoding: zstd, chunked\r\n"), headOf(wholeOffer));
+		assertArrayEquals(headBytes, zstdDecode(deframe(wholeOffer)));
 		byte[] plain = exchangeBytes(channel, request("/objects/" + fixture.objectHash()));
 		assertFalse(headOf(plain).contains("Content-Encoding"), headOf(plain));
 		assertArrayEquals(fixture.objectContent().getBytes(StandardCharsets.UTF_8), bodyOf(plain));
