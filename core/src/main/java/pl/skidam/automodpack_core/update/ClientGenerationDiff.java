@@ -349,6 +349,7 @@ public final class ClientGenerationDiff {
 					.owed(pending.owed())
 					.sameFiles(sameFiles)
 					.installedOverlay(installedOverlay)
+					.pins(mods.standardMods(), planInputs.pinnedModIds)
 					.build();
 		}
 	}
@@ -546,7 +547,8 @@ public final class ClientGenerationDiff {
 		for (Path path : modChildren) listedMods.add(PathFold.key("mods/" + path.getFileName()));
 		List<NestedConflicts.StandardRoot> standardRoots = List.of();
 		List<UpdatePlan.ModInfo> standardMods = List.of();
-		if (target != null) {
+		// A removal reads them too: a pinned jar and what it depends on stay when the pack leaves.
+		if (target != null || installed != null) {
 			standardRoots = standardRoots(storage, modChildren);
 			standardMods = standardMods(standardRoots);
 		}

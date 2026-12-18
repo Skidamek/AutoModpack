@@ -271,9 +271,13 @@ public final class UpdatePlanner {
 			Set<String> availableBaselineObjects,
 			Owed owed,
 			Map<FileKey, FileKey> sameFiles,
-			ClientOverlaySnapshot installedOverlay) {
+			ClientOverlaySnapshot installedOverlay,
+			List<ModInfo> standardMods,
+			Set<String> pinnedModIds) {
 		public RemovalInput {
 			installedOverlay = installedOverlay == null ? ClientOverlaySnapshot.EMPTY : installedOverlay;
+			standardMods = List.copyOf(standardMods == null ? List.of() : standardMods);
+			pinnedModIds = Set.copyOf(pinnedModIds == null ? Set.of() : pinnedModIds);
 			owed = owed == null ? Owed.NOTHING : owed;
 			sameFiles = Map.copyOf(sameFiles == null ? Map.of() : sameFiles);
 			priorGameDir = Map.copyOf(priorGameDir == null ? Map.of() : priorGameDir);
@@ -294,6 +298,8 @@ public final class UpdatePlanner {
 			private Owed owed = Owed.NOTHING;
 			private Map<FileKey, FileKey> sameFiles = Map.of();
 			private ClientOverlaySnapshot installedOverlay = ClientOverlaySnapshot.EMPTY;
+			private List<ModInfo> standardMods = List.of();
+			private Collection<String> pinnedModIds = List.of();
 
 			private Builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files) {
 				this.installedManifest = installedManifest;
@@ -322,10 +328,17 @@ public final class UpdatePlanner {
 				return this;
 			}
 
+			/** The jars in the standard mods folder and the player's pins: a pinned jar and what it depends on stay. */
+			public Builder pins(List<ModInfo> standardMods, Collection<String> pinnedModIds) {
+				this.standardMods = standardMods;
+				this.pinnedModIds = pinnedModIds;
+				return this;
+			}
+
 			public RemovalInput build() {
 				return new RemovalInput(
 						installedManifest, priorGameDir, files, availableBaselineObjects, owed, sameFiles,
-						installedOverlay);
+						installedOverlay, standardMods, PinnedMods.index(pinnedModIds));
 			}
 		}
 	}
@@ -361,7 +374,9 @@ public final class UpdatePlanner {
 				session.restart(RestartReason.FIXED_NESTED_MODS);
 			}
 		}
+		Set<String> pinned = pinnedWithDependencies(input.standardMods(), input.pinnedModIds());
 		for (OwnershipLedger.Entry ledgerEntry : ledger.entries().values()) {
+			if (pinned.contains(LogicalPath.normalize(ledgerEntry.logicalPath()))) continue;
 			Optional<FileKey> key = managedCleanupKey(ledgerEntry.logicalPath());
 			if (key.isEmpty()) continue;
 			FileState state = session.projected(key.get());
@@ -881,6 +896,17 @@ public final class UpdatePlanner {
 				String.join(
 						",", new TreeSet<>(standard.ids()).stream().map(id -> id.toLowerCase(Locale.ROOT)).toList()));
 		return HashUtils.sha1(value);
+	}
+
+	/** The paths of the pinned standard mods and the standard mods they depend on: the jars a pin keeps in place. */
+	private static Set<String> pinnedWithDependencies(List<ModInfo> standardMods, Set<String> listedPins) {
+		Set<ModInfo> keep = new HashSet<>();
+		for (ModInfo mod : standardMods) {
+			if (PinnedMods.matches(listedPins, mod.ids())) addDependencies(mod, standardMods, keep);
+		}
+		Set<String> paths = new HashSet<>();
+		for (ModInfo mod : keep) paths.add(LogicalPath.normalize(mod.relativePath()));
+		return paths;
 	}
 
 	private static void addDependencies(ModInfo mod, List<ModInfo> all, Set<ModInfo> result) {

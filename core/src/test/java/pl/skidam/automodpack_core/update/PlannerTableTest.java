@@ -1077,6 +1077,42 @@ class PlannerTableTest {
 						}),
 
 				// ---- removal ----
+				new Case(
+						"removal keeps a pinned live jar and what it depends on, even with the pack's own bytes",
+						() -> {
+							String api = "4444444444444444444444444444444444444444";
+							ModpackJsons.ModpackContentFields installed = with(
+									"mods/hotwire.jar", item("mods/hotwire.jar", T, 9, false), "mods/fabric-api.jar",
+									item("mods/fabric-api.jar", api, 6, false), "mods/other.jar",
+									item("mods/other.jar", X, 7, false), present("mods/hotwire.jar", T, 9),
+									present("mods/fabric-api.jar", api, 6), present("mods/other.jar", X, 7));
+							return UpdatePlanner.planRemoval(
+									UpdatePlanner.RemovalInput.builder(
+											installed,
+											files(
+													Map.of(
+															new FileKey(Root.GAME_DIR, "mods/hotwire.jar"), state(T, 9),
+															new FileKey(Root.GAME_DIR, "mods/fabric-api.jar"),
+															state(api, 6), new FileKey(Root.GAME_DIR, "mods/other.jar"),
+															state(X, 7))))
+											.pins(
+													List.of(
+															mod("mods/hotwire.jar", T, "hotwire", "fabric-api"),
+															mod("mods/fabric-api.jar", api, "fabric-api"),
+															mod("mods/other.jar", X, "other")),
+													List.of("hotwire"))
+											.build());
+						}, plan -> {
+							Set<String> deleted = new HashSet<>();
+							for (FileEdit op : plan.operations()) {
+								if (op.root() == Root.GAME_DIR && op.operation() == OperationType.DELETE) {
+									deleted.add(op.relativePath());
+								}
+							}
+							assertEquals(
+									Set.of("mods/other.jar"), deleted,
+									"only the unpinned pack jar leaves with the pack");
+						}),
 				new Case("removal retires the reserved bundle path even when its bytes drifted", () -> {
 					ModpackJsons.ModpackContentFields installed = with(
 							"mods/root.jar", item("mods/root.jar", T, 9, false), present("mods/root.jar", T, 9));

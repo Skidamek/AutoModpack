@@ -456,7 +456,7 @@ def hotwire_fallbacks(case: TestCase) -> None:
 
 @scenario(
     "hotwire-sources",
-    description="The pack ships Hotwire: the player's own pinned Hotwire wins and loads updates live; without it, the pack's Hotwire takes over and loads them live",
+    description="Hotwire from the pack loads updates live; a Hotwire the player adds and pins later wins over the pack's and survives removing the pack",
     groups=("hotwire",),
     loaders=("fabric",),
     min_minecraft=(1, 21, 1),
@@ -464,14 +464,47 @@ def hotwire_fallbacks(case: TestCase) -> None:
 def hotwire_sources(case: TestCase) -> None:
     hotwire = _hotwire_jar(case)
     fabric_api = resolve_mod(_FABRIC_API, target_id=case.target.id)
+    client = case.client("default")
+    hotwire_args = [f"-Dhotwire.cacheFolder={(client.client_root / 'hotwire-cache').as_posix()}"]
     pack_mods = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods"
-    pack_mods.mkdir(parents=True, exist_ok=True)
-    (pack_mods / hotwire.name).write_bytes(hotwire.read_bytes())
-    (pack_mods / fabric_api.name).write_bytes(fabric_api.read_bytes())
-    client, hotwire_args, fp, v1_jar = _install(case, accepted=True)
-    config = client.game_dir / "automodpack" / "client.toml"
 
-    with case.step("pin the player's Hotwire, then boot: one of each runs"):
+    with case.step("stage a pack with Hotwire, Fabric API and one pack mod; the client has only AutoModpack"):
+        case.configure_server(connection_mode="HOLEPUNCH", overrides={"modpack": {"name": "Live Pack"}})
+        case.stage_server_file(_MARKER, "v1\n")
+        v1_jar = case.stage_server_mod("amp-live-1.0.0.jar", {"modId": "amp_live", "version": "1.0.0", "marker": "v1"})
+        pack_mods.mkdir(parents=True, exist_ok=True)
+        (pack_mods / hotwire.name).write_bytes(hotwire.read_bytes())
+        (pack_mods / fabric_api.name).write_bytes(fabric_api.read_bytes())
+        settings = {"sessionsUnused": 0, "promptAcceptedFor": _major_version(hotwire)}
+        client.write_game_file("config/hotwire/settings.json", json.dumps(settings).encode("utf-8"))
+
+    with case.step("install by joining, then boot with Hotwire loaded from the pack"):
+        case.server.start()
+        client.start(fast_timers=case.fast_timers, extra_jvm_args=hotwire_args)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        fp = wait_for_tls_fingerprint(case, timeout=60.0)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
+        accept_certificate_and_confirm(case, bridge, check_layout=False, fingerprint=fp)
+        wait_for_client_file(client, _MARKER, expected_text="v1\n", timeout=120.0)
+        client.stop(force=False)
+        bridge = _boot(case, client, hotwire_args)
+        log = client.game_log()
+        assert re.search(r"- hotwire \d", log), "Hotwire from the pack did not load"
+        assert "amp_live 1.0.0" in log, "The v1 pack mod did not load"
+
+    with case.step("update the pack mod: Hotwire from the pack loads it live"):
+        v1_jar.unlink()
+        v2_jar = case.stage_server_mod("amp-live-2.0.0.jar", {"modId": "amp_live", "version": "2.0.0", "marker": "v2"})
+        _publish(case)
+        _run_from_settings(case, bridge, "automodpack.management.update", fp)
+        _expect_live(bridge, client, None)
+        client.stop(force=False)
+
+    with case.step("the player adds the same Hotwire and Fabric API jars to mods/ and pins Hotwire: one of each runs"):
+        client.write_game_file(f"mods/{hotwire.name}", hotwire.read_bytes())
+        client.write_game_file(f"mods/{fabric_api.name}", fabric_api.read_bytes())
+        config = client.game_dir / "automodpack" / "client.toml"
         text = config.read_text(encoding="utf-8")
         assert "pinned-mod-ids = []" in text, "client.toml has no empty pin list to fill"
         config.write_text(text.replace("pinned-mod-ids = []", 'pinned-mod-ids = ["hotwire"]'), encoding="utf-8")
@@ -481,30 +514,25 @@ def hotwire_sources(case: TestCase) -> None:
         assert len(re.findall(r"- fabric-api \d", log)) == 1, "Fabric API is not loaded exactly once"
 
     with case.step("update the pack mod: the pin holds and the update loads live"):
-        v1_jar.unlink()
-        v2_jar = case.stage_server_mod("amp-live-2.0.0.jar", {"modId": "amp_live", "version": "2.0.0", "marker": "v2"})
-        _publish(case)
-        _run_from_settings(case, bridge, "automodpack.management.update", fp)
-        _expect_live(bridge, client, None)
-        assert client.game_file_exists(f"mods/{hotwire.name}"), "The pinned Hotwire left mods/"
-        assert client.game_file_exists(f"mods/{fabric_api.name}"), "The pinned Hotwire's Fabric API left mods/"
-        client.stop(force=False)
-
-    with case.step("the player drops their own copies and the pin: the pack's Hotwire runs instead"):
-        (client.game_dir / "mods" / hotwire.name).unlink()
-        (client.game_dir / "mods" / fabric_api.name).unlink()
-        config.write_text(config.read_text(encoding="utf-8").replace('pinned-mod-ids = ["hotwire"]', "pinned-mod-ids = []"), encoding="utf-8")
-        bridge = _boot(case, client, hotwire_args)
-        log = client.game_log()
-        assert len(re.findall(r"- hotwire \d", log)) == 1, "The pack's Hotwire did not take over"
-        assert "amp_live 2.0.0" in log, "The v2 pack mod did not load"
-
-    with case.step("update the pack mod: the pack's Hotwire loads it live"):
         v2_jar.unlink()
         case.stage_server_mod("amp-live-3.0.0.jar", {"modId": "amp_live", "version": "3.0.0", "marker": "v3"})
         _publish(case)
         _run_from_settings(case, bridge, "automodpack.management.update", fp)
         _expect_live(bridge, client, None)
+
+    with case.step("remove the pack: only its own mods go, loaded live"):
+        _run_from_settings(case, bridge, "automodpack.management.remove", fp, confirm_key="automodpack.update.remove")
+        _expect_live(bridge, client, None)
+        assert client.game_file_exists(f"mods/{hotwire.name}"), "Removing the pack deleted the pinned Hotwire"
+        assert client.game_file_exists(f"mods/{fabric_api.name}"), "Removing the pack deleted the pinned Hotwire's Fabric API"
+        client.stop(force=False)
+
+    with case.step("the next start keeps the player's own Hotwire and the Fabric API it needs"):
+        _boot(case, client, hotwire_args)
+        log = client.game_log()
+        assert len(re.findall(r"- hotwire \d", log)) == 1, "The player's pinned Hotwire did not survive the removal"
+        assert len(re.findall(r"- fabric-api \d", log)) == 1, "Fabric API did not survive the removal"
+        assert "amp_live" not in log, "A removed pack mod still loads"
         client.stop(force=False)
 
 
