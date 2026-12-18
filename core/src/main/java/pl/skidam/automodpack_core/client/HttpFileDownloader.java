@@ -86,8 +86,13 @@ public class HttpFileDownloader {
 
 		boolean authenticate = isAuthenticatedCurseForgeTarget(source, uri);
 		// The key-carrying request never follows a redirect, so the explicit dance below re-sends it without the key;
-		// every other source follows redirects in the pool like it always has.
-		HttpResponse<InputStream> response = send(source, uri, authenticate, offset, stopAt, fileSize, target);
+		// every other source follows redirects in the pool like it always has. Receipt (2026-12-18): edge.forgecdn.net
+		// answers every Range request with 404, bytes=0-63 and the resume form bytes=N- alike, while its unranged answer
+		// is a 302 to mediafilez.forgecdn.net, which serves exact 206 ranges. So the edge request never carries the
+		// range; the redirect target does.
+		boolean rangeSent = !authenticate && (offset > 0 || stopAt < fileSize);
+		HttpResponse<InputStream> response = authenticate ? send(source, uri, true, 0, fileSize, fileSize, target)
+				: send(source, uri, false, offset, stopAt, fileSize, target);
 
 		if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
 			try (InputStream ignored = response.body()) {
@@ -104,6 +109,7 @@ public class HttpFileDownloader {
 				}
 			}
 			response = send(source, uri, false, offset, stopAt, fileSize, target);
+			rangeSent = offset > 0 || stopAt < fileSize;
 		}
 		int statusCode = response.statusCode();
 		// The body opens before any header rule can refuse it, so a stale range or an unknown coding closes the JDK stream instead of leaking it.
@@ -113,7 +119,7 @@ public class HttpFileDownloader {
 				writeOffset = PartialResume.requireResumeStart(
 						statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
 			} else if (statusCode != 200) {
-				throw HttpStatusException.of(statusCode, offset > 0 || stopAt < fileSize, -1);
+				throw HttpStatusException.of(statusCode, rangeSent, -1);
 			} else if (offset > 0) {
 				LOGGER.debug(
 						"Server ignored the Range header for {}; pulling the whole object from zero",
