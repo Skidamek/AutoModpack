@@ -77,6 +77,14 @@ public enum WireCodec {
 		throw new IOException("Unsupported Content-Encoding: " + value);
 	}
 
+	/** The codec with this lower-case wire name, or null. */
+	public static WireCodec named(String wireName) {
+		for (WireCodec codec : values()) {
+			if (codec.wireName.equals(wireName)) return codec;
+		}
+		return null;
+	}
+
 	/**
 	 * The first offered codec the header accepts, in preference order; null means identity. A {@code q} at or below
 	 * zero, or an unparseable one, excludes the coding.

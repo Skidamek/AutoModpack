@@ -67,6 +67,29 @@ class ObjectTransferTest {
 	}
 
 	@Test
+	void rangedTakesAskForAndDecodeTheZstdTransferCoding(@TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer()) {
+			peer.transferCodedRanges = true;
+			// Compressible bytes, so a coded answer is visibly smaller than the slice it carries.
+			byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 1234];
+			for (int i = 0; i < object.length; i++) object[i] = (byte) (i % 61);
+			String sha1 = HashUtils.sha1(object);
+			peer.store().put(sha1, object);
+			try (DownloadClient client = peer.client("test-secret")) {
+				Path destination = directory.resolve("object");
+				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
+			}
+			List<TlsPeer.Request> ranged = peer.requestLog.stream().filter(request -> request.range() != null).toList();
+			assertEquals(3, ranged.size(), ranged::toString);
+			assertTrue(
+					ranged.stream().allMatch(request -> request.te() != null && request.te().contains("zstd")),
+					ranged::toString);
+		}
+	}
+
+	@Test
 	void resumeStartsBehindTheStoredPrefixAndCompleteSizesSkipTheWire(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			byte[] object = new byte[256 * 1024];

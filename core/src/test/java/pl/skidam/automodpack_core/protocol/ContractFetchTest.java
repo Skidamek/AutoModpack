@@ -475,7 +475,11 @@ class ContractFetchTest {
 	private record TransferEncodingCase(String token, boolean rejected) {}
 
 	static Stream<TransferEncodingCase> transferEncodings() {
-		return Stream.of(new TransferEncodingCase("gzip", true), new TransferEncodingCase("identity", false));
+		// A coding must sit under a final chunked framing, and a chain of codings is never offered.
+		return Stream.of(
+				new TransferEncodingCase("gzip", true), new TransferEncodingCase("zstd", true),
+				new TransferEncodingCase("chunked, zstd", true), new TransferEncodingCase("gzip, zstd, chunked", true),
+				new TransferEncodingCase("br, chunked", true), new TransferEncodingCase("identity", false));
 	}
 
 	@ParameterizedTest(name = "Transfer-Encoding: {0}")

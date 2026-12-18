@@ -402,11 +402,12 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		if (length == 0) return finishBodyless(ctx, span, status, 0, etag, contentRange, head.keepAlive());
 
 		// Plain negotiation: a known offer encodes the body; no header, an unknown or q-zeroed offer, or HTTP/1.0 means
-		// identity. The resume contract stays in Content-Range. Receipt: zstd -3 over 183 real jars (188 MiB) gives
-		// 1.16x (gzip 1.13x), worth ~14% of served bytes, while zstd slices (~360 MB/s per reader on pure-Java 17)
-		// outrun a gigabit drain.
-		WireCodec codec = head.http11() && head.acceptEncoding() != null ? WireCodec.negotiate(head.acceptEncoding())
-				: null;
+		// identity. Receipt: zstd -3 over 183 real jars (188 MiB) gives 1.16x (gzip 1.13x), worth ~14% of served bytes,
+		// while zstd slices (~360 MB/s per reader on pure-Java 17) outrun a gigabit drain. A range is always of the
+		// identity bytes (RFC 9110 §14.4 counts Content-Range in the representation, coding included), so a ranged
+		// answer compresses only as a hop-by-hop transfer coding its request asked for in TE (RFC 9110 §10.1.4).
+		String offered = byteRange == null ? head.acceptEncoding() : head.te();
+		WireCodec codec = head.http11() && offered != null ? WireCodec.negotiate(offered) : null;
 		if (head.method().equals("HEAD")) {
 			return finishHead(
 					ctx, span, status, codec == null ? length : null, etag, contentRange,
@@ -502,6 +503,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			String ifNoneMatch,
 			String range,
 			String ifRange,
+			String te,
 			String authorization,
 			String acceptEncoding) {}
 
@@ -513,6 +515,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		String ifNoneMatch = null;
 		String range = null;
 		String ifRange = null;
+		String te = null;
 		String authorization = null;
 		String acceptEncoding = null;
 		for (int i = 1; i < lines.length; i++) {
@@ -533,6 +536,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				range = value;
 			} else if (name.equals("if-range")) {
 				ifRange = value;
+			} else if (name.equals("te")) {
+				te = value;
 			} else if (name.equals("authorization")) {
 				authorization = value;
 			} else if (name.equals("accept-encoding")) {
@@ -556,7 +561,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// RFC 9112: an HTTP/1.1 request without a Host header is invalid; HTTP/1.0 predates the requirement.
 		if (http11 && !hostSeen) return null;
 		return new RequestHead(
-				requestLine[0], requestLine[1], http11, keepAlive, ifNoneMatch, range, ifRange, authorization,
+				requestLine[0], requestLine[1], http11, keepAlive, ifNoneMatch, range, ifRange, te, authorization,
 				acceptEncoding);
 	}
 
@@ -953,7 +958,10 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 	}
 
-	/** The one response head: exact length for identity, chunked framing for an encoded body that has none yet. */
+	/**
+	 * The one response head: exact length for identity, chunked framing for a coded body that has none yet. A coded range
+	 * is a transfer coding, because every range is of the identity bytes; a coded whole body is a content coding.
+	 */
 	private static ByteBuf responseHead(
 			String status,
 			Long contentLength,
@@ -970,7 +978,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			Long contentLength,
 			String etag,
 			String contentRange,
-			String contentEncoding,
+			String coding,
 			boolean chunked,
 			boolean connectionClose,
 			String retryAfter) {
@@ -984,13 +992,15 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		head.append("Content-Type: ").append(CONTENT_TYPE).append("\r\n");
 		if (etag != null) head.append("ETag: \"").append(etag).append("\"\r\n");
 		if (contentRange != null) head.append("Content-Range: ").append(contentRange).append("\r\n");
-		if (contentEncoding != null) {
-			head.append("Content-Encoding: ")
-					.append(contentEncoding)
-					.append("\r\n")
-					.append("Vary: Accept-Encoding\r\n");
+		boolean transferCoded = coding != null && contentRange != null;
+		if (coding != null && !transferCoded) {
+			head.append("Content-Encoding: ").append(coding).append("\r\n").append("Vary: Accept-Encoding\r\n");
 		}
-		if (chunked) head.append("Transfer-Encoding: chunked\r\n");
+		if (transferCoded) {
+			head.append("Transfer-Encoding: ").append(coding).append(", chunked\r\n");
+		} else if (chunked) {
+			head.append("Transfer-Encoding: chunked\r\n");
+		}
 		head.append("\r\n");
 		return Unpooled.wrappedBuffer(head.toString().getBytes(StandardCharsets.UTF_8));
 	}

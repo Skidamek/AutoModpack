@@ -90,7 +90,13 @@ final class TlsPeer implements AutoCloseable {
 		Response handle(Request request) throws Exception;
 	}
 
-	record Request(String path, String authorization, String ifNoneMatch, String range, String acceptEncoding) {
+	record Request(
+			String path,
+			String authorization,
+			String ifNoneMatch,
+			String range,
+			String acceptEncoding,
+			String te) {
 		boolean object() {
 			return path.startsWith("/objects/");
 		}
@@ -170,6 +176,8 @@ final class TlsPeer implements AutoCloseable {
 	volatile boolean gzipDocuments;
 	volatile boolean chunkedDocuments;
 	volatile boolean chunkedObjects;
+	/** Ranges asked with TE: zstd answer zstd-compressed under chunked framing, the way the real server does. */
+	volatile boolean transferCodedRanges;
 	volatile boolean delayFinalChunk;
 	volatile boolean foreignEtags;
 	volatile boolean answerEmpty;
@@ -530,6 +538,11 @@ final class TlsPeer implements AutoCloseable {
 						? Response.ok(overlong, contentRange).asChunked().withStatus("206 Partial Content")
 						: Response.ok(overlong, contentRange).withStatus("206 Partial Content");
 			}
+			if (transferCodedRanges && request.te() != null && request.te().contains("zstd")) {
+				return Response.ok(zstdCompress(slice), contentRange, "Transfer-Encoding: zstd, chunked")
+						.asChunked()
+						.withStatus("206 Partial Content");
+			}
 			return Response.ok(slice, contentRange).withStatus("206 Partial Content");
 		}
 		lastResponseZstd.set(false);
@@ -559,7 +572,9 @@ final class TlsPeer implements AutoCloseable {
 			String... headers) throws IOException {
 		StringBuilder head = new StringBuilder(128);
 		head.append("HTTP/1.1 ").append(status).append("\r\n");
-		head.append("Transfer-Encoding: chunked\r\n");
+		if (Arrays.stream(headers).noneMatch(header -> header.startsWith("Transfer-Encoding:"))) {
+			head.append("Transfer-Encoding: chunked\r\n");
+		}
 		for (String header : headers) head.append(header).append("\r\n");
 		head.append("\r\n");
 		out.write(head.toString().getBytes(StandardCharsets.UTF_8));
@@ -654,6 +669,7 @@ final class TlsPeer implements AutoCloseable {
 		String ifNoneMatch = null;
 		String range = null;
 		String acceptEncoding = null;
+		String te = null;
 		for (int i = 1; i < lines.length - 1; i++) {
 			int colon = lines[i].indexOf(':');
 			if (colon <= 0) continue;
@@ -667,9 +683,11 @@ final class TlsPeer implements AutoCloseable {
 				range = value;
 			} else if (name.equals("accept-encoding")) {
 				acceptEncoding = value;
+			} else if (name.equals("te")) {
+				te = value;
 			}
 		}
-		return new Request(requestLine[1], authorization, ifNoneMatch, range, acceptEncoding);
+		return new Request(requestLine[1], authorization, ifNoneMatch, range, acceptEncoding, te);
 	}
 
 	static String readHead(InputStream in) throws IOException {

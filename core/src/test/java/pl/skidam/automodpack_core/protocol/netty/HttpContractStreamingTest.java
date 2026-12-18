@@ -266,7 +266,7 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		EmbeddedChannel channel = new EmbeddedChannel(
 				new HttpContractHandler(serverWithObject(hash, object, body.length), Runnable::run, false));
 		channels.add(channel);
-		String take = request("/objects/" + hash, "Accept-Encoding: zstd", "Range: bytes=0-" + (body.length - 1));
+		String take = request("/objects/" + hash, "TE: zstd", "Connection: TE", "Range: bytes=0-" + (body.length - 1));
 		channel.writeInbound(Unpooled.wrappedBuffer(take.getBytes(StandardCharsets.UTF_8)));
 		settle(channel);
 
@@ -293,7 +293,7 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		}
 		byte[] response = wire.toByteArray();
 		assertTrue(headOf(response).startsWith("HTTP/1.1 206 Partial Content\r\n"), headOf(response));
-		assertTrue(headOf(response).contains("Content-Encoding: zstd\r\n"), headOf(response));
+		assertTrue(headOf(response).contains("Transfer-Encoding: zstd, chunked\r\n"), headOf(response));
 		assertEquals(body.length / NetUtils.STREAM_WRITE_BYTES, bodyWrites, "one write per slice");
 		try (InputStream decoded = WireCodec.ZSTD.unwrap(new ByteArrayInputStream(deframe(response)))) {
 			assertArrayEquals(body, decoded.readAllBytes(), "the client decoder reads the frames back to back");

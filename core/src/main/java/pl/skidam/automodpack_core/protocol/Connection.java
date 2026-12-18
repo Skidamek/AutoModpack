@@ -44,6 +44,11 @@ class Connection implements AutoCloseable {
 
 	private static final byte[] CRLF = {'\r', '\n'};
 	private static final String ACCEPT_ENCODING = "Accept-Encoding: " + WireCodec.offeredEncodings() + "\r\n";
+	// RFC 9110 §10.1.4: a range is of the identity bytes, so it compresses only as a hop-by-hop transfer coding, and
+	// TE is a connection option the sender must name in Connection. Accept-Encoding stays for servers before 5.0.0
+	// stable, which code the range itself; the object hash still judges every byte either way.
+	private static final String RANGED_ENCODING = "TE: " + WireCodec.offeredEncodings() + "\r\nConnection: TE\r\n"
+			+ ACCEPT_ENCODING;
 	// Our own server never redirects; the cap exists for foreign static hosts, so only a misconfigured redirect loop touches it.
 	private static final int MAX_REDIRECTS = 3;
 	// Response header lines are tiny; a line past this or a block of this many lines is a hostile or broken peer.
@@ -58,7 +63,8 @@ class Connection implements AutoCloseable {
 			String etag,
 			Long retryAfterSeconds,
 			boolean connectionClose,
-			boolean chunked) {}
+			boolean chunked,
+			WireCodec transferCoding) {}
 
 	private final SSLSocket socket;
 	private final Socket transport;
@@ -486,7 +492,8 @@ class Connection implements AutoCloseable {
 		String end = take.endInclusive() >= 0 ? "-" + take.endInclusive() : "-";
 		String range = take.endInclusive() >= 0 || take.offset() > 0 ? "Range: bytes=" + take.offset() + end + "\r\n"
 				: "";
-		return range + (take.offerEncoding() ? ACCEPT_ENCODING : "");
+		if (!take.offerEncoding()) return range;
+		return range + (range.isEmpty() ? ACCEPT_ENCODING : RANGED_ENCODING);
 	}
 
 	private void deliverObject(Pending<Path> request, ObjectTake take, ResponseHead head) throws IOException {
@@ -556,7 +563,8 @@ class Connection implements AutoCloseable {
 						: take.expectedSize();
 			}
 		}
-		boolean identity = head.contentEncoding() == null || head.contentEncoding().isBlank();
+		boolean identity = (head.contentEncoding() == null || head.contentEncoding().isBlank())
+				&& head.transferCoding() == null;
 		if (bound >= 0 && identity && head.contentLength() != null && head.contentLength() > bound) {
 			unhealthy = true;
 			throw new IOException(
@@ -668,11 +676,11 @@ class Connection implements AutoCloseable {
 			}
 		}
 		boolean http10 = head.http10();
+		Framing framing = framing(head.headerValue("transfer-encoding"), http10);
 		return new ResponseHead(
 				head.status(), contentLength, head.headerValue("content-range"), head.headerValue("content-encoding"),
 				head.headerValue("location"), head.headerValue("etag"), retryAfterSeconds,
-				http10 || hasConnectionToken(connection, "close"),
-				chunkedFraming(head.headerValue("transfer-encoding"), http10));
+				http10 || hasConnectionToken(connection, "close"), framing.chunked(), framing.coding());
 	}
 
 	/** True only when the exact comma-separated token is present; a substring match would read a proxy's own "close"-containing tokens as a close. */
@@ -684,18 +692,34 @@ class Connection implements AutoCloseable {
 		return false;
 	}
 
-	/** A chunked token frames the body chunked, only identity tokens (or no header) frame nothing, any other token is a broken or hostile peer, and chunked on a 1.0 response is invalid. */
-	private static boolean chunkedFraming(String transferEncoding, boolean http10) throws IOException {
-		if (transferEncoding == null) return false;
+	/** How a Transfer-Encoding frames a body: chunked or not, and the one coding applied under the chunks, or null. */
+	private record Framing(boolean chunked, WireCodec coding) {}
+
+	/**
+	 * Only identity tokens (or no header) frame nothing; chunked must come last, and chunked on a 1.0 response is
+	 * invalid. One offered coding may precede the final chunked (RFC 9112 §6.1); any other token or chain is a broken
+	 * or hostile peer.
+	 */
+	private static Framing framing(String transferEncoding, boolean http10) throws IOException {
+		if (transferEncoding == null) return new Framing(false, null);
 		boolean chunked = false;
+		WireCodec coding = null;
 		for (String token : transferEncoding.split(",")) {
-			String codings = token.trim().toLowerCase(Locale.ROOT);
-			if (codings.isEmpty() || codings.equals("identity")) continue;
-			if (!codings.equals("chunked")) throw new IOException("Unsupported Transfer-Encoding: " + transferEncoding);
-			chunked = true;
+			String name = token.trim().toLowerCase(Locale.ROOT);
+			if (name.isEmpty() || name.equals("identity")) continue;
+			WireCodec named = WireCodec.named(name);
+			if (chunked || (named == null && !name.equals("chunked")) || (named != null && coding != null)) {
+				throw new IOException("Unsupported Transfer-Encoding: " + transferEncoding);
+			}
+			if (named == null) {
+				chunked = true;
+			} else {
+				coding = named;
+			}
 		}
+		if (coding != null && !chunked) throw new IOException("Unsupported Transfer-Encoding: " + transferEncoding);
 		if (chunked && http10) throw new IOException("HTTP/1.0 response with chunked framing");
-		return chunked;
+		return new Framing(chunked, coding);
 	}
 
 	private static long parseContentLength(String value) throws IOException {
@@ -745,6 +769,10 @@ class Connection implements AutoCloseable {
 			closeFramed = true;
 		}
 		WireCodec codec = WireCodec.responseCoding(head.contentEncoding());
+		if (head.transferCoding() != null) {
+			if (codec != null) throw new IOException("A body coded both in transfer and in content");
+			codec = head.transferCoding();
+		}
 		InputStream decoded = null;
 		try {
 			InputStream source = framed;

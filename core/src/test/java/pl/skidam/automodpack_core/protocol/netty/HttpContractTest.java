@@ -221,16 +221,27 @@ class HttpContractTest extends HttpContractFixtures {
 		byte[] object = exchangeBytes(channel, request("/objects/" + fixture.objectHash(), "Accept-Encoding: zstd"));
 		assertTrue(headOf(object).contains("Content-Encoding: zstd\r\n"), headOf(object));
 		assertArrayEquals(fixture.objectContent().getBytes(StandardCharsets.UTF_8), zstdDecode(deframe(object)));
-		byte[] ranged = exchangeBytes(
+		byte[] expectedRange = new byte[5];
+		System.arraycopy(fixture.objectContent().getBytes(StandardCharsets.UTF_8), 0, expectedRange, 0, 5);
+		// RFC 9110 counts Content-Range in the coded representation, so a range is only ever of the identity bytes: a
+		// content-coding offer alone gets them plain, and only a TE offer compresses them, hop by hop.
+		byte[] contentOffer = exchangeBytes(
 				channel, request("/objects/" + fixture.objectHash(), "Accept-Encoding: zstd", "Range: bytes=0-4"));
+		assertTrue(headOf(contentOffer).startsWith("HTTP/1.1 206 Partial Content\r\n"), headOf(contentOffer));
+		assertFalse(headOf(contentOffer).contains("Encoding"), headOf(contentOffer));
+		assertArrayEquals(expectedRange, bodyOf(contentOffer));
+		byte[] ranged = exchangeBytes(
+				channel,
+				request(
+						"/objects/" + fixture.objectHash(), "Accept-Encoding: zstd", "TE: zstd", "Connection: TE",
+						"Range: bytes=0-4"));
 		assertTrue(headOf(ranged).startsWith("HTTP/1.1 206 Partial Content\r\n"), headOf(ranged));
-		assertTrue(headOf(ranged).contains("Content-Encoding: zstd\r\n"), headOf(ranged));
-		assertTrue(headOf(ranged).contains("Transfer-Encoding: chunked\r\n"), headOf(ranged));
+		assertFalse(headOf(ranged).contains("Content-Encoding"), headOf(ranged));
+		assertFalse(headOf(ranged).contains("Vary"), headOf(ranged));
+		assertTrue(headOf(ranged).contains("Transfer-Encoding: zstd, chunked\r\n"), headOf(ranged));
 		assertTrue(
 				headOf(ranged).contains("Content-Range: bytes 0-4/" + fixture.objectContent().length() + "\r\n"),
 				headOf(ranged));
-		byte[] expectedRange = new byte[5];
-		System.arraycopy(fixture.objectContent().getBytes(StandardCharsets.UTF_8), 0, expectedRange, 0, 5);
 		assertArrayEquals(expectedRange, zstdDecode(deframe(ranged)));
 		byte[] plain = exchangeBytes(channel, request("/objects/" + fixture.objectHash()));
 		assertFalse(headOf(plain).contains("Content-Encoding"), headOf(plain));
