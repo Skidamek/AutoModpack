@@ -3,7 +3,9 @@ package pl.skidam.automodpack.client.autotest;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractSelectionList;
 import net.minecraft.client.gui.components.ObjectSelectionList;
@@ -73,7 +75,24 @@ final class AutoTestCapture {
 		o.addProperty("screenClass", s == null ? null : s.getClass().getName());
 		o.addProperty("title", s == null ? null : s.getTitle().getString());
 		o.addProperty("screenRevision", AutoTestUiDriver.screenRevision(s));
+		o.addProperty("guiScale", guiScale(minecraft.options));
+		o.addProperty("jumpKey", keyBind(minecraft.options, "key.jump"));
 		return o;
+	}
+
+	private static int guiScale(Options options) {
+		/*? if >=1.19.2 {*/
+		return options.guiScale().get();
+		/*?} else {*/
+		/*return options.guiScale;
+		*//*?}*/
+	}
+
+	private static String keyBind(Options options, String name) {
+		for (KeyMapping mapping : options.keyMappings) {
+			if (name.equals(mapping.getName())) return mapping.saveString();
+		}
+		return "";
 	}
 
 	static JsonObject gui() {

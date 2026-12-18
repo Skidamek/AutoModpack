@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
@@ -110,6 +111,7 @@ class LaunchSyncTest {
 		screens = new RecordingScreens();
 		ScreenManager.install(screens);
 		LoaderServices.installLiveMods(null);
+		LoaderServices.installOptionsReloader(null);
 		SessionUpdateState.reset();
 		RunningMods.reset();
 	}
@@ -119,6 +121,7 @@ class LaunchSyncTest {
 		ScreenManager.install(new ScreenService() {
 		});
 		LoaderServices.installLiveMods(null);
+		LoaderServices.installOptionsReloader(null);
 		RunningMods.reset();
 		TestEnvironment.restore(previousEnvironment);
 	}
@@ -254,7 +257,7 @@ class LaunchSyncTest {
 			if (expectedType != null) {
 				ModpackApply.Applied applied = new ModpackApply.Applied(
 						new Changelogs(), decision.prepared().installKind(),
-						decision.prepared().plan().restartReasons(), false);
+						decision.prepared().plan().restartReasons(), false, false);
 				assertEquals(expectedType, updater.launchRestartPlan(applied).type(), "restart type");
 			}
 		}
@@ -270,7 +273,7 @@ class LaunchSyncTest {
 				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
 			ModpackApply.Applied applied = new ModpackApply.Applied(
 					new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION),
-					false);
+					false, false);
 			ApplyPolicy.RestartPlan restart = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, restart.demand());
 			assertEquals(ApplyPolicy.RestartGuard.FAILED, restart.guard());
@@ -802,6 +805,27 @@ class LaunchSyncTest {
 
 		assertNull(live.off, "what the game runs after a half-done load is unknown, so Hotwire is not asked");
 		assertTrue(screens.restart);
+	}
+
+	@Test
+	void anOptionsOnlySwitchReloadsOptionsWithoutARestartPrompt() throws Exception {
+		World world = world();
+		SelectedModpackTarget first = target(world, null, files("options.txt", "version:1\n"), "1.20.1");
+		install(world, first);
+		SelectedModpackTarget next = target(world, first, files("options.txt", "version:2\n"), "1.20.1");
+		AtomicInteger reloads = new AtomicInteger();
+		LoaderServices.installOptionsReloader(() -> {
+			reloads.incrementAndGet();
+			return true;
+		});
+
+		switchTo(world.storage(), next, null);
+
+		assertEquals(1, reloads.get());
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertFalse(screens.restart);
+		assertTrue(screens.completed);
+		assertEquals("version:2\n", Files.readString(world.storage().gamePath("options.txt")));
 	}
 
 	@Test

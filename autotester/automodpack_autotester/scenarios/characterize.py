@@ -535,3 +535,128 @@ def detach_edit_isolation(case: TestCase) -> None:
         assert store_copy == original
         assert hashlib.sha1(store_copy.encode("utf-8")).hexdigest() == original_sha1
         client.stop(force=False)
+
+
+def _with_options_version(text: str, target) -> str:
+    if any(line.startswith("version:") for line in text.splitlines()):
+        return text
+    data_version = {"1.20.1": "3465", "1.21.11": "4671"}.get(target.minecraft)
+    assert data_version is not None, f"no options data version for {target.minecraft}"
+    return f"version:{data_version}\n{text}"
+
+
+def _set_options_line(text: str, prefix: str, value: str) -> str:
+    lines = text.splitlines()
+    replaced = False
+    for index, line in enumerate(lines):
+        if line.startswith(prefix):
+            lines[index] = f"{prefix}{value}"
+            replaced = True
+            break
+    if not replaced:
+        lines.append(f"{prefix}{value}")
+    return "\n".join(lines) + "\n"
+
+
+def _options_value(text: str, prefix: str) -> str:
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):]
+    raise AssertionError(f"options.txt is missing the {prefix!r} line")
+
+
+def _wait_client_options(client, gui_scale: int, jump_key: str, *, timeout: float = 150.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        text = client.read_game_file("options.txt")
+        if text:
+            try:
+                if _options_value(text, "guiScale:") == str(gui_scale) \
+                        and _options_value(text, "key_key.jump:") == jump_key:
+                    return
+            except AssertionError:
+                pass
+        time.sleep(0.1)
+    raise TimeoutError(f"options.txt did not reach guiScale={gui_scale} and jumpKey={jump_key} in {timeout}s")
+
+
+def _wait_runtime_options(bridge: BridgeClient, gui_scale: int, jump_key: str, *, timeout: float = 120.0) -> None:
+    bridge.wait_until(
+        lambda s: s if s.get("guiScale") == gui_scale and s.get("jumpKey") == jump_key else None,
+        timeout=timeout,
+        use_gui=False,
+        desc=f"runtime options guiScale={gui_scale} and jumpKey={jump_key}",
+    )
+
+
+@scenario(
+    "options-reload",
+    description="Editable options.txt from the server reloads GUI scale and a keybind in the running client, then a client edit survives the next join",
+    groups=("characterize",),
+    targets=("1.21.11-fabric", "1.20.1-forge"),
+)
+def options_reload(case: TestCase) -> None:
+    address = f"{case.server.host}:{case.server.game_port}"
+    client = case.client("default")
+
+    with case.step("create a complete client options.txt baseline"):
+        client.start(fast_timers=case.fast_timers)
+        client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        client.stop(force=False)
+        original = client.read_game_file("options.txt")
+        assert original, "a clean client boot did not write options.txt"
+        original = _with_options_version(original, case.target)
+        client_options = _set_options_line(original, "guiScale:", "1")
+        client_options = _set_options_line(client_options, "key_key.jump:", "key.keyboard.j")
+        server_options = _set_options_line(original, "guiScale:", "2")
+        server_options = _set_options_line(server_options, "key_key.jump:", "key.keyboard.k")
+        client.remove_game_file("options.txt")
+        client.write_game_file("options.txt", client_options.encode("utf-8"))
+
+    with case.step("install the pack with editable options.txt and check the server settings apply live"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={
+                "modpack": {"editable": ["options.txt"]},
+                "groups": {
+                    "main": {
+                        "selection": "REQUIRED",
+                        "from-server": ["options.txt"],
+                        "editable": ["options.txt"],
+                    }
+                },
+            },
+        )
+        case.stage_server_file("options.txt", server_options)
+        case.server.start()
+        client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        _wait_runtime_options(bridge, 1, "key.keyboard.j", timeout=30.0)
+        bridge.connect(address)
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        _wait_client_options(client, 2, "key.keyboard.k")
+        _wait_runtime_options(bridge, 2, "key.keyboard.k")
+        bridge.wait_in_world(timeout=120.0)
+        assert _options_value(client.read_game_file("options.txt"), "guiScale:") == "2"
+        assert _options_value(client.read_game_file("options.txt"), "key_key.jump:") == "key.keyboard.k"
+        client.stop(force=False)
+
+    with case.step("edit options.txt as the client and reconnect without a reset"):
+        current = client.read_game_file("options.txt")
+        assert current, "options.txt disappeared after the first join"
+        edited = _set_options_line(current, "guiScale:", "1")
+        edited = _set_options_line(edited, "key_key.jump:", "key.keyboard.l")
+        client.remove_game_file("options.txt")
+        client.write_game_file("options.txt", edited.encode("utf-8"))
+        client.start(fast_timers=case.fast_timers)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        _wait_runtime_options(bridge, 1, "key.keyboard.l", timeout=30.0)
+        assert bridge.state().get("screenName") == "TitleScreen"
+        bridge.connect(address)
+        bridge.wait_in_world(timeout=120.0)
+        _wait_runtime_options(bridge, 1, "key.keyboard.l", timeout=30.0)
+        stored = client.read_game_file("options.txt")
+        assert _options_value(stored, "guiScale:") == "1", "editable options.txt gui scale was reset on rejoin"
+        assert _options_value(stored, "key_key.jump:") == "key.keyboard.l", "editable options.txt keybind was reset on rejoin"
+        client.stop(force=False)

@@ -78,6 +78,8 @@ public final class UpdateCommit {
 	private final ForceProfile.Check forceProfile;
 	private BooleanSupplier gameRunning = Environment::gameStarted;
 	private Runnable beforeProjection = () -> {};
+	private boolean optionsMutated;
+	private boolean optionsReloaded;
 	private FileCache fileCache;
 	private ValidatedSources validatedSources;
 	/** The live state captured before the first write; null when resuming after LIVE_APPLIED. */
@@ -123,7 +125,8 @@ public final class UpdateCommit {
 			return UpdateTransaction.Status.SUCCESS;
 		}
 	}
-	public record Applied(UpdateTransaction transaction, List<String> scannedChanges) implements Outcome {
+	public record Applied(UpdateTransaction transaction, List<String> scannedChanges, boolean optionsReloaded)
+			implements Outcome {
 		public UpdateTransaction.Status status() {
 			return UpdateTransaction.Status.SUCCESS;
 		}
@@ -270,6 +273,16 @@ public final class UpdateCommit {
 		return this;
 	}
 
+	private static boolean isOptionsFile(FileEdit operation) {
+		return operation.root() == Root.GAME_DIR && OptionsReload.isOptionsPath(operation.relativePath());
+	}
+
+	private void reloadOptionsIfWritten() {
+		if (!optionsMutated) return;
+		optionsMutated = false;
+		optionsReloaded = OptionsReload.reload();
+	}
+
 	public Outcome run(Fresh fresh) throws IOException {
 		return storage.apply(() -> {
 			Outcome outcome = apply(fresh.source().build(), fresh.supersedes());
@@ -379,6 +392,8 @@ public final class UpdateCommit {
 	private Outcome executeTransaction(PhaseTrack track, SelectedModpackTarget knownTarget, MutableInputDrift drift)
 			throws IOException {
 		UpdateTransaction transaction = track.cursor.transaction();
+		optionsMutated = false;
+		optionsReloaded = false;
 		if (track.cursor.phase() == UpdateTransaction.Phase.COMMITTED) return finalizeCommitted(transaction);
 		AtomicReference<FileEdit> current = new AtomicReference<>();
 		preChecked = null;
@@ -484,7 +499,7 @@ public final class UpdateCommit {
 	 */
 	private Outcome finalizeCommitted(UpdateTransaction transaction) throws IOException {
 		finalizeCommittedTail(transaction);
-		return new Applied(transaction, scannedChanges());
+		return new Applied(transaction, scannedChanges(), optionsReloaded);
 	}
 
 	/**
@@ -568,7 +583,12 @@ public final class UpdateCommit {
 		if (!published) {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			if (!gameRunning.getAsBoolean()) InGameSession.captureOwedBeforeReplay(storage, transaction);
-			StageResult live = applyOperations(transaction, current);
+			StageResult live;
+			try {
+				live = applyOperations(transaction, current);
+			} finally {
+				reloadOptionsIfWritten();
+			}
 			owed = live.locks();
 			current.set(null);
 			if (gameRunning.getAsBoolean()) {
@@ -576,7 +596,7 @@ public final class UpdateCommit {
 				for (Lock lock : owed) {
 					if (lock.operation() != null) held.add(lock.operation());
 				}
-				InGameSession.recordWrites(storage, transaction, resolved, held);
+				InGameSession.recordWrites(storage, transaction, resolved, held, optionsReloaded);
 			}
 			probe.reached(Step.LIVE_APPLIED);
 			if (!owed.isEmpty()) {
@@ -807,6 +827,7 @@ public final class UpdateCommit {
 					if (operation.operation() == OperationType.DELETE) {
 						probe.beforeWrite(target);
 						Files.delete(target);
+						if (isOptionsFile(operation)) optionsMutated = true;
 						if (target.getParent() != null) touchedDirectories.add(target.getParent());
 						FileTrees.pruneEmptyAncestors(target, storage.root(operation.root()));
 						proofs.removed(operation.root(), target);
@@ -1012,6 +1033,7 @@ public final class UpdateCommit {
 		if (outcome.touched() && outcome.target().getParent() != null) {
 			touchedDirectories.add(outcome.target().getParent());
 		}
+		if (outcome.touched() && isOptionsFile(outcome.operation())) optionsMutated = true;
 		installedCache.put(outcome.target(), outcome.operation().expectedHash());
 		if (outcome.scannedChange() != null) scannedChanges.add(outcome.scannedChange());
 		return null;

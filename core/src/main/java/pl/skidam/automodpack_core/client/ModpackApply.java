@@ -93,7 +93,8 @@ public final class ModpackApply implements AutoCloseable {
 			Changelogs changelogs,
 			InstallKind installKind,
 			Set<UpdatePlan.RestartReason> restartReasons,
-			boolean touchedStandardEarlyServiceMod) {}
+			boolean touchedStandardEarlyServiceMod,
+			boolean optionsReloaded) {}
 
 	static final class Prepared {
 		private final SelectedModpackTarget target;
@@ -498,14 +499,13 @@ public final class ModpackApply implements AutoCloseable {
 		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ProjectionOwnership(storage).declareDetached(modpackId);
 		recordChangelogs(plan, plan.update);
 		storage.selections().put(modpackId, target.selection().intent());
-		UpdatePlan committed = new UpdateCommit(storage).beforeProjection(beforeProjection)
+		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
 				.run(
 						new UpdateCommit.Fresh(
 								() -> commitPlanObjects(plan, plan.update), plan.update.plannedAgainst().supersedes(),
 								cause -> commitPlanObjects(plan, replan(plan, cause))))
-				.requireApplied()
-				.transaction()
-				.plan();
+				.requireApplied();
+		UpdatePlan committed = applied.transaction().plan();
 		// The transaction is committed and its journal retired, so these are bookkeeping tails: a failure must warn,
 		// not invert a durable commit into a reported failure.
 		if (connectionInfo != null && connectionInfo.isComplete()) {
@@ -534,7 +534,8 @@ public final class ModpackApply implements AutoCloseable {
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		reconcileStaging();
 		return new Applied(
-				plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod);
+				plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod,
+				applied.optionsReloaded());
 	}
 
 	private Applied applyRemoval(Prepared plan, Runnable beforeProjection) throws Exception {
@@ -542,7 +543,7 @@ public final class ModpackApply implements AutoCloseable {
 		String modpackId = plan.removal.installed().modpackId;
 		if (remove) storage.selections().remove(modpackId);
 		UpdatePreview appliedPreview = removalPreview(plan);
-		new UpdateCommit(storage).beforeProjection(beforeProjection)
+		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
 				.run(
 						new UpdateCommit.Fresh(
 								() -> UpdateCommit.Built.of(
@@ -554,7 +555,9 @@ public final class ModpackApply implements AutoCloseable {
 		prune("The modpack was " + (remove ? "removed" : "deactivated") + ", but automatic storage pruning failed");
 		plan.changelogs.replaceWith(appliedPreview);
 		LaunchApplyState.recordStandardModsFingerprint(storage);
-		return new Applied(plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false);
+		return new Applied(
+				plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false,
+				applied.optionsReloaded());
 	}
 
 	UpdatePreview preview(Prepared plan) throws IOException {

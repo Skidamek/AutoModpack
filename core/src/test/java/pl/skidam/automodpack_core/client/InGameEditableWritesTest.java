@@ -21,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
@@ -76,6 +77,24 @@ class InGameEditableWritesTest {
 
 		client.apply(launched);
 		assertEquals("a1 saved on exit", client.read(E), "rolling back gives the launched version's edit back");
+	}
+
+	@Test
+	void aReloadedOptionsFileKeepsTheNextWriteInsteadOfPuttingTheOldUpdateBack() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files("options.txt", "a1"), "options.txt"));
+		client.gameRunning(true);
+		LoaderServices.installOptionsReloader(() -> true);
+		try {
+			client.apply(client.next(launched, files("options.txt", "a2"), "options.txt"));
+		} finally {
+			LoaderServices.installOptionsReloader(null);
+		}
+		client.write("options.txt", "a3 edited by the game");
+		client.gameRunning(false);
+		InGameSession.settle(client.storage);
+
+		assertEquals("a3 edited by the game", client.read("options.txt"));
 	}
 
 	@Test

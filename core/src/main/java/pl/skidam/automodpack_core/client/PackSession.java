@@ -50,6 +50,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
+import pl.skidam.automodpack_core.update.OptionsReload;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.PendingUpdateView;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
@@ -877,6 +878,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			} finally {
 				if (commit.live().loaded()) handled.addAll(commit.live().handledPaths());
 			}
+			OptionsReload.addHandled(handled, applied.optionsReloaded());
 			ApplyPolicy.RestartPlan restart = restartPlan(applied, commit.silentCorrection(), handled);
 			Set<String> notLoaded = new LinkedHashSet<>(applied.changelogs().changedOrRemovedPaths());
 			notLoaded.removeAll(handled);

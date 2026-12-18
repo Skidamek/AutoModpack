@@ -48,7 +48,8 @@ public final class InGameSession {
 			ClientStorage storage,
 			UpdateTransaction transaction,
 			SelectedModpackTarget resolved,
-			Set<FileEdit> held) throws IOException {
+			Set<FileEdit> held,
+			boolean optionsReloaded) throws IOException {
 		SessionWrites session = storage.sessionWrites();
 		if (!session.started()) session = launchedSession(storage);
 		Set<String> target = new HashSet<>();
@@ -64,6 +65,7 @@ public final class InGameSession {
 		for (FileEdit operation : transaction.plan().operations()) {
 			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
+			if (optionsReloaded && OptionsReload.isOptionsPath(path)) continue;
 			if (!session.launchedEditable(path) && !target.contains(PathFold.key(path))) continue;
 			writes.put(
 					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED

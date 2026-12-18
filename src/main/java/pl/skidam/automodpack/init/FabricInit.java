@@ -6,6 +6,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.env.Environment;
 
 /*? if fabric {*/
+import pl.skidam.automodpack.client.ClientOptionsReload;
 import pl.skidam.automodpack.client.HotwireLiveMods;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack_core.screen.ScreenManager;
@@ -28,6 +29,7 @@ public class FabricInit {
 			Common.serverInit();
 		} else {
 			ScreenManager.install(new ScreenImpl());
+			ClientOptionsReload.install();
 			HotwireLiveMods.installIfPresent();
 		}
 

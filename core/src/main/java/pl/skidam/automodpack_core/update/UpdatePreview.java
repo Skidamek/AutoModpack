@@ -13,6 +13,7 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelection;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
@@ -235,13 +236,25 @@ public final class UpdatePreview {
 	/** In-game restart demand for this preview. Preload never shows this screen. */
 	public RestartDemand restartDemand() {
 		List<String> paths = new ArrayList<>();
+		boolean reloadsOptions = reloadsOptions();
 		for (ChangeSet.Change change : changeSet.changes()) {
 			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED
 					|| change.kind() == ChangeSet.Kind.REMOVED) {
+				if (reloadsOptions && OptionsReload.isOptionsPath(change.logicalPath())) continue;
 				paths.add(change.logicalPath());
 			}
 		}
 		return RestartPolicy.inGame(decision.restartReasons(), paths);
+	}
+
+	private boolean reloadsOptions() {
+		for (FileEdit file : decision.files()) {
+			if (file.root() == Root.GAME_DIR && OptionsReload.isOptionsPath(file.relativePath()) && file.hasWork()
+					&& file.after() != null) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public List<Conflict> conflicts() {

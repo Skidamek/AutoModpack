@@ -102,7 +102,7 @@ public final class StateHistory {
 		}
 	}
 
-	public record CheckoutResult(ChangeSet changes, RestartDemand restartDemand) {
+	public record CheckoutResult(ChangeSet changes, RestartDemand restartDemand, boolean optionsReloaded) {
 		public CheckoutResult {
 			Objects.requireNonNull(changes, "checkout changes");
 			Objects.requireNonNull(restartDemand, "restart demand");
@@ -413,18 +413,19 @@ public final class StateHistory {
 	}
 
 	public static CheckoutResult checkout(ClientStorage storage, long seq) throws IOException {
-		UpdatePlan committed = new UpdateCommit(storage)
+		UpdateCommit.Applied applied = new UpdateCommit(storage)
 				.run(
 						new UpdateCommit.Fresh(
 								() -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq)),
 								cause -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq))))
-				.requireApplied()
-				.transaction()
-				.plan();
+				.requireApplied();
+		UpdatePlan committed = applied.transaction().plan();
 		Set<String> changedPaths = new HashSet<>();
 		for (ChangeSet.Change change : committed.consequences().changes()) changedPaths.add(change.logicalPath());
+		OptionsReload.excludeHandled(changedPaths, applied.optionsReloaded());
 		return new CheckoutResult(
-				committed.consequences(), RestartPolicy.inGame(committed.restartReasons(), changedPaths));
+				committed.consequences(), RestartPolicy.inGame(committed.restartReasons(), changedPaths),
+				applied.optionsReloaded());
 	}
 
 	public static UpdateTransaction buildRestoreTransaction(ClientStorage storage, long seq) throws IOException {
@@ -587,6 +588,7 @@ public final class StateHistory {
 			copyWithoutOverwrite(
 					storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
 					cache, storage.playerRedirects());
+			if (OptionsReload.isOptionsPath(LogicalPath.normalize(path))) OptionsReload.reload();
 			snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
 			return destination;
 		});

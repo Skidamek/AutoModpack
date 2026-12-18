@@ -1,12 +1,14 @@
 package pl.skidam.automodpack_core.loader;
 
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 /** The services the platform side hands to core, and this launch's load plan: loading a modpack at runtime and the projection jars the locators load. */
 public final class LoaderServices {
 	private static volatile ModpackLoaderService modpackLoader;
 	private static volatile LoadPlan loadPlan;
 	private static volatile LiveModService liveMods;
+	private static volatile BooleanSupplier optionsReloader;
 
 	private LoaderServices() {}
 
@@ -36,6 +38,17 @@ public final class LoaderServices {
 	/** The running game's live mod service, or null when it has none: no live-loading mod is installed. */
 	public static LiveModService liveModsOrNull() {
 		return liveMods;
+	}
+
+	/** Installs the running client's options reloader; null clears it for tests and server processes. */
+	public static void installOptionsReloader(BooleanSupplier reloader) {
+		optionsReloader = reloader;
+	}
+
+	/** Reloads the running client's options; false when this process has no reloader. */
+	public static boolean reloadOptions() {
+		BooleanSupplier reloader = optionsReloader;
+		return reloader != null && reloader.getAsBoolean();
 	}
 
 	/** Publishes this launch's plan. The projection loads once per launch, so a second publish is a bug and crashes. */
