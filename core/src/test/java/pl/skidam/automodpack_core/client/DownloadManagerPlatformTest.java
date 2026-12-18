@@ -17,14 +17,20 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -232,8 +238,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		byte[] smallContent = CONTENTS.get("one-byte.txt");
 		byte[] largeContent = CONTENTS.get("multi-chunk.bin");
 		byte[] heldContent = CONTENTS.get("held.bin");
-		List<String> holderNames = List
-				.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
+		List<String> holderNames = workerHolders();
 		long totalBytes = holderNames.size() * (long) heldContent.length + smallContent.length + largeContent.length;
 		DownloadManager manager = new DownloadManager(
 				totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
@@ -276,8 +281,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] headContent = CONTENTS.get("blocked-head.bin");
 		byte[] hostContent = CONTENTS.get("one-byte.txt");
-		List<String> holderNames = List
-				.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
+		List<String> holderNames = workerHolders();
 		long totalBytes = holderNames.size() * (long) CONTENTS.get("held.bin").length + headContent.length
 				+ hostContent.length;
 		DownloadManager manager = new DownloadManager(
@@ -325,6 +329,17 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 						"http://127.0.0.1:" + server.getAddress().getPort() + heldPath,
 						DownloadSource.Provider.MODRINTH));
 		manager.download(name, sha1, null, "mods", sources, content.length, () -> {}, category -> {});
+	}
+
+	/** One parked file per platform worker, so a test fills every slot whatever the worker count. */
+	private static List<String> workerHolders() {
+		List<String> names = new ArrayList<>();
+		for (int i = 0; i < DownloadManager.PLATFORM_WORKERS; i++) {
+			String name = "holder-" + i + ".bin";
+			CONTENTS.put(name, deterministic(name, CONTENTS.get("held.bin").length));
+			names.add(name);
+		}
+		return names;
 	}
 
 	private static void awaitHeld(String name) throws InterruptedException {
@@ -471,6 +486,58 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		Path stored = downloadWithBase("ignored-1.1.jar", "/ranges-ignored/ignored-1.1.jar", jar(2, 0));
 		assertArrayEquals(newer, Files.readAllBytes(stored));
 		assertEquals(2, RANGE_REQUESTS.size(), "one refused tail probe, then one whole download: " + RANGE_REQUESTS);
+	}
+
+	@Test
+	void concurrentRebuildsNeverOpenMoreThanTheStreamBudget() throws Exception {
+		byte[] body = deterministic("budget", 4096);
+		AtomicInteger open = new AtomicInteger();
+		AtomicInteger peak = new AtomicInteger();
+		server.createContext("/budget", exchange -> {
+			peak.accumulateAndGet(open.incrementAndGet(), Math::max);
+			try {
+				Thread.sleep(100);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+			}
+			String[] bounds = exchange.getRequestHeaders().getFirst("Range").substring("bytes=".length()).split("-");
+			int start = Integer.parseInt(bounds[0]);
+			int end = Integer.parseInt(bounds[1]);
+			exchange.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + body.length);
+			open.decrementAndGet();
+			exchange.sendResponseHeaders(206, end - start + 1);
+			exchange.getResponseBody().write(body, start, end - start + 1);
+			exchange.close();
+		});
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/budget", DownloadSource.Provider.MODRINTH);
+		ExecutorService pool = Executors.newCachedThreadPool();
+		try {
+			// Six rebuilds at full width want 96 streams at once, past the budget.
+			List<Future<Path>> rebuilds = new ArrayList<>();
+			for (int r = 0; r < 6; r++) {
+				Path file = temporaryDirectory.resolve("budget-" + r);
+				List<long[]> ranges = new ArrayList<>();
+				for (int i = 0; i < HttpFileDownloader.RANGE_PARALLELISM * 2; i++) {
+					ranges.add(new long[]{i * 64L, i * 64L + 64});
+				}
+				rebuilds.add(pool.submit(() -> {
+					new HttpFileDownloader().fetchRanges(source, file, body.length, ranges, null, null, pool);
+					return file;
+				}));
+			}
+			for (Future<Path> rebuild : rebuilds) {
+				assertArrayEquals(
+						Arrays.copyOf(body, HttpFileDownloader.RANGE_PARALLELISM * 2 * 64),
+						Files.readAllBytes(rebuild.get()));
+			}
+		} finally {
+			pool.shutdownNow();
+			server.removeContext("/budget");
+		}
+		assertTrue(peak.get() <= HttpFileDownloader.MAX_PLATFORM_STREAMS, "peak streams " + peak.get());
+		assertTrue(
+				peak.get() > HttpFileDownloader.RANGE_PARALLELISM, "the rebuilds ran in parallel, peak " + peak.get());
 	}
 
 	private Path downloadWithBase(String name, String serverPath, byte[] base) throws Exception {

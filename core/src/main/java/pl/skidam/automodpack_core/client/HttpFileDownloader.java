@@ -26,6 +26,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
@@ -62,14 +63,20 @@ public class HttpFileDownloader {
 	// The watchdog tick is also the trickle fuse's window length, so one tick measures exactly one rate window.
 	private static final long STALL_FUSE_TICK_SECONDS = 15;
 	// The trickle floor is NetUtils' one canonical floor, far under anything healthy - 1 Mbps split across
-	// PLATFORM_WORKERS bodies still averages ~25 KB/s per body. Two windows corroborate a trickle: at 4 KiB/s one 15 s
+	// PLATFORM_WORKERS bodies still averages ~10 KB/s per body; rebuild ranges sharing the link with them can push a
+	// body under it, which only reroutes that body to the host the fuse is armed for. Two windows corroborate a trickle: at 4 KiB/s one 15 s
 	// window still carries ~60 KB, 8x the read granularity.
 	private static final int CORROBORATING_WINDOWS = 2;
 	// Receipt (live Modrinth, gigabit link, 2026-12-18): rebuilding iris (18 ranges) took 150 ms at 4 ranges in flight,
 	// 102 at 8, 79 at 16 and 65 at 32 against a 51-109 ms whole download, while create (32 MB) rebuilt in about 210 ms
-	// at every width against 600 for the whole jar. 16 keeps most of the gain, and PLATFORM_WORKERS rebuilds at 16 stay
-	// under the 100 concurrent streams a CDN's HTTP/2 connection commonly allows.
+	// at every width against 600 for the whole jar. 16 keeps most of the gain.
 	static final int RANGE_PARALLELISM = 16;
+	// Receipt (live Modrinth, 2026-12-18): the JDK client fails every HTTP/2 stream past the server's 100 on one
+	// connection with "too many concurrent streams" instead of queueing it (50 at once: all fine; 120: 20 failed; 250:
+	// 150 failed). PLATFORM_WORKERS rebuilds at RANGE_PARALLELISM want up to 192, so every platform body takes a permit
+	// first. 64 keeps four full-width rebuilds in flight and stays far under 100.
+	static final int MAX_PLATFORM_STREAMS = 64;
+	private static final Semaphore STREAMS = new Semaphore(MAX_PLATFORM_STREAMS, true);
 
 	/** The one daemon checker for every in-flight platform body; it lives as long as the JVM, like NET_EXECUTOR. */
 	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = Executors
@@ -168,18 +175,44 @@ public class HttpFileDownloader {
 			throw new IOException("Invalid download URI", e);
 		}
 		if (!isAuthenticatedCurseForgeTarget(source, uri)) return source;
-		HttpResponse<InputStream> response = send(source, uri, true, 0, fileSize, fileSize, file);
-		try (InputStream ignored = response.body()) {
-			int status = response.statusCode();
-			if (status < 300 || status >= 400) {
-				throw new IOException("The CurseForge edge answered HTTP " + status + " instead of its redirect");
+		STREAMS.acquire();
+		try {
+			HttpResponse<InputStream> response = send(source, uri, true, 0, fileSize, fileSize, file);
+			try (InputStream ignored = response.body()) {
+				int status = response.statusCode();
+				if (status < 300 || status >= 400) {
+					throw new IOException("The CurseForge edge answered HTTP " + status + " instead of its redirect");
+				}
+				return new DownloadSource(redirectTarget(uri, response).toString(), source.provider());
 			}
-			return new DownloadSource(redirectTarget(uri, response).toString(), source.provider());
+		} finally {
+			STREAMS.release();
+		}
+	}
+
+	/** One request under a {@link #MAX_PLATFORM_STREAMS} permit, held until its body is closed. */
+	private void pull(
+			DownloadSource source,
+			Path target,
+			boolean exactRange,
+			long fileSize,
+			long offset,
+			long stopAt,
+			IntConsumer progressAction,
+			long rateFuseFloorBytesPerSecond,
+			AttemptControl control) throws IOException, InterruptedException {
+		STREAMS.acquire();
+		try {
+			transfer(
+					source, target, exactRange, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond,
+					control);
+		} finally {
+			STREAMS.release();
 		}
 	}
 
 	/** One request: into the staging directory {@code target} with the resume rules, or exactly one range into the file {@code target}. */
-	private void pull(
+	private void transfer(
 			DownloadSource source,
 			Path target,
 			boolean exactRange,

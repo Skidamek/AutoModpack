@@ -76,9 +76,10 @@ public class DownloadManager implements DownloadView {
 	static final int MAX_DOWNLOAD_ATTEMPTS = 2;
 	/** The rebuild's own file in the object's staging directory; no tile scan reads that name. */
 	private static final String REBUILD_FILE = "rebuild";
-	// Platform attempts are blocking whole-file HTTP pulls: five concurrent CDN downloads saturate any home link while
-	// bounding the parallelism any one CDN sees.
-	static final int PLATFORM_WORKERS = 5;
+	// Platform attempts are blocking whole-file HTTP pulls. Receipt (live Modrinth, gigabit, 60 small jars totalling 34
+	// MiB, 2026-12-18): median wave time 641 ms at 5 workers, 482 at 8, 408 at 12 and 417 at 16, so 12 is the plateau.
+	// HttpFileDownloader.MAX_PLATFORM_STREAMS bounds what they and their rebuild ranges open together.
+	static final int PLATFORM_WORKERS = 12;
 	// Host-routed setup and promotion are local disk/hash work; a small fixed pool saturates it without spawning hundreds
 	// of OS threads on large config/asset waves.
 	private static final int HOST_WORKERS = Math.max(4, Math.min(Runtime.getRuntime().availableProcessors() * 2, 16));
