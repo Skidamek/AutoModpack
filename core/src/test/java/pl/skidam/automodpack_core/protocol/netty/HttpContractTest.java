@@ -120,12 +120,81 @@ class HttpContractTest extends HttpContractFixtures {
 		assertTrue(unsatisfiable.startsWith("HTTP/1.1 416 Range Not Satisfiable\r\n"), unsatisfiable);
 		assertTrue(unsatisfiable.contains("Content-Range: bytes */" + headBytes.length + "\r\n"), unsatisfiable);
 		assertEquals("", bodyOf(unsatisfiable));
-		for (String malformed : List.of("bytes=abc-", "bytes=-5", "bytes=0-1,5-9", "bytes=9-2", "chunks=0-1")) {
+		String suffix = exchange(channel, request("/head", "Range: bytes=-5"));
+		assertTrue(suffix.startsWith("HTTP/1.1 206 Partial Content\r\n"), suffix);
+		assertTrue(
+				suffix.contains(
+						"Content-Range: bytes " + (headBytes.length - 5) + "-" + (headBytes.length - 1) + "/"
+								+ headBytes.length + "\r\n"),
+				suffix);
+		assertEquals(new String(headBytes, headBytes.length - 5, 5, StandardCharsets.UTF_8), bodyOf(suffix));
+		String emptySuffix = exchange(channel, request("/head", "Range: bytes=-0"));
+		assertTrue(emptySuffix.startsWith("HTTP/1.1 416 Range Not Satisfiable\r\n"), emptySuffix);
+		for (String malformed : List
+				.of("bytes=abc-", "bytes=-", "bytes=+1-2", "bytes=0-1,5-9", "bytes=9-2", "chunks=0-1")) {
 			String full = exchange(channel, request("/head", "Range: " + malformed));
 			assertTrue(full.startsWith("HTTP/1.1 200 OK\r\n"), malformed + " -> " + full);
 			assertEquals(new String(headBytes, StandardCharsets.UTF_8), bodyOf(full));
 		}
 		assertTrue(channel.isOpen());
+	}
+
+	@Test
+	void ifRangeHonorsTheRangeOnlyForTheCurrentStrongTag() throws Exception {
+		Fixture fixture = fixture();
+		byte[] headBytes = Files.readAllBytes(fixture.headPath());
+		String etag = HashUtils.getHash(fixture.headPath());
+		EmbeddedChannel channel = channel();
+		String current = exchange(channel, request("/head", "Range: bytes=2-9", "If-Range: \"" + etag + "\""));
+		assertTrue(current.startsWith("HTTP/1.1 206 Partial Content\r\n"), current);
+		assertEquals(new String(headBytes, 2, 8, StandardCharsets.UTF_8), bodyOf(current));
+		// A stale tag, a weak tag (If-Range compares strongly) and a date (no Last-Modified is sent) all mean the
+		// client's partial may be of another version: the full body replaces it.
+		for (String validator : List
+				.of("\"" + "0".repeat(40) + "\"", "W/\"" + etag + "\"", "Sat, 29 Oct 1994 19:43:31 GMT")) {
+			String full = exchange(channel, request("/head", "Range: bytes=2-9", "If-Range: " + validator));
+			assertTrue(full.startsWith("HTTP/1.1 200 OK\r\n"), validator + " -> " + full);
+			assertEquals(new String(headBytes, StandardCharsets.UTF_8), bodyOf(full));
+		}
+		String object = exchange(
+				channel,
+				request(
+						"/objects/" + fixture.objectHash(), "Range: bytes=0-4",
+						"If-Range: \"" + fixture.objectHash() + "\""));
+		assertTrue(object.startsWith("HTTP/1.1 206 Partial Content\r\n"), object);
+	}
+
+	@Test
+	void everySingleRangeSelectsExactlyTheBytesRfc9110Names() {
+		// Exhaustive over small files: the parser must agree with the RFC's set definition of the selected bytes, and
+		// a range is unsatisfiable exactly when that set is empty.
+		for (int total = 0; total <= 6; total++) {
+			for (int first = 0; first <= 8; first++) {
+				for (int last = -1; last <= 8; last++) {
+					String spec = first + "-" + (last < 0 ? "" : String.valueOf(last));
+					if (last >= 0 && last < first) {
+						assertNull(HttpContractHandler.parseRange("bytes=" + spec, total), spec);
+						continue;
+					}
+					int selectedEnd = last < 0 ? total - 1 : Math.min(last, total - 1);
+					assertSelects(spec, total, first, selectedEnd);
+				}
+			}
+			for (int suffix = 0; suffix <= 8; suffix++) {
+				assertSelects("-" + suffix, total, Math.max(0, total - suffix), suffix == 0 ? -1 : total - 1);
+			}
+		}
+	}
+
+	private static void assertSelects(String spec, int total, int start, int endInclusive) {
+		HttpContractHandler.ByteRange range = HttpContractHandler.parseRange("bytes=" + spec, total);
+		assertNotNull(range, spec);
+		boolean empty = start > endInclusive;
+		assertEquals(!empty, range.satisfiable(), spec + " of " + total);
+		if (!empty) {
+			assertEquals(start, range.start(), spec + " of " + total);
+			assertEquals(endInclusive, range.endInclusive(), spec + " of " + total);
+		}
 	}
 
 	@Test

@@ -388,7 +388,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			return finishBodyless(ctx, span, STATUS_304, total, etag, null, head.keepAlive());
 		}
 
-		ByteRange byteRange = head.range() == null ? null : parseRange(head.range(), total);
+		ByteRange byteRange = selectedRange(head, etag, total);
 		if (byteRange != null && !byteRange.satisfiable) {
 			return finishBodyless(ctx, span, STATUS_416, 0, etag, "bytes */" + total, head.keepAlive());
 		}
@@ -432,7 +432,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			return finishBodyless(ctx, span, STATUS_304, total, etag, null, head.keepAlive());
 		}
 
-		ByteRange byteRange = head.range() == null ? null : parseRange(head.range(), total);
+		ByteRange byteRange = selectedRange(head, document.etag(), total);
 		if (byteRange != null && !byteRange.satisfiable) {
 			return finishBodyless(ctx, span, STATUS_416, 0, etag, "bytes */" + total, head.keepAlive());
 		}
@@ -501,6 +501,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			boolean keepAlive,
 			String ifNoneMatch,
 			String range,
+			String ifRange,
 			String authorization,
 			String acceptEncoding) {}
 
@@ -511,6 +512,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		boolean hostSeen = false;
 		String ifNoneMatch = null;
 		String range = null;
+		String ifRange = null;
 		String authorization = null;
 		String acceptEncoding = null;
 		for (int i = 1; i < lines.length; i++) {
@@ -529,6 +531,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				ifNoneMatch = value;
 			} else if (name.equals("range")) {
 				range = value;
+			} else if (name.equals("if-range")) {
+				ifRange = value;
 			} else if (name.equals("authorization")) {
 				authorization = value;
 			} else if (name.equals("accept-encoding")) {
@@ -552,7 +556,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// RFC 9112: an HTTP/1.1 request without a Host header is invalid; HTTP/1.0 predates the requirement.
 		if (http11 && !hostSeen) return null;
 		return new RequestHead(
-				requestLine[0], requestLine[1], http11, keepAlive, ifNoneMatch, range, authorization, acceptEncoding);
+				requestLine[0], requestLine[1], http11, keepAlive, ifNoneMatch, range, ifRange, authorization,
+				acceptEncoding);
 	}
 
 	private boolean finishBodyless(
@@ -1014,27 +1019,57 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		finishBodyless(ctx, span, STATUS_503, 0, null, null, false, AUTH_RETRY_AFTER_SECONDS);
 	}
 
-	/** Single-range only: multi-part, suffix and malformed specs serve full; a start past the file is a 416. */
-	private static ByteRange parseRange(String header, long total) {
-		if (!header.startsWith("bytes=")) return null;
-		String spec = header.substring("bytes=".length()).trim();
-		int dash = spec.indexOf('-');
-		if (spec.indexOf(',') >= 0 || dash <= 0) return null;
-		long start;
-		long end = total - 1;
-		try {
-			start = Long.parseLong(spec.substring(0, dash).trim());
-			String last = spec.substring(dash + 1).trim();
-			if (!last.isEmpty()) end = Long.parseLong(last);
-		} catch (NumberFormatException e) {
-			return null;
-		}
-		if (start < 0) return null;
-		if (start >= total) return new ByteRange(0, 0, false);
-		return end < start ? null : new ByteRange(start, Math.min(end, total - 1), true);
+	/**
+	 * The range this request is served, or null for the whole representation. RFC 9110 §13.1.5: an If-Range that is not
+	 * the current strong entity tag means the client's partial is of another version, so the range is ignored and the
+	 * full body sent. A date never matches, because no Last-Modified is ever sent.
+	 */
+	private static ByteRange selectedRange(RequestHead head, String currentEtag, long total) {
+		if (head.range() == null) return null;
+		if (head.ifRange() != null && !head.ifRange().equals("\"" + currentEtag + "\"")) return null;
+		return parseRange(head.range(), total);
 	}
 
-	private record ByteRange(long start, long endInclusive, boolean satisfiable) {}
+	/**
+	 * RFC 9110 §14.1.2, one range: {@code first-last}, {@code first-} or the suffix {@code -length}. Multi-part and
+	 * malformed specs serve full, which the RFC allows; a range that selects nothing of the file is a 416.
+	 */
+	static ByteRange parseRange(String header, long total) {
+		int equals = header.indexOf('=');
+		if (equals < 0 || !header.substring(0, equals).trim().equalsIgnoreCase("bytes")) return null;
+		String spec = header.substring(equals + 1).trim();
+		int dash = spec.indexOf('-');
+		if (spec.indexOf(',') >= 0 || dash < 0) return null;
+		String first = spec.substring(0, dash).trim();
+		String last = spec.substring(dash + 1).trim();
+		boolean suffix = first.isEmpty();
+		if (suffix ? !digits(last) : !digits(first) || !(last.isEmpty() || digits(last))) return null;
+		try {
+			if (suffix) {
+				long length = Long.parseLong(last);
+				if (length == 0 || total == 0) return new ByteRange(0, 0, false);
+				return new ByteRange(Math.max(0, total - length), total - 1, true);
+			}
+			long start = Long.parseLong(first);
+			long end = last.isEmpty() ? Long.MAX_VALUE : Long.parseLong(last);
+			if (end < start) return null;
+			if (start >= total) return new ByteRange(0, 0, false);
+			return new ByteRange(start, Math.min(end, total - 1), true);
+		} catch (NumberFormatException e) {
+			// More digits than a long holds: no file is that large, so the spec is malformed.
+			return null;
+		}
+	}
+
+	private static boolean digits(String value) {
+		if (value.isEmpty()) return false;
+		for (int i = 0; i < value.length(); i++) {
+			if (value.charAt(i) < '0' || value.charAt(i) > '9') return false;
+		}
+		return true;
+	}
+
+	record ByteRange(long start, long endInclusive, boolean satisfiable) {}
 
 	/** Exposes the backing array so compressed frames copy straight into a pooled ByteBuf without {@code toByteArray()}. */
 	private static final class ExposedByteArrayOutputStream extends ByteArrayOutputStream {
