@@ -14,6 +14,11 @@ public final class OptionsReload {
 		return ModpackPathPolicy.MINECRAFT_OPTIONS_FILE.equals(logicalPath);
 	}
 
+	/** Whether the running game can reload options.txt in this process. */
+	public static boolean isAvailable() {
+		return LoaderServices.hasOptionsReloader();
+	}
+
 	/** Reloads the running game's options from options.txt; false when no game handles it. */
 	public static boolean reload() {
 		return LoaderServices.reloadOptions();

@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 from ..bridge import AUTOTEST_DIR, BridgeClient, Selector, select_elements
 from ..harness import TestCase
+from ..mod_fixtures import pack_metadata_for
 from . import (
     UPDATE_JOURNAL_REL,
     accept_certificate_and_confirm,
@@ -659,4 +662,100 @@ def options_reload(case: TestCase) -> None:
         stored = client.read_game_file("options.txt")
         assert _options_value(stored, "guiScale:") == "1", "editable options.txt gui scale was reset on rejoin"
         assert _options_value(stored, "key_key.jump:") == "key.keyboard.l", "editable options.txt keybind was reset on rejoin"
+        client.stop(force=False)
+
+
+def _resource_pack_bytes(case: TestCase, title_button: str) -> bytes:
+    meta = pack_metadata_for(case.target.minecraft)
+    meta["pack"]["description"] = "AutoModpack options reload test"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("pack.mcmeta", json.dumps(meta))
+        archive.writestr("assets/minecraft/lang/en_us.json", json.dumps({"menu.singleplayer": title_button}))
+    return buffer.getvalue()
+
+
+@scenario(
+    "options-reload-pack",
+    description="Editable options.txt selecting a resource pack while in world reloads resources in place and shows the pack",
+    groups=("characterize",),
+    targets=("1.21.11-fabric", "1.20.1-forge"),
+)
+def options_reload_pack(case: TestCase) -> None:
+    address = f"{case.server.host}:{case.server.game_port}"
+    client = case.client("default")
+    pack_rel = "resourcepacks/options-reload-pack.zip"
+    pack_id = "file/options-reload-pack.zip"
+    title_button = "Options Reload Pack"
+
+    with case.step("create a complete client options.txt baseline"):
+        client.start(fast_timers=case.fast_timers)
+        client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        client.stop(force=False)
+        original = _with_options_version(client.read_game_file("options.txt"), case.target)
+        server_options = _set_options_line(original, "guiScale:", "1")
+        server_options = _set_options_line(server_options, "key_key.jump:", "key.keyboard.j")
+
+    with case.step("install the pack with an inactive resource pack and check the server settings apply live"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={
+                "modpack": {"editable": ["options.txt"]},
+                "groups": {
+                    "main": {
+                        "selection": "REQUIRED",
+                        "from-server": ["options.txt", pack_rel],
+                        "editable": ["options.txt"],
+                    }
+                },
+            },
+        )
+        case.stage_server_file(pack_rel, _resource_pack_bytes(case, title_button))
+        case.stage_server_file("options.txt", server_options)
+        case.server.start()
+        client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(address)
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        bridge.wait_until(
+            lambda s: s.get("inWorld") or s.get("screenName") == "Restart",
+            timeout=60.0,
+            use_gui=False,
+            desc="reach the world or restart prompt after first install",
+        )
+        if bridge.state().get("screenName") == "Restart":
+            bridge.click(Selector(role="button", key="automodpack.restart.cancel", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda s: s.get("screenName") != "Restart", timeout=30.0, use_gui=False, desc="leave restart prompt")
+            bridge.connect(address)
+        bridge.wait_in_world(timeout=120.0)
+        _wait_runtime_options(bridge, 1, "key.keyboard.j", timeout=30.0)
+        assert _options_value(client.read_game_file("options.txt"), "guiScale:") == "1"
+
+    with case.step("select the installed resource pack while in world and check resources reload in place"):
+        updated = _set_options_line(server_options, "resourcePacks:", json.dumps([pack_id], separators=(",", ":")))
+        updated = _set_options_line(updated, "guiScale:", "2")
+        updated = _set_options_line(updated, "key_key.jump:", "key.keyboard.k")
+        case.stage_server_file("options.txt", updated)
+        log_before = len(client.game_log())
+        rcon_generate(case)
+        _wait_runtime_options(bridge, 2, "key.keyboard.k", timeout=60.0)
+        assert bridge.state().get("inWorld"), "in-world options reload left the world"
+        deadline = time.monotonic() + 60.0
+        while time.monotonic() < deadline:
+            log = client.game_log()[log_before:]
+            reload_lines = [line for line in log.splitlines() if "Reloading ResourceManager:" in line]
+            if reload_lines:
+                break
+            time.sleep(0.25)
+        else:
+            raise AssertionError("in-world options reload did not reload Minecraft resources")
+        assert pack_id in reload_lines[-1], f"the selected resource pack was not loaded: {reload_lines[-1]}"
+        bridge.disconnect()
+        bridge.wait_screen("TitleScreen", timeout=30.0)
+        bridge.wait_until(
+            lambda g: any(b.get("text") == title_button for b in (g.get("buttons") or [])),
+            timeout=120.0,
+            desc=f"title button text from the reloaded resource pack {title_button!r}",
+        )
         client.stop(force=False)

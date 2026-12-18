@@ -11,7 +11,7 @@ import net.minecraft.client.Minecraft;
 
 import pl.skidam.automodpack.client.ClientOptionsReload;
 
-/** Keeps an option callback from triggering a resource reload while AutoModpack reloads options from options.txt. */
+/** Keeps an option callback from starting a resource reload while AutoModpack is still parsing options.txt. */
 @Mixin(Minecraft.class)
 public abstract class MinecraftOptionsMixin {
 	@WrapMethod(method = "reloadResourcePacks()Ljava/util/concurrent/CompletableFuture;")

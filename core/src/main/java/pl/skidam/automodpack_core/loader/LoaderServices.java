@@ -45,6 +45,11 @@ public final class LoaderServices {
 		optionsReloader = reloader;
 	}
 
+	/** Whether this process has a client options reloader installed. */
+	public static boolean hasOptionsReloader() {
+		return optionsReloader != null;
+	}
+
 	/** Reloads the running client's options; false when this process has no reloader. */
 	public static boolean reloadOptions() {
 		BooleanSupplier reloader = optionsReloader;

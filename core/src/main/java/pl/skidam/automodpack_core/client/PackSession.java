@@ -45,6 +45,7 @@ import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -255,13 +256,18 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			}
 			ActivePacks packs = ActivePacks.read(storage.gameDirectory());
 			Set<String> unnoticed = new LinkedHashSet<>();
+			boolean reloadsOptions = false;
 			for (String path : preview.plan().changedPaths()) {
 				if (packs.unnoticed(path)) unnoticed.add(path);
+				else if (OptionsReload.isAvailable() && OptionsReload.isOptionsPath(LogicalPath.normalize(path))) {
+					reloadsOptions = true;
+				}
 			}
 			LiveModService service = LoaderServices.liveModsOrNull();
 			boolean modsLive = LiveLoad.mayLoad(preview.plan(), service) && service.refusal().isEmpty()
 					&& service.openingPrompt() == null;
-			if (!modsLive && unnoticed.size() < preview.plan().changedPaths().size()) {
+			int liveHandled = unnoticed.size() + (reloadsOptions ? 1 : 0);
+			if (!modsLive && liveHandled < preview.plan().changedPaths().size()) {
 				return new InPlay(false, false, changes);
 			}
 			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, true);
@@ -269,6 +275,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			Set<String> remaining = new LinkedHashSet<>(prepared.plan().changedPaths());
 			remaining.removeAll(unnoticed);
 			remaining.removeAll(live.handledPaths());
+			if (reloadsOptions) {
+				remaining.removeIf(path -> OptionsReload.isOptionsPath(LogicalPath.normalize(path)));
+			}
 			if (live.isRefused()
 					|| ApplyPolicy.inGameRestartPlan(InstallKind.INSTALLED, prepared.plan().restartReasons(), remaining)
 							.demand() != RestartDemand.NONE) {
