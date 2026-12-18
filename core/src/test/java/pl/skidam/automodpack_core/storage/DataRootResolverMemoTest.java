@@ -6,8 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
-import java.time.Instant;
 import java.util.concurrent.Callable;
 
 import org.junit.jupiter.api.Test;
@@ -27,16 +25,15 @@ class DataRootResolverMemoTest {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("game"));
 		Path data = Files.createDirectory(temporaryDirectory.resolve("data"));
 		withDataRoot(data, () -> {
+			long probesBefore = DataRootResolver.probeCount();
 			DataRootResolver.Location first = DataRootResolver.resolve(game, false);
 			assertEquals(data.toAbsolutePath().normalize(), first.root());
+			long probesAfterFirst = DataRootResolver.probeCount();
+			assertEquals(probesBefore + 1, probesAfterFirst, "the first resolve probes the configured root");
 
-			// A probe creates and deletes a temp file, which moves the directory's modified stamp. The sentinel makes a
-			// second probe visible even on filesystems with coarse timestamps.
-			FileTime sentinel = FileTime.from(Instant.ofEpochSecond(1_700_000_000L));
-			Files.setLastModifiedTime(data, sentinel);
 			for (int round = 0; round < 25; round++) assertEquals(first, DataRootResolver.resolve(game, false));
 			assertEquals(
-					sentinel, Files.getLastModifiedTime(data),
+					probesAfterFirst, DataRootResolver.probeCount(),
 					"a memoized answer must not write-probe the data root again");
 			try (var entries = Files.list(data)) {
 				assertTrue(

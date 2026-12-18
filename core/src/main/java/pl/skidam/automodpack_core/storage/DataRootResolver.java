@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.logging.log4j.LogManager;
@@ -34,6 +35,12 @@ public final class DataRootResolver {
 	 */
 	private static final int MAX_MEMO_ENTRIES = 64;
 	private static final Map<CacheKey, Location> RESOLVED = new ConcurrentHashMap<>();
+	private static final AtomicLong PROBE_COUNT = new AtomicLong();
+
+	/** Number of write probes attempted so far; lets tests assert a memoized resolve probes nothing. */
+	static long probeCount() {
+		return PROBE_COUNT.get();
+	}
 
 	public record Layout(Path root) {
 		public Layout {
@@ -313,6 +320,7 @@ public final class DataRootResolver {
 
 	/** Returns null when the root is usable, otherwise a one-line reason it is not. */
 	private static String probe(Path root) {
+		PROBE_COUNT.incrementAndGet();
 		Path normalized = root.toAbsolutePath().normalize();
 		if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(normalized)) {
 			return "symbolic link";
