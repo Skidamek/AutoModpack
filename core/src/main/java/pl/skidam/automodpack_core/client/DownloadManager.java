@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -17,7 +18,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -31,6 +34,7 @@ import java.util.function.Predicate;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.delta.ZipDelta;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
@@ -44,6 +48,7 @@ import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.Throwables;
 
@@ -69,6 +74,8 @@ public class DownloadManager implements DownloadView {
 	}
 
 	static final int MAX_DOWNLOAD_ATTEMPTS = 2;
+	/** The rebuild's own file in the object's staging directory; no tile scan reads that name. */
+	private static final String REBUILD_FILE = "rebuild";
 	// Platform attempts are blocking whole-file HTTP pulls: five concurrent CDN downloads saturate any home link while
 	// bounding the parallelism any one CDN sees.
 	static final int PLATFORM_WORKERS = 5;
@@ -178,11 +185,25 @@ public class DownloadManager implements DownloadView {
 			long fileSize,
 			Runnable successCallback,
 			Consumer<FailureCategory> failureCallback) {
+		return enqueueOnly(name, sha1, murmur, fileType, sources, fileSize, null, successCallback, failureCallback);
+	}
+
+	/** The same enqueue with the installed object {@code deltaBase} this file most likely updates, for a ZIP rebuild. */
+	public synchronized boolean enqueueOnly(
+			String name,
+			String sha1,
+			String murmur,
+			String fileType,
+			List<DownloadSource> sources,
+			long fileSize,
+			Path deltaBase,
+			Runnable successCallback,
+			Consumer<FailureCategory> failureCallback) {
 		if (queue.queued.contains(sha1)) return false;
-		queue.enqueue(
-				new QueuedDownload(
-						sha1, name, sources, murmur, fileType, fileSize, totalFilesAdded++, successCallback,
-						failureCallback));
+		QueuedDownload task = new QueuedDownload(
+				sha1, name, sources, murmur, fileType, fileSize, totalFilesAdded++, successCallback, failureCallback);
+		task.deltaBase = deltaBase != null && ZipDelta.eligible(name, fileSize) ? deltaBase : null;
+		queue.enqueue(task);
 		return true;
 	}
 
@@ -284,7 +305,10 @@ public class DownloadManager implements DownloadView {
 			return true;
 		}
 		try {
-			ExecutorService targetPool = task.route == Route.HOST ? hostExecutor : downloadExecutor;
+			// A rebuild waits on the network, so a host task carrying one runs on the download pool instead of holding a
+			// disk worker.
+			ExecutorService targetPool = task.route == Route.HOST && task.deltaBase == null ? hostExecutor
+					: downloadExecutor;
 			targetPool.execute(() -> {
 				try {
 					processDownloadTask(task);
@@ -403,6 +427,22 @@ public class DownloadManager implements DownloadView {
 			task.route = Route.HOST;
 			queue.platformInFlight.remove(task.sha1);
 		}
+		HostTiles tiles = hostTiles;
+		if (tiles != null) {
+			byte[] key = task.sha1.getBytes(StandardCharsets.UTF_8);
+			rebuildFromBase(task, partial, sampler, (file, ranges, progress) -> {
+				List<CompletableFuture<Path>> takes = new ArrayList<>();
+				for (long[] range : ranges) {
+					takes.add(tiles.downloadRange(key, file, task.fileSize, range[0], range[1], progress));
+				}
+				try {
+					CompletableFuture.allOf(takes.toArray(CompletableFuture[]::new)).get();
+				} catch (ExecutionException e) {
+					Throwable cause = Throwables.unwrap(e);
+					throw cause instanceof IOException io ? io : new IOException(cause);
+				}
+			});
+		}
 		downloadFromHost(task, partial, sampler);
 	}
 
@@ -418,6 +458,9 @@ public class DownloadManager implements DownloadView {
 		// A cancel that lands between the executor's check and this registration is latched here, so the body cannot open unclosed.
 		if (cancelled) control.cancel();
 		try {
+			rebuildFromBase(
+					task, partial, sampler, (file, ranges, progress) -> httpDownloader
+							.fetchRanges(source, file, task.fileSize, ranges, progress, control, downloadExecutor));
 			// A request stops at a tile the other side already filled, so one attempt can be several requests.
 			while (true) {
 				PartialResume.Tiles tiles = PartialResume.scan(partial, task.fileSize);
@@ -459,6 +502,60 @@ public class DownloadManager implements DownloadView {
 			// Every byte that arrived is real bandwidth data for the path it actually travelled, whatever happened.
 			sampler.flush();
 		}
+	}
+
+	/** Writes requested object ranges into a rebuild file at their offsets, over whichever route the attempt runs on. */
+	@FunctionalInterface
+	private interface RangeRoute {
+		void fetch(Path file, List<long[]> ranges, IntConsumer progress) throws IOException, InterruptedException;
+	}
+
+	/**
+	 * One ZIP rebuild from the installed object this file most likely updates, tried once per task and only on an empty
+	 * staging directory. Afterwards that directory holds either the verified object as whole tiles, so the route's own
+	 * transfer finds nothing left to fetch, or nothing of the attempt, so the transfer runs as it always does.
+	 */
+	private void rebuildFromBase(QueuedDownload task, Path partial, Sampler sampler, RangeRoute route)
+			throws IOException, InterruptedException {
+		Path base = task.deltaBase;
+		task.deltaBase = null;
+		if (base == null || PartialResume.presentBytes(partial, task.fileSize) > 0) return;
+		Path rebuilt = partial.resolve(REBUILD_FILE);
+		AtomicLong wire = new AtomicLong();
+		IntConsumer progress = sampler.progressHook();
+		IntConsumer counted = bytes -> {
+			wire.addAndGet(bytes);
+			progress.accept(bytes);
+		};
+		long reused = -1;
+		try {
+			reused = ZipDelta
+					.build(base, rebuilt, task.fileSize, task.sha1, ranges -> route.fetch(rebuilt, ranges, counted));
+			if (reused >= 0) {
+				Files.move(rebuilt, PartialResume.dataFile(partial), StandardCopyOption.REPLACE_EXISTING);
+				for (long tile = 0; tile < task.fileSize; tile += NetUtils.WIRE_CHUNK_BYTES) {
+					PartialResume.commit(partial, tile, task.fileSize);
+				}
+			}
+		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
+			throw rerouted;
+		} catch (IOException refused) {
+			reused = -1;
+			LOGGER.debug("ZIP delta of {} failed; downloading it whole", task.name, refused);
+		} finally {
+			if (reused < 0) {
+				Files.deleteIfExists(rebuilt);
+				task.remainingBytes.set(task.fileSize);
+			}
+		}
+		if (reused < 0) return;
+		// The bytes the old version supplied are progress without a rate, so they move the bar and never the scheduler.
+		long local = task.fileSize - wire.get();
+		speedometer.addSilentBytes(local);
+		task.remainingBytes.addAndGet(-local);
+		LOGGER.info(
+				"[download] Rebuilt {} from its installed version: {} of {} over the wire", task.name,
+				ByteFormat.formatSize(wire.get()), ByteFormat.formatSize(task.fileSize));
 	}
 
 	private void markDeadLink(QueuedDownload task) {

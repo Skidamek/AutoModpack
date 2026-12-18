@@ -3,8 +3,10 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -24,6 +26,8 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.delta.DeltaBases;
+import pl.skidam.automodpack_core.delta.ZipDelta;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.JarUtils;
@@ -33,7 +37,9 @@ import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
@@ -768,14 +774,15 @@ public final class ModpackApply implements AutoCloseable {
 		try {
 			if (playerFacing) showDownload();
 			manager.attachTransport(transport);
+			Map<String, Path> deltaBases = deltaBases(files);
 			for (var serverItem : files) {
 				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
 				Consumer<DownloadManager.FailureCategory> failureCallback = category -> failed
 						.put(serverItem, category);
 				manager.enqueueOnly(
 						serverItem.file, serverItem.sha1, serverItem.murmur,
-						ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {},
-						failureCallback);
+						ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size,
+						deltaBases.get(serverItem.sha1), () -> {}, failureCallback);
 			}
 			manager.startQueued();
 
@@ -799,6 +806,32 @@ public final class ModpackApply implements AutoCloseable {
 		} finally {
 			manager.finish();
 		}
+	}
+
+	/** The installed object each missing archive most likely updates: the active pack's files still in the store. */
+	private Map<String, Path> deltaBases(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files) {
+		Map<String, String> targets = new HashMap<>();
+		for (var item : files) {
+			if (ZipDelta.eligible(item.file, item.size)) targets.put(item.file, item.sha1);
+		}
+		if (targets.isEmpty()) return Map.of();
+		Map<String, String> installed = new HashMap<>();
+		try {
+			Optional<PackDocument> active = new ClientGenerationStore(storage).activeDocument();
+			if (active.isEmpty()) return Map.of();
+			for (GroupManifest.Group group : active.get().manifest().groups().values()) {
+				group.files().forEach((path, file) -> installed.put(path, file.sha1()));
+			}
+		} catch (IOException e) {
+			LOGGER.warn("Could not read the installed pack, so every archive downloads whole", e);
+			return Map.of();
+		}
+		Map<String, Path> bases = new HashMap<>();
+		DeltaBases.choose(targets, installed).forEach((target, base) -> {
+			Path object = storage.objectFile(base);
+			if (Files.isRegularFile(object)) bases.put(target, object);
+		});
+		return bases;
 	}
 
 	/**

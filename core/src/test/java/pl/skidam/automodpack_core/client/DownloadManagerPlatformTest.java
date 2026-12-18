@@ -11,18 +11,22 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -445,6 +449,67 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 						.download(source, destination, expected.length, offset, expected.length, null, 0, null));
 		assertTrue(thrown.getMessage().contains(reason), thrown.getMessage());
 		assertFalse(Files.exists(PartialResume.dataFile(destination)), "a refused range writes nothing");
+	}
+
+	@Test
+	void anUpdatedJarIsRebuiltFromItsInstalledVersionOverRanges() throws Exception {
+		byte[] older = jar(1, 0);
+		byte[] newer = jar(1, 20);
+		CONTENTS.put("rebuilt-1.1.jar", newer);
+		Path stored = downloadWithBase("rebuilt-1.1.jar", "/ranges/rebuilt-1.1.jar", older);
+		assertArrayEquals(newer, Files.readAllBytes(stored));
+		assertTrue(
+				RANGE_SERVED_BYTES.get() < newer.length / 4,
+				"20 of 300 entries changed, so the wire carries a fraction: " + RANGE_SERVED_BYTES.get());
+		assertTrue(RANGE_REQUESTS.stream().allMatch(range -> range.startsWith("bytes=")), RANGE_REQUESTS::toString);
+	}
+
+	@Test
+	void aHostIgnoringRangeStillYieldsTheExactJarWhole() throws Exception {
+		byte[] newer = jar(2, 20);
+		CONTENTS.put("ignored-1.1.jar", newer);
+		Path stored = downloadWithBase("ignored-1.1.jar", "/ranges-ignored/ignored-1.1.jar", jar(2, 0));
+		assertArrayEquals(newer, Files.readAllBytes(stored));
+		assertEquals(2, RANGE_REQUESTS.size(), "one refused tail probe, then one whole download: " + RANGE_REQUESTS);
+	}
+
+	private Path downloadWithBase(String name, String serverPath, byte[] base) throws Exception {
+		DataRootResolver.Layout layout = layout();
+		byte[] content = CONTENTS.get(name);
+		Path baseFile = temporaryDirectory.resolve("base-" + name);
+		Files.write(baseFile, base);
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
+		DownloadManager manager = new DownloadManager(
+				content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		manager.attachTransport(new FakeTransport(null));
+		List<DownloadSource> sources = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + serverPath,
+						DownloadSource.Provider.MODRINTH));
+		String sha1 = HashUtils.getHash(writeExpected(name, content));
+		manager.enqueueOnly(name, sha1, null, "mods", sources, content.length, baseFile, () -> {}, category -> {});
+		manager.startQueued();
+		manager.joinAll();
+		manager.finish();
+		cache.close();
+		fileCache.close();
+		return layout.objectFile(sha1);
+	}
+
+	/** A 300-entry jar of incompressible 8 KiB entries (about 2.4 MiB); {@code changed} entries differ per seed version. */
+	private static byte[] jar(int seed, int changed) throws IOException {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+			for (int i = 0; i < 300; i++) {
+				zip.putNextEntry(new ZipEntry("pkg/Entry" + i + ".class"));
+				byte[] entry = new byte[8192];
+				new Random(seed * 1000L + i + (i % 15 == 0 && i / 15 < changed ? 500 : 0)).nextBytes(entry);
+				zip.write(entry);
+				zip.closeEntry();
+			}
+		}
+		return bytes.toByteArray();
 	}
 
 	@Test

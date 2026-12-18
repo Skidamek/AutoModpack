@@ -114,6 +114,8 @@ class DownloadManagerFixtures {
 		});
 		server.createContext("/resume-lab", DownloadManagerFixtures::serveResumeLab);
 		server.createContext("/bad-partial", DownloadManagerFixtures::serveBadPartial);
+		server.createContext("/ranges/", exchange -> serveRanges(exchange, true));
+		server.createContext("/ranges-ignored/", exchange -> serveRanges(exchange, false));
 		server.createContext("/held", exchange -> {
 			String name = exchange.getRequestURI().getPath().substring("/held/".length());
 			HELD_REQUESTS.add(name);
@@ -200,6 +202,8 @@ class DownloadManagerFixtures {
 		HELD_LATCHES.clear();
 		PLATFORM_SERVED.clear();
 		DEAD_ON_SECOND_REQUESTS.set(0);
+		RANGE_SERVED_BYTES.set(0);
+		RANGE_REQUESTS.clear();
 	}
 
 	private static void serveResumeLab(HttpExchange exchange) throws IOException {
@@ -234,6 +238,33 @@ class DownloadManagerFixtures {
 			case "stale" -> exchange.sendResponseHeaders(416, -1);
 			default -> throw new IOException("Unknown resume-lab scenario: " + scenario);
 		}
+		exchange.close();
+	}
+
+	/** Bytes the range routes sent, and the Range header of every request they answered. */
+	static final AtomicLong RANGE_SERVED_BYTES = new AtomicLong();
+	static final List<String> RANGE_REQUESTS = Collections.synchronizedList(new ArrayList<>());
+
+	/** A static host: exact single ranges as RFC 9110 206 answers, or the whole object to every request when it ignores Range. */
+	private static void serveRanges(HttpExchange exchange, boolean honorRange) throws IOException {
+		String path = exchange.getRequestURI().getPath();
+		byte[] body = CONTENTS.get(path.substring(path.indexOf('/', 1) + 1));
+		String range = exchange.getRequestHeaders().getFirst("Range");
+		RANGE_REQUESTS.add(String.valueOf(range));
+		if (range == null || !honorRange) {
+			RANGE_SERVED_BYTES.addAndGet(body.length);
+			exchange.sendResponseHeaders(200, body.length);
+			exchange.getResponseBody().write(body);
+			exchange.close();
+			return;
+		}
+		String[] bounds = range.substring("bytes=".length()).split("-", -1);
+		int start = Integer.parseInt(bounds[0]);
+		int end = bounds[1].isEmpty() ? body.length - 1 : Integer.parseInt(bounds[1]);
+		RANGE_SERVED_BYTES.addAndGet(end - start + 1);
+		exchange.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + body.length);
+		exchange.sendResponseHeaders(206, end - start + 1);
+		exchange.getResponseBody().write(body, start, end - start + 1);
 		exchange.close();
 	}
 
@@ -379,6 +410,17 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
+		public CompletableFuture<Path> downloadRange(
+				byte[] sha1Hex,
+				Path file,
+				long fileSize,
+				long start,
+				long endExclusive,
+				IntConsumer progress) {
+			return CompletableFuture.failedFuture(new IOException("no ranged host takes in this test"));
+		}
+
+		@Override
 		public CompletableFuture<Path> downloadTile(
 				byte[] sha1Hex,
 				Path sliceDirectory,
@@ -504,6 +546,17 @@ class DownloadManagerFixtures {
 			} catch (IOException e) {
 				return CompletableFuture.failedFuture(e);
 			}
+		}
+
+		@Override
+		public CompletableFuture<Path> downloadRange(
+				byte[] sha1Hex,
+				Path file,
+				long fileSize,
+				long start,
+				long endExclusive,
+				IntConsumer progress) {
+			return CompletableFuture.failedFuture(new IOException("no ranged host takes in this test"));
 		}
 
 		@Override

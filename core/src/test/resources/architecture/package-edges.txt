@@ -28,6 +28,7 @@ change -> utils
 client -> auth
 client -> change
 client -> config
+client -> delta
 client -> env
 client -> fs
 client -> identity
@@ -51,6 +52,7 @@ config -> loader
 config -> modpack
 config -> net
 config -> storage
+delta -> utils
 fs -> utils
 host -> auth
 host -> change

@@ -12,4 +12,16 @@ public interface HostTiles {
 			long fileSize,
 			long tileStart,
 			IntConsumer progress);
+
+	/**
+	 * The object's bytes {@code [start, endExclusive)} written into {@code file} at the same offsets, without touching any
+	 * staging marker: the caller owns what the bytes mean.
+	 */
+	CompletableFuture<Path> downloadRange(
+			byte[] sha1Hex,
+			Path file,
+			long fileSize,
+			long start,
+			long endExclusive,
+			IntConsumer progress);
 }

@@ -43,6 +43,8 @@ public class QueuedDownload {
 	public volatile DownloadSource activeSource;
 	public final AtomicLong remainingBytes = new AtomicLong();
 	public volatile HttpFileDownloader.AttemptControl attemptControl;
+	/** The installed object this one most likely updates, rebuilt from once and then cleared; null when there is none. */
+	public Path deltaBase;
 
 	public QueuedDownload(String sha1, String name, List<DownloadSource> sources, String murmur, String fileType,
 			long fileSize, int seq, Runnable successCallback,

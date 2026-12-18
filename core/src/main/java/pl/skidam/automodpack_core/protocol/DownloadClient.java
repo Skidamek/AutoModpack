@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -353,6 +355,27 @@ public class DownloadClient implements PackTransport, HostTiles {
 					}
 					return directory;
 				});
+	}
+
+	@Override
+	public CompletableFuture<Path> downloadRange(
+			byte[] sha1Hex,
+			Path file,
+			long fileSize,
+			long start,
+			long endExclusive,
+			IntConsumer progress) {
+		// One wire chunk per take, like the object transfer's tiles, so a long range spreads over the lanes' windows.
+		List<CompletableFuture<Path>> takes = new ArrayList<>();
+		for (long from = start; from < endExclusive; from += WIRE_CHUNK_BYTES) {
+			long to = Math.min(endExclusive, from + WIRE_CHUNK_BYTES);
+			long first = from;
+			takes.add(
+					lanes.withSlot(
+							0, to - from, connection -> connection.sendDownloadFile(
+									sha1Hex, ObjectTake.rangedSlice(file, progress, first, to - 1, fileSize, first))));
+		}
+		return CompletableFuture.allOf(takes.toArray(CompletableFuture[]::new)).thenApply(done -> file);
 	}
 
 	/** Document fetch (reserved keys) under the conditional, null for unconditional: a matching validator answers 304 and {@code destination} is not written. */

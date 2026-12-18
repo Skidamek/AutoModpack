@@ -321,6 +321,32 @@ class ObjectTransferTest {
 	}
 
 	@Test
+	void aRangeLandsAtItsOffsetsAcrossWireChunksAndNothingElseIsWritten(@TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer()) {
+			byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 12_345];
+			new SecureRandom().nextBytes(object);
+			String sha1 = HashUtils.sha1(object);
+			peer.store().put(sha1, object);
+			Path file = directory.resolve("rebuild");
+			long start = 1000;
+			long end = NetUtils.WIRE_CHUNK_BYTES + 777_777L;
+			try (DownloadClient client = peer.client("test-secret")) {
+				client.downloadRange(sha1.getBytes(StandardCharsets.UTF_8), file, object.length, start, end, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			}
+			byte[] written = Files.readAllBytes(file);
+			assertEquals(end, written.length, "nothing lands past the range");
+			assertArrayEquals(
+					Arrays.copyOfRange(object, (int) start, (int) end),
+					Arrays.copyOfRange(written, (int) start, (int) end));
+			assertArrayEquals(new byte[(int) start], Arrays.copyOf(written, (int) start), "nothing lands before it");
+			try (var listing = Files.list(directory)) {
+				assertEquals(List.of(file), listing.toList(), "no staging marker is created");
+			}
+		}
+	}
+
+	@Test
 	void aPartialOfALongerObjectIsTheWrongObject(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			byte[] object = new byte[200];

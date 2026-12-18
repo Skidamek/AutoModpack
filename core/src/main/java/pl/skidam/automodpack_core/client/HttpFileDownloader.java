@@ -13,12 +13,21 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -29,11 +38,14 @@ import pl.skidam.automodpack_core.net.RateFuse;
 import pl.skidam.automodpack_core.protocol.ContentRange;
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
+import pl.skidam.automodpack_core.protocol.LocalFileWriter;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.ObjectSizeMismatchException;
 import pl.skidam.automodpack_core.protocol.PartialResume;
+import pl.skidam.automodpack_core.protocol.RangeIgnoredException;
 import pl.skidam.automodpack_core.protocol.WireCodec;
 import pl.skidam.automodpack_core.utils.Threads;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 public class HttpFileDownloader {
 
@@ -53,6 +65,11 @@ public class HttpFileDownloader {
 	// PLATFORM_WORKERS bodies still averages ~25 KB/s per body. Two windows corroborate a trickle: at 4 KiB/s one 15 s
 	// window still carries ~60 KB, 8x the read granularity.
 	private static final int CORROBORATING_WINDOWS = 2;
+	// Receipt (live Modrinth, gigabit link, 2026-12-18): rebuilding iris (18 ranges) took 150 ms at 4 ranges in flight,
+	// 102 at 8, 79 at 16 and 65 at 32 against a 51-109 ms whole download, while create (32 MB) rebuilt in about 210 ms
+	// at every width against 600 for the whole jar. 16 keeps most of the gain, and PLATFORM_WORKERS rebuilds at 16 stay
+	// under the 100 concurrent streams a CDN's HTTP/2 connection commonly allows.
+	static final int RANGE_PARALLELISM = 16;
 
 	/** The one daemon checker for every in-flight platform body; it lives as long as the JVM, like NET_EXECUTOR. */
 	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = Executors
@@ -80,6 +97,98 @@ public class HttpFileDownloader {
 			IntConsumer progressAction,
 			long rateFuseFloorBytesPerSecond,
 			AttemptControl control) throws IOException, InterruptedException {
+		pull(source, target, false, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond, control);
+	}
+
+	/**
+	 * Fetches every {@code [start, endExclusive)} range of the object into {@code file} at the same offsets, at most
+	 * {@link #RANGE_PARALLELISM} at once on {@code executor}. Only an exact 206 counts: a server ignoring Range fails the
+	 * fetch with {@link RangeIgnoredException} instead of sending the whole object.
+	 */
+	public void fetchRanges(
+			DownloadSource source,
+			Path file,
+			long fileSize,
+			List<long[]> ranges,
+			IntConsumer progressAction,
+			AttemptControl control,
+			Executor executor) throws IOException, InterruptedException {
+		DownloadSource resolved = rangeSource(source, file, fileSize);
+		Queue<long[]> work = new ConcurrentLinkedQueue<>(ranges);
+		List<CompletableFuture<Void>> runs = new ArrayList<>();
+		for (int i = 0; i < Math.min(RANGE_PARALLELISM, ranges.size()); i++) {
+			runs.add(CompletableFuture.runAsync(() -> {
+				for (long[] range; (range = work.poll()) != null;) {
+					try {
+						pull(resolved, file, true, fileSize, range[0], range[1], progressAction, 0, control);
+					} catch (IOException | InterruptedException e) {
+						work.clear();
+						throw new CompletionException(e);
+					}
+				}
+			}, executor));
+		}
+		try {
+			CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new)).get();
+		} catch (ExecutionException e) {
+			Throwable cause = Throwables.unwrap(e);
+			if (cause instanceof IOException io) throw io;
+			if (cause instanceof InterruptedException interrupted) throw interrupted;
+			throw new IOException("Range fetch failed for " + file.getFileName(), cause);
+		}
+	}
+
+	/** Where a key-carrying CurseForge redirect points; the key never follows it, and neither does a downgrade to http. */
+	private static URI redirectTarget(URI uri, HttpResponse<?> response) throws IOException {
+		String location = response.headers()
+				.firstValue("Location")
+				.orElseThrow(() -> new IOException("HTTP redirect missing Location header"));
+		URI target;
+		try {
+			target = uri.resolve(location);
+		} catch (IllegalArgumentException e) {
+			throw new IOException("Invalid HTTP redirect URI", e);
+		}
+		if (!"https".equalsIgnoreCase(target.getScheme())) {
+			throw new IOException("Refusing CurseForge HTTPS downgrade redirect");
+		}
+		return target;
+	}
+
+	/**
+	 * The source every range of one rebuild asks: a CurseForge edge URL resolves its redirect once here, so each range
+	 * costs one request instead of the edge's two.
+	 */
+	private DownloadSource rangeSource(DownloadSource source, Path file, long fileSize)
+			throws IOException, InterruptedException {
+		URI uri;
+		try {
+			uri = URI.create(source.url());
+		} catch (IllegalArgumentException e) {
+			throw new IOException("Invalid download URI", e);
+		}
+		if (!isAuthenticatedCurseForgeTarget(source, uri)) return source;
+		HttpResponse<InputStream> response = send(source, uri, true, 0, fileSize, fileSize, file);
+		try (InputStream ignored = response.body()) {
+			int status = response.statusCode();
+			if (status < 300 || status >= 400) {
+				throw new IOException("The CurseForge edge answered HTTP " + status + " instead of its redirect");
+			}
+			return new DownloadSource(redirectTarget(uri, response).toString(), source.provider());
+		}
+	}
+
+	/** One request: into the staging directory {@code target} with the resume rules, or exactly one range into the file {@code target}. */
+	private void pull(
+			DownloadSource source,
+			Path target,
+			boolean exactRange,
+			long fileSize,
+			long offset,
+			long stopAt,
+			IntConsumer progressAction,
+			long rateFuseFloorBytesPerSecond,
+			AttemptControl control) throws IOException, InterruptedException {
 		URI uri;
 		try {
 			uri = URI.create(source.url());
@@ -99,17 +208,7 @@ public class HttpFileDownloader {
 
 		if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
 			try (InputStream ignored = response.body()) {
-				String location = response.headers()
-						.firstValue("Location")
-						.orElseThrow(() -> new IOException("HTTP redirect missing Location header"));
-				try {
-					uri = uri.resolve(location);
-				} catch (IllegalArgumentException e) {
-					throw new IOException("Invalid HTTP redirect URI", e);
-				}
-				if (!"https".equalsIgnoreCase(uri.getScheme())) {
-					throw new IOException("Refusing CurseForge HTTPS downgrade redirect");
-				}
+				uri = redirectTarget(uri, response);
 			}
 			response = send(source, uri, false, offset, stopAt, fileSize, target);
 			rangeSent = offset > 0 || stopAt < fileSize;
@@ -125,6 +224,8 @@ public class HttpFileDownloader {
 				requireExactPartial(response.headers(), offset, Math.min(stopAt, fileSize), fileSize, target);
 			} else if (statusCode != 200) {
 				throw HttpStatusException.of(statusCode, rangeSent, -1);
+			} else if (exactRange) {
+				throw new RangeIgnoredException(source.url());
 			} else if (offset > 0) {
 				LOGGER.debug(
 						"Server ignored the Range header for {}; pulling the whole object from zero",
@@ -149,13 +250,14 @@ public class HttpFileDownloader {
 			long written = writeOffset;
 			WireByteCounter counted = new WireByteCounter(rawIn, trickleFuse::onBytes);
 			try (InputStream in = codec == null ? counted : codec.unwrap(counted);
-					OutputStream out = PartialResume.writer(target, fileSize, writeOffset)) {
+					OutputStream out = exactRange ? LocalFileWriter.openAt(target, writeOffset)
+							: PartialResume.writer(target, fileSize, writeOffset)) {
 				byte[] buffer = READ_BUFFERS.get();
 				int bytesRead;
 				while ((bytesRead = in.read(buffer)) != -1) {
 					if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
 					// The bound is the object, not this request's range end: a server ignoring the Range header sends it whole.
-					if (written + bytesRead > fileSize) {
+					if (written + bytesRead > (exactRange ? stopAt : fileSize)) {
 						throw new IOException(
 								"Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
 					}
@@ -292,13 +394,14 @@ public class HttpFileDownloader {
 
 	/** A handle on the in-flight attempt's body: attached by the downloader, cancelled from outside to close the body under its blocked reader. */
 	public static final class AttemptControl {
-		private final AtomicReference<InputStream> body = new AtomicReference<>();
+		// A ranged rebuild reads several bodies under one attempt, so a cancel closes every one of them.
+		private final Set<InputStream> bodies = ConcurrentHashMap.newKeySet();
 		// Latched so a cancel racing the body open is not lost: whoever comes second closes. Without it a gate cancel
 		// landing before attach() is a no-op and that attempt crawls on, unrescued and unflagged.
 		private volatile boolean cancelled;
 
 		private void attach(InputStream body) {
-			this.body.set(body);
+			bodies.add(body);
 			if (cancelled) NetUtils.closeQuietly(body);
 		}
 
@@ -306,11 +409,10 @@ public class HttpFileDownloader {
 			return cancelled;
 		}
 
-		/** Closes the attached body; the blocked read throws and the attempt ends as a reroute, never as a remote failure. */
+		/** Closes the attached bodies; the blocked read throws and the attempt ends as a reroute, never as a remote failure. */
 		public void cancel() {
 			cancelled = true;
-			InputStream body = this.body.get();
-			if (body != null) NetUtils.closeQuietly(body);
+			for (InputStream body : bodies) NetUtils.closeQuietly(body);
 		}
 	}
 

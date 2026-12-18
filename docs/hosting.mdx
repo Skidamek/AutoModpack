@@ -4,7 +4,7 @@ By default, players download the pack through the same port they play on, so mos
 
 ## Where players download from
 
-Players download every mod they can from Modrinth and CurseForge, which gives mod authors their download counts and saves your upload. Your server sends the rest: configs, other files, and mods that are on neither site. When a site is very slow (under 10 MiB/s) and your server is at least 10 times faster, players take those files from your server instead, and interrupted downloads continue where they stopped.
+Players download every mod they can from Modrinth and CurseForge, which gives mod authors their download counts and saves your upload. Your server sends the rest: configs, other files, and mods that are on neither site. When a site is very slow (under 10 MiB/s) and your server is at least 10 times faster, players take those files from your server instead, and interrupted downloads continue where they stopped. When a mod or pack updates, players download only the parts that changed and build the rest from the version they already have, on Modrinth, CurseForge, and your server alike.
 
 `bandwidth-limit` in `[network]` caps the modpack host's total upload speed in megabits per second, shared by all players, and `0` means no limit. Downloads from Modrinth and CurseForge do not count against it.
 
