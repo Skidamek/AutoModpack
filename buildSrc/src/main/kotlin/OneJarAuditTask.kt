@@ -44,7 +44,7 @@ abstract class OneJarAuditTask : DefaultTask() {
 
     /** The protocol table the packed jar must carry, exactly. */
     @get:Input
-    abstract val expectedProtocols: MapProperty<String, Int>
+    abstract val expectedProtocols: MapProperty<String, List<Int>>
 
     @get:Input
     abstract val maxJarBytes: Property<Long>
@@ -84,7 +84,7 @@ internal data class OneJarAuditResult(
 internal class OneJarAuditor(
     private val jarFile: File,
     private val expectedIds: List<String>,
-    private val expectedProtocols: Map<String, Int>,
+    private val expectedProtocols: Map<String, List<Int>>,
     private val maxJarBytes: Long,
     private val enforceRelease: Boolean,
     private val maxMusicBytes: Long,
@@ -134,10 +134,10 @@ internal class OneJarAuditor(
             val protocolsEntry = jar.getEntry(PROTOCOLS_ENTRY)
                 ?: throw GradleException("$PROTOCOLS_ENTRY is missing from ${jarFile.name}")
             if (protocolsEntry.method != ZipEntry.STORED) throw GradleException("$PROTOCOLS_ENTRY must be STORE, not method ${protocolsEntry.method}")
-            val packedProtocols: Map<String, Int> =
+            val packedProtocols: Map<String, List<Int>> =
                 ObjectMapper().readValue(
                     jar.getInputStream(protocolsEntry),
-                    object : TypeReference<Map<String, Int>>() {},
+                    object : TypeReference<Map<String, List<Int>>>() {},
                 )
             if (packedProtocols != expectedProtocols) {
                 throw GradleException("$PROTOCOLS_ENTRY carries $packedProtocols but the build resolved $expectedProtocols")

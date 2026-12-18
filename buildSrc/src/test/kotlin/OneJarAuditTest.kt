@@ -117,7 +117,7 @@ class OneJarAuditTest {
     private fun runAudit(
         jar: Path,
         expectedIds: List<String> = listOf("1.20.1-fabric"),
-        expectedProtocols: Map<String, Int> = mapOf("1.20.1" to 763),
+        expectedProtocols: Map<String, List<Int>> = mapOf("1.20.1" to listOf(763)),
         enforceRelease: Boolean = true,
     ): OneJarAuditResult =
         OneJarAuditor(
@@ -181,7 +181,7 @@ class OneJarAuditTest {
         zipEntries.add(ImplManifestFormat.MANIFEST_ENTRY to manifestBytes)
         zipEntries.add(IMPL_HEADER_ENTRY to headerBytes)
         zipEntries.add(ImplManifestFormat.SOLID_ENTRY to (solidFrameOverride ?: zstdBytes(solidBytes)))
-        zipEntries.add(PROTOCOLS_ENTRY to ObjectMapper().writeValueAsBytes(mapOf("1.20.1" to 763)))
+        zipEntries.add(PROTOCOLS_ENTRY to ObjectMapper().writeValueAsBytes(mapOf("1.20.1" to listOf(763))))
         zipEntries.add(
             LANG_BUNDLE_ENTRY to
                 zstdBytes("""{"keys":["key"],"en":["value"],"locales":{"en_us":[null]}}""".toByteArray(StandardCharsets.UTF_8)),

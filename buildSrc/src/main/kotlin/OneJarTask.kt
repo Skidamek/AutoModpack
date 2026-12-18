@@ -30,8 +30,8 @@ import java.util.zip.ZipInputStream
  * the canonical assets from [AssetSource]. Outer deflated entries use pure-Java Zopfli and
  * [TightZipWriter] (DOS-epoch timestamps, no 0x5455 extra fields, no bit-3 data descriptors), while
  * `lang.zst`, `onecrl.json.zst`, `impl/all.zst` and `mc-protocols.json` stay STORED. `mc-protocols.json`
- * mirrors the covers verbatim (one key per cover, a tilde key's number answering the whole patch
- * line) for the holepunch handshake.
+ * mirrors the covers verbatim (one key per cover; a single number answers the whole patch line, a
+ * list appends the base and each next patch) for the holepunch handshake.
  */
 /** Zopfli iterations for outer deflated entries: deterministic per-entry, parallelized across entries. */
 internal const val ZOPFLI_ITERATIONS = 5
@@ -45,9 +45,9 @@ abstract class OneJarTask : DefaultTask() {
     @get:Input
     abstract val implVersions: MapProperty<String, List<String>>
 
-    /** Cover to its vanilla protocol number (the covers' verbatim mirror), packed as [PROTOCOLS_ENTRY] for the holepunch handshake. */
+    /** Cover to its vanilla protocol numbers (the covers' verbatim mirror), packed as [PROTOCOLS_ENTRY] for the holepunch handshake. */
     @get:Input
-    abstract val protocols: MapProperty<String, Int>
+    abstract val protocols: MapProperty<String, List<Int>>
 
     /** The pinned zstd-jni release; an input, so bumping the compressor repacks the jar. */
     @get:Input

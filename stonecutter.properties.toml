@@ -1,11 +1,11 @@
 ["26.4-fabric"]
-deps.modmenu = "22.0.0-rc.1"
+deps.modmenu = "22.0.0-rc.2"
 
 ["26.4-neoforge"]
-deps.neoforge = "26.4.0.19-beta"
+deps.neoforge = "26.4.1.3-beta"
 
 ["26.4"]
-deps.minecraft = "26.4"
+deps.minecraft = "26.4.1"
 meta.minecraft = "~26.4"
 publish_versions = "~26.4"
 
@@ -160,11 +160,12 @@ deps.fabric-loader = "0.20.1"
 ["loader-modules"]
 fabric = "0.16.1"
 
-# The vanilla protocol number of every shipped cover, packed as mc-protocols.json for the
+# The vanilla protocol numbers of every shipped cover, packed as mc-protocols.json for the
 # holepunch handshake - the verbatim mirror of the publish_versions covers, so a tilde key
-# visibly declares that its number answers the whole patch line (the runtime strips the tilde
-# and walks a patch's dotted prefix onto it). The oneJar build fails when this table drifts
-# from the covers in either direction.
+# visibly declares what answers the whole patch line (the runtime strips the tilde and walks a
+# patch's dotted prefix onto it). A single number answers the whole line; a list appends the
+# base version's protocol and then each next patch's protocol in order. The oneJar build fails
+# when this table drifts from the covers in either direction.
 ["protocols"]
 "1.18" = 757
 "1.18.1" = 757
@@ -186,4 +187,4 @@ fabric = "0.16.1"
 "~26.1" = 775
 "~26.2" = 776
 "~26.3" = 777
-"~26.4" = 778
+"~26.4" = [778, 779]

@@ -43,13 +43,12 @@ fun structuredString(vararg path: String): String =
 		.asPrimitive()
 		.content as String
 
-fun structuredProtocol(version: String): Int =
-	stonecutter.properties
-		.raw("protocols", version)
-		.asPrimitive()
-		.content
-		.toString()
-		.toInt()
+fun structuredProtocols(version: String): List<Int> {
+	val node = stonecutter.properties.raw("protocols", version)
+	val protocols = node.asListOrNull()?.map { it.asPrimitive().toInt() } ?: listOf(node.asPrimitive().toInt())
+	require(protocols.isNotEmpty()) { "protocols.$version must list at least one protocol" }
+	return protocols
+}
 
 // A store listing entry for a cover: an exact version publishes as itself, a tilde line as the
 // mc-publish range of the runtime cover, so a listed 26.1 answers a live 26.1.2 too.
@@ -323,9 +322,10 @@ val oneJarTask =
 				selectedTargets.associateWith { target -> structuredString(target.substringBeforeLast('-'), "publish_versions").split('\n').filter(String::isNotBlank) }
 			},
 		)
-		// Vanilla protocol per cover (the [protocols] table, keys mirroring the covers verbatim),
-		// packed as mc-protocols.json for the holepunch handshake: a cover without a protocol fails
-		// the build here instead of a player's connect screen.
+		// Vanilla protocols per cover (the [protocols] table, keys mirroring the covers verbatim:
+		// a single number answers the whole patch line, a list appends the base and each next
+		// patch), packed as mc-protocols.json for the holepunch handshake: a cover without a
+		// protocol fails the build here instead of a player's connect screen.
 		protocols.set(
 			providers.provider {
 				implVersions
@@ -333,7 +333,7 @@ val oneJarTask =
 					.values
 					.flatten()
 					.distinct()
-					.associateWith(::structuredProtocol)
+					.associateWith(::structuredProtocols)
 			},
 		)
 		oneJar.set(layout.projectDirectory.file("merged/$modName-$modVersion.jar"))
