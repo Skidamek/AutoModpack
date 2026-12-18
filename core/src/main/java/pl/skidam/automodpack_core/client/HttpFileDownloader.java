@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
@@ -25,9 +26,11 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.net.RateFuse;
+import pl.skidam.automodpack_core.protocol.ContentRange;
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.ObjectSizeMismatchException;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.protocol.WireCodec;
 import pl.skidam.automodpack_core.utils.Threads;
@@ -116,8 +119,10 @@ public class HttpFileDownloader {
 		try (InputStream rawIn = response.body()) {
 			long writeOffset = offset;
 			if (statusCode == 206) {
+				if (!rangeSent) throw new IOException("HTTP 206 to an unranged request for " + target.getFileName());
 				writeOffset = PartialResume.requireResumeStart(
 						statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
+				requireExactPartial(response.headers(), offset, Math.min(stopAt, fileSize), fileSize, target);
 			} else if (statusCode != 200) {
 				throw HttpStatusException.of(statusCode, rangeSent, -1);
 			} else if (offset > 0) {
@@ -176,6 +181,40 @@ public class HttpFileDownloader {
 		}
 	}
 
+	/**
+	 * RFC 9110 §14.4: a 206 carries exactly the requested bytes of the expected object, in identity coding because that
+	 * is all a ranged request accepts. The start was already judged as the resume rule. A wrong total is a different
+	 * object behind the URL, and a coded or shortened range cannot be written at its offset.
+	 */
+	private static void requireExactPartial(
+			HttpHeaders headers,
+			long offset,
+			long endExclusive,
+			long fileSize,
+			Path target) throws IOException {
+		String coding = headers.firstValue("Content-Encoding").orElse("identity").trim();
+		if (!coding.isEmpty() && !"identity".equalsIgnoreCase(coding)) {
+			throw new IOException(
+					"HTTP 206 for " + target.getFileName() + " is coded " + coding
+							+ " although only identity was accepted");
+		}
+		ContentRange range = ContentRange.parse(headers.firstValue("Content-Range").orElseThrow());
+		if (range.complete() >= 0 && range.complete() != fileSize) {
+			throw new ObjectSizeMismatchException(range.complete(), fileSize, target.getFileName().toString());
+		}
+		if (range.last() != endExclusive - 1) {
+			throw new IOException(
+					"HTTP 206 for " + target.getFileName() + " ends at byte " + range.last() + ", not the requested "
+							+ (endExclusive - 1));
+		}
+		long declared = headers.firstValueAsLong("Content-Length").orElse(-1);
+		if (declared >= 0 && declared != endExclusive - offset) {
+			throw new IOException(
+					"HTTP 206 for " + target.getFileName() + " declares " + declared + " bytes for a "
+							+ (endExclusive - offset) + "-byte range");
+		}
+	}
+
 	/** The per-download body fuse: zero bytes for BODY_STALL_TIMEOUT closes the body under its blocked reader; the trickle fuse closes it the same way. */
 	private static ScheduledFuture<?> armBodyStallFuse(
 			InputStream body,
@@ -208,7 +247,9 @@ public class HttpFileDownloader {
 				.header("User-Agent", NetUtils.userAgent())
 				.timeout(NetUtils.NETWORK_TIMEOUT)
 				.GET();
-		if (!ranged) request.header("Accept-Encoding", WireCodec.offeredEncodings());
+		// RFC 9110 §12.5.3: no Accept-Encoding means any coding is acceptable, and a range of a coded body cannot be
+		// written at its offset, so a ranged request names identity explicitly.
+		request.header("Accept-Encoding", ranged ? "identity" : WireCodec.offeredEncodings());
 		if (authenticate) request.header("x-api-key", summonKey());
 		if (ranged) request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
 

@@ -510,6 +510,13 @@ class Connection implements AutoCloseable {
 				throw new IOException("HTTP 206 without Content-Length");
 			}
 			PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
+			long complete = ContentRange.parse(head.contentRange()).complete();
+			if (take.expectedSize() >= 0 && complete >= 0 && complete != take.expectedSize()) {
+				discardBody(head);
+				request.future.completeExceptionally(
+						new ObjectSizeMismatchException(complete, take.expectedSize(), request.originPath));
+				return;
+			}
 		} else if (sliceBytes >= 0) {
 			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
 			// verdict and is drained.

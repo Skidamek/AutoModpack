@@ -110,15 +110,7 @@ public final class PartialResume {
 	 */
 	public static long requireResumeStart(int status, String contentRange, long offset) throws IOException {
 		if (contentRange == null) throw HttpStatusException.staleResume(status);
-		String spec = contentRange.trim();
-		int dash = spec.indexOf('-');
-		long start;
-		try {
-			if (!spec.startsWith("bytes ") || dash < 0) throw new NumberFormatException();
-			start = Long.parseLong(spec.substring("bytes ".length(), dash).trim());
-		} catch (NumberFormatException e) {
-			throw new IOException("Unparseable Content-Range: " + contentRange);
-		}
+		long start = ContentRange.parse(contentRange).first();
 		if (start != offset) throw HttpStatusException.staleResume(status);
 		return start;
 	}

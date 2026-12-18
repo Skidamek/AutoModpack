@@ -321,6 +321,27 @@ class ObjectTransferTest {
 	}
 
 	@Test
+	void aPartialOfALongerObjectIsTheWrongObject(@TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer()) {
+			byte[] object = new byte[200];
+			new SecureRandom().nextBytes(object);
+			String sha1 = HashUtils.sha1(object);
+			peer.store().put(sha1, object);
+			try (DownloadClient client = peer.client("test-secret")) {
+				var failure = assertThrows(
+						ExecutionException.class,
+						() -> client
+								.downloadObject(
+										sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("object"), 100, null)
+								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				assertInstanceOf(
+						ObjectSizeMismatchException.class, TlsPeer.rootCause(failure),
+						String.valueOf(TlsPeer.rootCause(failure)));
+			}
+		}
+	}
+
+	@Test
 	void aWrongDeclaredLengthOnAFullObjectTakeFailsBeforeConsuming(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			byte[] object = new byte[200];

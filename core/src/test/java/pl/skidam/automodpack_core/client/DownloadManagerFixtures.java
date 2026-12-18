@@ -113,6 +113,7 @@ class DownloadManagerFixtures {
 			exchange.close();
 		});
 		server.createContext("/resume-lab", DownloadManagerFixtures::serveResumeLab);
+		server.createContext("/bad-partial", DownloadManagerFixtures::serveBadPartial);
 		server.createContext("/held", exchange -> {
 			String name = exchange.getRequestURI().getPath().substring("/held/".length());
 			HELD_REQUESTS.add(name);
@@ -233,6 +234,33 @@ class DownloadManagerFixtures {
 			case "stale" -> exchange.sendResponseHeaders(416, -1);
 			default -> throw new IOException("Unknown resume-lab scenario: " + scenario);
 		}
+		exchange.close();
+	}
+
+	/** A 206 to every ranged request, each scenario breaking exactly one RFC 9110 rule a range must keep. */
+	private static void serveBadPartial(HttpExchange exchange) throws IOException {
+		byte[] body = CONTENTS.get("resume.bin");
+		String range = exchange.getRequestHeaders().getFirst("Range");
+		long start = Long.parseLong(range.replace("bytes=", "").replace("-", ""));
+		int length = body.length - (int) start;
+		String scenario = exchange.getRequestURI().getPath().substring("/bad-partial/".length());
+		switch (scenario) {
+			case "coded" -> {
+				exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+				exchange.getResponseHeaders()
+						.set("Content-Range", "bytes " + start + "-" + (body.length - 1) + "/" + body.length);
+			}
+			case "other-object" -> exchange.getResponseHeaders()
+					.set("Content-Range", "bytes " + start + "-" + (body.length - 1) + "/" + (body.length + 1));
+			case "cut-short" -> {
+				length--;
+				exchange.getResponseHeaders()
+						.set("Content-Range", "bytes " + start + "-" + (body.length - 2) + "/" + body.length);
+			}
+			default -> throw new IOException("Unknown bad-partial scenario: " + scenario);
+		}
+		exchange.sendResponseHeaders(206, length);
+		exchange.getResponseBody().write(body, (int) start, length);
 		exchange.close();
 	}
 

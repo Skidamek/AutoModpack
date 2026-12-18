@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.fs.FileCache;
@@ -382,9 +383,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertNull(RESUME_REQUESTS.get(0).range(), "the first attempt has no partial, so no Range header");
 		assertResumesBehindThePartial(RESUME_REQUESTS.get(1).range(), expected.length * 8 / 10);
 		assertNotNull(RESUME_REQUESTS.get(0).acceptEncoding(), "a whole-object request still offers compression");
-		assertNull(
-				RESUME_REQUESTS.get(1).acceptEncoding(),
-				"a ranged request must not offer compression: the range would cut the encoded body");
+		assertEquals(
+				"identity", RESUME_REQUESTS.get(1).acceptEncoding(),
+				"a ranged request accepts only identity: no header would allow any coding, and a coded range cannot land at its offset");
 		for (ServedRequest served : RESUME_REQUESTS) {
 			assertEquals(NetUtils.userAgent(), served.userAgent(), "downloads carry the User-Agent too");
 		}
@@ -427,6 +428,23 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertTrue(
 				offset > 0 && offset <= prefixBytes,
 				"the resume offset (" + range + ") stays inside the sent prefix of " + prefixBytes + " bytes");
+	}
+
+	@ParameterizedTest
+	@CsvSource({"coded, is coded gzip", "other-object, does not match the expected object size",
+			"cut-short, ends at byte"})
+	void aPartialAnswerBreakingTheRangeContractIsRefusedBeforeAnyWrite(String scenario, String reason) {
+		byte[] expected = CONTENTS.get("resume.bin");
+		Path destination = temporaryDirectory.resolve("bad-partial-" + scenario);
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/bad-partial/" + scenario,
+				DownloadSource.Provider.MODRINTH);
+		long offset = expected.length / 2;
+		IOException thrown = assertThrows(
+				IOException.class, () -> new HttpFileDownloader()
+						.download(source, destination, expected.length, offset, expected.length, null, 0, null));
+		assertTrue(thrown.getMessage().contains(reason), thrown.getMessage());
+		assertFalse(Files.exists(PartialResume.dataFile(destination)), "a refused range writes nothing");
 	}
 
 	@Test
