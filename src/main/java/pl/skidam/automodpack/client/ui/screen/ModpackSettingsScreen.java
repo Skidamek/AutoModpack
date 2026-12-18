@@ -32,8 +32,6 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private static final int CARD_HEIGHT = 44;
 	/** The card is the dialog's title block, so the actions sit one dialog gap under it. */
 	private static final int CARD_GAP = 16;
-	/** The ways out sit apart from the everyday actions, so Remove is never one row-slip from Pack files. */
-	private static final int LEAVE_GAP = 2 * ActionAreaLayout.GAP;
 
 	private final Screen parent;
 	private final InstalledModpackController controller;
@@ -106,25 +104,22 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 							"automodpack.management.deactivate", this::deactivate,
 							VersionedText.text("automodpack.management.deactivateTooltip")));
 		}
-		Action remove = new Action(
-				"automodpack.management.remove", this::remove,
-				VersionedText.text("automodpack.management.removeTooltip"));
-		leave.add(remove);
+		leave.add(
+				new Action(
+						"automodpack.management.remove", this::remove,
+						VersionedText.text("automodpack.management.removeTooltip")));
 
-		ActionRow[] grid = {intentRow(browse, primary, remove), intentRow(maintain, primary, remove)};
-		ActionRow leaveRow = intentRow(leave, primary, remove);
+		ActionRow[] grid = {intentRow(browse, primary), intentRow(maintain, primary), intentRow(leave, primary)};
 		ActionRow footer = actionRow(
 				ActionAreaLayout.RowKind.FOOTER,
 				secondaryAction(VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent)));
 		int gridHeight = actionAreaHeight(grid);
 		// The busy line gets its own stack slot, the hosting dialog's idiom, so Back never moves while work runs.
-		Dialog dialog = layoutDialog(
-				0, CARD_HEIGHT + CARD_GAP + gridHeight + LEAVE_GAP + actionAreaHeight(leaveRow), LINE_HEIGHT, footer);
+		Dialog dialog = layoutDialog(0, CARD_HEIGHT + CARD_GAP + gridHeight, LINE_HEIGHT, footer);
 		cardTop = dialog.bodyTop();
 		statusY = dialog.stackTop();
 		int gridTop = cardTop + CARD_HEIGHT + CARD_GAP;
 		actionButtons.addAll(addActionAreaAt(gridTop, grid));
-		actionButtons.addAll(addActionAreaAt(gridTop + gridHeight + LEAVE_GAP, leaveRow));
 		List<Action> ordered = new ArrayList<>(browse);
 		ordered.addAll(maintain);
 		ordered.addAll(leave);
@@ -147,11 +142,10 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		refreshFacts();
 	}
 
-	private ActionRow intentRow(List<Action> actions, Action primary, Action remove) {
+	private ActionRow intentRow(List<Action> actions, Action primary) {
 		List<ActionDefinition> row = new ArrayList<>(actions.size());
 		for (Action action : actions) {
 			MutableComponent message = VersionedText.text(action.labelKey());
-			if (action == remove) message = message.withStyle(ChatFormatting.RED);
 			Button.OnPress press = button -> action.action().run();
 			row.add(action == primary ? primaryAction(message, press) : optionalAction(message, press));
 		}
