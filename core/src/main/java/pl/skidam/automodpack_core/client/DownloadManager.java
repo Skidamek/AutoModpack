@@ -516,11 +516,19 @@ public class DownloadManager implements DownloadView {
 	 * staging directory. Afterwards that directory holds either the verified object as whole tiles, so the route's own
 	 * transfer finds nothing left to fetch, or nothing of the attempt, so the transfer runs as it always does.
 	 */
-	private void rebuildFromBase(QueuedDownload task, Path partial, Sampler sampler, RangeRoute route)
+	private void rebuildFromBase(QueuedDownload task, Path partial, Sampler sampler, RangeRoute fetcher)
 			throws IOException, InterruptedException {
 		Path base = task.deltaBase;
 		task.deltaBase = null;
 		if (base == null || PartialResume.presentBytes(partial, task.fileSize) > 0) return;
+		Double speed = route.measuredSpeed(task.activeDomain);
+		long roundTrip = httpDownloader.roundTripNanos(task.activeDomain);
+		if (!ZipDelta.pays(task.fileSize, speed == null ? 0 : speed, roundTrip)) {
+			LOGGER.debug(
+					"{} arrives whole within the round trips a rebuild adds ({}/s, {} ms); downloading it whole",
+					task.name, ByteFormat.formatSize(speed.longValue()), roundTrip / 1_000_000);
+			return;
+		}
 		Path rebuilt = partial.resolve(REBUILD_FILE);
 		AtomicLong wire = new AtomicLong();
 		IntConsumer progress = sampler.progressHook();
@@ -531,7 +539,7 @@ public class DownloadManager implements DownloadView {
 		long reused = -1;
 		try {
 			reused = ZipDelta
-					.build(base, rebuilt, task.fileSize, task.sha1, ranges -> route.fetch(rebuilt, ranges, counted));
+					.build(base, rebuilt, task.fileSize, task.sha1, ranges -> fetcher.fetch(rebuilt, ranges, counted));
 			if (reused >= 0) {
 				Files.move(rebuilt, PartialResume.dataFile(partial), StandardCopyOption.REPLACE_EXISTING);
 				for (long tile = 0; tile < task.fileSize; tile += NetUtils.WIRE_CHUNK_BYTES) {

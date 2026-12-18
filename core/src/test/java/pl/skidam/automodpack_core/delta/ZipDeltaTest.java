@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.delta;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,6 +38,23 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class ZipDeltaTest {
 	@TempDir
 	Path directory;
+
+	@Test
+	void aRebuildIsSkippedOnlyWhereTheGridMeasuredItLosing() {
+		// The netem grid over live Modrinth: per-file rate and minimum round trip as the client measured them.
+		long ms250 = 261_000_000L;
+		long ms100 = 111_000_000L;
+		double fast = 11_000_000;
+		assertFalse(ZipDelta.pays(1_136_818, fast, ms250), "cloth-config: 570 ms rebuilt, 367 whole");
+		assertFalse(ZipDelta.pays(3_216_635, fast, ms250), "iris: 857 ms rebuilt, 544 whole");
+		assertTrue(ZipDelta.pays(7_149_619, fast, ms250), "jei: a tie, 882 against 874");
+		assertTrue(ZipDelta.pays(32_189_889, fast, ms250), "create: 1006 ms rebuilt, 2979 whole");
+		assertFalse(ZipDelta.pays(1_136_818, fast, ms100), "cloth-config: 271 ms rebuilt, 223 whole");
+		assertTrue(ZipDelta.pays(1_136_818, 2_400_000, ms250), "at 20 Mbit cloth-config rebuilt in 649 ms, 750 whole");
+		assertTrue(ZipDelta.pays(1_136_818, 240_000, ms250), "at 2 Mbit every pair rebuilt faster");
+		assertTrue(ZipDelta.pays(1_136_818, 0, ms250), "an unmeasured rate tries the rebuild");
+		assertTrue(ZipDelta.pays(1_136_818, fast, -1), "an unmeasured round trip tries the rebuild");
+	}
 
 	@Test
 	void aVersionBumpRebuildsExactlyFromTheOldArchiveForEveryWriterShape() throws Exception {

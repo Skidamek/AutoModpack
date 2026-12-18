@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -78,6 +79,10 @@ public class HttpFileDownloader {
 	// first. 64 keeps four full-width rebuilds in flight and stays far under 100.
 	static final int MAX_PLATFORM_STREAMS = 64;
 	private static final Semaphore STREAMS = new Semaphore(MAX_PLATFORM_STREAMS, true);
+
+	// The fastest request-to-headers time each host has answered: a warm connection's round trip, since the first one also
+	// carried the TCP and TLS handshakes. Kept for this downloader's life, like the speeds RoutePolicy measures.
+	private final Map<String, Long> roundTrips = new ConcurrentHashMap<>();
 
 	/** The one daemon checker for every in-flight platform body; it lives as long as the JVM, like NET_EXECUTOR. */
 	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = Executors
@@ -189,6 +194,11 @@ public class HttpFileDownloader {
 		} finally {
 			STREAMS.release();
 		}
+	}
+
+	/** The minimum round trip measured to {@code host}, or -1 before any answer. */
+	public long roundTripNanos(String host) {
+		return roundTrips.getOrDefault(host, -1L);
 	}
 
 	/** Every platform body holding a permit right now, this one included. */
@@ -394,7 +404,9 @@ public class HttpFileDownloader {
 		if (authenticate) request.header("x-api-key", summonKey());
 		if (ranged) request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
 
+		long sent = System.nanoTime();
 		HttpResponse<InputStream> response = HttpClientPool.stream(request.build(), !authenticate);
+		roundTrips.merge(uri.getHost(), System.nanoTime() - sent, Math::min);
 		LOGGER.debug(
 				"HTTPS Download {}: Provider={} Host={} Protocol={} Status={}", target.getFileName(), source.provider(),
 				uri.getHost(), response.version(), response.statusCode());

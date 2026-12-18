@@ -42,7 +42,24 @@ public final class ZipDelta {
 		void fetch(List<long[]> ranges) throws IOException, InterruptedException;
 	}
 
+	// Receipt (netem grid over live Modrinth, 2026-12-18): a rebuild spends about 2.2 round trips (the tail probe, then
+	// one range wave) where a whole download spends about 1, so it loses only while the whole file would arrive within
+	// the round trips it adds. At +250 ms and 100 Mbit cloth-config (1.1 MB) rebuilt in 570 ms against 367 whole and jei
+	// (7.1 MB) tied at 882 against 874; at 2 Mbit every pair rebuilt 2 to 12 times faster. A whole transfer of 1.5 round
+	// trips is the break-even at the 55 to 95% reuse those real updates showed.
+	static final double MIN_TRANSFER_ROUND_TRIPS = 1.5;
+
 	private ZipDelta() {}
+
+	/**
+	 * Whether a rebuild should beat downloading {@code size} bytes whole on a link measured at this per-file rate and
+	 * minimum round trip. A link not measured yet tries the rebuild, which costs little on any link that would not
+	 * profit.
+	 */
+	public static boolean pays(long size, double bytesPerSecond, long roundTripNanos) {
+		if (bytesPerSecond <= 0 || roundTripNanos <= 0) return true;
+		return size / bytesPerSecond * 1e9 >= MIN_TRANSFER_ROUND_TRIPS * roundTripNanos;
+	}
 
 	/** Whether {@code path} names an archive large enough for a rebuild to beat a whole download. */
 	public static boolean eligible(String path, long size) {
