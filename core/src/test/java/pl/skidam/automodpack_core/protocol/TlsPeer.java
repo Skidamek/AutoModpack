@@ -44,6 +44,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 import java.util.zip.GZIPOutputStream;
 
@@ -247,7 +248,7 @@ final class TlsPeer implements AutoCloseable {
 				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 	}
 
-	/** Before its first response the peer waits for this many requests to arrive, proving the client had them all in flight. */
+	/** Before its first response to a request read from here on, each connection waits for this many requests to arrive, proving the client had them all in flight. */
 	void expectPipeline(int count) {
 		expectedPipeline = new CountDownLatch(count);
 	}
@@ -367,7 +368,8 @@ final class TlsPeer implements AutoCloseable {
 			socket.startHandshake();
 			PushbackInputStream in = new PushbackInputStream(new BufferedInputStream(socket.getInputStream()));
 			BufferedOutputStream out = new BufferedOutputStream(socket.getOutputStream());
-			AtomicBoolean answering = new AtomicBoolean();
+			// The latch this connection already held for: an answer given before expectPipeline (a trust prompt's /head.sig) must not spend the next hold.
+			AtomicReference<CountDownLatch> held = new AtomicReference<>();
 			while (!closed && !socket.isClosed()) {
 				Request request;
 				try {
@@ -389,13 +391,13 @@ final class TlsPeer implements AutoCloseable {
 				// requeue hangs waiting for EOF.
 				boolean closeFramed = handler == null && (request.object() ? closeFramedObjects : closeFramedDocuments);
 				if (closeFramed) {
-					answer(socket, out, request, pipeline, answering);
+					answer(socket, out, request, pipeline, held);
 					// A pipelined follow-up may already be in the receive buffer. Closing with unread inbound
 					// bytes is a Windows RST, which aborts the close-framed body the client is still reading.
 					drainPipelinedRequests(socket, in);
 					return;
 				}
-				responder.execute(() -> answer(socket, out, request, pipeline, answering));
+				responder.execute(() -> answer(socket, out, request, pipeline, held));
 			}
 		} catch (Exception ignored) {
 			// The client hung up, which ends this connection.
@@ -442,9 +444,9 @@ final class TlsPeer implements AutoCloseable {
 			BufferedOutputStream out,
 			Request request,
 			CountDownLatch pipeline,
-			AtomicBoolean answering) {
+			AtomicReference<CountDownLatch> held) {
 		try {
-			if (answering.compareAndSet(false, true) && pipeline != null) {
+			if (pipeline != null && held.getAndSet(pipeline) != pipeline) {
 				pipeline.await(10, TimeUnit.SECONDS);
 				pipelineArrived = pipeline.getCount() == 0;
 			}
