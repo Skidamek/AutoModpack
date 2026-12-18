@@ -499,6 +499,8 @@ public class VersionedScreen extends Screen {
 	private static final int DIALOG_BOTTOM = 8;
 	/** The space between our own body lines and the server notes box under them. */
 	private static final int NOTES_GAP = 6;
+	/** The notes box is never shorter than this while the screen has room, however short our own lines are. */
+	private static final int NOTES_MIN_LINES = 6;
 
 	protected final int dialogWidth() {
 		return Math.max(1, Math.min(DIALOG_WIDTH, this.width - 40));
@@ -561,9 +563,9 @@ public class VersionedScreen extends Screen {
 
 	/**
 	 * Lays out and adds a dialog body whose last part is server-written notes in their own left-aligned scroll box, the
-	 * way Pack history shows them, so lists and code keep their shape. Our lines take the height they need first, so the
-	 * notes can never push them out of view; the notes get the rest, but never less than 40% of the body room, so long
-	 * notes still read without scrolling past our lines.
+	 * way Pack history shows them, so lists and code keep their shape. The box is at most as tall as our lines (never
+	 * under {@link #NOTES_MIN_LINES}) and scrolls past that, so long notes never grow the dialog and push our lines off
+	 * center. On a short screen our lines take the height they need first, but the notes keep 40% of the body room.
 	 */
 	protected final Dialog addDialogWithNotes(int titleHeight, int width, List<? extends Component> body,
 			List<? extends Component> notes, int stackHeight, ActionRow... rows) {
@@ -573,7 +575,7 @@ public class VersionedScreen extends Screen {
 			addScrollBodyAt(width, dialog.bodyTop(), dialog.bodyBottom(), body, true);
 			return dialog;
 		}
-		int notesHeight = notes.size() * LINE_HEIGHT;
+		int notesHeight = Math.min(notes.size() * LINE_HEIGHT, Math.max(bodyHeight, NOTES_MIN_LINES * LINE_HEIGHT));
 		Dialog dialog = layoutDialog(titleHeight, bodyHeight + NOTES_GAP + notesHeight, stackHeight, rows);
 		int room = Math.max(0, dialog.bodyBottom() - dialog.bodyTop() - NOTES_GAP);
 		int notesRoom = Math.max(LINE_HEIGHT, Math.min(notesHeight, Math.max(room - bodyHeight, room * 2 / 5)));
