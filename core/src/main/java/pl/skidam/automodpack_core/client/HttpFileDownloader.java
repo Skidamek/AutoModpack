@@ -62,10 +62,11 @@ public class HttpFileDownloader {
 	private static final Duration BODY_STALL_TIMEOUT = NetUtils.TRANSFER_WRITE_STALL_TIMEOUT;
 	// The watchdog tick is also the trickle fuse's window length, so one tick measures exactly one rate window.
 	private static final long STALL_FUSE_TICK_SECONDS = 15;
-	// The trickle floor is NetUtils' one canonical floor, far under anything healthy - 1 Mbps split across
-	// PLATFORM_WORKERS bodies still averages ~10 KB/s per body; rebuild ranges sharing the link with them can push a
-	// body under it, which only reroutes that body to the host the fuse is armed for. Two windows corroborate a trickle: at 4 KiB/s one 15 s
-	// window still carries ~60 KB, 8x the read granularity.
+	// The trickle floor is NetUtils' one canonical floor, and it judges the link, not one body: every platform body in
+	// flight shares the player's link, so a body trips only when its rate times the bodies in flight stays under the
+	// floor. Twelve workers and their rebuild ranges then trickle no earlier than one body would, and a body that
+	// stops delivering still meets the stall fuse. Two windows corroborate a trickle: at 4 KiB/s one 15 s window still carries
+	// ~60 KB, 8x the read granularity.
 	private static final int CORROBORATING_WINDOWS = 2;
 	// Receipt (live Modrinth, gigabit link, 2026-12-18): rebuilding iris (18 ranges) took 150 ms at 4 ranges in flight,
 	// 102 at 8, 79 at 16 and 65 at 32 against a 51-109 ms whole download, while create (32 MB) rebuilt in about 210 ms
@@ -190,6 +191,11 @@ public class HttpFileDownloader {
 		}
 	}
 
+	/** Every platform body holding a permit right now, this one included. */
+	static int bodiesInFlight() {
+		return Math.max(1, MAX_PLATFORM_STREAMS - STREAMS.availablePermits());
+	}
+
 	/** One request under a {@link #MAX_PLATFORM_STREAMS} permit, held until its body is closed. */
 	private void pull(
 			DownloadSource source,
@@ -270,8 +276,8 @@ public class HttpFileDownloader {
 
 			AtomicLong lastProgressNanos = new AtomicLong(System.nanoTime());
 			RateFuse trickleFuse = new RateFuse(
-					rateFuseFloorBytesPerSecond, TimeUnit.SECONDS.toNanos(STALL_FUSE_TICK_SECONDS),
-					CORROBORATING_WINDOWS, System::nanoTime, () -> {
+					() -> rateFuseFloorBytesPerSecond / bodiesInFlight(),
+					TimeUnit.SECONDS.toNanos(STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS, System::nanoTime, () -> {
 						LOGGER.warn(
 								"The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder",
 								target.getFileName(), rateFuseFloorBytesPerSecond);

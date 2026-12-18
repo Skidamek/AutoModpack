@@ -16,7 +16,7 @@ import java.util.function.LongSupplier;
  */
 public final class RateFuse {
 
-	private final long floorBytesPerSecond;
+	private final LongSupplier floorBytesPerSecond;
 	private final long windowNanos;
 	private final int corroboratingWindows;
 	private final LongSupplier nanoClock;
@@ -28,6 +28,12 @@ public final class RateFuse {
 
 	public RateFuse(long floorBytesPerSecond, long windowNanos, int corroboratingWindows, LongSupplier nanoClock,
 			Runnable trip) {
+		this(() -> floorBytesPerSecond, windowNanos, corroboratingWindows, nanoClock, trip);
+	}
+
+	/** A floor read at every window close, for a transport whose bodies share one link and so one rate. */
+	public RateFuse(LongSupplier floorBytesPerSecond, long windowNanos, int corroboratingWindows,
+			LongSupplier nanoClock, Runnable trip) {
 		this.floorBytesPerSecond = floorBytesPerSecond;
 		this.windowNanos = windowNanos;
 		this.corroboratingWindows = corroboratingWindows;
@@ -49,13 +55,14 @@ public final class RateFuse {
 
 	/** The one window roll: the CAS decides the single roller, so a concurrent onBytes and tick can never both drain and record a spurious empty window. */
 	private void roll(long now) {
-		if (floorBytesPerSecond <= 0) return;
+		long floor = floorBytesPerSecond.getAsLong();
+		if (floor <= 0) return;
 		long start = windowStartNanos.get();
 		if (start == 0 || now - start < windowNanos) return;
 		if (!windowStartNanos.compareAndSet(start, now)) return;
 		long bytes = windowBytes.getAndSet(0);
 		long rate = (long) (bytes / ((now - start) / 1_000_000_000.0));
-		if (bytes <= 0 || rate >= floorBytesPerSecond) {
+		if (bytes <= 0 || rate >= floor) {
 			subFloorWindows.set(0);
 			return;
 		}

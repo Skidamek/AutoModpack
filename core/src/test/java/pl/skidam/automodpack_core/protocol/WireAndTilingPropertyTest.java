@@ -439,6 +439,31 @@ class WireAndTilingPropertyTest {
 		}
 	}
 
+	@Test
+	void aSharedFloorIsReadAtEveryWindowClose() {
+		long windowNanos = 1_000_000_000L;
+		AtomicLong now = new AtomicLong(2);
+		AtomicLong floor = new AtomicLong(1_000);
+		AtomicInteger trips = new AtomicInteger();
+		RateFuse fuse = new RateFuse(floor::get, windowNanos, 2, now::get, trips::incrementAndGet);
+		// 600 B/s is a trickle for a lone body, then a fair share once a second body halves the floor.
+		fuse.onBytes(600);
+		now.addAndGet(windowNanos);
+		fuse.tick();
+		floor.set(500);
+		fuse.onBytes(600);
+		now.addAndGet(windowNanos);
+		fuse.tick();
+		assertEquals(0, trips.get(), "a window at its share of a shared link breaks the streak");
+		floor.set(1_000);
+		for (int window = 0; window < 2; window++) {
+			fuse.onBytes(600);
+			now.addAndGet(windowNanos);
+			fuse.tick();
+		}
+		assertEquals(1, trips.get(), "alone again, two sub-floor windows trip");
+	}
+
 	private static long[] clockOrigins() {
 		return new long[]{Long.MIN_VALUE, -1_000_000_000_000_000L, -1L, 0L, Long.MAX_VALUE - 1_000_000_000L};
 	}

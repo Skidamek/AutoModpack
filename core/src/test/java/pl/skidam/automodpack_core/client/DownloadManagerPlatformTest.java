@@ -253,6 +253,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertEquals(
 				DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(),
 				"the held downloads must occupy every worker slot before the pair enqueues: " + HELD_REQUESTS);
+		assertTrue(
+				HttpFileDownloader.bodiesInFlight() >= DownloadManager.PLATFORM_WORKERS,
+				"the trickle floor divides by every parked body: " + HttpFileDownloader.bodiesInFlight());
 		enqueuePlatformDownload(manager, "order-small.bin", smallContent, "/held/one-byte.txt");
 		enqueuePlatformDownload(manager, "order-large.bin", largeContent, "/held/multi-chunk.bin");
 		HELD_LATCHES.get(holderNames.get(0)).countDown();
