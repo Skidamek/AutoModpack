@@ -394,6 +394,23 @@ class TomlConfigsTest {
 		assertEquals(GroupSelectionMode.RECOMMENDED, reread.modpack.groups.get("iris").selection);
 	}
 
+	@Test
+	void forceUpdateByRejoinStaysOutOfTheGeneratedFileButIsReadAndKeptWhenSet() throws IOException {
+		TomlConfigs.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		assertFalse(Files.readString(server()).contains("force-update-by-rejoin"), "the hidden key is never generated");
+		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
+		assertFalse(config.forceUpdateByRejoin);
+
+		Files.writeString(server(), "force-update-by-rejoin = true\n" + Files.readString(server()));
+		config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
+		assertTrue(config.forceUpdateByRejoin);
+
+		config.forceUpdateByRejoin = false;
+		TomlConfigs.save(server(), config, ServerConfigFieldsV3.class);
+		assertTrue(Files.readString(server()).contains("force-update-by-rejoin = false"), "an admin's key stays put");
+		assertFalse(TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow().forceUpdateByRejoin);
+	}
+
 	private Path server() {
 		return dir.resolve("server.toml");
 	}

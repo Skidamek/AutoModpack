@@ -52,19 +52,32 @@ public final class HostCommands {
 	private final Runnable roleSync;
 	private final HostPinServices pins;
 	private final Executor async;
+	private final OnlineNotifier online;
+
+	/** Who hears about a publish: nobody, the online clients, or the online clients told to update now. */
+	public enum Notice {
+		QUIET, ONLINE, FORCE
+	}
+
+	/** Tells the online clients that {@code contentToken} is published; {@code force} asks the ones behind to update now. */
+	@FunctionalInterface
+	public interface OnlineNotifier {
+		void published(String contentToken, boolean force);
+	}
 
 	public HostCommands(Path gameDirectory, ReplySink sink, Runnable roleSync, Function<String, String> quoting,
-			HostPinServices pins, Executor async) {
+			HostPinServices pins, Executor async, OnlineNotifier online) {
 		this.gameDirectory = gameDirectory;
 		this.presenter = new HostPresenter(sink, quoting);
 		this.roleSync = roleSync;
 		this.pins = pins;
 		this.async = async;
+		this.online = online;
 	}
 
 	public HostCommands(ReplySink sink, Runnable roleSync, Function<String, String> quoting, HostPinServices pins,
-			Executor async) {
-		this(GameDirectory.current(), sink, roleSync, quoting, pins, async);
+			Executor async, OnlineNotifier online) {
+		this(GameDirectory.current(), sink, roleSync, quoting, pins, async, online);
 	}
 
 	public record Generated(String modpackId, String name, String contentToken) {}
@@ -399,28 +412,37 @@ public final class HostCommands {
 		return SUCCESS;
 	}
 
-	public int generate(String notes) {
-		return runGeneration(false, false, null, notes);
+	public int generate(String notes, Notice notice) {
+		return runGeneration(false, false, null, notes, notice);
 	}
 
 	public int preview(String notes) {
-		return runGeneration(true, false, null, notes);
+		return runGeneration(true, false, null, notes, Notice.QUIET);
 	}
 
-	public int generateIfContent(String guardToken, String notes) {
-		return runGeneration(false, true, guardToken, notes);
+	public int generateIfContent(String guardToken, String notes, Notice notice) {
+		return runGeneration(false, true, guardToken, notes, notice);
 	}
 
-	private int runGeneration(boolean preview, boolean guarded, String expectedToken, String notes) {
+	private int runGeneration(boolean preview, boolean guarded, String expectedToken, String notes, Notice notice) {
 		if (refusedGeneration()) return FAILURE;
 		async(preview ? "Modpack preview" : "Modpack generation", () -> {
 			presenter.generationStarting(preview);
 			long start = System.currentTimeMillis();
 			if (preview) presenter.preview(start, Hosting.executor().preview(notes));
 			else {
-				presenter.publication(
-						start, guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
-								: Hosting.executor().publish(notes));
+				ModpackExecutor.PublishResult result = guarded
+						? Hosting.executor().publishIfContent(expectedToken, notes)
+						: Hosting.executor().publish(notes);
+				presenter.publication(start, result);
+				// A forced publish that changed nothing still asks the clients that are behind to catch up.
+				if (result instanceof ModpackExecutor.Published published && published.hostingSwapFailure() == null) {
+					tellOnline(notice, published.current().contentToken());
+				} else
+					if (notice == Notice.FORCE && result instanceof ModpackExecutor.NoChanges unchanged
+							&& unchanged.hostingSwapFailure() == null) {
+								tellOnline(notice, unchanged.current().contentToken());
+							}
 			}
 		});
 		return SUCCESS;
@@ -447,7 +469,11 @@ public final class HostCommands {
 		return SUCCESS;
 	}
 
-	public int revert(String seq, String notes) {
+	private void tellOnline(Notice notice, String contentToken) {
+		if (notice != Notice.QUIET) online.published(contentToken, notice == Notice.FORCE);
+	}
+
+	public int revert(String seq, String notes, Notice notice) {
 		if (refusedGeneration()) return FAILURE;
 		long targetSeq = parseSeq(seq);
 		if (targetSeq < 1) return FAILURE;
@@ -458,6 +484,7 @@ public final class HostCommands {
 			ModpackExecutor.RevertResult result = Hosting.executor().revert(targetSeq, notes);
 			if (result instanceof ModpackExecutor.Reverted reverted) {
 				presenter.reverted(start, reverted);
+				if (reverted.hostingSwapFailure() == null) tellOnline(notice, reverted.current().contentToken());
 			} else if (result instanceof ModpackExecutor.Rejected rejected) {
 				presenter.failure(rejected.detail(), true);
 			}

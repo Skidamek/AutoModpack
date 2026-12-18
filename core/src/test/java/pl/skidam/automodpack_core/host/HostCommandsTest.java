@@ -114,6 +114,7 @@ class HostCommandsTest {
 	private X509Certificate selfSigned;
 	private ModpackExecutor executor;
 	private Runnable roleSync = () -> {};
+	private HostCommands.OnlineNotifier notifier = (token, force) -> {};
 
 	@BeforeEach
 	void setUp() throws Exception {
@@ -164,12 +165,37 @@ class HostCommandsTest {
 		Files.createDirectories(content.getParent());
 		Files.writeString(content, "one", StandardCharsets.UTF_8);
 
-		assertEquals(1, commands().generate(null));
+		assertEquals(1, commands().generate(null, HostCommands.Notice.ONLINE));
 
 		assertTrue(sink.contains("Generating modpack..."), sink.text());
 		assertTrue(sink.contains("PUBLISHED"), sink.text());
 		assertTrue(sink.contains("Diff: +1"), sink.text());
 		assertTrue(executor.currentDocument().isPresent());
+	}
+
+	@Test
+	void onlinePlayersHearOfEachPublishAndForceRepeatsTheCurrentVersion() throws Exception {
+		installGeneratedRole();
+		Path content = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve("main/config/example.txt");
+		Files.createDirectories(content.getParent());
+		Files.writeString(content, "one", StandardCharsets.UTF_8);
+		List<String> notices = new ArrayList<>();
+		notifier = (token, force) -> notices.add((force ? "force " : "online ") + token);
+
+		commands().generate(null, HostCommands.Notice.ONLINE);
+		String token = executor.currentDocument().orElseThrow().contentToken();
+		assertEquals(List.of("online " + token), notices);
+
+		commands().generate(null, HostCommands.Notice.ONLINE);
+		commands().generate(null, HostCommands.Notice.QUIET);
+		assertEquals(List.of("online " + token), notices, "an unchanged pack is news to no one");
+
+		commands().generate(null, HostCommands.Notice.FORCE);
+		assertEquals(List.of("online " + token, "force " + token), notices);
+
+		Files.writeString(content, "two", StandardCharsets.UTF_8);
+		commands().generate(null, HostCommands.Notice.QUIET);
+		assertEquals(2, notices.size(), "quiet publishes tell no one");
 	}
 
 	@Test
@@ -344,7 +370,7 @@ class HostCommandsTest {
 	}
 
 	private HostCommands commands() {
-		return new HostCommands(gameDirectory, sink, roleSync, value -> value, pins, Runnable::run);
+		return new HostCommands(gameDirectory, sink, roleSync, value -> value, pins, Runnable::run, notifier);
 	}
 
 	private void installGeneratedRole() throws IOException {

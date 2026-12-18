@@ -2,6 +2,25 @@
 
 AutoModpack ships whole files, so it works with almost every mod, resource pack, config, and shader pack.
 
+## Hotwire
+
+[Hotwire](https://modrinth.com/mod/irenehotwire) loads mods into a running game. With Hotwire 0.9.8.2-beta.2 or newer installed, AutoModpack loads changed mods live after an update, switch, rollback, deactivation, or removal, so you skip the restart.
+
+### Set up Hotwire
+
+1. Put Hotwire and Fabric API in the instance's `mods` folder.
+2. When you install your first modpack, tick **Keep existing mod files**, so Hotwire and Fabric API stay in `mods`.
+3. If the modpack also ships Hotwire, add `hotwire` to your [pinned mods](../managing-modpacks#pinned-mods). The pin keeps your copy and its Fabric API.
+4. On the first live change, AutoModpack shows Hotwire's warning. Choose **I understand** to allow live loading from then on.
+
+### What live loading does
+
+AutoModpack writes every modpack file itself, and Hotwire switches the mods the running game uses. When every change loads live, the summary screen says so and **Continue** takes you into the world. When the server publishes while you play, see [updates while playing](../commands#updates-while-playing).
+
+A restart is still needed when Hotwire refuses a change, for example a downgrade, when a config or other file changed too, or when AutoModpack itself or the game version changes. The summary screen names the reason.
+
+To keep Hotwire installed but stop AutoModpack from using it, add `-Dautomodpack.hotwire=false` to the game's JVM arguments.
+
 ## Known problems
 
 - **Majrusz's Mods** needs a changed Majrusz Library for AutoModpack. See the [GitHub issue](https://github.com/Skidamek/AutoModpack/issues/268).

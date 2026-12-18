@@ -1,9 +1,12 @@
 package pl.skidam.automodpack.modpack;
 
+import java.util.List;
+import java.util.Locale;
 import java.util.function.Predicate;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
@@ -14,10 +17,13 @@ import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.server.permissions.PermissionLevel;
 *//*?}*/
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Util;
 
 import pl.skidam.automodpack.init.Common;
+import pl.skidam.automodpack.networking.server.ServerLiveSync;
 import pl.skidam.automodpack_core.host.HostCommands;
+import pl.skidam.automodpack_core.host.ReplySink;
 
 import static net.minecraft.commands.Commands.argument;
 /*? if >= 26.4 {*/
@@ -38,29 +44,19 @@ public class Commands {
 
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		var generateIfContentNode = literal("if-content")
-				.then(argument("guard-token", StringArgument.word())
-						.executes(context -> host(context).generateIfContent(arg(context, "guard-token"), null))
-						.then(literal("notes")
-								.then(argument("notes", StringArgument.greedyString())
-										.executes(context -> host(context).generateIfContent(arg(context, "guard-token"), arg(context, "notes"))))));
+				.then(publishTail(argument("guard-token", StringArgument.word()), (context, notes, notice) -> host(context)
+						.generateIfContent(arg(context, "guard-token"), notes, notice)));
 		var generateRevertNode = literal("revert")
 				.then(argument("seq", StringArgument.word())
 						.executes(context -> host(context).previewRevert(arg(context, "seq")))
-						.then(literal("confirm")
-								.executes(context -> host(context).revert(arg(context, "seq"), null))
-								.then(literal("notes")
-										.then(argument("notes", StringArgument.greedyString())
-												.executes(context -> host(context).revert(arg(context, "seq"), arg(context, "notes")))))));
+						.then(publishTail(literal("confirm"), (context, notes, notice) -> host(context)
+								.revert(arg(context, "seq"), notes, notice))));
 		var generateStorageNode = literal("storage")
 				.executes(context -> host(context).storage())
 				.then(literal("collect")
 						.then(literal("confirm").executes(context -> host(context).storageCollect())));
-		var generateNode = literal("generate")
-				.requires(OPERATOR)
-				.executes(context -> host(context).generate(null))
-				.then(literal("notes")
-						.then(argument("notes", StringArgument.greedyString())
-								.executes(context -> host(context).generate(arg(context, "notes")))))
+		var generateNode = publishTail(literal("generate").requires(OPERATOR), (context, notes, notice) -> host(context)
+				.generate(notes, notice))
 				.then(literal("preview")
 						.executes(context -> host(context).preview(null))
 						.then(literal("notes")
@@ -80,10 +76,17 @@ public class Commands {
 						.then(literal("--all")
 								.then(argument("directory", StringArgument.greedyString())
 										.executes(context -> host(context).exportHttp(arg(context, "directory"), true)))));
+		var registeredGenerate = generateNode.build();
+		var genAliasNode = literal("gen")
+				.requires(OPERATOR)
+				.executes(context -> host(context).generate(null, HostCommands.Notice.ONLINE))
+				.redirect(registeredGenerate);
 		var automodpackNode = dispatcher.register(
 				literal("automodpack")
 						.executes(context -> host(context).about())
-						.then(generateNode)
+						.then(registeredGenerate)
+						.then(genAliasNode)
+						.then(literal("update").executes(Commands::playerUpdate))
 						.then(literal("invite")
 								.requires(OPERATOR)
 								.executes(context -> host(context).inviteUsage())
@@ -151,9 +154,46 @@ public class Commands {
 								.executes(context -> host(context).fingerprintDns(arg(context, "minecraft-hostname")))));
 	}
 
+	/** The chat line's Update button: a forced notice to this player alone, so its client takes the update stage now. */
+	private static int playerUpdate(CommandContext<CommandSourceStack> context) {
+		if (!(context.getSource().getEntity() instanceof ServerPlayer player)) {
+			new BrigadierReplySink(context).line("Only players can run /automodpack update.", ReplySink.Tone.YELLOW, false);
+			return 0;
+		}
+		if (ServerLiveSync.notifyPlayers(List.of(player), ServerLiveSync.currentContentToken(), true) == 0) {
+			new BrigadierReplySink(context).line("Your game has no AutoModpack connected to this server.", ReplySink.Tone.YELLOW, false);
+			return 0;
+		}
+		return 1;
+	}
+
+	/** A publish command's {@code [quiet|force] [notes <text>]} tail; plain publishes tell the online players. */
+	@FunctionalInterface
+	private interface Publish {
+		int run(CommandContext<CommandSourceStack> context, String notes, HostCommands.Notice notice);
+	}
+
+	private static <T extends ArgumentBuilder<CommandSourceStack, T>> T publishTail(T node, Publish publish) {
+		node.executes(context -> publish.run(context, null, HostCommands.Notice.ONLINE))
+				.then(notes(publish, HostCommands.Notice.ONLINE));
+		for (HostCommands.Notice notice : List.of(HostCommands.Notice.QUIET, HostCommands.Notice.FORCE)) {
+			node.then(literal(notice.name().toLowerCase(Locale.ROOT))
+					.executes(context -> publish.run(context, null, notice))
+					.then(notes(publish, notice)));
+		}
+		return node;
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> notes(Publish publish, HostCommands.Notice notice) {
+		return literal("notes").then(argument("notes", StringArgument.greedyString())
+				.executes(context -> publish.run(context, arg(context, "notes"), notice)));
+	}
+
 	private static HostCommands host(CommandContext<CommandSourceStack> context) {
-		return new HostCommands(new BrigadierReplySink(context), Common::syncClientHostRole, Commands::commandArgument, CommandHostServices.INSTANCE,
-				Util.backgroundExecutor());
+		return new HostCommands(
+				new BrigadierReplySink(context), Common::syncClientHostRole, Commands::commandArgument,
+				CommandHostServices.INSTANCE, Util.backgroundExecutor(),
+				(token, force) -> ServerLiveSync.onPublished(context.getSource().getServer(), token, force));
 	}
 
 	private static String arg(CommandContext<CommandSourceStack> context, String name) {

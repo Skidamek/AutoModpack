@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.screen;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,6 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.loader.LiveModService;
 
 class PromptsTest {
 
@@ -39,6 +41,63 @@ class PromptsTest {
 
 		assertTrue(hasAnswer(restart, Prompts.CHANGELOG), "a content change still opens the changelog");
 		assertTrue(hasAnswer(restart, Prompts.TIMELINE), "kept files stay reachable beside the changelog");
+	}
+
+	@Test
+	void hotwireOpeningPromptCarriesHotwireTextAndNeverAcceptsOnClose() {
+		LiveModService.OpeningPrompt hotwire = new LiveModService.OpeningPrompt(
+				"Before you use Hotwire", List.of("Hotwire changes mods while the game is running.", "Report crashes."),
+				10, "I understand", () -> {});
+
+		Prompt prompt = Prompts
+				.hotwireOpening(hotwire.title(), hotwire.lines(), hotwire.waitSeconds(), hotwire.acceptText());
+
+		assertEquals(Prompt.Kind.TEXT, prompt.kind());
+		assertEquals("Before you use Hotwire", ((Prompt.Literal) prompt.title()).value());
+		assertEquals(4, prompt.body().size(), "lead, two Hotwire lines, outcome");
+		assertEquals(
+				"automodpack.hotwireOpening.lead", ((Prompt.Text) prompt.body().get(0).line()).key(),
+				"AutoModpack frames why Hotwire appears");
+		assertEquals(
+				new Prompt.Literal("Hotwire changes mods while the game is running."), prompt.body().get(1).line());
+		assertEquals(new Prompt.Literal("Report crashes."), prompt.body().get(2).line());
+		assertEquals("automodpack.hotwireOpening.outcome", ((Prompt.Text) prompt.body().get(3).line()).key());
+		assertEquals(Prompt.Tone.MUTED, prompt.body().get(3).tone());
+		assertEquals(10, prompt.enabledAfterSeconds());
+		assertEquals(Prompts.CANCEL, prompt.closeAnswer(), "Esc falls back instead of accepting");
+		assertTrue(hasLiteralAnswer(prompt, Prompts.HOTWIRE_ACCEPT), "I understand accepts Hotwire's prompt");
+		assertTrue(hasAnswerLabelKey(prompt, Prompts.CANCEL, "automodpack.cancel"));
+	}
+
+	@Test
+	void unacceptedHotwireWarningHasItsOwnRestartSummaryLine() {
+		Prompt restart = Prompts.restart(UpdateType.UPDATE, new Changelogs(), LiveLoadStatus.notAccepted(), false);
+
+		assertTrue(hasBodyKey(restart, "automodpack.restart.hotwireNotAccepted"));
+		assertFalse(hasBodyKey(restart, "automodpack.restart.hotwireBlocked"));
+		assertFalse(hasBodyKey(restart, "automodpack.restart.hotwireBlockedGeneric"));
+	}
+
+	private static boolean hasAnswerLabelKey(Prompt prompt, String answer, String key) {
+		return prompt.rows()
+				.stream()
+				.flatMap(row -> row.actions().stream())
+				.anyMatch(
+						action -> answer.equals(action.answer()) && action.label() instanceof Prompt.Text text
+								&& key.equals(text.key()));
+	}
+
+	private static boolean hasBodyKey(Prompt prompt, String key) {
+		return prompt.body()
+				.stream()
+				.anyMatch(paragraph -> paragraph.line() instanceof Prompt.Text text && key.equals(text.key()));
+	}
+
+	private static boolean hasLiteralAnswer(Prompt prompt, String answer) {
+		return prompt.rows()
+				.stream()
+				.flatMap(row -> row.actions().stream())
+				.anyMatch(action -> answer.equals(action.answer()) && action.label() instanceof Prompt.Literal);
 	}
 
 	private static boolean hasAnswer(Prompt prompt, String answer) {

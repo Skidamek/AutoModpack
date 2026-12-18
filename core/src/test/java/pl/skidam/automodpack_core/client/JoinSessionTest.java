@@ -89,6 +89,49 @@ class JoinSessionTest {
 	}
 
 	@Test
+	void stayConnectedJoinUpdateContinuesWithoutDisconnecting() throws Exception {
+		installed("v1");
+		ConnectionJsons.ConnectionInfo conn = connection("origin.example", "endpoint.example");
+		ConnectionStore.saveConnection(storage, PACK, conn);
+		SelectedModpackTarget next = pack(client, Map.of(FILE, "v2"));
+		fetcher.reply(fetched(next, conn, secret(), null));
+
+		JoinSession stayConnected = new JoinSession(
+				storage, client.loader, prompts, fetcher, (target, c, transport) -> new JoinSession.JoinUpdater() {
+					@Override
+					public PackSession.SilentOutcome processSilentUpdate() {
+						return PackSession.SilentOutcome.NEEDS_REVIEW;
+					}
+
+					@Override
+					public PackSession.UpdateOutcome processModpackUpdate(boolean showWaitingScreen) {
+						return PackSession.UpdateOutcome.APPLIED;
+					}
+
+					@Override
+					public CompletableFuture<JoinOutcome> processJoinUpdate(Runnable disconnectForRestart) {
+						if (transport != null) transport.close();
+						return CompletableFuture.completedFuture(JoinOutcome.CONTINUE);
+					}
+
+					@Override
+					public void attachAndSync() {}
+
+					@Override
+					public void cancelFromPlayer() {}
+
+					@Override
+					public void close() {
+						if (transport != null) transport.close();
+					}
+				});
+
+		JoinOutcome outcome = stayConnected.reconcile(conn, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		assertEquals(JoinOutcome.CONTINUE, outcome);
+		assertEquals(0, prompts.disconnects, "a live-loaded or non-restart join update stays connected");
+	}
+
+	@Test
 	void loginUpdateResponseWireByteCodesStayExact() {
 		assertEquals((byte) 0, JoinOutcome.CONTINUE.code());
 		assertEquals((byte) 1, JoinOutcome.UPDATE_REQUIRED.code());

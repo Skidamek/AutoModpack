@@ -40,6 +40,16 @@ public final class JoinAdapter {
 				.reconcile(connectionInfo, secret, requireAutoModpack, versionSync);
 	}
 
+	/** Starts the standard join update ladder after the client has already left the world (<=1.20.1 live-sync fallback). */
+	public static CompletableFuture<JoinOutcome> reconcileDisconnected(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			ClientStorage storage,
+			boolean requireAutoModpack) {
+		return new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(null))
+				.reconcile(connectionInfo, secret, requireAutoModpack, null);
+	}
+
 	/** Join-time fallback for AutoModpack server queries a proxy swallowed: the client self-checks against its stored connection to this origin. */
 	public static void selfCheck(JoinListener handler) {
 		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();

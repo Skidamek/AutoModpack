@@ -6,6 +6,7 @@ import java.util.Objects;
 public final class LoaderServices {
 	private static volatile ModpackLoaderService modpackLoader;
 	private static volatile LoadPlan loadPlan;
+	private static volatile LiveModService liveMods;
 
 	private LoaderServices() {}
 
@@ -26,6 +27,15 @@ public final class LoaderServices {
 	/** The installed loader, or null before the platform installs one: tests run without a loader. */
 	public static ModpackLoaderService modpackLoaderOrNull() {
 		return modpackLoader;
+	}
+
+	public static void installLiveMods(LiveModService service) {
+		liveMods = service;
+	}
+
+	/** The running game's live mod service, or null when it has none: no live-loading mod is installed. */
+	public static LiveModService liveModsOrNull() {
+		return liveMods;
 	}
 
 	/** Publishes this launch's plan. The projection loads once per launch, so a second publish is a bug and crashes. */

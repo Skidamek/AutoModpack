@@ -18,6 +18,10 @@ base {
 repositories {
 	mavenCentral()
 	maven("https://skidamek.github.io/maven/") { name = "Skidamek" }
+	exclusiveContent {
+		forRepository { maven("https://api.modrinth.com/maven") { name = "Modrinth" } }
+		filter { includeGroup("maven.modrinth") }
+	}
 }
 
 val nettyVersion = versionProperty("versionNetty")
@@ -28,6 +32,17 @@ val junitVersion = versionProperty("versionJunit")
 val mcholepunchVersion = versionProperty("versionMcholepunch")
 val tomlEditVersion = versionProperty("versionTomlEdit")
 val aircompressorVersion = versionProperty("versionAircompressor")
+val hotwireVersion = versionProperty("versionHotwire")
+
+val hotwireMod: Configuration by configurations.creating
+val hotwireApi = files(provider { zipTree(hotwireMod.singleFile).matching { include("META-INF/jars/hotwire-core.jar") }.singleFile })
+val serverJarLibs: Configuration by configurations.creating {
+	extendsFrom(configurations.implementation.get())
+	attributes {
+		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+		attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+	}
+}
 
 val deps =
 	listOf(
@@ -45,6 +60,7 @@ dependencies {
 
 	// minecraft/loaders uses these, so we cant just implement them because it wont resolve in gradle
 	deps.forEach { compileOnly(it) }
+	deps.forEach { serverJarLibs(it) }
 	deps.forEach { runtimeOnly(it) }
 	deps.forEach { testImplementation(it) }
 
@@ -55,6 +71,10 @@ dependencies {
 	// production code may name it - core derives and signs its own TLS certificate with the JDK.
 	testImplementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastleVersion")
 	testImplementation("org.junit.jupiter:junit-jupiter:$junitVersion")
+
+	hotwireMod("maven.modrinth:irenehotwire:$hotwireVersion")
+	compileOnly(hotwireApi)
+	testImplementation(hotwireApi)
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitVersion")
 }
 
@@ -62,7 +82,7 @@ java {
 	// leave it on java 17 to be compatible with older versions and we dont really need 21 there anyway
 	sourceCompatibility = JavaVersion.VERSION_17
 	targetCompatibility = JavaVersion.VERSION_17
-	toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+	toolchain.languageVersion.set(JavaLanguageVersion.of(25))
 	withSourcesJar()
 }
 
@@ -176,7 +196,7 @@ val bcMldsaClosure =
 // Configure the ShadowJar task
 tasks.named<ShadowJar>("shadowJar") {
 	archiveBaseName.set("automodpack-server")
-	configurations = listOf(project.configurations.compileClasspath.get())
+	configurations = listOf(serverJarLibs)
 	dependencies { exclude(dependency("org.bouncycastle:bcprov-jdk18on:.*")) }
 	from(bcMldsaClosure)
 	// Also rewrites Netty's optional BC hooks, which stay unused because TLS uses the JDK.

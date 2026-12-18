@@ -8,6 +8,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 /*? if >=1.21.6 {*/
@@ -17,7 +18,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import pl.skidam.automodpack.client.ClientConnections;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.screen.MessageScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
@@ -33,9 +34,6 @@ import pl.skidam.automodpack_core.text.L10n;
 /*? if >= 1.21.10 {*/
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
-/*?}*/
-/*? if >= 1.20.5 {*/
-import net.minecraft.client.multiplayer.TransferState;
 /*?}*/
 import net.minecraft.network.chat.Component;
 /*? if >= 1.19.2 {*/
@@ -136,6 +134,19 @@ final class AutoTestUiDriver {
 		return AutoTestTransport.ok();
 	}
 
+	/** Opens the chat input in a world, optionally prefilled with {@code text}. */
+	static String openChat(JsonObject req) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.level == null) return AutoTestTransport.err("not in a world");
+		String text = AutoTestTransport.optString(req, "text");
+		/*? if >= 1.21.9 {*/
+		ScreenImpl.setScreen(new ChatScreen(text, false));
+		/*?} else {*/
+		/*ScreenImpl.setScreen(new ChatScreen(text));
+		*//*?}*/
+		return AutoTestTransport.ok();
+	}
+
 	static String key(JsonObject req) {
 		Screen s = currentScreen();
 		if (s == null) return AutoTestTransport.err("no screen");
@@ -185,40 +196,17 @@ final class AutoTestUiDriver {
 	}
 
 	static String connect(JsonObject req) {
-		Minecraft c = Minecraft.getInstance();
 		String host = AutoTestTransport.optString(req, "host");
 		if (host.isBlank()) return AutoTestTransport.err("host is required");
 
-		ServerAddress address = ServerAddress.parseString(host);
 		ServerData serverData = new ServerData("AutoTest", host
 				/*? if >= 1.20.4 {*/, ServerData.Type.OTHER/*?} else {*//*, false*//*?}*/);
-		/*? if >= 1.20.5 {*/
-		ConnectScreen.startConnecting(new TitleScreen(), c, address, serverData, false, (TransferState) null);
-		/*?} else if >= 1.20.1 {*/
-		/*ConnectScreen.startConnecting(new TitleScreen(), c, address, serverData, false);
-		*//*?} else {*/
-		/*ConnectScreen.startConnecting(new TitleScreen(), c, address, serverData);
-		*//*?}*/
+		ClientConnections.connect(serverData, new TitleScreen());
 		return AutoTestTransport.ok();
 	}
 
 	static String disconnect() {
-		Minecraft minecraft = Minecraft.getInstance();
-		if (minecraft.level == null) {
-			ScreenImpl.setScreen(new TitleScreen());
-			return AutoTestTransport.ok();
-		}
-
-		/*? if >=1.21.6 {*/
-		minecraft.level.disconnect(translatable("multiplayer.status.quitting"));
-		minecraft.clearClientLevel(new GenericMessageScreen(translatable("multiplayer.disconnect.generic")));
-		ScreenImpl.setScreen(new TitleScreen());
-		/*?} else if >=1.21.1 {*/
-		/*minecraft.disconnect(new TitleScreen());
-		*//*?} else {*/
-		/*minecraft.level.disconnect();
-		minecraft.clearLevel(new TitleScreen());
-		*//*?}*/
+		ClientConnections.leaveWorld(new TitleScreen());
 		return AutoTestTransport.ok();
 	}
 
@@ -328,16 +316,6 @@ final class AutoTestUiDriver {
 		}
 		return revision;
 	}
-
-	/*? if >= 1.19.2 {*/
-	private static Component translatable(String key) {
-		return Component.translatable(key);
-	}
-	/*?} else {*/
-	/*private static TranslatableComponent translatable(String key) {
-		return new TranslatableComponent(key);
-	}
-	*//*?}*/
 
 	record GuiElements(List<GuiElement> all) {
 		GuiElement byId(int id) {

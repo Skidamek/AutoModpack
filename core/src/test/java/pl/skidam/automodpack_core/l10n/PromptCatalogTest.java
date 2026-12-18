@@ -96,7 +96,7 @@ class PromptCatalogTest {
 							new IOException("wrapped", cause), "automodpack.error.connection",
 							FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
 			Prompt.Text named = prompt.kind() == Prompt.Kind.FAILURE ? (Prompt.Text) prompt.body().get(0).line()
-					: prompt.title();
+					: (Prompt.Text) prompt.title();
 			shown.add(prompt.kind() + " " + named.key());
 		}
 		assertEquals(

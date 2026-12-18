@@ -314,7 +314,8 @@ public final class PackWorkspace {
 		StateHistory.CheckoutResult result = StateHistory.checkout(storage(), seq);
 		Changelogs changelogs = new Changelogs();
 		changelogs.replaceWith(result.changes());
-		if (!result.changes().changes().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
+		SessionUpdateState
+				.markNotLoaded(result.changes().changes().stream().map(ChangeSet.Change::logicalPath).toList());
 		return new RestoredState(result, changelogs);
 	}
 

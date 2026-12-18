@@ -41,6 +41,14 @@ public final class ScreenManager {
 		instance.restart(updateType, changelogs);
 	}
 
+	public static void restart(
+			UpdateType updateType,
+			Changelogs changelogs,
+			LiveLoadStatus liveLoad,
+			Runnable onContinue) {
+		instance.restart(updateType, changelogs, liveLoad, onContinue);
+	}
+
 	public static void completeWithoutRestart() {
 		instance.completeWithoutRestart();
 	}

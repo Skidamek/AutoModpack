@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 
 import pl.skidam.automodpack.client.SessionNoticeToasts;
+import pl.skidam.automodpack.networking.client.ClientLiveSync;
 import pl.skidam.automodpack_core.client.SessionUpdateState;
 
 /**
@@ -18,6 +19,7 @@ import pl.skidam.automodpack_core.client.SessionUpdateState;
 public class ClientPlayJoinMixin {
 	@Inject(method = "handleLogin", at = @At("RETURN"))
 	private void automodpack$worldEntered(CallbackInfo ci) {
+		ClientLiveSync.clear();
 		SessionUpdateState.worldEntered();
 		SessionNoticeToasts.announcePending();
 	}

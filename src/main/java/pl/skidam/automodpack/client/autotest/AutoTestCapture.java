@@ -5,6 +5,10 @@ import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.AbstractSelectionList;
+import net.minecraft.client.gui.components.ObjectSelectionList;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 
@@ -91,6 +95,11 @@ final class AutoTestCapture {
 		o.add("buttons", elementsJson(elements.buttons(), ours));
 		o.add("textFields", elementsJson(elements.textFields(), ours));
 		o.add("other", elementsJson(elements.other(), ours));
+		JsonArray entries = new JsonArray();
+		if (s != null) {
+			for (GuiEventListener child : s.children()) listEntries(child, entries);
+		}
+		o.add("listEntries", entries);
 		JsonArray toasts = new JsonArray();
 		for (Shown toast : toasts()) {
 			JsonObject shown = new JsonObject();
@@ -100,6 +109,18 @@ final class AutoTestCapture {
 		}
 		o.add("toasts", toasts);
 		return o;
+	}
+
+	/** Rows of other mods' selection lists (Mod Menu's mod list), by the text they narrate; rows are not widgets. */
+	private static void listEntries(GuiEventListener listener, JsonArray entries) {
+		if (listener instanceof AbstractSelectionList<?> list) {
+			for (Object entry : list.children()) {
+				if (entry instanceof ObjectSelectionList.Entry<?> row) entries.add(row.getNarration().getString());
+			}
+			return;
+		}
+		if (listener instanceof Screen || !(listener instanceof ContainerEventHandler container)) return;
+		for (GuiEventListener child : container.children()) listEntries(child, entries);
 	}
 
 	private static JsonArray elementsJson(List<AutoTestUiDriver.GuiElement> elements, boolean measureLabels) {

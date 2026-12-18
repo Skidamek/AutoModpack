@@ -21,6 +21,7 @@ import net.minecraft.network.protocol.PacketFlow;
 *//*?}*/
 
 import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
+import pl.skidam.automodpack.networking.content.LiveSyncPayload;
 /*?} else {*/
 /*import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 *//*?}*/
@@ -43,6 +44,7 @@ public class ClientboundCustomPayloadCodecMixin {
 			Operation<StreamCodec<?, ?>> original) {
 		List<CustomPacketPayload.TypeAndCodec<?, ?>> all = new ArrayList<>(codecs);
 		all.add(ConfigConnectPayload.codec(MAX_PAYLOAD_SIZE));
+		all.add(LiveSyncPayload.codec(MAX_PAYLOAD_SIZE));
 		return original.call(fallback, all /*? if neoforge {*/ /*, protocol, flow *//*?}*/);
 	}
 	/*?}*/

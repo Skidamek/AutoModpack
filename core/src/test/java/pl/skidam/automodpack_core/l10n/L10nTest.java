@@ -117,7 +117,7 @@ class L10nTest {
 	private static final Set<String> NOT_LANG_KEYS = Set.of(
 			"automodpack.autotest.amVersion", "automodpack.autotest.fastTimers", "automodpack.autotest.gamedir",
 			"automodpack.autotest.port", "automodpack.autotest.render", "automodpack.autotest.token",
-			"automodpack.autotest.wireContract", "automodpack.data.root");
+			"automodpack.autotest.wireContract", "automodpack.data.root", "automodpack.hotwire");
 
 	@Test
 	void everyBundledLocaleMirrorsTheEnglishKeysAndPlaceholderArity() throws IOException {

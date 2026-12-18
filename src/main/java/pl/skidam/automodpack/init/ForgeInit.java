@@ -9,6 +9,7 @@ import pl.skidam.automodpack_core.env.Environment;
 
 /*? if forge {*/
 /*import pl.skidam.automodpack.client.ForgeClientConfig;
+import pl.skidam.automodpack.client.HotwireLiveMods;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.modpack.Commands;
 import pl.skidam.automodpack_core.screen.ScreenManager;
@@ -35,6 +36,7 @@ public class ForgeInit {
 			Common.serverInit();
 		} else {
 			ScreenManager.install(new ScreenImpl());
+			HotwireLiveMods.installIfPresent();
 			ForgeClientConfig.register();
 		}
 

@@ -145,4 +145,27 @@ public final class WireJsons {
 			return ConfigTools.parse(json, ConnectFields.class);
 		}
 	}
+
+	/**
+	 * Play-state notice that a generation is published: {@code contentToken} lets an up-to-date client stop without a
+	 * request, {@code force} asks a client that is behind to update now, and {@code reconfigure} says whether it does so
+	 * through the configuration phase or by rejoining.
+	 */
+	public static class LiveSyncFields {
+		public int contract = WIRE_CONTRACT_VERSION;
+		public String contentToken;
+		public boolean force;
+		public boolean reconfigure;
+		public ConnectFields connect;
+
+		public LiveSyncFields() {}
+
+		public String toJson() {
+			return ConfigTools.COMPACT.toJson(this);
+		}
+
+		public static LiveSyncFields fromJson(String json) {
+			return ConfigTools.parse(json, LiveSyncFields.class);
+		}
+	}
 }

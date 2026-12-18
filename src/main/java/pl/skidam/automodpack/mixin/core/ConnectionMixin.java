@@ -1,5 +1,7 @@
 package pl.skidam.automodpack.mixin.core;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 
@@ -13,6 +15,9 @@ public abstract class ConnectionMixin implements ModdedClientFlag {
 	@Unique
 	private volatile Boolean automodpack$hasAutoModpack;
 
+	@Unique
+	private final AtomicBoolean automodpack$pendingConfigSync = new AtomicBoolean();
+
 	@Override
 	public Boolean automodpack$hasAutoModpack() {
 		return automodpack$hasAutoModpack;
@@ -21,5 +26,15 @@ public abstract class ConnectionMixin implements ModdedClientFlag {
 	@Override
 	public void automodpack$setHasAutoModpack(boolean hasAutoModpack) {
 		automodpack$hasAutoModpack = hasAutoModpack;
+	}
+
+	@Override
+	public boolean automodpack$consumePendingConfigSync() {
+		return automodpack$pendingConfigSync.getAndSet(false);
+	}
+
+	@Override
+	public void automodpack$setPendingConfigSync(boolean pending) {
+		automodpack$pendingConfigSync.set(pending);
 	}
 }

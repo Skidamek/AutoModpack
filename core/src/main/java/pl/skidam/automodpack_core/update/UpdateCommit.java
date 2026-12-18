@@ -77,6 +77,7 @@ public final class UpdateCommit {
 	private final Probe probe;
 	private final ForceProfile.Check forceProfile;
 	private BooleanSupplier gameRunning = Environment::gameStarted;
+	private Runnable beforeProjection = () -> {};
 	private FileCache fileCache;
 	private ValidatedSources validatedSources;
 	/** The live state captured before the first write; null when resuming after LIVE_APPLIED. */
@@ -260,6 +261,12 @@ public final class UpdateCommit {
 	/** Overrides whether a game process is running on what it loaded at launch; by default the process phase answers. */
 	public UpdateCommit gameRunning(boolean running) {
 		this.gameRunning = () -> running;
+		return this;
+	}
+
+	/** Runs once a fresh commit wrote every file outside the projection and before it touches a projection jar. */
+	public UpdateCommit beforeProjection(Runnable hook) {
+		this.beforeProjection = Objects.requireNonNull(hook, "hook");
 		return this;
 	}
 
@@ -600,6 +607,11 @@ public final class UpdateCommit {
 			// A journal of an older version proved its publication only by these directories; LIVE_APPLIED is durable now.
 			PublicationSweep.settleLegacyDirectories(storage);
 			WorkStatus.phase(WorkStatus.Phase.FINISHING);
+			if (!published) {
+				Runnable hook = beforeProjection;
+				beforeProjection = () -> {};
+				hook.run();
+			}
 			List<Lock> held = writeProjection(transaction, current, resolved, List.of());
 			if (!held.isEmpty()) return held;
 		}

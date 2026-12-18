@@ -18,7 +18,7 @@ import java.util.Set;
  */
 public record Prompt(
 		Kind kind,
-		Text title,
+		Line title,
 		Tone titleTone,
 		List<Header> headers,
 		List<Paragraph> body,

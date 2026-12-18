@@ -24,6 +24,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
@@ -223,8 +224,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		if (VersionSwitchNotice.of(preview.restartReasons()) != VersionSwitchNotice.MANUAL || versionSwitch.isEmpty()) {
 			lines.add(blankLine());
 			lines.add(switch (preview.restartDemand()) {
-				case REQUIRED ->
-					VersionedText.text("automodpack.summary.restartRequired").withStyle(ChatFormatting.YELLOW);
+				case REQUIRED -> VersionedText.text(
+						mayLoadLive(preview) ? "automodpack.summary.restartMaybe"
+								: "automodpack.summary.restartRequired")
+						.withStyle(ChatFormatting.YELLOW);
 				case OFFERED ->
 					VersionedText.text("automodpack.summary.restartOffered").withStyle(ChatFormatting.YELLOW);
 				case NONE -> VersionedText.text("automodpack.summary.noRestart").withStyle(ChatFormatting.GREEN);
@@ -236,6 +239,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			lines.add(VersionedText.text("automodpack.patchNotes.latest").withStyle(ChatFormatting.GRAY));
 		}
 		return lines;
+	}
+
+	private static boolean mayLoadLive(UpdatePreview preview) {
+		return LoaderServices.liveModsOrNull() != null && preview.plan().changesModsLive();
 	}
 
 	private void continueUpdate() {

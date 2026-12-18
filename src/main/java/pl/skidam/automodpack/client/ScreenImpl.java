@@ -33,6 +33,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
+import pl.skidam.automodpack_core.screen.LiveLoadStatus;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.Prompts;
@@ -75,8 +76,18 @@ public class ScreenImpl implements ScreenService {
 
 	@Override
 	public void restart(UpdateType updateType, Changelogs changelogs) {
+		restart(updateType, changelogs, LiveLoadStatus.UNAVAILABLE, null);
+	}
+
+	@Override
+	public void restart(
+			UpdateType updateType,
+			Changelogs changelogs,
+			LiveLoadStatus liveLoad,
+			Runnable onContinue) {
 		ATTENTION.commitSuccessor();
-		executeOnClient(() -> setScreen(new MessageScreen.Restart(Prompts.restart(updateType, changelogs), changelogs)));
+		executeOnClient(() -> setScreen(new MessageScreen.Restart(
+				Prompts.restart(updateType, changelogs, liveLoad, onContinue != null), changelogs, onContinue)));
 	}
 
 	@Override

@@ -4,13 +4,16 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
@@ -22,6 +25,8 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.loader.ImplStore;
+import pl.skidam.automodpack_core.loader.LiveModService;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -33,6 +38,7 @@ import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.LiveLoadStatus;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
@@ -150,6 +156,22 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	private boolean archiveLocalMods;
 	private Boolean launchConsent;
 	private Review current;
+	private volatile JoinContinuation joinContinuation;
+
+	private record JoinContinuation(
+			CompletableFuture<JoinOutcome> future,
+			Runnable disconnectForRestart,
+			AtomicBoolean settled) {
+		JoinContinuation(CompletableFuture<JoinOutcome> future, Runnable disconnectForRestart) {
+			this(future, disconnectForRestart, new AtomicBoolean());
+		}
+
+		void finish(JoinOutcome outcome, boolean disconnect) {
+			if (!settled.compareAndSet(false, true)) return;
+			if (disconnect && disconnectForRestart != null) disconnectForRestart.run();
+			future.complete(outcome);
+		}
+	}
 
 	PackSession(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target,
 			ConnectionJsons.ConnectionInfo connection, PackTransport transport, String storedModpackId,
@@ -185,7 +207,85 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		CancelOutcome outcome = cancel();
 		if (outcome == CancelOutcome.IGNORED) return;
 		LOGGER.info("Modpack update cancelled by the player");
+		finishJoin(JoinOutcome.JOIN_CANCELLED, true);
 		if (outcome == CancelOutcome.CANCELLED_REVIEW) close();
+	}
+
+	@Override
+	public CompletableFuture<JoinOutcome> processJoinUpdate(Runnable disconnectForRestart) {
+		CompletableFuture<JoinOutcome> future = new CompletableFuture<>();
+		this.joinContinuation = new JoinContinuation(future, disconnectForRestart);
+		processModpackUpdate(true);
+		return future;
+	}
+
+	/** Ends the held join once; the summary screen takes it over when its Continue enters the world. */
+	private void finishJoin(JoinOutcome outcome, boolean disconnect) {
+		JoinContinuation continuation = joinContinuation;
+		if (continuation != null) continuation.finish(outcome, disconnect);
+	}
+
+	/** What a play-state update did: whether it applied in place, whether a restart still owes part of it, and its changes. */
+	public record InPlay(boolean applied, boolean restartNeeded, ChangeSet changes) {}
+
+	/**
+	 * Applies a play-state update in place when the player cannot notice it: an installed pack, the launch's trust
+	 * gates, and every changed path either a pack mod the live mod service loads or a pack the game does not show. Any
+	 * other update is left for the update stage; the returned changes describe it either way.
+	 */
+	public InPlay applyInPlay() {
+		ChangeSet changes = ChangeSet.empty();
+		try {
+			apply.requireLiveConnection();
+			if (!new ClientGenerationStore(storage).hasLocalState(apply.target().manifest().modpackId())
+					|| storage.activePointer() == null
+					|| !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) {
+				return new InPlay(false, false, changes);
+			}
+			apply.startSourceFetch();
+			// Trust and noticeability are decided before any byte is fetched.
+			ModpackApply.Prepared preview = apply
+					.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, false, false);
+			changes = preview.plan().consequences();
+			if (!preview.plan().conflicts().isEmpty()
+					|| ApplyPolicy.hasFatalVersionSwitch(preview.plan().restartReasons())
+					|| !allowsUnverified(preview, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT)) {
+				return new InPlay(false, false, changes);
+			}
+			ActivePacks packs = ActivePacks.read(storage.gameDirectory());
+			Set<String> unnoticed = new LinkedHashSet<>();
+			for (String path : preview.plan().changedPaths()) {
+				if (packs.unnoticed(path)) unnoticed.add(path);
+			}
+			LiveModService service = LoaderServices.liveModsOrNull();
+			boolean modsLive = LiveLoad.mayLoad(preview.plan(), service) && service.refusal().isEmpty()
+					&& service.openingPrompt() == null;
+			if (!modsLive && unnoticed.size() < preview.plan().changedPaths().size()) {
+				return new InPlay(false, false, changes);
+			}
+			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, true);
+			LiveLoad live = modsLive ? LiveLoad.plan(storage, prepared.plan(), service) : LiveLoad.NONE;
+			Set<String> remaining = new LinkedHashSet<>(prepared.plan().changedPaths());
+			remaining.removeAll(unnoticed);
+			remaining.removeAll(live.handledPaths());
+			if (live.isRefused()
+					|| ApplyPolicy.inGameRestartPlan(InstallKind.INSTALLED, prepared.plan().restartReasons(), remaining)
+							.demand() != RestartDemand.NONE) {
+				return new InPlay(false, false, changes);
+			}
+			Outcome outcome = runCommit(
+					hook -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE), hook), UpdateType.UPDATE,
+					e -> true, Commit.inPlay(live, unnoticed));
+			boolean applied = outcome.result() == Result.NO_RESTART || outcome.result() == Result.RESTART_ASKED
+					|| outcome.result() == Result.DEFERRED;
+			return new InPlay(applied, applied && outcome.result() != Result.NO_RESTART, changes);
+		} catch (Exception e) {
+			LOGGER.warn("The update could not apply in play; the player is told it is ready", e);
+			return new InPlay(false, false, changes);
+		} finally {
+			// Play state owns the screen: only the apply session closes, never ScreenManager.restore().
+			apply.close();
+		}
 	}
 
 	public void attachAndSync() {
@@ -306,6 +406,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				apply.cancelBackgroundPrefetch();
 				cancelReview();
 				detachOnDeclinedUpdate();
+				finishJoin(JoinOutcome.JOIN_CANCELLED, true);
 				close();
 			};
 			UpdateOutcome outcome = confirm(prepared, prepared.modpackName(), continueAction, cancelAction)
@@ -323,13 +424,28 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	private UpdateOutcome applyApproved(ModpackApply.Prepared prepared) {
 		if (isCancelledByPlayer()) {
+			finishJoin(JoinOutcome.JOIN_CANCELLED, true);
 			close();
 			return UpdateOutcome.INCOMPLETE;
 		}
 		try {
+			if (!LiveLoad.mayLoad(prepared.plan(), LoaderServices.liveModsOrNull()) && ApplyPolicy
+					.inGameRestartPlan(
+							prepared.installKind(), prepared.plan().restartReasons(), prepared.plan().changedPaths())
+					.demand() == RestartDemand.REQUIRED) {
+				// A restart is owed whatever happens, so the server slot is not held through the download.
+				finishJoin(JoinOutcome.UPDATE_REQUIRED, true);
+			}
+			boolean joining = joinContinuation != null;
 			long start = System.currentTimeMillis();
 			Outcome outcome = commitApproved(prepared, UpdateType.UPDATE, this::abortedByPlayer);
-			if (outcome.result() == Result.NO_RESTART) completeWithoutRestart(outcome.applied());
+			if (outcome.result() == Result.NO_RESTART) {
+				if (joining) ScreenManager.restore();
+				else completeWithoutRestart(outcome.applied());
+				finishJoin(JoinOutcome.CONTINUE, false);
+			} else {
+				finishJoin(JoinOutcome.UPDATE_REQUIRED, true);
+			}
 			if (outcome.result() == Result.DEFERRED || outcome.result() == Result.FAILED) {
 				return UpdateOutcome.INCOMPLETE;
 			}
@@ -383,8 +499,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				}
 			}
 			Outcome outcome = runCommit(
-					() -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE)), true, UpdateType.UPDATE,
-					e -> false);
+					hook -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE), hook), UpdateType.UPDATE,
+					e -> false, Commit.SILENT_CORRECTION);
 			if (outcome.result() != Result.NO_RESTART) return SilentOutcome.UPDATING;
 			LOGGER.info("Committed the modpack without an update screen");
 			return SilentOutcome.CONTINUE;
@@ -613,6 +729,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		synchronized (this) {
 			current = null;
 		}
+		finishJoin(JoinOutcome.UPDATE_REQUIRED, true);
 		apply.close();
 		ScreenManager.restore();
 	}
@@ -720,29 +837,87 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			UpdateType deferredRestart,
 			Predicate<Throwable> quiet) {
 		WorkStatus.phase(WorkStatus.Phase.APPLYING);
-		return runCommit(() -> apply.apply(approved), false, deferredRestart, quiet);
+		LiveLoad live = LiveLoad.plan(storage, approved.plan(), LoaderServices.liveModsOrNull());
+		return runCommit(hook -> apply.apply(approved, hook), deferredRestart, quiet, Commit.reviewed(live));
 	}
 
-	private Outcome runCommit(
-			Callable<ModpackApply.Applied> call,
-			boolean silentCorrection,
-			UpdateType deferredRestart,
-			Predicate<Throwable> quiet) {
+	/**
+	 * How one commit ends: a join's silent correction keeps only a required restart, a reviewed change shows the
+	 * restart screen or the live-load summary, and an in-play change shows nothing. {@code unnoticed} are the paths
+	 * that take effect without a restart because the game does not show them.
+	 */
+	private record Commit(boolean silentCorrection, boolean showsScreen, LiveLoad live, Set<String> unnoticed) {
+		static final Commit SILENT_CORRECTION = new Commit(true, true, LiveLoad.NONE, Set.of());
+
+		static Commit reviewed(LiveLoad live) {
+			return new Commit(false, true, live, Set.of());
+		}
+
+		static Commit inPlay(LiveLoad live, Set<String> unnoticed) {
+			return new Commit(false, false, live, Set.copyOf(unnoticed));
+		}
+	}
+
+	@FunctionalInterface
+	private interface CommitCall {
+		ModpackApply.Applied run(Runnable beforeProjection) throws Exception;
+	}
+
+	private Outcome runCommit(CommitCall call, UpdateType deferredRestart, Predicate<Throwable> quiet, Commit commit) {
+		Set<String> handled = new LinkedHashSet<>(commit.unnoticed());
 		try {
-			ModpackApply.Applied applied = call.call();
-			ApplyPolicy.RestartPlan restart = restartPlan(applied, silentCorrection);
-			if (restart.demand() == RestartDemand.NONE) return new Outcome(Result.NO_RESTART, applied);
-			if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) {
-				SessionUpdateState.markAppliedContentNotLoaded();
+			ModpackApply.Applied applied;
+			try {
+				// Between the commit's two stages: arriving mods start with the pack's configs on disk, and the leaving
+				// jars are turned off before the commit replaces them.
+				applied = call.run(commit.live()::apply);
+			} catch (Exception | Error e) {
+				if (commit.live().loaded() && !(e instanceof UpdateDeferredException)) RunningMods.lose();
+				throw e;
+			} finally {
+				if (commit.live().loaded()) handled.addAll(commit.live().handledPaths());
 			}
-			LOGGER.info(
-					"Update applied with in-game restart demand {}; asking the player to restart", restart.demand());
-			LOGGER.info("Restart required because: {}", applied.restartReasons());
-			ScreenManager.restart(restart.type(), applied.changelogs());
-			return new Outcome(Result.RESTART_ASKED, applied);
+			ApplyPolicy.RestartPlan restart = restartPlan(applied, commit.silentCorrection(), handled);
+			Set<String> notLoaded = new LinkedHashSet<>(applied.changelogs().changedOrRemovedPaths());
+			notLoaded.removeAll(handled);
+			SessionUpdateState.markNotLoaded(notLoaded);
+			LiveLoadStatus liveStatus = commit.live().status(restart.demand());
+			if (restart.demand() == RestartDemand.NONE && liveStatus.kind() != LiveLoadStatus.Kind.LOADED) {
+				return new Outcome(Result.NO_RESTART, applied);
+			}
+			if (commit.showsScreen()) {
+				Runnable onContinue = null;
+				if (restart.demand() == RestartDemand.NONE) {
+					// The summary's Continue now owns the held join: it enters the world without a reconnect.
+					JoinContinuation continuation = joinContinuation;
+					joinContinuation = null;
+					if (continuation != null) {
+						onContinue = () -> {
+							ScreenManager.restore();
+							continuation.finish(JoinOutcome.CONTINUE, false);
+						};
+					}
+				} else {
+					LOGGER.info(
+							"Update applied with in-game restart demand {}; asking the player to restart",
+							restart.demand());
+					LOGGER.info("Restart required because: {}", applied.restartReasons());
+				}
+				ScreenManager.restart(restart.type(), applied.changelogs(), liveStatus, onContinue);
+			}
+			return new Outcome(
+					restart.demand() == RestartDemand.NONE && !commit.showsScreen() ? Result.NO_RESTART
+							: Result.RESTART_ASKED,
+					applied);
 		} catch (UpdateDeferredException e) {
 			UpdateRecovery.handoffToHelper(e);
-			if (!quiet.test(e)) new ReLauncher(deferredRestart, apply.lastChangelogs()).restart(false);
+			Changelogs changelogs = apply.lastChangelogs();
+			if (changelogs != null) {
+				Set<String> notLoaded = new LinkedHashSet<>(changelogs.changedOrRemovedPaths());
+				notLoaded.removeAll(handled);
+				SessionUpdateState.markNotLoaded(notLoaded);
+			}
+			if (!quiet.test(e)) new ReLauncher(deferredRestart, changelogs).restart(false);
 			return new Outcome(Result.DEFERRED, null);
 		} catch (MissingGenerationContentException e) {
 			try {
@@ -810,8 +985,18 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	/** The in-game restart plan; a silent correction keeps only a required restart. */
 	ApplyPolicy.RestartPlan restartPlan(ModpackApply.Applied applied, boolean silentCorrection) {
-		ApplyPolicy.RestartPlan inGame = ApplyPolicy.inGameRestartPlan(
-				applied.installKind(), applied.restartReasons(), applied.changelogs().changedOrRemovedPaths());
+		return restartPlan(applied, silentCorrection, Set.of());
+	}
+
+	/** The in-game restart plan; mod paths a live apply handled need no restart, so only the rest counts. */
+	ApplyPolicy.RestartPlan restartPlan(
+			ModpackApply.Applied applied,
+			boolean silentCorrection,
+			Set<String> handledPaths) {
+		Set<String> changed = new LinkedHashSet<>(applied.changelogs().changedOrRemovedPaths());
+		changed.removeAll(handledPaths);
+		ApplyPolicy.RestartPlan inGame = ApplyPolicy
+				.inGameRestartPlan(applied.installKind(), applied.restartReasons(), changed);
 		if (inGame.demand() == RestartDemand.NONE) updateLoopDetector.clear();
 		return !silentCorrection || inGame.demand() == RestartDemand.REQUIRED ? inGame
 				: ApplyPolicy.silentCorrectionRestart(inGame);
@@ -1054,11 +1239,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	static void completeWithoutRestart(ModpackApply.Applied applied) {
-		if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
 		ScreenManager.completeWithoutRestart();
 	}
 
 	private static void markNotLoaded(ModpackApply.Applied applied) {
-		if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
+		SessionUpdateState.markNotLoaded(applied.changelogs().changedOrRemovedPaths());
 	}
 }

@@ -47,6 +47,91 @@ public class ConnectS2CPacket {
 	private static final ExecutorService LOGIN_WORK = Executors
 			.newSingleThreadExecutor(Threads.daemon("AutoModpack Login #%d"));
 
+	public static ExecutorService loginExecutor() {
+		return LOGIN_WORK;
+	}
+
+	/** Result of building a connect payload for login, configuration sync, or play live-sync. */
+	public record PreparedConnect(WireJsons.ConnectFields fields, Component rejectReason) {
+		public static PreparedConnect ok(WireJsons.ConnectFields fields) {
+			return new PreparedConnect(fields, null);
+		}
+
+		public static PreparedConnect rejected(Component reason) {
+			return new PreparedConnect(null, reason);
+		}
+	}
+
+	/** Builds the server's {@link WireJsons.ConnectFields} for {@code profile}, issuing a fresh download secret when enabled. */
+	public static PreparedConnect prepareConnect(GameProfile profile, String playerName) {
+		boolean generating = Hosting.executor().isGenerating();
+		// A required pack mid-publish would hand out the previous generation to a server whose mods may already differ.
+		if (generating && ServerConfigStore.current().requireAutoModpack) {
+			return PreparedConnect.rejected(
+					VersionedText.literal("AutoModpack is generating modpack. Please wait a moment and try again."));
+		}
+
+		WireJsons.RouteFields route = null;
+		Secrets.Secret secret = null;
+		if (!generating && !nothingToServeHere()) {
+			if (ServerConfigStore.current().connectionMode == ModpackConnectionMode.HOLEPUNCH
+					&& !ServerHolepunchBridge.isRegistered()) {
+				LOGGER.error(
+						"Modpack hosting is unavailable; rejecting {} instead of advertising an unreachable endpoint",
+						playerName);
+				return PreparedConnect.rejected(
+						VersionedText.literal(
+								"AutoModpack modpack hosting is unavailable on the server. Ask the admin to check the server log and try again later."));
+			}
+			if (ServerConfigStore.current().validateSecrets) {
+				secret = Secrets.generateSecret();
+				SecretsStore.saveHostSecret(GameHelpers.getPlayerUUID(profile).toString(), secret, playerName);
+			}
+			route = WireJsons.RouteFields.fromServerConfig(ServerConfigStore.current());
+		}
+
+		WireJsons.ConnectFields connect = new WireJsons.ConnectFields();
+		HostAdvertisement.describeConnect(connect);
+		connect.route = route;
+		connect.secret = secret;
+		return PreparedConnect.ok(connect);
+	}
+
+	/** Evaluates a client's {@link JoinOutcome} for login or configuration sync; returns a disconnect reason or null to continue. */
+	public static Component evaluateOutcome(String playerName, JoinOutcome outcome) {
+		return switch (outcome) {
+			case CONTINUE -> {
+				LOGGER.debug("{} is joining", playerName);
+				yield null;
+			}
+			case CONTRACT_MISMATCH -> {
+				if (modpackRequired()) yield versionMismatchReason();
+				LOGGER.info(
+						"{} runs an AutoModpack version that cannot sync with this server; joining without the modpack",
+						playerName);
+				yield null;
+			}
+			case LOADER_MISMATCH -> VersionedText.literal(
+					"This server does not accept your mod loader. Join with " + Environment.current().loader() + ".");
+			case CLIENT_REJECTED -> {
+				LOGGER.warn(
+						"{} refused this server's certificate: it does not match the fingerprint pinned on their client. Current server certificate fingerprint: {}.",
+						playerName, Hosting.server().getCertificateFingerprint());
+				yield null;
+			}
+			case HOST_ERROR -> {
+				LOGGER.warn(
+						"{} could not sync from this server's AutoModpack endpoint. Verify advertisedEndpointHost and advertisedEndpointPort, including any proxy or external routing configuration.",
+						playerName);
+				yield null;
+			}
+			default -> {
+				LOGGER.info("{} left the join: {}", playerName, outcome);
+				yield null;
+			}
+		};
+	}
+
 	public static void sendOnReady(
 			ServerLoginPacketListenerImpl handler,
 			MinecraftServer server,
@@ -103,42 +188,13 @@ public class ConnectS2CPacket {
 			ServerLoginNetworkAddon addon,
 			GameProfile profile,
 			String playerName) {
-		boolean generating = Hosting.executor().isGenerating();
-		// A required pack mid-publish would hand out the previous generation to a server whose mods may already differ.
-		if (generating && ServerConfigStore.current().requireAutoModpack) {
-			disconnect(
-					handler,
-					VersionedText.literal("AutoModpack is generating modpack. Please wait a moment and try again."));
+		PreparedConnect prepared = prepareConnect(profile, playerName);
+		if (prepared.rejectReason() != null) {
+			disconnect(handler, prepared.rejectReason());
 			return;
 		}
-
-		WireJsons.RouteFields route = null;
-		Secrets.Secret secret = null;
-		if (!generating && !nothingToServeHere()) {
-			if (ServerConfigStore.current().connectionMode == ModpackConnectionMode.HOLEPUNCH
-					&& !ServerHolepunchBridge.isRegistered()) {
-				LOGGER.error(
-						"Modpack hosting is unavailable; rejecting {} instead of advertising an unreachable endpoint",
-						playerName);
-				disconnect(
-						handler, VersionedText.literal(
-								"AutoModpack modpack hosting is unavailable on the server. Ask the admin to check the server log and try again later."));
-				return;
-			}
-			if (ServerConfigStore.current().validateSecrets) {
-				secret = Secrets.generateSecret();
-				SecretsStore.saveHostSecret(GameHelpers.getPlayerUUID(profile).toString(), secret, playerName);
-			}
-			route = WireJsons.RouteFields.fromServerConfig(ServerConfigStore.current());
-		}
-
-		WireJsons.ConnectFields connect = new WireJsons.ConnectFields();
-		HostAdvertisement.describeConnect(connect);
-		connect.route = route;
-		connect.secret = secret;
-
 		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-		buf.writeUtf(connect.toJson(), Short.MAX_VALUE);
+		buf.writeUtf(prepared.fields().toJson(), Short.MAX_VALUE);
 		addon.sendQuery(LoginChannel.CONNECT, buf);
 	}
 
@@ -195,29 +251,8 @@ public class ConnectS2CPacket {
 
 			// The client ends every join it does not take itself, with its own screen; only the requireAutoModpack and loader gates kick here.
 			JoinOutcome outcome = JoinOutcome.fromCode(buf.readByte());
-			switch (outcome) {
-				case CONTINUE -> LOGGER.debug("{} is joining", playerName);
-				case CONTRACT_MISMATCH -> {
-					if (modpackRequired()) disconnect(handler, versionMismatchReason());
-					else {
-						LOGGER.info(
-								"{} runs an AutoModpack version that cannot sync with this server; joining without the modpack",
-								playerName);
-					}
-				}
-				case LOADER_MISMATCH -> disconnect(
-						handler,
-						VersionedText.literal(
-								"This server does not accept your mod loader. Join with "
-										+ Environment.current().loader() + "."));
-				case CLIENT_REJECTED -> LOGGER.warn(
-						"{} refused this server's certificate: it does not match the fingerprint pinned on their client. Current server certificate fingerprint: {}.",
-						playerName, Hosting.server().getCertificateFingerprint());
-				case HOST_ERROR -> LOGGER.warn(
-						"{} could not sync from this server's AutoModpack endpoint. Verify advertisedEndpointHost and advertisedEndpointPort, including any proxy or external routing configuration.",
-						playerName);
-				default -> LOGGER.info("{} left the join: {}", playerName, outcome);
-			}
+			Component reason = evaluateOutcome(playerName, outcome);
+			if (reason != null) disconnect(handler, reason);
 		} catch (Exception e) {
 			LOGGER.error("Error while handling AutoModpack connect response", e);
 			disconnect(

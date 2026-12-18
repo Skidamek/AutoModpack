@@ -6,4 +6,8 @@ public interface ModdedClientFlag {
 	Boolean automodpack$hasAutoModpack();
 
 	void automodpack$setHasAutoModpack(boolean hasAutoModpack);
+
+	boolean automodpack$consumePendingConfigSync();
+
+	void automodpack$setPendingConfigSync(boolean pending);
 }

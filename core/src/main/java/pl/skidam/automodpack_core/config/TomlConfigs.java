@@ -230,9 +230,22 @@ public final class TomlConfigs {
 					"mod ids that keep loading from this instance's own mods folder", (c, v) -> c.pinnedModIds = v,
 					c -> c.pinnedModIds, values -> new ArrayList<>(PinnedMods.normalize(values))));
 
+	/**
+	 * Read like any field, but kept out of the schema: a fresh {@code server.toml} never shows them, and a save writes
+	 * one only when the document already has it or it is set.
+	 */
+	private static final List<Row<ServerConfigFieldsV3>> SERVER_HIDDEN_FIELDS = List.of(
+			new Row<>(
+					null, "force-update-by-rejoin", null, null, NO_LEGACY,
+					(c, r) -> c.forceUpdateByRejoin = r.bool("force-update-by-rejoin", c.forceUpdateByRejoin),
+					(c, existing) -> c.forceUpdateByRejoin || hasKey(existing, "force-update-by-rejoin")
+							? TomlValue.bool(c.forceUpdateByRejoin)
+							: null,
+					null, null));
+	private static final List<Row<ServerConfigFieldsV3>> SERVER_ROWS = concat(SERVER_FIELDS, SERVER_HIDDEN_FIELDS);
 	private static final TomlSchema SERVER_SCHEMA = schema(SERVER_FIELDS);
 	private static final TomlSchema CLIENT_SCHEMA = schema(CLIENT_FIELDS);
-	private static final Kind<ServerConfigFieldsV3> SERVER = new Kind<>(SERVER_FIELDS, SERVER_SCHEMA, () -> {
+	private static final Kind<ServerConfigFieldsV3> SERVER = new Kind<>(SERVER_ROWS, SERVER_SCHEMA, () -> {
 		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
 		config.modpack = new ModpackFields();
 		return config;
@@ -621,6 +634,12 @@ public final class TomlConfigs {
 		trimmed = trimmed.replace('\\', '/');
 		while (trimmed.startsWith("/")) trimmed = trimmed.substring(1);
 		return trimmed;
+	}
+
+	private static <T> List<T> concat(List<T> first, List<T> second) {
+		List<T> all = new ArrayList<>(first);
+		all.addAll(second);
+		return List.copyOf(all);
 	}
 
 	private static List<String> camel(String camelCase) {

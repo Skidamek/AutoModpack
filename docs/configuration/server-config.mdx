@@ -14,6 +14,8 @@ After an edit, run `/automodpack config reload`. Most settings apply right away,
 | `self-updater` | `false` | Updates AutoModpack on the server from Modrinth when a newer stable release exists. |
 | `advertise-versions-to-sync` | `true` | Tells players which Minecraft version, mod loader, and loader version the pack needs, so [supported launchers](../compatibility/launchers) can switch the instance for them. While it is on and the pack is required, the server accepts only its own mod loader. With `false`, the server sends only the files, and players on any loader can sync. |
 
+To make players reconnect when they install an update while playing, add `force-update-by-rejoin = true` at the top of the file. Use it when the pack misbehaves after an update that keeps players connected.
+
 ## Modpack
 
 `[modpack]` holds the rules for the whole pack, which [building the modpack](../pack-content) explains.

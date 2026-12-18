@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
@@ -266,6 +267,8 @@ public final class ModpackSync {
 
 	/** The preload launch: follow the stored pack, fetch its head, resolve the target, self-update, and hand the resolved route to the launch apply. */
 	public void launch(boolean trustedBootstrapApply, boolean bootAsIs) throws Exception {
+		// The game runs no pack jar until the projection loader records the ones this boot loads.
+		if (Environment.isPrelaunching()) RunningMods.booted(List.of());
 		if (bootAsIs) {
 			LOGGER.info("Booting the installed modpack without contacting the server");
 			loadLocalModpack(null);

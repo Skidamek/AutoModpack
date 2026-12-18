@@ -12,6 +12,10 @@ public interface ScreenService {
 
 	default void restart(UpdateType updateType, Changelogs changelogs) {}
 
+	default void restart(UpdateType updateType, Changelogs changelogs, LiveLoadStatus liveLoad, Runnable onContinue) {
+		restart(updateType, changelogs);
+	}
+
 	default void completeWithoutRestart() {}
 
 	default void welcome(ReviewPayload payload) {}

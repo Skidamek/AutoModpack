@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -165,27 +166,10 @@ final class ProjectionLoader {
 			return;
 		}
 
-		Set<String> liveHashes = new HashSet<>();
-		List<Set<String>> liveJarIds = new ArrayList<>();
-		Set<String> liveModPaths = new HashSet<>();
-		Path normalizedGameDir = storage.gameDirectory().toAbsolutePath().normalize();
-		try {
-			FileCache.listRegularFiles(storage.modsDirectory(), (path, snapshot) -> {
-				if (!JarUtils.hasJarExtension(path)) return;
-				String relative = LogicalPath
-						.normalize(normalizedGameDir.relativize(path.toAbsolutePath().normalize()).toString());
-				liveModPaths.add(relative);
-				String hash = cache.getHashOrNull(path, snapshot);
-				if (hash != null) liveHashes.add(hash);
-				JarFacts inspected = hash != null ? modCache.getCachedFactsOrNull(hash, path) : null;
-				if (inspected == null) {
-					inspected = hash != null ? modCache.inspect(path, hash, cache) : modCache.getModOrNull(path, cache);
-				}
-				if (inspected != null) liveJarIds.add(inspected.ids());
-			});
-		} catch (IOException e) {
-			LOGGER.error("Failed to list standard mods directory", e);
-		}
+		LiveMods live = readLiveMods(storage, cache, modCache);
+		Set<String> liveHashes = live.hashes();
+		List<Set<String>> liveJarIds = live.ids();
+		Set<String> liveModPaths = live.paths();
 
 		Set<String> editableActiveModPaths = new HashSet<>();
 		ModpackJsons.ModpackContentFields target = storedTarget.get();
@@ -256,7 +240,64 @@ final class ProjectionLoader {
 					excluded.jar().path().getFileName(), excluded.jar().ids());
 		}
 
+		Set<Path> loading = new HashSet<>(selection.paths());
+		List<RunningMods.Jar> running = new ArrayList<>();
+		for (ModpackLoadSelection.Jar jar : projectionJars) {
+			if (!loading.contains(jar.path())) continue;
+			JarFacts facts = inspections.get(jar.path());
+			running.add(
+					new RunningMods.Jar(jar.logicalPath(), jar.sha1(), facts == null ? null : facts.id(), jar.ids()));
+		}
+		RunningMods.booted(running);
 		modpackLoader.loadModpack(new ModpackLoadRequest(activeModsDirectory, selection.paths(), inspections));
+	}
+
+	/** The jars directly in the standard mods folder: their logical paths, hashes and mod ids. The sets are the caller's to grow. */
+	record LiveMods(Set<String> paths, Set<String> hashes, List<Set<String>> ids) {}
+
+	static LiveMods readLiveMods(ClientStorage storage, FileCache cache, ModFileCache modCache) {
+		Set<String> liveHashes = new HashSet<>();
+		List<Set<String>> liveJarIds = new ArrayList<>();
+		Set<String> liveModPaths = new HashSet<>();
+		Path normalizedGameDir = storage.gameDirectory().toAbsolutePath().normalize();
+		try {
+			FileCache.listRegularFiles(storage.modsDirectory(), (path, snapshot) -> {
+				if (!JarUtils.hasJarExtension(path)) return;
+				String relative = LogicalPath
+						.normalize(normalizedGameDir.relativize(path.toAbsolutePath().normalize()).toString());
+				liveModPaths.add(relative);
+				String hash = cache.getHashOrNull(path, snapshot);
+				if (hash != null) liveHashes.add(hash);
+				JarFacts inspected = hash != null ? modCache.getCachedFactsOrNull(hash, path) : null;
+				if (inspected == null) {
+					inspected = hash != null ? modCache.inspect(path, hash, cache) : modCache.getModOrNull(path, cache);
+				}
+				if (inspected != null) liveJarIds.add(inspected.ids());
+			});
+		} catch (IOException e) {
+			LOGGER.error("Failed to list standard mods directory", e);
+		}
+		return new LiveMods(liveModPaths, liveHashes, liveJarIds);
+	}
+
+	/** The projection's mod jars on disk now: logical path to content hash. */
+	static Map<String, String> projectionModHashes(ClientStorage storage, FileCache cache) {
+		Map<String, String> hashes = new LinkedHashMap<>();
+		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
+		if (!Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) return hashes;
+		try {
+			FileCache.walkRegularFiles(activeModsDirectory, (path, snapshot) -> {
+				if (!path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) return;
+				String relative = activeModLogicalPath(activeModsDirectory, path);
+				if (relative == null) return;
+				String hash = cache.getImmutableHashCachedOnly(path, snapshot);
+				if (hash == null) hash = cache.getOrComputeHashEditable(path, snapshot);
+				if (hash != null) hashes.put(relative, hash);
+			});
+		} catch (IOException e) {
+			LOGGER.error("Failed to list modpack mods directory", e);
+		}
+		return hashes;
 	}
 
 	private static String activeModLogicalPath(Path activeModsDirectory, Path path) {

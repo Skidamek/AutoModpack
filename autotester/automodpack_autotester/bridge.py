@@ -181,6 +181,9 @@ class BridgeClient:
     def pause(self) -> None:
         self.call("pause")
 
+    def open_chat(self, text: str = "") -> None:
+        self.call("openChat", text=text)
+
     def show(self, fixture: str) -> None:
         """Opens an autotest screen fixture (pure-data screens such as prompts); see AutoTestScreens."""
         self.call("show", name=fixture)

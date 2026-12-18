@@ -18,16 +18,28 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.networking.client.ClientConfigConnect;
+import pl.skidam.automodpack.networking.client.ClientLiveSync;
 import pl.skidam.automodpack.networking.client.JoinListener;
 import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
+import pl.skidam.automodpack.networking.content.LiveSyncPayload;
 /*?} else {*/
-/*import net.minecraft.client.Minecraft;
+/*import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Shadow;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
+import pl.skidam.automodpack.networking.LiveSyncChannels;
+import pl.skidam.automodpack.networking.client.ClientLiveSync;
 *//*?}*/
 
 /*? if >=1.20.2 {*/
@@ -48,11 +60,16 @@ public abstract class ClientCommonPacketListenerMixin implements JoinListener {
 			ClientConfigConnect.receive(this, minecraft, connect);
 			return;
 		}
+		if ((Object) this instanceof ClientPacketListener && packet.payload() instanceof LiveSyncPayload live) {
+			ClientLiveSync.receive(connection, live.data());
+			return;
+		}
 		original.call(packet);
 	}
 
 	@WrapOperation(method = "onDisconnect", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientCommonPacketListenerImpl;createDisconnectScreen(Lnet/minecraft/network/DisconnectionDetails;)Lnet/minecraft/client/gui/screens/Screen;"))
 	private Screen automodpack$keepScreen(ClientCommonPacketListenerImpl listener, DisconnectionDetails details, Operation<Screen> original) {
+		ClientLiveSync.clear();
 		Screen current = ScreenImpl.currentScreen();
 		if (automodpack$intentionalDisconnect.getAndSet(false) && current != null) return current;
 		return original.call(listener, details);
@@ -69,7 +86,25 @@ public abstract class ClientCommonPacketListenerMixin implements JoinListener {
 	}
 }
 /*?} else {*/
-/*// No configuration phase before 1.20.2: an intentional no-op mixin.
-@Mixin(Minecraft.class)
-public abstract class ClientCommonPacketListenerMixin {}
+/*@Mixin(value = ClientPacketListener.class, priority = 300)
+public abstract class ClientCommonPacketListenerMixin {
+	@Shadow
+	@Final
+	private Connection connection;
+
+	@WrapMethod(method = "handleCustomPayload")
+	private void automodpack$liveSync(ClientboundCustomPayloadPacket packet, Operation<Void> original) {
+		if (LiveSyncChannels.LIVE_SYNC.equals(packet.getIdentifier())) {
+			ClientLiveSync.receive(connection, packet.getData());
+			return;
+		}
+		original.call(packet);
+	}
+
+	@WrapMethod(method = "onDisconnect")
+	private void automodpack$clearLiveSync(Component reason, Operation<Void> original) {
+		ClientLiveSync.clear();
+		original.call(reason);
+	}
+}
 *//*?}*/

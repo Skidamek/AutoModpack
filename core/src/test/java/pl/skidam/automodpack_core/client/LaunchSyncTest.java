@@ -9,13 +9,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +28,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -40,6 +47,7 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.loader.LiveModService;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -57,8 +65,10 @@ import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.DownloadView;
+import pl.skidam.automodpack_core.screen.LiveLoadStatus;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.Prompt;
+import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
@@ -99,12 +109,17 @@ class LaunchSyncTest {
 		}
 		screens = new RecordingScreens();
 		ScreenManager.install(screens);
+		LoaderServices.installLiveMods(null);
+		SessionUpdateState.reset();
+		RunningMods.reset();
 	}
 
 	@AfterEach
 	void restoreEnvironment() {
 		ScreenManager.install(new ScreenService() {
 		});
+		LoaderServices.installLiveMods(null);
+		RunningMods.reset();
 		TestEnvironment.restore(previousEnvironment);
 	}
 
@@ -709,6 +724,329 @@ class LaunchSyncTest {
 		assertEquals(next.packTarget().contentToken(), storage.readActiveState().contentToken);
 	}
 
+	@Test
+	void aModOnlySwitchLoadedLiveCompletesWithoutARestartPrompt() throws Exception {
+		ClientStorage storage = TestDataRoot.openWithMods(
+				temporaryDirectory.resolve("live-only-game"), temporaryDirectory.resolve("live-only-data"));
+		SelectedModpackTarget installed = installTarget(
+				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		SelectedModpackTarget next = target(
+				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
+		storage.selections().put(PACK, next.selection().intent());
+		RecordingLiveMods live = new RecordingLiveMods(storage);
+		LoaderServices.installLiveMods(live);
+
+		ModpackUpdater.switchInstalled(
+				storage, next.document(), applied, next.selection().intent(), "Flow", () -> {},
+				TestEnvironment.noopLoader());
+
+		await(() -> screens.preview != null || screens.completed || screens.restart || screens.failure != null);
+		if (screens.preview != null) screens.preview.continueAction().run();
+		await(() -> screens.completed || screens.restart || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertTrue(screens.restart, "reviewed live-loaded changes show the post-update summary screen");
+		assertEquals(LiveLoadStatus.Kind.LOADED, screens.liveLoad.kind());
+		assertEquals(List.of(), live.off, "an update of zoomify is no off");
+		assertEquals(1, live.jars.size());
+		assertTrue(live.plannedOnOldFiles, "the plan reads the running jars before the commit replaces them");
+		assertTrue(live.acceptedBeforeFilesChanged, "Hotwire accepts before AutoModpack modifies the running jars");
+		assertFalse(SessionUpdateState.hasAppliedContentNotLoaded(), "the mod paths were loaded live");
+		assertEquals(next.packTarget().contentToken(), storage.readActiveState().contentToken);
+	}
+
+	@Test
+	void arrivingModsStartWithThePacksNewConfigOnDisk() throws Exception {
+		ClientStorage storage = TestDataRoot.openWithMods(
+				temporaryDirectory.resolve("config-first-game"), temporaryDirectory.resolve("config-first-data"));
+		SelectedModpackTarget installed = installTarget(
+				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		SelectedModpackTarget next = target(
+				storage, installed.document(), "v2", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		RecordingLiveMods live = new RecordingLiveMods(storage);
+
+		switchTo(storage, next, live);
+
+		assertEquals(CONFIG + " v2", live.configAtAccept);
+		assertTrue(live.acceptedBeforeFilesChanged, "the running jar is still in place when Hotwire accepts");
+		assertEquals(next.packTarget().contentToken(), storage.readActiveState().contentToken);
+	}
+
+	@Test
+	void aLiveLoadThatFailedPartWayKeepsLaterChangesFromHotwire() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("lost-game"), temporaryDirectory.resolve("lost-data"));
+		SelectedModpackTarget installed = installTarget(
+				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		SelectedModpackTarget second = target(
+				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		LiveModService halfway = (off, jars) -> new LiveModService.Plan() {
+			@Override
+			public String refusal() {
+				return "";
+			}
+
+			@Override
+			public LiveModService.Result accept() {
+				return new LiveModService.Result(false, "Zoomify threw while it was turned on.");
+			}
+		};
+
+		switchTo(storage, second, halfway);
+		assertTrue(screens.restart);
+
+		SelectedModpackTarget third = target(
+				storage, second.document(), "v1", 2, Map.of("mods/zoomify-3.jar", modJar("zoomify", "3.0.0")));
+		RecordingLiveMods live = new RecordingLiveMods(storage);
+		switchTo(storage, third, live);
+
+		assertNull(live.off, "what the game runs after a half-done load is unknown, so Hotwire is not asked");
+		assertTrue(screens.restart);
+	}
+
+	@Test
+	void walkingBackToTheModsTheGameRunsNeedsNoRestartForThem() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("back-game"), temporaryDirectory.resolve("back-data"));
+		byte[] first = modJar("zoomify", "1.0.0");
+		SelectedModpackTarget installed = installTarget(storage, "v1", Map.of("mods/zoomify-1.jar", first));
+		RunningMods
+				.booted(List.of(new RunningMods.Jar("mods/zoomify-1.jar", sha1(first), "zoomify", Set.of("zoomify"))));
+		SelectedModpackTarget second = target(
+				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		LiveModService refusing = (off, jars) -> new LiveModService.Plan() {
+			@Override
+			public String refusal() {
+				return "Zoomify 2.0.0 adds a mixin config.";
+			}
+
+			@Override
+			public LiveModService.Result accept() {
+				throw new AssertionError("a refused plan is never accepted");
+			}
+		};
+
+		switchTo(storage, second, refusing);
+		assertTrue(screens.restart);
+
+		SelectedModpackTarget back = target(storage, second.document(), "v1", 2, Map.of("mods/zoomify-1.jar", first));
+		RecordingLiveMods live = new RecordingLiveMods(storage);
+		switchTo(storage, back, live);
+
+		assertNull(live.off, "the game still runs zoomify 1.0.0, which is what the files say again");
+		assertTrue(screens.restart);
+		assertEquals(LiveLoadStatus.Kind.LOADED, screens.liveLoad.kind());
+	}
+
+	@Test
+	void hotwireOpeningPromptIsShownInAutoModpackScreenAndAcceptContinuesLive() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("prompt-game"), temporaryDirectory.resolve("prompt-data"));
+		SelectedModpackTarget installed = installTarget(
+				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		SelectedModpackTarget next = target(
+				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
+		storage.selections().put(PACK, next.selection().intent());
+		RecordingLiveMods delegate = new RecordingLiveMods(storage);
+		boolean[] accepted = new boolean[1];
+		LiveModService prompting = new LiveModService() {
+			@Override
+			public OpeningPrompt openingPrompt() {
+				return accepted[0] ? null
+						: new OpeningPrompt(
+								"Before you use Hotwire", List.of("Hotwire changes mods while the game is running."),
+								10, "I understand", () -> accepted[0] = true);
+			}
+
+			@Override
+			public Plan plan(List<String> off, List<Path> jars) {
+				if (!accepted[0]) throw new IllegalStateException("Hotwire planned before its prompt was accepted");
+				return delegate.plan(off, jars);
+			}
+		};
+		screens.promptAnswer = prompt -> Prompts.HOTWIRE_ACCEPT;
+		LoaderServices.installLiveMods(prompting);
+
+		ModpackUpdater.switchInstalled(
+				storage, next.document(), applied, next.selection().intent(), "Flow", () -> {},
+				TestEnvironment.noopLoader());
+
+		await(() -> screens.preview != null || screens.completed || screens.restart || screens.failure != null);
+		if (screens.preview != null) screens.preview.continueAction().run();
+		await(() -> screens.completed || screens.restart || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertNotNull(screens.shownPrompt);
+		assertEquals(Prompt.Kind.TEXT, screens.shownPrompt.kind());
+		assertEquals("Before you use Hotwire", ((Prompt.Literal) screens.shownPrompt.title()).value());
+		assertTrue(accepted[0]);
+		assertTrue(screens.restart);
+		assertEquals(LiveLoadStatus.Kind.LOADED, screens.liveLoad.kind());
+		assertEquals(1, delegate.jars.size());
+	}
+
+	@Test
+	void dismissingHotwireOpeningPromptFallsBackToTheCleanRestartPrompt() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("dismiss-game"), temporaryDirectory.resolve("dismiss-data"));
+		SelectedModpackTarget installed = installTarget(
+				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		SelectedModpackTarget next = target(
+				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
+		storage.selections().put(PACK, next.selection().intent());
+		boolean[] accepted = new boolean[1];
+		boolean[] planned = new boolean[1];
+		LiveModService prompting = new LiveModService() {
+			@Override
+			public OpeningPrompt openingPrompt() {
+				return new OpeningPrompt(
+						"Before you use Hotwire", List.of("Hotwire changes mods while the game is running."), 10,
+						"I understand", () -> accepted[0] = true);
+			}
+
+			@Override
+			public Plan plan(List<String> off, List<Path> jars) {
+				planned[0] = true;
+				throw new AssertionError("plan was asked after the prompt was dismissed");
+			}
+		};
+		screens.promptAnswer = prompt -> Prompts.CANCEL;
+		LoaderServices.installLiveMods(prompting);
+
+		ModpackUpdater.switchInstalled(
+				storage, next.document(), applied, next.selection().intent(), "Flow", () -> {},
+				TestEnvironment.noopLoader());
+
+		await(() -> screens.preview != null || screens.completed || screens.restart || screens.failure != null);
+		if (screens.preview != null) screens.preview.continueAction().run();
+		await(() -> screens.restart || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertFalse(accepted[0], "dismissing must never accept Hotwire's prompt");
+		assertFalse(planned[0], "Hotwire is not planned without consent");
+		assertTrue(screens.restart, "an unaccepted change still uses the normal restart prompt");
+		assertEquals(LiveLoadStatus.Kind.NOT_ACCEPTED, screens.liveLoad.kind());
+		assertEquals("", screens.liveLoad.detail(), "the unaccepted warning is game-wide, not a Hotwire failure");
+		assertEquals(Prompt.Kind.TEXT, screens.shownPrompt.kind());
+	}
+
+	@Test
+	void notReadyHotwireIsRefusedBeforeItsOpeningPrompt() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("notready-game"), temporaryDirectory.resolve("notready-data"));
+		SelectedModpackTarget installed = installTarget(
+				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		SelectedModpackTarget next = target(
+				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		LiveModService unavailable = new LiveModService() {
+			@Override
+			public String refusal() {
+				return "Hotwire cannot switch mods on this Java.";
+			}
+
+			@Override
+			public OpeningPrompt openingPrompt() {
+				throw new AssertionError("an unavailable Hotwire must not show its opening prompt");
+			}
+
+			@Override
+			public Plan plan(List<String> off, List<Path> jars) {
+				throw new AssertionError("an unavailable Hotwire must not be asked to plan");
+			}
+		};
+
+		switchTo(storage, next, unavailable);
+
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertNull(screens.shownPrompt, "no prompt is shown when Hotwire refuses before planning");
+		assertTrue(screens.restart);
+		assertEquals(LiveLoadStatus.Kind.BLOCKED, screens.liveLoad.kind());
+		assertEquals("Hotwire cannot switch mods on this Java.", screens.liveLoad.detail());
+	}
+
+	private void switchTo(ClientStorage storage, SelectedModpackTarget target, LiveModService live) throws Exception {
+		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
+		storage.selections().put(PACK, target.selection().intent());
+		screens.restart = false;
+		screens.completed = false;
+		screens.preview = null;
+		screens.failure = null;
+		LoaderServices.installLiveMods(live);
+		ModpackUpdater.switchInstalled(
+				storage, target.document(), applied, target.selection().intent(), "Flow", () -> {},
+				TestEnvironment.noopLoader());
+		await(() -> screens.preview != null || screens.restart || screens.completed || screens.failure != null);
+		if (screens.preview != null) screens.preview.continueAction().run();
+		await(() -> screens.restart || screens.completed || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+	}
+
+	private static String sha1(byte[] bytes) throws Exception {
+		return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(bytes));
+	}
+
+	/** A live mod service that loads everything and records when it was asked. */
+	private static final class RecordingLiveMods implements LiveModService {
+		private final ClientStorage storage;
+		volatile List<String> off;
+		volatile List<Path> jars;
+		volatile boolean plannedOnOldFiles;
+		volatile boolean acceptedBeforeFilesChanged;
+		volatile String configAtAccept;
+
+		RecordingLiveMods(ClientStorage storage) {
+			this.storage = storage;
+		}
+
+		@Override
+		public Plan plan(List<String> off, List<Path> jars) {
+			this.off = off;
+			this.jars = jars;
+			plannedOnOldFiles = Files.isRegularFile(storage.activePath("mods/zoomify-1.jar"));
+			return new Plan() {
+				@Override
+				public String refusal() {
+					return "";
+				}
+
+				@Override
+				public Result accept() {
+					acceptedBeforeFilesChanged = Files.isRegularFile(storage.activePath("mods/zoomify-1.jar"))
+							&& !Files.exists(storage.activePath("mods/zoomify-2.jar"));
+					try {
+						configAtAccept = Files.readString(storage.gamePath(CONFIG), StandardCharsets.UTF_8);
+					} catch (IOException e) {
+						throw new UncheckedIOException(e);
+					}
+					return new Result(true, "All done.");
+				}
+			};
+		}
+	}
+
+	private static byte[] modJar(String modId, String version) throws IOException {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (JarOutputStream jar = new JarOutputStream(bytes)) {
+			jar.putNextEntry(new JarEntry("fabric.mod.json"));
+			jar.write(
+					("{\"schemaVersion\":1,\"id\":\"" + modId + "\",\"version\":\"" + version + "\"}")
+							.getBytes(StandardCharsets.UTF_8));
+			jar.closeEntry();
+		}
+		return bytes.toByteArray();
+	}
+
+	private static SelectedModpackTarget installTarget(ClientStorage storage, String content, Map<String, byte[]> mods)
+			throws Exception {
+		SelectedModpackTarget target = target(storage, null, content, 0, mods);
+		try (ModpackApply apply = ModpackApply
+				.open(target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
+		}
+		return target;
+	}
+
 	private static SelectedModpackTarget installTarget(ClientStorage storage, String content) throws Exception {
 		SelectedModpackTarget target = target(storage, null, content, 0);
 		try (ModpackApply apply = ModpackApply
@@ -721,6 +1059,15 @@ class LaunchSyncTest {
 
 	private static SelectedModpackTarget target(ClientStorage storage, PackDocument parent, String content, int version)
 			throws Exception {
+		return target(storage, parent, content, version, Map.of());
+	}
+
+	private static SelectedModpackTarget target(
+			ClientStorage storage,
+			PackDocument parent,
+			String content,
+			int version,
+			Map<String, byte[]> mods) throws Exception {
 		byte[] bytes = (CONFIG + " " + content).getBytes(StandardCharsets.UTF_8);
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
@@ -731,9 +1078,17 @@ class LaunchSyncTest {
 		fields.mcVersion = "1.20.1";
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
-		group.files = Map.of(
+		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
+		files.put(
 				CONFIG, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
 						String.valueOf(bytes.length), false, HashUtils.sha1(bytes), "0"));
+		for (Map.Entry<String, byte[]> mod : mods.entrySet()) {
+			ClientObjectStore.storeObject(storage, HashUtils.sha1(mod.getValue()), mod.getValue());
+			files.put(
+					mod.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(mod.getValue().length), false, HashUtils.sha1(mod.getValue()), "0"));
+		}
+		group.files = files;
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
 		PackDocument document = parent == null ? TestPacks.document(manifest)
@@ -1103,7 +1458,10 @@ class LaunchSyncTest {
 		volatile PreviewPayload preview;
 		volatile boolean completed;
 		volatile boolean restart;
+		volatile LiveLoadStatus liveLoad;
 		volatile Throwable failure;
+		volatile Prompt shownPrompt;
+		volatile Function<Prompt, String> promptAnswer = Prompt::closeAnswer;
 
 		@Override
 		public void waiting(Runnable onCancel) {
@@ -1129,11 +1487,12 @@ class LaunchSyncTest {
 		@Override
 		public CompletableFuture<String> show(Prompt prompt) {
 			waitOpen = false;
+			shownPrompt = prompt;
 			if (prompt.kind() == Prompt.Kind.FAILURE || prompt.kind() == Prompt.Kind.PIN_MISMATCH) {
 				failure = new IllegalStateException("recorded prompt failure");
 				show(Kind.FAILURE);
 			}
-			return CompletableFuture.completedFuture(prompt.closeAnswer());
+			return CompletableFuture.completedFuture(promptAnswer.apply(prompt));
 		}
 
 		@Override
@@ -1155,7 +1514,17 @@ class LaunchSyncTest {
 
 		@Override
 		public void restart(UpdateType updateType, Changelogs changelogs) {
-			restart = true;
+			restart(updateType, changelogs, LiveLoadStatus.UNAVAILABLE, null);
+		}
+
+		@Override
+		public void restart(
+				UpdateType updateType,
+				Changelogs changelogs,
+				LiveLoadStatus liveLoad,
+				Runnable onContinue) {
+			this.liveLoad = liveLoad;
+			this.restart = true;
 		}
 
 		private void show(Kind kind) {

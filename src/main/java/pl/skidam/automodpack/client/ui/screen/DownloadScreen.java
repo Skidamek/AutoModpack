@@ -225,13 +225,11 @@ public class DownloadScreen extends VersionedScreen {
 			if (failed != null) {
 				drawCenteredTextWithShadow(matrices, this.font, failed, this.width / 2, top + 132, TextColors.GRAY);
 			}
-			cancelButton.active = true;
-			VersionedControl.setVisible(cancelButton, !complete);
+			cancelButton.active = !complete && !download.isCancelled();
 		} else {
 			placeButtons(statusDialog);
 			drawWorkStatus(matrices);
-			cancelButton.active = download == null || !download.isCancelled();
-			VersionedControl.setVisible(cancelButton, cancellablePhase());
+			cancelButton.active = cancellablePhase() && (download == null || !download.isCancelled());
 		}
 
 		checkAndStartMusic();

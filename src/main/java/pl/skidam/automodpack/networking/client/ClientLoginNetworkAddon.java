@@ -13,6 +13,8 @@ import net.minecraft.resources.Identifier;
 import pl.skidam.automodpack.mixin.core.ClientLoginNetworkHandlerAccessor;
 import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.packet.ConnectC2SPacket;
+import pl.skidam.automodpack_core.client.JoinOutcome;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 
 /*? if >=1.20.2 {*/
 import pl.skidam.automodpack.networking.content.LoginRequestPayload;
@@ -59,6 +61,13 @@ public class ClientLoginNetworkAddon {
 			CompletableFuture<FriendlyByteBuf> future = ConnectC2SPacket.receive(this.client, (JoinListener) this.handler, buf);
 			future.whenComplete((resultBuf, throwable) -> {
 				if (throwable != null) LOGGER.error("Failed to handle login query in channel \"{}\"", channel, throwable);
+				var connection = ((ClientLoginNetworkHandlerAccessor) this.handler).getConnection();
+				boolean continued = throwable == null && resultBuf != null && resultBuf.isReadable()
+						&& JoinOutcome.fromCode(resultBuf.getByte(resultBuf.readerIndex())) == JoinOutcome.CONTINUE;
+				if (!connection.isConnected()) {
+					if (continued) ScreenManager.completeWithoutRestart();
+					return;
+				}
 				sendResponse(queryId, channel, resultBuf == null || throwable != null ? new FriendlyByteBuf(Unpooled.buffer()) : resultBuf);
 			});
 		} catch (Throwable e) {

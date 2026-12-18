@@ -469,7 +469,12 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	Applied apply(Prepared plan) throws Exception {
-		return plan.removal != null ? applyRemoval(plan) : applyUpdate(plan);
+		return apply(plan, () -> {});
+	}
+
+	/** {@code beforeProjection} runs once the pack's files outside the projection are written, before any jar changes. */
+	Applied apply(Prepared plan, Runnable beforeProjection) throws Exception {
+		return plan.removal != null ? applyRemoval(plan, beforeProjection) : applyUpdate(plan, beforeProjection);
 	}
 
 	private void prune(String failureMessage) {
@@ -481,13 +486,13 @@ public final class ModpackApply implements AutoCloseable {
 		}
 	}
 
-	private Applied applyUpdate(Prepared plan) throws Exception {
+	private Applied applyUpdate(Prepared plan, Runnable beforeProjection) throws Exception {
 		SelectedModpackTarget target = plan.target;
 		String modpackId = target.manifest().modpackId();
 		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ProjectionOwnership(storage).declareDetached(modpackId);
 		recordChangelogs(plan, plan.update);
 		storage.selections().put(modpackId, target.selection().intent());
-		UpdatePlan committed = new UpdateCommit(storage)
+		UpdatePlan committed = new UpdateCommit(storage).beforeProjection(beforeProjection)
 				.run(
 						new UpdateCommit.Fresh(
 								() -> commitPlanObjects(plan, plan.update), plan.update.plannedAgainst().supersedes(),
@@ -526,12 +531,12 @@ public final class ModpackApply implements AutoCloseable {
 				plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod);
 	}
 
-	private Applied applyRemoval(Prepared plan) throws Exception {
+	private Applied applyRemoval(Prepared plan, Runnable beforeProjection) throws Exception {
 		boolean remove = plan.mode == UpdatePreview.Mode.REMOVAL;
 		String modpackId = plan.removal.installed().modpackId;
 		if (remove) storage.selections().remove(modpackId);
 		UpdatePreview appliedPreview = removalPreview(plan);
-		new UpdateCommit(storage)
+		new UpdateCommit(storage).beforeProjection(beforeProjection)
 				.run(
 						new UpdateCommit.Fresh(
 								() -> UpdateCommit.Built.of(

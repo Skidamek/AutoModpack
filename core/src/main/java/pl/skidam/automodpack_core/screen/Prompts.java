@@ -51,6 +51,7 @@ public final class Prompts {
 	public static final String CHANGELOG = "changelog";
 	public static final String TIMELINE = "timeline";
 	public static final String CONFIRM = "confirm";
+	public static final String HOTWIRE_ACCEPT = "hotwireAccept";
 
 	private Prompts() {}
 
@@ -400,8 +401,33 @@ public final class Prompts {
 	}
 
 	public static Prompt restart(UpdateType updateType, Changelogs changelogs) {
+		return restart(updateType, changelogs, LiveLoadStatus.UNAVAILABLE, false);
+	}
+
+	public static Prompt restart(
+			UpdateType updateType,
+			Changelogs changelogs,
+			LiveLoadStatus liveLoad,
+			boolean canContinueToGame) {
+		LiveLoadStatus status = liveLoad == null ? LiveLoadStatus.UNAVAILABLE : liveLoad;
+		boolean loadedLive = status.kind() == LiveLoadStatus.Kind.LOADED;
 		List<Paragraph> body = new ArrayList<>();
-		body.add(Paragraph.block(Text.of("automodpack.restart.description"), Tone.NORMAL));
+		if (loadedLive) {
+			body.add(Paragraph.block(Text.of("automodpack.restart.hotwireLoaded"), Tone.SUCCESS));
+		} else {
+			body.add(Paragraph.block(Text.of("automodpack.restart.description"), Tone.NORMAL));
+			if (status.kind() == LiveLoadStatus.Kind.LOADED_WITH_OTHER_CHANGES) {
+				body.add(Paragraph.block(Text.of("automodpack.restart.hotwireLoadedPartial"), Tone.MUTED));
+			} else if (status.kind() == LiveLoadStatus.Kind.NOT_ACCEPTED) {
+				body.add(Paragraph.block(Text.of("automodpack.restart.hotwireNotAccepted"), Tone.MUTED));
+			} else if (status.kind() == LiveLoadStatus.Kind.BLOCKED) {
+				body.add(
+						Paragraph.block(
+								status.detail().isEmpty() ? Text.of("automodpack.restart.hotwireBlockedGeneric")
+										: Text.of("automodpack.restart.hotwireBlocked", status.detail()),
+								Tone.WARNING));
+			}
+		}
 		List<Action> auxiliary = new ArrayList<>();
 		boolean hasChangelogs = false;
 		if (changelogs != null) {
@@ -442,7 +468,7 @@ public final class Prompts {
 				}
 			}
 			List<String> reasons = changelogs.restartReasons();
-			if (!reasons.isEmpty()) {
+			if (!loadedLive && !reasons.isEmpty()) {
 				body.add(Paragraph.block(Text.of("automodpack.restart.reasonsTitle"), Tone.WARNING));
 				for (String reason : reasons) {
 					List<String> args = changelogs.restartReasonArgs(reason);
@@ -473,13 +499,28 @@ public final class Prompts {
 		if (!auxiliary.isEmpty()) rows.add(ActionRow.auxiliary(auxiliary.toArray(Action[]::new)));
 		// The changelog sits between the pair, so the screen keeps one row instead of a lone button above it.
 		List<Action> footer = new ArrayList<>();
-		footer.add(Action.answer(Text.of("automodpack.restart.cancel"), Role.SECONDARY, CANCEL));
-		if (hasChangelogs) footer.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
-		footer.add(Action.answer(Text.of("automodpack.restart.confirm"), Role.PRIMARY, CONFIRM).withBold());
+		if (loadedLive) {
+			if (hasChangelogs) {
+				footer.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
+			}
+			if (canContinueToGame) {
+				footer.add(Action.answer(Text.of("automodpack.restart.continue"), Role.PRIMARY, CONTINUE).withBold());
+			} else {
+				footer.add(Action.answer(Text.of("automodpack.restart.cancel"), Role.PRIMARY, CANCEL));
+			}
+		} else {
+			footer.add(Action.answer(Text.of("automodpack.restart.cancel"), Role.SECONDARY, CANCEL));
+			if (hasChangelogs) {
+				footer.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
+			}
+			footer.add(Action.answer(Text.of("automodpack.restart.confirm"), Role.PRIMARY, CONFIRM).withBold());
+		}
 		rows.add(ActionRow.footer(footer.toArray(Action[]::new)));
+		String closeAnswer = loadedLive && canContinueToGame ? CONTINUE : CANCEL;
 		return base(Kind.RESTART, Text.of("automodpack.restart." + updateType), Tone.NORMAL).body(body)
 				.rows(rows)
-				.closeAnswer(CANCEL)
+				.holdsLogin(loadedLive && canContinueToGame)
+				.closeAnswer(closeAnswer)
 				.build();
 	}
 
@@ -502,13 +543,41 @@ public final class Prompts {
 		return destination == FailureDestination.MULTIPLAYER ? ReturnTarget.MULTIPLAYER : ReturnTarget.CURRENT;
 	}
 
-	private static Builder base(Kind kind, Text title, Tone titleTone) {
+	/**
+	 * Hotwire's one-time opening prompt, framed by AutoModpack and drawn in AutoModpack's own theme from Hotwire's
+	 * text. Only selecting the accept action accepts it; Esc and Cancel leave Hotwire's consent untouched.
+	 */
+	public static Prompt hotwireOpening(String titleText, List<String> lines, int waitSeconds, String acceptText) {
+		List<Paragraph> body = new ArrayList<>();
+		body.add(Paragraph.block(Text.of("automodpack.hotwireOpening.lead"), Tone.NORMAL));
+		for (String line : lines) {
+			if (line == null || line.isBlank()) continue;
+			body.add(Paragraph.block(new Prompt.Literal(line), Tone.NORMAL));
+		}
+		body.add(Paragraph.block(Text.of("automodpack.hotwireOpening.outcome"), Tone.MUTED));
+		String title = titleText == null || titleText.isBlank() ? "Hotwire" : titleText;
+		String accept = acceptText == null || acceptText.isBlank() ? "OK" : acceptText;
+		return base(Kind.TEXT, new Prompt.Literal(title), Tone.NORMAL).body(body)
+				.rows(
+						List.of(
+								ActionRow.footer(
+										Action.answer(Text.of("automodpack.cancel"), Role.SECONDARY, CANCEL),
+										Action.answer(new Prompt.Literal(accept), Role.PRIMARY, HOTWIRE_ACCEPT)
+												.withBold())))
+				.enabledAfterSeconds(Math.max(0, waitSeconds))
+				.closeAnswer(CANCEL)
+				.parentAnswers(Set.of(CANCEL))
+				.returnTarget(ReturnTarget.CURRENT)
+				.build();
+	}
+
+	private static Builder base(Kind kind, Line title, Tone titleTone) {
 		return new Builder(kind, title, titleTone);
 	}
 
 	private static final class Builder {
 		private final Kind kind;
-		private final Text title;
+		private final Line title;
 		private final Tone titleTone;
 		private List<Header> headers = List.of();
 		private List<Paragraph> body = List.of();
@@ -524,7 +593,7 @@ public final class Prompts {
 		private Set<String> parentAnswers = Set.of();
 		private ReturnTarget returnTarget = ReturnTarget.CURRENT;
 
-		private Builder(Kind kind, Text title, Tone titleTone) {
+		private Builder(Kind kind, Line title, Tone titleTone) {
 			this.kind = kind;
 			this.title = title;
 			this.titleTone = titleTone;

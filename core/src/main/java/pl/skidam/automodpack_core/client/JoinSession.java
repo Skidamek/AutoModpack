@@ -59,6 +59,14 @@ public final class JoinSession {
 
 		PackSession.UpdateOutcome processModpackUpdate(boolean showWaitingScreen);
 
+		default CompletableFuture<JoinOutcome> processJoinUpdate(Runnable disconnectForRestart) {
+			disconnectForRestart.run();
+			processModpackUpdate(true);
+			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
+		}
+
+		default void requestAttach() {}
+
 		void attachAndSync();
 
 		void cancelFromPlayer();
@@ -443,8 +451,7 @@ public final class JoinSession {
 				return detachedJoin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, headMatchesActive);
 			}
 			ModpackSync.Verdict verdict = attempt.sync.verdict(selectedTarget, fetched.connection());
-			return CompletableFuture.completedFuture(
-					syncDuringLogin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, verdict));
+			return syncDuringLogin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, verdict);
 		} catch (Exception e) {
 			fetched.close();
 			if (attempt.selfCheck) {
@@ -459,10 +466,10 @@ public final class JoinSession {
 
 	/**
 	 * The non-detached join: the advertised head is checked against the local generation, an already-current pack lets
-	 * the login proceed, and everything else runs the reviewed update through the engine after the connecting screen is
-	 * released.
+	 * the login proceed, and a non-restart (or live-loaded) update stays connected and returns {@link JoinOutcome#CONTINUE}
+	 * once applied; a restart-required update disconnects before the download begins.
 	 */
-	private JoinOutcome syncDuringLogin(
+	private CompletableFuture<JoinOutcome> syncDuringLogin(
 			Attempt attempt,
 			ModpackSync.Fetched fetched,
 			SelectedModpackTarget selectedTarget,
@@ -471,7 +478,8 @@ public final class JoinSession {
 		if (!verdict.needsWork()) {
 			fetched.close();
 			if (alreadyDisconnected) attempt.prompts.multiplayer();
-			return alreadyDisconnected ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTINUE;
+			return CompletableFuture
+					.completedFuture(alreadyDisconnected ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTINUE);
 		}
 		PackTransport transport = fetched.takeTransport();
 		JoinUpdater updater;
@@ -485,25 +493,29 @@ public final class JoinSession {
 			PackSession.SilentOutcome silent = updater.processSilentUpdate();
 			if (silent == PackSession.SilentOutcome.CONTINUE) {
 				if (alreadyDisconnected) attempt.prompts.multiplayer();
-				return alreadyDisconnected ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTINUE;
+				return CompletableFuture
+						.completedFuture(alreadyDisconnected ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.CONTINUE);
 			}
 			if (silent == PackSession.SilentOutcome.UPDATING) {
 				if (!alreadyDisconnected) attempt.prompts.disconnect();
-				return JoinOutcome.UPDATE_REQUIRED;
+				return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
 			}
 		}
-		if (!alreadyDisconnected) {
-			LOGGER.info("Modpack update required; leaving the connecting screen");
-			try {
-				leaveConnecting(attempt, updater);
-			} catch (RuntimeException | Error e) {
-				// The updater already owns the taken transport, so failing to leave the screen must not leak it.
-				updater.close();
-				throw e;
-			}
+		if (alreadyDisconnected) {
+			updater.processModpackUpdate(true);
+			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
 		}
-		updater.processModpackUpdate(true);
-		return JoinOutcome.UPDATE_REQUIRED;
+		LOGGER.info("Modpack update required; running join update flow");
+		try {
+			attempt.prompts.waiting(updater::cancelFromPlayer);
+		} catch (RuntimeException | Error e) {
+			// The updater already owns the taken transport, so failing to open the waiting screen must not leak it.
+			updater.close();
+			throw e;
+		}
+		AtomicBoolean disconnected = new AtomicBoolean();
+		Runnable disconnectOnce = () -> { if (disconnected.compareAndSet(false, true)) attempt.prompts.disconnect(); };
+		return updater.processJoinUpdate(disconnectOnce);
 	}
 
 	/**
@@ -542,9 +554,21 @@ public final class JoinSession {
 						if (transport != null) transport.close();
 						throw e;
 					}
-					if (!alreadyDisconnected) leaveConnecting(attempt, updater);
-					updater.attachAndSync();
-					answered.complete(JoinOutcome.UPDATE_REQUIRED);
+					if (alreadyDisconnected) {
+						updater.attachAndSync();
+						answered.complete(JoinOutcome.UPDATE_REQUIRED);
+						return;
+					}
+					attempt.prompts.waiting(updater::cancelFromPlayer);
+					AtomicBoolean disconnected = new AtomicBoolean();
+					Runnable disconnectOnce = () -> {
+						if (disconnected.compareAndSet(false, true)) attempt.prompts.disconnect();
+					};
+					updater.requestAttach();
+					updater.processJoinUpdate(disconnectOnce).whenComplete((outcome, error) -> {
+						if (error == null) answered.complete(outcome);
+						else answered.completeExceptionally(error);
+					});
 				} catch (Exception e) {
 					// Both the updater and the fetched route are closed: once the transport was taken, fetched.close cannot release it.
 					if (updater != null) updater.close();
@@ -562,11 +586,6 @@ public final class JoinSession {
 	private static String displayName(SelectedModpackTarget target) {
 		String name = target.manifest().modpackName();
 		return name.isBlank() ? target.flatTarget().modpackId : name;
-	}
-
-	private void leaveConnecting(Attempt attempt, JoinUpdater updater) {
-		attempt.prompts.waiting(updater::cancelFromPlayer);
-		attempt.prompts.disconnect();
 	}
 
 	/** Nobody asked for this check and the server demanded nothing, so a stopped check is one logged line: no screen, no disconnect, and the join keeps its course. */

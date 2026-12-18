@@ -14,6 +14,7 @@ import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
 import pl.skidam.automodpack.networking.packet.ConnectC2SPacket;
 import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.protocol.WireJsons;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 
 // No server judges this reply: it only tells the proxy the client joins, and a client that does not join leaves by itself.
 public final class ClientConfigConnect {
@@ -37,6 +38,10 @@ public final class ClientConfigConnect {
 							: JoinOutcome.fromCode(result.getByte(result.readerIndex()));
 					if (outcome == JoinOutcome.CONTINUE
 							|| !required && (outcome == null || outcome == JoinOutcome.CONTRACT_MISMATCH)) {
+						if (!listener.automodpack$connection().isConnected()) {
+							ScreenManager.completeWithoutRestart();
+							return;
+						}
 						FriendlyByteBuf reply = outcome == null ? new FriendlyByteBuf(Unpooled.buffer()) : result;
 						// Straight to the connection: NeoForge's listener send refuses channels the server never negotiated.
 						listener.automodpack$connection().send(new ServerboundCustomPayloadPacket(new ConfigConnectPayload(reply)));

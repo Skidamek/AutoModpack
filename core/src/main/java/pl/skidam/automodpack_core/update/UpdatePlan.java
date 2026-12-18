@@ -21,6 +21,7 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -130,6 +131,28 @@ public final class UpdatePlan {
 	/** Whether this plan moves any bytes at all, including a projection-only generation advance. */
 	public boolean hasWork() {
 		return files.stream().anyMatch(FileEdit::hasWork);
+	}
+
+	/** The logical paths this plan writes or removes. */
+	public Set<String> changedPaths() {
+		Set<String> paths = new LinkedHashSet<>();
+		for (FileEdit file : files) {
+			if (file.hasWork() && file.relativePath() != null && !file.relativePath().isBlank()) {
+				paths.add(file.relativePath());
+			}
+		}
+		return paths;
+	}
+
+	/** Whether a live mod service may carry this plan into the running game: it changes pack mods and nothing forces a relaunch. */
+	public boolean changesModsLive() {
+		for (RestartReason reason : restartReasons) {
+			if (reason.blocksHotLoad()) return false;
+		}
+		return files.stream()
+				.anyMatch(
+						file -> file.root() == Root.PROJECTION && file.hasWork()
+								&& ModpackPathPolicy.isModPath(file.relativePath()));
 	}
 
 	/** The plan without the overlay rows an rc.7 journal still names: they are the player's and no apply writes them. */

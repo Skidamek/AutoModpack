@@ -17,6 +17,18 @@ repositories {
 	mavenCentral()
 }
 
+// javac 25 reads newer class files; --release keeps each module's floor.
+allprojects {
+	plugins.withId("java-base") {
+		val java = the<JavaPluginExtension>()
+		val compiler = the<JavaToolchainService>().compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+		tasks.withType<JavaCompile>().configureEach {
+			javaCompiler = compiler
+			options.release = provider { java.targetCompatibility.majorVersion.toInt() }
+		}
+	}
+}
+
 wiki {
 	docs.create("automodpack") {
 		root = file("docs")

@@ -443,14 +443,20 @@ public class MessageScreen extends VersionedScreen {
 	/** The restart prompt keeps its changelog door, stale-pack cleanup and instance timeline above the restart pair. */
 	public static final class Restart extends MessageScreen {
 		private final Changelogs changelogs;
+		private final Runnable onContinue;
 		private final InstalledModpackController controller = new InstalledModpackController();
 		private List<InstalledPacks.Stale> stalePacks = List.of();
 		private boolean stalePacksLoaded;
 		private boolean stalePacksRequested;
 
 		public Restart(Prompt prompt, Changelogs changelogs) {
+			this(prompt, changelogs, null);
+		}
+
+		public Restart(Prompt prompt, Changelogs changelogs, Runnable onContinue) {
 			super(prompt, value -> {});
 			this.changelogs = changelogs;
+			this.onContinue = onContinue;
 		}
 
 		@Override
@@ -499,8 +505,13 @@ public class MessageScreen extends VersionedScreen {
 				// Navigation answers keep the screen reachable; only the answers that leave it claim the single activation.
 				default -> {
 					if (!claimAnswer()) return;
-					if (Prompts.CONFIRM.equals(value)) Minecraft.getInstance().stop();
-					else ScreenImpl.multiplayer();
+					if (Prompts.CONFIRM.equals(value)) {
+						Minecraft.getInstance().stop();
+					} else if (Prompts.CONTINUE.equals(value) && onContinue != null) {
+						onContinue.run();
+					} else {
+						ScreenImpl.multiplayer();
+					}
 				}
 			}
 		}

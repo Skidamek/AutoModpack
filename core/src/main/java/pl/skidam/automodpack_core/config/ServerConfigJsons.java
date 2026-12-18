@@ -36,6 +36,8 @@ public class ServerConfigJsons {
 		public boolean exportHttpIncludeAll = false;
 		public boolean selfUpdater = false;
 		public boolean advertiseVersionsToSync = true;
+		/** Hidden: a forced update rejoins instead of using the configuration phase; documented, never written by default. */
+		public boolean forceUpdateByRejoin = false;
 	}
 
 	/**
