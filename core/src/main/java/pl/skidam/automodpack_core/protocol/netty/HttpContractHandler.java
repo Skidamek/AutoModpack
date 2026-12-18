@@ -357,7 +357,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			return finishHead(ctx, span, STATUS_200, (long) payload.length, null, null, null, head.keepAlive());
 		}
 		tracker.complete(span, 200, payload.length);
-		ByteBuf headBuf = responseHead(STATUS_200, (long) payload.length, null, null, null, false, !head.keepAlive());
+		ByteBuf headBuf = responseHead(STATUS_200, (long) payload.length, null, null, null, !head.keepAlive());
 		ByteBuf bodyBuf = Unpooled.wrappedBuffer(payload);
 		CompositeByteBuf composite = ctx.alloc().compositeBuffer(2).addComponents(true, headBuf, bodyBuf);
 		if (head.keepAlive()) {
@@ -406,17 +406,19 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// while zstd slices (~360 MB/s per reader on pure-Java 17) outrun a gigabit drain. A range is always of the
 		// identity bytes (RFC 9110 §14.4 counts Content-Range in the representation, coding included), so a ranged
 		// answer compresses only as a hop-by-hop transfer coding its request asked for in TE (RFC 9110 §10.1.4).
-		String offered = byteRange == null ? head.acceptEncoding() : head.te();
-		WireCodec codec = head.http11() && offered != null ? WireCodec.negotiate(offered) : null;
+		BodyCoding coding = null;
+		if (head.http11()) {
+			coding = byteRange == null ? BodyCoding.content(WireCodec.negotiate(head.acceptEncoding()))
+					: BodyCoding.transfer(WireCodec.negotiate(head.te()));
+		}
 		if (head.method().equals("HEAD")) {
 			return finishHead(
-					ctx, span, status, codec == null ? length : null, etag, contentRange,
-					codec == null ? null : codec.wireName(), head.keepAlive());
+					ctx, span, status, coding == null ? length : null, etag, contentRange, coding, head.keepAlive());
 		}
 
 		inFlightSpan = span;
 		activeStream = new StreamedBody(
-				ctx, file, codec, offset, length, total, head.keepAlive(), span, status, etag, contentRange);
+				ctx, file, coding, offset, length, total, head.keepAlive(), span, status, etag, contentRange);
 		activeStream.start();
 		return false;
 	}
@@ -448,13 +450,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		// A range selects raw bytes, and only full documents are cached coded; a partial body is served identity so a
 		// document request never runs a compressor.
-		WireCodec codec = byteRange == null && head.http11() && head.acceptEncoding() != null
-				? WireCodec.negotiate(head.acceptEncoding())
-				: null;
+		WireCodec codec = byteRange == null && head.http11() ? WireCodec.negotiate(head.acceptEncoding()) : null;
+		BodyCoding coding = BodyCoding.content(codec);
 		if (head.method().equals("HEAD")) {
 			return finishHead(
-					ctx, span, status, codec == null ? length : null, etag, contentRange,
-					codec == null ? null : codec.wireName(), head.keepAlive());
+					ctx, span, status, codec == null ? length : null, etag, contentRange, coding, head.keepAlive());
 		}
 
 		ByteBuf body;
@@ -466,8 +466,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 		tracker.complete(span, statusNumber(status), body.readableBytes());
 		ByteBuf headBuf = responseHead(
-				status, codec == null ? length : null, etag, contentRange, codec == null ? null : codec.wireName(),
-				codec != null, !head.keepAlive());
+				status, codec == null ? length : null, etag, contentRange, coding, !head.keepAlive());
 		CompositeByteBuf response = ctx.alloc().compositeBuffer(2).addComponents(true, headBuf, body);
 		ChannelFuture written = ctx.writeAndFlush(response);
 		if (head.keepAlive()) return true;
@@ -588,8 +587,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// A bodyless response sends no body: Content-Length still states what a 200 would have sent (RFC 9110), but no
 		// bytes were served, so the tracker records 0.
 		tracker.complete(span, statusNumber(status), 0);
-		ChannelFuture written = ctx.writeAndFlush(
-				responseHead(status, contentLength, etag, contentRange, null, false, !keepAlive, retryAfter));
+		ChannelFuture written = ctx
+				.writeAndFlush(responseHead(status, contentLength, etag, contentRange, null, !keepAlive, retryAfter));
 		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
 		return keepAlive;
 	}
@@ -602,12 +601,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			Long contentLength,
 			String etag,
 			String contentRange,
-			String contentEncoding,
+			BodyCoding coding,
 			boolean keepAlive) {
 		tracker.complete(span, statusNumber(status), 0);
-		boolean chunked = contentEncoding != null;
-		ChannelFuture written = ctx.writeAndFlush(
-				responseHead(status, contentLength, etag, contentRange, contentEncoding, chunked, !keepAlive));
+		ChannelFuture written = ctx
+				.writeAndFlush(responseHead(status, contentLength, etag, contentRange, coding, !keepAlive));
 		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
 		return keepAlive;
 	}
@@ -637,7 +635,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private final class StreamedBody {
 		private final ChannelHandlerContext ctx;
 		private final Path path;
-		private final WireCodec codec; // null streams identity with an exact Content-Length
+		private final BodyCoding coding; // null streams identity with an exact Content-Length
+		private final WireCodec codec;
 		private final String etag;
 		private final String contentRange;
 		private final long offset;
@@ -662,12 +661,13 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private boolean done; // finished or failed; every later callback is ignored
 		private ScheduledFuture<?> fuse;
 
-		StreamedBody(ChannelHandlerContext ctx, Path path, WireCodec codec, long offset, long length,
+		StreamedBody(ChannelHandlerContext ctx, Path path, BodyCoding coding, long offset, long length,
 				long expectedTotal, boolean keepAlive, ActivityTracker.Span span, String status, String etag,
 				String contentRange) {
 			this.ctx = ctx;
 			this.path = path;
-			this.codec = codec;
+			this.coding = coding;
+			this.codec = coding == null ? null : coding.codec();
 			this.etag = etag;
 			this.contentRange = contentRange;
 			this.offset = offset;
@@ -738,11 +738,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				closeQuietly(opened);
 				return;
 			}
-			boolean chunked = codec != null;
 			ctx.writeAndFlush(
-					responseHead(
-							status, chunked ? null : length, etag, contentRange, chunked ? codec.wireName() : null,
-							chunked, !keepAlive))
+					responseHead(status, coding == null ? length : null, etag, contentRange, coding, !keepAlive))
 					.addListener(future -> {
 						if (future.isSuccess()) {
 							installed = true;
@@ -959,18 +956,29 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	/**
-	 * The one response head: exact length for identity, chunked framing for a coded body that has none yet. A coded range
-	 * is a transfer coding, because every range is of the identity bytes; a coded whole body is a content coding.
+	 * How a body is coded on the wire. A content coding changes the representation a client stores and caches; a
+	 * transfer coding is undone by the next hop (RFC 9110 §10.1.4), which is the only way a range of identity bytes may
+	 * travel compressed. Null is identity with an exact length.
 	 */
+	record BodyCoding(WireCodec codec, boolean transfer) {
+		static BodyCoding content(WireCodec codec) {
+			return codec == null ? null : new BodyCoding(codec, false);
+		}
+
+		static BodyCoding transfer(WireCodec codec) {
+			return codec == null ? null : new BodyCoding(codec, true);
+		}
+	}
+
+	/** The one response head: exact length for identity, chunked framing for a coded body that has none yet. */
 	private static ByteBuf responseHead(
 			String status,
 			Long contentLength,
 			String etag,
 			String contentRange,
-			String contentEncoding,
-			boolean chunked,
+			BodyCoding coding,
 			boolean connectionClose) {
-		return responseHead(status, contentLength, etag, contentRange, contentEncoding, chunked, connectionClose, null);
+		return responseHead(status, contentLength, etag, contentRange, coding, connectionClose, null);
 	}
 
 	private static ByteBuf responseHead(
@@ -978,8 +986,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			Long contentLength,
 			String etag,
 			String contentRange,
-			String coding,
-			boolean chunked,
+			BodyCoding coding,
 			boolean connectionClose,
 			String retryAfter) {
 		StringBuilder head = new StringBuilder(192);
@@ -988,18 +995,16 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		if (STATUS_405.equals(status)) head.append("Allow: GET\r\n");
 		if (retryAfter != null) head.append("Retry-After: ").append(retryAfter).append("\r\n");
 		if (connectionClose) head.append("Connection: close\r\n");
-		if (!chunked) head.append("Content-Length: ").append(contentLength).append("\r\n");
+		if (coding == null) head.append("Content-Length: ").append(contentLength).append("\r\n");
 		head.append("Content-Type: ").append(CONTENT_TYPE).append("\r\n");
 		if (etag != null) head.append("ETag: \"").append(etag).append("\"\r\n");
 		if (contentRange != null) head.append("Content-Range: ").append(contentRange).append("\r\n");
-		boolean transferCoded = coding != null && contentRange != null;
-		if (coding != null && !transferCoded) {
-			head.append("Content-Encoding: ").append(coding).append("\r\n").append("Vary: Accept-Encoding\r\n");
-		}
-		if (transferCoded) {
-			head.append("Transfer-Encoding: ").append(coding).append(", chunked\r\n");
-		} else if (chunked) {
-			head.append("Transfer-Encoding: chunked\r\n");
+		if (coding != null && coding.transfer()) {
+			head.append("Transfer-Encoding: ").append(coding.codec().wireName()).append(", chunked\r\n");
+		} else if (coding != null) {
+			head.append("Content-Encoding: ")
+					.append(coding.codec().wireName())
+					.append("\r\nVary: Accept-Encoding\r\nTransfer-Encoding: chunked\r\n");
 		}
 		head.append("\r\n");
 		return Unpooled.wrappedBuffer(head.toString().getBytes(StandardCharsets.UTF_8));
