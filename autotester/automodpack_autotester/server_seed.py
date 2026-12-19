@@ -19,7 +19,7 @@ from .config import Target, shared_cache_root
 from .java import fast_jvm_flags, java_bin
 from .process import ManagedProcess
 
-_SEED_MARKER = ".amp-v2-seed-complete"
+_SEED_MARKER = ".amp-v3-seed-complete"
 _FABRIC_META = "https://meta.fabricmc.net/v2"
 _NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 _FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge"
@@ -120,24 +120,36 @@ def _prewarm_flat_world(cache: Path, target: Target, settings: dict, java_exe: s
         (cache / "seed.log").unlink(missing_ok=True)
 
 
+def _seed_identity(target: Target, settings: dict) -> str:
+    props = (settings.get("server") or {}).get("properties") or {}
+    return json.dumps(
+        {
+            "target": target.id,
+            "loader": target.loader,
+            "minecraft": target.minecraft,
+            "fabricLoader": target.fabric_loader if target.loader == "fabric" else None,
+            "forgeVersion": target.forge_version if target.loader == "forge" else None,
+            "neoforgeVersion": target.neoforge_version if target.loader == "neoforge" else None,
+            "world": {key: props.get(key) for key in ("level-type", "generator-settings")},
+        },
+        sort_keys=True,
+    ) + "\n"
+
+
 def materialize_server(dest: Path, target: Target, settings: dict, timeout: float = 240.0) -> None:
     """Materialize a launchable, pre-warmed server tree into ``dest`` using hardlinks for immutable jars/libs."""
     cache = server_cache_dir(target)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    props = (settings.get("server") or {}).get("properties") or {}
-    world_identity = json.dumps({key: props.get(key) for key in ("level-type", "generator-settings")}, sort_keys=True) + "\n"
     marker = cache / _SEED_MARKER
+    identity = _seed_identity(target, settings)
     with FileLock(str(cache) + ".lock"):
-        if not marker.is_file():
+        if not marker.is_file() or marker.read_text(encoding="utf-8") != identity:
+            shutil.rmtree(cache, ignore_errors=True)
             cache.mkdir(parents=True, exist_ok=True)
             java_exe = java_bin(settings, target.java)
             _install_server(cache, target, java_exe)
             _prewarm_flat_world(cache, target, settings, java_exe, timeout=timeout)
-            marker.write_text(world_identity, encoding="utf-8")
-        elif marker.read_text(encoding="utf-8") != world_identity:
-            shutil.rmtree(cache / "world", ignore_errors=True)
-            _prewarm_flat_world(cache, target, settings, java_bin(settings, target.java), timeout=timeout)
-            marker.write_text(world_identity, encoding="utf-8")
+            marker.write_text(identity, encoding="utf-8")
         materialize_tree(
             cache,
             dest,
