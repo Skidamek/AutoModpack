@@ -26,6 +26,7 @@ import io.netty.handler.timeout.IdleStateHandler;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.TlsRecordCamouflage;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.Marker;
@@ -105,7 +106,9 @@ public final class ServerHolepunchBridge {
 		TlsRecordCamouflage.Pair camouflage = TlsRecordCamouflage.create(connection.transportSecret(), false);
 		// Wire-side of TLS: inbound records decamouflage before decrypt, outbound camouflage after encrypt.
 		pipeline.addLast("holepunch-camouflage", new CamouflageHandler(connection, camouflage));
-		pipeline.addLast(IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, HTTP_IDLE_REAP_SECONDS));
+		pipeline.addLast(
+				IdleStateHandler.class.getSimpleName(),
+				new IdleStateHandler(0, 0, NetworkTimings.HTTP_IDLE_REAP_SECONDS));
 		pipeline.addLast("traffic-shaper", server.trafficHandler());
 		server.installContractHandlers(pipeline, advertiseOnly);
 		SslHandler sslHandler = pipeline.get(SslHandler.class);

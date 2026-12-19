@@ -48,14 +48,11 @@ public final class DnsPinResolver {
 	 * short wait before the unanswered slot maps to UNAVAILABLE. Every resolver that answered before this deadline still
 	 * takes part in the quorum, so a slow dissenting fourth answer cannot be hidden behind an early completion.
 	 */
-	static final Duration DOH_DEADLINE = Duration.ofSeconds(5);
-	private static final Duration MAX_PIN_CACHE_TIME = Duration.ofMinutes(5);
-	private static final Duration MAX_ABSENCE_CACHE_TIME = Duration.ofSeconds(30);
 	private static final int MAX_CACHE_ENTRIES = 128;
 	private static final ScheduledExecutorService DOH_DEADLINES = Executors
 			.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackDohDeadline"));
 	private static final Resolver RESOLVER = new Resolver(
-			DOH_RESOLVERS, DohQuery.http(), System::currentTimeMillis, DOH_DEADLINE);
+			DOH_RESOLVERS, DohQuery.http(), System::currentTimeMillis, NetworkTimings.DOH_DEADLINE);
 	private static volatile Resolver activeResolver = RESOLVER;
 	private static final Base64.Encoder DOH_QUERY_ENCODING = Base64.getUrlEncoder().withoutPadding();
 	private static final int TYPE_SOA = 6, TYPE_TXT = 16, TYPE_OPT = 41;
@@ -109,7 +106,7 @@ public final class DnsPinResolver {
 		private final ConcurrentHashMap<String, CompletableFuture<LookupResult>> inFlight = new ConcurrentHashMap<>();
 
 		public Resolver(List<String> resolvers, DohQuery query, LongSupplier currentTimeMillis) {
-			this(resolvers, query, currentTimeMillis, DOH_DEADLINE);
+			this(resolvers, query, currentTimeMillis, NetworkTimings.DOH_DEADLINE);
 		}
 
 		public Resolver(List<String> resolvers, DohQuery query, LongSupplier currentTimeMillis, Duration dohDeadline) {
@@ -213,9 +210,9 @@ public final class DnsPinResolver {
 		private void cache(String host, Attempt combined) {
 			long maxMillis;
 			if (combined.result() instanceof Authoritative) {
-				maxMillis = MAX_PIN_CACHE_TIME.toMillis();
+				maxMillis = NetworkTimings.DOH_PIN_CACHE_TIME.toMillis();
 			} else if (combined.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT) {
-				maxMillis = MAX_ABSENCE_CACHE_TIME.toMillis();
+				maxMillis = NetworkTimings.DOH_ABSENCE_CACHE_TIME.toMillis();
 			} else {
 				maxMillis = 0;
 			}

@@ -10,7 +10,10 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
+import java.net.ConnectException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -33,6 +36,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 
@@ -56,7 +60,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 /** The TLS download client, its trust ladder, the deferred-decision handoff, and the lane pool bounds. */
 class DownloadClientTest {
@@ -305,12 +311,132 @@ class DownloadClientTest {
 					() -> BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, "ab".repeat(32))
 							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 			assertTrue(refused.getCause().getMessage().contains("Nothing vouches"), refused.getCause()::toString);
+			assertTrue(
+					peer.requests.isEmpty(),
+					"a probe only needs the TLS leaf fingerprint and must not fetch /head.sig; saw " + peer.requests);
 		}
 		ExecutionException closed = assertThrows(
 				ExecutionException.class,
 				() -> BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 		assertFalse(closed.getCause().getMessage().contains("Nothing vouches"), closed.getCause()::toString);
+	}
+
+	@Test
+	void aClosedTlsPeerRefusesAConnectionImmediately() throws Exception {
+		int port;
+		try (TlsPeer peer = new TlsPeer()) {
+			port = peer.port();
+		}
+		try (Socket socket = new Socket()) {
+			assertThrows(
+					ConnectException.class, () -> socket.connect(new InetSocketAddress("127.0.0.1", port), 1000),
+					"close() must release the listener before returning");
+		}
+	}
+
+	@Test
+	void aBootstrapProbeStopsAtItsDeadlineAndClosesTheHandshakeSocket() throws Exception {
+		try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+			CountDownLatch accepted = new CountDownLatch(1);
+			CountDownLatch closed = new CountDownLatch(1);
+			Thread server = new Thread(() -> {
+				try (Socket socket = silent.accept()) {
+					accepted.countDown();
+					socket.setSoTimeout(5000);
+					while (socket.getInputStream().read() != -1) {
+						// Never answer the AMMH magic; the probe deadline must close the client side.
+					}
+				} catch (IOException ignored) {
+					// The client's deadline closes the connection.
+				} finally {
+					closed.countDown();
+				}
+			});
+			server.setDaemon(true);
+			server.start();
+			ConnectionJsons.ConnectionInfo info = new ConnectionJsons.ConnectionInfo(
+					InetSocketAddress.createUnresolved("127.0.0.1", 25565),
+					new InetSocketAddress(InetAddress.getLoopbackAddress(), silent.getLocalPort()),
+					ModpackConnectionMode.MAGIC, null);
+			long started = System.nanoTime();
+			ExecutionException failure = assertThrows(
+					ExecutionException.class,
+					() -> BootstrapPin
+							.probe(
+									info.origin, info.endpoint, info.connectionMode, null,
+									Deadline.after(Duration.ofMillis(500)))
+							.get(2, TimeUnit.SECONDS));
+			NetworkTimeoutException timeout = assertInstanceOf(
+					NetworkTimeoutException.class, Throwables.unwrap(failure));
+			assertTrue(
+					timeout.phase() == NetworkTimeoutException.Phase.HANDSHAKE
+							|| timeout.phase() == NetworkTimeoutException.Phase.PROBE_BACKSTOP
+							|| timeout.phase() == NetworkTimeoutException.Phase.CONNECT,
+					"the stalled magic handshake must end at its absolute deadline: " + timeout);
+			assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 2000);
+			assertTrue(accepted.await(2, TimeUnit.SECONDS), "the silent server accepted the transport");
+			assertTrue(closed.await(2, TimeUnit.SECONDS), "the probe deadline must close the handshake socket");
+		}
+	}
+
+	@Test
+	void anInteractivePromptOwnsItsTimeBeyondThePreTrustDeadline(@TempDir Path directory) throws Exception {
+		CountDownLatch prompted = new CountDownLatch(1);
+		CompletableFuture<Boolean> decision = new CompletableFuture<>();
+		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
+			CompletableFuture<DownloadClient> clientFuture = DownloadClient
+					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
+						prompted.countDown();
+						return decision;
+					}, null, Deadline.after(Duration.ofSeconds(2)));
+			assertTrue(prompted.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			assertThrows(TimeoutException.class, () -> clientFuture.get(2300, TimeUnit.MILLISECONDS));
+			assertFalse(clientFuture.isDone(), "the player prompt owns time beyond the pre-trust deadline");
+			decision.complete(true);
+			try (DownloadClient client = clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				client.downloadSmallObject(
+						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			}
+		}
+	}
+
+	@Test
+	void aStalledHeadSignatureFailsAtTheControlDeadline() throws Exception {
+		CountDownLatch release = new CountDownLatch(1);
+		CountDownLatch headRequested = new CountDownLatch(1);
+		try (TlsPeer peer = new TlsPeer(request -> {
+			if (request.path().equals("/head.sig")) {
+				headRequested.countDown();
+				try {
+					release.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					throw new IOException(e);
+				}
+			}
+			return TlsPeer.Response.ok(new byte[0]);
+		})) {
+			try {
+				CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(
+						peer.connectionInfo(), "test-secret", ignored -> CompletableFuture.completedFuture(true), null,
+						Deadline.after(Duration.ofSeconds(1)));
+				long started = System.nanoTime();
+				ExecutionException failure = assertThrows(
+						ExecutionException.class, () -> clientFuture.get(3, TimeUnit.SECONDS));
+				NetworkTimeoutException timeout = assertInstanceOf(
+						NetworkTimeoutException.class, Throwables.unwrap(failure));
+				assertTrue(
+						timeout.phase() == NetworkTimeoutException.Phase.HEAD_SIGNATURE
+								|| timeout.phase() == NetworkTimeoutException.Phase.PRETRUST_OPEN,
+						"a stalled /head.sig must fail on the control deadline: " + timeout);
+				assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 3000);
+				assertTrue(headRequested.await(2, TimeUnit.SECONDS), "the control request reached the peer");
+			} finally {
+				release.countDown();
+			}
+		}
 	}
 
 	@Test
@@ -674,7 +800,7 @@ class DownloadClientTest {
 	private static SSLSocket handshake(TlsPeer peer, SSLContext context) throws Exception {
 		String hostHeader = "127.0.0.1:" + peer.port();
 		Socket plain = new Socket(InetAddress.getLoopbackAddress(), peer.port());
-		plain.setSoTimeout(NetUtils.NETWORK_TIMEOUT_MILLIS);
+		plain.setSoTimeout(NetworkTimings.NETWORK_TIMEOUT_MILLIS);
 		var out = new DataOutputStream(new BufferedOutputStream(plain.getOutputStream()));
 		var in = new DataInputStream(new BufferedInputStream(plain.getInputStream()));
 		byte[] hostBytes = hostHeader.getBytes(StandardCharsets.UTF_8);

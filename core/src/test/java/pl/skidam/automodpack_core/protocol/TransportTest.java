@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -52,6 +53,7 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.netty.ServerHolepunchBridge;
+import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.HolepunchFailure;
 import pl.skidam.mcholepunch.HolepunchRoute;
@@ -414,6 +416,18 @@ class TransportTest {
 		assertEquals("127.0.0.1", route.handshakeHost());
 		assertEquals(25567, route.handshakePort());
 		assertEquals(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 25567), route.transportAddress());
+	}
+
+	@Test
+	void directDnsFailsAtItsDeadlineWithoutResolving() throws Exception {
+		ConnectionJsons.ConnectionInfo info = new ConnectionJsons.ConnectionInfo(
+				InetSocketAddress.createUnresolved("127.0.0.1", 25565),
+				InetSocketAddress.createUnresolved("example.invalid", 25565), ModpackConnectionMode.MAGIC, null);
+		ExecutionException failure = assertThrows(
+				ExecutionException.class,
+				() -> LaneConnector.resolveRouteAsync(info, Deadline.after(Duration.ZERO)).get(1, TimeUnit.SECONDS));
+		NetworkTimeoutException timeout = assertInstanceOf(NetworkTimeoutException.class, Throwables.unwrap(failure));
+		assertEquals(NetworkTimeoutException.Phase.DNS, timeout.phase());
 	}
 
 	@Test

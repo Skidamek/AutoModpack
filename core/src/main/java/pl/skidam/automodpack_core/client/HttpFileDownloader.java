@@ -12,7 +12,6 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +42,7 @@ import pl.skidam.automodpack_core.protocol.HttpClientPool;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LocalFileWriter;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.ObjectSizeMismatchException;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.protocol.RangeIgnoredException;
@@ -60,11 +60,8 @@ public class HttpFileDownloader {
 	// The body-stall tripwire, the same receipt as the wire's TRANSFER_WRITE_STALL_TIMEOUT: a CDN body that delivers
 	// zero bytes for 90 s is gone. A live link resets the window with every read - at the receipted drain floor
 	// (~31 KB/s) a 512 KiB read completes every ~17 s, 5x inside the window. Tripping closes the body under its reader
-	// and the retry ladder recovers it.
-	private static final Duration BODY_STALL_TIMEOUT = NetUtils.TRANSFER_WRITE_STALL_TIMEOUT;
-	// The watchdog tick is also the trickle fuse's window length, so one tick measures exactly one rate window.
-	private static final long STALL_FUSE_TICK_SECONDS = 15;
-	// The trickle floor is NetUtils' one canonical floor, and it judges the link, not one body: every platform body in
+	// and the retry ladder recovers it. The watchdog tick is the shared trickle-rate window from NetworkTimings.
+	// The trickle floor is NetworkTimings' one canonical floor, and it judges the link, not one body: every platform body in
 	// flight shares the player's link, so a body trips only when its rate times the bodies in flight stays under the
 	// floor. Twelve workers and their rebuild ranges then trickle no earlier than one body would, and a body that
 	// stops delivering still meets the stall fuse. Two windows corroborate a trickle: at 4 KiB/s one 15 s window still carries
@@ -205,7 +202,7 @@ public class HttpFileDownloader {
 			HttpRequest request = HttpRequest.newBuilder(uri)
 					.header("User-Agent", NetUtils.userAgent())
 					.header("Accept-Encoding", "identity")
-					.timeout(NetUtils.NETWORK_TIMEOUT)
+					.timeout(NetworkTimings.NETWORK_TIMEOUT)
 					.GET()
 					.build();
 			long sent = System.nanoTime();
@@ -441,7 +438,8 @@ public class HttpFileDownloader {
 			AtomicLong lastProgressNanos = new AtomicLong(System.nanoTime());
 			RateFuse trickleFuse = new RateFuse(
 					() -> rateFuseFloorBytesPerSecond / bodiesInFlight(),
-					TimeUnit.SECONDS.toNanos(STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS, System::nanoTime, () -> {
+					TimeUnit.SECONDS.toNanos(NetworkTimings.STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS,
+					System::nanoTime, () -> {
 						LOGGER.warn(
 								"The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder",
 								target.getFileName(), rateFuseFloorBytesPerSecond);
@@ -520,22 +518,22 @@ public class HttpFileDownloader {
 		}
 	}
 
-	/** The per-download body fuse: zero bytes for BODY_STALL_TIMEOUT closes the body under its blocked reader; the trickle fuse closes it the same way. */
+	/** The per-download body fuse: zero bytes for TRANSFER_WRITE_STALL_TIMEOUT closes the body under its blocked reader; the trickle fuse closes it the same way. */
 	private static ScheduledFuture<?> armBodyStallFuse(
 			InputStream body,
 			AtomicLong lastProgressNanos,
 			RateFuse trickleFuse,
 			Object fileName) {
 		return BODY_STALL_WATCHDOG.scheduleWithFixedDelay(() -> {
-			if (System.nanoTime() - lastProgressNanos.get() < BODY_STALL_TIMEOUT.toNanos()) {
+			if (System.nanoTime() - lastProgressNanos.get() < NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.toNanos()) {
 				trickleFuse.tick();
 				return;
 			}
 			LOGGER.warn(
 					"The platform download body of {} delivered no bytes for {} s; closing it for the retry ladder",
-					fileName, BODY_STALL_TIMEOUT.toSeconds());
+					fileName, NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.toSeconds());
 			NetUtils.closeQuietly(body);
-		}, STALL_FUSE_TICK_SECONDS, STALL_FUSE_TICK_SECONDS, TimeUnit.SECONDS);
+		}, NetworkTimings.STALL_FUSE_TICK_SECONDS, NetworkTimings.STALL_FUSE_TICK_SECONDS, TimeUnit.SECONDS);
 	}
 
 	private HttpResponse<InputStream> send(
@@ -550,7 +548,7 @@ public class HttpFileDownloader {
 		HttpRequest.Builder request = HttpRequest.newBuilder()
 				.uri(uri)
 				.header("User-Agent", NetUtils.userAgent())
-				.timeout(NetUtils.NETWORK_TIMEOUT)
+				.timeout(NetworkTimings.NETWORK_TIMEOUT)
 				.GET();
 		// RFC 9110 §12.5.3: no Accept-Encoding means any coding is acceptable, and a range of a coded body cannot be
 		// written at its offset, so a ranged request names identity explicitly.

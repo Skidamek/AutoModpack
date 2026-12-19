@@ -45,6 +45,7 @@ import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -672,7 +673,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 			manager.cancelAllAndShutdown();
 
 			// The body trickles at 64 KiB/s over 8 MiB, so only closing it can settle the attempt this fast.
-			long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(NetUtils.NETWORK_TIMEOUT_MILLIS / 3L);
+			long deadline = System.nanoTime()
+					+ TimeUnit.MILLISECONDS.toNanos(NetworkTimings.NETWORK_TIMEOUT_MILLIS / 3L);
 			while (manager.failed() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
 			assertTrue(
 					manager.failed() >= 1,

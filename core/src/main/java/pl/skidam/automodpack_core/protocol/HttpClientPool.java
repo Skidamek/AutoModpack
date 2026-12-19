@@ -58,7 +58,6 @@ public final class HttpClientPool {
 	 * and closes the body under its reader, so a trickling server cannot hold a caller, or the fetch every waiter of one
 	 * URL shares, forever; twice the network timeout still reads a full {@link #MAX_BODY_BYTES} body at about 2.2 Mbit/s.
 	 */
-	static final Duration EXCHANGE_DEADLINE = NetUtils.NETWORK_TIMEOUT.multipliedBy(2);
 	private static final ScheduledExecutorService EXCHANGE_DEADLINES = Executors
 			.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackHttpExchangeDeadline"));
 	private static final SSLContext HTTPS_CONTEXT = httpsContext();
@@ -101,11 +100,12 @@ public final class HttpClientPool {
 	public static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body)
 			throws IOException {
 		try {
-			return requestForRevocationData(url, headers, body, EXCHANGE_DEADLINE);
+			return requestForRevocationData(url, headers, body, NetworkTimings.HTTP_EXCHANGE_DEADLINE);
 		} catch (BodyRefusedException refused) {
 			LOGGER.warn(
 					"{}: past AutoModpack's {} MiB / {} s cap, so this answer is unavailable; a CA CRL refused here leaves the server certificate's revocation undecided",
-					refused.getMessage(), MAX_BODY_BYTES / (1024 * 1024), EXCHANGE_DEADLINE.toSeconds());
+					refused.getMessage(), MAX_BODY_BYTES / (1024 * 1024),
+					NetworkTimings.HTTP_EXCHANGE_DEADLINE.toSeconds());
 			throw refused;
 		}
 	}
@@ -123,7 +123,8 @@ public final class HttpClientPool {
 	public static Response request(String url, Map<String, String> headers, byte[] body, boolean followRedirects)
 			throws IOException {
 		return requestWithRetry(
-				url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE, null);
+				url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT,
+				NetworkTimings.HTTP_EXCHANGE_DEADLINE, null);
 	}
 
 	/**
@@ -224,7 +225,7 @@ public final class HttpClientPool {
 			return true;
 		}
 		if (seconds <= 0) return true;
-		long waitNanos = Duration.ofSeconds(Math.min(seconds, NetUtils.NETWORK_TIMEOUT.toSeconds())).toNanos();
+		long waitNanos = Duration.ofSeconds(Math.min(seconds, NetworkTimings.NETWORK_TIMEOUT.toSeconds())).toNanos();
 		if (waitNanos >= remainingNanos) return false;
 		if (cancel == null) {
 			try {
@@ -272,7 +273,7 @@ public final class HttpClientPool {
 		HttpRequest.Builder request = HttpRequest.newBuilder(uri);
 		request.header("User-Agent", NetUtils.userAgent())
 				.header("Accept-Encoding", WireCodec.offeredEncodings())
-				.timeout(min(NetUtils.NETWORK_TIMEOUT, attemptDeadline));
+				.timeout(min(NetworkTimings.NETWORK_TIMEOUT, attemptDeadline));
 		headers.forEach(request::setHeader);
 		if (body != null) request.POST(HttpRequest.BodyPublishers.ofByteArray(body));
 		else request.GET();
@@ -450,7 +451,7 @@ public final class HttpClientPool {
 		return HttpClient.newBuilder()
 				.version(HttpClient.Version.HTTP_2)
 				.followRedirects(redirects)
-				.connectTimeout(NetUtils.NETWORK_TIMEOUT)
+				.connectTimeout(NetworkTimings.NETWORK_TIMEOUT)
 				.sslContext(context)
 				.executor(Executors.newCachedThreadPool(Threads.daemon("AutoModpackHttpClient-%d")))
 				.build();

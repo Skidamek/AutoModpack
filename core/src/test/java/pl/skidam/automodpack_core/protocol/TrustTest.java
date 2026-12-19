@@ -1004,7 +1004,7 @@ class TrustTest {
 		try (var files = Files.list(directory)) {
 			for (Path file : files.toList()) {
 				Files.setLastModifiedTime(
-						file, FileTime.from(Instant.now().minus(FetchCache.MAX_AGE).minusSeconds(60)));
+						file, FileTime.from(Instant.now().minus(NetworkTimings.FETCH_CACHE_MAX_AGE).minusSeconds(60)));
 			}
 		}
 	}

@@ -43,6 +43,7 @@ import pl.skidam.automodpack_core.protocol.HostTiles;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.DownloadView;
@@ -389,7 +390,7 @@ public class DownloadManager implements DownloadView {
 			if (already > 0) task.remainingBytes.addAndGet(-already);
 			Sampler sampler = new Sampler(
 					route, task, speedometer::addBytes,
-					transport != null ? NetUtils.TAKE_RATE_FLOOR_BYTES_PER_SECOND : 0, this::downloadNext,
+					transport != null ? NetworkTimings.TAKE_RATE_FLOOR_BYTES_PER_SECOND : 0, this::downloadNext,
 					speedSampleWindowNanos);
 			transfer(task, storeFile, partial, sampler);
 		} catch (InterruptedException e) {

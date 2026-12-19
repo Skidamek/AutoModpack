@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -39,9 +38,11 @@ public final class OneCrl {
 
 	/** Overlays the cached Mozilla feed on the snapshot, refetching it when it is stale. The snapshot already blocks without it. */
 	public static void startRefresh() {
-		FetchCache.shared().get(List.of(SOURCE_URL), OneCrl::parseMozilla, Duration.ofMinutes(2)).thenAccept(feed -> {
-			if (feed != null) applyFeed(feed.issuerSerial(), feed.spkiHex());
-		});
+		FetchCache.shared()
+				.get(List.of(SOURCE_URL), OneCrl::parseMozilla, NetworkTimings.ONECRL_REFRESH_WAIT)
+				.thenAccept(feed -> {
+					if (feed != null) applyFeed(feed.issuerSerial(), feed.spkiHex());
+				});
 	}
 
 	/** Applies one blocked-set overlay and advances {@link #generation()}; the trust boundary advances with every overlay. */

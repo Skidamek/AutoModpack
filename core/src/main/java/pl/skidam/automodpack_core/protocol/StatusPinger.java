@@ -24,7 +24,6 @@ import pl.skidam.mcholepunch.HolepunchRoute;
 /** Vanilla Minecraft status ping (nextState=1) for a host's advertised protocol version. */
 public final class StatusPinger {
 	private static final Logger LOGGER = LogManager.getLogger(StatusPinger.class);
-	private static final int TIMEOUT_MILLIS = 3000;
 	private static final int MAX_PACKET_BYTES = 64 * 1024;
 	private static final int STATUS_STATE = 1;
 
@@ -36,10 +35,10 @@ public final class StatusPinger {
 		try {
 			HolepunchRoute route = HolepunchClient.resolve(origin.getHostString(), origin.getPort())
 					.toCompletableFuture()
-					.get(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+					.get(NetworkTimings.STATUS_PING_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
 			try (Socket socket = new Socket()) {
-				socket.connect(route.transportAddress(), TIMEOUT_MILLIS);
-				socket.setSoTimeout(TIMEOUT_MILLIS);
+				socket.connect(route.transportAddress(), NetworkTimings.STATUS_PING_TIMEOUT_MILLIS);
+				socket.setSoTimeout(NetworkTimings.STATUS_PING_TIMEOUT_MILLIS);
 				socket.setTcpNoDelay(true);
 
 				DataOutputStream out = new DataOutputStream(socket.getOutputStream());

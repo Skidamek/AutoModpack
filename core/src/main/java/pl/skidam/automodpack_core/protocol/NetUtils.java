@@ -27,7 +27,6 @@ import java.security.spec.ECGenParameterSpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPublicKeySpec;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -64,28 +63,6 @@ public class NetUtils {
 		Environment environment = Environment.installed();
 		return USER_AGENT_PREFIX + (environment == null ? "unknown" : environment.modVersion());
 	}
-	public static final Duration NETWORK_TIMEOUT = Duration.ofSeconds(15);
-	// The read deadline guards bulk transfers too: it catches a dead peer, never a slow pipe.
-	public static final Duration TRANSFER_IDLE_TIMEOUT = Duration.ofSeconds(60);
-	// The write-stall tripwire: at the 20-client share of a 5 Mbps uplink (~31 KB/s per client) a
-	// STREAM_WRITE_BYTES write completes every ~17 s, 5x inside this window; a live link resets it on every
-	// completed write, and a dead peer also surfaces through its own 60 s read deadline. This 20-client envelope
-	// is load-bearing for TAKE_RATE_FLOOR_BYTES_PER_SECOND: changing it requires re-deriving that floor.
-	public static final Duration TRANSFER_WRITE_STALL_TIMEOUT = Duration.ofSeconds(90);
-	// The all-idle reap sits far past any keep-alive reuse window and 3.5x inside a draining stream's ~17 s write
-	// cadence at ~31 KB/s per client; the same 20-client envelope bounds TAKE_RATE_FLOOR_BYTES_PER_SECOND.
-	public static final int HTTP_IDLE_REAP_SECONDS = 60;
-	// The trickle fuse floor, counted from a take's FIRST drained byte; queueing behind a lane's serially served
-	// predecessors is the flow control working, and only an actively draining take can prove a trickle. The per-lane
-	// congested share is 6.25 KiB/s = 5 mbit / 20 clients / 5 lanes, where a 4 MiB take needs ~655 s; the old 16 KiB/s
-	// floor mass-failed that regime against its 256 s budget. 4 KiB/s gives a uniform 1.56x margin above the 90 s stall
-	// floor and still holds ~30 clients (5 mbit / 30 clients / 5 lanes = ~4.2 KiB/s per lane). The trade: a 5 KiB/s
-	// dripping host completes a 4 MiB take in ~819 s (~14 minutes), cancellable; dead peers still die at the 60 s
-	// read deadline. This is a long-tail backstop against sub-floor drips, not a fast-fail.
-	public static final int TAKE_RATE_FLOOR_BYTES_PER_SECOND = 4 * 1024;
-	// 20 s heartbeat: NAT and relay bindings decay after 30-60 s of silence; one tiny ranged GET.
-	public static final int NETWORK_TIMEOUT_MILLIS = Math.toIntExact(NETWORK_TIMEOUT.toMillis());
-	public static final int TRANSFER_IDLE_TIMEOUT_MILLIS = Math.toIntExact(TRANSFER_IDLE_TIMEOUT.toMillis());
 
 	public static final int MAGIC_AMMH = 0x414D4D48;
 	public static final int MAGIC_AMOK = 0x414D4F4B;

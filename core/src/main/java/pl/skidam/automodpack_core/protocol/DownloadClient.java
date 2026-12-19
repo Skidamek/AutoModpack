@@ -28,6 +28,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.Connection.ObjectTake;
 import pl.skidam.automodpack_core.signing.AdvertiseSignature;
 import pl.skidam.automodpack_core.signing.HeadSignature;
@@ -46,7 +47,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 		return t;
 	});
 
-	/** One daemon clock for delayed work (a throttled host's Retry-After, a refused endpoint's lane-open cooldown re-pump); the wait never parks a lane's reader. */
+	/** One daemon clock for delayed work (Retry-After, lane cooldown re-pump, deadline watchdogs); callbacks never park a lane reader. */
 	static final ScheduledExecutorService RETRY_SCHEDULER = Executors.newSingleThreadScheduledExecutor(r -> {
 		Thread t = new Thread(r, "automodpack-retry-clock");
 		t.setDaemon(true);
@@ -58,10 +59,21 @@ public class DownloadClient implements PackTransport, HostTiles {
 	// at 1, while clean and 0.1%-loss runs are indistinguishable across {1,3,5}; the count stays 5.
 	public static final int LANES = 5;
 
-	// Receipt: the 1 s base sits >1000x past a refused connect and inside the retry band; the 30 s cap is half the
-	// 90 s stall window and twice the 15 s network timeout.
-	static final long LANE_OPEN_COOLDOWN_BASE_MILLIS = 1000;
-	static final long LANE_OPEN_COOLDOWN_CAP_MILLIS = 30_000;
+	private enum OpenKind {
+		PLAYER(NetworkTimeoutException.Phase.PRETRUST_OPEN, true, true),
+		PROBE(NetworkTimeoutException.Phase.PROBE_BACKSTOP, false, false);
+
+		final NetworkTimeoutException.Phase timeoutPhase;
+		final boolean promptPausesDeadline;
+		final boolean promptFetchesHeadSignature;
+
+		OpenKind(NetworkTimeoutException.Phase timeoutPhase, boolean promptPausesDeadline,
+				boolean promptFetchesHeadSignature) {
+			this.timeoutPhase = timeoutPhase;
+			this.promptPausesDeadline = promptPausesDeadline;
+			this.promptFetchesHeadSignature = promptFetchesHeadSignature;
+		}
+	}
 
 	// Receipt: a schema-1 /head.sig measures about 7.7 KB of JSON (ML-DSA-65 key and signature dominate) and
 	// /advertise.sig shares its envelope; 64 KiB is the same tripwire as the advertisement's, past any honest document.
@@ -83,10 +95,13 @@ public class DownloadClient implements PackTransport, HostTiles {
 	private final AtomicReference<HeadSignatureFetch> initialHeadSignature = new AtomicReference<>();
 
 	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret,
-			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt, HolepunchRoute route, KeyStore trustStore) {
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt, HolepunchRoute route, KeyStore trustStore,
+			OpenDeadline openDeadline, boolean promptFetchesHeadSignature) {
 		this.endpointHost = route.handshakeHost();
 		this.origin = AddressHelpers.formatAddress(connectionInfo.origin);
-		LaneConnector connector = new LaneConnector(connectionInfo, trustPrompt, route, trustStore);
+		LaneConnector connector = new LaneConnector(
+				connectionInfo, trustPrompt, route, trustStore, openDeadline.deadline(), openDeadline::enterPrompt,
+				promptFetchesHeadSignature);
 		this.sessionTrust = connector.sessionTrust();
 		this.codings = connector.codings();
 		this.lanes = new LanePool(
@@ -115,33 +130,79 @@ public class DownloadClient implements PackTransport, HostTiles {
 			String secret,
 			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
 			KeyStore trustStore) {
+		boolean holepunch = connectionInfo != null && connectionInfo.connectionMode == ModpackConnectionMode.HOLEPUNCH;
+		return createAsync(
+				connectionInfo, secret, trustPrompt, trustStore,
+				Deadline.after(NetworkTimings.pretrustOpenTimeout(holepunch)), OpenKind.PLAYER);
+	}
+
+	/** Test seam: the same pre-trust open under a caller-owned deadline. */
+	static CompletableFuture<DownloadClient> createAsync(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			String secret,
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
+			KeyStore trustStore,
+			Deadline deadline) {
+		return createAsync(connectionInfo, secret, trustPrompt, trustStore, deadline, OpenKind.PLAYER);
+	}
+
+	/** Probe session: no signer fetch before the prompt, bounded by the probe backstop including its callback. */
+	static CompletableFuture<DownloadClient> createAsyncForProbe(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
+			Deadline deadline) {
+		return createAsync(connectionInfo, null, trustPrompt, null, deadline, OpenKind.PROBE);
+	}
+
+	private static CompletableFuture<DownloadClient> createAsync(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			String secret,
+			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
+			KeyStore trustStore,
+			Deadline deadline,
+			OpenKind kind) {
 		if (connectionInfo == null || !connectionInfo.isComplete()) {
 			return CompletableFuture
 					.failedFuture(new IllegalArgumentException("Connection origin or endpoint is missing"));
 		}
+		String peer = AddressHelpers.formatAddress(connectionInfo.endpoint);
+		if (deadline.expired()) {
+			return CompletableFuture.failedFuture(NetworkTimeoutException.expired(kind.timeoutPhase, peer, deadline));
+		}
 
-		AtomicReference<DownloadClient> created = new AtomicReference<>();
-		return LaneConnector.resolveRouteAsync(connectionInfo).thenCompose(route -> {
-			DownloadClient client = new DownloadClient(connectionInfo, secret, trustPrompt, route, trustStore);
-			created.set(client);
-			return client.lanes.withSlot(0, 0, CompletableFuture::completedFuture).thenCompose(first -> {
-				if (first.trust() == LaneTrust.BOUND || client.signingPin() == null) {
-					return CompletableFuture.completedFuture(client);
+		OpenDeadline open = new OpenDeadline(deadline, kind.timeoutPhase, peer, kind.promptPausesDeadline);
+		open.start();
+		CompletableFuture<DownloadClient> chain;
+		try {
+			chain = LaneConnector.resolveRouteAsync(connectionInfo, deadline).thenCompose(route -> {
+				DownloadClient client = new DownloadClient(
+						connectionInfo, secret, trustPrompt, route, trustStore, open, kind.promptFetchesHeadSignature);
+				NetworkTimeoutException expired = open.register(client);
+				if (expired != null) {
+					client.close();
+					return CompletableFuture.failedFuture(expired);
 				}
-				// A failed attempt only leaves the session unbound; the content check owns every verdict.
-				return client.fetchHeadSignature().handle((fetch, error) -> {
-					if (error != null) {
-						LOGGER.debug("Initial /head.sig binding attempt failed; continuing unbound", error);
-					} else {
-						client.initialHeadSignature.set(fetch);
+				return client.lanes.withSlot(0, 0, CompletableFuture::completedFuture).thenCompose(first -> {
+					if (first.trust() == LaneTrust.BOUND || client.signingPin() == null) {
+						return CompletableFuture.completedFuture(client);
 					}
-					return client;
+					// A failed attempt only leaves the session unbound; the content check owns every verdict.
+					return client.fetchInitialHeadSignature(deadline).handle((fetch, error) -> {
+						if (error != null) {
+							LOGGER.debug("Initial /head.sig binding attempt failed; continuing unbound", error);
+						} else {
+							client.initialHeadSignature.set(fetch);
+						}
+						return client;
+					});
 				});
 			});
-		}).whenComplete((client, error) -> {
-			DownloadClient opened = created.get();
-			if (error != null && opened != null) opened.close();
-		});
+		} catch (RuntimeException | Error failure) {
+			open.settle(null, failure);
+			return open.future();
+		}
+		chain.whenComplete(open::settle);
+		return open.future();
 	}
 
 	/** The Server fingerprint this session enforces: the caller's pin, or one a DNS {@code amp2} record supplied; null when none is known. */
@@ -167,19 +228,43 @@ public class DownloadClient implements PackTransport, HostTiles {
 	 * here on. Nothing else is judged; the caller owns the content verdict.
 	 */
 	public CompletableFuture<HeadSignatureFetch> fetchHeadSignature() {
-		return lanes.withSlot(0, WIRE_CHUNK_BYTES, DownloadClient::headSignature).thenApply(fetch -> {
-			String pin = sessionTrust.signingPin();
-			HeadSignature signature = pin == null ? null : verifiedOrNull(fetch.body());
-			if (fetch.lane() == LaneTrust.UNBOUND && signature != null && pin.equals(signature.fingerprint())
-					&& !signature.tlsLeafSha256().isEmpty() && signature.tlsLeafSha256().equals(fetch.peerLeaf())) {
-				sessionTrust.rebind(fetch.peerLeaf());
-				LOGGER.info(
-						"Bound the certificate from {} to the server's identity: its signed head names it",
-						endpointHost);
-				return new HeadSignatureFetch(fetch.body(), fetch.peerLeaf(), LaneTrust.BOUND);
+		return lanes.withSlot(0, WIRE_CHUNK_BYTES, DownloadClient::headSignature).thenApply(this::bindHeadSignature);
+	}
+
+	/** Session-open head fetch: single request on a fresh lane before the client is handed out. */
+	private CompletableFuture<HeadSignatureFetch> fetchInitialHeadSignature(Deadline openDeadline) {
+		Deadline headDeadline = openDeadline.phase(NetworkTimings.HEAD_SIGNATURE_TIMEOUT);
+		return lanes.withSlot(0, WIRE_CHUNK_BYTES, connection -> {
+			try {
+				connection.setReadTimeoutMillis(headDeadline.remainingMillisClamped());
+			} catch (IOException e) {
+				return CompletableFuture.failedFuture(e);
 			}
-			return fetch;
-		});
+			return NetworkDeadlines
+					.within(
+							headSignature(connection), headDeadline, NetworkTimeoutException.Phase.HEAD_SIGNATURE,
+							endpointHost, connection::close)
+					.whenComplete((fetch, error) -> {
+						try {
+							connection.setReadTimeoutMillis(NetworkTimings.TRANSFER_IDLE_TIMEOUT_MILLIS);
+						} catch (IOException ignored) {
+							// The lane may already be closed by the timeout abort.
+						}
+					});
+		}).thenApply(this::bindHeadSignature);
+	}
+
+	private HeadSignatureFetch bindHeadSignature(HeadSignatureFetch fetch) {
+		String pin = sessionTrust.signingPin();
+		HeadSignature signature = pin == null ? null : verifiedOrNull(fetch.body());
+		if (fetch.lane() == LaneTrust.UNBOUND && signature != null && pin.equals(signature.fingerprint())
+				&& !signature.tlsLeafSha256().isEmpty() && signature.tlsLeafSha256().equals(fetch.peerLeaf())) {
+			sessionTrust.rebind(fetch.peerLeaf());
+			LOGGER.info(
+					"Bound the certificate from {} to the server's identity: its signed head names it", endpointHost);
+			return new HeadSignatureFetch(fetch.body(), fetch.peerLeaf(), LaneTrust.BOUND);
+		}
+		return fetch;
 	}
 
 	/** One {@code /head.sig} request on {@code connection}; a 404 or 401 means the endpoint serves no signature to this lane. */

@@ -1,10 +1,10 @@
 package pl.skidam.automodpack_core.protocol;
 
 import static pl.skidam.automodpack_core.protocol.DownloadClient.LANES;
-import static pl.skidam.automodpack_core.protocol.DownloadClient.LANE_OPEN_COOLDOWN_BASE_MILLIS;
-import static pl.skidam.automodpack_core.protocol.DownloadClient.LANE_OPEN_COOLDOWN_CAP_MILLIS;
 import static pl.skidam.automodpack_core.protocol.DownloadClient.RETRY_SCHEDULER;
 import static pl.skidam.automodpack_core.protocol.NetUtils.closeQuietly;
+import static pl.skidam.automodpack_core.protocol.NetworkTimings.LANE_OPEN_COOLDOWN_BASE_MILLIS;
+import static pl.skidam.automodpack_core.protocol.NetworkTimings.LANE_OPEN_COOLDOWN_CAP_MILLIS;
 
 import java.io.IOException;
 import java.util.ArrayDeque;

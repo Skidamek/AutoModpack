@@ -37,7 +37,6 @@ import pl.skidam.automodpack_core.utils.Threads;
 public final class FetchCache {
 	private static final Logger LOGGER = LogManager.getLogger(FetchCache.class);
 
-	public static final Duration MAX_AGE = Duration.ofHours(6);
 	private static final ExecutorService FETCHES = Executors
 			.newCachedThreadPool(Threads.daemon("AutoModpackFetchCache-%d"));
 	private static volatile FetchCache shared = new FetchCache(null);
@@ -51,7 +50,7 @@ public final class FetchCache {
 	private record Fetched(byte[] body, Function<?, ?> parse, Object parsed) {}
 
 	public FetchCache(Path directory) {
-		this(directory, HttpClientPool.EXCHANGE_DEADLINE);
+		this(directory, NetworkTimings.HTTP_EXCHANGE_DEADLINE);
 	}
 
 	FetchCache(Path directory, Duration exchangeDeadline) {
@@ -179,7 +178,9 @@ public final class FetchCache {
 
 	private static boolean isFresh(Path file) {
 		try {
-			return Files.getLastModifiedTime(file).toInstant().isAfter(Instant.now().minus(MAX_AGE));
+			return Files.getLastModifiedTime(file)
+					.toInstant()
+					.isAfter(Instant.now().minus(NetworkTimings.FETCH_CACHE_MAX_AGE));
 		} catch (IOException e) {
 			return false;
 		}

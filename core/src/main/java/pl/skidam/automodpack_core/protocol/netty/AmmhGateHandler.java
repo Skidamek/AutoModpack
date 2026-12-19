@@ -1,8 +1,8 @@
 package pl.skidam.automodpack_core.protocol.netty;
 
-import static pl.skidam.automodpack_core.protocol.NetUtils.HTTP_IDLE_REAP_SECONDS;
 import static pl.skidam.automodpack_core.protocol.NetUtils.MAGIC_AMMH;
 import static pl.skidam.automodpack_core.protocol.NetUtils.MAGIC_AMOK;
+import static pl.skidam.automodpack_core.protocol.NetworkTimings.HTTP_IDLE_REAP_SECONDS;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;

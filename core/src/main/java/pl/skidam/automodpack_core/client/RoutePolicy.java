@@ -13,7 +13,7 @@ import java.util.function.LongSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 
 /**
@@ -62,7 +62,7 @@ public final class RoutePolicy {
 	private static final double DEFAULT_SPEED_BYTES_PER_SECOND = 5.0 * 1024.0 * 1024.0;
 
 	// A domain unsampled for this long counts as unmeasured everywhere, the same cadence as HTTP_IDLE_REAP_SECONDS.
-	public static final long SAMPLE_STALE_NANOS = TimeUnit.SECONDS.toNanos(NetUtils.HTTP_IDLE_REAP_SECONDS);
+	public static final long SAMPLE_STALE_NANOS = TimeUnit.SECONDS.toNanos(NetworkTimings.HTTP_IDLE_REAP_SECONDS);
 
 	// The floor on a domain's accumulated evidence: a handful of bytes over microseconds claims a rate no link has, and
 	// one such estimate can send the whole run down the wrong path, so windows accumulate until they can be trusted.

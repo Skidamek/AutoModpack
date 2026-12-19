@@ -79,12 +79,24 @@ public final class BootstrapPin {
 			InetSocketAddress endpoint,
 			ModpackConnectionMode mode,
 			String ownFingerprint) {
+		return probe(
+				origin, endpoint, mode, ownFingerprint,
+				Deadline.after(NetworkTimings.probeBackstop(mode == ModpackConnectionMode.HOLEPUNCH)));
+	}
+
+	/** Test seam: the same probe under a caller-owned deadline. */
+	static CompletableFuture<Decision> probe(
+			InetSocketAddress origin,
+			InetSocketAddress endpoint,
+			ModpackConnectionMode mode,
+			String ownFingerprint,
+			Deadline deadline) {
 		AtomicReference<String> unvouched = new AtomicReference<>();
 		return DownloadClient
-				.createAsync(new ConnectionJsons.ConnectionInfo(origin, endpoint, mode, null), null, verify -> {
+				.createAsyncForProbe(new ConnectionJsons.ConnectionInfo(origin, endpoint, mode, null), verify -> {
 					unvouched.set(verify.certificateFingerprint());
 					return CompletableFuture.completedFuture(false);
-				})
+				}, deadline)
 				.handle((client, error) -> {
 					if (error == null) {
 						client.close();

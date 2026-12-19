@@ -46,6 +46,7 @@ import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LaneTrust;
 import pl.skidam.automodpack_core.protocol.ManualVerify;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
 import pl.skidam.automodpack_core.protocol.PackUpdatingException;
@@ -86,15 +87,14 @@ public final class ManifestFetcher {
 			String selectedModpackId) {
 		TransportAbandonment abandonment = new TransportAbandonment();
 		try {
-			// Non-interactive fetch: the budget is a best-effort surrender, not a bound - DNS resolution is unbounded and
-			// document bodies carry no stall fuse, so the chain can settle long after the budget is gone. The surrender
-			// is honest because of the abandonment: any chain completion that lands after it closes the transport, so
-			// neither a wedged lookup nor a late success leaks one. A prompt owns the time, so only a non-interactive
-			// wait has a budget.
+			// Non-interactive fetch: the budget is a best-effort surrender, not a hard bound - individual DNS, connect,
+			// handshake and control phases carry their own absolute deadlines, while the abandonment closes whatever
+			// transport the chain has opened if this outer surrender wins. A prompt owns the time, so only a
+			// non-interactive wait has a budget.
 			return await(
 					requestServerModpackContentAsync(
 							storage, connectionInfo, secret, allowAskingUser, selectedModpackId, abandonment),
-					abandonment::abandon, allowAskingUser ? null : NetUtils.NETWORK_TIMEOUT.multipliedBy(6));
+					abandonment::abandon, allowAskingUser ? null : NetworkTimings.NONINTERACTIVE_MANIFEST_BUDGET);
 		} catch (Exception e) {
 			return new ManifestFetchResult(ManifestFetchState.CONNECTION_FAILED, null, null, Throwables.unwrap(e));
 		}
@@ -173,8 +173,8 @@ public final class ManifestFetcher {
 					Throwable cause = Throwables.unwrap(error);
 					return new ManifestFetchResult(connectionFailedState, null, null, cause);
 				});
-		// The last word on abandonment: a completion that lands after the surrender (an unbounded DNS lookup, a body
-		// that outlived the budget) closes the transport nobody consumed, instead of leaking it.
+		// The last word on abandonment: a completion that lands after the surrender (a lookup or body that outlived
+		// its budget) closes the transport nobody consumed, instead of leaking it.
 		return fetch.whenComplete((result, error) -> abandonment.closeIfAbandoned());
 	}
 

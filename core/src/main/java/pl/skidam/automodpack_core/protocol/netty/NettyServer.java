@@ -59,6 +59,7 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.protocol.HostAdvertisement;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.signing.AdvertiseSignature;
 import pl.skidam.automodpack_core.signing.HeadSignature;
@@ -436,7 +437,7 @@ public class NettyServer {
 						ch.pipeline()
 								.addLast(
 										IdleStateHandler.class.getSimpleName(),
-										new IdleStateHandler(0, 0, NetUtils.HTTP_IDLE_REAP_SECONDS));
+										new IdleStateHandler(0, 0, NetworkTimings.HTTP_IDLE_REAP_SECONDS));
 						ch.pipeline().addLast("traffic-shaper", NettyServer.this.trafficHandler());
 						if (connectionMode == ModpackConnectionMode.MAGIC) {
 							ch.pipeline()
@@ -508,7 +509,7 @@ public class NettyServer {
 				.sslProvider(SslProvider.JDK)
 				.protocols(NetUtils.TLS_PROTOCOL)
 				.ciphers(NetUtils.TLS_CIPHERS)
-				.sessionTimeout(1800)
+				.sessionTimeout(NetworkTimings.TLS_SESSION_TIMEOUT_SECONDS)
 				.build();
 		certificateFingerprint = NetUtils.getFingerprint(chain[0]);
 		certificateChain = chain;

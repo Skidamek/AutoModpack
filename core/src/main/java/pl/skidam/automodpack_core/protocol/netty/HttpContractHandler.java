@@ -1,8 +1,8 @@
 package pl.skidam.automodpack_core.protocol.netty;
 
 import static pl.skidam.automodpack_core.protocol.NetUtils.STREAM_WRITE_BYTES;
-import static pl.skidam.automodpack_core.protocol.NetUtils.TRANSFER_WRITE_STALL_TIMEOUT;
 import static pl.skidam.automodpack_core.protocol.NetUtils.closeQuietly;
+import static pl.skidam.automodpack_core.protocol.NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -45,6 +45,7 @@ import pl.skidam.automodpack_core.auth.AccessVerdict;
 import pl.skidam.automodpack_core.auth.AuthorizationGate;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.protocol.ContractRoutes;
+import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.WireCodec;
 
 /**
@@ -73,7 +74,6 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			.withInitial(() -> new byte[STREAM_WRITE_BYTES]);
 	private static final ThreadLocal<byte[]> SLICE_FRAME_BUFFERS = ThreadLocal
 			.withInitial(() -> new byte[ZSTD_SLICES.maxCompressedLength(STREAM_WRITE_BYTES)]);
-	private static final long FUSE_TICK_SECONDS = 15;
 	private static final byte[] CRLF = {'\r', '\n'};
 	private static final byte[] FINAL_CHUNK = {'0', '\r', '\n', '\r', '\n'};
 
@@ -96,7 +96,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final String STATUS_416 = "416 Range Not Satisfiable";
 	private static final String STATUS_503 = "503 Service Unavailable";
 	// A lagging server tick thread is transient; the contract's client maps 503 with Retry-After to a throttled retry.
-	private static final String AUTH_RETRY_AFTER_SECONDS = "2";
+	private static final String AUTH_RETRY_AFTER_SECONDS = Integer.toString(NetworkTimings.AUTH_RETRY_AFTER_SECONDS);
 
 	private static final String CONTENT_TYPE = "application/octet-stream";
 
@@ -112,7 +112,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private StreamedBody activeStream;
 
 	public HttpContractHandler(NettyServer server, Executor diskReads, boolean advertiseOnly) {
-		this(server, diskReads, FUSE_TICK_SECONDS, TRANSFER_WRITE_STALL_TIMEOUT.toSeconds(), advertiseOnly);
+		this(server, diskReads, NetworkTimings.STALL_FUSE_TICK_SECONDS, TRANSFER_WRITE_STALL_TIMEOUT.toSeconds(),
+				advertiseOnly);
 	}
 
 	HttpContractHandler(NettyServer server, Executor diskReads, long fuseTickSeconds, long stallSeconds,

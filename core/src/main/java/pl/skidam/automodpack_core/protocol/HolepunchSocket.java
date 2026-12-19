@@ -1,6 +1,6 @@
 package pl.skidam.automodpack_core.protocol;
 
-import static pl.skidam.automodpack_core.protocol.NetUtils.NETWORK_TIMEOUT;
+import static pl.skidam.automodpack_core.protocol.NetworkTimings.NETWORK_TIMEOUT;
 
 import java.io.IOException;
 import java.io.InputStream;

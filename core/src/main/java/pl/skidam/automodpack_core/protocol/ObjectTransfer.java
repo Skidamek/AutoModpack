@@ -2,10 +2,10 @@ package pl.skidam.automodpack_core.protocol;
 
 import static pl.skidam.automodpack_core.protocol.DownloadClient.LANES;
 import static pl.skidam.automodpack_core.protocol.DownloadClient.RETRY_SCHEDULER;
-import static pl.skidam.automodpack_core.protocol.NetUtils.TAKE_RATE_FLOOR_BYTES_PER_SECOND;
-import static pl.skidam.automodpack_core.protocol.NetUtils.TRANSFER_WRITE_STALL_TIMEOUT;
 import static pl.skidam.automodpack_core.protocol.NetUtils.WIRE_CHUNK_BYTES;
 import static pl.skidam.automodpack_core.protocol.NetUtils.closeQuietly;
+import static pl.skidam.automodpack_core.protocol.NetworkTimings.TAKE_RATE_FLOOR_BYTES_PER_SECOND;
+import static pl.skidam.automodpack_core.protocol.NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -183,7 +183,8 @@ final class ObjectTransfer {
 			return 0;
 		}
 		if (status.retryAfterMillis() > 0) return status.retryAfterMillis();
-		return 1000 + ThreadLocalRandom.current().nextLong(1000);
+		return NetworkTimings.THROTTLE_RETRY_FALLBACK_MIN_MILLIS
+				+ ThreadLocalRandom.current().nextLong(NetworkTimings.THROTTLE_RETRY_FALLBACK_JITTER_MILLIS);
 	}
 
 	static boolean permanent(Throwable takeError) {

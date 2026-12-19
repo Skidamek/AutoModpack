@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.protocol;
 
-import static pl.skidam.automodpack_core.protocol.NetUtils.NETWORK_TIMEOUT;
 import static pl.skidam.automodpack_core.protocol.NetUtils.PIPELINE_MAX_REQUESTS;
 import static pl.skidam.automodpack_core.protocol.NetUtils.PIPELINE_WINDOW_BYTES;
 import static pl.skidam.automodpack_core.protocol.NetUtils.READ_BUFFER_BYTES;
@@ -126,6 +125,11 @@ class Connection implements AutoCloseable {
 		} catch (CertificateEncodingException e) {
 			throw new IOException("Cannot fingerprint the server certificate", e);
 		}
+	}
+
+	/** Single-request control windows may tighten or restore the lane's read timeout. */
+	void setReadTimeoutMillis(int timeoutMillis) throws IOException {
+		socket.setSoTimeout(timeoutMillis);
 	}
 
 	/** This lane's binding right now: a leaf the session binds later turns every lane on it BOUND. */
@@ -593,7 +597,7 @@ class Connection implements AutoCloseable {
 
 	private static long retryAfterMillis(ResponseHead head) {
 		return head.retryAfterSeconds() == null ? -1
-				: Math.min(Math.max(head.retryAfterSeconds(), 0), NETWORK_TIMEOUT.toSeconds()) * 1000L;
+				: Math.min(Math.max(head.retryAfterSeconds(), 0), NetworkTimings.NETWORK_TIMEOUT.toSeconds()) * 1000L;
 	}
 
 	private static String documentHeaders(DocumentConditional conditional) {

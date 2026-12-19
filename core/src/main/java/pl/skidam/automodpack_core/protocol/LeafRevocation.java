@@ -24,15 +24,12 @@ final class LeafRevocation {
 		GOOD, REVOKED, UNKNOWN
 	}
 
-	static final Duration DEADLINE = Duration.ofSeconds(4);
-	/** The background re-check a still-good CRL gets; it never holds the connection that already got its verdict. */
-	private static final Duration REFRESH_DEADLINE = Duration.ofMinutes(2);
 	private static final String HTTP = "http://";
 
 	private LeafRevocation() {}
 
 	static CompletableFuture<Status> check(X509Certificate leaf, X509Certificate[] presented, Runnable onRevoked) {
-		return check(leaf, presented, FetchCache.shared(), DEADLINE, onRevoked);
+		return check(leaf, presented, FetchCache.shared(), NetworkTimings.CRL_DEADLINE, onRevoked);
 	}
 
 	static CompletableFuture<Status> check(
@@ -91,9 +88,10 @@ final class LeafRevocation {
 			Status known,
 			Runnable onRevoked) {
 		if (known == Status.REVOKED) return;
-		cache.get(sources, body -> settled(leaf, presented, body, stored), REFRESH_DEADLINE).thenAccept(status -> {
-			if (status == Status.REVOKED) onRevoked.run();
-		});
+		cache.get(sources, body -> settled(leaf, presented, body, stored), NetworkTimings.CRL_REFRESH_DEADLINE)
+				.thenAccept(status -> {
+					if (status == Status.REVOKED) onRevoked.run();
+				});
 	}
 
 	/** The leaf's status by this CRL body; null when the body is no CRL, is older than {@code cached}, or cannot settle it. */
