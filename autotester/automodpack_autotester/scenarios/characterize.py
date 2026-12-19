@@ -543,7 +543,21 @@ def detach_edit_isolation(case: TestCase) -> None:
 def _with_options_version(text: str, target) -> str:
     if any(line.startswith("version:") for line in text.splitlines()):
         return text
-    data_version = {"1.20.1": "3465", "1.21.11": "4671"}.get(target.minecraft)
+    data_version = {
+        "1.18.2": "2975",
+        "1.19.2": "3120",
+        "1.20.1": "3465",
+        "1.21.1": "3955",
+        "1.21.4": "4189",
+        "1.21.5": "4325",
+        "1.21.8": "4440",
+        "1.21.10": "4556",
+        "1.21.11": "4671",
+        "26.1.2": "4790",
+        "26.2": "4903",
+        "26.3": "5023",
+        "26.4.1": "5141",
+    }.get(target.minecraft)
     assert data_version is not None, f"no options data version for {target.minecraft}"
     return f"version:{data_version}\n{text}"
 
@@ -583,24 +597,83 @@ def _wait_client_options(client, gui_scale: int, jump_key: str, *, timeout: floa
     raise TimeoutError(f"options.txt did not reach guiScale={gui_scale} and jumpKey={jump_key} in {timeout}s")
 
 
-def _wait_runtime_options(bridge: BridgeClient, gui_scale: int, jump_key: str, *, timeout: float = 120.0) -> None:
+_OPTIONS_TARGETS = (
+    "1.18.2-fabric",
+    "1.18.2-forge",
+    "1.19.2-fabric",
+    "1.19.2-forge",
+    "1.20.1-fabric",
+    "1.20.1-forge",
+    "1.21.1-fabric",
+    "1.21.1-neoforge",
+    "1.21.4-fabric",
+    "1.21.4-neoforge",
+    "1.21.5-fabric",
+    "1.21.5-neoforge",
+    "1.21.8-fabric",
+    "1.21.8-neoforge",
+    "1.21.10-fabric",
+    "1.21.10-neoforge",
+    "1.21.11-fabric",
+    "1.21.11-neoforge",
+    "26.1-fabric",
+    "26.1-neoforge",
+    "26.2-fabric",
+    "26.2-neoforge",
+    "26.3-fabric",
+    "26.3-neoforge",
+    "26.4-fabric",
+    "26.4-neoforge",
+)
+
+
+def _wait_reload_done(bridge: BridgeClient, reloads_before: int, *, timeout: float = 120.0) -> None:
     bridge.wait_until(
-        lambda s: s if s.get("guiScale") == gui_scale and s.get("jumpKey") == jump_key else None,
+        lambda s: s if s.get("reloadCount", 0) > reloads_before and not s.get("loading") else None,
         timeout=timeout,
         use_gui=False,
-        desc=f"runtime options guiScale={gui_scale} and jumpKey={jump_key}",
+        desc="resource reload complete",
     )
+
+
+def _wait_runtime_options(
+    bridge: BridgeClient,
+    gui_scale: int,
+    jump_key: str,
+    *,
+    mipmap: int | None = None,
+    language: str | None = None,
+    timeout: float = 120.0,
+) -> None:
+    def matches(state: dict) -> dict | None:
+        if state.get("guiScale") != gui_scale or state.get("jumpKey") != jump_key:
+            return None
+        if mipmap is not None and state.get("mipmapLevels") != mipmap:
+            return None
+        if language is not None and state.get("languageSelected") != language:
+            return None
+        return state
+
+    wanted = f"guiScale={gui_scale} jumpKey={jump_key}"
+    if mipmap is not None:
+        wanted += f" mipmapLevels={mipmap}"
+    if language is not None:
+        wanted += f" language={language}"
+    bridge.wait_until(matches, timeout=timeout, use_gui=False, desc=f"runtime options {wanted}")
 
 
 @scenario(
     "options-reload",
-    description="Editable options.txt from the server reloads GUI scale and a keybind in the running client, then a client edit survives the next join",
+    description="Editable options.txt from the server reloads GUI scale, language, mipmap and a keybind in the running client, then a client edit survives the next join",
     groups=("characterize",),
-    targets=("1.21.11-fabric", "1.20.1-forge"),
+    targets=_OPTIONS_TARGETS,
 )
 def options_reload(case: TestCase) -> None:
     address = f"{case.server.host}:{case.server.game_port}"
     client = case.client("default")
+    # 26.4 needs a rendered client, and the harness seeds guiScale 2 for rendered clients.
+    baseline_gui = 2 if case.target.needs_render else 1
+    server_gui = 1 if baseline_gui == 2 else 2
 
     with case.step("create a complete client options.txt baseline"):
         client.start(fast_timers=case.fast_timers)
@@ -609,10 +682,12 @@ def options_reload(case: TestCase) -> None:
         original = client.read_game_file("options.txt")
         assert original, "a clean client boot did not write options.txt"
         original = _with_options_version(original, case.target)
-        client_options = _set_options_line(original, "guiScale:", "1")
+        client_options = _set_options_line(original, "guiScale:", str(baseline_gui))
         client_options = _set_options_line(client_options, "key_key.jump:", "key.keyboard.j")
-        server_options = _set_options_line(original, "guiScale:", "2")
+        server_options = _set_options_line(original, "guiScale:", str(server_gui))
         server_options = _set_options_line(server_options, "key_key.jump:", "key.keyboard.k")
+        server_options = _set_options_line(server_options, "mipmapLevels:", "0")
+        server_options = _set_options_line(server_options, "lang:", "pl_pl")
         client.remove_game_file("options.txt")
         client.write_game_file("options.txt", client_options.encode("utf-8"))
 
@@ -635,33 +710,47 @@ def options_reload(case: TestCase) -> None:
         client.start(fast_timers=case.fast_timers)
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
-        _wait_runtime_options(bridge, 1, "key.keyboard.j", timeout=30.0)
+        _wait_runtime_options(bridge, baseline_gui, "key.keyboard.j", timeout=30.0)
+        window_width = bridge.state().get("windowWidth")
+        reloads_before = bridge.state().get("reloadCount", 0)
+        log_before = len(client.game_log())
         bridge.connect(address)
         accept_certificate_and_confirm(case, bridge, check_layout=False)
-        _wait_client_options(client, 2, "key.keyboard.k")
-        _wait_runtime_options(bridge, 2, "key.keyboard.k")
+        _wait_client_options(client, server_gui, "key.keyboard.k")
+        _wait_runtime_options(bridge, server_gui, "key.keyboard.k", mipmap=0, language="pl_pl")
+        _wait_reload_done(bridge, reloads_before)
         bridge.wait_in_world(timeout=120.0)
-        assert _options_value(client.read_game_file("options.txt"), "guiScale:") == "2"
+        expected_gui_width = (window_width + server_gui - 1) // server_gui
+        actual_gui_width = bridge.state().get("guiScaledWidth")
+        assert actual_gui_width == expected_gui_width, (
+            f"GUI scale did not resize the window: expected width {expected_gui_width} from window width {window_width} at scale {server_gui}, got {actual_gui_width}"
+        )
+        assert "Reloading ResourceManager:" in client.game_log()[log_before:]
+        assert _options_value(client.read_game_file("options.txt"), "guiScale:") == str(server_gui)
         assert _options_value(client.read_game_file("options.txt"), "key_key.jump:") == "key.keyboard.k"
+        assert _options_value(client.read_game_file("options.txt"), "mipmapLevels:") == "0"
+        assert _options_value(client.read_game_file("options.txt"), "lang:") == "pl_pl"
         client.stop(force=False)
 
     with case.step("edit options.txt as the client and reconnect without a reset"):
         current = client.read_game_file("options.txt")
         assert current, "options.txt disappeared after the first join"
-        edited = _set_options_line(current, "guiScale:", "1")
+        edited = _set_options_line(current, "guiScale:", str(baseline_gui))
         edited = _set_options_line(edited, "key_key.jump:", "key.keyboard.l")
         client.remove_game_file("options.txt")
         client.write_game_file("options.txt", edited.encode("utf-8"))
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
-        _wait_runtime_options(bridge, 1, "key.keyboard.l", timeout=30.0)
+        _wait_runtime_options(bridge, baseline_gui, "key.keyboard.l", mipmap=0, language="pl_pl", timeout=30.0)
         assert bridge.state().get("screenName") == "TitleScreen"
         bridge.connect(address)
         bridge.wait_in_world(timeout=120.0)
-        _wait_runtime_options(bridge, 1, "key.keyboard.l", timeout=30.0)
+        _wait_runtime_options(bridge, baseline_gui, "key.keyboard.l", mipmap=0, language="pl_pl", timeout=30.0)
         stored = client.read_game_file("options.txt")
-        assert _options_value(stored, "guiScale:") == "1", "editable options.txt gui scale was reset on rejoin"
+        assert _options_value(stored, "guiScale:") == str(baseline_gui), "editable options.txt gui scale was reset on rejoin"
         assert _options_value(stored, "key_key.jump:") == "key.keyboard.l", "editable options.txt keybind was reset on rejoin"
+        assert _options_value(stored, "mipmapLevels:") == "0"
+        assert _options_value(stored, "lang:") == "pl_pl"
         client.stop(force=False)
 
 
@@ -679,7 +768,7 @@ def _resource_pack_bytes(case: TestCase, title_button: str) -> bytes:
     "options-reload-pack",
     description="Editable options.txt selecting a resource pack while in world reloads resources in place and shows the pack",
     groups=("characterize",),
-    targets=("1.21.11-fabric", "1.20.1-forge"),
+    targets=_OPTIONS_TARGETS,
 )
 def options_reload_pack(case: TestCase) -> None:
     address = f"{case.server.host}:{case.server.game_port}"
@@ -737,20 +826,15 @@ def options_reload_pack(case: TestCase) -> None:
         updated = _set_options_line(updated, "guiScale:", "2")
         updated = _set_options_line(updated, "key_key.jump:", "key.keyboard.k")
         case.stage_server_file("options.txt", updated)
+        reloads_before = bridge.state().get("reloadCount", 0)
         log_before = len(client.game_log())
         rcon_generate(case)
         _wait_runtime_options(bridge, 2, "key.keyboard.k", timeout=60.0)
+        _wait_reload_done(bridge, reloads_before)
         assert bridge.state().get("inWorld"), "in-world options reload left the world"
-        deadline = time.monotonic() + 60.0
-        while time.monotonic() < deadline:
-            log = client.game_log()[log_before:]
-            reload_lines = [line for line in log.splitlines() if "Reloading ResourceManager:" in line]
-            if reload_lines:
-                break
-            time.sleep(0.25)
-        else:
-            raise AssertionError("in-world options reload did not reload Minecraft resources")
-        assert pack_id in reload_lines[-1], f"the selected resource pack was not loaded: {reload_lines[-1]}"
+        reload_lines = [line for line in client.game_log()[log_before:].splitlines() if "Reloading ResourceManager:" in line]
+        assert reload_lines, "in-world options reload did not reload Minecraft resources"
+        assert "options-reload-pack.zip" in reload_lines[-1], f"the selected resource pack was not loaded: {reload_lines[-1]}"
         bridge.disconnect()
         bridge.wait_screen("TitleScreen", timeout=30.0)
         bridge.wait_until(

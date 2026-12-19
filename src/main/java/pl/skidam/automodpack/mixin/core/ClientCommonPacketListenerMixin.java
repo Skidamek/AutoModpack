@@ -23,6 +23,10 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import pl.skidam.automodpack.client.ClientOptionsReload;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.networking.client.ClientConfigConnect;
 import pl.skidam.automodpack.networking.client.ClientLiveSync;
@@ -32,12 +36,16 @@ import pl.skidam.automodpack.networking.content.LiveSyncPayload;
 /*?} else {*/
 /*import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
+import pl.skidam.automodpack.client.ClientOptionsReload;
 import pl.skidam.automodpack.networking.LiveSyncChannels;
 import pl.skidam.automodpack.networking.client.ClientLiveSync;
 *//*?}*/
@@ -65,6 +73,11 @@ public abstract class ClientCommonPacketListenerMixin implements JoinListener {
 			return;
 		}
 		original.call(packet);
+	}
+
+	@Inject(method = "onDisconnect", at = @At("HEAD"))
+	private void automodpack$optionsConnectionClosed(CallbackInfo ci) {
+		ClientOptionsReload.connectionClosed();
 	}
 
 	@WrapOperation(method = "onDisconnect", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientCommonPacketListenerImpl;createDisconnectScreen(Lnet/minecraft/network/DisconnectionDetails;)Lnet/minecraft/client/gui/screens/Screen;"))
@@ -99,6 +112,11 @@ public abstract class ClientCommonPacketListenerMixin {
 			return;
 		}
 		original.call(packet);
+	}
+
+	@Inject(method = "onDisconnect", at = @At("HEAD"))
+	private void automodpack$optionsConnectionClosed(CallbackInfo ci) {
+		ClientOptionsReload.connectionClosed();
 	}
 
 	@WrapMethod(method = "onDisconnect")

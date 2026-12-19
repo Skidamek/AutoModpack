@@ -35,6 +35,7 @@
     "core.EditServerScreenMixin",
     "core.ServerAddressMixin",
     "core.ServerDataMixin",
+    "core.MinecraftFontAccessor",
     "core.MinecraftOptionsMixin",
     "core.MusicTrackerMixin",
     "core.OptionsMixin",

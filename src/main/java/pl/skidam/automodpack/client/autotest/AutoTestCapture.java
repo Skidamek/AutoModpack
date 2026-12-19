@@ -7,6 +7,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.resources.language.LanguageManager;
 import net.minecraft.client.gui.components.AbstractSelectionList;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
@@ -70,12 +71,18 @@ final class AutoTestCapture {
 		JsonObject o = AutoTestTransport.base();
 		o.addProperty("ready", AutoTestBridge.clientReady());
 		o.addProperty("reloadFinished", AutoTestBridge.reloadFinished());
+		o.addProperty("reloadCount", AutoTestBridge.reloadCount());
+		o.addProperty("loading", overlayVisible(minecraft));
 		o.addProperty("inWorld", minecraft.level != null);
 		o.addProperty("screenName", AutoTestUiDriver.normalizedScreenName(s));
 		o.addProperty("screenClass", s == null ? null : s.getClass().getName());
 		o.addProperty("title", s == null ? null : s.getTitle().getString());
 		o.addProperty("screenRevision", AutoTestUiDriver.screenRevision(s));
 		o.addProperty("guiScale", guiScale(minecraft.options));
+		o.addProperty("windowWidth", minecraft.getWindow().getWidth());
+		o.addProperty("guiScaledWidth", minecraft.getWindow().getGuiScaledWidth());
+		o.addProperty("mipmapLevels", mipmapLevels(minecraft.options));
+		o.addProperty("languageSelected", languageSelected(minecraft.getLanguageManager()));
 		o.addProperty("jumpKey", keyBind(minecraft.options, "key.jump"));
 		return o;
 	}
@@ -85,6 +92,31 @@ final class AutoTestCapture {
 		return options.guiScale().get();
 		/*?} else {*/
 		/*return options.guiScale;
+		*//*?}*/
+	}
+
+	private static int mipmapLevels(Options options) {
+		/*? if >=1.19.2 {*/
+		return options.mipmapLevels().get();
+		/*?} else {*/
+		/*return options.mipmapLevels;
+		*//*?}*/
+	}
+
+	private static String languageSelected(LanguageManager languages) {
+		/*? if >=1.20.1 {*/
+		return languages.getSelected();
+		/*?} else {*/
+		/*var selected = languages.getSelected();
+		return selected == null ? "" : selected.getCode();
+		*//*?}*/
+	}
+
+	private static boolean overlayVisible(Minecraft minecraft) {
+		/*? if >=26.2 {*/
+		return minecraft.gui.overlay() != null;
+		/*?} else {*/
+		/*return minecraft.getOverlay() != null;
 		*//*?}*/
 	}
 

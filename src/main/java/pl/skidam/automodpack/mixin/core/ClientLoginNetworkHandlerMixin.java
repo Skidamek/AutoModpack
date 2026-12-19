@@ -33,6 +33,7 @@ import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
 /*import net.minecraft.network.protocol.login.ClientboundGameProfilePacket;
 *//*?}*/
 
+import pl.skidam.automodpack.client.ClientOptionsReload;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack.networking.client.ClientLoginNetworkAddon;
 import pl.skidam.automodpack.networking.client.JoinListener;
@@ -56,7 +57,13 @@ public class ClientLoginNetworkHandlerMixin implements JoinListener {
 
 	@Inject(method = "<init>", at = @At("RETURN"))
 	private void initAddon(CallbackInfo ci) {
+		ClientOptionsReload.loginStarted();
 		this.autoModpack$addon = new ClientLoginNetworkAddon((ClientHandshakePacketListenerImpl) (Object) this, this.minecraft);
+	}
+
+	@Inject(method = "onDisconnect", at = @At("HEAD"))
+	private void autoModpack$optionsConnectionClosed(CallbackInfo ci) {
+		ClientOptionsReload.connectionClosed();
 	}
 
 	@WrapMethod(method = "handleCustomQuery")

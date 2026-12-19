@@ -22,9 +22,11 @@ public final class AutoTestBridge {
 	private static final AtomicInteger SERVER_PORT = new AtomicInteger(0);
 	private static final AtomicBoolean CLIENT_READY = new AtomicBoolean(false);
 	private static final AtomicBoolean RELOAD_FINISHED = new AtomicBoolean(false);
+	private static final AtomicInteger RELOAD_COUNT = new AtomicInteger();
 
 	public static void markReloadFinished() {
 		RELOAD_FINISHED.set(true);
+		RELOAD_COUNT.incrementAndGet();
 		onClientReady();
 	}
 
@@ -102,5 +104,9 @@ public final class AutoTestBridge {
 
 	static boolean reloadFinished() {
 		return RELOAD_FINISHED.get();
+	}
+
+	static int reloadCount() {
+		return RELOAD_COUNT.get();
 	}
 }
