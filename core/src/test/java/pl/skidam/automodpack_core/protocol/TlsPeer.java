@@ -40,6 +40,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -161,6 +162,8 @@ final class TlsPeer implements AutoCloseable {
 	private volatile boolean holdingResponses;
 	private volatile boolean wedging;
 	private volatile boolean closed;
+	/** Counted down once the accept loop has exited, so close() releases the listening socket before returning. */
+	private final CountDownLatch acceptStopped = new CountDownLatch(1);
 	volatile String bearerSecret;
 	private volatile long responseDelayMillis;
 	private volatile CountDownLatch expectedPipeline;
@@ -323,26 +326,42 @@ final class TlsPeer implements AutoCloseable {
 	/** Accepts one MAGIC-mode connection: the AMMH pre-TLS handshake, then the TLS handshake on top of it. */
 	private static SSLSocket acceptMagic(ServerSocket server, SSLContext context) throws IOException {
 		Socket plain = server.accept();
-		plain.setSoTimeout(NetUtils.NETWORK_TIMEOUT_MILLIS);
-		DataInputStream in = new DataInputStream(new BufferedInputStream(plain.getInputStream()));
-		DataOutputStream out = new DataOutputStream(new BufferedOutputStream(plain.getOutputStream()));
-		if (in.readInt() != NetUtils.MAGIC_AMMH) throw new IOException("Expected the AMMH magic");
-		int hostnameLength = in.readUnsignedShort();
-		in.readNBytes(hostnameLength);
-		out.writeInt(NetUtils.MAGIC_AMOK);
-		out.flush();
-		SSLSocket tls = (SSLSocket) context.getSocketFactory()
-				.createSocket(plain, plain.getInetAddress().getHostAddress(), plain.getPort(), true);
-		tls.setUseClientMode(false);
-		tls.setEnabledProtocols(new String[]{"TLSv1.3"});
-		tls.startHandshake();
-		return tls;
+		SSLSocket tls = null;
+		try {
+			plain.setSoTimeout(NetUtils.NETWORK_TIMEOUT_MILLIS);
+			DataInputStream in = new DataInputStream(new BufferedInputStream(plain.getInputStream()));
+			DataOutputStream out = new DataOutputStream(new BufferedOutputStream(plain.getOutputStream()));
+			if (in.readInt() != NetUtils.MAGIC_AMMH) throw new IOException("Expected the AMMH magic");
+			int hostnameLength = in.readUnsignedShort();
+			in.readNBytes(hostnameLength);
+			out.writeInt(NetUtils.MAGIC_AMOK);
+			out.flush();
+			tls = (SSLSocket) context.getSocketFactory()
+					.createSocket(plain, plain.getInetAddress().getHostAddress(), plain.getPort(), true);
+			tls.setUseClientMode(false);
+			tls.setEnabledProtocols(new String[]{"TLSv1.3"});
+			tls.startHandshake();
+			return tls;
+		} catch (IOException | RuntimeException e) {
+			if (tls != null) closeQuietly(tls);
+			closeQuietly(plain);
+			throw e;
+		}
 	}
 
 	private void acceptConnections() {
-		while (!closed) {
-			try {
-				SSLSocket socket = acceptMagic(server, context);
+		try {
+			while (!closed) {
+				SSLSocket socket;
+				try {
+					socket = acceptMagic(server, context);
+				} catch (IOException e) {
+					return;
+				}
+				if (closed) {
+					closeQuietly(socket);
+					return;
+				}
 				openConnections.add(socket);
 				int accepted = connections.incrementAndGet();
 				if (wedging && accepted > 1) {
@@ -352,10 +371,16 @@ final class TlsPeer implements AutoCloseable {
 					}
 					continue;
 				}
-				executor.execute(() -> serve(socket));
-			} catch (IOException e) {
-				if (!closed) return;
+				try {
+					executor.execute(() -> serve(socket));
+				} catch (RejectedExecutionException rejected) {
+					openConnections.remove(socket);
+					closeQuietly(socket);
+					return;
+				}
 			}
+		} finally {
+			acceptStopped.countDown();
 		}
 	}
 
@@ -824,7 +849,7 @@ final class TlsPeer implements AutoCloseable {
 				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 	}
 
-	private static void closeQuietly(SSLSocket socket) {
+	private static void closeQuietly(Socket socket) {
 		try {
 			socket.close();
 		} catch (IOException ignored) {
@@ -843,5 +868,13 @@ final class TlsPeer implements AutoCloseable {
 			wedged.clear();
 		}
 		executor.shutdownNow();
+		if (!acceptStopped.await(AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			throw new IllegalStateException("TlsPeer accept loop did not stop after close");
+		}
+		for (SSLSocket socket : openConnections) closeQuietly(socket);
+		synchronized (wedged) {
+			for (SSLSocket socket : wedged) closeQuietly(socket);
+			wedged.clear();
+		}
 	}
 }
