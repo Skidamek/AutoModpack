@@ -6,6 +6,8 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,7 +66,8 @@ public final class ZipDelta {
 	/** Whether {@code path} names an archive large enough for a rebuild to beat a whole download. */
 	public static boolean eligible(String path, long size) {
 		String lower = path.toLowerCase(Locale.ROOT);
-		return size >= MIN_BYTES && (lower.endsWith(".jar") || lower.endsWith(".zip"));
+		return size >= MIN_BYTES && (lower.endsWith(".jar") || lower.endsWith(".zip") || lower.endsWith(".mrpack")
+				|| lower.endsWith(".litemod"));
 	}
 
 	/**
@@ -89,37 +92,45 @@ public final class ZipDelta {
 			plan = ZipDeltaPlan.plan(entries, location.offset(), knownFrom, baseData(old, entries));
 		}
 		long wire = plan.wireBytes(size, knownFrom);
+		Path label = output.getParent() != null ? output.getParent().getFileName() : output.getFileName();
 		if (wire >= MAX_WIRE_FRACTION * size) {
-			LOGGER.debug(
-					"ZIP delta of {} would fetch {} of {} bytes; downloading it whole",
-					output.getParent().getFileName(), wire, size);
+			LOGGER.debug("ZIP delta of {} would fetch {} of {} bytes; downloading it whole", label, wire, size);
 			return -1;
 		}
 		write(base, output, plan);
 		if (!plan.fetches.isEmpty()) fetcher.fetch(plan.fetches);
 		String built = HashUtils.hashFile(output);
 		if (!built.equals(sha1)) {
-			LOGGER.warn(
-					"ZIP delta of {} rebuilt {} instead; downloading it whole", output.getParent().getFileName(),
-					built);
+			LOGGER.warn("ZIP delta of {} rebuilt {} instead; downloading it whole", label, built);
 			return -1;
 		}
 		return size - wire;
 	}
 
 	/** Where the old archive holds each payload the target names, read from its real local headers. */
-	private static Map<ZipDeltaPlan.Payload, Long> baseData(FileChannel old, List<ZipDirectory.Entry> target)
-			throws IOException {
+	private static Map<ZipDeltaPlan.Payload, ZipDeltaPlan.BaseEntry> baseData(
+			FileChannel old,
+			List<ZipDirectory.Entry> target) throws IOException {
 		Set<ZipDeltaPlan.Payload> wanted = new HashSet<>();
 		for (ZipDirectory.Entry entry : target) wanted.add(ZipDeltaPlan.Payload.of(entry));
-		Map<ZipDeltaPlan.Payload, Long> data = new HashMap<>();
+		Map<ZipDeltaPlan.Payload, ZipDeltaPlan.BaseEntry> data = new HashMap<>();
 		long oldSize = old.size();
-		for (ZipDirectory.Entry entry : ZipDirectory.entries(old, ZipDirectory.locate(old, oldSize, 0))) {
+		ZipDirectory.Location oldLocation = ZipDirectory.locate(old, oldSize, 0);
+		List<ZipDirectory.Entry> oldEntries = new ArrayList<>(ZipDirectory.entries(old, oldLocation));
+		oldEntries.sort(Comparator.comparingLong(ZipDirectory.Entry::localOffset));
+		for (int i = 0; i < oldEntries.size(); i++) {
+			ZipDirectory.Entry entry = oldEntries.get(i);
 			ZipDeltaPlan.Payload payload = ZipDeltaPlan.Payload.of(entry);
 			if (!wanted.contains(payload) || data.containsKey(payload)) continue;
 			long start = ZipDirectory.dataOffset(old, entry);
 			if (start + entry.compressedSize() > oldSize) throw new IOException("Old archive entry past its end");
-			data.put(payload, start);
+			long next = i + 1 < oldEntries.size() ? oldEntries.get(i + 1).localOffset() : oldLocation.offset();
+			long localSpan = next >= entry.localOffset() ? next - entry.localOffset() : -1;
+			data.put(
+					payload,
+					new ZipDeltaPlan.BaseEntry(
+							start, entry.localOffset(), localSpan, entry.versionNeeded(), entry.flags(), entry.time(),
+							entry.date(), entry.name()));
 		}
 		return data;
 	}

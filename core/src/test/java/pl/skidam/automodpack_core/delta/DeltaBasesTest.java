@@ -39,4 +39,13 @@ class DeltaBasesTest {
 	void anUnchangedObjectIsNoBaseForItself() {
 		assertEquals(Map.of(), DeltaBases.choose(Map.of("/mods/a-1.jar", "same"), Map.of("/mods/a-1.jar", "same")));
 	}
+
+	@Test
+	void platformProjectKeyMatchesRenamedModJarWhoseStemChanged() {
+		Map<String, String> installed = Map.of("/mods/sodium-fabric-0.5.8.jar", "old-sodium");
+		Map<String, String> targets = Map.of("/mods/sodium-mc1.21-0.6.0.jar", "new-sodium");
+		Map<String, String> projectKeys = Map.of(
+				"old-sodium", "mr:https://modrinth.com/mod/sodium", "new-sodium", "mr:https://modrinth.com/mod/sodium");
+		assertEquals(Map.of("new-sodium", "old-sodium"), DeltaBases.choose(targets, installed, projectKeys));
+	}
 }

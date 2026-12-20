@@ -14,14 +14,35 @@ public final class DeltaBases {
 
 	/** Target sha1 to base sha1 for every {@code targets} path (logical path to sha1) an {@code installed} file can seed. */
 	public static Map<String, String> choose(Map<String, String> targets, Map<String, String> installed) {
+		return choose(targets, installed, Map.of());
+	}
+
+	/**
+	 * Target sha1 to base sha1, matching in priority order: exact path, unique platform project key (when both sides are
+	 * known in {@code projectKeys}, keyed by sha1), then unique same-directory filename stem.
+	 */
+	public static Map<String, String> choose(
+			Map<String, String> targets,
+			Map<String, String> installed,
+			Map<String, String> projectKeys) {
+		Map<String, String> byProject = new HashMap<>();
 		Map<String, String> byStem = new HashMap<>();
-		for (String path : installed.keySet()) {
+		installed.forEach((path, sha1) -> {
+			String project = projectKeys.get(sha1);
+			if (project != null && !project.isBlank()) {
+				byProject.merge(project, path, (first, second) -> "");
+			}
 			// A stem two installed files share names neither, so it maps to nothing.
 			byStem.merge(stemKey(path), path, (first, second) -> "");
-		}
+		});
 		Map<String, String> bases = new HashMap<>();
 		targets.forEach((path, sha1) -> {
-			String basePath = installed.containsKey(path) ? path : byStem.getOrDefault(stemKey(path), "");
+			String basePath = installed.containsKey(path) ? path : "";
+			if (basePath.isEmpty()) {
+				String project = projectKeys.get(sha1);
+				if (project != null && !project.isBlank()) basePath = byProject.getOrDefault(project, "");
+			}
+			if (basePath.isEmpty()) basePath = byStem.getOrDefault(stemKey(path), "");
 			String base = installed.get(basePath);
 			if (base != null && !base.equals(sha1)) bases.put(sha1, base);
 		});

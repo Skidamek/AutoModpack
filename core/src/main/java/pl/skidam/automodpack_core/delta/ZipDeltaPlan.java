@@ -29,6 +29,22 @@ final class ZipDeltaPlan {
 		}
 	}
 
+	/** One reusable entry in the old archive: both its payload start and its exact local header+payload+descriptor span. */
+	record BaseEntry(
+			long dataOffset,
+			long localOffset,
+			long localSpan,
+			int versionNeeded,
+			int flags,
+			int time,
+			int date,
+			byte[] name) {
+		boolean matchesExactLocal(ZipDirectory.Entry target, long targetSpan) {
+			return localSpan == targetSpan && versionNeeded == target.versionNeeded() && flags == target.flags()
+					&& time == target.time() && date == target.date() && Arrays.equals(name, target.name());
+		}
+	}
+
 	/** {@code length} bytes copied from the old archive's {@code baseOffset} to the target's {@code targetOffset}. */
 	record Copy(long targetOffset, long baseOffset, long length) {}
 
@@ -62,7 +78,7 @@ final class ZipDeltaPlan {
 			List<ZipDirectory.Entry> target,
 			long directoryOffset,
 			long knownFrom,
-			Map<Payload, Long> baseData) throws IOException {
+			Map<Payload, BaseEntry> baseData) throws IOException {
 		List<ZipDirectory.Entry> entries = new ArrayList<>(target);
 		entries.sort(Comparator.comparingLong(ZipDirectory.Entry::localOffset));
 		List<Literal> literals = new ArrayList<>();
@@ -75,17 +91,24 @@ final class ZipDeltaPlan {
 			long next = i + 1 < entries.size() ? entries.get(i + 1).localOffset() : directoryOffset;
 			if (start < cursor || next < start) throw new IOException("Overlapping or out-of-order local entries");
 			if (start > cursor) fetches.add(new long[]{cursor, start});
-			Long data = baseData.get(Payload.of(entry));
-			int descriptor = descriptorBytes(entry, next - start);
-			if (data == null || descriptor < 0) {
-				fetches.add(new long[]{start, next});
+			BaseEntry base = baseData.get(Payload.of(entry));
+			long span = next - start;
+			if (base != null && base.matchesExactLocal(entry, span)) {
+				// Exact local block reuse: preserves tool-specific LFH extra fields (e.g. 0x5455 / 0xCAFE) and data
+				// descriptors byte for byte without synthesizing headers.
+				copies.add(new Copy(start, base.localOffset(), span));
 			} else {
-				byte[] header = localHeader(entry);
-				long payloadStart = start + header.length;
-				literals.add(new Literal(start, header));
-				copies.add(new Copy(payloadStart, data, entry.compressedSize()));
-				if (descriptor > 0) {
-					literals.add(new Literal(payloadStart + entry.compressedSize(), descriptor(entry, descriptor)));
+				int descriptor = descriptorBytes(entry, span);
+				if (base == null || descriptor < 0) {
+					fetches.add(new long[]{start, next});
+				} else {
+					byte[] header = localHeader(entry);
+					long payloadStart = start + header.length;
+					literals.add(new Literal(start, header));
+					copies.add(new Copy(payloadStart, base.dataOffset(), entry.compressedSize()));
+					if (descriptor > 0) {
+						literals.add(new Literal(payloadStart + entry.compressedSize(), descriptor(entry, descriptor)));
+					}
 				}
 			}
 			cursor = next;

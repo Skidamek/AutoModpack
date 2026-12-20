@@ -82,7 +82,7 @@ final class ZipDirectory {
 				throw new IOException("Malformed Zip64 locator");
 			}
 			long record = located.getLong(8);
-			if (record < readableFrom || record + 56 > locator) {
+			if (record < readableFrom || record > locator - 56) {
 				throw new IOException("Zip64 record outside the readable tail");
 			}
 			ByteBuffer zip64 = read(channel, record, 56);
@@ -92,7 +92,7 @@ final class ZipDirectory {
 			offset = zip64.getLong(48);
 			eocdOffset = record;
 		}
-		if (offset < 0 || size < 0 || size > MAX_DIRECTORY_BYTES || offset + size > eocdOffset) {
+		if (offset < 0 || size < 0 || size > MAX_DIRECTORY_BYTES || offset > eocdOffset - size) {
 			throw new IOException("Central directory outside the archive");
 		}
 		return new Location(offset, size, entries);
@@ -116,11 +116,14 @@ final class ZipDirectory {
 				throw new IOException("Per-entry Zip64 values");
 			}
 			if ((directory.getShort(at + 34) & 0xFFFF) != 0) throw new IOException("Multi-disk entry");
+			int flags = directory.getShort(at + 8) & 0xFFFF;
+			int method = directory.getShort(at + 10) & 0xFFFF;
+			if ((flags & 1) != 0) throw new IOException("Encrypted archive entry");
+			if (method != 0 && method != 8) throw new IOException("Unsupported compression method " + method);
 			entries.add(
 					new Entry(
 							bytes(directory, at + CENTRAL_HEADER_BYTES, nameLength),
-							directory.getShort(at + 6) & 0xFFFF, directory.getShort(at + 8) & 0xFFFF,
-							directory.getShort(at + 10) & 0xFFFF, directory.getShort(at + 12) & 0xFFFF,
+							directory.getShort(at + 6) & 0xFFFF, flags, method, directory.getShort(at + 12) & 0xFFFF,
 							directory.getShort(at + 14) & 0xFFFF, directory.getInt(at + 16) & UNSET32, compressedSize,
 							size, localOffset, bytes(directory, at + CENTRAL_HEADER_BYTES + nameLength, extraLength)));
 			at = end;

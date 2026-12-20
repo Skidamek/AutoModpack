@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -205,6 +206,121 @@ class ZipDeltaTest {
 			for (Map.Entry<String, byte[]> entry : shuffled) bumped.put(entry.getKey(), entry.getValue());
 		}
 		return bumped;
+	}
+
+	@Test
+	void eligibleAcceptsJarZipMrpackAndLitemod() {
+		assertTrue(ZipDelta.eligible("mods/a.jar", ZipDelta.MIN_BYTES));
+		assertTrue(ZipDelta.eligible("resourcepacks/a.zip", ZipDelta.MIN_BYTES));
+		assertTrue(ZipDelta.eligible("packs/a.mrpack", ZipDelta.MIN_BYTES));
+		assertTrue(ZipDelta.eligible("mods/a.litemod", ZipDelta.MIN_BYTES));
+		assertFalse(ZipDelta.eligible("config/a.toml", ZipDelta.MIN_BYTES));
+		assertFalse(ZipDelta.eligible("mods/a.jar", ZipDelta.MIN_BYTES - 1));
+	}
+
+	@Test
+	void differingLfhAndCdExtraFieldsRebuildByteExactViaLocalBlockReuse() throws Exception {
+		// Simulate Info-ZIP 0x5455 where LFH carries 9-byte extra and CD carries 5-byte extra: Case B local-block reuse
+		// must copy the exact local entry without synthesizing a mismatched LFH.
+		byte[] base = archiveWithMismatchedExtra(120, 0);
+		byte[] target = archiveWithMismatchedExtra(120, 5);
+		Rebuild rebuild = rebuild(base, target);
+		assertTrue(
+				rebuild.reused > target.length / 2,
+				"expected high reuse on mismatched LFH/CD extras: " + rebuild.reused);
+		assertArrayEquals(target, rebuild.output);
+	}
+
+	@Test
+	void encryptedArchiveEntryIsRefusedUpFront() throws Exception {
+		byte[] archive = archive(randomFiles(new Random(19), 40), false, null);
+		// Flip general purpose bit 0 (encrypted) on the first central directory header.
+		int cdSig = findSignature(archive, 0x02014b50);
+		archive[cdSig + 8] |= 1;
+		Path file = directory.resolve("encrypted.zip");
+		Files.write(file, archive);
+		try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
+			ZipDirectory.Location loc = ZipDirectory.locate(ch, archive.length, 0);
+			IOException thrown = assertThrows(IOException.class, () -> ZipDirectory.entries(ch, loc));
+			assertTrue(thrown.getMessage().contains("Encrypted"), thrown::getMessage);
+		}
+	}
+
+	private static int findSignature(byte[] data, int sig) {
+		for (int i = 0; i <= data.length - 4; i++) {
+			int value = (data[i] & 0xFF) | ((data[i + 1] & 0xFF) << 8) | ((data[i + 2] & 0xFF) << 16)
+					| ((data[i + 3] & 0xFF) << 24);
+			if (value == sig) return i;
+		}
+		throw new IllegalStateException("Signature not found");
+	}
+
+	private static byte[] archiveWithMismatchedExtra(int count, int changed) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		ByteArrayOutputStream cd = new ByteArrayOutputStream();
+		byte[] lfhExtra = new byte[]{0x55, 0x54, 5, 0, 1, 1, 2, 3, 4}; // 9-byte Info-ZIP LFH extra
+		byte[] cdExtra = new byte[]{0x55, 0x54, 1, 0, 1}; // 5-byte Info-ZIP CD extra
+		CRC32 crc = new CRC32();
+		for (int i = 0; i < count; i++) {
+			byte[] name = ("assets/file_" + i + ".bin").getBytes(StandardCharsets.UTF_8);
+			byte[] payload = new byte[4096];
+			new Random(i < changed ? 9999L + i : 100L + i).nextBytes(payload);
+			crc.reset();
+			crc.update(payload);
+			int offset = out.size();
+			ByteBuffer lfh = ByteBuffer.allocate(30 + name.length + lfhExtra.length).order(ByteOrder.LITTLE_ENDIAN);
+			lfh.putInt(0x04034b50)
+					.putShort((short) 20)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putInt((int) crc.getValue())
+					.putInt(payload.length)
+					.putInt(payload.length)
+					.putShort((short) name.length)
+					.putShort((short) lfhExtra.length)
+					.put(name)
+					.put(lfhExtra);
+			out.write(lfh.array());
+			out.write(payload);
+
+			ByteBuffer cdh = ByteBuffer.allocate(46 + name.length + cdExtra.length).order(ByteOrder.LITTLE_ENDIAN);
+			cdh.putInt(0x02014b50)
+					.putShort((short) 20)
+					.putShort((short) 20)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putInt((int) crc.getValue())
+					.putInt(payload.length)
+					.putInt(payload.length)
+					.putShort((short) name.length)
+					.putShort((short) cdExtra.length)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putShort((short) 0)
+					.putInt(0)
+					.putInt(offset)
+					.put(name)
+					.put(cdExtra);
+			cd.write(cdh.array());
+		}
+		int cdOffset = out.size();
+		byte[] cdBytes = cd.toByteArray();
+		out.write(cdBytes);
+		ByteBuffer eocd = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN);
+		eocd.putInt(0x06054b50)
+				.putShort((short) 0)
+				.putShort((short) 0)
+				.putShort((short) count)
+				.putShort((short) count)
+				.putInt(cdBytes.length)
+				.putInt(cdOffset)
+				.putShort((short) 0);
+		out.write(eocd.array());
+		return out.toByteArray();
 	}
 
 	/** About a fifth of the files STORED (no data descriptor), chosen by name as a real build does, the rest DEFLATED with ZipOutputStream's signed descriptor. */

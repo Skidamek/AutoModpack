@@ -829,12 +829,31 @@ public final class ModpackApply implements AutoCloseable {
 			LOGGER.warn("Could not read the installed pack, so every archive downloads whole", e);
 			return Map.of();
 		}
+		Set<String> hashes = new HashSet<>(targets.values());
+		hashes.addAll(installed.values());
+		Map<String, String> projectKeys = new HashMap<>();
+		platformCache.getAll(hashes).forEach((hash, record) -> {
+			String key = platformProjectKey(record);
+			if (key != null) projectKeys.put(hash, key);
+		});
 		Map<String, Path> bases = new HashMap<>();
-		DeltaBases.choose(targets, installed).forEach((target, base) -> {
+		DeltaBases.choose(targets, installed, projectKeys).forEach((target, base) -> {
 			Path object = storage.objectFile(base);
 			if (Files.isRegularFile(object)) bases.put(target, object);
 		});
 		return bases;
+	}
+
+	private static String platformProjectKey(PlatformCache.Record record) {
+		if (record.modrinth() != null && record.modrinth().mainPageUrl() != null
+				&& !record.modrinth().mainPageUrl().isBlank()) {
+			return "mr:" + record.modrinth().mainPageUrl();
+		}
+		if (record.curseforge() != null && record.curseforge().projectPageUrl() != null
+				&& !record.curseforge().projectPageUrl().isBlank()) {
+			return "cf:" + record.curseforge().projectPageUrl();
+		}
+		return null;
 	}
 
 	/**
