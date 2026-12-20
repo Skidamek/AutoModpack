@@ -148,7 +148,7 @@ public class HttpFileDownloader {
 			AttemptControl control,
 			Executor executor,
 			RangeState state) throws IOException, InterruptedException {
-		DownloadSource resolved = rangeSource(source, file, fileSize);
+		DownloadSource resolved = rangeSource(source, file, fileSize, control, state);
 		boolean count = state.needsCount();
 		int prefix = count ? COUNTED_PREFIX_BYTES : state.prefixLength();
 		Queue<long[]> work = new ConcurrentLinkedQueue<>(state.withoutPrefix(ranges, prefix));
@@ -175,8 +175,17 @@ public class HttpFileDownloader {
 				}
 			}, executor));
 		}
+		CompletableFuture<Void> all = CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new));
 		try {
-			CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new)).get();
+			all.get();
+		} catch (InterruptedException interrupted) {
+			// Close every in-flight body and wait for workers to close their file handles before returning so
+			// Windows NTFS can delete the staging file cleanly in the caller's finally block.
+			work.clear();
+			if (control != null) control.cancel();
+			awaitUninterruptibly(all);
+			Thread.currentThread().interrupt();
+			throw interrupted;
 		} catch (ExecutionException e) {
 			Throwable cause = Throwables.unwrap(e);
 			if (cause instanceof IOException io) throw io;
@@ -229,6 +238,7 @@ public class HttpFileDownloader {
 					Path staging = state.stagingDirectory();
 					if (staging != null) staged = PartialResume.writer(staging, fileSize, 0);
 					int first = rawIn.read();
+					if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 					if (first < 0) {
 						throw new IOException("The counted download of " + uri.getPath() + " returned no body");
 					}
@@ -236,6 +246,9 @@ public class HttpFileDownloader {
 					if (staged != null) staged.write(prefix);
 					state.rememberPrefix(prefix);
 					state.markCounted();
+				} catch (IOException e) {
+					if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
+					throw e;
 				} finally {
 					if (control != null) control.detach(rawIn);
 				}
@@ -254,6 +267,7 @@ public class HttpFileDownloader {
 		private byte[] prefix = new byte[0];
 		private Path seededFile;
 		private String etag;
+		private DownloadSource resolvedSource;
 
 		public RangeState(AtomicBoolean counted) {
 			this(counted, null);
@@ -321,6 +335,14 @@ public class HttpFileDownloader {
 			if (this.etag == null || this.etag.length() < 2) return null;
 			return this.etag.charAt(0) == '"' && this.etag.charAt(this.etag.length() - 1) == '"' ? this.etag : null;
 		}
+
+		synchronized DownloadSource resolvedSource() {
+			return this.resolvedSource;
+		}
+
+		synchronized void rememberResolvedSource(DownloadSource source) {
+			this.resolvedSource = source;
+		}
 	}
 
 	/** Where a key-carrying CurseForge redirect points; the key never follows it, and neither does a downgrade to http. */
@@ -341,11 +363,18 @@ public class HttpFileDownloader {
 	}
 
 	/**
-	 * The source every range of one rebuild asks: a CurseForge edge URL resolves its redirect once here, so each range
-	 * costs one request instead of the edge's two.
+	 * The source every range of one rebuild asks: a CurseForge edge URL resolves its redirect once per rebuild and caches
+	 * it on {@code state}, so later waves never pay the edge's extra round trip.
 	 */
-	private DownloadSource rangeSource(DownloadSource source, Path file, long fileSize)
-			throws IOException, InterruptedException {
+	private DownloadSource rangeSource(
+			DownloadSource source,
+			Path file,
+			long fileSize,
+			AttemptControl control,
+			RangeState state) throws IOException, InterruptedException {
+		if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
+		DownloadSource cached = state == null ? null : state.resolvedSource();
+		if (cached != null) return cached;
 		URI uri;
 		try {
 			uri = URI.create(source.url());
@@ -357,14 +386,31 @@ public class HttpFileDownloader {
 		try {
 			HttpResponse<InputStream> response = send(source, uri, true, 0, fileSize, fileSize, file, null);
 			try (InputStream ignored = response.body()) {
+				if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 				int status = response.statusCode();
 				if (status < 300 || status >= 400) {
 					throw new IOException("The CurseForge edge answered HTTP " + status + " instead of its redirect");
 				}
-				return new DownloadSource(redirectTarget(uri, response).toString(), source.provider());
+				DownloadSource resolved = new DownloadSource(
+						redirectTarget(uri, response).toString(), source.provider());
+				if (state != null) state.rememberResolvedSource(resolved);
+				return resolved;
 			}
 		} finally {
 			STREAMS.release();
+		}
+	}
+
+	private static void awaitUninterruptibly(CompletableFuture<?> future) {
+		while (true) {
+			try {
+				future.get();
+				return;
+			} catch (InterruptedException ignored) {
+				// Keep waiting until every worker closes its file handle; caller restores the interrupt flag.
+			} catch (ExecutionException ignored) {
+				return;
+			}
 		}
 	}
 

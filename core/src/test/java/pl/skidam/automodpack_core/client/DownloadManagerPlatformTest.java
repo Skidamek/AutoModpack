@@ -44,8 +44,8 @@ import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
-import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
+import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
@@ -643,6 +643,107 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 			assertEquals(NetworkTimings.NETWORK_TIMEOUT.toMillis(), thrown.retryAfterMillis());
 		} finally {
 			server.removeContext("/throttled-429");
+		}
+	}
+
+	@Test
+	void rescueCancellationDuringCountOnceThrowsReroutedAttempt() throws Exception {
+		CountDownLatch bodyOpen = new CountDownLatch(1);
+		CountDownLatch releaseServer = new CountDownLatch(1);
+		server.createContext("/slow-count", exchange -> {
+			String range = exchange.getRequestHeaders().getFirst("Range");
+			if (range == null) {
+				exchange.sendResponseHeaders(200, 128);
+				exchange.getResponseBody().flush();
+				bodyOpen.countDown();
+				try {
+					releaseServer.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException ignored) {
+					Thread.currentThread().interrupt();
+				}
+				exchange.close();
+				return;
+			}
+			byte[] data = deterministic("slow-count", 128);
+			String[] bounds = range.substring("bytes=".length()).split("-");
+			int start = Integer.parseInt(bounds[0]);
+			int end = Integer.parseInt(bounds[1]);
+			exchange.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
+			exchange.sendResponseHeaders(206, end - start + 1);
+			exchange.getResponseBody().write(data, start, end - start + 1);
+			exchange.close();
+		});
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/slow-count", DownloadSource.Provider.MODRINTH);
+		ExecutorService pool = Executors.newCachedThreadPool();
+		try {
+			HttpFileDownloader downloader = new HttpFileDownloader();
+			HttpFileDownloader.AttemptControl control = new HttpFileDownloader.AttemptControl();
+			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(false));
+			Path file = temporaryDirectory.resolve("slow-count.bin");
+			Future<?> run = pool.submit(() -> {
+				assertThrows(
+						HttpFileDownloader.ReroutedAttemptException.class, () -> downloader.fetchRanges(
+								source, file, 128, List.of(new long[]{64, 128}), null, control, pool, state));
+				return null;
+			});
+			assertTrue(bodyOpen.await(5, TimeUnit.SECONDS), "counted GET should have opened");
+			control.cancel();
+			run.get(5, TimeUnit.SECONDS);
+		} finally {
+			releaseServer.countDown();
+			pool.shutdownNow();
+			server.removeContext("/slow-count");
+		}
+	}
+
+	@Test
+	void interruptDuringRangeFetchDrainsWorkersBeforeReturning() throws Exception {
+		CountDownLatch rangeOpen = new CountDownLatch(1);
+		CountDownLatch releaseServer = new CountDownLatch(1);
+		server.createContext("/slow-range", exchange -> {
+			exchange.getResponseHeaders().set("Content-Range", "bytes 0-63/128");
+			exchange.sendResponseHeaders(206, 64);
+			exchange.getResponseBody().write(new byte[16]);
+			exchange.getResponseBody().flush();
+			rangeOpen.countDown();
+			try {
+				releaseServer.await(5, TimeUnit.SECONDS);
+			} catch (InterruptedException ignored) {
+				Thread.currentThread().interrupt();
+			}
+			exchange.close();
+		});
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/slow-range", DownloadSource.Provider.MODRINTH);
+		ExecutorService pool = Executors.newCachedThreadPool();
+		try {
+			HttpFileDownloader downloader = new HttpFileDownloader();
+			HttpFileDownloader.AttemptControl control = new HttpFileDownloader.AttemptControl();
+			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(true));
+			Path file = temporaryDirectory.resolve("slow-range.bin");
+			AtomicBoolean interrupted = new AtomicBoolean();
+			Thread caller = new Thread(() -> {
+				try {
+					downloader.fetchRanges(source, file, 128, List.of(new long[]{0, 64}), null, control, pool, state);
+				} catch (InterruptedException e) {
+					interrupted.set(true);
+				} catch (IOException ignored) {
+					// Not expected on interrupt.
+				}
+			});
+			caller.start();
+			assertTrue(rangeOpen.await(5, TimeUnit.SECONDS), "range body should have opened");
+			caller.interrupt();
+			caller.join(5_000);
+			assertFalse(caller.isAlive(), "interrupted fetchRanges must cancel bodies and return promptly");
+			assertTrue(interrupted.get(), "fetchRanges must propagate InterruptedException");
+			assertTrue(control.cancelled(), "control must be cancelled so worker streams close");
+			Files.deleteIfExists(file);
+		} finally {
+			releaseServer.countDown();
+			pool.shutdownNow();
+			server.removeContext("/slow-range");
 		}
 	}
 

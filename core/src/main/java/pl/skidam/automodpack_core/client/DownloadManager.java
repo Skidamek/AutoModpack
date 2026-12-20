@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -440,8 +441,23 @@ public class DownloadManager implements DownloadView {
 				for (long[] range : ranges) {
 					takes.add(tiles.downloadRange(key, file, task.fileSize, range[0], range[1], progress));
 				}
+				CompletableFuture<Void> all = CompletableFuture.allOf(takes.toArray(CompletableFuture[]::new));
 				try {
-					CompletableFuture.allOf(takes.toArray(CompletableFuture[]::new)).get();
+					all.get();
+				} catch (InterruptedException interrupted) {
+					for (CompletableFuture<Path> take : takes) take.cancel(false);
+					while (true) {
+						try {
+							all.get();
+							break;
+						} catch (InterruptedException ignored) {
+							// Wait for any active host range write to close its handle before finally deletes rebuilt.
+						} catch (ExecutionException | CancellationException ignored) {
+							break;
+						}
+					}
+					Thread.currentThread().interrupt();
+					throw interrupted;
 				} catch (ExecutionException e) {
 					Throwable cause = Throwables.unwrap(e);
 					throw cause instanceof IOException io ? io : new IOException(cause);

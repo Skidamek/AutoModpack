@@ -96,7 +96,7 @@ public final class ZipDelta {
 			return -1;
 		}
 		write(base, output, plan);
-		fetcher.fetch(plan.fetches);
+		if (!plan.fetches.isEmpty()) fetcher.fetch(plan.fetches);
 		String built = HashUtils.hashFile(output);
 		if (!built.equals(sha1)) {
 			LOGGER.warn(
