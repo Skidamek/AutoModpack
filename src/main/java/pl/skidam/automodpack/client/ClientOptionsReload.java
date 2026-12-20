@@ -81,12 +81,12 @@ public final class ClientOptionsReload {
 	public static boolean reload() {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft == null) return false;
-		if (minecraft.isSameThread()) return reloadNow(minecraft);
-		CompletableFuture<Boolean> reloaded = new CompletableFuture<>();
+		if (minecraft.isSameThread()) return reloadNow(minecraft, false).reloaded();
+		CompletableFuture<ReloadResult> reloaded = new CompletableFuture<>();
 		try {
 			minecraft.execute(() -> {
 				try {
-					reloaded.complete(reloadNow(minecraft));
+					reloaded.complete(reloadNow(minecraft, true));
 				} catch (Throwable e) {
 					reloaded.completeExceptionally(e);
 				}
@@ -96,7 +96,11 @@ public final class ClientOptionsReload {
 			return false;
 		}
 		try {
-			return reloaded.get();
+			ReloadResult result = reloaded.get();
+			if (result.resourceReload() != null) {
+				result.resourceReload().get();
+			}
+			return result.reloaded();
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return false;
@@ -106,11 +110,13 @@ public final class ClientOptionsReload {
 		}
 	}
 
-	private static boolean reloadNow(Minecraft minecraft) {
+	private record ReloadResult(boolean reloaded, CompletableFuture<Void> resourceReload) {}
+
+	private static ReloadResult reloadNow(Minecraft minecraft, boolean awaitResourceReload) {
 		Options options = minecraft.options;
-		if (options == null) return false;
+		if (options == null) return new ReloadResult(false, null);
 		Path file = minecraft.gameDirectory.toPath().resolve(ModpackPathPolicy.MINECRAFT_OPTIONS_FILE);
-		if (!Files.isRegularFile(file)) return false;
+		if (!Files.isRegularFile(file)) return new ReloadResult(false, null);
 		PackRepository packs = minecraft.getResourcePackRepository();
 		String languageBefore = options.languageCode;
 		TextureState textureBefore = textureState(options);
@@ -128,7 +134,7 @@ public final class ClientOptionsReload {
 			options.load();
 		} catch (RuntimeException | LinkageError e) {
 			LOGGER.warn("Could not reload Minecraft options from {}", file, e);
-			return false;
+			return new ReloadResult(false, null);
 		} finally {
 			RELOADING.set(false);
 		}
@@ -162,8 +168,12 @@ public final class ClientOptionsReload {
 			}
 			*//*?}*/
 			applyLegacy(minecraft, options, legacyBefore);
+			CompletableFuture<Void> resourceReload = null;
 			if (reloadResources) {
-				if (JOINING.get()) {
+				if (awaitResourceReload) {
+					resourceReload = minecraft.reloadResourcePacks();
+					LOGGER.debug("Reloading Minecraft resources synchronously before continuing from {}", file);
+				} else if (JOINING.get()) {
 					PENDING_RESOURCE_RELOAD.set(true);
 					LOGGER.debug("Deferring Minecraft resource reload after options reload from {} until joining finishes", file);
 				} else {
@@ -172,10 +182,10 @@ public final class ClientOptionsReload {
 				}
 			}
 			LOGGER.debug("Reloaded Minecraft options from {}", file);
-			return true;
+			return new ReloadResult(true, resourceReload);
 		} catch (RuntimeException | LinkageError e) {
 			LOGGER.warn("Could not apply reloaded Minecraft options from {}", file, e);
-			return false;
+			return new ReloadResult(false, null);
 		}
 	}
 
