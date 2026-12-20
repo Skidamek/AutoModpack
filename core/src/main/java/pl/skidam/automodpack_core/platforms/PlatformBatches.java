@@ -28,11 +28,16 @@ final class PlatformBatches {
 
 	/** Every cap-sized partition answered at once. Null means the platform could not be asked: one failed partition fails the round. */
 	static <E, T> List<T> ask(String platform, List<E> items, Function<List<E>, List<T>> round) {
+		return ask(platform, items, MAX_HASHES_PER_REQUEST, round);
+	}
+
+	/** Same parallel partition fan-out with a caller-chosen batch size. */
+	static <E, T> List<T> ask(String platform, List<E> items, int batchSize, Function<List<E>, List<T>> round) {
 		if (items == null || items.isEmpty()) return List.of();
 
 		List<List<E>> partitions = new ArrayList<>();
-		for (int start = 0; start < items.size(); start += MAX_HASHES_PER_REQUEST) {
-			partitions.add(List.copyOf(items.subList(start, Math.min(items.size(), start + MAX_HASHES_PER_REQUEST))));
+		for (int start = 0; start < items.size(); start += batchSize) {
+			partitions.add(List.copyOf(items.subList(start, Math.min(items.size(), start + batchSize))));
 		}
 		if (partitions.size() == 1) {
 			List<T> answered = askOne(platform, partitions.get(0), round);

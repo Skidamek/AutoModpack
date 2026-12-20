@@ -29,8 +29,8 @@ import pl.skidam.automodpack_core.host.ModpackExecutor;
 import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
-import pl.skidam.automodpack_core.platforms.ApiPlatformSourceLookup;
 import pl.skidam.automodpack_core.platforms.CurseForgeAPI;
+import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
@@ -262,15 +262,15 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			AtomicInteger modrinthCalls = new AtomicInteger();
 			AtomicInteger curseForgeCalls = new AtomicInteger();
 			Map<String, String> curseForgeAsked = new HashMap<>();
-			ApiPlatformSourceLookup.Lookups absent = new ApiPlatformSourceLookup.Lookups(sha1s -> {
+			FetchManager.Lookups absent = new FetchManager.Lookups(sha1s -> {
 				modrinthCalls.incrementAndGet();
 				return List.of();
-			}, hashes -> {
+			}, ids -> Map.of(), hashes -> {
 				curseForgeCalls.incrementAndGet();
 				curseForgeAsked.putAll(hashes);
 				return List.of();
 			});
-			ApiPlatformSourceLookup lookup = new ApiPlatformSourceLookup(cache, absent);
+			PlatformSourceLookup lookup = PlatformSourceLookup.resolving(cache, absent);
 			Path missingObject = tempDir.resolve("no-such-cas-object");
 			Map<String, Long> served = lookup.platformSizes(
 					List.of(
@@ -283,10 +283,10 @@ class HttpExporterTest extends ServerGenerationFixtures {
 					Map.of(modrinthSha, "12345", curseForgeSha, "67890"), curseForgeAsked,
 					"manifest murmurs answer CurseForge without reading the missing objects");
 		}
-		ApiPlatformSourceLookup.Lookups unreachable = new ApiPlatformSourceLookup.Lookups(sha1s -> {
+		FetchManager.Lookups unreachable = new FetchManager.Lookups(sha1s -> {
 			throw new IllegalStateException("modrinth down");
-		}, hashes -> null);
-		ApiPlatformSourceLookup failing = new ApiPlatformSourceLookup(null, unreachable);
+		}, ids -> Map.of(), hashes -> null);
+		PlatformSourceLookup failing = PlatformSourceLookup.resolving(null, unreachable);
 		Map<String, Long> result = failing.platformSizes(
 				List.of(new PlatformSourceLookup.Query(uncachedSha, 8, tempDir.resolve("missing-object"), "24680")));
 		assertTrue(result.isEmpty(), "platform failures fail open instead of failing the export");
@@ -321,14 +321,13 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			AtomicInteger modrinthCalls = new AtomicInteger();
 			AtomicInteger curseForgeCalls = new AtomicInteger();
 			try (PlatformCache cache = new PlatformCache(cacheFile)) {
-				PlatformSourceLookup lookup = new ApiPlatformSourceLookup(
-						cache, new ApiPlatformSourceLookup.Lookups(hashes -> {
-							modrinthCalls.incrementAndGet();
-							return List.of();
-						}, hashes -> {
-							curseForgeCalls.incrementAndGet();
-							return List.of();
-						}));
+				PlatformSourceLookup lookup = PlatformSourceLookup.resolving(cache, new FetchManager.Lookups(hashes -> {
+					modrinthCalls.incrementAndGet();
+					return List.of();
+				}, ids -> Map.of(), hashes -> {
+					curseForgeCalls.incrementAndGet();
+					return List.of();
+				}));
 				ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 				ModpackExecutor executor = new ModpackExecutor(
 						server, groups, generationRoot,

@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.platforms;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -23,6 +24,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 public class FetchManager {
 	private static final Logger LOGGER = LogManager.getLogger(FetchManager.class);
@@ -48,14 +50,18 @@ public class FetchManager {
 		final List<DownloadSource> sources = Collections.synchronizedList(new ArrayList<>(2));
 		final List<DownloadSource.Provider> listings = Collections.synchronizedList(new ArrayList<>(2));
 		final List<String> mainPageUrls = Collections.synchronizedList(new ArrayList<>(2));
+		final List<Long> servedSizes = Collections.synchronizedList(new ArrayList<>(2));
 
 		Entry(FetchData data) {
 			this.data = data;
 		}
 
-		void apply(String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {
+		void apply(String downloadUrl, String mainPageUrl, DownloadSource.Provider provider, long servedSize) {
 			listings.add(provider);
-			if (downloadUrl != null) sources.add(new DownloadSource(downloadUrl, provider));
+			if (downloadUrl != null) {
+				sources.add(new DownloadSource(downloadUrl, provider));
+				if (servedSize >= 0) servedSizes.add(servedSize);
+			}
 			if (mainPageUrl == null || mainPageUrl.isBlank()) return;
 			synchronized (mainPageUrls) {
 				if (mainPageUrls.contains(mainPageUrl)) return;
@@ -96,6 +102,7 @@ public class FetchManager {
 	private final Map<String, Entry> entries = new HashMap<>();
 	private final PlatformCache platformCache;
 	private final Lookups lookups;
+	private final boolean readCache;
 	private final Set<DownloadSource.Provider> unreachableProviders = ConcurrentHashMap.newKeySet();
 
 	private final Object metadataRefetchLock = new Object();
@@ -107,16 +114,72 @@ public class FetchManager {
 	private volatile boolean cancelled;
 
 	public FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache) {
-		this(fetchDatas, platformCache, Lookups.production());
+		this(fetchDatas, platformCache, Lookups.production(), true);
 	}
 
 	/** Serves injected lookups to tests from any package; production uses {@link #FetchManager(List, PlatformCache)}. */
 	public FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache, Lookups lookups) {
+		this(fetchDatas, platformCache, lookups, true);
+	}
+
+	private FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache, Lookups lookups, boolean readCache) {
 		this.platformCache = platformCache;
 		this.lookups = lookups;
+		this.readCache = readCache;
 		for (FetchData fetchData : fetchDatas) {
 			entries.put(fetchData.sha1.toLowerCase(Locale.ROOT), new Entry(fetchData));
 		}
+	}
+
+	/**
+	 * Live platform size check for {@link PlatformSourceLookup}: queries Modrinth and CurseForge fresh (never reading
+	 * cached positives so unlisted files stay in mirrors), honors Modrinth downloadable-project filtering and
+	 * CurseForge opt-out ({@code downloadUrl != null}), and writes fresh hits to {@code cache} when present.
+	 */
+	static Map<String, Long> resolvePlatformSizes(
+			Collection<PlatformSourceLookup.Query> queries,
+			PlatformCache cache,
+			Lookups lookups) {
+		if (queries == null || queries.isEmpty()) return Map.of();
+		Map<String, PlatformSourceLookup.Query> wanted = new LinkedHashMap<>();
+		for (PlatformSourceLookup.Query query : queries) {
+			if (query != null) wanted.putIfAbsent(query.sha1().toLowerCase(Locale.ROOT), query);
+		}
+		if (wanted.isEmpty()) return Map.of();
+		List<FetchData> fetchDatas = new ArrayList<>(wanted.size());
+		for (Map.Entry<String, PlatformSourceLookup.Query> item : wanted.entrySet()) {
+			PlatformSourceLookup.Query query = item.getValue();
+			String murmur = query.murmur();
+			if (murmur == null || murmur.isBlank()) {
+				try {
+					murmur = HashUtils.getCurseforgeMurmurHash(query.objectPath());
+				} catch (IOException e) {
+					LOGGER.debug("Could not hash {} for CurseForge fingerprinting", query.objectPath(), e);
+					murmur = null;
+				}
+			}
+			fetchDatas.add(new FetchData(query.objectPath().toString(), item.getKey(), murmur, null));
+		}
+		FetchManager manager = new FetchManager(fetchDatas, cache, lookups, false);
+		try {
+			manager.fetchAsync().join();
+		} catch (RuntimeException e) {
+			LOGGER.warn("Platform source lookup failed; exporting every unresolved object", e);
+		}
+		Map<String, Long> served = new HashMap<>();
+		wanted.forEach((sha1, query) -> {
+			Entry entry = manager.entryFor(sha1);
+			if (entry == null) return;
+			synchronized (entry.servedSizes) {
+				for (long size : entry.servedSizes) {
+					Long existing = served.get(sha1);
+					if (existing != null && existing == query.size()) break;
+					if (size == query.size()) served.put(sha1, size);
+					else served.putIfAbsent(sha1, size);
+				}
+			}
+		});
+		return served;
 	}
 
 	public void cancel() {
@@ -202,15 +265,21 @@ public class FetchManager {
 	}
 
 	private void fetchBySha1(List<String> sha1s) {
-		Map<String, PlatformCache.Record> cached = platformCache.getAll(sha1s);
+		Map<String, PlatformCache.Record> cached = readCache && platformCache != null ? platformCache.getAll(sha1s)
+				: Map.of();
 		List<String> missing = new ArrayList<>();
 		for (String sha1 : sha1s) {
 			String normalized = sha1.toLowerCase(Locale.ROOT);
 			if (entryFor(normalized) == null) continue; // untracked, nothing to apply an answer to
 			PlatformCache.Record record = cached.get(normalized);
 			PlatformCache.ModrinthEntry hit = record == null ? null : record.modrinth();
-			if (hit == null) missing.add(normalized);
-			else apply(normalized, hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH);
+			if (hit == null) {
+				missing.add(normalized);
+			} else {
+				apply(
+						normalized, hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH,
+						hit.fileSize());
+			}
 		}
 		if (missing.isEmpty()) return;
 		Map<String, String> fileTypes = new HashMap<>();
@@ -219,34 +288,67 @@ public class FetchManager {
 	}
 
 	private void fetchByMurmur(Map<String, String> hashes) {
-		Map<String, PlatformCache.Record> cached = platformCache.getAll(hashes.keySet());
+		Map<String, PlatformCache.Record> cached = readCache && platformCache != null
+				? platformCache.getAll(hashes.keySet())
+				: Map.of();
 		Map<String, String> missing = new LinkedHashMap<>();
 		for (Map.Entry<String, String> hash : hashes.entrySet()) {
 			String normalized = hash.getKey().toLowerCase(Locale.ROOT);
 			if (entryFor(normalized) == null) continue; // untracked, nothing to apply an answer to
 			PlatformCache.Record record = cached.get(normalized);
 			PlatformCache.CurseForgeEntry hit = record == null ? null : record.curseforge();
-			if (hit == null) missing.put(normalized, hash.getValue());
-			else apply(normalized, hit.downloadUrl(), hit.projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
+			if (hit == null) {
+				missing.put(normalized, hash.getValue());
+			} else {
+				apply(
+						normalized, hit.downloadUrl(), hit.projectPageUrl(), DownloadSource.Provider.CURSEFORGE,
+						parseSize(hit.fileSize()));
+			}
 		}
 		if (missing.isEmpty()) return;
 		curseForgeMatches(missing);
 	}
 
-	private void apply(String sha1, String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {
+	private void apply(
+			String sha1,
+			String downloadUrl,
+			String mainPageUrl,
+			DownloadSource.Provider provider,
+			long servedSize) {
 		Entry entry = entryFor(sha1);
-		if (entry != null) entry.apply(downloadUrl, mainPageUrl, provider);
+		if (entry != null) entry.apply(downloadUrl, mainPageUrl, provider, servedSize);
+	}
+
+	private static long parseSize(String value) {
+		if (value == null || value.isBlank()) return -1;
+		try {
+			return Long.parseLong(value.trim());
+		} catch (NumberFormatException ignored) {
+			return -1;
+		}
 	}
 
 	/** One platform answer per hash: the listing always, a source only when the platform serves the bytes itself. */
 	private void modrinthMatches(Collection<String> sha1s, Map<String, String> fileTypeBySha1) {
-		List<ModrinthAPI> results = lookups.modrinthBySha1s().apply(List.copyOf(sha1s));
+		List<ModrinthAPI> results;
+		try {
+			results = lookups.modrinthBySha1s().apply(List.copyOf(sha1s));
+		} catch (RuntimeException e) {
+			LOGGER.warn("Modrinth source lookup failed", e);
+			results = null;
+		}
 		if (results == null) {
 			unreachableProviders.add(DownloadSource.Provider.MODRINTH);
 			return;
 		}
-		Map<String, String> slugs = lookups.slugsByProjectIds()
-				.apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
+		Map<String, String> slugs;
+		try {
+			slugs = lookups.slugsByProjectIds()
+					.apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
+		} catch (RuntimeException e) {
+			LOGGER.warn("Modrinth project slug lookup failed", e);
+			slugs = null;
+		}
 		if (slugs == null) {
 			// A slug lookup that could not run is not an answer that the files are absent: flag the platform instead of
 			// letting every Modrinth file look unverified.
@@ -254,25 +356,35 @@ public class FetchManager {
 			return;
 		}
 		for (ModrinthAPI info : results) {
+			if (info == null || info.SHA1Hash() == null) continue;
 			String slug = slugs.get(info.modrinthID());
 			String sha1 = info.SHA1Hash().toLowerCase(Locale.ROOT);
 			if (slug == null || slug.isBlank() || !fileTypeBySha1.containsKey(sha1)) continue;
 			String fileType = fileTypeBySha1.get(sha1);
 			String mainPageUrl = fileType == null ? null : ModrinthAPI.getMainPageUrl(fileType, slug);
-			platformCache.putModrinth(info.SHA1Hash(), info, mainPageUrl);
-			apply(info.SHA1Hash(), info.downloadUrl(), mainPageUrl, DownloadSource.Provider.MODRINTH);
+			if (platformCache != null) platformCache.putModrinth(info.SHA1Hash(), info, mainPageUrl);
+			apply(info.SHA1Hash(), info.downloadUrl(), mainPageUrl, DownloadSource.Provider.MODRINTH, info.fileSize());
 		}
 	}
 
 	private void curseForgeMatches(Map<String, String> murmurBySha1) {
-		List<CurseForgeAPI> results = lookups.curseForgeByMurmurs().apply(murmurBySha1);
+		List<CurseForgeAPI> results;
+		try {
+			results = lookups.curseForgeByMurmurs().apply(murmurBySha1);
+		} catch (RuntimeException e) {
+			LOGGER.warn("CurseForge source lookup failed", e);
+			results = null;
+		}
 		if (results == null) {
 			unreachableProviders.add(DownloadSource.Provider.CURSEFORGE);
 			return;
 		}
 		for (CurseForgeAPI info : results) {
-			platformCache.putCurseForge(info.sha1Hash(), info);
-			apply(info.sha1Hash(), info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
+			if (info == null || info.sha1Hash() == null) continue;
+			if (platformCache != null) platformCache.putCurseForge(info.sha1Hash(), info);
+			apply(
+					info.sha1Hash(), info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE,
+					parseSize(info.fileSize()));
 		}
 	}
 

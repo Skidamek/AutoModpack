@@ -179,35 +179,42 @@ public record CurseForgeAPI(
 			TrustedEndpoint endpoint) {
 		List<Integer> modIds = infos.stream().map(CurseForgeAPI::modId).filter(id -> id > 0).distinct().toList();
 		if (modIds.isEmpty()) return new HashMap<>();
-		JsonObject response;
-		try {
-			JsonObject request = new JsonObject();
-			JsonArray modIdArray = new JsonArray();
-			modIds.forEach(modIdArray::add);
-			request.add("modIds", modIdArray);
-			response = fromCurseForgeUrl(baseUrl + "/mods", endpoint, request);
-		} catch (IOException e) {
-			LOGGER.warn(
-					"CurseForge would not list the projects of {} confirmed fingerprints; their page urls stay unset",
-					infos.size(), e);
-			return null;
-		}
-		if (response == null || !response.has("data") || !response.get("data").isJsonArray()) return null;
-		Map<Integer, String> listed = new HashMap<>();
-		for (JsonElement element : response.getAsJsonArray("data")) {
-			JsonObject project = element.getAsJsonObject();
-			if (!project.has("id") || !isListedProject(project)) continue;
-			String websiteUrl = null;
-			if (project.has("links") && project.get("links").isJsonObject()) {
-				JsonElement website = project.getAsJsonObject("links").get("websiteUrl");
-				if (website != null && !website.isJsonNull() && !website.getAsString().isBlank()) {
-					websiteUrl = website.getAsString();
-				}
+		List<Map.Entry<Integer, String>> entries = PlatformBatches.ask("CurseForge mods", modIds, 256, batch -> {
+			JsonObject response;
+			try {
+				JsonObject request = new JsonObject();
+				JsonArray modIdArray = new JsonArray();
+				batch.forEach(modIdArray::add);
+				request.add("modIds", modIdArray);
+				response = fromCurseForgeUrl(baseUrl + "/mods", endpoint, request);
+			} catch (IOException e) {
+				LOGGER.warn(
+						"CurseForge would not list the projects of {} confirmed fingerprints; their page urls stay unset",
+						batch.size(), e);
+				return null;
 			}
-			String slug = project.has("slug") && !project.get("slug").isJsonNull() ? project.get("slug").getAsString()
-					: null;
-			listed.put(project.get("id").getAsInt(), publicProjectPageUrl(websiteUrl, slug));
-		}
+			if (response == null || !response.has("data") || !response.get("data").isJsonArray()) return null;
+			List<Map.Entry<Integer, String>> batchListed = new ArrayList<>();
+			for (JsonElement element : response.getAsJsonArray("data")) {
+				JsonObject project = element.getAsJsonObject();
+				if (!project.has("id") || !isListedProject(project)) continue;
+				String websiteUrl = null;
+				if (project.has("links") && project.get("links").isJsonObject()) {
+					JsonElement website = project.getAsJsonObject("links").get("websiteUrl");
+					if (website != null && !website.isJsonNull() && !website.getAsString().isBlank()) {
+						websiteUrl = website.getAsString();
+					}
+				}
+				String slug = project.has("slug") && !project.get("slug").isJsonNull()
+						? project.get("slug").getAsString()
+						: null;
+				batchListed.add(Map.entry(project.get("id").getAsInt(), publicProjectPageUrl(websiteUrl, slug)));
+			}
+			return batchListed;
+		});
+		if (entries == null) return null;
+		Map<Integer, String> listed = new HashMap<>();
+		for (Map.Entry<Integer, String> entry : entries) listed.put(entry.getKey(), entry.getValue());
 		return listed;
 	}
 

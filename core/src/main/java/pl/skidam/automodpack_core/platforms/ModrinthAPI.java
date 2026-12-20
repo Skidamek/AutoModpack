@@ -187,16 +187,16 @@ public record ModrinthAPI(
 		if (projectIds == null || projectIds.isEmpty()) return Map.of();
 		List<String> unique = projectIds.stream().filter(id -> id != null && !id.isBlank()).distinct().toList();
 		if (unique.isEmpty()) return Map.of();
-		Map<String, String> slugs = new LinkedHashMap<>();
-		for (int start = 0; start < unique.size(); start += 100) {
-			List<String> batch = unique.subList(start, Math.min(unique.size(), start + 100));
+		List<Map.Entry<String, String>> entries = PlatformBatches.ask("Modrinth projects", unique, 100, batch -> {
 			String requestUrl = BASE_URL + "/projects?ids="
 					+ batch.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(",", "[", "]"));
 			requestUrl = requestUrl.replaceAll("\"", "%22");
 			Map<String, String> batchSlugs = getProjectSlugs(requestUrl, batch);
-			if (batchSlugs == null) return null;
-			slugs.putAll(batchSlugs);
-		}
+			return batchSlugs == null ? null : new ArrayList<>(batchSlugs.entrySet());
+		});
+		if (entries == null) return null;
+		Map<String, String> slugs = new LinkedHashMap<>();
+		for (Map.Entry<String, String> entry : entries) slugs.put(entry.getKey(), entry.getValue());
 		return slugs;
 	}
 

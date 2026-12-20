@@ -33,11 +33,16 @@ public interface PlatformSourceLookup {
 
 	/** Resolves through Modrinth and CurseForge on every export and records their answers in the shared platform cache. */
 	static PlatformSourceLookup resolving(PlatformCache cache) {
-		return new ApiPlatformSourceLookup(cache);
+		return resolving(cache, FetchManager.Lookups.production());
+	}
+
+	/** Resolves through injected lookups, sharing FetchManager's downloadable-project and opt-out rules. */
+	static PlatformSourceLookup resolving(PlatformCache cache, FetchManager.Lookups lookups) {
+		return queries -> FetchManager.resolvePlatformSizes(queries, cache, lookups);
 	}
 
 	/** Resolves through the real APIs without a cache; production wires the shared cache through {@link #resolving(PlatformCache)}. */
 	static PlatformSourceLookup resolving() {
-		return new ApiPlatformSourceLookup();
+		return resolving(null, FetchManager.Lookups.production());
 	}
 }
