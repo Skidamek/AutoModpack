@@ -14,9 +14,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -34,15 +31,12 @@ import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.Threads;
 
 /**
- * Verified downloads remain private until all content and namespace barriers have completed. One daemon pre-forces held
- * files of at most 64 MiB while downloads continue, starting lazily on the first eligible object; producers append
- * references and never wait for force IO or queue capacity. Larger or unknown-size files use the join-time force, as does
- * every object on a store whose probe force is slow. {@link #flush} closes admission, waits for every admitted force,
- * forces any remainder, and only then publishes, forces touched store directories, and writes cache records. A force that
- * failed fails only its own object; the rest publish. Held files surviving a crash are untrusted and must be rehashed.
+ * Verified downloads remain private until all content and namespace barriers have completed. {@link #flush} forces
+ * every held file (in parallel across up to 4 workers on non-rotational stores), publishes them to the CAS, forces
+ * touched shard directories, and writes cache records. A force that failed fails only its own object; the rest publish.
+ * Held files surviving a crash are untrusted and must be rehashed.
  */
 final class ObjectBatch {
 	private static final Logger LOGGER = LogManager.getLogger(ObjectBatch.class);
@@ -52,7 +46,7 @@ final class ObjectBatch {
 		final long size;
 		final Path file;
 		final QueuedDownload task;
-		/** Written by the force thread, read by its owner after the pool drained. */
+		/** Written by the join force worker, read after the fan-out drains. */
 		Throwable failure;
 		/** Only a forced object may publish. */
 		boolean forced;
@@ -74,9 +68,6 @@ final class ObjectBatch {
 		void reached(Step step, Path path);
 	}
 
-	// Overlap up to 64 MiB objects on non-rotational stores so typical mod JARs and resource packs force while downloads
-	// continue instead of stalling sequentially at joinAll(). Rotational stores still stay on the join-time path.
-	private static final long MAX_ASYNC_FORCE_BYTES = 64L << 20;
 	// Receipt, 256 CAS shard directories forced: Linux NVMe 1 worker 90-390 ms, 4 workers 27-180 ms, 8 workers 74-90 ms;
 	// Windows 11 NTFS 15 ms vs 5 ms, where a directory cannot be opened for a force at all. Rotational stores never fan out.
 	// Receipt, join-time file forces on Linux NVMe/btrfs: 64 x 256 KiB fresh files 1 worker 92-100 ms vs 4 workers 25-29 ms;
@@ -87,30 +78,23 @@ final class ObjectBatch {
 	private final DataRootResolver.Layout dataLayout;
 	private final DataRootResolver.Location owner;
 	private final Path stagingDirectory;
-	private final boolean asynchronous;
-	// Guards the held ledger, the closed flag, and pump submission, so closing admission cannot race a producer's hold.
+	private final boolean allowParallelForces;
 	private final Object admission = new Object();
-	private final Object overlapProbe = new Object();
-	private final Object forceAdmission = new Object();
 	private final ArrayDeque<Held> held = new ArrayDeque<>();
 	private final Set<Path> owned = ConcurrentHashMap.newKeySet();
 	// Serializes whole flushes, so only one publisher owns the cache file and one drain wins the ledger.
 	private final Object flushLock = new Object();
 	private volatile Boolean enforcementWorks;
-	private Boolean overlapForces;
-	private boolean closed;
-	private ExecutorService forcePool;
-	private boolean forcePoolClosed;
-	private boolean forcePoolFailed;
+	private Boolean parallelForces;
 	// One additive lease per batch: every held object is pinned before it can reach the CAS, and a growing download
 	// never replaces another in-flight pin the way a receipt rewrite did.
 	private SharedObjectOwnership.Lease objectLease;
 
-	static ObjectBatch asynchronous(DataRootResolver.Layout layout, Path stagingDirectory) {
+	static ObjectBatch parallel(DataRootResolver.Layout layout, Path stagingDirectory) {
 		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true, null);
 	}
 
-	static ObjectBatch asynchronous(
+	static ObjectBatch parallel(
 			DataRootResolver.Layout layout,
 			Path stagingDirectory,
 			DataRootResolver.Location owner) {
@@ -125,25 +109,23 @@ final class ObjectBatch {
 		this(layout, layout.stagingDirectory(), probe, false, null);
 	}
 
-	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous) {
-		this(layout, stagingDirectory, probe, asynchronous, null);
+	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean allowParallelForces) {
+		this(layout, stagingDirectory, probe, allowParallelForces, null);
 	}
 
-	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous,
+	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean allowParallelForces,
 			DataRootResolver.Location owner) {
 		this.dataLayout = Objects.requireNonNull(layout, "layout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
 		this.probe = Objects.requireNonNull(probe, "probe");
-		this.asynchronous = asynchronous;
+		this.allowParallelForces = allowParallelForces;
 		this.owner = owner;
 	}
 
 	void hold(Held object) {
-		boolean overlap = overlaps(object.size);
 		synchronized (admission) {
 			owned.add(object.file);
 			held.add(object);
-			if (!closed && overlap) submitForce(object);
 		}
 	}
 
@@ -165,19 +147,6 @@ final class ObjectBatch {
 			lease.close();
 		} catch (IOException e) {
 			LOGGER.warn("Could not release the object lease for {}", dataLayout.root(), e);
-		}
-	}
-
-	private boolean overlaps(long size) {
-		if (!asynchronous || size < 0 || size > MAX_ASYNC_FORCE_BYTES) return false;
-		synchronized (overlapProbe) {
-			if (overlapForces == null) {
-				overlapForces = ForceProfile.isNotRotationalStore(dataLayout.stagingDirectory());
-				if (!overlapForces) {
-					LOGGER.info("This store is not proven solid-state; held objects are forced at join");
-				}
-			}
-			return overlapForces;
 		}
 	}
 
@@ -304,39 +273,27 @@ final class ObjectBatch {
 		task.sliceGuard = null;
 	}
 
-	/** Closes async admission without interrupting native force IO; a flush already publishing finishes before the lease goes. */
+	/** Releases the batch's ownership lease once a flush already in flight has finished. */
 	void close() {
 		synchronized (flushLock) {
-			synchronized (admission) {
-				closed = true;
-				releaseLease();
-			}
+			releaseLease();
 		}
-		closeForceAdmission();
 	}
 
 	/**
-	 * Forces every remaining file before publishing any, then persists namespace barriers and cache records. An interrupt
-	 * alone does not abandon an already verified batch: the wait finishes uninterruptibly and restores the flag.
+	 * Forces every held file before publishing any, then persists namespace barriers and cache records.
 	 */
 	List<QueuedDownload> flush() {
 		synchronized (flushLock) {
 			List<Held> pending;
 			synchronized (admission) {
-				closed = true;
 				pending = new ArrayList<>(held);
 				held.clear();
 			}
-			closeForceAdmission();
-			boolean interrupted = awaitForces();
 			try {
-				try {
-					return pending.isEmpty() ? List.of() : publish(pending);
-				} finally {
-					for (Held next : pending) owned.remove(next.file);
-				}
+				return pending.isEmpty() ? List.of() : publish(pending);
 			} finally {
-				if (interrupted) Thread.currentThread().interrupt();
+				for (Held next : pending) owned.remove(next.file);
 			}
 		}
 	}
@@ -349,97 +306,14 @@ final class ObjectBatch {
 		probe.reached(Step.FORCED, file);
 	}
 
-	/**
-	 * The never-overlapped object and the retry of a failure that never reached the force share this path; a retry first
-	 * clears the read-only policy its failed attempt may have applied.
-	 */
 	private void forceAtJoin(Held held) {
-		if (held.forced || terminal(held.failure)) return;
-		if (held.failure != null) {
-			try {
-				ImmutableFiles.unprotect(held.file);
-			} catch (IOException failure) {
-				held.failure = failure;
-				return;
-			}
-		}
-		held.failure = null;
+		if (held.forced || held.failure != null) return;
 		try {
 			forceHeld(held.file);
 			held.forced = true;
 		} catch (IOException failure) {
 			held.failure = failure;
 		}
-	}
-
-	/** Appends without waiting; a failed start leaves the item on the join-time path. */
-	private void submitForce(Held held) {
-		synchronized (forceAdmission) {
-			if (forcePoolClosed) return;
-			if (forcePool == null) {
-				if (forcePoolFailed) return;
-				try {
-					forcePool = Executors.newSingleThreadExecutor(Threads.daemon("AutoModpackObjectForce"));
-				} catch (Throwable failure) {
-					forcePoolFailed = true;
-					LOGGER.warn("Could not start the object force daemon; held objects are forced at join", failure);
-					return;
-				}
-			}
-			try {
-				forcePool.execute(() -> attemptForce(held));
-			} catch (Throwable failure) {
-				forcePoolFailed = true;
-				forcePool.shutdown();
-			}
-		}
-	}
-
-	/** A pump attempt fails only its own item: the failure is logged where it is captured because a cancelled run never reads it. */
-	private void attemptForce(Held held) {
-		try {
-			forceAtJoin(held);
-			if (held.failure != null) LOGGER.warn("Force of {} failed", held.file, held.failure);
-		} catch (Throwable failure) {
-			LOGGER.warn("Force of {} failed", held.file, failure);
-			held.failure = failure;
-		}
-	}
-
-	private void closeForceAdmission() {
-		synchronized (forceAdmission) {
-			forcePoolClosed = true;
-			if (forcePool != null) forcePool.shutdown();
-		}
-	}
-
-	/** Waits for every admitted force with the caller's interrupt flag restored afterwards. */
-	private boolean awaitForces() {
-		boolean interrupted = Thread.interrupted();
-		ExecutorService pool;
-		synchronized (forceAdmission) {
-			pool = forcePool;
-		}
-		if (pool == null) return interrupted;
-		while (!pool.isTerminated()) {
-			try {
-				pool.awaitTermination(1, TimeUnit.DAYS);
-			} catch (InterruptedException ignored) {
-				interrupted = true;
-			}
-		}
-		return interrupted;
-	}
-
-	/** A force or close that reported failure cannot be proven durable by a second attempt, not even one with a fresh descriptor. */
-	private static boolean terminal(Throwable failure) {
-		if (failure == null) return false;
-		if (failure instanceof ImmutableFiles.ForceFailedException) return true;
-		// A close barrier error can be suppressed behind a preceding protection failure.
-		for (Throwable suppressed : failure.getSuppressed()) {
-			if (suppressed instanceof ImmutableFiles.ForceFailedException) return true;
-		}
-		return false;
 	}
 
 	private List<QueuedDownload> publish(List<Held> pending) {
@@ -453,12 +327,8 @@ final class ObjectBatch {
 			}
 			return failed;
 		}
+		forceAtJoinAll(pending);
 		List<Held> forced = new ArrayList<>(pending.size());
-		List<Held> unforced = new ArrayList<>();
-		for (Held next : pending) {
-			if (!next.forced && !terminal(next.failure)) unforced.add(next);
-		}
-		forceUnforcedAtJoin(unforced);
 		for (Held next : pending) {
 			if (next.forced) forced.add(next);
 			else fail(next, failed, next.failure);
@@ -513,23 +383,21 @@ final class ObjectBatch {
 		return failed;
 	}
 
-	/** Forces remaining unforced objects at join; fans out across a small pool on non-rotational stores when multiple objects remain. */
-	private void forceUnforcedAtJoin(List<Held> unforced) {
-		if (unforced.isEmpty()) return;
-		if (!overlapsForces()) {
-			for (Held next : unforced) forceAtJoin(next);
+	/** Forces held objects at join; fans out across a small pool on non-rotational stores when multiple objects wait. */
+	private void forceAtJoinAll(List<Held> items) {
+		if (items.isEmpty()) return;
+		if (!canParallelForce()) {
+			for (Held next : items) forceAtJoin(next);
 			return;
 		}
-		List<Held> remaining = unforced.stream().filter(held -> !held.forced && !terminal(held.failure)).toList();
-		if (remaining.isEmpty()) return;
 		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
-		if (enforcementWorks == null) forceAtJoin(remaining.get(0));
-		fanOut("AutoModpackJoinForce", remaining, this::forceAtJoin);
+		if (enforcementWorks == null) forceAtJoin(items.get(0));
+		fanOut("AutoModpackJoinForce", items, this::forceAtJoin);
 	}
 
 	private <T> void fanOut(String name, List<T> items, Consumer<T> action) {
 		if (items.isEmpty()) return;
-		if (!overlapsForces()) {
+		if (!canParallelForce()) {
 			for (T item : items) action.accept(item);
 			return;
 		}
@@ -550,8 +418,12 @@ final class ObjectBatch {
 		return null;
 	}
 
-	private boolean overlapsForces() {
-		return asynchronous && Boolean.TRUE.equals(overlapForces);
+	private boolean canParallelForce() {
+		if (!allowParallelForces) return false;
+		if (parallelForces == null) {
+			parallelForces = ForceProfile.isNotRotationalStore(dataLayout.stagingDirectory());
+		}
+		return parallelForces;
 	}
 
 	private static int parallelForces() {

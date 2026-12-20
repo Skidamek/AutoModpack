@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.OutputStream;
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -162,10 +161,6 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			if (step == ObjectBatch.Step.BEFORE_FORCE) attempts.merge(path, 1, Integer::sum);
 			if (step == ObjectBatch.Step.FORCED && Thread.currentThread() != testThread) testThread.interrupt();
 		}, true);
-		Field overlap = ObjectBatch.class.getDeclaredField("overlapForces");
-		overlap.setAccessible(true);
-		overlap.set(batch, Boolean.TRUE);
-		batch.close();
 		List<byte[]> objects = List.of(
 				bytes(70_000, 31), bytes(80_000, 32), bytes(90_000, 33), bytes(100_000, 34), bytes(110_000, 35),
 				bytes(120_000, 36));

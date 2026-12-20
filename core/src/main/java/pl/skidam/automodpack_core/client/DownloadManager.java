@@ -165,8 +165,8 @@ public class DownloadManager implements DownloadView {
 		this.speedSampleWindowNanos = speedSampleWindowNanos;
 		this.downloadExecutor = Executors.newCachedThreadPool(Threads.factory("AutoModpackDownload-%d", false));
 		this.hostExecutor = Executors.newFixedThreadPool(HOST_WORKERS, Threads.daemon("AutoModpackHostWorker-%d"));
-		this.batch = owner == null ? ObjectBatch.asynchronous(this.dataLayout, this.stagingDirectory)
-				: ObjectBatch.asynchronous(this.dataLayout, this.stagingDirectory, owner);
+		this.batch = owner == null ? ObjectBatch.parallel(this.dataLayout, this.stagingDirectory)
+				: ObjectBatch.parallel(this.dataLayout, this.stagingDirectory, owner);
 	}
 
 	public void attachTransport(PackTransport transport) {
