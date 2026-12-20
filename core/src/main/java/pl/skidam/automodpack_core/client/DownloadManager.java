@@ -554,7 +554,8 @@ public class DownloadManager implements DownloadView {
 		task.deltaBase = null;
 		if (base == null || PartialResume.presentBytes(partial, task.fileSize) > 0) return;
 		Double speed = route.measuredSpeed(task.activeDomain);
-		long roundTrip = httpDownloader.roundTripNanos(task.activeDomain);
+		long roundTrip = task.route == Route.HOST && hostTiles != null ? hostTiles.roundTripNanos()
+				: httpDownloader.roundTripNanos(task.activeDomain);
 		if (!ZipDelta.pays(task.fileSize, speed == null ? 0 : speed, roundTrip)) {
 			LOGGER.debug(
 					"{} arrives whole within the round trips a rebuild adds ({}/s, {} ms); downloading it whole",

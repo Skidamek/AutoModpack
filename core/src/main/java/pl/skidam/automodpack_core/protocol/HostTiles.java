@@ -24,4 +24,9 @@ public interface HostTiles {
 			long start,
 			long endExclusive,
 			IntConsumer progress);
+
+	/** The fastest observed round-trip time on this host transport in nanoseconds, or -1 before any answer. */
+	default long roundTripNanos() {
+		return -1;
+	}
 }

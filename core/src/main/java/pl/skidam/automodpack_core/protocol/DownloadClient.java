@@ -87,6 +87,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 	final AtomicLong bytesDownloaded = new AtomicLong();
 	final AtomicInteger lanesHighWater = new AtomicInteger();
 	final AtomicLong nextLane = new AtomicLong();
+	private final AtomicLong minRoundTripNanos = new AtomicLong(Long.MAX_VALUE);
 	private final AtomicBoolean rangeIgnoredHost = new AtomicBoolean();
 	private final AtomicBoolean wholeTakesLogged = new AtomicBoolean();
 	private final CodingLedger codings;
@@ -463,7 +464,22 @@ public class DownloadClient implements PackTransport, HostTiles {
 							0, to - from, connection -> connection.sendDownloadFile(
 									sha1Hex, ObjectTake.rangedSlice(file, progress, first, to - 1, fileSize, first))));
 		}
-		return CompletableFuture.allOf(takes.toArray(CompletableFuture[]::new)).thenApply(done -> file);
+		long started = System.nanoTime();
+		return CompletableFuture.allOf(takes.toArray(CompletableFuture[]::new)).thenApply(done -> {
+			recordRoundTrip(started);
+			return file;
+		});
+	}
+
+	@Override
+	public long roundTripNanos() {
+		long min = minRoundTripNanos.get();
+		return min == Long.MAX_VALUE ? -1 : min;
+	}
+
+	private void recordRoundTrip(long startedNanos) {
+		long elapsed = System.nanoTime() - startedNanos;
+		if (elapsed > 0) minRoundTripNanos.accumulateAndGet(elapsed, Math::min);
 	}
 
 	/** Document fetch (reserved keys) under the conditional, null for unconditional: a matching validator answers 304 and {@code destination} is not written. */
@@ -473,9 +489,15 @@ public class DownloadClient implements PackTransport, HostTiles {
 			Path destination,
 			DocumentConditional conditional,
 			IntConsumer chunkCallback) {
-		return lanes.withSlot(
-				0, WIRE_CHUNK_BYTES,
-				connection -> connection.sendDownloadDocument(key, destination, conditional, chunkCallback, null));
+		long started = System.nanoTime();
+		return lanes
+				.withSlot(
+						0, WIRE_CHUNK_BYTES,
+						connection -> connection
+								.sendDownloadDocument(key, destination, conditional, chunkCallback, null))
+				.whenComplete((result, error) -> {
+					if (error == null) recordRoundTrip(started);
+				});
 	}
 
 	/** The same fetch with a tap: served body bytes reach the tap (decode-while-downloading) and the destination alike. */

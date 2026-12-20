@@ -114,9 +114,10 @@ final class ZipDeltaPlan {
 			cursor = next;
 		}
 		if (cursor < directoryOffset) fetches.add(new long[]{cursor, directoryOffset});
+		List<long[]> plannedFetches = cap(coalesce(clipRanges(fetches, knownFrom)));
 		return new ZipDeltaPlan(
-				clipLiterals(literals, knownFrom), clipCopies(copies, knownFrom),
-				cap(coalesce(clipRanges(fetches, knownFrom))));
+				excludeLiterals(clipLiterals(literals, knownFrom), plannedFetches),
+				coalesceCopies(excludeCopies(clipCopies(copies, knownFrom), plannedFetches)), plannedFetches);
 	}
 
 	/**
@@ -191,6 +192,55 @@ final class ZipDeltaPlan {
 			if (length > 0) clipped.add(new Copy(copy.targetOffset(), copy.baseOffset(), length));
 		}
 		return clipped;
+	}
+
+	/** Drops any literal covered by a coalesced fetch range so local writes and network fetches are strictly disjoint. */
+	private static List<Literal> excludeLiterals(List<Literal> literals, List<long[]> fetches) {
+		if (fetches.isEmpty() || literals.isEmpty()) return literals;
+		List<Literal> out = new ArrayList<>(literals.size());
+		int f = 0;
+		for (Literal literal : literals) {
+			long start = literal.targetOffset();
+			long end = start + literal.bytes().length;
+			while (f < fetches.size() && fetches.get(f)[1] <= start) f++;
+			if (f < fetches.size() && fetches.get(f)[0] < end) continue;
+			out.add(literal);
+		}
+		return out;
+	}
+
+	/** Drops any copy covered by a coalesced fetch range so local copies and network fetches never touch the same bytes. */
+	private static List<Copy> excludeCopies(List<Copy> copies, List<long[]> fetches) {
+		if (fetches.isEmpty() || copies.isEmpty()) return copies;
+		List<Copy> out = new ArrayList<>(copies.size());
+		int f = 0;
+		for (Copy copy : copies) {
+			long start = copy.targetOffset();
+			long end = start + copy.length();
+			while (f < fetches.size() && fetches.get(f)[1] <= start) f++;
+			if (f < fetches.size() && fetches.get(f)[0] < end) continue;
+			out.add(copy);
+		}
+		return out;
+	}
+
+	/** Merges adjacent copies whose target and base offsets are both contiguous into one bulk transferFrom call. */
+	static List<Copy> coalesceCopies(List<Copy> copies) {
+		if (copies.size() <= 1) return copies;
+		List<Copy> merged = new ArrayList<>(copies.size());
+		Copy cur = copies.get(0);
+		for (int i = 1; i < copies.size(); i++) {
+			Copy next = copies.get(i);
+			if (cur.targetOffset() + cur.length() == next.targetOffset()
+					&& cur.baseOffset() + cur.length() == next.baseOffset()) {
+				cur = new Copy(cur.targetOffset(), cur.baseOffset(), cur.length() + next.length());
+			} else {
+				merged.add(cur);
+				cur = next;
+			}
+		}
+		merged.add(cur);
+		return merged;
 	}
 
 	/** Joins ranges whose gap is at most {@link #COALESCE_GAP_BYTES}; the input is sorted and disjoint. */

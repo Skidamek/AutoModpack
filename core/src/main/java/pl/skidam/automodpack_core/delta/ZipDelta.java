@@ -14,11 +14,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Threads;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
  * Rebuilds a ZIP object from an older version of it already in the store: the target's tail is fetched for its central
@@ -28,6 +35,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  */
 public final class ZipDelta {
 	private static final Logger LOGGER = LogManager.getLogger(ZipDelta.class);
+	private static final ExecutorService COPY_EXECUTOR = Executors
+			.newCachedThreadPool(Threads.daemon("AutoModpackDeltaCopy-%d"));
 
 	/** Below this a whole download is one round trip of a few hundred kilobytes; the delta pays at least two round trips. */
 	public static final long MIN_BYTES = 1024 * 1024;
@@ -97,8 +106,27 @@ public final class ZipDelta {
 			LOGGER.debug("ZIP delta of {} would fetch {} of {} bytes; downloading it whole", label, wire, size);
 			return -1;
 		}
-		write(base, output, plan);
-		if (!plan.fetches.isEmpty()) fetcher.fetch(plan.fetches);
+		// Local copies/literals and coalesced fetches are strictly disjoint, so overlap local disk IO with network RTT.
+		boolean hasLocal = !plan.literals.isEmpty() || !plan.copies.isEmpty();
+		if (hasLocal && !plan.fetches.isEmpty()) {
+			CompletableFuture<Void> localWrite = CompletableFuture.runAsync(() -> {
+				try {
+					write(base, output, plan);
+				} catch (IOException e) {
+					throw new CompletionException(e);
+				}
+			}, COPY_EXECUTOR);
+			try {
+				fetcher.fetch(plan.fetches);
+			} finally {
+				// Always drain the local write handle before returning or throwing so Windows NTFS can delete output.
+				awaitWriteQuietly(localWrite);
+			}
+			rethrowWriteFailure(localWrite);
+		} else {
+			if (hasLocal) write(base, output, plan);
+			if (!plan.fetches.isEmpty()) fetcher.fetch(plan.fetches);
+		}
 		String built = HashUtils.hashFile(output);
 		if (!built.equals(sha1)) {
 			LOGGER.warn("ZIP delta of {} rebuilt {} instead; downloading it whole", label, built);
@@ -133,6 +161,34 @@ public final class ZipDelta {
 							entry.date(), entry.name()));
 		}
 		return data;
+	}
+
+	private static void awaitWriteQuietly(CompletableFuture<Void> future) {
+		boolean interrupted = false;
+		while (true) {
+			try {
+				future.get();
+				break;
+			} catch (InterruptedException e) {
+				interrupted = true;
+			} catch (ExecutionException ignored) {
+				break;
+			}
+		}
+		if (interrupted) Thread.currentThread().interrupt();
+	}
+
+	private static void rethrowWriteFailure(CompletableFuture<Void> future) throws IOException {
+		if (!future.isCompletedExceptionally()) return;
+		try {
+			future.get();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IOException("Interrupted while finishing local delta copy", e);
+		} catch (ExecutionException e) {
+			Throwable cause = Throwables.unwrap(e);
+			throw cause instanceof IOException io ? io : new IOException("Local delta copy failed", cause);
+		}
 	}
 
 	private static void write(Path base, Path output, ZipDeltaPlan plan) throws IOException {
