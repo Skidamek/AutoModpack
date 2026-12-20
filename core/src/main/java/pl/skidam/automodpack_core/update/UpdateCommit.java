@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -953,14 +954,37 @@ public final class UpdateCommit {
 				state.pendingInstall = "";
 				state.writeActive(
 						ActivePointer.committed(resolved.document(), applied, transaction.plan().generatedCopies()));
+				applyTransactionMergeReceipts(state, transaction);
 				return null;
 			});
 		} else {
 			storage.stateFiles().mutate(state -> {
 				state.pendingInstall = "";
 				state.clearActive();
+				applyTransactionMergeReceipts(state, transaction);
 				return null;
 			});
+		}
+	}
+
+	private static void applyTransactionMergeReceipts(MutableClientState state, UpdateTransaction transaction) {
+		if (transaction.mergeReceiptRemovals != null) {
+			for (var pack : transaction.mergeReceiptRemovals.entrySet()) {
+				var existing = state.merges.get(pack.getKey());
+				if (existing == null) continue;
+				for (String path : pack.getValue()) existing.remove(path);
+				if (existing.isEmpty()) state.merges.remove(pack.getKey());
+			}
+		}
+		if (transaction.mergeReceiptPuts != null) {
+			for (var pack : transaction.mergeReceiptPuts.entrySet()) {
+				var existing = state.merges.computeIfAbsent(pack.getKey(), k -> new TreeMap<>());
+				for (var entry : pack.getValue().entrySet()) {
+					if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+						existing.put(entry.getKey(), entry.getValue().copy());
+					}
+				}
+			}
 		}
 	}
 

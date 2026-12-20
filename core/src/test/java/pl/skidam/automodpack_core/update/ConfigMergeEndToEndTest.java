@@ -1,0 +1,268 @@
+package pl.skidam.automodpack_core.update;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.ContentTree;
+import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
+import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.utils.HashUtils;
+
+class ConfigMergeEndToEndTest {
+
+	@Test
+	void serverConfigRoundTripsMergeRulesInToml(@TempDir Path tempDir) throws Exception {
+		Path file = tempDir.resolve("server.toml");
+		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
+		config.modpack.merge = Set.of("options.txt", "config/iris.properties");
+		config.modpack.groups.get("main").merge = Set.of("config/fml.toml");
+
+		TomlConfigs.save(file, config, ServerConfigJsons.ServerConfigFieldsV3.class);
+		ServerConfigJsons.ServerConfigFieldsV3 loaded = TomlConfigs
+				.read(file, ServerConfigJsons.ServerConfigFieldsV3.class)
+				.orElseThrow();
+
+		assertEquals(Set.of("options.txt", "config/iris.properties"), loaded.modpack.merge);
+		assertEquals(Set.of("config/fml.toml"), loaded.modpack.groups.get("main").merge);
+	}
+
+	@Test
+	void multiGroupMergeInstallsRespectsEditableEnforcesNonEditableAndRevertsOnRemoval(@TempDir Path tempDir)
+			throws Exception {
+		Path gameDir = tempDir.resolve("client");
+		Files.createDirectories(gameDir.resolve("config"));
+		String initialOptions = "fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\"]\n";
+		String initialIris = "# Iris\nshaderPack=(disabled)\nenableShaders=false\n";
+		String initialFml = "# FML\nearlyWindowControl = true\n";
+		Files.writeString(gameDir.resolve("options.txt"), initialOptions, StandardCharsets.UTF_8);
+		Files.writeString(gameDir.resolve("config/iris.properties"), initialIris, StandardCharsets.UTF_8);
+		Files.writeString(gameDir.resolve("config/fml.toml"), initialFml, StandardCharsets.UTF_8);
+
+		ClientStorage storage = ClientStorage.open(gameDir);
+
+		// Two co-selectable groups both merge options.txt (editable); main also merges iris.properties (editable) and fml.toml (enforced).
+		byte[] mainOptionsPatch = "resourcePacks:[\"file/PackA.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] visualsOptionsPatch = "resourcePacks:[\"file/PackB.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] irisPatch = "shaderPack=Complementary.zip\nenableShaders=true\n".getBytes(StandardCharsets.UTF_8);
+		byte[] fmlPatch = "[dependencyOverrides]\nsable = [\"-littletiles\"]\n".getBytes(StandardCharsets.UTF_8);
+
+		storeCas(storage, mainOptionsPatch);
+		storeCas(storage, visualsOptionsPatch);
+		storeCas(storage, irisPatch);
+		storeCas(storage, fmlPatch);
+
+		GroupManifest.Group mainGroup = new GroupManifest.Group(
+				"Main", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+				Map.of(
+						"options.txt", groupFile(mainOptionsPatch, true, true), "config/iris.properties",
+						groupFile(irisPatch, true, true), "config/fml.toml", groupFile(fmlPatch, false, true)));
+		GroupManifest.Group visualsGroup = new GroupManifest.Group(
+				"Visuals", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+				Map.of("options.txt", groupFile(visualsOptionsPatch, true, true)));
+
+		Map<String, GroupManifest.Group> groups = new LinkedHashMap<>();
+		groups.put("main", mainGroup);
+		groups.put("visuals", visualsGroup);
+
+		String packId = ModpackId.generate();
+		GroupManifest manifest = new GroupManifest(
+				packId, "Merge Pack", "5.0.0", "fabric", "0.16.0", "1.21.1", Map.of(), groups);
+		// Validator must accept two co-selectable groups both merging options.txt.
+		GroupManifestValidator.validateForPublish(manifest.toFields());
+
+		PackDocument doc = new PackDocument(
+				manifest, ContentTree.fromManifest(manifest).token(), GenerationStore.policySha1(manifest),
+				Instant.parse("2026-12-20T00:00:00Z"),
+				OwnershipLedger.materialize(OwnershipLedger.empty(packId), manifest), "");
+		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(doc, ClientPlatform.LINUX);
+
+		AtomicInteger optionsReloads = new AtomicInteger();
+		LoaderServices.installOptionsReloader(() -> {
+			optionsReloads.incrementAndGet();
+			return true;
+		});
+		try {
+			// 1. Install
+			commitUpdate(storage, target);
+			assertEquals(1, optionsReloads.get(), "writing merged options.txt should trigger OptionsReload");
+			assertEquals(
+					"fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\",\"file/PackA.zip\",\"file/PackB.zip\"]\n",
+					Files.readString(gameDir.resolve("options.txt"), StandardCharsets.UTF_8));
+			assertEquals(
+					"# Iris\nshaderPack=Complementary.zip\nenableShaders=true\n",
+					Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
+			String mergedFml = Files.readString(gameDir.resolve("config/fml.toml"), StandardCharsets.UTF_8);
+			assertTrue(mergedFml.contains("# FML") && mergedFml.contains("-littletiles"), mergedFml);
+			assertEquals(3, storage.readMergeReceipts(packId).size());
+
+			// 2. Player disables PackA (editable) and wipes fml.toml override (enforced)
+			Files.writeString(
+					gameDir.resolve("options.txt"),
+					"fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\",\"file/PackB.zip\"]\n",
+					StandardCharsets.UTF_8);
+			Files.writeString(gameDir.resolve("config/fml.toml"), initialFml, StandardCharsets.UTF_8);
+
+			// Re-syncing must detect work (fml.toml drifted), keep PackA disabled, and re-enforce fml.toml!
+			ClientGenerationDiff.Result verdict = ClientGenerationVerdict
+					.read(storage, target, storage.clientConfig().current());
+			assertEquals(ClientGenerationDiff.Verdict.UPDATE, verdict.verdict());
+
+			commitUpdate(storage, target);
+			assertEquals(
+					"fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\",\"file/PackB.zip\"]\n",
+					Files.readString(gameDir.resolve("options.txt"), StandardCharsets.UTF_8));
+			String reEnforcedFml = Files.readString(gameDir.resolve("config/fml.toml"), StandardCharsets.UTF_8);
+			assertTrue(reEnforcedFml.contains("-littletiles"), reEnforcedFml);
+
+			// 3. Removal cleanly reverts all 3 files back to pre-pack state and clears merge receipts!
+			commitRemoval(storage);
+			assertEquals(initialOptions, Files.readString(gameDir.resolve("options.txt"), StandardCharsets.UTF_8));
+			assertEquals(
+					initialIris, Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
+			String revertedFml = Files.readString(gameDir.resolve("config/fml.toml"), StandardCharsets.UTF_8);
+			assertTrue(revertedFml.contains("# FML") && !revertedFml.contains("littletiles"), revertedFml);
+			assertTrue(storage.readMergeReceipts(packId).isEmpty());
+			assertEquals(2, optionsReloads.get(), "reverting options.txt should also trigger OptionsReload");
+		} finally {
+			LoaderServices.installOptionsReloader(null);
+		}
+	}
+
+	@Test
+	void validatorRejectsMixedMergeAndWholeFileOnSamePath() {
+		byte[] bytes = "fov:0.5\n".getBytes(StandardCharsets.UTF_8);
+		GroupManifest.Group g1 = new GroupManifest.Group(
+				"G1", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+				Map.of("options.txt", groupFile(bytes, true, true)));
+		GroupManifest.Group g2 = new GroupManifest.Group(
+				"G2", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+				Map.of("options.txt", groupFile(bytes, true, false)));
+		GroupManifest manifest = new GroupManifest(
+				ModpackId.generate(), "Conflict", "5.0.0", "fabric", "0.16.0", "1.21.1", Map.of(),
+				Map.of("g1", g1, "g2", g2));
+		assertThrows(
+				IllegalArgumentException.class, () -> GroupManifestValidator.validateForPublish(manifest.toFields()));
+	}
+
+	@Test
+	void groupDeclarationOrderWinsAndDisablingGroupRevertsOnlyItsMergedEntries(@TempDir Path tempDir) throws Exception {
+		Path gameDir = tempDir.resolve("client-groups");
+		Files.createDirectories(gameDir);
+		String initial = "fov:0.5\nresourcePacks:[\"vanilla\",\"file/PlayerPack.zip\"]\n";
+		Files.writeString(gameDir.resolve("options.txt"), initial, StandardCharsets.UTF_8);
+
+		ClientStorage storage = ClientStorage.open(gameDir);
+		byte[] mainPatch = "fov:0.8\nresourcePacks:[\"file/MainPack.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		// Named "alpha" (alphabetically before "main"), declared AFTER "main" so it layers on top of "main".
+		byte[] alphaPatch = "fov:0.9\nresourcePacks:[\"file/AlphaPack.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		storeCas(storage, mainPatch);
+		storeCas(storage, alphaPatch);
+
+		Map<String, GroupManifest.Group> groups = new LinkedHashMap<>();
+		groups.put(
+				"main",
+				new GroupManifest.Group(
+						"Main", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+						Map.of("options.txt", groupFile(mainPatch, true, true))));
+		groups.put(
+				"alpha",
+				new GroupManifest.Group(
+						"Alpha", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(),
+						Map.of("options.txt", groupFile(alphaPatch, true, true))));
+
+		String packId = ModpackId.generate();
+		GroupManifest manifest = new GroupManifest(
+				packId, "Order Pack", "5.0.0", "fabric", "0.16.0", "1.21.1", Map.of(), groups);
+		PackDocument doc = new PackDocument(
+				manifest, ContentTree.fromManifest(manifest).token(), GenerationStore.policySha1(manifest),
+				Instant.parse("2026-12-20T00:00:00Z"),
+				OwnershipLedger.materialize(OwnershipLedger.empty(packId), manifest), "");
+
+		// 1. Install with both "main" and "alpha" enabled: alpha overrides main's fov and layers AlphaPack on top.
+		SelectedModpackTarget both = SelectedModpackTarget.resolve(
+				doc, new SelectionIntent(Set.of("main", "alpha"), Set.of(), ClientPlatform.LINUX), null,
+				ClientPlatform.LINUX);
+		commitUpdate(storage, both);
+		assertEquals(
+				"fov:0.9\nresourcePacks:[\"vanilla\",\"file/PlayerPack.zip\",\"file/MainPack.zip\",\"file/AlphaPack.zip\"]\n",
+				Files.readString(gameDir.resolve("options.txt"), StandardCharsets.UTF_8));
+
+		// 2. Disable "alpha": AlphaPack is removed and fov returns to main's 0.8; PlayerPack and MainPack stay.
+		SelectedModpackTarget mainOnly = SelectedModpackTarget.resolve(
+				doc, new SelectionIntent(Set.of("main"), Set.of("alpha"), ClientPlatform.LINUX), null,
+				ClientPlatform.LINUX);
+		commitUpdate(storage, mainOnly);
+		assertEquals(
+				"fov:0.8\nresourcePacks:[\"vanilla\",\"file/PlayerPack.zip\",\"file/MainPack.zip\"]\n",
+				Files.readString(gameDir.resolve("options.txt"), StandardCharsets.UTF_8));
+	}
+
+	private static void storeCas(ClientStorage storage, byte[] bytes) throws Exception {
+		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
+	}
+
+	private static GroupManifest.GroupFile groupFile(byte[] bytes, boolean editable, boolean merge) {
+		return new GroupManifest.GroupFile(bytes.length, editable, merge, HashUtils.sha1(bytes), null);
+	}
+
+	private static void commitUpdate(ClientStorage storage, SelectedModpackTarget target) throws Exception {
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.plan(storage, target, storage.clientConfig().current());
+		observed = ClientGenerationReconcile.reconcile(storage, observed);
+		ClientMergeResolver.Resolution merges = ClientMergeResolver
+				.resolveUpdate(storage, target.flatTarget(), observed.installed(), true);
+		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE, merges.edits()));
+		UpdateTransaction tx = UpdateTransaction.create(
+				plan, target, observed.overlay().digest(),
+				new PlannedAgainst(
+						observed.planInputs(),
+						observed.installed() == null ? null : observed.installed().ownershipLedger,
+						observed.pending().transactionId()));
+		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
+		new UpdateCommit(storage).gameRunning(false)
+				.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(tx, target), null))
+				.requireApplied();
+	}
+
+	private static void commitRemoval(ClientStorage storage) throws Exception {
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.removal(storage, storage.clientConfig().current());
+		observed = ClientGenerationReconcile.reconcile(storage, observed);
+		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolveRemoval(storage, observed.installed(), true);
+		UpdatePlan plan = UpdatePlanner.planRemoval(observed.removalInput(merges.edits()));
+		ModpackJsons.ModpackContentFields installed = observed.installed();
+		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
+		UpdateTransaction tx = UpdateTransaction.createRemoval(
+				plan, ClientPlatform.LINUX, prior, storage.overlayDigest(installed.modpackId), new PlannedAgainst(
+						observed.planInputs(), installed.ownershipLedger, observed.pending().transactionId()));
+		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
+		new UpdateCommit(storage).gameRunning(false)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(tx), null))
+				.requireApplied();
+	}
+}

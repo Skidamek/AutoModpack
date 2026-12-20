@@ -33,6 +33,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.config.merge.MergeFormat;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.loader.JarFacts;
@@ -320,7 +321,16 @@ public final class ModpackCandidateScanner {
 		}
 		if (selected != null && file != null) {
 			PathRuleSet.Decision editable = rules.editable(selected.logicalPath());
-			file = new GroupManifest.GroupFile(file.size(), editable.matched(), file.sha1(), file.murmur());
+			PathRuleSet.Decision merge = rules.merge(selected.logicalPath());
+			if (merge.matched() && !MergeFormat.isSupported(selected.logicalPath())) {
+				deleteStaged(object, selected);
+				throw new CandidateBuildException(
+						"Group '" + rules.groupId() + "' merge rule matched unsupported file format: "
+								+ selected.logicalPath()
+								+ " (supported: options.txt, optionsof.txt, optionsshaders.txt, *.properties, *.json, *.toml)");
+			}
+			file = new GroupManifest.GroupFile(
+					file.size(), editable.matched(), merge.matched(), file.sha1(), file.murmur());
 		}
 		return new PathResult(
 				selected, file, object, exclusions, pair.explicit != null ? pair.explicit : pair.synced,
@@ -419,7 +429,8 @@ public final class ModpackCandidateScanner {
 		PathRuleSet excludeRules = compileRuleSet(exclude, groupId, "exclude");
 		PathRuleSet editableRules = compileRuleSet(
 				mergeRules(modpack.editable, declaration.editable), groupId, "editable");
-		return new GroupRules(groupId, fromServerRules, excludeRules, editableRules);
+		PathRuleSet mergeRules = compileRuleSet(mergeRules(modpack.merge, declaration.merge), groupId, "merge");
+		return new GroupRules(groupId, fromServerRules, excludeRules, editableRules, mergeRules);
 	}
 
 	private static List<String> mergeRules(Set<String> packRules, Set<String> groupRules) {
@@ -650,7 +661,12 @@ public final class ModpackCandidateScanner {
 		return values == null ? Set.of() : new LinkedHashSet<>(new TreeSet<>(values));
 	}
 
-	private record GroupRules(String groupId, PathRuleSet fromServer, PathRuleSet exclude, PathRuleSet editableRules) {
+	private record GroupRules(
+			String groupId,
+			PathRuleSet fromServer,
+			PathRuleSet exclude,
+			PathRuleSet editableRules,
+			PathRuleSet mergeRules) {
 		private PathRuleSet.Decision synced(String path) {
 			return fromServer.evaluate(path);
 		}
@@ -661,6 +677,10 @@ public final class ModpackCandidateScanner {
 
 		private PathRuleSet.Decision editable(String path) {
 			return editableRules.evaluate(path);
+		}
+
+		private PathRuleSet.Decision merge(String path) {
+			return mergeRules.evaluate(path);
 		}
 
 		/** The exclude rule that closes a whole tree, or null when some descendant survives the negated rules. */

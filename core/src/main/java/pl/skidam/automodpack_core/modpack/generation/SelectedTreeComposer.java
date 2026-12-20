@@ -1,7 +1,9 @@
 package pl.skidam.automodpack_core.modpack.generation;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -35,20 +37,39 @@ public final class SelectedTreeComposer {
 			PackTarget packTarget,
 			boolean resolvePaths) {
 		Map<String, GroupManifest.GroupFile> files = new TreeMap<>();
+		Map<String, List<ModpackJsons.ModpackContentFields.MergeSource>> mergeLayers = new TreeMap<>();
 		for (String groupId : groupIds) {
-			GroupManifest.Group group = manifest.groups().get(groupId);
-			if (group == null) {
+			if (!manifest.groups().containsKey(groupId)) {
 				throw new IllegalArgumentException("Selected group is absent from the catalogue: " + groupId);
 			}
+		}
+		// Follow manifest declaration order (server.toml order) so later optional groups layer predictably on top of main.
+		List<String> orderedGroupIds = new ArrayList<>(groupIds.size());
+		for (String declared : manifest.groups().keySet()) {
+			if (groupIds.contains(declared)) orderedGroupIds.add(declared);
+		}
+		for (String groupId : orderedGroupIds) {
+			GroupManifest.Group group = manifest.groups().get(groupId);
 			for (var entry : group.files().entrySet()) {
 				if (!resolvePaths) break;
-				GroupManifest.GroupFile previous = files.putIfAbsent(entry.getKey(), entry.getValue());
-				if (previous != null && !previous.sameEffectiveState(entry.getValue())) {
-					throw new IllegalArgumentException("Selected groups produce conflicting path: " + entry.getKey());
+				String path = entry.getKey();
+				GroupManifest.GroupFile candidate = entry.getValue();
+				GroupManifest.GroupFile previous = files.putIfAbsent(path, candidate);
+				if (previous == null) {
+					if (candidate.merge()) {
+						List<ModpackJsons.ModpackContentFields.MergeSource> sources = new ArrayList<>();
+						sources.add(mergeSource(candidate));
+						mergeLayers.put(path, sources);
+					}
+				} else if (previous.merge() && candidate.merge()) {
+					mergeLayers.computeIfAbsent(path, k -> new ArrayList<>()).add(mergeSource(candidate));
+				} else if (!previous.sameEffectiveState(candidate)) {
+					throw new IllegalArgumentException("Selected groups produce conflicting path: " + path);
 				}
 			}
 		}
-		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> selectedFiles = resolvePaths ? resolvedItems(files)
+		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> selectedFiles = resolvePaths
+				? resolvedItems(files, mergeLayers)
 				: allItems(manifest, groupIds);
 
 		ModpackJsons.ModpackContentFields target = new ModpackJsons.ModpackContentFields(selectedFiles);
@@ -71,10 +92,18 @@ public final class SelectedTreeComposer {
 		return target;
 	}
 
+	private static ModpackJsons.ModpackContentFields.MergeSource mergeSource(GroupManifest.GroupFile file) {
+		return new ModpackJsons.ModpackContentFields.MergeSource(
+				file.sha1(), file.size(), file.editable(), file.murmur());
+	}
+
 	private static Set<ModpackJsons.ModpackContentFields.ModpackContentItem> resolvedItems(
-			Map<String, GroupManifest.GroupFile> files) {
+			Map<String, GroupManifest.GroupFile> files,
+			Map<String, List<ModpackJsons.ModpackContentFields.MergeSource>> mergeLayers) {
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashSet<>();
-		for (var entry : files.entrySet()) items.add(item(entry.getKey(), entry.getValue()));
+		for (var entry : files.entrySet()) {
+			items.add(item(entry.getKey(), entry.getValue(), mergeLayers.get(entry.getKey())));
+		}
 		return items;
 	}
 
@@ -84,7 +113,10 @@ public final class SelectedTreeComposer {
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashSet<>();
 		for (String groupId : groupIds) {
 			for (var entry : manifest.groups().get(groupId).files().entrySet()) {
-				items.add(item(entry.getKey(), entry.getValue()));
+				GroupManifest.GroupFile file = entry.getValue();
+				List<ModpackJsons.ModpackContentFields.MergeSource> sources = file.merge() ? List.of(mergeSource(file))
+						: null;
+				items.add(item(entry.getKey(), file, sources));
 			}
 		}
 		return items;
@@ -92,8 +124,20 @@ public final class SelectedTreeComposer {
 
 	private static ModpackJsons.ModpackContentFields.ModpackContentItem item(
 			String path,
-			GroupManifest.GroupFile file) {
+			GroupManifest.GroupFile file,
+			List<ModpackJsons.ModpackContentFields.MergeSource> sources) {
+		boolean effectiveEditable = file.editable();
+		if (file.merge() && sources != null && !sources.isEmpty()) {
+			effectiveEditable = true;
+			for (var source : sources) {
+				if (!source.editable) {
+					effectiveEditable = false;
+					break;
+				}
+			}
+		}
 		return new ModpackJsons.ModpackContentFields.ModpackContentItem(
-				path, file.size(), file.editable(), file.sha1(), file.murmur());
+				path, file.size(), effectiveEditable, file.merge(), file.sha1(), file.murmur(),
+				file.merge() ? sources : null);
 	}
 }

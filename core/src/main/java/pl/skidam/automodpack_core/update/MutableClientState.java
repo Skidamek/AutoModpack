@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -19,6 +20,7 @@ public final class MutableClientState {
 	public Set<String> relayedPacks = new TreeSet<>();
 	public String pendingInstall = "";
 	public Map<String, List<ClientOverlaySnapshot.Row>> overlays = new TreeMap<>();
+	public Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
 	public Map<String, StateCompactionReceipt> compactionReceipts = new TreeMap<>();
 	public Active active = null;
 

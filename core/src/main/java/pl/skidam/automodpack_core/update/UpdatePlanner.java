@@ -64,7 +64,20 @@ public final class UpdatePlanner {
 			Map<FileKey, FileKey> sameFiles,
 			Map<String, ModpackContentItem> targetItems,
 			Map<String, ModpackContentItem> installedItems,
-			ClientOverlaySnapshot targetOverlay) {
+			ClientOverlaySnapshot targetOverlay,
+			Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
+		public Input(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
+				Map<FileKey, FileState> files, Set<String> forceCopyServicePaths, List<ModInfo> targetMods,
+				List<ModInfo> standardMods, List<NestedCopy> previousNestedCopies,
+				List<NestedCandidate> nestedCandidates, SelectionContext selection, PlanInputs planInputs,
+				ExistingMods existingMods, Owed owed, Map<FileKey, FileKey> sameFiles,
+				Map<String, ModpackContentItem> targetItems, Map<String, ModpackContentItem> installedItems,
+				ClientOverlaySnapshot targetOverlay) {
+			this(installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
+					previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, owed, sameFiles,
+					targetItems, installedItems, targetOverlay, Map.of());
+		}
+
 		public Input {
 			existingMods = existingMods == null ? ExistingMods.NONE : existingMods;
 			if (installedManifest != null && installedManifest.modpackId.equals(targetManifest.modpackId)
@@ -84,6 +97,7 @@ public final class UpdatePlanner {
 			targetItems = targetItems == null ? null : Collections.unmodifiableMap(new TreeMap<>(targetItems));
 			installedItems = installedItems == null ? null : Collections.unmodifiableMap(new TreeMap<>(installedItems));
 			targetOverlay = targetOverlay == null ? ClientOverlaySnapshot.EMPTY : targetOverlay;
+			mergeEdits = mergeEdits == null ? Map.of() : Collections.unmodifiableMap(new TreeMap<>(mergeEdits));
 		}
 
 		/** An input for planning {@code targetManifest} over {@code files}; every other field starts empty. */
@@ -112,6 +126,7 @@ public final class UpdatePlanner {
 			private Map<String, ModpackContentItem> targetItems;
 			private Map<String, ModpackContentItem> installedItems;
 			private ClientOverlaySnapshot targetOverlay = ClientOverlaySnapshot.EMPTY;
+			private Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits = Map.of();
 
 			private Builder(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
 					Map<FileKey, FileState> files) {
@@ -188,11 +203,17 @@ public final class UpdatePlanner {
 				return this;
 			}
 
+			/** Resolved {@code GAME_DIR} merge/revert edits for partial-config {@code merge = [...]} paths. */
+			public Builder mergeEdits(Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
+				this.mergeEdits = mergeEdits == null ? Map.of() : mergeEdits;
+				return this;
+			}
+
 			public Input build() {
 				return new Input(
 						installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
 						previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, owed, sameFiles,
-						targetItems, installedItems, targetOverlay);
+						targetItems, installedItems, targetOverlay, mergeEdits);
 			}
 		}
 	}
@@ -273,7 +294,16 @@ public final class UpdatePlanner {
 			Map<FileKey, FileKey> sameFiles,
 			ClientOverlaySnapshot installedOverlay,
 			List<ModInfo> standardMods,
-			Set<String> pinnedModIds) {
+			Set<String> pinnedModIds,
+			Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
+		public RemovalInput(ModpackContentFields installedManifest, Map<String, InstanceTree.TrackedFile> priorGameDir,
+				Map<FileKey, FileState> files, Set<String> availableBaselineObjects, Owed owed,
+				Map<FileKey, FileKey> sameFiles, ClientOverlaySnapshot installedOverlay, List<ModInfo> standardMods,
+				Set<String> pinnedModIds) {
+			this(installedManifest, priorGameDir, files, availableBaselineObjects, owed, sameFiles, installedOverlay,
+					standardMods, pinnedModIds, Map.of());
+		}
+
 		public RemovalInput {
 			installedOverlay = installedOverlay == null ? ClientOverlaySnapshot.EMPTY : installedOverlay;
 			standardMods = List.copyOf(standardMods == null ? List.of() : standardMods);
@@ -283,6 +313,7 @@ public final class UpdatePlanner {
 			priorGameDir = Map.copyOf(priorGameDir == null ? Map.of() : priorGameDir);
 			files = Collections.unmodifiableMap(new LinkedHashMap<>(files));
 			availableBaselineObjects = lowercase(availableBaselineObjects);
+			mergeEdits = mergeEdits == null ? Map.of() : Collections.unmodifiableMap(new TreeMap<>(mergeEdits));
 		}
 
 		/** A removal of {@code installedManifest} over {@code files}; every other field starts empty. */
@@ -300,6 +331,7 @@ public final class UpdatePlanner {
 			private ClientOverlaySnapshot installedOverlay = ClientOverlaySnapshot.EMPTY;
 			private List<ModInfo> standardMods = List.of();
 			private Collection<String> pinnedModIds = List.of();
+			private Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits = Map.of();
 
 			private Builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files) {
 				this.installedManifest = installedManifest;
@@ -335,10 +367,16 @@ public final class UpdatePlanner {
 				return this;
 			}
 
+			/** Resolved {@code GAME_DIR} revert edits for partial-config {@code merge = [...]} paths. */
+			public Builder mergeEdits(Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
+				this.mergeEdits = mergeEdits == null ? Map.of() : mergeEdits;
+				return this;
+			}
+
 			public RemovalInput build() {
 				return new RemovalInput(
 						installedManifest, priorGameDir, files, availableBaselineObjects, owed, sameFiles,
-						installedOverlay, standardMods, PinnedMods.index(pinnedModIds));
+						installedOverlay, standardMods, PinnedMods.index(pinnedModIds), mergeEdits);
 			}
 		}
 	}
@@ -375,8 +413,10 @@ public final class UpdatePlanner {
 			}
 		}
 		Set<String> pinned = pinnedWithDependencies(input.standardMods(), input.pinnedModIds());
+		planMergeReverts(input.mergeEdits(), Set.of(), session);
 		for (OwnershipLedger.Entry ledgerEntry : ledger.entries().values()) {
-			if (pinned.contains(LogicalPath.normalize(ledgerEntry.logicalPath()))) continue;
+			String normalized = LogicalPath.normalize(ledgerEntry.logicalPath());
+			if (pinned.contains(normalized) || input.mergeEdits().containsKey(normalized)) continue;
 			Optional<FileKey> key = managedCleanupKey(ledgerEntry.logicalPath());
 			if (key.isEmpty()) continue;
 			FileState state = session.projected(key.get());
@@ -387,7 +427,7 @@ public final class UpdatePlanner {
 		}
 		if (installed.list != null) {
 			for (var item : installed.list) {
-				if (!item.editable) continue;
+				if (!item.editable || item.merge) continue;
 				FileKey liveKey = liveKey(item);
 				FileState live = session.projected(liveKey);
 				FileState overlay = input.installedOverlay().intent(item.file, item.sha1, item.size);
@@ -453,10 +493,11 @@ public final class UpdatePlanner {
 		planInstalledRemovals(
 				input, targetItems, installedItems, baselines, baselineObjects, listedPins, standardModsByPath,
 				session);
+		planMergeReverts(input.mergeEdits(), targetItems.keySet(), session);
 		if (installedLedger != null) {
 			planLedgerCleanup(
-					installedLedger, installedItems.keySet(), targetItems.keySet(), baselines, baselineObjects,
-					switchesPack, listedPins, standardModsByPath, session);
+					installedLedger, installedItems.keySet(), targetItems.keySet(), input.mergeEdits().keySet(),
+					baselines, baselineObjects, switchesPack, listedPins, standardModsByPath, session);
 		}
 		if (!input.existingMods().keepExisting()) {
 			planServerKnownCleanup(
@@ -588,6 +629,10 @@ public final class UpdatePlanner {
 			}
 			FileKey liveKey = liveKey(item);
 			FileState live = session.projected(liveKey);
+			if (item.merge) {
+				applyMergeEdit(liveKey, live, input.mergeEdits().get(relative), session);
+				continue;
+			}
 			if (overlay != null && !overlay.regularFile()) {
 				if (live != null) session.delete(liveKey, live.sha1());
 			} else {
@@ -632,10 +677,39 @@ public final class UpdatePlanner {
 				&& prior.sha1().equalsIgnoreCase(current.sha1());
 	}
 
+	private static void planMergeReverts(
+			Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits,
+			Set<String> targetPaths,
+			PlanningSession session) {
+		if (mergeEdits == null || mergeEdits.isEmpty()) return;
+		for (var entry : mergeEdits.entrySet()) {
+			String relative = entry.getKey();
+			if (targetPaths.contains(relative)) continue;
+			FileKey liveKey = new FileKey(Root.GAME_DIR, relative);
+			applyMergeEdit(liveKey, session.projected(liveKey), entry.getValue(), session);
+		}
+	}
+
+	private static void applyMergeEdit(
+			FileKey liveKey,
+			FileState live,
+			ClientMergeResolver.ResolvedEdit edit,
+			PlanningSession session) {
+		if (edit == null || edit.action() == ClientMergeResolver.Action.NOOP) return;
+		if (edit.action() == ClientMergeResolver.Action.DELETE) {
+			if (live != null) session.delete(liveKey, live.sha1());
+		} else if (edit.action() == ClientMergeResolver.Action.INSTALL) {
+			if (!matches(live, edit.sha1(), edit.size())) {
+				session.install(liveKey, edit.sha1(), edit.size());
+			}
+		}
+	}
+
 	private static void planLedgerCleanup(
 			OwnershipLedger ledger,
 			Set<String> installedPaths,
 			Set<String> targetPaths,
+			Set<String> mergedPaths,
 			Function<String, InstanceTree.TrackedFile> baselines,
 			Set<String> baselineObjects,
 			boolean preserveReplacedBytes,
@@ -644,6 +718,7 @@ public final class UpdatePlanner {
 			PlanningSession session) {
 		for (OwnershipLedger.Entry entry : ledger.entries().values()) {
 			if (!installedPaths.contains(entry.logicalPath()) || targetPaths.contains(entry.logicalPath())) continue;
+			if (mergedPaths.contains(LogicalPath.normalize(entry.logicalPath()))) continue;
 			if (pinnedLiveMod(listedPins, standardModsByPath, entry.logicalPath())) continue;
 			Optional<FileKey> candidateKey = managedCleanupKey(entry.logicalPath());
 			if (candidateKey.isEmpty()) continue;

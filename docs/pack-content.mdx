@@ -36,7 +36,7 @@ from-server = ["mods/*.jar", "kubejs/**", "emotes/*", "config/**", "resourcepack
 
 ## Rules
 
-`from-server`, `exclude`, and `editable` are lists of path patterns:
+`from-server`, `exclude`, `editable`, and `merge` are lists of path patterns:
 
 | Pattern | Matches |
 | --- | --- |
@@ -47,13 +47,24 @@ from-server = ["mods/*.jar", "kubejs/**", "emotes/*", "config/**", "resourcepack
 | `[abc]` | One of the characters `a`, `b`, or `c`. |
 | `!rule` | An exception: `!kubejs/server_scripts/**` takes those files back out of the list. |
 
-Use `/` between folders on every operating system, and match letter case exactly, since `config/Mod.cfg` and `config/mod.cfg` are different. `from-server` paths start at the server folder, while `exclude` and `editable` paths start at the player's game folder. The `[modpack]` lists apply to every group, a group's own `exclude` and `editable` lists add to them, and a `!` rule in a group can cancel a pack rule for that group. `exclude` and `editable` only change files that are already in the pack.
+Use `/` between folders on every operating system, and match letter case exactly, since `config/Mod.cfg` and `config/mod.cfg` are different. `from-server` paths start at the server folder, while `exclude`, `editable`, and `merge` paths start at the player's game folder. The `[modpack]` lists apply to every group, a group's own `exclude`, `editable`, and `merge` lists add to them, and a `!` rule in a group can cancel a pack rule for that group. `exclude`, `editable`, and `merge` only change files that are already in the pack.
 
 ## Editable files
 
 By default, AutoModpack puts back the pack's version of a file the player changed, on the next start or join, and keeps the player's version in **Timeline & Storage**. Files that match `editable` keep the player's change through updates instead. When you change an editable file on the server, the player gets your new version and their old change stops applying, and if the server ships the old version again later, for example after a revert, their change comes back.
 
 The default is `options.txt` and `config/**`, so players can change their settings and mod configs. Keep mod jars out of `editable`, because an editable jar loads from the player's `mods` folder and every update to it needs a restart.
+
+## Merged config files
+
+`merge` lets a group supply only the keys or list entries it wants to set, instead of replacing the player's entire config file. Supported formats are `*.properties`, `*.json`, `*.toml`, and `options.txt`.
+
+Any file in the pack that matches `merge` (whether placed in `automodpack/host-modpack/<group>/` or pulled in through `from-server`) is merged into the player's existing file at that path instead of replacing it. For example, a partial `options.txt` containing only `resourcePacks:["file/MyPack.zip"]` or a `config/iris.properties` containing `shaderPack=Complementary.zip` only touches those entries. Multiple enabled groups can merge into the same file; groups apply in the order they appear in `server.toml`, so later groups override earlier scalar keys and layer list entries on top.
+
+- **Merged and `editable`:** AutoModpack applies your keys or list entries as defaults, leaves every other setting untouched, and keeps the player's change if they later edit a key or disable a resource pack.
+- **Merged and not `editable`:** AutoModpack enforces only the keys or list entries in your partial file on every sync while leaving the rest of the player's file untouched.
+
+When a player switches packs, disables the group, or removes the pack, AutoModpack restores their previous values for untouched keys and removes only the list entries it added.
 
 ## Server-only mods
 

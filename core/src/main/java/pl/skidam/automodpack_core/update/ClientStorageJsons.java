@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
@@ -20,6 +21,8 @@ public class ClientStorageJsons {
 		public String pendingInstall = "";
 		/** Per-pack editable overlay: what the player keeps instead of one exact pack version of a path. */
 		public Map<String, List<OverlayRowFields>> overlays = new LinkedHashMap<>();
+		/** Per-pack partial-config merge receipts, keyed by modpackId -> logicalPath; null when empty for rc.9 compatibility. */
+		public Map<String, Map<String, MergeReceipt>> merges = null;
 		public Map<String, ClientCompactionReceiptFields> compactionReceipts = new LinkedHashMap<>();
 	}
 

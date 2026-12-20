@@ -329,6 +329,12 @@ public final class ClientGenerationDiff {
 
 		/** Assembles the pure planner input from this one observation; the caller adds switch consequences and file-slot checks. */
 		public UpdatePlanner.Input plannerInput(ExistingMods existingMods) {
+			return plannerInput(existingMods, Map.of());
+		}
+
+		public UpdatePlanner.Input plannerInput(
+				ExistingMods existingMods,
+				Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
 			return UpdatePlanner.Input.builder(installed, target, files)
 					.forceCopyServicePaths(mods.forceCopyServices())
 					.targetMods(mods.targetMods())
@@ -343,17 +349,23 @@ public final class ClientGenerationDiff {
 					.targetItems(targetItems)
 					.installedItems(installedItems)
 					.targetOverlay(overlay)
+					.mergeEdits(mergeEdits)
 					.build();
 		}
 
 		/** Assembles the removal planner input; the baseline was observed before reconcile, as removal requires. */
 		public UpdatePlanner.RemovalInput removalInput() {
+			return removalInput(Map.of());
+		}
+
+		public UpdatePlanner.RemovalInput removalInput(Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
 			return UpdatePlanner.RemovalInput.builder(installed, files)
 					.baseline(baseline.priorGameDir(), baseline.availableObjectHashes())
 					.owed(pending.owed())
 					.sameFiles(sameFiles)
 					.installedOverlay(installedOverlay)
 					.pins(mods.standardMods(), planInputs.pinnedModIds)
+					.mergeEdits(mergeEdits)
 					.build();
 		}
 	}
@@ -639,6 +651,10 @@ public final class ClientGenerationDiff {
 					advertised);
 		}
 		Verdict verdict = projectionPresent ? evaluate(active, target, files, projection) : Verdict.UPDATE;
+		if (verdict == Verdict.CURRENT
+				&& ClientMergeResolver.resolveUpdate(storage, target, installed, false).hasFileChanges()) {
+			verdict = Verdict.UPDATE;
+		}
 		boolean projectionChanged = verdict == Verdict.UPDATE && tokenMatches(installed, target);
 		return Result.builder(verdict, target, installed, active, pending)
 				.planInputs(planInputs)
@@ -743,6 +759,17 @@ public final class ClientGenerationDiff {
 			targetHashes.add(hash);
 			items.putIfAbsent(hash, item);
 			sizes.putIfAbsent(hash, item.size);
+			if (item.merge) {
+				for (var source : item.effectiveMergeSources()) {
+					if (source.sha1 == null) continue;
+					String sourceHash = normalize(source.sha1);
+					targetHashes.add(sourceHash);
+					items.putIfAbsent(
+							sourceHash, new ModpackJsons.ModpackContentFields.ModpackContentItem(
+									item.file, source.size, source.editable, true, source.sha1, source.murmur, null));
+					sizes.putIfAbsent(sourceHash, source.size);
+				}
+			}
 		}
 		for (var item : installedItems.values()) {
 			if (item == null || item.sha1 == null) continue;
@@ -792,6 +819,17 @@ public final class ClientGenerationDiff {
 		Set<String> seen = new HashSet<>();
 		for (var item : targetItems.values()) {
 			if (item == null || item.sha1 == null) continue;
+			if (item.merge) {
+				for (var source : item.effectiveMergeSources()) {
+					if (source.sha1 == null) continue;
+					String sourceHash = normalize(source.sha1);
+					if (!missing.contains(sourceHash) || !seen.add(sourceHash)) continue;
+					fetchItems.add(
+							new ModpackJsons.ModpackContentFields.ModpackContentItem(
+									item.file, source.size, source.editable, true, source.sha1, source.murmur, null));
+				}
+				continue;
+			}
 			String hash = normalize(item.sha1);
 			if (!missing.contains(hash) || !seen.add(hash)) continue;
 			fetchItems.add(item);

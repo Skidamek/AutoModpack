@@ -22,6 +22,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigStore;
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.identity.Identity;
@@ -416,6 +417,11 @@ public final class ClientStorage {
 	/** The pack's overlay rows, each answer pointing into CAS; empty when none was persisted. */
 	public List<ClientOverlaySnapshot.Row> readOverlayRows(String modpackId) throws IOException {
 		return stateFiles.overlayRows(modpackId);
+	}
+
+	/** The pack's partial-config merge receipts, keyed by logical path; empty when none was persisted. */
+	public Map<String, MergeReceipt> readMergeReceipts(String modpackId) throws IOException {
+		return stateFiles.mergeReceipts(modpackId);
 	}
 
 	/**

@@ -26,6 +26,7 @@ To make players reconnect when they install an update while playing, add `force-
 | `auto-exclude-server-side-mods` | `"METADATA"` | Which server-side mods to leave out: `DISABLED`, `METADATA`, `PLATFORMS`, or `PLATFORMS_STRICT`. See [server-only mods](../pack-content#server-only-mods). |
 | `exclude` | `["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**"]` | Files that never reach players. Your own list replaces this one, so keep these rules when you add yours. |
 | `editable` | `["options.txt", "config/**"]` | Files players may change, and their changes survive updates until you change the same file. |
+| `merge` | `[]` | Partial config files (`options.txt`, `*.properties`, `*.json`, `*.toml`) whose keys or list entries are merged into the player's file instead of replacing it. |
 
 ## Groups
 
@@ -44,6 +45,7 @@ Each `[groups.<id>]` table declares one group, whose files come from `automodpac
 | `from-server` | `[]` | Rules that copy files from the server folder into this group. |
 | `exclude` | `[]` | More files to leave out, on top of `[modpack] exclude`. |
 | `editable` | `[]` | More editable files, on top of `[modpack] editable`. |
+| `merge` | `[]` | More merged config files, on top of `[modpack] merge`. |
 
 ## Categories
 

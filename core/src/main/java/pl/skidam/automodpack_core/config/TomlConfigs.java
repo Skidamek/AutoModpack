@@ -126,6 +126,15 @@ public final class TomlConfigs {
 					SERVER_DEFAULTS, "modpack", "editable", NO_LEGACY, null, (c, v) -> c.modpack.editable = v,
 					c -> c.modpack.editable, rules -> normalizeRuleSet(rules, "modpack.editable", "", null, false)),
 			new Row<>(
+					"modpack", "merge", null, null, NO_LEGACY,
+					(c, r) -> c.modpack.merge = r.stringSet("merge", c.modpack.merge),
+					(c, existing) -> !isEmpty(c.modpack.merge) || hasKey(existing, "merge")
+							? stringArray(c.modpack.merge)
+							: null,
+					null,
+					c -> c.modpack.merge = normalizeRuleSet(
+							c.modpack.merge == null ? Set.of() : c.modpack.merge, "modpack.merge", "", null, false)),
+			new Row<>(
 					null, "categories", null, null, NO_LEGACY,
 					(c, r) -> r.tableMap("categories")
 							.ifPresent(
@@ -391,6 +400,7 @@ public final class TomlConfigs {
 		g.fromServer = r.stringSet("from-server", g.fromServer);
 		g.exclude = r.stringSet("exclude", g.exclude);
 		g.editable = r.stringSet("editable", g.editable);
+		g.merge = r.stringSet("merge", g.merge);
 		return g;
 	}
 
@@ -564,6 +574,7 @@ public final class TomlConfigs {
 			group.fromServer = normalizeRuleSet(group.fromServer, "from-server", entry.getKey(), ownGroupPrefix, true);
 			group.exclude = normalizeRuleSet(group.exclude, "exclude", entry.getKey(), ownGroupPrefix, false);
 			group.editable = normalizeRuleSet(group.editable, "editable", entry.getKey(), ownGroupPrefix, false);
+			group.merge = normalizeRuleSet(group.merge, "merge", entry.getKey(), ownGroupPrefix, false);
 		}
 	}
 
@@ -777,6 +788,7 @@ public final class TomlConfigs {
 		if (hasKey(existing, "from-server") || !isEmpty(g.fromServer)) t.put("from-server", stringArray(g.fromServer));
 		if (hasKey(existing, "exclude") || !isEmpty(g.exclude)) t.put("exclude", stringArray(g.exclude));
 		if (hasKey(existing, "editable") || !isEmpty(g.editable)) t.put("editable", stringArray(g.editable));
+		if (hasKey(existing, "merge") || !isEmpty(g.merge)) t.put("merge", stringArray(g.merge));
 		if (hasKey(existing, "selection") || selection != GroupSelectionMode.OPTIONAL || t.members().isEmpty()) {
 			t.put("selection", TomlValue.str(selection.name()));
 		}

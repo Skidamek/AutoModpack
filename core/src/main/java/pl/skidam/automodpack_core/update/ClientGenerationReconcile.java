@@ -67,7 +67,7 @@ public final class ClientGenerationReconcile {
 		Set<String> captured = new HashSet<>();
 
 		for (var item : installed.list) {
-			if (item == null || item.file == null || item.sha1 == null) continue;
+			if (item == null || item.file == null || item.sha1 == null || item.merge) continue;
 			String relative = LogicalPath.normalize(item.file);
 			FileKey liveKey = new FileKey(Root.GAME_DIR, relative);
 			FileState live = files.get(liveKey);

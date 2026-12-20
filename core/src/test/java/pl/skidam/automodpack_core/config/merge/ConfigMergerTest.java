@@ -1,0 +1,206 @@
+package pl.skidam.automodpack_core.config.merge;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import pl.skidam.automodpack_core.config.merge.ConfigMerger.ApplyResult;
+import pl.skidam.automodpack_core.config.merge.ConfigMerger.Layer;
+import pl.skidam.automodpack_core.config.merge.ConfigMerger.RevertResult;
+
+class ConfigMergerTest {
+
+	private static byte[] utf8(String text) {
+		return text.getBytes(StandardCharsets.UTF_8);
+	}
+
+	private static String str(byte[] bytes) {
+		return new String(bytes, StandardCharsets.UTF_8);
+	}
+
+	@Test
+	void detectsSupportedFormatsOnly() {
+		assertEquals(MergeFormat.OPTIONS_TXT, MergeFormat.forPath("options.txt"));
+		assertEquals(MergeFormat.OPTIONS_TXT, MergeFormat.forPath("optionsof.txt"));
+		assertEquals(MergeFormat.PROPERTIES, MergeFormat.forPath("optionsshaders.txt"));
+		assertEquals(MergeFormat.PROPERTIES, MergeFormat.forPath("config/iris.properties"));
+		assertEquals(MergeFormat.JSON, MergeFormat.forPath("config/sodium-options.json"));
+		assertEquals(MergeFormat.TOML, MergeFormat.forPath("config/fml.toml"));
+		assertNull(MergeFormat.forPath("mods/example.jar"));
+		assertNull(MergeFormat.forPath("resourcepacks/pack.zip"));
+	}
+
+	@Test
+	void optionsTxtResourcePackListMergeRespectsUserRemovalWhenEditableAndRevertsCleanly() throws Exception {
+		String initial = "fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\"]\nlang:en_us\n";
+		String patch = "resourcePacks:[\"file/FreshAnimations.zip\",\"file/ServerUI.zip\"]\n";
+
+		// 1. Initial apply adds both server packs without disturbing MyPack or fov/lang.
+		ApplyResult first = ConfigMerger
+				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(patch), true)), null);
+		assertTrue(first.changed());
+		assertEquals(
+				"fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\",\"file/FreshAnimations.zip\",\"file/ServerUI.zip\"]\nlang:en_us\n",
+				str(first.mergedBytes()));
+
+		// 2. Re-applying is idempotent.
+		ApplyResult noop = ConfigMerger.apply(
+				MergeFormat.OPTIONS_TXT, first.mergedBytes(), List.of(new Layer(utf8(patch), true)),
+				first.nextReceipt());
+		assertFalse(noop.changed());
+		assertArrayEquals(first.mergedBytes(), noop.mergedBytes());
+
+		// 3. Player disables FreshAnimations.zip manually: editable merge remembers removal and does not re-enable it.
+		String playerDisabled = "fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\",\"file/ServerUI.zip\"]\nlang:en_us\n";
+		ApplyResult afterDisable = ConfigMerger.apply(
+				MergeFormat.OPTIONS_TXT, utf8(playerDisabled), List.of(new Layer(utf8(patch), true)),
+				first.nextReceipt());
+		assertFalse(afterDisable.changed());
+		assertEquals(playerDisabled, str(afterDisable.mergedBytes()));
+
+		// 4. Revert removes only what AutoModpack still injected (ServerUI.zip), keeping player's MyPack.zip.
+		RevertResult reverted = ConfigMerger
+				.revert(MergeFormat.OPTIONS_TXT, afterDisable.mergedBytes(), afterDisable.nextReceipt());
+		assertTrue(reverted.changed());
+		assertFalse(reverted.deleteFile());
+		assertEquals(initial, str(reverted.revertedBytes()));
+	}
+
+	@Test
+	void optionsTxtEnforcedResourcePackReappliesAfterManualRemoval() throws Exception {
+		String initial = "resourcePacks:[\"vanilla\"]\n";
+		String patch = "resourcePacks:[\"file/RequiredPack.zip\"]\n";
+
+		ApplyResult first = ConfigMerger
+				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(patch), false)), null);
+		assertEquals("resourcePacks:[\"vanilla\",\"file/RequiredPack.zip\"]\n", str(first.mergedBytes()));
+
+		// Player removes it; enforced (editable = false) puts it back.
+		ApplyResult enforced = ConfigMerger.apply(
+				MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(patch), false)), first.nextReceipt());
+		assertTrue(enforced.changed());
+		assertEquals("resourcePacks:[\"vanilla\",\"file/RequiredPack.zip\"]\n", str(enforced.mergedBytes()));
+	}
+
+	@Test
+	void propertiesPreservesCommentsHandlesThreeWayUpdatesAndRevertsPrePackValues() throws Exception {
+		String initial = "# Iris config\nshaderPack=(disabled)\nenableShaders=false\nmaxShadowRenderDistance=16\n";
+		String patchV1 = "shaderPack=Complementary.zip\nenableShaders=true\n";
+		String patchV2 = "shaderPack=BSL.zip\nenableShaders=true\n";
+
+		ApplyResult v1 = ConfigMerger
+				.apply(MergeFormat.PROPERTIES, utf8(initial), List.of(new Layer(utf8(patchV1), true)), null);
+		assertTrue(v1.changed());
+		assertEquals(
+				"# Iris config\nshaderPack=Complementary.zip\nenableShaders=true\nmaxShadowRenderDistance=16\n",
+				str(v1.mergedBytes()));
+
+		// Player turns off enableShaders manually, leaves shaderPack untouched.
+		String playerEdited = "# Iris config\nshaderPack=Complementary.zip\nenableShaders=false\nmaxShadowRenderDistance=16\n";
+		ApplyResult v2 = ConfigMerger.apply(
+				MergeFormat.PROPERTIES, utf8(playerEdited), List.of(new Layer(utf8(patchV2), true)), v1.nextReceipt());
+		assertTrue(v2.changed());
+		// shaderPack updates from v1 -> v2; enableShaders stays false (player override wins); comment preserved.
+		assertEquals(
+				"# Iris config\nshaderPack=BSL.zip\nenableShaders=false\nmaxShadowRenderDistance=16\n",
+				str(v2.mergedBytes()));
+
+		// Revert restores shaderPack to pre-pack (disabled) while keeping player's enableShaders=false and comment.
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.PROPERTIES, v2.mergedBytes(), v2.nextReceipt());
+		assertTrue(reverted.changed());
+		assertEquals(initial, str(reverted.revertedBytes()));
+	}
+
+	@Test
+	void jsonRecursiveMergeAndRevertLeavesUntouchedKeysIntact() throws Exception {
+		String initial = """
+				{
+				  "quality": {
+				    "weather": "FANCY",
+				    "clouds": true
+				  },
+				  "tags": ["player"]
+				}
+				""";
+		String patch = """
+				{
+				  "quality": {
+				    "clouds": false
+				  },
+				  "tags": ["pack"]
+				}
+				""";
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.JSON, utf8(initial), List.of(new Layer(utf8(patch), true)), null);
+		assertTrue(applied.changed());
+		String merged = str(applied.mergedBytes());
+		assertTrue(merged.contains("\"weather\": \"FANCY\""));
+		assertTrue(merged.contains("\"clouds\": false"));
+		assertTrue(merged.contains("\"player\"") && merged.contains("\"pack\""));
+
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.JSON, applied.mergedBytes(), applied.nextReceipt());
+		assertTrue(reverted.changed());
+		String back = str(reverted.revertedBytes());
+		assertTrue(back.contains("\"clouds\": true"));
+		assertTrue(back.contains("\"player\"") && !back.contains("\"pack\""));
+	}
+
+	@Test
+	void tomlMergePreservesCommentsAddsNestedTableAndRevertsCleanly() throws Exception {
+		String initial = "# Forge FML config\nearlyWindowControl = true\n";
+		String patch = "[dependencyOverrides]\nsable = [\"-littletiles\"]\n";
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.TOML, utf8(initial), List.of(new Layer(utf8(patch), false)), null);
+		assertTrue(applied.changed());
+		String merged = str(applied.mergedBytes());
+		assertTrue(merged.contains("# Forge FML config"), "comments must be preserved: " + merged);
+		assertTrue(merged.contains("earlyWindowControl = true"), merged);
+		assertTrue(merged.contains("sable") && merged.contains("-littletiles"), merged);
+
+		// Idempotent re-apply
+		ApplyResult noop = ConfigMerger.apply(
+				MergeFormat.TOML, applied.mergedBytes(), List.of(new Layer(utf8(patch), false)), applied.nextReceipt());
+		assertFalse(noop.changed());
+
+		// Revert removes injected dependencyOverrides and leaves original file intact
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.TOML, applied.mergedBytes(), applied.nextReceipt());
+		assertTrue(reverted.changed());
+		String back = str(reverted.revertedBytes());
+		assertTrue(back.contains("# Forge FML config"), back);
+		assertTrue(back.contains("earlyWindowControl = true"), back);
+		assertFalse(back.contains("littletiles"), back);
+	}
+
+	@Test
+	void multiGroupLayersComposeAndDeleteCreatedFileOnRevert() throws Exception {
+		Layer groupA = new Layer(utf8("resourcePacks:[\"file/PackA.zip\"]\n"), true);
+		Layer groupB = new Layer(utf8("resourcePacks:[\"file/PackB.zip\"]\n"), false);
+
+		// Target file does not exist yet
+		ApplyResult applied = ConfigMerger.apply(MergeFormat.OPTIONS_TXT, null, List.of(groupA, groupB), null);
+		assertTrue(applied.changed());
+		assertTrue(applied.nextReceipt().createdFile);
+		assertEquals("resourcePacks:[\"file/PackA.zip\",\"file/PackB.zip\"]\n", str(applied.mergedBytes()));
+
+		// Player removes both: PackA (editable) stays removed, PackB (enforced) comes back!
+		ApplyResult mixed = ConfigMerger.apply(
+				MergeFormat.OPTIONS_TXT, utf8("resourcePacks:[]\n"), List.of(groupA, groupB), applied.nextReceipt());
+		assertTrue(mixed.changed());
+		assertEquals("resourcePacks:[\"file/PackB.zip\"]\n", str(mixed.mergedBytes()));
+
+		// Full revert deletes the file since AutoModpack created it and it is now empty
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.OPTIONS_TXT, mixed.mergedBytes(), mixed.nextReceipt());
+		assertTrue(reverted.changed());
+		assertTrue(reverted.deleteFile());
+		assertNull(reverted.revertedBytes());
+	}
+}

@@ -118,6 +118,7 @@ public final class GroupInspector {
 			addRules(lines, "From server", declaration.fromServer);
 			addRules(lines, "Exclude", declaration.exclude);
 			addRules(lines, "Editable", declaration.editable);
+			addRules(lines, "Merge", declaration.merge);
 			if (isFolderMissing(groupRoot, groupId)) {
 				lines.add(
 						"Warning: host-modpack/" + groupId + "/ does not exist (remove [groups." + groupId

@@ -843,3 +843,102 @@ def options_reload_pack(case: TestCase) -> None:
             desc=f"title button text from the reloaded resource pack {title_button!r}",
         )
         client.stop(force=False)
+
+
+@scenario(
+    "config-merge-pack",
+    description="Merged partial options.txt enables a server resource pack in place while keeping the player's own settings and packs",
+    groups=("characterize",),
+    targets=_OPTIONS_TARGETS,
+)
+def config_merge_pack(case: TestCase) -> None:
+    address = f"{case.server.host}:{case.server.game_port}"
+    client = case.client("default")
+    player_pack_rel = "resourcepacks/player-own-pack.zip"
+    player_pack_id = "file/player-own-pack.zip"
+    server_pack_rel = "resourcepacks/server-merged-pack.zip"
+    server_pack_id = "file/server-merged-pack.zip"
+    title_button = "Merged Pack Title"
+
+    with case.step("seed a client options.txt with player settings and a player-owned resource pack"):
+        client.start(fast_timers=case.fast_timers)
+        client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        client.stop(force=False)
+        client.write_game_file(player_pack_rel, _resource_pack_bytes(case, "Player Own Pack"))
+        original = _with_options_version(client.read_game_file("options.txt"), case.target)
+        player_options = _set_options_line(original, "guiScale:", "1")
+        player_options = _set_options_line(player_options, "key_key.jump:", "key.keyboard.u")
+        player_options = _set_options_line(
+            player_options,
+            "resourcePacks:",
+            json.dumps(["vanilla", player_pack_id], separators=(",", ":")),
+        )
+        client.write_game_file("options.txt", player_options.encode("utf-8"))
+
+    with case.step("join a server shipping a 1-line merged options.txt and verify player settings survive"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={
+                "modpack": {"editable": ["options.txt"], "merge": ["options.txt"]},
+                "groups": {
+                    "main": {
+                        "selection": "REQUIRED",
+                        "from-server": ["options.txt", server_pack_rel],
+                        "editable": ["options.txt"],
+                        "merge": ["options.txt"],
+                    }
+                },
+            },
+        )
+        case.stage_server_file(server_pack_rel, _resource_pack_bytes(case, title_button))
+        case.stage_server_file(
+            "options.txt",
+            f"resourcePacks:{json.dumps([server_pack_id], separators=(',', ':'))}\n".encode("utf-8"),
+        )
+        case.server.start()
+        client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        reloads_before = bridge.state().get("reloadCount", 0)
+        bridge.connect(address)
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        bridge.wait_until(
+            lambda s: s.get("inWorld") or s.get("screenName") == "Restart",
+            timeout=60.0,
+            use_gui=False,
+            desc="reach the world or restart prompt after merged install",
+        )
+        if bridge.state().get("screenName") == "Restart":
+            bridge.click(Selector(role="button", key="automodpack.restart.cancel", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda s: s.get("screenName") != "Restart", timeout=30.0, use_gui=False, desc="leave restart prompt")
+            bridge.connect(address)
+        bridge.wait_in_world(timeout=120.0)
+        assert bridge.state().get("reloadCount", 0) > reloads_before, (
+            "resource reload did not finish before entering the world"
+        )
+        log_at_world_entry = len(client.game_log())
+        reloads_at_world_entry = bridge.state().get("reloadCount", 0)
+
+        merged_options = client.read_game_file("options.txt")
+        assert _options_value(merged_options, "guiScale:") == "1", "player guiScale was clobbered"
+        assert _options_value(merged_options, "key_key.jump:") == "key.keyboard.u", "player keybind was clobbered"
+        packs = json.loads(_options_value(merged_options, "resourcePacks:") or "[]")
+        assert player_pack_id in packs, f"player resource pack missing: {packs}"
+        assert server_pack_id in packs, f"server merged resource pack missing: {packs}"
+
+        assert bridge.state().get("reloadCount", 0) == reloads_at_world_entry, (
+            "a late resource reload triggered after entering the world"
+        )
+        late_reloads = [
+            line for line in client.game_log()[log_at_world_entry:].splitlines() if "Reloading ResourceManager:" in line
+        ]
+        assert not late_reloads, f"resource reload happened after entering the world: {late_reloads}"
+
+        bridge.disconnect()
+        bridge.wait_screen("TitleScreen", timeout=30.0)
+        bridge.wait_until(
+            lambda g: any(b.get("text") == title_button for b in (g.get("buttons") or [])),
+            timeout=120.0,
+            desc=f"title button text from the merged resource pack {title_button!r}",
+        )
+        client.stop(force=False)

@@ -189,8 +189,10 @@ public final class GroupManifestValidator {
 				errors.add("Group '" + groupId + "' file '" + path + "' has invalid SHA-1");
 			}
 			files.put(
-					path, new GroupManifest.GroupFile(
-							size, file.editable, value(file.sha1).toLowerCase(Locale.ROOT), file.murmur));
+					path,
+					new GroupManifest.GroupFile(
+							size, file.editable, file.isMerge(), value(file.sha1).toLowerCase(Locale.ROOT),
+							file.murmur));
 		}
 		return files;
 	}
@@ -433,6 +435,7 @@ public final class GroupManifestValidator {
 					var first = owners.get(i);
 					var second = owners.get(j);
 					if (first.getValue().sameEffectiveState(second.getValue())) continue;
+					if (first.getValue().merge() && second.getValue().merge()) continue;
 					if (pairs.coSelectable(first.getKey(), second.getKey())) {
 						errors.add(
 								"Path '" + pathEntry.getKey() + "' differs between co-selectable groups '"

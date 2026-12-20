@@ -154,7 +154,7 @@ public record GroupManifest(
 
 	public static ModpackJsons.CompleteModpackContentFields.GroupFileFields publishedFile(String path, GroupFile file) {
 		return new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
-				String.valueOf(file.size()), file.editable(), file.sha1(), file.murmur());
+				String.valueOf(file.size()), file.editable(), file.merge(), file.sha1(), file.murmur());
 	}
 
 	private static <T> Map<String, T> immutableMap(Map<String, T> input) {
@@ -236,9 +236,13 @@ public record GroupManifest(
 		}
 	}
 
-	public record GroupFile(long size, boolean editable, String sha1, String murmur) {
+	public record GroupFile(long size, boolean editable, boolean merge, String sha1, String murmur) {
+		public GroupFile(long size, boolean editable, String sha1, String murmur) {
+			this(size, editable, false, sha1, murmur);
+		}
+
 		public boolean sameEffectiveState(GroupFile other) {
-			return other != null && size == other.size && editable == other.editable
+			return other != null && size == other.size && editable == other.editable && merge == other.merge
 					&& sha1.equalsIgnoreCase(other.sha1);
 		}
 	}

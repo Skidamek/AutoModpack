@@ -74,6 +74,7 @@ public class ServerConfigJsons {
 		public ServerSideModExclusion autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
 		public Set<String> exclude = new LinkedHashSet<>(FACTORY_EXCLUDE);
 		public Set<String> editable = new LinkedHashSet<>(FACTORY_EDITABLE);
+		public Set<String> merge = new LinkedHashSet<>();
 		public Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = new LinkedHashMap<>();
 		public Map<String, GroupDeclaration> groups = new LinkedHashMap<>();
 
@@ -103,5 +104,6 @@ public class ServerConfigJsons {
 		public Set<String> fromServer = Set.of();
 		public Set<String> exclude = Set.of();
 		public Set<String> editable = Set.of();
+		public Set<String> merge = Set.of();
 	}
 }

@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationMods;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
+import pl.skidam.automodpack_core.update.ClientMergeResolver;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
@@ -65,7 +66,8 @@ final class ApplyPlan {
 			Map<String, FileState> unownedLocalMods,
 			String overlayDigest,
 			PlannedAgainst plannedAgainst,
-			ModpackJsons.ModpackContentFields installed) {
+			ModpackJsons.ModpackContentFields installed,
+			ClientMergeResolver.Resolution mergeResolution) {
 		PreparedPlan {
 			originalFiles = Map.copyOf(originalFiles);
 			unownedLocalMods = Map.copyOf(unownedLocalMods);
@@ -73,6 +75,7 @@ final class ApplyPlan {
 				throw new IllegalArgumentException("Prepared overlay digest is invalid");
 			}
 			plannedAgainst = Objects.requireNonNull(plannedAgainst, "plannedAgainst");
+			mergeResolution = mergeResolution == null ? ClientMergeResolver.Resolution.EMPTY : mergeResolution;
 		}
 	}
 
@@ -81,11 +84,13 @@ final class ApplyPlan {
 			ModpackJsons.ModpackContentFields installed,
 			SelectionIntent expectedPriorIntent,
 			PlannedAgainst plannedAgainst,
-			GroupSelection selection) {
+			GroupSelection selection,
+			ClientMergeResolver.Resolution mergeResolution) {
 		Removal {
 			Objects.requireNonNull(plan, "plan");
 			Objects.requireNonNull(installed, "installed");
 			plannedAgainst = Objects.requireNonNull(plannedAgainst, "plannedAgainst");
+			mergeResolution = mergeResolution == null ? ClientMergeResolver.Resolution.EMPTY : mergeResolution;
 		}
 	}
 
@@ -130,7 +135,9 @@ final class ApplyPlan {
 			ExistingMods localMods,
 			ClientGenerationDiff.Result observed,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
-		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(localMods));
+		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver
+				.resolveUpdate(storage, target.flatTarget(), observed.installed(), true);
+		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(localMods, mergeResolution.edits()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
 				plan, LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.pending(),
@@ -145,7 +152,7 @@ final class ApplyPlan {
 						observed.planInputs(),
 						observed.installed() == null ? null : observed.installed().ownershipLedger,
 						observed.pending().transactionId()),
-				observed.installed());
+				observed.installed(), mergeResolution);
 	}
 
 	Removal prepareRemoval() throws Exception {
@@ -155,7 +162,9 @@ final class ApplyPlan {
 			throw new IOException("Active modpack generation state is missing");
 		}
 		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
-		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput());
+		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver
+				.resolveRemoval(storage, reconciled.installed(), true);
+		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(mergeResolution.edits()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
 				plan, null, reconciled.pending(), reconciled.installed(), reconciled.planInputs().syncVersions,
@@ -167,7 +176,7 @@ final class ApplyPlan {
 				new PlannedAgainst(
 						reconciled.planInputs(), reconciled.installed().ownershipLedger,
 						reconciled.pending().transactionId()),
-				removalSelection(reconciled.installed(), prior));
+				removalSelection(reconciled.installed(), prior), mergeResolution);
 	}
 
 	/**
@@ -295,6 +304,8 @@ final class ApplyPlan {
 		UpdateTransaction transaction = UpdateTransaction
 				.create(update.plan(), target, update.overlayDigest(), update.plannedAgainst());
 		transaction.stateKind = stateKind == null ? "" : stateKind;
+		transaction.setMergeReceiptChanges(
+				update.mergeResolution().receiptPuts(), update.mergeResolution().receiptRemovals());
 		return new UpdateCommit.Built(transaction, target);
 	}
 
@@ -338,13 +349,15 @@ final class ApplyPlan {
 	}
 
 	static UpdateTransaction transactionOf(Removal preparation, boolean removal, String overlayDigest) {
-		if (removal) {
-			return UpdateTransaction.createRemoval(
-					preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
-					preparation.plannedAgainst());
-		}
-		return UpdateTransaction.createDeactivation(
-				preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
-				preparation.plannedAgainst());
+		UpdateTransaction transaction = removal
+				? UpdateTransaction.createRemoval(
+						preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
+						preparation.plannedAgainst())
+				: UpdateTransaction.createDeactivation(
+						preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
+						preparation.plannedAgainst());
+		transaction.setMergeReceiptChanges(
+				preparation.mergeResolution().receiptPuts(), preparation.mergeResolution().receiptRemovals());
+		return transaction;
 	}
 }
