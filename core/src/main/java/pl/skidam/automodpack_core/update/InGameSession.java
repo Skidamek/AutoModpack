@@ -17,6 +17,7 @@ import java.util.TreeSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.PathFold;
@@ -52,26 +53,48 @@ public final class InGameSession {
 			boolean optionsReloaded) throws IOException {
 		SessionWrites session = storage.sessionWrites();
 		if (!session.started()) session = launchedSession(storage);
-		Set<String> target = new HashSet<>();
+		Set<String> tracked = new HashSet<>();
 		ModpackJsons.ModpackContentFields flat = resolved == null ? null : resolved.flatTarget();
 		if (flat != null && flat.list != null) {
 			for (var item : flat.list) {
-				if (item != null && item.editable && item.file != null) {
-					target.add(PathFold.key(LogicalPath.normalize(item.file)));
+				if (item != null && (item.editable || item.merge) && item.file != null) {
+					tracked.add(PathFold.key(LogicalPath.normalize(item.file)));
 				}
 			}
 		}
+		addMergePaths(tracked, transaction.mergeReceiptPuts);
+		addMergeRemovalPaths(tracked, transaction.mergeReceiptRemovals);
 		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
 		for (FileEdit operation : transaction.plan().operations()) {
 			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
 			if (optionsReloaded && OptionsReload.isOptionsPath(path)) continue;
-			if (!session.launchedEditable(path) && !target.contains(PathFold.key(path))) continue;
+			if (!session.launchedEditable(path) && !tracked.contains(PathFold.key(path))) continue;
 			writes.put(
 					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
 							: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true));
 		}
 		storage.writeSessionWrites(session.plus(writes));
+	}
+
+	private static void addMergePaths(Set<String> tracked, Map<String, Map<String, MergeReceipt>> puts) {
+		if (puts == null) return;
+		for (var pack : puts.values()) {
+			if (pack == null) continue;
+			for (String path : pack.keySet()) {
+				if (path != null) tracked.add(PathFold.key(LogicalPath.normalize(path)));
+			}
+		}
+	}
+
+	private static void addMergeRemovalPaths(Set<String> tracked, Map<String, Set<String>> removals) {
+		if (removals == null) return;
+		for (Set<String> paths : removals.values()) {
+			if (paths == null) continue;
+			for (String path : paths) {
+				if (path != null) tracked.add(PathFold.key(LogicalPath.normalize(path)));
+			}
+		}
 	}
 
 	private static SessionWrites launchedSession(ClientStorage storage) throws IOException {
@@ -81,7 +104,7 @@ public final class InGameSession {
 		if (active == null || active.list == null) return SessionWrites.launched("", List.of());
 		List<SessionWrites.Base> bases = new ArrayList<>();
 		for (var item : active.list) {
-			if (item != null && item.editable && item.file != null && item.sha1 != null) {
+			if (item != null && item.editable && !item.merge && item.file != null && item.sha1 != null) {
 				bases.add(new SessionWrites.Base(LogicalPath.normalize(item.file), item.sha1, item.size));
 			}
 		}

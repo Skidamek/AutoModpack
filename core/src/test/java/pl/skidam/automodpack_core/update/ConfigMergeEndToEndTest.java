@@ -262,6 +262,83 @@ class ConfigMergeEndToEndTest {
 		assertTrue(Files.isRegularFile(storage.objectFile(edit.sha1())));
 	}
 
+	@Test
+	void inGameMergeAndRevertSurviveExitOverwriteWithoutPollutingOverlay(@TempDir Path tempDir) throws Exception {
+		Path gameDir = tempDir.resolve("client-ingame");
+		Files.createDirectories(gameDir.resolve("config"));
+		String initialOptions = "fov:0.5\nresourcePacks:[\"vanilla\"]\n";
+		String initialIris = "shaderPack=(disabled)\nenableShaders=false\n";
+		String initialSodium = "{\n  \"quality\": {\n    \"weather_quality\": \"FANCY\"\n  }\n}\n";
+		Files.writeString(gameDir.resolve("options.txt"), initialOptions, StandardCharsets.UTF_8);
+		Files.writeString(gameDir.resolve("config/iris.properties"), initialIris, StandardCharsets.UTF_8);
+		Files.writeString(gameDir.resolve("config/sodium-options.json"), initialSodium, StandardCharsets.UTF_8);
+
+		ClientStorage storage = ClientStorage.open(gameDir);
+		byte[] optionsPatch = "resourcePacks:[\"...\",\"file/Pack.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] irisPatch = "shaderPack=Complementary.zip\nenableShaders=true\n".getBytes(StandardCharsets.UTF_8);
+		byte[] sodiumPatch = "{\"quality\":{\"weather_quality\":\"FAST\"}}\n".getBytes(StandardCharsets.UTF_8);
+		storeCas(storage, optionsPatch);
+		storeCas(storage, irisPatch);
+		storeCas(storage, sodiumPatch);
+
+		String packId = ModpackId.generate();
+		GroupManifest manifest = new GroupManifest(
+				packId, "InGame Merge", "5.0.0", "fabric", "0.16.0", "1.21.1", Map.of(),
+				Map.of(
+						"main",
+						new GroupManifest.Group(
+								"Main", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+								Map.of(
+										"options.txt", groupFile(optionsPatch, true, true), "config/iris.properties",
+										groupFile(irisPatch, false, true), "config/sodium-options.json",
+										groupFile(sodiumPatch, true, true)))));
+		PackDocument doc = new PackDocument(
+				manifest, ContentTree.fromManifest(manifest).token(), GenerationStore.policySha1(manifest),
+				Instant.parse("2026-12-20T00:00:00Z"),
+				OwnershipLedger.materialize(OwnershipLedger.empty(packId), manifest), "");
+		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(doc, ClientPlatform.LINUX);
+
+		LoaderServices.installOptionsReloader(() -> true);
+		try {
+			// 1. In-game install: options.txt reloads live; iris.properties (enforced) and sodium-options.json (editable) do not.
+			commitUpdate(storage, target, true);
+			String mergedIris = Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8);
+			String mergedSodium = Files
+					.readString(gameDir.resolve("config/sodium-options.json"), StandardCharsets.UTF_8);
+			assertTrue(mergedIris.contains("shaderPack=Complementary.zip"), mergedIris);
+			assertTrue(mergedSodium.contains("FAST"), mergedSodium);
+
+			// Running game exits: Iris & Sodium overwrite disk with their launch-time state; player also edited options.txt after live reload.
+			Files.writeString(gameDir.resolve("config/iris.properties"), initialIris, StandardCharsets.UTF_8);
+			Files.writeString(gameDir.resolve("config/sodium-options.json"), initialSodium, StandardCharsets.UTF_8);
+			String playerEditedOptions = "fov:0.9\nresourcePacks:[\"vanilla\",\"file/Pack.zip\"]\n";
+			Files.writeString(gameDir.resolve("options.txt"), playerEditedOptions, StandardCharsets.UTF_8);
+
+			// Next boot settles session writes: non-reloaded merges are restored, live-reloaded options.txt stays the player's, and no overlay rows are polluted.
+			InGameSession.settle(storage);
+			assertEquals(
+					mergedIris, Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
+			assertEquals(
+					mergedSodium,
+					Files.readString(gameDir.resolve("config/sodium-options.json"), StandardCharsets.UTF_8));
+			assertEquals(playerEditedOptions, Files.readString(gameDir.resolve("options.txt"), StandardCharsets.UTF_8));
+			assertTrue(
+					storage.overlaySnapshot(packId).rows().isEmpty(),
+					"merged files must not record whole-file overlay rows during session settle");
+
+			// 2. In-game removal reverts iris.properties; Iris overwrites disk with Complementary.zip on exit; next boot restores the revert.
+			commitRemoval(storage, true);
+			assertEquals(
+					initialIris, Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
+			Files.writeString(gameDir.resolve("config/iris.properties"), mergedIris, StandardCharsets.UTF_8);
+			InGameSession.settle(storage);
+			assertEquals(
+					initialIris, Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
+		} finally {
+			LoaderServices.installOptionsReloader(null);
+		}
+	}
+
 	private static void storeCas(ClientStorage storage, byte[] bytes) throws Exception {
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
 	}
@@ -271,6 +348,11 @@ class ConfigMergeEndToEndTest {
 	}
 
 	private static void commitUpdate(ClientStorage storage, SelectedModpackTarget target) throws Exception {
+		commitUpdate(storage, target, false);
+	}
+
+	private static void commitUpdate(ClientStorage storage, SelectedModpackTarget target, boolean gameRunning)
+			throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.plan(storage, target, storage.clientConfig().current());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
@@ -285,12 +367,16 @@ class ConfigMergeEndToEndTest {
 						observed.installed() == null ? null : observed.installed().ownershipLedger,
 						observed.pending().transactionId()));
 		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
-		new UpdateCommit(storage).gameRunning(false)
+		new UpdateCommit(storage).gameRunning(gameRunning)
 				.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(tx, target), null))
 				.requireApplied();
 	}
 
 	private static void commitRemoval(ClientStorage storage) throws Exception {
+		commitRemoval(storage, false);
+	}
+
+	private static void commitRemoval(ClientStorage storage, boolean gameRunning) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.removal(storage, storage.clientConfig().current());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
@@ -303,7 +389,7 @@ class ConfigMergeEndToEndTest {
 				plan, ClientPlatform.LINUX, prior, storage.overlayDigest(installed.modpackId), new PlannedAgainst(
 						observed.planInputs(), installed.ownershipLedger, observed.pending().transactionId()));
 		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
-		new UpdateCommit(storage).gameRunning(false)
+		new UpdateCommit(storage).gameRunning(gameRunning)
 				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(tx), null))
 				.requireApplied();
 	}
