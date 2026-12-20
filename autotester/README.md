@@ -10,12 +10,26 @@ Fast, native-first in-game integration tests for AutoModpack.
 ## Quick Start
 
 ```bash
-./gradlew build -Pautomodpack.autotest
+./gradlew -q build -Pautomodpack.autotest
 uv run --directory autotester autotester doctor --target 26.2-fabric
 uv run --directory autotester autotester list
 uv run --directory autotester autotester run --target 26.2-fabric --scenario offline-smoke
 uv run --directory autotester autotester run --target 26.2-fabric --scenario transport,gate --jobs 3
 ```
+
+## Rendered UI and Screenshots
+
+Scenarios in the `ui` and `atlas` groups, and all Minecraft `26.4+` targets (`Target.needs_render`), require a real OpenGL context instead of HeadlessMC's stub LWJGL.
+
+On Linux, `LocalClient` wraps rendered launches automatically in `xvfb-run -n <free-display> -s "-screen 0 <W>x<H>x24"` (falling back to `gamescope --backend headless`). Run `autotester run` directly without an outer `xvfb-run` wrapper; an outer `xvfb-run -a` races when `--jobs` is greater than 1.
+
+Passing cases prune `server/` and `clients/` by default (`prunePassed: true` in `settings.yaml`). Pass `--keep-out` when you need to inspect captured screenshots:
+
+```bash
+uv run --directory autotester autotester run --target 26.2-fabric --scenario hosting-ui --keep-out
+```
+
+Screenshots are written to `autotester/out/<case>/clients/<name>/game/.autotest/screenshots/`.
 
 ## Windows VM Worker (on Linux with `/dev/kvm`)
 
