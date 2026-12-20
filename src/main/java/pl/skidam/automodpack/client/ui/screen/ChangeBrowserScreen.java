@@ -77,6 +77,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private String summaryText;
 	private final Map<AbstractWidget, BrowserFileAction> fileButtons = new LinkedHashMap<>();
 	private Set<String> broughtBack = Set.of();
+	private Set<String> merged = Set.of();
 	private Map<String, String> fileLabels = Map.of();
 	private BrowserFileAction restoreFile;
 	private BrowserFileAction saveFile;
@@ -125,6 +126,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	/** Marks the paths a silent sync-back put back to the pack version. */
 	public ChangeBrowserScreen withBroughtBack(Set<String> paths) {
 		this.broughtBack = paths == null ? Set.of() : Set.copyOf(paths);
+		return this;
+	}
+
+	/** Marks the paths applied as partial-config merges rather than whole-file replacements. */
+	public ChangeBrowserScreen withMerged(Set<String> paths) {
+		this.merged = paths == null ? Set.of() : Set.copyOf(paths);
 		return this;
 	}
 
@@ -366,9 +373,9 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		if (menuOpen()) return;
 		if (this.browser != null) this.removeWidget(this.browser);
 		this.browser = new ChangeBrowserWidget(
-				this.currentProjection, groupNames, fileLabels, broughtBack, collapsedFolders, referencesResolved,
-				this::toggleFolder, this::onFileSelected, this.minecraft, this.width, this.height, browserTop,
-				browserBottom);
+				this.currentProjection, groupNames, fileLabels, broughtBack, merged, collapsedFolders,
+				referencesResolved, this::toggleFolder, this::onFileSelected, this.minecraft, this.width, this.height,
+				browserTop, browserBottom);
 		this.addRenderableWidget(this.browser);
 		this.browser.selectPath(selectedPath);
 	}

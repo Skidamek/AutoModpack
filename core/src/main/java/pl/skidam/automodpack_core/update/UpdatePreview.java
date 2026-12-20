@@ -26,12 +26,13 @@ public final class UpdatePreview {
 	private final List<JournalEntry> journal;
 	private final Mode mode;
 	private final Map<String, String> featureNames;
+	private final Set<String> mergedPaths;
 	private final List<String> unownedLocalMods;
 	private final Long remainingWireBytes;
 
 	private UpdatePreview(UpdatePlan decision, GroupConsequences groupConsequences, String patchNotes,
 			List<JournalEntry> journal, Mode mode, ChangeSet changeSet, Map<String, String> featureNames,
-			List<String> unownedLocalMods, Long remainingWireBytes) {
+			Set<String> mergedPaths, List<String> unownedLocalMods, Long remainingWireBytes) {
 		this.decision = Objects.requireNonNull(decision, "reconciliation decision");
 		this.changeSet = Objects.requireNonNull(changeSet, "reconciliation consequences");
 		this.groupConsequences = Objects.requireNonNull(groupConsequences, "group consequences");
@@ -39,6 +40,7 @@ public final class UpdatePreview {
 		this.journal = List.copyOf(Objects.requireNonNull(journal, "journal"));
 		this.mode = Objects.requireNonNull(mode, "mode");
 		this.featureNames = Map.copyOf(new TreeMap<>(featureNames == null ? Map.of() : featureNames));
+		this.mergedPaths = Set.copyOf(mergedPaths == null ? Set.of() : mergedPaths);
 		this.unownedLocalMods = List.copyOf(unownedLocalMods == null ? List.of() : unownedLocalMods);
 		this.remainingWireBytes = remainingWireBytes;
 	}
@@ -53,7 +55,8 @@ public final class UpdatePreview {
 		GroupConsequences consequences = selection == null ? new GroupConsequences(Set.of(), Set.of(), Set.of())
 				: new GroupConsequences(selection.selectedGroups(), uninstalledRequests(selection), Set.of());
 		return new UpdatePreview(
-				decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), List.of(), null);
+				decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), Set.of(),
+				List.of(), null);
 	}
 
 	/** Picks this pack will not install: groups that vanished and groups this platform cannot install. */
@@ -130,6 +133,11 @@ public final class UpdatePreview {
 		return featureNames;
 	}
 
+	/** Logical paths shipped as partial-config merges in this preview's manifest. */
+	public Set<String> mergedPaths() {
+		return mergedPaths;
+	}
+
 	/** Direct mods files the plan leaves untouched, in display order: the review offers to keep or move them aside. */
 	public List<String> unownedLocalMods() {
 		return unownedLocalMods;
@@ -137,7 +145,7 @@ public final class UpdatePreview {
 
 	public UpdatePreview withUnownedLocalMods(List<String> paths) {
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames,
+				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, mergedPaths,
 				paths == null ? List.of() : new ArrayList<>(new TreeSet<>(paths)), remainingWireBytes);
 	}
 
@@ -145,7 +153,7 @@ public final class UpdatePreview {
 		GroupConsequences updated = new GroupConsequences(
 				groupConsequences.resolvedGroups(), groupConsequences.staleGroups(), newGroups);
 		return new UpdatePreview(
-				decision, updated, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods,
+				decision, updated, patchNotes, journal, mode, changeSet, featureNames, mergedPaths, unownedLocalMods,
 				remainingWireBytes);
 	}
 
@@ -182,28 +190,28 @@ public final class UpdatePreview {
 		}
 		return new UpdatePreview(
 				decision, groupConsequences, patchNotes, journal, mode, ChangeSet.of(changes, changeSet.effects()),
-				names, unownedLocalMods, remainingWireBytes);
+				names, manifest.mergedPaths(), unownedLocalMods, remainingWireBytes);
 	}
 
 	public UpdatePreview withReferences(ChangeSet.ReferenceProvider provider) {
 		return new UpdatePreview(
 				decision, groupConsequences, patchNotes, journal, mode, changeSet.withReferences(provider),
-				featureNames, unownedLocalMods, remainingWireBytes);
+				featureNames, mergedPaths, unownedLocalMods, remainingWireBytes);
 	}
 
 	/** Re-labels the presentation mode without changing any planned disposition. */
 	public UpdatePreview withMode(Mode mode) {
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods,
-				remainingWireBytes);
+				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, mergedPaths,
+				unownedLocalMods, remainingWireBytes);
 	}
 
 	/** Remaining wire bytes for this preview, after CAS hits and finished staging slices. */
 	public UpdatePreview withRemainingWireBytes(long bytes) {
 		if (bytes < 0) throw new IllegalArgumentException("Remaining wire bytes cannot be negative");
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods,
-				bytes);
+				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, mergedPaths,
+				unownedLocalMods, bytes);
 	}
 
 	public long addedBytes() {

@@ -563,6 +563,7 @@
   "automodpack.browser.saveCopy": "Zapisz kōpijo",
   "automodpack.browser.saveCopyMissing": "Wyciepniyntych plikōw już niy ma w tyj migawce, niy ma czego zapisać.",
   "automodpack.browser.broughtBack": "Prziwrōcono zgodność z paketym",
+  "automodpack.browser.merged": "Szkōmpōnowany",
   "automodpack.browser.groups": "Grupy: %s",
   "automodpack.stateHistory.event.beforeInstall": "Przed instalacyjōm %s",
   "automodpack.stateHistory.event.beforeRepair": "Przed naprawōm %s",

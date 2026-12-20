@@ -513,6 +513,7 @@
   "automodpack.browser.saveCopy": "حفظ نسخة",
   "automodpack.browser.saveCopyMissing": "الملفات المُزالة لم تعد في هذه اللقطة، لذا لا يوجد ما يُحفظ.",
   "automodpack.browser.broughtBack": "أُعيدت مزامنتها مع الحزمة",
+  "automodpack.browser.merged": "مدمج",
   "automodpack.browser.groups": "المجموعات: %s",
   "automodpack.stateHistory.event.beforeInstall": "قبل تثبيت %s",
   "automodpack.stateHistory.event.beforeRepair": "قبل إصلاح %s",

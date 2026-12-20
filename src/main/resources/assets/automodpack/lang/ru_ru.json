@@ -563,6 +563,7 @@
   "automodpack.browser.saveCopy": "Сохранить копию",
   "automodpack.browser.saveCopyMissing": "Удалённых файлов больше нет в этом снимке, сохранять нечего.",
   "automodpack.browser.broughtBack": "Возвращено в соответствие со сборкой",
+  "automodpack.browser.merged": "Объединён",
   "automodpack.browser.groups": "Группы: %s",
   "automodpack.stateHistory.event.beforeInstall": "Перед установкой %s",
   "automodpack.stateHistory.event.beforeRepair": "Перед восстановлением %s",

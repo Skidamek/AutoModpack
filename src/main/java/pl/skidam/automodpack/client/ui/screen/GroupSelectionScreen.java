@@ -575,7 +575,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 				new ChangeBrowserScreen(
 						this, VersionedText.literal(manifest.displayName(groupId)),
 						VersionedText.text("automodpack.browser.groupDescription"), ChangeSet.catalogue(manifest),
-						PackWorkspace.groupNames(manifest), null, "", 0, groupId));
+						PackWorkspace.groupNames(manifest), null, "", 0, groupId).withMerged(manifest.mergedPaths()));
 	}
 
 	@Override

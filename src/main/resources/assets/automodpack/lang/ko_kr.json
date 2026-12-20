@@ -513,6 +513,7 @@
   "automodpack.browser.saveCopy": "복사본 저장",
   "automodpack.browser.saveCopyMissing": "제거된 파일은 이 스냅샷에 없으므로 저장할 것이 없습니다.",
   "automodpack.browser.broughtBack": "모드팩과 다시 동기화됨",
+  "automodpack.browser.merged": "병합됨",
   "automodpack.browser.groups": "그룹: %s",
   "automodpack.stateHistory.event.beforeInstall": "%s 설치 전",
   "automodpack.stateHistory.event.beforeRepair": "%s 복구 전",

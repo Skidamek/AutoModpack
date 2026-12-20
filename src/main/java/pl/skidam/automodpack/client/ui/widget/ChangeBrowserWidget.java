@@ -37,10 +37,11 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	private final Consumer<String> folderToggle;
 	private final Map<String, String> fileLabels;
 	private final Set<String> broughtBack;
+	private final Set<String> merged;
 	private final Set<String> collapsedFolders;
 
 	public ChangeBrowserWidget(ChangeBrowserProjection.Projection projection, Map<String, String> groupNames,
-			Map<String, String> fileLabels, Set<String> broughtBack, Set<String> collapsedFolders,
+			Map<String, String> fileLabels, Set<String> broughtBack, Set<String> merged, Set<String> collapsedFolders,
 			boolean referencesResolved, Consumer<String> folderToggle,
 			Consumer<ChangeBrowserProjection.FileRow> selectionChanged, Minecraft client, int width, int height,
 			int top, int bottom) {
@@ -50,6 +51,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		this.folderToggle = folderToggle;
 		this.fileLabels = Map.copyOf(fileLabels == null ? Map.of() : fileLabels);
 		this.broughtBack = Set.copyOf(broughtBack == null ? Set.of() : broughtBack);
+		this.merged = Set.copyOf(merged == null ? Set.of() : merged);
 		this.collapsedFolders = Set.copyOf(collapsedFolders == null ? Set.of() : collapsedFolders);
 		Map<String, String> names = Map.copyOf(groupNames == null ? Map.of() : groupNames);
 		for (ChangeBrowserProjection.Row row : projection.rows()) this.addEntry(new Entry(row, names));
@@ -238,6 +240,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 				parts.add(VersionedText.str("automodpack.browser.wasSize", UiFormat.formatSize(beforeSize)));
 			}
 			if (broughtBack.contains(file.path())) parts.add(VersionedText.str("automodpack.browser.broughtBack"));
+			if (merged.contains(file.path())) parts.add(VersionedText.str("automodpack.browser.merged"));
 			if (!file.contentKinds().isEmpty()) {
 				parts.add(
 						String.join(", ", file.contentKinds().stream().map(ChangeBrowserWidget::contentName).toList()));

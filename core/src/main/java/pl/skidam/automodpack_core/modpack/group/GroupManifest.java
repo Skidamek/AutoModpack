@@ -78,6 +78,17 @@ public record GroupManifest(
 		return category == null || category.name().isBlank() ? categoryId : category.name();
 	}
 
+	/** Logical paths shipped as partial-config merges in any group of this manifest. */
+	public Set<String> mergedPaths() {
+		Set<String> merged = new TreeSet<>();
+		for (Group group : groups.values()) {
+			for (var entry : group.files().entrySet()) {
+				if (entry.getValue().merge()) merged.add(entry.getKey());
+			}
+		}
+		return Set.copyOf(merged);
+	}
+
 	/** Conflicts are declared on one side only; this returns the other side too. */
 	public Set<String> conflictsOf(String groupId) {
 		Set<String> conflicts = new TreeSet<>();

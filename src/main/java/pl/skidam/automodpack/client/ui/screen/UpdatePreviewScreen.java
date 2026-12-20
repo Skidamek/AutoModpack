@@ -276,7 +276,8 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private void openFiles() {
 		ChangeBrowserScreen browser = new ChangeBrowserScreen(
 				this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(reviewKey(mode)),
-				changes, preview.featureNames(), null, "", preview.uncachedAcquisitionBytes(), "");
+				changes, preview.featureNames(), null, "", preview.uncachedAcquisitionBytes(), "")
+				.withMerged(preview.mergedPaths());
 		if (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) {
 			browser.withAllFiles(preview.finalContents());
 		}

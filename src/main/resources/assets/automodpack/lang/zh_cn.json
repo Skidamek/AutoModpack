@@ -513,6 +513,7 @@
   "automodpack.browser.saveCopy": "保存副本",
   "automodpack.browser.saveCopyMissing": "已移除的文件不再位于此快照中，没有可保存的内容。",
   "automodpack.browser.broughtBack": "已与整合包重新同步",
+  "automodpack.browser.merged": "已合并",
   "automodpack.browser.groups": "分组：%s",
   "automodpack.stateHistory.event.beforeInstall": "%s 安装之前",
   "automodpack.stateHistory.event.beforeRepair": "%s 修复之前",
