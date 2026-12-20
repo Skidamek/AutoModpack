@@ -70,6 +70,15 @@ public final class UpdateRecovery {
 			UpdateTransaction deferred,
 			UpdateCommit.Outcome outcome,
 			RecoveryRetry recover) throws IOException {
+		return blockedRecovery(storage, deferred, outcome, recover, UpdateRecovery::handoffToHelper);
+	}
+
+	static RecoveryAttempt blockedRecovery(
+			ClientStorage storage,
+			UpdateTransaction deferred,
+			UpdateCommit.Outcome outcome,
+			RecoveryRetry recover,
+			SelfUpdater.HelperHandoff handoff) throws IOException {
 		if (DetachedUpdateHelper.awaitRunningHelper()) {
 			LOGGER.info(
 					"The detached update helper finished; retrying recovery of transaction {}", deferred.transactionId);
@@ -119,11 +128,18 @@ public final class UpdateRecovery {
 					GameDirectory.current().resolve(HELPER_LOG_FILE).toAbsolutePath().normalize());
 			return new RecoveryAttempt(outcome, deferred, true);
 		}
+		IOException launchFailure = handoff.launch();
+		if (launchFailure != null) {
+			PreloadErrors.error(
+					LOGGER,
+					"The modpack update {} could not launch the detached update helper; booting as installed and retrying it on the next launch; blocked on {}",
+					deferred.transactionId, blockedOn);
+			return new RecoveryAttempt(outcome, deferred, true);
+		}
 		PreloadErrors.error(
 				LOGGER,
 				"The modpack update {} is waiting for the detached update helper to finish (deferred restart {} of {}); blocked on {}",
 				deferred.transactionId, loop.restarts(), loop.maxRestarts(), blockedOn);
-		handoffToHelper();
 		return new RecoveryAttempt(outcome, deferred, false);
 	}
 

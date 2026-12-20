@@ -289,6 +289,27 @@ class BootSelfUpdateTest {
 	}
 
 	@Test
+	void failedHelperLaunchBootsAsInstalledInsteadOfRestarting() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("helper-fail-game"), temporaryDirectory.resolve("helper-fail-data"));
+		UpdateTransaction owed = new UpdateTransaction();
+		owed.transactionId = "tx-helper-fail";
+		Files.createDirectories(storage.transactionFile().getParent());
+		Files.writeString(storage.transactionFile(), "{}");
+		UpdateCommit.Deferred held = new UpdateCommit.Deferred(
+				owed, "INSTALL_OBJECT", storage.gamePath("config/held.toml"), "held", null);
+
+		UpdateRecovery.RecoveryAttempt failed = UpdateRecovery
+				.blockedRecovery(storage, owed, held, () -> held, () -> new IOException("spawn denied"));
+		assertTrue(failed.bootAsIs(), "cannot promise a deferred restart when no helper started");
+		assertTrue(Files.isRegularFile(storage.transactionFile()), "pending journal must stay owed");
+
+		UpdateRecovery.RecoveryAttempt started = UpdateRecovery
+				.blockedRecovery(storage, owed, held, () -> held, () -> null);
+		assertFalse(started.bootAsIs(), "a launched helper owns the deferred restart");
+	}
+
+	@Test
 	void thePlayerIsToldFromTheThirdLaunchThatBootsAsInstalled() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
