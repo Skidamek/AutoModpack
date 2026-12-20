@@ -248,4 +248,27 @@ class ConfigMergerTest {
 		assertTrue(applied.changed());
 		assertEquals("resourcePacks:[\"file/MainPack.zip\",\"file/ExtraPack.zip\"]\n", str(applied.mergedBytes()));
 	}
+
+	@Test
+	void jsonMergeDoesNotReformatOrRewriteWhenManagedKeysAlreadyMatch() throws Exception {
+		// Mod wrote compact JSON; server's managed key already has the same value.
+		String compactLive = "{\"quality\":{\"weather_quality\":\"FAST\",\"clouds\":true}}";
+		String patch = "{\"quality\":{\"weather_quality\":\"FAST\"}}";
+
+		ApplyResult first = ConfigMerger
+				.apply(MergeFormat.JSON, utf8(compactLive), List.of(new Layer(utf8(patch), false)), null);
+		assertFalse(first.changed(), "matching managed keys must not reformat or rewrite compact JSON");
+		assertEquals(compactLive, str(first.mergedBytes()));
+
+		// Re-syncing after the mod saves compact JSON again stays a no-op.
+		ApplyResult second = ConfigMerger.apply(
+				MergeFormat.JSON, utf8(compactLive), List.of(new Layer(utf8(patch), false)), first.nextReceipt());
+		assertFalse(second.changed());
+		assertEquals(compactLive, str(second.mergedBytes()));
+
+		// Reverting when previous value already matched applied value is also a no-op.
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.JSON, utf8(compactLive), second.nextReceipt());
+		assertFalse(reverted.changed());
+		assertEquals(compactLive, str(reverted.revertedBytes()));
+	}
 }

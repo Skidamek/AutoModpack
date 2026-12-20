@@ -71,19 +71,20 @@ public final class ConfigMerger {
 
 		MergeReceipt next = new MergeReceipt();
 		next.createdFile = previousReceipt != null ? prior.createdFile : !fileExisted;
+		boolean mutated = false;
 
 		// 1. Revert scalar keys that were previously managed by this pack but are no longer in the target.
 		for (var entry : prior.scalars.entrySet()) {
 			String key = entry.getKey();
 			if (target.scalars.containsKey(key)) continue;
-			revertScalar(doc, key, entry.getValue());
+			if (revertScalar(doc, key, entry.getValue())) mutated = true;
 		}
 
 		// 2. Revert list keys that were previously managed by this pack but are no longer in the target.
 		for (var entry : prior.lists.entrySet()) {
 			String key = entry.getKey();
 			if (target.lists.containsKey(key)) continue;
-			revertList(doc, key, entry.getValue());
+			if (revertList(doc, key, entry.getValue())) mutated = true;
 		}
 
 		// 3. Apply target scalar keys.
@@ -98,12 +99,16 @@ public final class ConfigMerger {
 				// First time this pack manages this key.
 				boolean hadPrev = livePresent;
 				String prevVal = live;
-				doc.setScalar(key, desired.value);
+				if (!livePresent || !Objects.equals(live, desired.value)) {
+					doc.setScalar(key, desired.value);
+					mutated = true;
+				}
 				next.scalars.put(key, new MergeReceipt.ScalarEntry(hadPrev, prevVal, desired.value, false));
 			} else if (!desired.editable) {
 				// Enforced: always converge to server's value while keeping the player's original pre-pack value.
 				if (!Objects.equals(live, desired.value)) {
 					doc.setScalar(key, desired.value);
+					mutated = true;
 				}
 				next.scalars
 						.put(key, new MergeReceipt.ScalarEntry(prev.hadPrevious, prev.previous, desired.value, false));
@@ -116,6 +121,7 @@ public final class ConfigMerger {
 				} else {
 					if (!Objects.equals(live, desired.value)) {
 						doc.setScalar(key, desired.value);
+						mutated = true;
 					}
 					next.scalars.put(
 							key, new MergeReceipt.ScalarEntry(prev.hadPrevious, prev.previous, desired.value, false));
@@ -190,12 +196,16 @@ public final class ConfigMerger {
 
 			if (liveList == null || !working.equals(liveList)) {
 				doc.setList(key, working);
+				mutated = true;
 			}
 			if (!nextApplied.isEmpty() || !nextRemoved.isEmpty()) {
 				next.lists.put(key, new MergeReceipt.ListEntry(hadPrev, nextApplied, nextRemoved));
 			}
 		}
 
+		if (!mutated && fileExisted) {
+			return new ApplyResult(false, liveBytes, next);
+		}
 		byte[] output = doc.serialize();
 		boolean changed = !fileExisted || !Arrays.equals(liveBytes, output);
 		return new ApplyResult(changed, output, next);
@@ -208,50 +218,57 @@ public final class ConfigMerger {
 			return new RevertResult(false, liveBytes, false);
 		}
 		FormatDoc doc = openDoc(format, liveBytes);
+		boolean mutated = false;
 		if (previousReceipt.scalars != null) {
 			for (var entry : previousReceipt.scalars.entrySet()) {
-				revertScalar(doc, entry.getKey(), entry.getValue());
+				if (revertScalar(doc, entry.getKey(), entry.getValue())) mutated = true;
 			}
 		}
 		if (previousReceipt.lists != null) {
 			for (var entry : previousReceipt.lists.entrySet()) {
-				revertList(doc, entry.getKey(), entry.getValue());
+				if (revertList(doc, entry.getKey(), entry.getValue())) mutated = true;
 			}
 		}
 		if (previousReceipt.createdFile && doc.isEmpty()) {
 			return new RevertResult(true, null, true);
+		}
+		if (!mutated) {
+			return new RevertResult(false, liveBytes, false);
 		}
 		byte[] output = doc.serialize();
 		boolean changed = !Arrays.equals(liveBytes, output);
 		return new RevertResult(changed, output, false);
 	}
 
-	private static void revertScalar(FormatDoc doc, String key, MergeReceipt.ScalarEntry prev) {
-		if (prev == null || prev.userOverridden) return;
+	private static boolean revertScalar(FormatDoc doc, String key, MergeReceipt.ScalarEntry prev) {
+		if (prev == null || prev.userOverridden) return false;
 		String live = doc.getScalar(key);
-		if (!Objects.equals(live, prev.applied)) return;
+		if (!Objects.equals(live, prev.applied)) return false;
 		if (prev.hadPrevious && prev.previous != null) {
+			if (Objects.equals(live, prev.previous)) return false;
 			doc.setScalar(key, prev.previous);
 		} else {
 			doc.removeKey(key);
 		}
+		return true;
 	}
 
-	private static void revertList(FormatDoc doc, String key, MergeReceipt.ListEntry prev) {
-		if (prev == null || prev.applied == null || prev.applied.isEmpty()) return;
+	private static boolean revertList(FormatDoc doc, String key, MergeReceipt.ListEntry prev) {
+		if (prev == null || prev.applied == null || prev.applied.isEmpty()) return false;
 		List<String> live = doc.getList(key);
-		if (live == null) return;
+		if (live == null) return false;
 		List<String> updated = new ArrayList<>(live);
 		boolean removedAny = false;
 		for (String item : prev.applied) {
 			if (updated.remove(item)) removedAny = true;
 		}
-		if (!removedAny) return;
+		if (!removedAny) return false;
 		if (updated.isEmpty() && !prev.hadPrevious) {
 			doc.removeKey(key);
 		} else {
 			doc.setList(key, updated);
 		}
+		return true;
 	}
 
 	private record ScalarTarget(String value, boolean editable) {}
