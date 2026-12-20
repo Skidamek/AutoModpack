@@ -369,6 +369,67 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		return false;
 	}
 
+	private record PreparedResource(
+			String status,
+			long offset,
+			long length,
+			long total,
+			String etag,
+			String contentRange,
+			BodyCoding coding) {}
+
+	/**
+	 * Resolves conditional validation, byte range selection, zero-length shortcuts, transfer/content coding, and
+	 * {@code HEAD} responses for both disk-streamed objects and in-memory reserved documents. Returns {@code null} when
+	 * the response has already been written (304, 416, empty body, or {@code HEAD}).
+	 */
+	private PreparedResource prepareResource(
+			ChannelHandlerContext ctx,
+			RequestHead head,
+			ActivityTracker.Span span,
+			long total,
+			String validator,
+			String responseEtag,
+			boolean allowRangedCoding,
+			boolean[] keepOpenOut) {
+		if (head.ifNoneMatch() != null && ifNoneMatchMatches(head.ifNoneMatch(), validator)) {
+			// The 304 head states the length a 200 would have sent (RFC 9110); nothing is served.
+			keepOpenOut[0] = finishBodyless(ctx, span, STATUS_304, total, responseEtag, null, head.keepAlive());
+			return null;
+		}
+		ByteRange byteRange = selectedRange(head, validator, total);
+		if (byteRange != null && !byteRange.satisfiable) {
+			keepOpenOut[0] = finishBodyless(
+					ctx, span, STATUS_416, 0, responseEtag, "bytes */" + total, head.keepAlive());
+			return null;
+		}
+		long offset = byteRange == null ? 0 : byteRange.start;
+		long length = byteRange == null ? total : byteRange.endInclusive - byteRange.start + 1;
+		String status = byteRange == null ? STATUS_200 : STATUS_206;
+		String contentRange = byteRange == null ? null
+				: "bytes " + byteRange.start + "-" + byteRange.endInclusive + "/" + total;
+		if (length == 0) {
+			keepOpenOut[0] = finishBodyless(ctx, span, status, 0, responseEtag, contentRange, head.keepAlive());
+			return null;
+		}
+		// Plain negotiation: a known offer encodes the body; no header, an unknown or q-zeroed offer, or HTTP/1.0 means
+		// identity. Receipt: zstd -3 over 183 real jars (188 MiB) gives 1.16x (gzip 1.13x), worth ~14% of served bytes,
+		// while zstd slices (~360 MB/s per reader on pure-Java 17) outrun a gigabit drain. A range is always of the
+		// identity bytes (RFC 9110 §14.4 counts Content-Range in the representation, coding included), so a ranged
+		// answer compresses only as a hop-by-hop transfer coding its request asked for in TE (RFC 9110 §10.1.4).
+		BodyCoding coding = null;
+		if (head.http11() && (byteRange == null || allowRangedCoding)) {
+			coding = BodyCoding.offered(head, byteRange == null);
+		}
+		if (head.method().equals("HEAD")) {
+			keepOpenOut[0] = finishHead(
+					ctx, span, status, coding == null ? length : null, responseEtag, contentRange, coding,
+					head.keepAlive());
+			return null;
+		}
+		return new PreparedResource(status, offset, length, total, responseEtag, contentRange, coding);
+	}
+
 	/** The two request paths after routing: the reserved documents from the generation snapshot, objects streamed from disk. */
 	private boolean serveRequest(ChannelHandlerContext ctx, RequestHead head, String key, ActivityTracker.Span span) {
 		if (GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) || GenerationHosting.JOURNAL_KEY.equals(key)) {
@@ -380,43 +441,14 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				: server.hosted(key);
 		if (hosted.isEmpty()) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
 
-		Path file = hosted.get().file();
-		long total = hosted.get().size();
-		String etag = key;
-
-		if (head.ifNoneMatch() != null && ifNoneMatchMatches(head.ifNoneMatch(), etag)) {
-			// The 304 head states the length a 200 would have sent (RFC 9110); nothing is served.
-			return finishBodyless(ctx, span, STATUS_304, total, etag, null, head.keepAlive());
-		}
-
-		ByteRange byteRange = selectedRange(head, etag, total);
-		if (byteRange != null && !byteRange.satisfiable) {
-			return finishBodyless(ctx, span, STATUS_416, 0, etag, "bytes */" + total, head.keepAlive());
-		}
-
-		long offset = byteRange == null ? 0 : byteRange.start;
-		long length = byteRange == null ? total : byteRange.endInclusive - byteRange.start + 1;
-		String status = byteRange == null ? STATUS_200 : STATUS_206;
-		String contentRange = byteRange == null ? null
-				: "bytes " + byteRange.start + "-" + byteRange.endInclusive + "/" + total;
-
-		if (length == 0) return finishBodyless(ctx, span, status, 0, etag, contentRange, head.keepAlive());
-
-		// Plain negotiation: a known offer encodes the body; no header, an unknown or q-zeroed offer, or HTTP/1.0 means
-		// identity. Receipt: zstd -3 over 183 real jars (188 MiB) gives 1.16x (gzip 1.13x), worth ~14% of served bytes,
-		// while zstd slices (~360 MB/s per reader on pure-Java 17) outrun a gigabit drain. A range is always of the
-		// identity bytes (RFC 9110 §14.4 counts Content-Range in the representation, coding included), so a ranged
-		// answer compresses only as a hop-by-hop transfer coding its request asked for in TE (RFC 9110 §10.1.4).
-		BodyCoding coding = null;
-		if (head.http11()) coding = BodyCoding.offered(head, byteRange == null);
-		if (head.method().equals("HEAD")) {
-			return finishHead(
-					ctx, span, status, coding == null ? length : null, etag, contentRange, coding, head.keepAlive());
-		}
+		boolean[] keepOpen = {false};
+		PreparedResource prepared = prepareResource(ctx, head, span, hosted.get().size(), key, key, true, keepOpen);
+		if (prepared == null) return keepOpen[0];
 
 		inFlightSpan = span;
 		activeStream = new StreamedBody(
-				ctx, file, coding, offset, length, total, head.keepAlive(), span, status, etag, contentRange);
+				ctx, hosted.get().file(), prepared.coding(), prepared.offset(), prepared.length(), prepared.total(),
+				head.keepAlive(), span, prepared.status(), prepared.etag(), prepared.contentRange());
 		activeStream.start();
 		return false;
 	}
@@ -426,44 +458,25 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		CachedDocument document = server.document(key);
 		if (document == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
 
-		long total = document.length();
-		// The validator rides only a conditional answer, exactly as the object route does: an unconditional 200 stays lean.
-		String etag = head.ifNoneMatch() == null ? null : document.etag();
-		if (head.ifNoneMatch() != null && ifNoneMatchMatches(head.ifNoneMatch(), document.etag())) {
-			return finishBodyless(ctx, span, STATUS_304, total, etag, null, head.keepAlive());
-		}
+		// Reserved documents stay lean on unconditional 200 (clients already hash the body); conditional answers echo ETag.
+		String responseEtag = head.ifNoneMatch() == null ? null : document.etag();
+		boolean[] keepOpen = {false};
+		PreparedResource prepared = prepareResource(
+				ctx, head, span, document.length(), document.etag(), responseEtag, false, keepOpen);
+		if (prepared == null) return keepOpen[0];
 
-		ByteRange byteRange = selectedRange(head, document.etag(), total);
-		if (byteRange != null && !byteRange.satisfiable) {
-			return finishBodyless(ctx, span, STATUS_416, 0, etag, "bytes */" + total, head.keepAlive());
-		}
-
-		long offset = byteRange == null ? 0 : byteRange.start;
-		long length = byteRange == null ? total : byteRange.endInclusive - byteRange.start + 1;
-		String status = byteRange == null ? STATUS_200 : STATUS_206;
-		String contentRange = byteRange == null ? null
-				: "bytes " + byteRange.start + "-" + byteRange.endInclusive + "/" + total;
-
-		if (length == 0) return finishBodyless(ctx, span, status, 0, etag, contentRange, head.keepAlive());
-
-		// A range selects raw bytes, and only full documents are cached coded.
-		BodyCoding coding = byteRange == null && head.http11() ? BodyCoding.offered(head, true) : null;
-		WireCodec codec = coding == null ? null : coding.codec();
-		if (head.method().equals("HEAD")) {
-			return finishHead(
-					ctx, span, status, codec == null ? length : null, etag, contentRange, coding, head.keepAlive());
-		}
-
+		WireCodec codec = prepared.coding() == null ? null : prepared.coding().codec();
 		ByteBuf body;
 		if (codec == null) {
-			body = Unpooled.wrappedBuffer(document.raw(), (int) offset, (int) length);
+			body = Unpooled.wrappedBuffer(document.raw(), (int) prepared.offset(), (int) prepared.length());
 		} else {
 			byte[] encoded = document.encoded(codec);
 			body = chunkFrame(ctx, encoded, encoded.length, true);
 		}
-		tracker.complete(span, statusNumber(status), body.readableBytes());
+		tracker.complete(span, statusNumber(prepared.status()), body.readableBytes());
 		ByteBuf headBuf = responseHead(
-				status, codec == null ? length : null, etag, contentRange, coding, !head.keepAlive());
+				prepared.status(), codec == null ? prepared.length() : null, prepared.etag(), prepared.contentRange(),
+				prepared.coding(), !head.keepAlive());
 		CompositeByteBuf response = ctx.alloc().compositeBuffer(2).addComponents(true, headBuf, body);
 		ChannelFuture written = ctx.writeAndFlush(response);
 		if (head.keepAlive()) return true;
