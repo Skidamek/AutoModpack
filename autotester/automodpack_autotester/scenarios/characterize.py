@@ -893,7 +893,7 @@ def config_merge_pack(case: TestCase) -> None:
         case.stage_server_file(server_pack_rel, _resource_pack_bytes(case, title_button))
         case.stage_server_file(
             "options.txt",
-            f"resourcePacks:{json.dumps([server_pack_id], separators=(',', ':'))}\n".encode("utf-8"),
+            f"resourcePacks:{json.dumps(['...', server_pack_id], separators=(',', ':'))}\n".encode("utf-8"),
         )
         case.server.start()
         client.start(fast_timers=case.fast_timers)

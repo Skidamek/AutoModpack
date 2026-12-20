@@ -140,39 +140,50 @@ public final class ConfigMerger {
 
 			// Remove items we previously injected that the server no longer requests.
 			for (String item : prevApplied) {
-				if (!desired.items.containsKey(item)) {
+				if (!desired.contains(item)) {
 					working.remove(item);
 				}
 			}
 
 			// Detect items we previously injected that the player removed while the server still wants them.
 			for (String item : prevApplied) {
-				if (!desired.items.containsKey(item)) continue;
-				boolean editableItem = desired.items.get(item);
+				if (!desired.contains(item)) continue;
+				boolean editableItem = desired.isEditable(item);
 				if (editableItem && !working.contains(item)) {
 					nextRemoved.add(item);
 				}
 			}
 			// Carry forward still-relevant user removals for editable items.
 			for (String item : prevRemoved) {
-				Boolean editableItem = desired.items.get(item);
-				if (editableItem != null && editableItem) {
+				if (desired.contains(item) && desired.isEditable(item)) {
 					nextRemoved.add(item);
 				}
 			}
 
 			// Ensure each desired item is present unless the player removed an editable item.
-			for (var itemEntry : desired.items.entrySet()) {
+			List<String> toPrepend = new ArrayList<>();
+			for (var itemEntry : desired.before.entrySet()) {
 				String item = itemEntry.getKey();
 				boolean editableItem = itemEntry.getValue();
-				if (editableItem && nextRemoved.contains(item)) {
-					continue;
+				if (editableItem && nextRemoved.contains(item)) continue;
+				if (!working.contains(item)) {
+					toPrepend.add(item);
+					nextApplied.add(item);
+				} else if (prevApplied.contains(item)) {
+					nextApplied.add(item);
 				}
+			}
+			if (!toPrepend.isEmpty()) {
+				working.addAll(0, toPrepend);
+			}
+			for (var itemEntry : desired.after.entrySet()) {
+				String item = itemEntry.getKey();
+				boolean editableItem = itemEntry.getValue();
+				if (editableItem && nextRemoved.contains(item)) continue;
 				if (!working.contains(item)) {
 					working.add(item);
 					nextApplied.add(item);
 				} else if (prevApplied.contains(item)) {
-					// Keep tracking items we injected previously so detach/retirement cleans them up.
 					nextApplied.add(item);
 				}
 			}
@@ -246,9 +257,24 @@ public final class ConfigMerger {
 	private record ScalarTarget(String value, boolean editable) {}
 
 	private static final class ListTarget {
-		/** Ordered item -> editable (false if any layer enforces this item). */
-		final Map<String, Boolean> items = new LinkedHashMap<>();
+		/** Items to prepend before existing player entries -> editable (false if any layer enforces). */
+		final Map<String, Boolean> before = new LinkedHashMap<>();
+		/** Items to append after existing player entries -> editable (false if any layer enforces). */
+		final Map<String, Boolean> after = new LinkedHashMap<>();
+
+		boolean contains(String item) {
+			return before.containsKey(item) || after.containsKey(item);
+		}
+
+		boolean isEditable(String item) {
+			boolean editable = true;
+			if (before.containsKey(item)) editable = before.get(item);
+			if (after.containsKey(item)) editable = editable && after.get(item);
+			return editable;
+		}
 	}
+
+	private record ParsedSplice(List<String> before, List<String> after) {}
 
 	private static final class MergedTarget {
 		final Map<String, ScalarTarget> scalars = new LinkedHashMap<>();
@@ -260,16 +286,41 @@ public final class ConfigMerger {
 		for (Layer layer : layers) {
 			ParsedPatch parsed = doc.parsePatch(layer.patchBytes());
 			for (var entry : parsed.scalars.entrySet()) {
+				// Full replacement supersedes any earlier splice on the same key.
+				target.lists.remove(entry.getKey());
 				ScalarTarget existing = target.scalars.get(entry.getKey());
 				boolean editable = existing == null ? layer.editable() : (existing.editable() && layer.editable());
 				target.scalars.put(entry.getKey(), new ScalarTarget(entry.getValue(), editable));
 			}
 			for (var entry : parsed.lists.entrySet()) {
-				ListTarget list = target.lists.computeIfAbsent(entry.getKey(), k -> new ListTarget());
-				for (String item : entry.getValue()) {
-					Boolean existing = list.items.get(item);
-					boolean editable = existing == null ? layer.editable() : (existing && layer.editable());
-					list.items.put(item, editable);
+				String key = entry.getKey();
+				ParsedSplice splice = entry.getValue();
+				ScalarTarget priorReplace = target.scalars.get(key);
+				if (priorReplace != null) {
+					// Splicing onto an earlier full-list replacement composes into one replaced list.
+					List<String> base = doc.parseListValue(priorReplace.value);
+					if (base != null) {
+						List<String> combined = new ArrayList<>();
+						for (String item : splice.before()) {
+							if (!base.contains(item) && !combined.contains(item)) combined.add(item);
+						}
+						combined.addAll(base);
+						for (String item : splice.after()) {
+							if (!combined.contains(item)) combined.add(item);
+						}
+						boolean editable = priorReplace.editable() && layer.editable();
+						target.scalars.put(key, new ScalarTarget(doc.formatListValue(combined), editable));
+						continue;
+					}
+				}
+				ListTarget list = target.lists.computeIfAbsent(key, k -> new ListTarget());
+				for (String item : splice.before()) {
+					Boolean existing = list.before.get(item);
+					list.before.put(item, existing == null ? layer.editable() : (existing && layer.editable()));
+				}
+				for (String item : splice.after()) {
+					Boolean existing = list.after.get(item);
+					list.after.put(item, existing == null ? layer.editable() : (existing && layer.editable()));
 				}
 			}
 		}
@@ -278,7 +329,21 @@ public final class ConfigMerger {
 
 	private static final class ParsedPatch {
 		final Map<String, String> scalars = new LinkedHashMap<>();
-		final Map<String, List<String>> lists = new LinkedHashMap<>();
+		final Map<String, ParsedSplice> lists = new LinkedHashMap<>();
+	}
+
+	private static ParsedSplice splitOnSpread(List<String> items, String spreadToken) {
+		int idx = items.indexOf(spreadToken);
+		if (idx < 0) return null;
+		List<String> before = new ArrayList<>();
+		List<String> after = new ArrayList<>();
+		for (int i = 0; i < items.size(); i++) {
+			String item = items.get(i);
+			if (spreadToken.equals(item)) continue;
+			if (i < idx) before.add(item);
+			else after.add(item);
+		}
+		return new ParsedSplice(before, after);
 	}
 
 	private interface FormatDoc {
@@ -291,6 +356,14 @@ public final class ConfigMerger {
 		List<String> getList(String key);
 
 		void setList(String key, List<String> values);
+
+		default List<String> parseListValue(String encodedScalar) {
+			return null;
+		}
+
+		default String formatListValue(List<String> items) {
+			throw new UnsupportedOperationException();
+		}
 
 		void removeKey(String key);
 
@@ -378,13 +451,26 @@ public final class ConfigMerger {
 			for (Line line : patchLines) {
 				if (line.key == null) continue;
 				List<String> list = jsonLists ? tryParseJsonStringList(line.value) : null;
-				if (list != null) {
-					patch.lists.put(line.key, list);
+				ParsedSplice splice = list == null ? null : splitOnSpread(list, "...");
+				if (splice != null) {
+					patch.lists.put(line.key, splice);
 				} else {
-					patch.scalars.put(line.key, line.value);
+					patch.scalars.put(line.key, list == null ? line.value : formatListValue(list));
 				}
 			}
 			return patch;
+		}
+
+		@Override
+		public List<String> parseListValue(String encodedScalar) {
+			return jsonLists ? tryParseJsonStringList(encodedScalar) : null;
+		}
+
+		@Override
+		public String formatListValue(List<String> items) {
+			JsonArray array = new JsonArray();
+			for (String v : items) array.add(v);
+			return ConfigTools.COMPACT.toJson(array);
 		}
 
 		private Line findLine(String key) {
@@ -534,7 +620,12 @@ public final class ConfigMerger {
 					for (JsonElement elem : val.getAsJsonArray()) {
 						items.add(ConfigTools.COMPACT.toJson(elem));
 					}
-					out.lists.put(pointer, items);
+					ParsedSplice splice = splitOnSpread(items, "\"...\"");
+					if (splice != null) {
+						out.lists.put(pointer, splice);
+					} else {
+						out.scalars.put(pointer, ConfigTools.COMPACT.toJson(val));
+					}
 				} else {
 					out.scalars.put(pointer, ConfigTools.COMPACT.toJson(val));
 				}
@@ -606,6 +697,26 @@ public final class ConfigMerger {
 		}
 
 		@Override
+		public List<String> parseListValue(String encodedScalar) {
+			try {
+				JsonElement parsed = JsonParser.parseString(encodedScalar);
+				if (!parsed.isJsonArray() || !isPrimitiveArray(parsed.getAsJsonArray())) return null;
+				List<String> items = new ArrayList<>();
+				for (JsonElement item : parsed.getAsJsonArray()) items.add(ConfigTools.COMPACT.toJson(item));
+				return items;
+			} catch (JsonParseException e) {
+				return null;
+			}
+		}
+
+		@Override
+		public String formatListValue(List<String> items) {
+			JsonArray arr = new JsonArray();
+			for (String v : items) arr.add(JsonParser.parseString(v));
+			return ConfigTools.COMPACT.toJson(arr);
+		}
+
+		@Override
 		public void removeKey(String key) {
 			List<String> segs = splitPointer(key);
 			removeRecursive(root, segs, 0);
@@ -671,7 +782,12 @@ public final class ConfigMerger {
 					for (TomlValue elem : arr.elements()) {
 						items.add(encodeTomlValue(elem));
 					}
-					out.lists.put(pointer, items);
+					ParsedSplice splice = splitOnSpread(items, "\"...\"");
+					if (splice != null) {
+						out.lists.put(pointer, splice);
+					} else {
+						out.scalars.put(pointer, encodeTomlValue(val));
+					}
 				} else {
 					out.scalars.put(pointer, encodeTomlValue(val));
 				}
@@ -782,6 +898,22 @@ public final class ConfigMerger {
 					doc.insertMember(path.parent(), segs.get(segs.size() - 1), arr, null);
 				}
 			}
+		}
+
+		@Override
+		public List<String> parseListValue(String encodedScalar) {
+			TomlValue val = decodeTomlValue(encodedScalar);
+			if (!(val instanceof TomlValue.Array arr) || !isScalarArray(arr)) return null;
+			List<String> items = new ArrayList<>();
+			for (TomlValue elem : arr.elements()) items.add(encodeTomlValue(elem));
+			return items;
+		}
+
+		@Override
+		public String formatListValue(List<String> items) {
+			TomlValue.Array arr = TomlValue.array();
+			for (String v : items) arr.add(decodeTomlValue(v));
+			return encodeTomlValue(arr);
 		}
 
 		@Override

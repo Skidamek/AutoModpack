@@ -40,7 +40,7 @@ class ConfigMergerTest {
 	@Test
 	void optionsTxtResourcePackListMergeRespectsUserRemovalWhenEditableAndRevertsCleanly() throws Exception {
 		String initial = "fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\"]\nlang:en_us\n";
-		String patch = "resourcePacks:[\"file/FreshAnimations.zip\",\"file/ServerUI.zip\"]\n";
+		String patch = "resourcePacks:[\"...\",\"file/FreshAnimations.zip\",\"file/ServerUI.zip\"]\n";
 
 		// 1. Initial apply adds both server packs without disturbing MyPack or fov/lang.
 		ApplyResult first = ConfigMerger
@@ -76,7 +76,7 @@ class ConfigMergerTest {
 	@Test
 	void optionsTxtEnforcedResourcePackReappliesAfterManualRemoval() throws Exception {
 		String initial = "resourcePacks:[\"vanilla\"]\n";
-		String patch = "resourcePacks:[\"file/RequiredPack.zip\"]\n";
+		String patch = "resourcePacks:[\"...\",\"file/RequiredPack.zip\"]\n";
 
 		ApplyResult first = ConfigMerger
 				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(patch), false)), null);
@@ -134,7 +134,7 @@ class ConfigMergerTest {
 				  "quality": {
 				    "clouds": false
 				  },
-				  "tags": ["pack"]
+				  "tags": ["...", "pack"]
 				}
 				""";
 
@@ -156,7 +156,7 @@ class ConfigMergerTest {
 	@Test
 	void tomlMergePreservesCommentsAddsNestedTableAndRevertsCleanly() throws Exception {
 		String initial = "# Forge FML config\nearlyWindowControl = true\n";
-		String patch = "[dependencyOverrides]\nsable = [\"-littletiles\"]\n";
+		String patch = "[dependencyOverrides]\nsable = [\"...\", \"-littletiles\"]\n";
 
 		ApplyResult applied = ConfigMerger
 				.apply(MergeFormat.TOML, utf8(initial), List.of(new Layer(utf8(patch), false)), null);
@@ -182,8 +182,8 @@ class ConfigMergerTest {
 
 	@Test
 	void multiGroupLayersComposeAndDeleteCreatedFileOnRevert() throws Exception {
-		Layer groupA = new Layer(utf8("resourcePacks:[\"file/PackA.zip\"]\n"), true);
-		Layer groupB = new Layer(utf8("resourcePacks:[\"file/PackB.zip\"]\n"), false);
+		Layer groupA = new Layer(utf8("resourcePacks:[\"...\",\"file/PackA.zip\"]\n"), true);
+		Layer groupB = new Layer(utf8("resourcePacks:[\"...\",\"file/PackB.zip\"]\n"), false);
 
 		// Target file does not exist yet
 		ApplyResult applied = ConfigMerger.apply(MergeFormat.OPTIONS_TXT, null, List.of(groupA, groupB), null);
@@ -202,5 +202,50 @@ class ConfigMergerTest {
 		assertTrue(reverted.changed());
 		assertTrue(reverted.deleteFile());
 		assertNull(reverted.revertedBytes());
+	}
+
+	@Test
+	void listWithoutSpreadReplacesWholeListWhilePreservingRestOfFileAndReverts() throws Exception {
+		String initial = "fov:0.5\nresourcePacks:[\"vanilla\",\"file/PlayerPack.zip\"]\nlang:en_us\n";
+		String replacePatch = "resourcePacks:[\"file/OnlyServerPack.zip\"]\n";
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(replacePatch), false)), null);
+		assertTrue(applied.changed());
+		assertEquals("fov:0.5\nresourcePacks:[\"file/OnlyServerPack.zip\"]\nlang:en_us\n", str(applied.mergedBytes()));
+
+		// Revert restores the player's entire original resourcePacks list.
+		RevertResult reverted = ConfigMerger
+				.revert(MergeFormat.OPTIONS_TXT, applied.mergedBytes(), applied.nextReceipt());
+		assertTrue(reverted.changed());
+		assertEquals(initial, str(reverted.revertedBytes()));
+	}
+
+	@Test
+	void listWithTrailingSpreadPrependsUnderneathPlayerPacks() throws Exception {
+		String initial = "resourcePacks:[\"file/PlayerPack.zip\"]\n";
+		String prependPatch = "resourcePacks:[\"file/BasePack.zip\",\"...\"]\n";
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(prependPatch), true)), null);
+		assertTrue(applied.changed());
+		assertEquals("resourcePacks:[\"file/BasePack.zip\",\"file/PlayerPack.zip\"]\n", str(applied.mergedBytes()));
+
+		RevertResult reverted = ConfigMerger
+				.revert(MergeFormat.OPTIONS_TXT, applied.mergedBytes(), applied.nextReceipt());
+		assertTrue(reverted.changed());
+		assertEquals(initial, str(reverted.revertedBytes()));
+	}
+
+	@Test
+	void laterGroupSpliceComposesOntoEarlierGroupReplace() throws Exception {
+		String initial = "resourcePacks:[\"file/PlayerPack.zip\"]\n";
+		Layer mainReplace = new Layer(utf8("resourcePacks:[\"file/MainPack.zip\"]\n"), false);
+		Layer extraSplice = new Layer(utf8("resourcePacks:[\"...\",\"file/ExtraPack.zip\"]\n"), true);
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(mainReplace, extraSplice), null);
+		assertTrue(applied.changed());
+		assertEquals("resourcePacks:[\"file/MainPack.zip\",\"file/ExtraPack.zip\"]\n", str(applied.mergedBytes()));
 	}
 }

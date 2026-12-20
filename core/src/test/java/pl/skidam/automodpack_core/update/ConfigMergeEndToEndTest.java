@@ -66,10 +66,11 @@ class ConfigMergeEndToEndTest {
 		ClientStorage storage = ClientStorage.open(gameDir);
 
 		// Two co-selectable groups both merge options.txt (editable); main also merges iris.properties (editable) and fml.toml (enforced).
-		byte[] mainOptionsPatch = "resourcePacks:[\"file/PackA.zip\"]\n".getBytes(StandardCharsets.UTF_8);
-		byte[] visualsOptionsPatch = "resourcePacks:[\"file/PackB.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] mainOptionsPatch = "resourcePacks:[\"...\",\"file/PackA.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] visualsOptionsPatch = "resourcePacks:[\"...\",\"file/PackB.zip\"]\n".getBytes(StandardCharsets.UTF_8);
 		byte[] irisPatch = "shaderPack=Complementary.zip\nenableShaders=true\n".getBytes(StandardCharsets.UTF_8);
-		byte[] fmlPatch = "[dependencyOverrides]\nsable = [\"-littletiles\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] fmlPatch = "[dependencyOverrides]\nsable = [\"...\", \"-littletiles\"]\n"
+				.getBytes(StandardCharsets.UTF_8);
 
 		storeCas(storage, mainOptionsPatch);
 		storeCas(storage, visualsOptionsPatch);
@@ -177,9 +178,10 @@ class ConfigMergeEndToEndTest {
 		Files.writeString(gameDir.resolve("options.txt"), initial, StandardCharsets.UTF_8);
 
 		ClientStorage storage = ClientStorage.open(gameDir);
-		byte[] mainPatch = "fov:0.8\nresourcePacks:[\"file/MainPack.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] mainPatch = "fov:0.8\nresourcePacks:[\"...\",\"file/MainPack.zip\"]\n".getBytes(StandardCharsets.UTF_8);
 		// Named "alpha" (alphabetically before "main"), declared AFTER "main" so it layers on top of "main".
-		byte[] alphaPatch = "fov:0.9\nresourcePacks:[\"file/AlphaPack.zip\"]\n".getBytes(StandardCharsets.UTF_8);
+		byte[] alphaPatch = "fov:0.9\nresourcePacks:[\"...\",\"file/AlphaPack.zip\"]\n"
+				.getBytes(StandardCharsets.UTF_8);
 		storeCas(storage, mainPatch);
 		storeCas(storage, alphaPatch);
 
