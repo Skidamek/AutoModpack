@@ -151,6 +151,20 @@ public class HttpFileDownloader {
 			AttemptControl control,
 			Executor executor,
 			RangeState state) throws IOException, InterruptedException {
+		fetchRanges(source, file, fileSize, ranges, progressAction, control, executor, state, RANGE_PARALLELISM);
+	}
+
+	/** The same ranged fetch with a caller-chosen concurrency cap (bounded by {@link #RANGE_PARALLELISM} and {@link #MAX_PLATFORM_STREAMS}). */
+	public void fetchRanges(
+			DownloadSource source,
+			Path file,
+			long fileSize,
+			List<long[]> ranges,
+			IntConsumer progressAction,
+			AttemptControl control,
+			Executor executor,
+			RangeState state,
+			int maxParallelism) throws IOException, InterruptedException {
 		DownloadSource resolved = rangeSource(source, file, fileSize, control, state);
 		boolean count = state.needsCount();
 		int prefix = count ? COUNTED_PREFIX_BYTES : state.prefixLength();
@@ -166,7 +180,8 @@ public class HttpFileDownloader {
 				}
 			}, executor));
 		}
-		for (int i = 0; i < Math.min(RANGE_PARALLELISM, work.size()); i++) {
+		int workers = Math.min(Math.max(1, Math.min(maxParallelism, RANGE_PARALLELISM)), work.size());
+		for (int i = 0; i < workers; i++) {
 			runs.add(CompletableFuture.runAsync(() -> {
 				for (long[] range; (range = work.poll()) != null;) {
 					try {

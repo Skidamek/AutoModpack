@@ -747,6 +747,39 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		}
 	}
 
+	@Test
+	void aLargeNonDeltaPlatformObjectStripesOverFourMiBTilesWithOneCountedGet() throws Exception {
+		byte[] big = deterministic("striped-16m", (int) DownloadManager.PLATFORM_STRIPE_MIN_BYTES);
+		CONTENTS.put("striped-16m.bin", big);
+		DataRootResolver.Layout layout = layout();
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
+		DownloadManager manager = new DownloadManager(
+				big.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		manager.attachTransport(new FakeTransport(null));
+		List<DownloadSource> sources = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + "/ranges/striped-16m.bin",
+						DownloadSource.Provider.MODRINTH));
+		String sha1 = HashUtils.getHash(writeExpected("striped-16m.bin", big));
+		manager.enqueueOnly("striped-16m.bin", sha1, null, "mods", sources, big.length, null, () -> {}, category -> {});
+		manager.startQueued();
+		manager.joinAll();
+		manager.finish();
+		cache.close();
+		fileCache.close();
+		assertArrayEquals(big, Files.readAllBytes(layout.objectFile(sha1)));
+		assertEquals(
+				1L, RANGE_REQUESTS.stream().filter(DownloadManagerPlatformTest::isCountedByCdn).count(),
+				"striping must send exactly one counted plain GET: " + RANGE_REQUESTS);
+		assertEquals(
+				4L, RANGE_REQUESTS.stream().filter(range -> range != null).count(),
+				"16 MiB should stripe across four 4 MiB tiles: " + RANGE_REQUESTS);
+		assertTrue(
+				RANGE_REQUESTS.stream().filter(range -> range != null).allMatch(range -> !range.startsWith("bytes=0-")),
+				"no striped tile may start at byte 0: " + RANGE_REQUESTS);
+	}
+
 	private Path downloadWithBase(String name, String serverPath, byte[] base) throws Exception {
 		return downloadWithBase(name, serverPath, base, DownloadSource.Provider.MODRINTH);
 	}
