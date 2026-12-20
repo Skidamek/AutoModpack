@@ -30,4 +30,18 @@ public record ContentRange(long first, long last, long complete) {
 			throw new IOException("Unparseable Content-Range: " + header);
 		}
 	}
+
+	/**
+	 * RFC 9110 §14.4: validates that the parsed range belongs to an object of {@code expectedSize} (when known) and ends
+	 * at {@code expectedEndInclusive} (when bounded).
+	 */
+	public void requireExactBounds(long expectedEndInclusive, long expectedSize, String label) throws IOException {
+		if (expectedSize >= 0 && complete != expectedSize) {
+			throw new ObjectSizeMismatchException(complete, expectedSize, label);
+		}
+		if (expectedEndInclusive >= 0 && last != expectedEndInclusive) {
+			throw new IOException(
+					"HTTP 206 for " + label + " ends at byte " + last + ", not the requested " + expectedEndInclusive);
+		}
+	}
 }

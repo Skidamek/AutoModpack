@@ -188,6 +188,12 @@ public class HttpFileDownloader {
 		fetchRanges(source, file, fileSize, ranges, progressAction, control, executor, state, RANGE_PARALLELISM);
 	}
 
+	/** Callback invoked as soon as one {@code [start, endExclusive)} range finishes writing to disk. */
+	@FunctionalInterface
+	public interface RangeCompleteCallback {
+		void onComplete(long start, long endExclusive) throws IOException;
+	}
+
 	/** The same ranged fetch with a caller-chosen concurrency cap (bounded by {@link #RANGE_PARALLELISM} and {@link #MAX_PLATFORM_STREAMS}). */
 	public void fetchRanges(
 			DownloadSource source,
@@ -199,6 +205,25 @@ public class HttpFileDownloader {
 			Executor executor,
 			RangeState state,
 			int maxParallelism) throws IOException, InterruptedException {
+		fetchRanges(source, file, fileSize, ranges, progressAction, control, executor, state, maxParallelism, null);
+	}
+
+	/**
+	 * The same ranged fetch with an optional per-range completion callback so tile striping can commit finished tiles
+	 * immediately for crash/cancel resumability. Ranges starting at byte 0 with a staged prefix are reported only after
+	 * the counted byte-0 prefix is written to {@code file}.
+	 */
+	public void fetchRanges(
+			DownloadSource source,
+			Path file,
+			long fileSize,
+			List<long[]> ranges,
+			IntConsumer progressAction,
+			AttemptControl control,
+			Executor executor,
+			RangeState state,
+			int maxParallelism,
+			RangeCompleteCallback onRangeComplete) throws IOException, InterruptedException {
 		DownloadSource resolved = rangeSource(source, file, fileSize, control, state);
 		boolean count = state.needsCount();
 		int prefix = count ? COUNTED_PREFIX_BYTES : state.prefixLength();
@@ -220,6 +245,9 @@ public class HttpFileDownloader {
 				for (long[] range; (range = work.poll()) != null;) {
 					try {
 						pull(resolved, file, true, fileSize, range[0], range[1], progressAction, 0, control, state);
+						if (onRangeComplete != null && (prefix == 0 || range[0] >= prefix)) {
+							onRangeComplete.onComplete(range[0], range[1]);
+						}
 					} catch (IOException | InterruptedException e) {
 						work.clear();
 						throw new CompletionException(e);
@@ -269,7 +297,11 @@ public class HttpFileDownloader {
 			OutputStream staged = null;
 			try (InputStream rawIn = response.body()) {
 				int status = response.statusCode();
-				if (status != 200) throw HttpStatusException.of(status, false, retryAfterMillis(response.headers()));
+				if (status != 200) {
+					throw HttpStatusException.of(
+							status, false, NetworkTimings
+									.parseRetryAfterMillis(response.headers().firstValue("Retry-After").orElse(null)));
+				}
 				requireIdentityCoding(response.headers(), uri.getPath());
 				if (response.headers().firstValue("Content-Range").isPresent()) {
 					throw new IOException(
@@ -540,7 +572,9 @@ public class HttpFileDownloader {
 					rangeState.observeEtag(response.headers().firstValue("ETag").orElse(null), target.getFileName());
 				}
 			} else if (statusCode != 200) {
-				throw HttpStatusException.of(statusCode, rangeSent, retryAfterMillis(response.headers()));
+				throw HttpStatusException.of(
+						statusCode, rangeSent, NetworkTimings
+								.parseRetryAfterMillis(response.headers().firstValue("Retry-After").orElse(null)));
 			} else if (exactRange) {
 				throw new RangeIgnoredException(source.url());
 			} else if (offset > 0) {
@@ -615,19 +649,6 @@ public class HttpFileDownloader {
 		}
 	}
 
-	/** Seconds-form Retry-After clamped to NETWORK_TIMEOUT so a hostile header cannot park a worker; -1 when absent or unparseable. */
-	private static long retryAfterMillis(HttpHeaders headers) {
-		String raw = headers.firstValue("Retry-After").orElse(null);
-		if (raw == null || raw.isBlank()) return -1;
-		try {
-			long seconds = Long.parseLong(raw.trim());
-			if (seconds < 0) return -1;
-			return Math.min(seconds, NetworkTimings.NETWORK_TIMEOUT.toSeconds()) * 1000L;
-		} catch (NumberFormatException ignored) {
-			return -1;
-		}
-	}
-
 	/**
 	 * RFC 9110 §14.4: a 206 carries exactly the requested bytes of the expected object, in identity coding because that
 	 * is all a ranged request accepts. The start was already judged as the resume rule. A wrong total is a different
@@ -641,14 +662,7 @@ public class HttpFileDownloader {
 			long fileSize,
 			Path target) throws IOException {
 		requireIdentityCoding(headers, target.getFileName());
-		if (range.complete() != fileSize) {
-			throw new ObjectSizeMismatchException(range.complete(), fileSize, target.getFileName().toString());
-		}
-		if (range.last() != endExclusive - 1) {
-			throw new IOException(
-					"HTTP 206 for " + target.getFileName() + " ends at byte " + range.last() + ", not the requested "
-							+ (endExclusive - 1));
-		}
+		range.requireExactBounds(endExclusive - 1, fileSize, target.getFileName().toString());
 		long declared = headers.firstValueAsLong("Content-Length").orElse(-1);
 		if (declared >= 0 && declared != endExclusive - offset) {
 			throw new IOException(

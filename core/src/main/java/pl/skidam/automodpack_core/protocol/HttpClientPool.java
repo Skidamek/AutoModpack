@@ -217,15 +217,9 @@ public final class HttpClientPool {
 	 */
 	private static boolean waitOutRetryAfter(String retryAfter, long remainingNanos, CancelHandle cancel)
 			throws IOException {
-		if (retryAfter == null) return true;
-		long seconds;
-		try {
-			seconds = Long.parseLong(retryAfter.trim());
-		} catch (NumberFormatException unparsable) {
-			return true;
-		}
-		if (seconds <= 0) return true;
-		long waitNanos = Duration.ofSeconds(Math.min(seconds, NetworkTimings.NETWORK_TIMEOUT.toSeconds())).toNanos();
+		long retryMillis = NetworkTimings.parseRetryAfterMillis(retryAfter);
+		if (retryMillis <= 0) return true;
+		long waitNanos = TimeUnit.MILLISECONDS.toNanos(retryMillis);
 		if (waitNanos >= remainingNanos) return false;
 		if (cancel == null) {
 			try {

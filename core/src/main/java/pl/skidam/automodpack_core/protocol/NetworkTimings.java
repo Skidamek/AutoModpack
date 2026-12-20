@@ -126,4 +126,19 @@ public final class NetworkTimings {
 	public static final Duration ONECRL_REFRESH_WAIT = Duration.ofMinutes(2);
 	/** TLS session-cache lifetime, 30 minutes. */
 	public static final int TLS_SESSION_TIMEOUT_SECONDS = 1800;
+
+	/**
+	 * Seconds-form {@code Retry-After} clamped to {@link #NETWORK_TIMEOUT} so a hostile header cannot park a worker;
+	 * returns {@code -1} when absent, negative, date-form, or unparseable.
+	 */
+	public static long parseRetryAfterMillis(String headerValue) {
+		if (headerValue == null || headerValue.isBlank()) return -1;
+		try {
+			long seconds = Long.parseLong(headerValue.trim());
+			if (seconds < 0) return -1;
+			return Math.min(seconds, NETWORK_TIMEOUT.toSeconds()) * 1000L;
+		} catch (NumberFormatException ignored) {
+			return -1;
+		}
+	}
 }

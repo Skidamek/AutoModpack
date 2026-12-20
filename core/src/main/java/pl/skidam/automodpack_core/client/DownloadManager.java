@@ -564,10 +564,13 @@ public class DownloadManager implements DownloadView {
 		try {
 			httpDownloader.fetchRanges(
 					source, PartialResume.dataFile(partial), task.fileSize, halfOpen, sampler.progressHook(), control,
-					downloadExecutor, rangeState, PLATFORM_STRIPE_WORKERS);
-			for (long tile = 0; tile < task.fileSize; tile += NetUtils.WIRE_CHUNK_BYTES) {
-				PartialResume.commit(partial, tile, task.fileSize);
-			}
+					downloadExecutor, rangeState, PLATFORM_STRIPE_WORKERS, (start, endExclusive) -> {
+						if (start % NetUtils.WIRE_CHUNK_BYTES == 0) {
+							PartialResume.commit(partial, start, task.fileSize);
+						}
+					});
+			// Tile 0 may have had byte 0 staged by the counted GET and written at the end of fetchRanges; commit it now.
+			PartialResume.commit(partial, 0, task.fileSize);
 			// Multi-tile writes are out of order, so ObjectBatch hashes the assembled file from disk.
 			task.verifiedSha1 = null;
 		} catch (RangeIgnoredException ignored) {

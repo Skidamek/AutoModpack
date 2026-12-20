@@ -61,7 +61,7 @@ class Connection implements AutoCloseable {
 			String contentEncoding,
 			String location,
 			String etag,
-			Long retryAfterSeconds,
+			long retryAfterMillis,
 			boolean connectionClose,
 			boolean chunked,
 			WireCodec transferCoding) {}
@@ -523,16 +523,12 @@ class Connection implements AutoCloseable {
 				throw new IOException("HTTP 206 without Content-Length");
 			}
 			ContentRange range = PartialResume.requireResumeRange(head.status(), head.contentRange(), take.offset());
-			if (take.expectedSize() >= 0 && range.complete() != take.expectedSize()) {
+			try {
+				range.requireExactBounds(take.endInclusive(), take.expectedSize(), request.originPath);
+			} catch (ObjectSizeMismatchException mismatch) {
 				discardBody(head);
-				request.future.completeExceptionally(
-						new ObjectSizeMismatchException(range.complete(), take.expectedSize(), request.originPath));
+				request.future.completeExceptionally(mismatch);
 				return;
-			}
-			if (take.endInclusive() >= 0 && range.last() != take.endInclusive()) {
-				throw new IOException(
-						"HTTP 206 for " + request.originPath + " ends at byte " + range.last() + ", not the requested "
-								+ take.endInclusive());
 			}
 		} else if (sliceBytes >= 0) {
 			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
@@ -610,11 +606,6 @@ class Connection implements AutoCloseable {
 		codings.answer(head.transferCoding() != null, WireCodec.responseCoding(head.contentEncoding()) != null);
 	}
 
-	private static long retryAfterMillis(ResponseHead head) {
-		return head.retryAfterSeconds() == null ? -1
-				: Math.min(Math.max(head.retryAfterSeconds(), 0), NetworkTimings.NETWORK_TIMEOUT.toSeconds()) * 1000L;
-	}
-
 	private static String documentHeaders(DocumentConditional conditional) {
 		String ifNoneMatch = conditional == null ? null : conditional.ifNoneMatchValue();
 		return ifNoneMatch == null ? CODINGS_OFFER : "If-None-Match: " + ifNoneMatch + "\r\n" + CODINGS_OFFER;
@@ -652,7 +643,7 @@ class Connection implements AutoCloseable {
 	/** The status verdict; a 401 to a head the writer sent without the withheld secret names why instead of reading as a refused secret. */
 	private static HttpStatusException statusFailure(Pending<?> request, ResponseHead head, boolean rangeSent) {
 		if (head.status() == 401 && request.secretWithheld) return HttpStatusException.secretWithheld();
-		return HttpStatusException.of(head.status(), rangeSent, retryAfterMillis(head));
+		return HttpStatusException.of(head.status(), rangeSent, head.retryAfterMillis());
 	}
 
 	private static boolean isRedirect(ResponseHead head) {
@@ -695,20 +686,12 @@ class Connection implements AutoCloseable {
 		String contentLengthValue = head.headerValue("content-length");
 		Long contentLength = contentLengthValue == null ? null : parseContentLength(contentLengthValue);
 		String connection = head.headerValue("connection");
-		String retryAfter = head.headerValue("retry-after");
-		Long retryAfterSeconds = null;
-		if (retryAfter != null) {
-			try {
-				retryAfterSeconds = Long.parseLong(retryAfter.trim());
-			} catch (NumberFormatException unparseable) {
-				retryAfterSeconds = null; // date-form and garbage parse as absent: the ladder's default delay covers them
-			}
-		}
+		long retryAfterMillis = NetworkTimings.parseRetryAfterMillis(head.headerValue("retry-after"));
 		boolean http10 = head.http10();
 		Framing framing = framing(head.headerValue("transfer-encoding"), http10);
 		return new ResponseHead(
 				head.status(), contentLength, head.headerValue("content-range"), head.headerValue("content-encoding"),
-				head.headerValue("location"), head.headerValue("etag"), retryAfterSeconds,
+				head.headerValue("location"), head.headerValue("etag"), retryAfterMillis,
 				http10 || hasConnectionToken(connection, "close"), framing.chunked(), framing.coding());
 	}
 
