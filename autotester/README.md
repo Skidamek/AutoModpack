@@ -23,6 +23,8 @@ Scenarios in the `ui` and `atlas` groups, and all Minecraft `26.4+` targets (`Ta
 
 On Linux, `LocalClient` wraps rendered launches automatically in `xvfb-run -n <free-display> -s "-screen 0 <W>x<H>x24"` (falling back to `gamescope --backend headless`). Run `autotester run` directly without an outer `xvfb-run` wrapper; an outer `xvfb-run -a` races when `--jobs` is greater than 1.
 
+Mesa EGL drivers are also required (`libegl1` and `libegl-mesa0` on Ubuntu 24.04). With `SDL_VIDEO_FORCE_EGL=1`, Minecraft 26.4+ uses EGL instead of GLX; Mesa 25.2's llvmpipe advertises sRGB GLX support without offering an sRGB GLX config, which otherwise fails with `Couldn't find matching GLX visual`.
+
 Passing cases prune `server/` and `clients/` by default (`prunePassed: true` in `settings.yaml`). Pass `--keep-out` when you need to inspect captured screenshots:
 
 ```bash

@@ -96,10 +96,14 @@ jobs:
         with:
           name: ingame-jars
           path: merged
+      - name: Install Xvfb and Mesa EGL
+        # Ubuntu 24.04's Mesa 25.2 llvmpipe advertises sRGB GLX support without offering an sRGB GLX config, so 26.4's SDL finds no visual; EGL avoids that.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb libgl1-mesa-dri libegl-mesa0 libegl1
       - name: Run autotest
         env:
           SCENARIO: ${{ inputs.scenario }}
           TARGET: ${{ matrix.target }}
+          SDL_VIDEO_FORCE_EGL: "1"
         run: |
           args=(--target "$TARGET" --provider local)
           if [ -n "$SCENARIO" ]; then args+=(--scenario "$SCENARIO"); fi
