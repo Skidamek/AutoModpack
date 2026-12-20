@@ -179,7 +179,7 @@ public final class BootRecovery {
 				target, ExistingMods.NONE, pending.plan(), null,
 				"Mutable inputs changed the pending update outcome; a new review is required",
 				PrismMeta::isVersionResolvable);
-		plans.preparePlanObjects(rebuilt.plan(), target.flatTarget());
+		plans.preparePlanObjects(rebuilt.plan(), target.flatTarget(), rebuilt.mergeResolution());
 		// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
 		return plans.transaction(rebuilt, target, pending.stateKind);
 	}

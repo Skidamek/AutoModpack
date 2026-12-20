@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -224,6 +225,43 @@ class ConfigMergeEndToEndTest {
 				Files.readString(gameDir.resolve("options.txt"), StandardCharsets.UTF_8));
 	}
 
+	@Test
+	void resolveUpdateStaysPureUntilMaterializedToCas(@TempDir Path tempDir) throws Exception {
+		Path gameDir = tempDir.resolve("client-pure");
+		Files.createDirectories(gameDir);
+		Files.writeString(gameDir.resolve("options.txt"), "lang:en_us\nfov:0.5\n", StandardCharsets.UTF_8);
+
+		ClientStorage storage = ClientStorage.open(gameDir);
+		byte[] patch = "fov:0.8\n".getBytes(StandardCharsets.UTF_8);
+		storeCas(storage, patch);
+
+		String packId = ModpackId.generate();
+		GroupManifest manifest = new GroupManifest(
+				packId, "Pure Pack", "5.0.0", "fabric", "0.16.0", "1.21.1", Map.of(),
+				Map.of(
+						"main",
+						new GroupManifest.Group(
+								"Main", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+								Map.of("options.txt", groupFile(patch, true, true)))));
+		PackDocument doc = new PackDocument(
+				manifest, ContentTree.fromManifest(manifest).token(), GenerationStore.policySha1(manifest),
+				Instant.parse("2026-12-20T00:00:00Z"),
+				OwnershipLedger.materialize(OwnershipLedger.empty(packId), manifest), "");
+		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(doc, ClientPlatform.LINUX);
+
+		ClientMergeResolver.Resolution resolution = ClientMergeResolver
+				.resolveUpdate(storage, target.flatTarget(), null);
+		ClientMergeResolver.ResolvedEdit edit = resolution.edits().get("options.txt");
+		assertEquals(ClientMergeResolver.Action.INSTALL, edit.action());
+		assertTrue(resolution.hasDerivedObject(edit.sha1()));
+		assertFalse(
+				Files.exists(storage.objectFile(edit.sha1())),
+				"planning/preview must not write derived merged bytes to CAS before commit");
+
+		ClientMergeResolver.materializeToCas(storage, resolution);
+		assertTrue(Files.isRegularFile(storage.objectFile(edit.sha1())));
+	}
+
 	private static void storeCas(ClientStorage storage, byte[] bytes) throws Exception {
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
 	}
@@ -237,8 +275,9 @@ class ConfigMergeEndToEndTest {
 				.plan(storage, target, storage.clientConfig().current());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		ClientMergeResolver.Resolution merges = ClientMergeResolver
-				.resolveUpdate(storage, target.flatTarget(), observed.installed(), true);
+				.resolveUpdate(storage, target.flatTarget(), observed.installed());
 		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE, merges.edits()));
+		ClientMergeResolver.materializeToCas(storage, merges);
 		UpdateTransaction tx = UpdateTransaction.create(
 				plan, target, observed.overlay().digest(),
 				new PlannedAgainst(
@@ -255,8 +294,9 @@ class ConfigMergeEndToEndTest {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.removal(storage, storage.clientConfig().current());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
-		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolveRemoval(storage, observed.installed(), true);
+		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolveRemoval(storage, observed.installed());
 		UpdatePlan plan = UpdatePlanner.planRemoval(observed.removalInput(merges.edits()));
+		ClientMergeResolver.materializeToCas(storage, merges);
 		ModpackJsons.ModpackContentFields installed = observed.installed();
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
 		UpdateTransaction tx = UpdateTransaction.createRemoval(

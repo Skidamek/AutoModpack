@@ -136,7 +136,7 @@ final class ApplyPlan {
 			ClientGenerationDiff.Result observed,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver
-				.resolveUpdate(storage, target.flatTarget(), observed.installed(), true);
+				.resolveUpdate(storage, target.flatTarget(), observed.installed());
 		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(localMods, mergeResolution.edits()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
@@ -163,7 +163,7 @@ final class ApplyPlan {
 		}
 		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
 		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver
-				.resolveRemoval(storage, reconciled.installed(), true);
+				.resolveRemoval(storage, reconciled.installed());
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(mergeResolution.edits()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
@@ -228,12 +228,18 @@ final class ApplyPlan {
 	}
 
 	/** The switch/timeline prebuild: every planned destination's object must already be in CAS or a verified live source. */
-	void preparePlanObjects(UpdatePlan plan, ModpackJsons.ModpackContentFields targetManifest) throws IOException {
+	void preparePlanObjects(
+			UpdatePlan plan,
+			ModpackJsons.ModpackContentFields targetManifest,
+			ClientMergeResolver.Resolution mergeResolution) throws IOException {
 		FileCache cache = storage.identity().files;
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = null;
 		for (UpdatePlan.FileEdit operation : plan.files()) {
 			if (!operation.hasWork() || operation.landed() || operation.after() == null) continue;
+			if (mergeResolution != null && mergeResolution.hasDerivedObject(operation.expectedHash())) {
+				continue;
+			}
 			Path storeFile = storage.objectFile(operation.expectedHash());
 			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache)) {
 				continue;
@@ -300,7 +306,9 @@ final class ApplyPlan {
 				.of(transactionOf(rebuilt, remove, storage.overlayDigest(rebuilt.installed().modpackId)));
 	}
 
-	UpdateCommit.Built transaction(PreparedPlan update, SelectedModpackTarget target, String stateKind) {
+	UpdateCommit.Built transaction(PreparedPlan update, SelectedModpackTarget target, String stateKind)
+			throws IOException {
+		ClientMergeResolver.materializeToCas(storage, update.mergeResolution());
 		UpdateTransaction transaction = UpdateTransaction
 				.create(update.plan(), target, update.overlayDigest(), update.plannedAgainst());
 		transaction.stateKind = stateKind == null ? "" : stateKind;
@@ -348,7 +356,8 @@ final class ApplyPlan {
 		return GroupSelection.removal(intent, new TreeSet<>(selected), new TreeSet<>(stale));
 	}
 
-	static UpdateTransaction transactionOf(Removal preparation, boolean removal, String overlayDigest) {
+	UpdateTransaction transactionOf(Removal preparation, boolean removal, String overlayDigest) throws IOException {
+		ClientMergeResolver.materializeToCas(storage, preparation.mergeResolution());
 		UpdateTransaction transaction = removal
 				? UpdateTransaction.createRemoval(
 						preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,

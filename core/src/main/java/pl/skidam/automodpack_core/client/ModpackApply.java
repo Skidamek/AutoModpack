@@ -289,7 +289,9 @@ public final class ModpackApply implements AutoCloseable {
 			String modpackName) throws Exception {
 		ApplyPlan.PreparedPlan observed = plans
 				.observe(target, localMods, acquire, playerFacing, PrismMeta::isVersionResolvable);
-		if (acquire && prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
+		if (acquire && prepareObjects) {
+			plans.preparePlanObjects(observed.plan(), target.flatTarget(), observed.mergeResolution());
+		}
 		InstallKind kind = installKind;
 		if (kind == null) {
 			kind = new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId())
@@ -555,8 +557,7 @@ public final class ModpackApply implements AutoCloseable {
 				.run(
 						new UpdateCommit.Fresh(
 								() -> UpdateCommit.Built.of(
-										ApplyPlan
-												.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
+										plans.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
 								plan.removal.plannedAgainst().supersedes(),
 								cause -> rebuildRemoval(plan, remove, cause)))
 				.requireApplied();
@@ -622,7 +623,9 @@ public final class ModpackApply implements AutoCloseable {
 
 	private UpdateCommit.Built commitPlanObjects(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
 		// A retried commit re-reads the journal on purpose: the plan's ownership proofs ride on the ledger it recorded.
-		if (!plan.objectsPrepared) plans.preparePlanObjects(update.plan(), plan.target.flatTarget());
+		if (!plan.objectsPrepared) {
+			plans.preparePlanObjects(update.plan(), plan.target.flatTarget(), update.mergeResolution());
+		}
 		plan.touchedStandardEarlyServiceMod = plans.touchesStandardEarlyServiceMod(update.plan());
 		return plans.transaction(update, plan.target, plan.mode == UpdatePreview.Mode.ROLLBACK ? "ROLLBACK" : "");
 	}

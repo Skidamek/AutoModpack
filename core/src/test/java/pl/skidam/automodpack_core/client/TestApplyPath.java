@@ -38,7 +38,9 @@ final class TestApplyPath {
 			BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null);
 		ApplyPlan.PreparedPlan observed = plans.observe(target, mods, false, false, launcherVersionKnown);
-		if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
+		if (prepareObjects) {
+			plans.preparePlanObjects(observed.plan(), target.flatTarget(), observed.mergeResolution());
+		}
 		return observed;
 	}
 
@@ -68,7 +70,8 @@ final class TestApplyPath {
 			String loaderType,
 			FileCache cache,
 			boolean removal) throws Exception {
-		ApplyPlan.Removal prepared = removal(storage, loader, loaderType, cache);
-		return ApplyPlan.transactionOf(prepared, removal, storage.overlayDigest(prepared.installed().modpackId));
+		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null);
+		ApplyPlan.Removal prepared = plans.prepareRemoval();
+		return plans.transactionOf(prepared, removal, storage.overlayDigest(prepared.installed().modpackId));
 	}
 }

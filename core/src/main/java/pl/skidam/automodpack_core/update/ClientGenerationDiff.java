@@ -652,7 +652,7 @@ public final class ClientGenerationDiff {
 		}
 		Verdict verdict = projectionPresent ? evaluate(active, target, files, projection) : Verdict.UPDATE;
 		if (verdict == Verdict.CURRENT
-				&& ClientMergeResolver.resolveUpdate(storage, target, installed, false).hasFileChanges()) {
+				&& ClientMergeResolver.resolveUpdate(storage, target, installed).hasFileChanges()) {
 			verdict = Verdict.UPDATE;
 		}
 		boolean projectionChanged = verdict == Verdict.UPDATE && tokenMatches(installed, target);

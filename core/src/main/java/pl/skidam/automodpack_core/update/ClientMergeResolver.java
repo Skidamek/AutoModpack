@@ -33,15 +33,20 @@ public final class ClientMergeResolver {
 	}
 
 	/** Resolved {@code GAME_DIR} action for one merged or reverted logical path. */
-	public record ResolvedEdit(Action action, String sha1, long size) {
-		public static final ResolvedEdit NOOP = new ResolvedEdit(Action.NOOP, null, -1);
+	public record ResolvedEdit(Action action, String sha1, long size, byte[] content) {
+		public static final ResolvedEdit NOOP = new ResolvedEdit(Action.NOOP, null, -1, null);
 
 		public static ResolvedEdit install(String sha1, long size) {
-			return new ResolvedEdit(Action.INSTALL, Objects.requireNonNull(sha1, "sha1"), size);
+			return new ResolvedEdit(Action.INSTALL, Objects.requireNonNull(sha1, "sha1"), size, null);
+		}
+
+		public static ResolvedEdit install(String sha1, byte[] content) {
+			Objects.requireNonNull(content, "content");
+			return new ResolvedEdit(Action.INSTALL, Objects.requireNonNull(sha1, "sha1"), content.length, content);
 		}
 
 		public static ResolvedEdit delete() {
-			return new ResolvedEdit(Action.DELETE, null, -1);
+			return new ResolvedEdit(Action.DELETE, null, -1, null);
 		}
 	}
 
@@ -58,18 +63,28 @@ public final class ClientMergeResolver {
 			}
 			return false;
 		}
+
+		/** Whether {@code sha1} is a derived merged/reverted payload held in memory awaiting commit materialization. */
+		public boolean hasDerivedObject(String sha1) {
+			if (sha1 == null) return false;
+			for (ResolvedEdit edit : edits.values()) {
+				if (edit.action() == Action.INSTALL && edit.content() != null && sha1.equalsIgnoreCase(edit.sha1())) {
+					return true;
+				}
+			}
+			return false;
+		}
 	}
 
 	/**
 	 * Resolves all {@code merge} items in {@code targetManifest} and reverts any previously merged paths from
-	 * {@code installedManifest} that are no longer merged. When {@code materializeToCas} is true, changed merged
-	 * outputs are stored into CAS so {@link UpdateCommit} can publish them atomically.
+	 * {@code installedManifest} that are no longer merged. Pure with respect to CAS: call
+	 * {@link #materializeToCas(ClientStorage, Resolution)} only when committing a confirmed transaction.
 	 */
 	public static Resolution resolveUpdate(
 			ClientStorage storage,
 			ModpackJsons.ModpackContentFields targetManifest,
-			ModpackJsons.ModpackContentFields installedManifest,
-			boolean materializeToCas) throws IOException {
+			ModpackJsons.ModpackContentFields installedManifest) throws IOException {
 		if (targetManifest == null) return Resolution.EMPTY;
 		String targetPackId = targetManifest.modpackId;
 		String installedPackId = installedManifest == null ? null : installedManifest.modpackId;
@@ -110,7 +125,7 @@ public final class ClientMergeResolver {
 				} else if (reverted.deleteFile()) {
 					edits.put(path, ResolvedEdit.delete());
 				} else if (reverted.changed()) {
-					edits.put(path, storeIfRequested(storage, reverted.revertedBytes(), materializeToCas));
+					edits.put(path, resolvedInstall(reverted.revertedBytes()));
 				} else {
 					edits.put(path, ResolvedEdit.NOOP);
 				}
@@ -146,7 +161,7 @@ public final class ClientMergeResolver {
 				if (diskBytes != null && Arrays.equals(diskBytes, applied.mergedBytes())) {
 					edits.put(path, ResolvedEdit.NOOP);
 				} else {
-					edits.put(path, storeIfRequested(storage, applied.mergedBytes(), materializeToCas));
+					edits.put(path, resolvedInstall(applied.mergedBytes()));
 				}
 			} else {
 				edits.put(path, ResolvedEdit.NOOP);
@@ -157,10 +172,8 @@ public final class ClientMergeResolver {
 	}
 
 	/** Resolves revert edits for all merged configs owned by {@code installedManifest} during removal/deactivation. */
-	public static Resolution resolveRemoval(
-			ClientStorage storage,
-			ModpackJsons.ModpackContentFields installedManifest,
-			boolean materializeToCas) throws IOException {
+	public static Resolution resolveRemoval(ClientStorage storage, ModpackJsons.ModpackContentFields installedManifest)
+			throws IOException {
 		if (installedManifest == null || installedManifest.modpackId == null || installedManifest.modpackId.isBlank()) {
 			return Resolution.EMPTY;
 		}
@@ -180,12 +193,22 @@ public final class ClientMergeResolver {
 			if (reverted.deleteFile()) {
 				edits.put(path, ResolvedEdit.delete());
 			} else if (reverted.changed()) {
-				edits.put(path, storeIfRequested(storage, reverted.revertedBytes(), materializeToCas));
+				edits.put(path, resolvedInstall(reverted.revertedBytes()));
 			} else {
 				edits.put(path, ResolvedEdit.NOOP);
 			}
 		}
 		return new Resolution(edits, Map.of(), removals);
+	}
+
+	/** Stores every derived merged/reverted payload in {@code resolution} into CAS right before {@link UpdateCommit}. */
+	public static void materializeToCas(ClientStorage storage, Resolution resolution) throws IOException {
+		if (resolution == null || resolution.edits().isEmpty()) return;
+		for (ResolvedEdit edit : resolution.edits().values()) {
+			if (edit.action() == Action.INSTALL && edit.content() != null) {
+				ClientObjectStore.storeObject(storage, edit.sha1(), edit.content());
+			}
+		}
 	}
 
 	private static List<ConfigMerger.Layer> readPatchLayers(
@@ -208,12 +231,7 @@ public final class ClientMergeResolver {
 		return Files.readAllBytes(live);
 	}
 
-	private static ResolvedEdit storeIfRequested(ClientStorage storage, byte[] bytes, boolean materializeToCas)
-			throws IOException {
-		String sha1 = HashUtils.sha1(bytes);
-		if (materializeToCas) {
-			ClientObjectStore.storeObject(storage, sha1, bytes);
-		}
-		return ResolvedEdit.install(sha1, bytes.length);
+	private static ResolvedEdit resolvedInstall(byte[] bytes) {
+		return ResolvedEdit.install(HashUtils.sha1(bytes), bytes);
 	}
 }
