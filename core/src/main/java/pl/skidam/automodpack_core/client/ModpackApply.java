@@ -719,6 +719,11 @@ public final class ModpackApply implements AutoCloseable {
 		long start = System.currentTimeMillis();
 		long totalBytes = remainingBytes(missing);
 		FetchManager fetchManager = sourceFetch(missing);
+		// Wait for the batched Modrinth/CurseForge lookup on every acquisition path (including first-install preacquire
+		// and preload) so platform-listed mods download from MR/CF for author credit and export-http never 404s.
+		if (fetchManager.totalFiles() > 0 && !fetchManager.isComplete() && !fetchManager.isCancelled()) {
+			fetchManager.fetch();
+		}
 		try {
 			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache)) {
 				throw new IOException("One or more selected modpack objects could not be acquired");
@@ -755,14 +760,10 @@ public final class ModpackApply implements AutoCloseable {
 		}
 
 		LOGGER.info("In queue left {} files to download ({})", files.size(), ByteFormat.formatSize(totalBytes));
-		if (fetchManager.totalFiles() > 0) {
-			if (fetchManager.isComplete()) {
-				LOGGER.info(
-						"Third-party sources ready ({} of {} files matched)", fetchManager.resolvedFiles(),
-						fetchManager.totalFiles());
-			} else {
-				LOGGER.info("Downloading from the AutoModpack host without waiting for CurseForge/Modrinth lookup");
-			}
+		if (fetchManager.totalFiles() > 0 && fetchManager.isComplete()) {
+			LOGGER.info(
+					"Third-party sources ready ({} of {} files matched)", fetchManager.resolvedFiles(),
+					fetchManager.totalFiles());
 		}
 
 		DownloadManager manager = new DownloadManager(

@@ -435,7 +435,13 @@ public class HttpFileDownloader {
 				}
 				DownloadSource resolved = new DownloadSource(
 						redirectTarget(uri, response).toString(), source.provider());
-				if (state != null) state.rememberResolvedSource(resolved);
+				if (state != null) {
+					state.rememberResolvedSource(resolved);
+					// edge.forgecdn.net is CurseForge's x-api-key attribution/redirect endpoint; resolving the 302
+					// with a plain non-ranged GET already counts the download, so no second aborted GET is needed on
+					// mediafilez.forgecdn.net.
+					state.markCounted();
+				}
 				return resolved;
 			}
 		} finally {
