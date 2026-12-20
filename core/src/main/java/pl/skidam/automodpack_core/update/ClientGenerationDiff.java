@@ -106,6 +106,8 @@ public final class ClientGenerationDiff {
 		public Set<String> unresolved() {
 			Set<String> hashes = new TreeSet<>(missing);
 			hashes.addAll(corrupt);
+			hashes.addAll(sources.keySet());
+			hashes.removeAll(present);
 			return hashes;
 		}
 
@@ -117,7 +119,9 @@ public final class ClientGenerationDiff {
 			missing.removeAll(verified);
 			Set<String> corrupt = new TreeSet<>(this.corrupt);
 			corrupt.removeAll(verified);
-			return new ObjectCensus(targetHashes, present, corrupt, missing, sources, items, fetchItems);
+			Map<String, List<Path>> remainingSources = new LinkedHashMap<>(this.sources);
+			remainingSources.keySet().removeAll(verified);
+			return new ObjectCensus(targetHashes, present, corrupt, missing, remainingSources, items, fetchItems);
 		}
 	}
 
@@ -356,8 +360,13 @@ public final class ClientGenerationDiff {
 
 	/** A projection path that is OS or file-browser litter rather than pack content. */
 	private static boolean isJunk(String relativePath) {
-		String name = relativePath.substring(relativePath.lastIndexOf('/') + 1);
-		return JUNK_NAMES.contains(name.toLowerCase(Locale.ROOT)) || name.startsWith("._") || name.startsWith(".nfs");
+		return isJunkFileName(relativePath.substring(relativePath.lastIndexOf('/') + 1));
+	}
+
+	static boolean isJunkFileName(String name) {
+		if (name == null) return false;
+		String lower = name.toLowerCase(Locale.ROOT);
+		return JUNK_NAMES.contains(lower) || lower.startsWith("._") || lower.startsWith(".nfs");
 	}
 
 	static Map<String, FileState> readProjection(
@@ -790,7 +799,7 @@ public final class ClientGenerationDiff {
 		return new ObjectCensus(targetHashes, present, corrupt, missing, sources, items, fetchItems);
 	}
 
-	static List<Path> candidatePaths(
+	public static List<Path> candidatePaths(
 			ClientStorage storage,
 			ModpackJsons.ModpackContentFields.ModpackContentItem item,
 			PendingUpdateView pending) {

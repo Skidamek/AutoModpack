@@ -33,7 +33,6 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
-import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
@@ -860,67 +859,51 @@ public final class UpdateCommit {
 	/** Repair relinks only the projection paths the findings named, instead of converging onto a whole generation. */
 	private StageResult applyRepairProjection(UpdateTransaction transaction, AtomicReference<FileEdit> current)
 			throws IOException {
-		List<Lock> locks = new ArrayList<>();
-		// The same projection root the offline analysis inspected: active/ is the only projection directory.
 		Path projectionRoot = storage.activeDirectory();
 		List<FileEdit> operations = transaction.plan()
 				.files()
 				.stream()
 				.filter(operation -> operation.root() == Root.PROJECTION && operation.hasWork() && !operation.landed())
 				.toList();
+		List<ActiveProjection.TargetedEdit> edits = new ArrayList<>(operations.size());
+		Map<Path, FileEdit> operationsByTarget = new LinkedHashMap<>(operations.size());
 		for (FileEdit operation : operations) {
 			current.set(operation);
-			Path target = proofs.under(Root.PROJECTION, projectionRoot)
-					.resolve(
-							UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()),
-							"Operation target");
-			try {
-				if (inFlight(target, operation) == InFlight.DESTINATION) continue;
-				String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-				if (operation.operation() == OperationType.DELETE) {
-					probe.beforeWrite(target);
-					boolean removed = ImmutableFiles.deleteIfExists(target);
-					if (removed) {
-						FileTrees.pruneEmptyAncestors(target, projectionRoot);
-						Path parent = target.getParent();
-						if (parent != null && Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
-							FileTrees.forceDirectory(parent);
-						}
-						proofs.removed(Root.PROJECTION, target);
-						probe.afterRemoval(target);
-						if (ModpackPathPolicy.isModPath(path)) scannedChanges.add("deleted " + path);
+			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
+			Path target = proofs.under(Root.PROJECTION, projectionRoot).resolve(path, "Operation target");
+			if (inFlight(target, operation) == InFlight.DESTINATION) continue;
+			ActiveProjection.Row row = operation.operation() == OperationType.DELETE ? null
+					: new ActiveProjection.Row(path, operation.expectedHash(), operation.expectedSize());
+			edits.add(new ActiveProjection.TargetedEdit(path, target, row));
+			operationsByTarget.put(target, operation);
+		}
+		ActiveProjection.Result result = new ActiveProjection(storage, fileCache, validatedSources)
+				.applyTargeted(edits, new ActiveProjection.TargetedHooks() {
+					@Override
+					public void beforeEdit(ActiveProjection.TargetedEdit edit) {
+						current.set(operationsByTarget.get(edit.destination()));
 					}
-					continue;
-				}
-				Path object = storage.objectFile(operation.expectedHash());
-				if (!FileIntegrity
-						.matchesNamed(object, operation.expectedSize(), operation.expectedHash(), fileCache)) {
-					throw new IOException("Required CAS object is missing or corrupt: " + operation.expectedHash());
-				}
-				probe.beforeWrite(target);
-				boolean written = VerifiedFileTransfer
-						.publish(
-								VerifiedFileTransfer.Request
-										.of(
-												object, target, operation.expectedSize(), operation.expectedHash(),
-												VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
-												VerifiedFileTransfer.Protection.IMMUTABLE)
-										.cache(fileCache)
-										.sources(validatedSources)
-										.objectPath(storage::objectFile))
-						.changed();
-				if (written) {
-					Path parent = target.getParent();
-					if (parent != null) FileTrees.forceDirectory(parent);
-					fileCache.overwriteCache(target, operation.expectedHash());
-					if (ModpackPathPolicy.isModPath(path)) scannedChanges.add("wrote " + path);
-				}
-			} catch (IOException e) {
-				long required = operation.operation() == OperationType.DELETE ? 0
-						: Math.max(0, operation.expectedSize());
-				if (!StorageConditions.isLockFailure(e, required)) throw StorageConditions.classified(e, required);
-				locks.add(new Lock(operation, target, e));
-			}
+
+					@Override
+					public void beforeWrite(Path target) throws IOException {
+						probe.beforeWrite(target);
+					}
+
+					@Override
+					public void afterRemoval(ActiveProjection.TargetedEdit edit) throws IOException {
+						proofs.removed(Root.PROJECTION, edit.destination());
+						probe.afterRemoval(edit.destination());
+						if (ModpackPathPolicy.isModPath(edit.path())) scannedChanges.add("deleted " + edit.path());
+					}
+
+					@Override
+					public void afterInstall(ActiveProjection.TargetedEdit edit) {
+						if (ModpackPathPolicy.isModPath(edit.path())) scannedChanges.add("wrote " + edit.path());
+					}
+				});
+		List<Lock> locks = new ArrayList<>(result.held().size());
+		for (ActiveProjection.Held held : result.held()) {
+			locks.add(new Lock(operationsByTarget.get(held.path()), held.path(), held.cause()));
 		}
 		return new StageResult(List.copyOf(locks), completedRows(operations, locks));
 	}

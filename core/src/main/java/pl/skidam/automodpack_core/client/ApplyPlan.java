@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,7 +28,6 @@ import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupSelection;
-import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
@@ -239,19 +237,7 @@ final class ApplyPlan {
 			}
 			var item = itemsByHash.get(operation.expectedHash().toLowerCase(Locale.ROOT));
 			if (item == null) throw new IOException("Planned CAS object is unavailable: " + operation.expectedHash());
-			List<Path> candidates = new ArrayList<>(
-					List.of(storage.activePath(item.file), storage.gamePath(item.file)));
-			UpdateTransaction transaction = pending.pending();
-			if (transaction != null && transaction.plan().files() != null) {
-				String relative = LogicalPath.normalize(item.file);
-				for (UpdatePlan.FileEdit projected : transaction.plan().files()) {
-					if (projected != null && projected.root() == UpdatePlan.Root.PROJECTION && projected.after() != null
-							&& HashUtils.isSha1(projected.expectedHash())
-							&& relative.equals(LogicalPath.normalize(projected.relativePath()))) {
-						candidates.add(storage.objectFile(projected.expectedHash()));
-					}
-				}
-			}
+			List<Path> candidates = ClientGenerationDiff.candidatePaths(storage, item, pending);
 			if (ClientObjectStore
 					.acquireVerified(
 							storeFile, operation.expectedHash(), operation.expectedSize(), candidates, cache,

@@ -5,6 +5,7 @@ import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -13,7 +14,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -58,8 +58,6 @@ final class ActiveProjection {
 	private static final int INSTALL_WORKERS = 2;
 	// A pool costs more than it saves on the routine one-mod change.
 	private static final int PARALLEL_INSTALL_MIN_ROWS = 8;
-	private static final Set<String> JUNK_NAMES = Set
-			.of(".ds_store", "thumbs.db", "ehthumbs.db", "ehthumbs_vista.db", "desktop.ini", ".directory");
 
 	/** One file of the target tree: the CAS object to link and the path it takes. */
 	record Row(String path, String sha1, long size) {
@@ -81,6 +79,106 @@ final class ActiveProjection {
 
 		boolean converged() {
 			return held.isEmpty();
+		}
+	}
+
+	/** One targeted repair edit on {@code active/}: a delete ({@code row == null}) or an install ({@code row != null}). */
+	record TargetedEdit(String path, Path destination, Row row) {}
+
+	/** Callbacks for {@link #applyTargeted} so repair records proofs, probes, and scanned-mod changes. */
+	interface TargetedHooks {
+		default void beforeEdit(TargetedEdit edit) {}
+
+		default void beforeWrite(Path target) throws IOException {}
+
+		default void afterRemoval(TargetedEdit edit) throws IOException {}
+
+		default void afterInstall(TargetedEdit edit) {}
+	}
+
+	/**
+	 * Applies targeted deletes and installs to {@code active/} without walking the whole projection, sharing
+	 * {@link #converge}'s shared-inode reseal, hard-link/copy install, batched directory fsync, and cache update.
+	 */
+	Result applyTargeted(List<TargetedEdit> edits, TargetedHooks hooks) throws IOException {
+		Objects.requireNonNull(edits, "edits");
+		Objects.requireNonNull(hooks, "hooks");
+		Path active = storage.activeDirectory();
+		boolean changed = false;
+		List<Held> held = new ArrayList<>();
+		Map<Path, IOException> heldPaths = new LinkedHashMap<>();
+		Set<Path> touchedDirectories = new LinkedHashSet<>();
+		Map<Path, String> hashes = new LinkedHashMap<>();
+		Map<Path, FileCache.FileFingerprint> fingerprints = new HashMap<>();
+		try {
+			for (TargetedEdit edit : edits) {
+				hooks.beforeEdit(edit);
+				Path target = edit.destination();
+				Row row = edit.row();
+				try {
+					if (row == null) {
+						hooks.beforeWrite(target);
+						FileCache.StatSnapshot snapshot = statIfExists(target);
+						if (snapshot == null) continue;
+						if (snapshot.isTrackedRegularFile()) deleteRegular(target, snapshot);
+						else FileTrees.delete(target);
+						FileTrees.pruneEmptyAncestors(target, active);
+						if (target.getParent() != null) touchedDirectories.add(target.getParent());
+						hooks.afterRemoval(edit);
+						changed = true;
+						continue;
+					}
+					Path object = storage.objectFile(row.sha1());
+					FileCache.FileFingerprint objectFp = verifiedObjectFingerprint(object, row);
+					if (objectFp == null) {
+						throw new IOException("Required CAS object is missing or corrupt: " + row.sha1());
+					}
+					hooks.beforeWrite(target);
+					FileCache.StatSnapshot existing = statIfExists(target);
+					if (existing != null) {
+						if (existing.isTrackedRegularFile()) deleteRegular(target, existing);
+						else FileTrees.delete(target);
+					}
+					if (!createParents(target, active, touchedDirectories, held, heldPaths)) continue;
+					InstallOutcome outcome = installOne(
+							new Install(row, target), Hooks.NONE, HARD_LINK, Map.of(row.sha1(), objectFp));
+					if (outcome.held() != null) {
+						recordHeld(held, heldPaths, outcome.destination(), outcome.held());
+						continue;
+					}
+					if (outcome.parent() != null) touchedDirectories.add(outcome.parent());
+					hashes.put(outcome.destination(), row.sha1());
+					if (outcome.fingerprint() != null) fingerprints.put(outcome.destination(), outcome.fingerprint());
+					hooks.afterInstall(edit);
+					changed = true;
+				} catch (IOException e) {
+					long required = row == null ? 0 : Math.max(0, row.size());
+					if (!StorageConditions.isLockFailure(e, required)) throw StorageConditions.classified(e, required);
+					recordHeld(held, heldPaths, target, e);
+				}
+			}
+		} finally {
+			if (!hashes.isEmpty()) {
+				try {
+					cache.overwriteCacheBatch(hashes, fingerprints, Set.of());
+				} catch (IOException e) {
+					LOGGER.warn(
+							"Could not seed the file cache for the repaired client projection; the next read verifies it",
+							e);
+				}
+			}
+			for (Path directory : touchedDirectories) {
+				if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
+			}
+		}
+		return new Result(changed, held);
+	}
+
+	private static FileCache.StatSnapshot statIfExists(Path path) throws IOException {
+		try {
+			return FileCache.statSnapshot(path);
+		} catch (NoSuchFileException ignored) {
+			return null;
 		}
 	}
 
@@ -569,15 +667,11 @@ final class ActiveProjection {
 		Path object = storage.objectFile(row.sha1());
 		FileCache.FileFingerprint verified = verifiedObjectFingerprint(object, row);
 		if (verified != null) return verified;
-		Path source = storage.activePath(row.path());
-		if (Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
-				&& FileIntegrity.matches(source, row.size(), row.sha1(), cache)) {
-			VerifiedFileTransfer.publish(
-					VerifiedFileTransfer.Request
-							.of(
-									source, object, row.size(), row.sha1(), VerifiedFileTransfer.How.COPY,
-									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-							.cache(cache));
+		if (!ClientObjectStore
+				.acquireVerified(
+						object, row.sha1(), row.size(), List.of(storage.activePath(row.path())), cache,
+						ClientObjectStore.CorruptObjectPolicy.KEEP)
+				.missing()) {
 			verified = verifiedObjectFingerprint(object, row);
 			if (verified != null) return verified;
 		}
@@ -636,8 +730,6 @@ final class ActiveProjection {
 
 	private static boolean isJunk(Path path) {
 		Path name = path.getFileName();
-		if (name == null) return false;
-		String value = name.toString().toLowerCase(Locale.ROOT);
-		return JUNK_NAMES.contains(value) || value.startsWith("._") || value.startsWith(".nfs");
+		return name != null && ClientGenerationDiff.isJunkFileName(name.toString());
 	}
 }
