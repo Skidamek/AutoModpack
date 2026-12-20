@@ -27,11 +27,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -89,9 +87,45 @@ public class HttpFileDownloader {
 	// carried the TCP and TLS handshakes. Kept for this downloader's life, like the speeds RoutePolicy measures.
 	private final Map<String, Long> roundTrips = new ConcurrentHashMap<>();
 
+	/** One active platform body watched by the single 15 s watchdog tick (zero per-request ScheduledFuture churn). */
+	private static final class BodyWatch {
+		final Object fileName;
+		final RateFuse trickleFuse;
+		volatile long lastProgressNanos = System.nanoTime();
+
+		BodyWatch(Object fileName, RateFuse trickleFuse) {
+			this.fileName = fileName;
+			this.trickleFuse = trickleFuse;
+		}
+	}
+
+	private static final Map<InputStream, BodyWatch> ACTIVE_BODIES = new ConcurrentHashMap<>();
 	/** The one daemon checker for every in-flight platform body; it lives as long as the JVM, like NET_EXECUTOR. */
-	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = Executors
-			.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackBodyStallFuse"));
+	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = startBodyStallWatchdog();
+
+	private static ScheduledExecutorService startBodyStallWatchdog() {
+		ScheduledExecutorService watchdog = Executors
+				.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackBodyStallFuse"));
+		watchdog.scheduleWithFixedDelay(
+				HttpFileDownloader::checkActiveBodies, NetworkTimings.STALL_FUSE_TICK_SECONDS,
+				NetworkTimings.STALL_FUSE_TICK_SECONDS, TimeUnit.SECONDS);
+		return watchdog;
+	}
+
+	private static void checkActiveBodies() {
+		long now = System.nanoTime();
+		long timeoutNanos = NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.toNanos();
+		ACTIVE_BODIES.forEach((body, watch) -> {
+			if (now - watch.lastProgressNanos < timeoutNanos) {
+				if (watch.trickleFuse != null) watch.trickleFuse.tick();
+				return;
+			}
+			LOGGER.warn(
+					"The platform download body of {} delivered no bytes for {} s; closing it for the retry ladder",
+					watch.fileName, NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.toSeconds());
+			NetUtils.closeQuietly(body);
+		});
+	}
 
 	/**
 	 * Downloads a file from a URL to a target path using HTTP/2 if available, with the client-side fuses armed.
@@ -220,12 +254,7 @@ public class HttpFileDownloader {
 	private void countOnce(DownloadSource source, long fileSize, AttemptControl control, RangeState state)
 			throws IOException, InterruptedException {
 		if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
-		URI uri;
-		try {
-			uri = URI.create(source.url());
-		} catch (IllegalArgumentException e) {
-			throw new IOException("Invalid download URI", e);
-		}
+		URI uri = parseUri(source);
 		STREAMS.acquire();
 		try {
 			HttpRequest request = HttpRequest.newBuilder(uri)
@@ -393,12 +422,7 @@ public class HttpFileDownloader {
 		if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 		DownloadSource cached = state == null ? null : state.resolvedSource();
 		if (cached != null) return cached;
-		URI uri;
-		try {
-			uri = URI.create(source.url());
-		} catch (IllegalArgumentException e) {
-			throw new IOException("Invalid download URI", e);
-		}
+		URI uri = parseUri(source);
 		if (!isAuthenticatedCurseForgeTarget(source, uri)) return source;
 		STREAMS.acquire();
 		try {
@@ -476,12 +500,7 @@ public class HttpFileDownloader {
 			long rateFuseFloorBytesPerSecond,
 			AttemptControl control,
 			RangeState rangeState) throws IOException, InterruptedException {
-		URI uri;
-		try {
-			uri = URI.create(source.url());
-		} catch (IllegalArgumentException e) {
-			throw new IOException("Invalid download URI", e);
-		}
+		URI uri = parseUri(source);
 
 		boolean authenticate = isAuthenticatedCurseForgeTarget(source, uri);
 		// The key-carrying request never follows a redirect, so the explicit dance below re-sends it without the key;
@@ -525,28 +544,27 @@ public class HttpFileDownloader {
 				PartialResume.delete(target);
 				writeOffset = 0;
 			}
-			WireCodec codec = WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
-
-			AtomicLong lastProgressNanos = new AtomicLong(System.nanoTime());
-			RateFuse trickleFuse = new RateFuse(
-					() -> rateFuseFloorBytesPerSecond <= 0 ? 0
-							: Math.max(1L, rateFuseFloorBytesPerSecond / bodiesInFlight()),
-					TimeUnit.SECONDS.toNanos(NetworkTimings.STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS,
-					System::nanoTime, () -> {
-						LOGGER.warn(
-								"The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder",
-								target.getFileName(), rateFuseFloorBytesPerSecond);
-						NetUtils.closeQuietly(rawIn);
-					});
-			ScheduledFuture<?> stallFuse = armBodyStallFuse(
-					rawIn, lastProgressNanos, trickleFuse, target.getFileName());
+			WireCodec codec = exactRange ? null
+					: WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
+			RateFuse trickleFuse = rateFuseFloorBytesPerSecond <= 0 ? null
+					: new RateFuse(
+							() -> Math.max(1L, rateFuseFloorBytesPerSecond / bodiesInFlight()),
+							TimeUnit.SECONDS.toNanos(NetworkTimings.STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS,
+							System::nanoTime, () -> {
+								LOGGER.warn(
+										"The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder",
+										target.getFileName(), rateFuseFloorBytesPerSecond);
+								NetUtils.closeQuietly(rawIn);
+							});
+			BodyWatch watch = new BodyWatch(target.getFileName(), trickleFuse);
+			ACTIVE_BODIES.put(rawIn, watch);
 			if (control != null) control.attach(rawIn);
 			long written = writeOffset;
 			MessageDigest streamingDigest = !exactRange && writeOffset == 0 && stopAt >= fileSize
 					? HashUtils.newSha1Digest()
 					: null;
-			WireByteCounter counted = new WireByteCounter(rawIn, trickleFuse::onBytes);
-			try (InputStream in = codec == null ? counted : codec.unwrap(counted);
+			InputStream wire = trickleFuse == null ? rawIn : new WireByteCounter(rawIn, trickleFuse::onBytes);
+			try (InputStream in = codec == null ? wire : codec.unwrap(wire);
 					OutputStream out = exactRange ? LocalFileWriter.openAt(target, writeOffset)
 							: PartialResume.writer(target, fileSize, writeOffset)) {
 				byte[] buffer = READ_BUFFERS.get();
@@ -561,7 +579,7 @@ public class HttpFileDownloader {
 					if (streamingDigest != null) streamingDigest.update(buffer, 0, bytesRead);
 					out.write(buffer, 0, bytesRead);
 					written += bytesRead;
-					lastProgressNanos.set(System.nanoTime());
+					watch.lastProgressNanos = System.nanoTime();
 					if (progressAction != null) progressAction.accept(bytesRead);
 				}
 			} catch (IOException e) {
@@ -569,7 +587,7 @@ public class HttpFileDownloader {
 				if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 				throw e;
 			} finally {
-				stallFuse.cancel(false);
+				ACTIVE_BODIES.remove(rawIn);
 				if (control != null) control.detach(rawIn);
 			}
 			if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
@@ -633,22 +651,12 @@ public class HttpFileDownloader {
 		}
 	}
 
-	/** The per-download body fuse: zero bytes for TRANSFER_WRITE_STALL_TIMEOUT closes the body under its blocked reader; the trickle fuse closes it the same way. */
-	private static ScheduledFuture<?> armBodyStallFuse(
-			InputStream body,
-			AtomicLong lastProgressNanos,
-			RateFuse trickleFuse,
-			Object fileName) {
-		return BODY_STALL_WATCHDOG.scheduleWithFixedDelay(() -> {
-			if (System.nanoTime() - lastProgressNanos.get() < NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.toNanos()) {
-				trickleFuse.tick();
-				return;
-			}
-			LOGGER.warn(
-					"The platform download body of {} delivered no bytes for {} s; closing it for the retry ladder",
-					fileName, NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.toSeconds());
-			NetUtils.closeQuietly(body);
-		}, NetworkTimings.STALL_FUSE_TICK_SECONDS, NetworkTimings.STALL_FUSE_TICK_SECONDS, TimeUnit.SECONDS);
+	private static URI parseUri(DownloadSource source) throws IOException {
+		try {
+			return URI.create(source.url());
+		} catch (IllegalArgumentException e) {
+			throw new IOException("Invalid download URI", e);
+		}
 	}
 
 	private HttpResponse<InputStream> send(
