@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -33,6 +34,7 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -169,6 +171,7 @@ public final class ModpackApply implements AutoCloseable {
 	private PackTransport transport;
 	private SharedObjectOwnership.Lease reservedObjectLease;
 	private boolean attaching;
+	private PreloadProgress preloadProgress = PreloadProgress.NOOP;
 
 	private ModpackApply(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo,
 			ClientStorage storage, PackTransport transport, String storedModpackId, boolean storedMayAskUser,
@@ -493,12 +496,17 @@ public final class ModpackApply implements AutoCloseable {
 		}
 	}
 
+	void preloadProgress(PreloadProgress preloadProgress) {
+		this.preloadProgress = preloadProgress == null ? PreloadProgress.NOOP : preloadProgress;
+	}
+
 	private Applied applyUpdate(Prepared plan, Runnable beforeProjection) throws Exception {
 		SelectedModpackTarget target = plan.target;
 		String modpackId = target.manifest().modpackId();
 		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ProjectionOwnership(storage).declareDetached(modpackId);
 		recordChangelogs(plan, plan.update);
 		storage.selections().put(modpackId, target.selection().intent());
+		if (Environment.isPrelaunching()) preloadProgress.stage("Applying updates...");
 		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
 				.run(
 						new UpdateCommit.Fresh(
@@ -766,18 +774,29 @@ public final class ModpackApply implements AutoCloseable {
 			if (playerFacing) showDownload();
 			manager.attachTransport(transport);
 			Map<String, Path> deltaBases = deltaBases(files);
+			boolean prelaunching = Environment.isPrelaunching();
+			int total = files.size();
+			AtomicInteger completed = new AtomicInteger();
+			if (prelaunching) preloadProgress.progress("Downloading 0 / " + total, 0, total);
 			for (var serverItem : files) {
 				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
 				Consumer<DownloadManager.FailureCategory> failureCallback = category -> failed
 						.put(serverItem, category);
+				Runnable successCallback = prelaunching ? () -> {
+					int done = completed.incrementAndGet();
+					preloadProgress.progress("Downloading " + done + " / " + total, done, total);
+				} : () -> {};
 				manager.enqueueOnly(
 						serverItem.file, serverItem.sha1, serverItem.murmur,
 						ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size,
-						deltaBases.get(serverItem.sha1), () -> {}, failureCallback);
+						deltaBases.get(serverItem.sha1), successCallback, failureCallback);
 			}
 			manager.startQueued();
 
 			manager.joinAll();
+			if (prelaunching && !manager.isCancelled() && failed.isEmpty()) {
+				preloadProgress.stage("Applying updates...");
+			}
 			LOGGER.info("Finished downloading files in {}ms", System.currentTimeMillis() - startFetching);
 			if (manager.isCancelled()) {
 				LOGGER.info("Download canceled");

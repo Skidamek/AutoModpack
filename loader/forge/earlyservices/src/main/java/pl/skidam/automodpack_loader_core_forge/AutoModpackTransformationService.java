@@ -52,9 +52,34 @@ public class AutoModpackTransformationService extends GenerationTransformationSe
 
 		TargetId.id("forge", EarlyLaunchEnvironment.MC_VERSION);
 
-		new Preload(new LoaderManager(), new ModpackLoader());
+		AutoCloseable progress = openStartupProgress();
+		try {
+			new Preload(new LoaderManager(), new ModpackLoader());
+		} finally {
+			closeQuietly(progress);
+		}
 		EarlyServiceLayer.bootstrap();
 		ModLauncherEarlyServiceBridge.onLoad(env, otherServices);
+	}
+
+	private static AutoCloseable openStartupProgress() {
+		try {
+			Class.forName(
+					"net.minecraftforge.fml.loading.progress.StartupNotificationManager", false,
+					AutoModpackTransformationService.class.getClassLoader());
+		} catch (ClassNotFoundException | LinkageError e) {
+			return null;
+		}
+		return ForgeStartupProgress.open();
+	}
+
+	private static void closeQuietly(AutoCloseable progress) {
+		if (progress == null) return;
+		try {
+			progress.close();
+		} catch (Exception ignored) {
+			// Best-effort cleanup of the early progress bar.
+		}
 	}
 
 	@Override

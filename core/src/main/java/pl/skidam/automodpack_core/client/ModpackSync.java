@@ -14,6 +14,7 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -160,10 +161,16 @@ public final class ModpackSync {
 
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
+	private final PreloadProgress preloadProgress;
 
 	public ModpackSync(ClientStorage storage, ModpackLoaderService modpackLoader) {
+		this(storage, modpackLoader, PreloadProgress.NOOP);
+	}
+
+	public ModpackSync(ClientStorage storage, ModpackLoaderService modpackLoader, PreloadProgress preloadProgress) {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.modpackLoader = Objects.requireNonNull(modpackLoader, "modpackLoader");
+		this.preloadProgress = preloadProgress == null ? PreloadProgress.NOOP : preloadProgress;
 	}
 
 	/** Loads the stored connection and seeds its fingerprint-checked connection and secret; null when no complete connection is stored. */
@@ -346,6 +353,7 @@ public final class ModpackSync {
 	}
 
 	private void syncFromServer(Seeded route, String followId, boolean trustedBootstrapApply) throws Exception {
+		preloadProgress.stage("Checking for updates...");
 		Fetched fetched;
 		try {
 			fetched = fetch(route, followId, false);

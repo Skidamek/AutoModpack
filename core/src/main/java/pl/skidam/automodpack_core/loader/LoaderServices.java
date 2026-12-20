@@ -9,6 +9,7 @@ public final class LoaderServices {
 	private static volatile LoadPlan loadPlan;
 	private static volatile LiveModService liveMods;
 	private static volatile BooleanSupplier optionsReloader;
+	private static volatile PreloadProgress preloadProgress;
 
 	private LoaderServices() {}
 
@@ -54,6 +55,17 @@ public final class LoaderServices {
 	public static boolean reloadOptions() {
 		BooleanSupplier reloader = optionsReloader;
 		return reloader != null && reloader.getAsBoolean();
+	}
+
+	/** Installs the preload progress sink for loaders with an early loading screen; null resets it to a no-op. */
+	public static void installPreloadProgress(PreloadProgress progress) {
+		preloadProgress = progress;
+	}
+
+	/** The installed preload progress sink, or {@link PreloadProgress#NOOP} when the loader has no early screen. */
+	public static PreloadProgress preloadProgress() {
+		PreloadProgress progress = preloadProgress;
+		return progress == null ? PreloadProgress.NOOP : progress;
 	}
 
 	/** Publishes this launch's plan. The projection loads once per launch, so a second publish is a bug and crashes. */

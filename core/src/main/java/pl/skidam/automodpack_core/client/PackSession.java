@@ -542,6 +542,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	/** Applies the selected pack during launch, then closes the session, as every launch exit did. */
 	void applyLaunch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) throws Exception {
+		apply.preloadProgress(LoaderServices.preloadProgress());
 		try {
 			launch(applyFirstInstall, offline, needsWork);
 		} finally {
@@ -648,6 +649,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			return;
 		}
 		LOGGER.info("Restart required because: {}", applied.restartReasons());
+		LoaderServices.preloadProgress().stage("Restart required");
 		new ReLauncher(restart.type(), applied.changelogs()).restart(true);
 	}
 

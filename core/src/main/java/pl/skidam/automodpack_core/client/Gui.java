@@ -5,6 +5,7 @@ import static pl.skidam.automodpack_core.storage.StoragePaths.GUI_LOG_FILE;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.GraphicsEnvironment;
 import java.awt.Toolkit;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -56,7 +57,7 @@ public class Gui {
 			openForked();
 		} catch (Exception e) {
 			LOGGER.error("Could not open the restart window in a separate process", e);
-			if (!hasAwtSupport()) {
+			if (GraphicsEnvironment.isHeadless() || !hasAwtSupport()) {
 				LOGGER.error("AWT is unavailable; cannot show the restart window");
 				LOGGER.info("Please restart the game to apply updates!");
 				return;
@@ -177,6 +178,10 @@ public class Gui {
 	/** The forked window: the parent resolved every string, so a missing argument is a caller bug, not a fallback. */
 	public static void main(String[] args) throws Exception {
 		DetachedProcesses.ignoreHangup();
+		if (GraphicsEnvironment.isHeadless()) {
+			LOGGER.info("Please restart the game to apply updates!");
+			System.exit(0);
+		}
 		Gui gui = new Gui();
 		gui.text = new RestartWindowText(
 				argument(args, "--AM.title="), argument(args, "--AM.heading="), argument(args, "--AM.confirm="),
