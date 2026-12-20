@@ -522,13 +522,17 @@ class Connection implements AutoCloseable {
 			if (head.contentLength() == null && !head.chunked()) {
 				throw new IOException("HTTP 206 without Content-Length");
 			}
-			PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
-			long complete = ContentRange.parse(head.contentRange()).complete();
-			if (take.expectedSize() >= 0 && complete >= 0 && complete != take.expectedSize()) {
+			ContentRange range = PartialResume.requireResumeRange(head.status(), head.contentRange(), take.offset());
+			if (take.expectedSize() >= 0 && range.complete() != take.expectedSize()) {
 				discardBody(head);
 				request.future.completeExceptionally(
-						new ObjectSizeMismatchException(complete, take.expectedSize(), request.originPath));
+						new ObjectSizeMismatchException(range.complete(), take.expectedSize(), request.originPath));
 				return;
+			}
+			if (take.endInclusive() >= 0 && range.last() != take.endInclusive()) {
+				throw new IOException(
+						"HTTP 206 for " + request.originPath + " ends at byte " + range.last() + ", not the requested "
+								+ take.endInclusive());
 			}
 		} else if (sliceBytes >= 0) {
 			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
@@ -572,6 +576,17 @@ class Connection implements AutoCloseable {
 		}
 		boolean identity = (head.contentEncoding() == null || head.contentEncoding().isBlank())
 				&& head.transferCoding() == null;
+		if (head.status() == 206 && !take.offerEncoding() && !identity) {
+			throw new IOException(
+					"HTTP 206 for " + request.originPath + " is coded although only identity was accepted");
+		}
+		if (head.status() == 206 && sliceBytes >= 0 && identity && head.contentLength() != null
+				&& head.contentLength() < sliceBytes) {
+			unhealthy = true;
+			throw new IOException(
+					"Declared Content-Length " + head.contentLength() + " is shorter than the " + sliceBytes
+							+ " byte slice for " + request.originPath);
+		}
 		if (bound >= 0 && identity && head.contentLength() != null && head.contentLength() > bound) {
 			unhealthy = true;
 			throw new IOException(

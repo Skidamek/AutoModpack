@@ -491,14 +491,21 @@ public class DownloadManager implements DownloadView {
 			} else if (verdict == HttpStatusException.Verdict.MISSING) {
 				markDeadLink(task);
 			} else
-				if (verdict == HttpStatusException.Verdict.UNAUTHORIZED
-						&& source.provider() == DownloadSource.Provider.CURSEFORGE) {
-							LOGGER.warn(
-									"CurseForge rejected the download API key with HTTP 401; trying the next source");
-							task.domainFailures.merge(task.activeDomain, MAX_DOWNLOAD_ATTEMPTS, Integer::sum);
-						} else {
-							LOGGER.debug("Remote source failed for CAS object {}", task.sha1, e);
-						}
+				if (verdict == HttpStatusException.Verdict.THROTTLED && e instanceof HttpStatusException status
+						&& status.retryAfterMillis() > 0) {
+							LOGGER.debug(
+									"Remote source throttled CAS object {}; backing off {} ms", task.sha1,
+									status.retryAfterMillis());
+							Thread.sleep(status.retryAfterMillis());
+						} else
+					if (verdict == HttpStatusException.Verdict.UNAUTHORIZED
+							&& source.provider() == DownloadSource.Provider.CURSEFORGE) {
+								LOGGER.warn(
+										"CurseForge rejected the download API key with HTTP 401; trying the next source");
+								task.domainFailures.merge(task.activeDomain, MAX_DOWNLOAD_ATTEMPTS, Integer::sum);
+							} else {
+								LOGGER.debug("Remote source failed for CAS object {}", task.sha1, e);
+							}
 			return AttemptOutcome.FAILED;
 		} finally {
 			liveAttempts.remove(control);

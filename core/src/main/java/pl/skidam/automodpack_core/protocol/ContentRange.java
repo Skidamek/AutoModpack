@@ -15,7 +15,9 @@ public record ContentRange(long first, long last, long complete) {
 		int dash = spec.indexOf('-');
 		int slash = spec.indexOf('/');
 		try {
-			if (!spec.startsWith(UNIT) || dash < 0 || slash < dash) throw new NumberFormatException();
+			if (!spec.regionMatches(true, 0, UNIT, 0, UNIT.length()) || dash < 0 || slash < dash) {
+				throw new NumberFormatException();
+			}
 			long first = Long.parseLong(spec.substring(UNIT.length(), dash).trim());
 			long last = Long.parseLong(spec.substring(dash + 1, slash).trim());
 			String completeText = spec.substring(slash + 1).trim();

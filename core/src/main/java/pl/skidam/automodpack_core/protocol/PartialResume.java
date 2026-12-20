@@ -109,10 +109,15 @@ public final class PartialResume {
 	 * means the stored partial is stale and the retry starts from zero, while an unparseable header is a broken peer.
 	 */
 	public static long requireResumeStart(int status, String contentRange, long offset) throws IOException {
+		return requireResumeRange(status, contentRange, offset).first();
+	}
+
+	/** Parses and validates the Content-Range start of a 2xx answer in one pass so callers never re-parse the header. */
+	public static ContentRange requireResumeRange(int status, String contentRange, long offset) throws IOException {
 		if (contentRange == null) throw HttpStatusException.staleResume(status);
-		long start = ContentRange.parse(contentRange).first();
-		if (start != offset) throw HttpStatusException.staleResume(status);
-		return start;
+		ContentRange range = ContentRange.parse(contentRange);
+		if (range.first() != offset) throw HttpStatusException.staleResume(status);
+		return range;
 	}
 
 	public static Path directory(Path stagingRoot, String sha1) {

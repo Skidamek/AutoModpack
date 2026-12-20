@@ -45,6 +45,7 @@ import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
@@ -580,6 +581,69 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertTrue(peak.get() <= HttpFileDownloader.MAX_PLATFORM_STREAMS, "peak streams " + peak.get());
 		assertTrue(
 				peak.get() > HttpFileDownloader.RANGE_PARALLELISM, "the rebuilds ran in parallel, peak " + peak.get());
+	}
+
+	@Test
+	void etagDriftFailsRangeFetchAndStrongEtagPopulatesIfRange() throws Exception {
+		byte[] body = deterministic("etag-drift", 4096);
+		AtomicInteger calls = new AtomicInteger();
+		List<String> seenIfRanges = new CopyOnWriteArrayList<>();
+		server.createContext("/etag-drift", exchange -> {
+			int n = calls.incrementAndGet();
+			String ifRange = exchange.getRequestHeaders().getFirst("If-Range");
+			if (ifRange != null) seenIfRanges.add(ifRange);
+			String[] bounds = exchange.getRequestHeaders().getFirst("Range").substring("bytes=".length()).split("-");
+			int start = Integer.parseInt(bounds[0]);
+			int end = Integer.parseInt(bounds[1]);
+			// Accept uppercase BYTES unit per RFC 9110 §14.1.1 too.
+			exchange.getResponseHeaders().set("Content-Range", "BYTES " + start + "-" + end + "/" + body.length);
+			exchange.getResponseHeaders().set("ETag", n == 1 ? "\"v1\"" : "\"v2\"");
+			exchange.sendResponseHeaders(206, end - start + 1);
+			exchange.getResponseBody().write(body, start, end - start + 1);
+			exchange.close();
+		});
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/etag-drift", DownloadSource.Provider.MODRINTH);
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		try {
+			HttpFileDownloader downloader = new HttpFileDownloader();
+			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(true));
+			Path file = temporaryDirectory.resolve("etag-drift.bin");
+			downloader.fetchRanges(source, file, body.length, List.of(new long[]{0, 64}), null, null, pool, state);
+			IOException drift = assertThrows(
+					IOException.class, () -> downloader.fetchRanges(
+							source, file, body.length, List.of(new long[]{64, 128}), null, null, pool, state));
+			assertTrue(drift.getMessage().contains("ETag drifted"), drift::getMessage);
+			assertEquals(
+					List.of("\"v1\""), seenIfRanges,
+					"second wave must send If-Range with the first wave's strong ETag");
+		} finally {
+			pool.shutdownNow();
+			server.removeContext("/etag-drift");
+		}
+	}
+
+	@Test
+	void throttledPlatformResponseCarriesClampedRetryAfter() throws Exception {
+		server.createContext("/throttled-429", exchange -> {
+			exchange.getResponseHeaders().set("Retry-After", "99999");
+			exchange.sendResponseHeaders(429, -1);
+			exchange.close();
+		});
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/throttled-429",
+				DownloadSource.Provider.MODRINTH);
+		try {
+			Path staging = temporaryDirectory.resolve("throttled-staging");
+			Files.createDirectories(staging);
+			HttpStatusException thrown = assertThrows(
+					HttpStatusException.class,
+					() -> new HttpFileDownloader().download(source, staging, 64, 0, 64, null, 0, null));
+			assertEquals(HttpStatusException.Verdict.THROTTLED, thrown.verdict());
+			assertEquals(NetworkTimings.NETWORK_TIMEOUT.toMillis(), thrown.retryAfterMillis());
+		} finally {
+			server.removeContext("/throttled-429");
+		}
 	}
 
 	private Path downloadWithBase(String name, String serverPath, byte[] base) throws Exception {

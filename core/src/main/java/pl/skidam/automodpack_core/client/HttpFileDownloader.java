@@ -112,7 +112,9 @@ public class HttpFileDownloader {
 			IntConsumer progressAction,
 			long rateFuseFloorBytesPerSecond,
 			AttemptControl control) throws IOException, InterruptedException {
-		pull(source, target, false, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond, control);
+		pull(
+				source, target, false, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond, control,
+				null);
 	}
 
 	/**
@@ -165,7 +167,7 @@ public class HttpFileDownloader {
 			runs.add(CompletableFuture.runAsync(() -> {
 				for (long[] range; (range = work.poll()) != null;) {
 					try {
-						pull(resolved, file, true, fileSize, range[0], range[1], progressAction, 0, control);
+						pull(resolved, file, true, fileSize, range[0], range[1], progressAction, 0, control, state);
 					} catch (IOException | InterruptedException e) {
 						work.clear();
 						throw new CompletionException(e);
@@ -211,13 +213,8 @@ public class HttpFileDownloader {
 			OutputStream staged = null;
 			try (InputStream rawIn = response.body()) {
 				int status = response.statusCode();
-				if (status != 200) throw HttpStatusException.of(status, false, -1);
-				String coding = response.headers().firstValue("Content-Encoding").orElse("identity").trim();
-				if (!coding.isEmpty() && !"identity".equalsIgnoreCase(coding)) {
-					throw new IOException(
-							"The counted download of " + uri.getPath() + " is coded " + coding
-									+ " although identity was requested");
-				}
+				if (status != 200) throw HttpStatusException.of(status, false, retryAfterMillis(response.headers()));
+				requireIdentityCoding(response.headers(), uri.getPath());
 				if (response.headers().firstValue("Content-Range").isPresent()) {
 					throw new IOException(
 							"HTTP 200 for a counted download of " + uri.getPath() + " carried Content-Range");
@@ -226,17 +223,22 @@ public class HttpFileDownloader {
 				if (declared != fileSize) {
 					throw new ObjectSizeMismatchException(declared, fileSize, uri.getPath());
 				}
+				state.observeEtag(response.headers().firstValue("ETag").orElse(null), uri.getPath());
 				if (control != null) control.attach(rawIn);
-				Path staging = state.stagingDirectory();
-				if (staging != null) staged = PartialResume.writer(staging, fileSize, 0);
-				int first = rawIn.read();
-				if (first < 0) {
-					throw new IOException("The counted download of " + uri.getPath() + " returned no body");
+				try {
+					Path staging = state.stagingDirectory();
+					if (staging != null) staged = PartialResume.writer(staging, fileSize, 0);
+					int first = rawIn.read();
+					if (first < 0) {
+						throw new IOException("The counted download of " + uri.getPath() + " returned no body");
+					}
+					byte[] prefix = {(byte) first};
+					if (staged != null) staged.write(prefix);
+					state.rememberPrefix(prefix);
+					state.markCounted();
+				} finally {
+					if (control != null) control.detach(rawIn);
 				}
-				byte[] prefix = {(byte) first};
-				if (staged != null) staged.write(prefix);
-				state.rememberPrefix(prefix);
-				state.markCounted();
 			} finally {
 				if (staged != null) staged.close();
 			}
@@ -245,12 +247,13 @@ public class HttpFileDownloader {
 		}
 	}
 
-	/** One rebuild's author-count state: whether the platform counted the update and the staged byte at offset 0. */
+	/** One rebuild's author-count and validator state: whether the platform counted the update, the staged byte at offset 0, and the observed ETag. */
 	public static final class RangeState {
 		private final AtomicBoolean counted;
 		private final Path stagingDirectory;
 		private byte[] prefix = new byte[0];
 		private Path seededFile;
+		private String etag;
 
 		public RangeState(AtomicBoolean counted) {
 			this(counted, null);
@@ -300,6 +303,24 @@ public class HttpFileDownloader {
 			}
 			return adjusted;
 		}
+
+		/** Records the first non-empty ETag seen for this rebuild and refuses any later response whose ETag drifted. */
+		synchronized void observeEtag(String rawEtag, Object label) throws IOException {
+			if (rawEtag == null) return;
+			String trimmed = rawEtag.trim();
+			if (trimmed.isEmpty()) return;
+			if (this.etag == null) {
+				this.etag = trimmed;
+			} else if (!this.etag.equals(trimmed)) {
+				throw new IOException("ETag drifted for " + label + " from " + this.etag + " to " + trimmed);
+			}
+		}
+
+		/** Strong ETag suitable for RFC 9110 §13.1.5 If-Range, or null when none or only a weak tag was observed. */
+		synchronized String ifRangeValue() {
+			if (this.etag == null || this.etag.length() < 2) return null;
+			return this.etag.charAt(0) == '"' && this.etag.charAt(this.etag.length() - 1) == '"' ? this.etag : null;
+		}
 	}
 
 	/** Where a key-carrying CurseForge redirect points; the key never follows it, and neither does a downgrade to http. */
@@ -334,7 +355,7 @@ public class HttpFileDownloader {
 		if (!isAuthenticatedCurseForgeTarget(source, uri)) return source;
 		STREAMS.acquire();
 		try {
-			HttpResponse<InputStream> response = send(source, uri, true, 0, fileSize, fileSize, file);
+			HttpResponse<InputStream> response = send(source, uri, true, 0, fileSize, fileSize, file, null);
 			try (InputStream ignored = response.body()) {
 				int status = response.statusCode();
 				if (status < 300 || status >= 400) {
@@ -367,12 +388,13 @@ public class HttpFileDownloader {
 			long stopAt,
 			IntConsumer progressAction,
 			long rateFuseFloorBytesPerSecond,
-			AttemptControl control) throws IOException, InterruptedException {
+			AttemptControl control,
+			RangeState rangeState) throws IOException, InterruptedException {
 		STREAMS.acquire();
 		try {
 			transfer(
 					source, target, exactRange, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond,
-					control);
+					control, rangeState);
 		} finally {
 			STREAMS.release();
 		}
@@ -388,7 +410,8 @@ public class HttpFileDownloader {
 			long stopAt,
 			IntConsumer progressAction,
 			long rateFuseFloorBytesPerSecond,
-			AttemptControl control) throws IOException, InterruptedException {
+			AttemptControl control,
+			RangeState rangeState) throws IOException, InterruptedException {
 		URI uri;
 		try {
 			uri = URI.create(source.url());
@@ -402,15 +425,16 @@ public class HttpFileDownloader {
 		// answers every Range request with 404, bytes=0-63 and the resume form bytes=N- alike, while its unranged answer
 		// is a 302 to mediafilez.forgecdn.net, which serves exact 206 ranges. So the edge request never carries the
 		// range; the redirect target does.
+		String ifRange = rangeState == null ? null : rangeState.ifRangeValue();
 		boolean rangeSent = !authenticate && (offset > 0 || stopAt < fileSize);
-		HttpResponse<InputStream> response = authenticate ? send(source, uri, true, 0, fileSize, fileSize, target)
-				: send(source, uri, false, offset, stopAt, fileSize, target);
+		HttpResponse<InputStream> response = authenticate ? send(source, uri, true, 0, fileSize, fileSize, target, null)
+				: send(source, uri, false, offset, stopAt, fileSize, target, ifRange);
 
 		if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
 			try (InputStream ignored = response.body()) {
 				uri = redirectTarget(uri, response);
 			}
-			response = send(source, uri, false, offset, stopAt, fileSize, target);
+			response = send(source, uri, false, offset, stopAt, fileSize, target, ifRange);
 			rangeSent = offset > 0 || stopAt < fileSize;
 		}
 		int statusCode = response.statusCode();
@@ -419,11 +443,15 @@ public class HttpFileDownloader {
 			long writeOffset = offset;
 			if (statusCode == 206) {
 				if (!rangeSent) throw new IOException("HTTP 206 to an unranged request for " + target.getFileName());
-				writeOffset = PartialResume.requireResumeStart(
+				ContentRange range = PartialResume.requireResumeRange(
 						statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
-				requireExactPartial(response.headers(), offset, Math.min(stopAt, fileSize), fileSize, target);
+				writeOffset = range.first();
+				requireExactPartial(response.headers(), range, offset, Math.min(stopAt, fileSize), fileSize, target);
+				if (rangeState != null) {
+					rangeState.observeEtag(response.headers().firstValue("ETag").orElse(null), target.getFileName());
+				}
 			} else if (statusCode != 200) {
-				throw HttpStatusException.of(statusCode, rangeSent, -1);
+				throw HttpStatusException.of(statusCode, rangeSent, retryAfterMillis(response.headers()));
 			} else if (exactRange) {
 				throw new RangeIgnoredException(source.url());
 			} else if (offset > 0) {
@@ -437,7 +465,8 @@ public class HttpFileDownloader {
 
 			AtomicLong lastProgressNanos = new AtomicLong(System.nanoTime());
 			RateFuse trickleFuse = new RateFuse(
-					() -> rateFuseFloorBytesPerSecond / bodiesInFlight(),
+					() -> rateFuseFloorBytesPerSecond <= 0 ? 0
+							: Math.max(1L, rateFuseFloorBytesPerSecond / bodiesInFlight()),
 					TimeUnit.SECONDS.toNanos(NetworkTimings.STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS,
 					System::nanoTime, () -> {
 						LOGGER.warn(
@@ -473,6 +502,7 @@ public class HttpFileDownloader {
 				throw e;
 			} finally {
 				stallFuse.cancel(false);
+				if (control != null) control.detach(rawIn);
 			}
 			if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 			long expectedEnd = Math.min(stopAt, fileSize);
@@ -484,6 +514,26 @@ public class HttpFileDownloader {
 		}
 	}
 
+	private static void requireIdentityCoding(HttpHeaders headers, Object label) throws IOException {
+		String coding = headers.firstValue("Content-Encoding").orElse("identity").trim();
+		if (!coding.isEmpty() && !"identity".equalsIgnoreCase(coding)) {
+			throw new IOException("Response for " + label + " is coded " + coding + " although identity was accepted");
+		}
+	}
+
+	/** Seconds-form Retry-After clamped to NETWORK_TIMEOUT so a hostile header cannot park a worker; -1 when absent or unparseable. */
+	private static long retryAfterMillis(HttpHeaders headers) {
+		String raw = headers.firstValue("Retry-After").orElse(null);
+		if (raw == null || raw.isBlank()) return -1;
+		try {
+			long seconds = Long.parseLong(raw.trim());
+			if (seconds < 0) return -1;
+			return Math.min(seconds, NetworkTimings.NETWORK_TIMEOUT.toSeconds()) * 1000L;
+		} catch (NumberFormatException ignored) {
+			return -1;
+		}
+	}
+
 	/**
 	 * RFC 9110 §14.4: a 206 carries exactly the requested bytes of the expected object, in identity coding because that
 	 * is all a ranged request accepts. The start was already judged as the resume rule. A wrong total is a different
@@ -491,18 +541,13 @@ public class HttpFileDownloader {
 	 */
 	private static void requireExactPartial(
 			HttpHeaders headers,
+			ContentRange range,
 			long offset,
 			long endExclusive,
 			long fileSize,
 			Path target) throws IOException {
-		String coding = headers.firstValue("Content-Encoding").orElse("identity").trim();
-		if (!coding.isEmpty() && !"identity".equalsIgnoreCase(coding)) {
-			throw new IOException(
-					"HTTP 206 for " + target.getFileName() + " is coded " + coding
-							+ " although only identity was accepted");
-		}
-		ContentRange range = ContentRange.parse(headers.firstValue("Content-Range").orElseThrow());
-		if (range.complete() >= 0 && range.complete() != fileSize) {
+		requireIdentityCoding(headers, target.getFileName());
+		if (range.complete() != fileSize) {
 			throw new ObjectSizeMismatchException(range.complete(), fileSize, target.getFileName().toString());
 		}
 		if (range.last() != endExclusive - 1) {
@@ -543,7 +588,8 @@ public class HttpFileDownloader {
 			long offset,
 			long stopAt,
 			long fileSize,
-			Path target) throws IOException, InterruptedException {
+			Path target,
+			String ifRange) throws IOException, InterruptedException {
 		boolean ranged = offset > 0 || stopAt < fileSize;
 		HttpRequest.Builder request = HttpRequest.newBuilder()
 				.uri(uri)
@@ -554,7 +600,10 @@ public class HttpFileDownloader {
 		// written at its offset, so a ranged request names identity explicitly.
 		request.header("Accept-Encoding", ranged ? "identity" : WireCodec.offeredEncodings());
 		if (authenticate) request.header("x-api-key", summonKey());
-		if (ranged) request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
+		if (ranged) {
+			request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
+			if (ifRange != null) request.header("If-Range", ifRange);
+		}
 
 		long sent = System.nanoTime();
 		HttpResponse<InputStream> response = HttpClientPool.stream(request.build(), !authenticate);
@@ -606,6 +655,10 @@ public class HttpFileDownloader {
 		private void attach(InputStream body) {
 			bodies.add(body);
 			if (cancelled) NetUtils.closeQuietly(body);
+		}
+
+		private void detach(InputStream body) {
+			bodies.remove(body);
 		}
 
 		public boolean cancelled() {
