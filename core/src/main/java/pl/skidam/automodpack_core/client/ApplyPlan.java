@@ -44,6 +44,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlanner;
+import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
@@ -247,6 +248,47 @@ final class ApplyPlan {
 						"Required object is absent from CAS and verified live locations: " + operation.expectedHash());
 			}
 		}
+	}
+
+	PreparedPlan replanUpdate(
+			SelectedModpackTarget target,
+			ExistingMods localMods,
+			UpdatePlan expectedOutcome,
+			Path blockedPath,
+			String mismatchMessage,
+			BiPredicate<String, String> launcherVersionKnown) throws IOException {
+		PreparedPlan rebuilt;
+		try {
+			rebuilt = observe(target, localMods, false, false, launcherVersionKnown);
+		} catch (IOException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new IOException("Pending modpack update could not be replanned", e);
+		}
+		if (!expectedOutcome.sameOutcome(rebuilt.plan())) {
+			throw new UpdateReplanRequiredException(blockedPath, mismatchMessage);
+		}
+		return rebuilt;
+	}
+
+	UpdateCommit.Built replanRemoval(
+			UpdatePlan expectedOutcome,
+			boolean remove,
+			Path blockedPath,
+			String mismatchMessage) throws IOException {
+		Removal rebuilt;
+		try {
+			rebuilt = prepareRemoval();
+		} catch (IOException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new IOException("Pending modpack removal could not be replanned", e);
+		}
+		if (!expectedOutcome.sameOutcome(rebuilt.plan())) {
+			throw new UpdateReplanRequiredException(blockedPath, mismatchMessage);
+		}
+		return UpdateCommit.Built
+				.of(transactionOf(rebuilt, remove, storage.overlayDigest(rebuilt.installed().modpackId)));
 	}
 
 	UpdateCommit.Built transaction(PreparedPlan update, SelectedModpackTarget target, String stateKind) {

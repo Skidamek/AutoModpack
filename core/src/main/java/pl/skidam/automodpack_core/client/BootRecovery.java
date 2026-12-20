@@ -175,30 +175,20 @@ public final class BootRecovery {
 	private UpdateCommit.Built rebuildUpdate(UpdateTransaction pending) throws Exception {
 		SelectedModpackTarget target = targetFor(pending);
 		ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
-		ApplyPlan.PreparedPlan rebuilt = plans
-				.observe(target, ExistingMods.NONE, false, false, PrismMeta::isVersionResolvable);
-		if (!pending.plan().sameOutcome(rebuilt.plan())) {
-			throw new UpdateReplanRequiredException(
-					null, "Mutable inputs changed the pending update outcome; a new review is required");
-		}
+		ApplyPlan.PreparedPlan rebuilt = plans.replanUpdate(
+				target, ExistingMods.NONE, pending.plan(), null,
+				"Mutable inputs changed the pending update outcome; a new review is required",
+				PrismMeta::isVersionResolvable);
 		plans.preparePlanObjects(rebuilt.plan(), target.flatTarget());
 		// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
-		UpdateTransaction transaction = UpdateTransaction
-				.create(rebuilt.plan(), target, rebuilt.overlayDigest(), rebuilt.plannedAgainst());
-		transaction.stateKind = pending.stateKind;
-		return new UpdateCommit.Built(transaction, target);
+		return plans.transaction(rebuilt, target, pending.stateKind);
 	}
 
 	private UpdateCommit.Built rebuildRemoval(UpdateTransaction pending) throws Exception {
-		ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null)
-				.prepareRemoval();
-		if (!pending.plan().sameOutcome(preparation.plan())) {
-			throw new UpdateReplanRequiredException(
-					null, "Mutable inputs changed the pending removal outcome; a new review is required");
-		}
 		boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
-		return UpdateCommit.Built.of(
-				ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId)));
+		return new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null).replanRemoval(
+				pending.plan(), remove, null,
+				"Mutable inputs changed the pending removal outcome; a new review is required");
 	}
 
 	private SelectedModpackTarget targetFor(UpdateTransaction pending) throws IOException {

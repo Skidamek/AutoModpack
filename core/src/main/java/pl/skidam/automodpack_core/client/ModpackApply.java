@@ -620,45 +620,32 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private ApplyPlan.PreparedPlan replan(Prepared plan, UpdateCommit.Cause cause) throws IOException {
-		SelectedModpackTarget target = plan.target;
-		ApplyPlan.PreparedPlan observed;
 		try {
-			observed = plans.observe(target, plan.localMods, false, false, PrismMeta::isVersionResolvable);
-		} catch (IOException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new IOException("Pending modpack update could not be replanned", e);
-		}
-		if (!plan.plan().sameOutcome(observed.plan())) {
+			ApplyPlan.PreparedPlan observed = plans.replanUpdate(
+					plan.target, plan.localMods, plan.plan(), cause.blockedPath(),
+					"Mutable input changed the reviewed update consequences", PrismMeta::isVersionResolvable);
+			recordChangelogs(plan, observed);
+			return observed;
+		} catch (UpdateReplanRequiredException e) {
 			LOGGER.error(
 					"The rebuilt update plan no longer matches the reviewed outcome; the first apply failed with: {}",
 					cause.message());
-			throw new UpdateReplanRequiredException(
-					cause.blockedPath(), "Mutable input changed the reviewed update consequences");
+			throw e;
 		}
-		recordChangelogs(plan, observed);
-		return observed;
 	}
 
 	private UpdateCommit.Built rebuildRemoval(Prepared plan, boolean remove, UpdateCommit.Cause cause)
 			throws IOException {
-		ApplyPlan.Removal rebuilt;
 		try {
-			rebuilt = plans.prepareRemoval();
-		} catch (IOException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new IOException("Pending modpack removal could not be replanned", e);
-		}
-		if (!plan.removal.plan().sameOutcome(rebuilt.plan())) {
+			return plans.replanRemoval(
+					plan.removal.plan(), remove, cause.blockedPath(),
+					"Mutable input changed the reviewed removal consequences");
+		} catch (UpdateReplanRequiredException e) {
 			LOGGER.error(
 					"The rebuilt removal plan no longer matches the reviewed outcome; the first apply failed with: {}",
 					cause.message());
-			throw new UpdateReplanRequiredException(
-					cause.blockedPath(), "Mutable input changed the reviewed removal consequences");
+			throw e;
 		}
-		return UpdateCommit.Built
-				.of(ApplyPlan.transactionOf(rebuilt, remove, storage.overlayDigest(rebuilt.installed().modpackId)));
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {
@@ -927,48 +914,24 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	/** A sha1 counts as first-party when the running lookup confirmed it on a platform, downloadable or not, or the batch-read cache holds a resolution. */
-	private boolean firstPartyHit(String sha1, Map<String, PlatformCache.Record> records) {
-		if (sha1 == null || sha1.isBlank()) return false;
-		FetchManager manager = sourceFetchManager;
-		if (manager != null && manager.hasListing(sha1)) return true;
-		PlatformCache.Record record = records.get(sha1.toLowerCase(Locale.ROOT));
-		return record != null && (record.modrinth() != null || record.curseforge() != null);
+	private record SelectedJarBreakdown(List<String> unverifiedPaths, SourceCounts counts) {
+		private static final SelectedJarBreakdown EMPTY = new SelectedJarBreakdown(
+				List.of(), new SourceCounts(0, 0, 0));
 	}
 
-	List<String> unverifiedSelectedJarPaths() {
+	private SelectedJarBreakdown classifySelectedJars() {
 		SelectedModpackTarget target = selectedTarget;
 		FetchManager manager = sourceFetchManager;
 		if (target == null || target.flatTarget().list == null
 				|| manager != null && (!manager.isComplete() || manager.isCancelled())) {
-			return List.of();
-		}
-		Set<String> hashes = new LinkedHashSet<>();
-		for (var item : target.flatTarget().list) {
-			if (!JarUtils.hasJarExtension(item.file) || item.sha1 == null || item.sha1.isBlank()) continue;
-			hashes.add(item.sha1);
-		}
-		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
-		List<String> unverified = new ArrayList<>();
-		for (var item : target.flatTarget().list) {
-			if (!JarUtils.hasJarExtension(item.file)) continue;
-			if (!firstPartyHit(item.sha1, records)) unverified.add(item.file);
-		}
-		return List.copyOf(unverified);
-	}
-
-	/** Jar counts by lookup source over the target's selected files; the server-only count equals the unverified set. */
-	SourceCounts selectedJarSourceCounts() {
-		SelectedModpackTarget target = selectedTarget;
-		FetchManager manager = sourceFetchManager;
-		if (target == null || target.flatTarget().list == null
-				|| manager != null && (!manager.isComplete() || manager.isCancelled())) {
-			return new SourceCounts(0, 0, 0);
+			return SelectedJarBreakdown.EMPTY;
 		}
 		Set<String> hashes = new LinkedHashSet<>();
 		for (var item : target.flatTarget().list) {
 			if (JarUtils.hasJarExtension(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
 		}
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
+		List<String> unverified = new ArrayList<>();
 		int modrinth = 0, curseforge = 0, serverOnly = 0;
 		for (var item : target.flatTarget().list) {
 			if (!JarUtils.hasJarExtension(item.file)) continue;
@@ -976,9 +939,26 @@ public final class ModpackApply implements AutoCloseable {
 			boolean curseforgeHit = platformHit(item.sha1, records, DownloadSource.Provider.CURSEFORGE);
 			if (modrinthHit) modrinth++;
 			if (curseforgeHit) curseforge++;
-			if (!modrinthHit && !curseforgeHit) serverOnly++;
+			if (!modrinthHit && !curseforgeHit) {
+				serverOnly++;
+				unverified.add(item.file);
+			}
 		}
-		return new SourceCounts(modrinth, curseforge, serverOnly);
+		return new SelectedJarBreakdown(List.copyOf(unverified), new SourceCounts(modrinth, curseforge, serverOnly));
+	}
+
+	private boolean firstPartyHit(String sha1, Map<String, PlatformCache.Record> records) {
+		return platformHit(sha1, records, DownloadSource.Provider.MODRINTH)
+				|| platformHit(sha1, records, DownloadSource.Provider.CURSEFORGE);
+	}
+
+	List<String> unverifiedSelectedJarPaths() {
+		return classifySelectedJars().unverifiedPaths();
+	}
+
+	/** Jar counts by lookup source over the target's selected files; the server-only count equals the unverified set. */
+	SourceCounts selectedJarSourceCounts() {
+		return classifySelectedJars().counts();
 	}
 
 	/** Same hit semantics as {@link #firstPartyHit}, narrowed to one platform: the running lookup or a persisted cache record. */

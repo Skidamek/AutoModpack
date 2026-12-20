@@ -330,13 +330,29 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		close();
 		if (e instanceof UpdateDeferredException deferred) {
 			if (isCancelledByPlayer()) return UpdateOutcome.INCOMPLETE;
-			UpdateRecovery.handoffToHelper(deferred);
-			new ReLauncher(UpdateType.UPDATE, apply.lastChangelogs()).restart(false);
+			handoffDeferred(deferred, UpdateType.UPDATE, false, null, null);
 			return UpdateOutcome.INCOMPLETE;
 		}
 		if (abortedByPlayer(e)) return UpdateOutcome.INCOMPLETE;
 		showUpdateFailure(e);
 		return UpdateOutcome.INCOMPLETE;
+	}
+
+	/** Hands a locked update transaction to the detached helper and requests the appropriate restart. */
+	private void handoffDeferred(
+			UpdateDeferredException deferred,
+			UpdateType restartType,
+			boolean preload,
+			Set<String> handled,
+			Predicate<Throwable> quiet) {
+		UpdateRecovery.handoffToHelper(deferred);
+		Changelogs changelogs = apply.lastChangelogs();
+		if (handled != null && changelogs != null) {
+			Set<String> notLoaded = new LinkedHashSet<>(changelogs.changedOrRemovedPaths());
+			notLoaded.removeAll(handled);
+			SessionUpdateState.markNotLoaded(notLoaded);
+		}
+		if (quiet == null || !quiet.test(deferred)) new ReLauncher(restartType, changelogs).restart(preload);
 	}
 
 	/** The player pressed continue on a first-install welcome; the plan is built and committed under the same review. */
@@ -553,8 +569,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			}
 			apply.reconcileStaging();
 		} catch (UpdateDeferredException e) {
-			UpdateRecovery.handoffToHelper(e);
-			new ReLauncher(UpdateType.UPDATE, apply.lastChangelogs()).restart(true);
+			handoffDeferred(e, UpdateType.UPDATE, true, null, null);
 		} catch (MissingGenerationContentException e) {
 			BootRecovery.forgetUnresolvableModpack(storage, e);
 		} catch (Exception e) {
@@ -921,14 +936,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 							: Result.RESTART_ASKED,
 					applied);
 		} catch (UpdateDeferredException e) {
-			UpdateRecovery.handoffToHelper(e);
-			Changelogs changelogs = apply.lastChangelogs();
-			if (changelogs != null) {
-				Set<String> notLoaded = new LinkedHashSet<>(changelogs.changedOrRemovedPaths());
-				notLoaded.removeAll(handled);
-				SessionUpdateState.markNotLoaded(notLoaded);
-			}
-			if (!quiet.test(e)) new ReLauncher(deferredRestart, changelogs).restart(false);
+			handoffDeferred(e, deferredRestart, false, handled, quiet);
 			return new Outcome(Result.DEFERRED, null);
 		} catch (MissingGenerationContentException e) {
 			try {
