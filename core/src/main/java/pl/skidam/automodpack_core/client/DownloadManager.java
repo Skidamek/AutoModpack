@@ -257,6 +257,7 @@ public class DownloadManager implements DownloadView {
 		}
 		final QueuedDownload probed = chosen.task();
 		final long measuredTile = chosen.tileStart();
+		probed.hostProbed = true;
 		LOGGER.debug("[download] measuring the host wire from tile {} of {}", measuredTile, probed.name);
 		hostProbe.probe(
 				hostTiles, PartialResume.directory(stagingDirectory, probed.sha1), probed, measuredTile, outcome -> {
@@ -305,6 +306,7 @@ public class DownloadManager implements DownloadView {
 		task.activeSource = sourceIndex < 0 ? null : task.sources.get(sourceIndex);
 		task.remainingBytes.set(task.fileSize);
 		task.attemptControl = null;
+		task.verifiedSha1 = null;
 		queue.start(task);
 		if (cancelled || downloadExecutor.isShutdown()) {
 			failStart(task);
@@ -417,7 +419,8 @@ public class DownloadManager implements DownloadView {
 		if (source != null) {
 			AttemptOutcome outcome = runPlatform(task, source, partial, sampler);
 			if (outcome == AttemptOutcome.COMPLETED) {
-				outcome = batch.promote(task, partial) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
+				String verified = task.hostProbed ? null : task.verifiedSha1;
+				outcome = batch.promote(task, partial, verified) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
 			}
 			finishTask(task, storeFile, outcome);
 			return;
@@ -488,9 +491,10 @@ public class DownloadManager implements DownloadView {
 				PartialResume.Tiles tiles = PartialResume.scan(partial, task.fileSize);
 				long offset = tiles.nextByte();
 				if (offset >= task.fileSize) return AttemptOutcome.COMPLETED;
-				httpDownloader.download(
+				String streamedSha1 = httpDownloader.download(
 						source, partial, task.fileSize, offset, tiles.stopBefore(offset), sampler.progressHook(),
 						sampler.rateFuseFloor, control);
+				if (streamedSha1 != null && !task.hostProbed) task.verifiedSha1 = streamedSha1;
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			// A slow domain is not a broken one: this cancel was the rescue's own verdict, charged to nobody.
@@ -573,6 +577,8 @@ public class DownloadManager implements DownloadView {
 				for (long tile = 0; tile < task.fileSize; tile += NetUtils.WIRE_CHUNK_BYTES) {
 					PartialResume.commit(partial, tile, task.fileSize);
 				}
+				// ZipDelta.build already verified the rebuilt file against task.sha1; skip a second full-file hash in ObjectBatch.
+				task.verifiedSha1 = task.sha1;
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			throw rerouted;
@@ -650,7 +656,10 @@ public class DownloadManager implements DownloadView {
 			finishTask(task, storeFile, AttemptOutcome.FAILED);
 			return;
 		}
-		finishTask(task, storeFile, batch.promote(task, partial) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED);
+		String verified = task.hostProbed ? null : task.verifiedSha1;
+		finishTask(
+				task, storeFile,
+				batch.promote(task, partial, verified) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED);
 	}
 
 	/** A refused certificate is final for the endpoint; every other transfer failure is a remote or local verdict. */

@@ -48,6 +48,10 @@ public class QueuedDownload {
 	public Path deltaBase;
 	/** One author-counted request per platform update, kept across retries so a fallback does not count again. */
 	public final AtomicBoolean platformCounted = new AtomicBoolean();
+	/** Set when the host probe wrote a tile into this task's staging file, so streaming SHA-1 is not trusted over disk hashing. */
+	public volatile boolean hostProbed;
+	/** Non-null when this attempt already hashed every byte [0, fileSize) in order (sequential stream or verified ZIP delta). */
+	public volatile String verifiedSha1;
 
 	public QueuedDownload(String sha1, String name, List<DownloadSource> sources, String murmur, String fileType,
 			long fileSize, int seq, Runnable successCallback,

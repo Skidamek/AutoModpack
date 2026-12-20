@@ -12,7 +12,9 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -47,6 +49,7 @@ import pl.skidam.automodpack_core.protocol.ObjectSizeMismatchException;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.protocol.RangeIgnoredException;
 import pl.skidam.automodpack_core.protocol.WireCodec;
+import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.Throwables;
 
@@ -103,7 +106,7 @@ public class HttpFileDownloader {
 	 * @throws ReroutedAttemptException
 	 *             If somebody cancelled the attempt: the rescue's own verdict, not a failure of the source.
 	 */
-	public void download(
+	public String download(
 			DownloadSource source,
 			Path target,
 			long fileSize,
@@ -112,7 +115,7 @@ public class HttpFileDownloader {
 			IntConsumer progressAction,
 			long rateFuseFloorBytesPerSecond,
 			AttemptControl control) throws IOException, InterruptedException {
-		pull(
+		return pull(
 				source, target, false, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond, control,
 				null);
 	}
@@ -425,7 +428,7 @@ public class HttpFileDownloader {
 	}
 
 	/** One request under a {@link #MAX_PLATFORM_STREAMS} permit, held until its body is closed. */
-	private void pull(
+	private String pull(
 			DownloadSource source,
 			Path target,
 			boolean exactRange,
@@ -438,7 +441,7 @@ public class HttpFileDownloader {
 			RangeState rangeState) throws IOException, InterruptedException {
 		STREAMS.acquire();
 		try {
-			transfer(
+			return transfer(
 					source, target, exactRange, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond,
 					control, rangeState);
 		} finally {
@@ -447,7 +450,7 @@ public class HttpFileDownloader {
 	}
 
 	/** One request: into the staging directory {@code target} with the resume rules, or exactly one range into the file {@code target}. */
-	private void transfer(
+	private String transfer(
 			DownloadSource source,
 			Path target,
 			boolean exactRange,
@@ -524,6 +527,9 @@ public class HttpFileDownloader {
 					rawIn, lastProgressNanos, trickleFuse, target.getFileName());
 			if (control != null) control.attach(rawIn);
 			long written = writeOffset;
+			MessageDigest streamingDigest = !exactRange && writeOffset == 0 && stopAt >= fileSize
+					? HashUtils.newSha1Digest()
+					: null;
 			WireByteCounter counted = new WireByteCounter(rawIn, trickleFuse::onBytes);
 			try (InputStream in = codec == null ? counted : codec.unwrap(counted);
 					OutputStream out = exactRange ? LocalFileWriter.openAt(target, writeOffset)
@@ -537,6 +543,7 @@ public class HttpFileDownloader {
 						throw new IOException(
 								"Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
 					}
+					if (streamingDigest != null) streamingDigest.update(buffer, 0, bytesRead);
 					out.write(buffer, 0, bytesRead);
 					written += bytesRead;
 					lastProgressNanos.set(System.nanoTime());
@@ -557,6 +564,8 @@ public class HttpFileDownloader {
 						"Platform body ended at " + written + " of " + expectedEnd + " bytes for "
 								+ target.getFileName());
 			}
+			return streamingDigest != null && written == fileSize ? HexFormat.of().formatHex(streamingDigest.digest())
+					: null;
 		}
 	}
 

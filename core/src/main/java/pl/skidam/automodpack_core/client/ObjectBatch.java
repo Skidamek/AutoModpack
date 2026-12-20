@@ -213,11 +213,24 @@ final class ObjectBatch {
 	 * published without stitching, so the payload is written once by its transfer and read once by its hash.
 	 */
 	boolean promote(QueuedDownload task, Path partial) {
+		return promote(task, partial, null);
+	}
+
+	/**
+	 * Same promotion when the caller already computed the exact in-order SHA-1 (sequential stream or verified ZIP delta),
+	 * skipping a redundant full disk read-back while still checking exact size and digest.
+	 */
+	boolean promote(QueuedDownload task, Path partial, String precomputedSha1) {
 		Path assembled = PartialResume.newHeldFile(partial);
 		boolean heldHere = false;
 		try {
 			String hashed;
-			if (PartialResume.adoptSoleTile(partial, assembled, task.fileSize)) {
+			if (precomputedSha1 != null) {
+				if (!PartialResume.adoptSoleTile(partial, assembled, task.fileSize)) {
+					PartialResume.assembleVerified(partial, assembled, task.fileSize);
+				}
+				hashed = precomputedSha1;
+			} else if (PartialResume.adoptSoleTile(partial, assembled, task.fileSize)) {
 				hashed = HashUtils.hashFile(assembled);
 			} else {
 				hashed = PartialResume.assembleHashing(partial, assembled, task.fileSize);

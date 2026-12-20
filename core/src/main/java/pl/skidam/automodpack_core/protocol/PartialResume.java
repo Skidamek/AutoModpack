@@ -414,6 +414,30 @@ public final class PartialResume {
 		return hashed;
 	}
 
+	/**
+	 * Moves an already-hashed complete data file into {@code destination} without re-reading it from disk. Callers must
+	 * only invoke this when every byte {@code [0, fileSize)} was hashed in order with no concurrent writer.
+	 */
+	public static void assembleVerified(Path directory, Path destination, long fileSize) throws IOException {
+		if (fileSize < 0) throw new IOException("Negative object size");
+		if (!complete(directory, fileSize)) throw new IOException("Incomplete slices for " + directory.getFileName());
+		Path parent = destination.getParent();
+		if (parent != null) Files.createDirectories(parent);
+		if (fileSize == 0) {
+			Files.write(destination, new byte[0]);
+			return;
+		}
+		Path data = dataFile(directory);
+		if (!Files.isRegularFile(data)) throw new IOException("No data file for " + directory.getFileName());
+		long stored = Files.size(data);
+		if (stored > fileSize) {
+			LocalFileWriter.trim(data, fileSize);
+		} else if (stored < fileSize) {
+			throw new IOException("Assembled object size does not match " + fileSize);
+		}
+		Files.move(data, destination, StandardCopyOption.REPLACE_EXISTING);
+	}
+
 	/** Moves the data file of a one-tile object into place so the caller verifies without a copy; false leaves it for assembly. */
 	public static boolean adoptSoleTile(Path directory, Path destination, long fileSize) throws IOException {
 		if (fileSize <= 0 || fileSize > NetUtils.WIRE_CHUNK_BYTES) return false;
