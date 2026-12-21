@@ -229,7 +229,6 @@ public class FetchManager {
 	}
 
 	private static InterruptedException cancelledLookup() {
-		Thread.currentThread().interrupt();
 		return new InterruptedException("Third-party source lookup was cancelled");
 	}
 

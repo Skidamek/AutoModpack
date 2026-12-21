@@ -100,7 +100,7 @@ public final class HttpClientPool {
 	public static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body)
 			throws IOException {
 		try {
-			return requestForRevocationData(url, headers, body, NetworkTimings.HTTP_EXCHANGE_DEADLINE);
+			return requestForRevocationData(url, headers, body, NetworkTimings.HTTP_EXCHANGE_DEADLINE, null);
 		} catch (BodyRefusedException refused) {
 			LOGGER.warn(
 					"{}: past AutoModpack's {} MiB / {} s cap, so this answer is unavailable; a CA CRL refused here leaves the server certificate's revocation undecided",
@@ -110,13 +110,14 @@ public final class HttpClientPool {
 		}
 	}
 
-	/** The same exchange with a caller-chosen deadline, so a test can prove the cutoff without waiting the production one out. */
+	/** The same exchange with a caller-chosen deadline and an optional cancellation hook. */
 	static Response requestForRevocationData(
 			String url,
 			Map<String, String> headers,
 			byte[] body,
-			Duration exchangeDeadline) throws IOException {
-		return requestWithRetry(url, headers, body, REVOCATION_CLIENT, exchangeDeadline, null);
+			Duration exchangeDeadline,
+			CancelHandle cancel) throws IOException {
+		return requestWithRetry(url, headers, body, REVOCATION_CLIENT, exchangeDeadline, cancel);
 	}
 
 	/** One pooled API exchange; the body is fully read and decoded so the connection is reused. See the class doc for the retry discipline. */

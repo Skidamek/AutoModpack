@@ -284,7 +284,7 @@ class PlatformTest {
 			InterruptedException abort = assertThrows(InterruptedException.class, manager::fetch);
 			assertTrue(abort.getMessage().contains("cancelled"));
 			assertTrue(manager.isCancelled());
-			assertTrue(Thread.interrupted());
+			assertFalse(Thread.interrupted(), "the clean-up that follows a cancel must be able to load classes");
 		}
 	}
 

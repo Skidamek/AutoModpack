@@ -17,7 +17,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -116,19 +115,19 @@ public final class FetchCache {
 		CompletableFuture<Fetched> winner = new CompletableFuture<>();
 		List<String> failures = Collections.synchronizedList(new ArrayList<>());
 		AtomicInteger pending = new AtomicInteger(urls.size());
-		List<Future<?>> attempts = new ArrayList<>();
+		HttpClientPool.CancelHandle settled = new HttpClientPool.CancelHandle();
 		for (String url : urls) {
-			attempts.add(FETCHES.submit(() -> {
+			FETCHES.execute(() -> {
 				try {
-					String failure = attempt(url, parse, winner);
+					String failure = attempt(url, parse, winner, settled);
 					if (failure != null) failures.add(failure);
 				} finally {
 					if (pending.decrementAndGet() == 0) winner.complete(null);
 				}
-			}));
+			});
 		}
 		Fetched fetched = winner.join();
-		attempts.forEach(attempt -> attempt.cancel(true));
+		settled.cancel();
 		if (fetched != null) {
 			store(file, fetched.body());
 			return fetched;
@@ -140,11 +139,15 @@ public final class FetchCache {
 	}
 
 	/** One URL's answer: completes {@code winner} with an accepted body and its parsed value, otherwise names the failure. */
-	private <T> String attempt(String url, Function<byte[], T> parse, CompletableFuture<Fetched> winner) {
+	private <T> String attempt(
+			String url,
+			Function<byte[], T> parse,
+			CompletableFuture<Fetched> winner,
+			HttpClientPool.CancelHandle settled) {
 		try {
 			// Revocation data repairs itself: the blocklist must never be able to block the fetch that updates it.
 			HttpClientPool.Response response = HttpClientPool
-					.requestForRevocationData(url, Map.of(), null, exchangeDeadline);
+					.requestForRevocationData(url, Map.of(), null, exchangeDeadline, settled);
 			if (response.statusCode() < 200 || response.statusCode() >= 300) return "HTTP " + response.statusCode();
 			T parsed = parseQuietly(response.body(), parse);
 			if (parsed == null) return "an unusable body";

@@ -164,7 +164,7 @@ public final class ModpackApply implements AutoCloseable {
 	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 	private volatile FetchManager sourceFetchManager;
 	private volatile DownloadManager downloadManager;
-	private volatile Thread prefetch;
+	private volatile Prefetch prefetch;
 	private volatile Prepared last;
 	private volatile SelectedModpackTarget selectedTarget;
 	private ConnectionJsons.ConnectionInfo connectionInfo;
@@ -172,6 +172,9 @@ public final class ModpackApply implements AutoCloseable {
 	private SharedObjectOwnership.Lease reservedObjectLease;
 	private boolean attaching;
 	private PreloadProgress preloadProgress = PreloadProgress.NOOP;
+
+	/** The running background download and the flag that tells it not to start fetching. */
+	private record Prefetch(Thread worker, AtomicBoolean stopped) {}
 
 	private ModpackApply(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo,
 			ClientStorage storage, PackTransport transport, String storedModpackId, boolean storedMayAskUser,
@@ -337,29 +340,34 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		cancelBackgroundPrefetch();
 		SelectedModpackTarget target = prepared.target;
+		AtomicBoolean stopped = new AtomicBoolean();
 		Thread worker = new Thread(() -> {
 			try {
 				ClientGenerationDiff.Result diff = ClientGenerationInventory
 						.plan(storage, target, storage.clientConfig().current());
-				acquire(diff.objects(), storage.identity().files, false);
+				acquire(diff.objects(), storage.identity().files, false, stopped);
 			} catch (Exception e) {
 				LOGGER.debug("Background update download stopped; the approved update downloads what is left", e);
 			}
 		}, "AutoModpack-Prefetch");
 		worker.setDaemon(true);
-		prefetch = worker;
+		prefetch = new Prefetch(worker, stopped);
 		worker.start();
 	}
 
-	/**
-	 * Stops the background download without waiting, so the player's Cancel never blocks the game. The interrupt makes
-	 * {@link #beginDownload} refuse it if it has not claimed the download slot yet.
-	 */
+	/** Stops the background download without waiting, so the player's Cancel never blocks the game. */
 	void cancelBackgroundPrefetch() {
-		Thread worker = prefetch;
+		Prefetch running = prefetch;
 		prefetch = null;
-		if (worker == null) return;
-		worker.interrupt();
+		if (running != null) stop(running);
+	}
+
+	/**
+	 * Never interrupts the thread: one interrupted while it loads a class closes the mod's jar for the whole game on
+	 * Forge 1.18.2 to 1.20.1.
+	 */
+	private void stop(Prefetch running) {
+		running.stopped().set(true);
 		drainDownload();
 	}
 
@@ -370,14 +378,11 @@ public final class ModpackApply implements AutoCloseable {
 	 */
 	Prepared completeAcquiredPlan(Prepared prepared, boolean playerFacing) throws Exception {
 		if (prepared == null || prepared.acquired || prepared.target == null) return prepared;
-		Thread worker = prefetch;
+		Prefetch running = prefetch;
 		prefetch = null;
-		if (worker != null) {
-			if (playerFacing && !showDownload()) {
-				worker.interrupt();
-				drainDownload();
-			}
-			joinUninterruptibly(worker);
+		if (running != null) {
+			if (playerFacing && !showDownload()) stop(running);
+			joinUninterruptibly(running.worker());
 		}
 		if (cancelled.get()) throw new InterruptedException("Modpack update cancelled by the player");
 		return track(
@@ -691,6 +696,14 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception {
+		acquire(objects, cache, playerFacing, cancelled);
+	}
+
+	private void acquire(
+			ClientGenerationDiff.ObjectCensus objects,
+			FileCache cache,
+			boolean playerFacing,
+			AtomicBoolean stopped) throws Exception {
 		if (playerFacing) WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		failed.clear();
 		reserveObjects(objects.targetHashes());
@@ -723,7 +736,7 @@ public final class ModpackApply implements AutoCloseable {
 			fetchManager.fetch();
 		}
 		try {
-			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache)) {
+			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache, stopped)) {
 				throw new IOException("One or more selected modpack objects could not be acquired");
 			}
 		} catch (Exception | Error e) {
@@ -751,7 +764,8 @@ public final class ModpackApply implements AutoCloseable {
 			long totalBytes,
 			FetchManager fetchManager,
 			boolean playerFacing,
-			FileCache cache) throws InterruptedException {
+			FileCache cache,
+			AtomicBoolean stopped) throws InterruptedException {
 		if (files.isEmpty()) {
 			LOGGER.info("No files to download.");
 			return true;
@@ -766,7 +780,7 @@ public final class ModpackApply implements AutoCloseable {
 
 		DownloadManager manager = new DownloadManager(
 				totalBytes, storage.dataLocation(), storage.stagingDirectory(), fetchManager, cache);
-		if (!beginDownload(manager)) {
+		if (!beginDownload(manager, stopped)) {
 			// The player cancelled while the waiting track or the lookup was starting, so this run must never pump a body.
 			fetchManager.cancel();
 			manager.finish();
@@ -868,10 +882,10 @@ public final class ModpackApply implements AutoCloseable {
 
 	/**
 	 * Claims the download slot only while the player has not cancelled, so a cancel that raced the lookup cannot be
-	 * followed by a fresh run. An interrupted thread is a background download that was stopped the same way.
+	 * followed by a fresh run. {@code stopped} says the same about one background download.
 	 */
-	private synchronized boolean beginDownload(DownloadManager manager) {
-		if (cancelled.get() || closed.get() || Thread.currentThread().isInterrupted()) return false;
+	private synchronized boolean beginDownload(DownloadManager manager, AtomicBoolean stopped) {
+		if (cancelled.get() || closed.get() || stopped.get()) return false;
 		downloadManager = manager;
 		return true;
 	}

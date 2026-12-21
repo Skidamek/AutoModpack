@@ -45,6 +45,7 @@ class FetchCacheTest {
 	private final AtomicReference<String> answer = new AtomicReference<>("ok:first");
 	private final AtomicInteger trickled = new AtomicInteger();
 	private final AtomicBoolean trickling = new AtomicBoolean(true);
+	private final CountDownLatch hungUp = new CountDownLatch(1);
 	private final AtomicReference<CountDownLatch> gate = new AtomicReference<>(new CountDownLatch(0));
 
 	@BeforeEach
@@ -86,7 +87,7 @@ class FetchCacheTest {
 					Thread.sleep(50);
 				}
 			} catch (IOException | InterruptedException closedByTheClient) {
-				// The client hung up, which is how this response ends.
+				hungUp.countDown();
 			}
 		});
 		server.setExecutor(Executors.newCachedThreadPool());
@@ -198,6 +199,18 @@ class FetchCacheTest {
 		}
 		assertEquals("ok:whole", answer);
 		assertEquals(2, trickled.get(), "the dripping body is a verdict, not a retry");
+	}
+
+	@Test
+	void theFirstUsableAnswerHangsUpOnTheSlowerServer() throws Exception {
+		gate.set(new CountDownLatch(1));
+		String base = "http://127.0.0.1:" + server.getAddress().getPort();
+		CompletableFuture<String> answer = new FetchCache(null, Duration.ofMinutes(5))
+				.get(List.of(base + "/trickle", base + "/feed"), TEXT, WAIT);
+		while (trickled.get() == 0) Thread.sleep(5);
+		gate.get().countDown();
+		assertEquals("ok:first", answer.get(10, TimeUnit.SECONDS));
+		assertTrue(hungUp.await(10, TimeUnit.SECONDS), "the slower download must not run on until its deadline");
 	}
 
 	private static void age(Path directory) throws IOException {
