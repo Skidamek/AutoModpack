@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
@@ -24,6 +25,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.PlatformReferences;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.export.LauncherArchive;
 import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.fs.FileCache;
@@ -154,6 +156,28 @@ public final class PackWorkspace {
 
 	public void setAutoPruneStorage(boolean enabled) {
 		writes.execute(() -> storage().clientConfig().commit(current -> current.withAutoPruneStorage(enabled)));
+	}
+
+	/** A snapshot of this instance's client config; an absent config reports the shipped defaults. */
+	public ClientConfigFieldsV3 clientConfig() {
+		ClientConfigFieldsV3 current = storage().clientConfig().current();
+		return current == null ? new ClientConfigFieldsV3() : new ClientConfigFieldsV3(current);
+	}
+
+	public Path clientConfigFile() {
+		return storage().clientConfigFile();
+	}
+
+	/** Applies one pure preference change to a copy of the live document on the serialized write lane. */
+	public void updateClientConfig(UnaryOperator<ClientConfigFieldsV3> change) {
+		Objects.requireNonNull(change, "client config change");
+		writes.execute(() -> storage().clientConfig().commit(current -> {
+			ClientConfigFieldsV3 copy = current == null ? new ClientConfigFieldsV3()
+					: new ClientConfigFieldsV3(current);
+			ClientConfigFieldsV3 next = change.apply(copy);
+			next.autoPruneDays = Math.max(0, next.autoPruneDays);
+			return next;
+		}));
 	}
 
 	// ---- pack facts ----
