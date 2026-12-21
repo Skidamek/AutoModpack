@@ -22,7 +22,7 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 
 /** Lists locally installed packs; lifecycle actions live behind the details screen. */
 public final class InstalledModpacksScreen extends WorkspaceScreen {
-	private static final int ROW_HEIGHT = 38;
+	private static final int ROW_HEIGHT = 44;
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private List<InstalledPacks.Pack> entries = List.of();
 	private boolean discoveryFailureShown;
@@ -66,8 +66,8 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 			InstalledPacks.Pack entry = entries.get(index);
 			boolean active = entry.active();
 			ChatFormatting tint = ChatFormatting.WHITE;
-			Component badge = null;
-			int accent = 0;
+			Component badge;
+			int accent;
 			if (active) {
 				activeIndex = index;
 				boolean detached = entry.detached();
@@ -76,6 +76,9 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 				badge = VersionedText.text(
 						detached ? "automodpack.packManager.badgeDetached" : "automodpack.packManager.badgeActive")
 						.withStyle(tint);
+			} else {
+				accent = ListChrome.ACCENT_INACTIVE;
+				badge = VersionedText.text("automodpack.packManager.badgeInactive").withStyle(ChatFormatting.GRAY);
 			}
 			MutableComponent name = VersionedText.literal(entry.name())
 					.withStyle(active ? ChatFormatting.BOLD : ChatFormatting.WHITE)

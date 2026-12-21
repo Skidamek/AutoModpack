@@ -271,7 +271,7 @@ public final class ClientSettingsScreen extends WorkspaceScreen {
 
 	private static Component boolLabel(boolean value) {
 		return VersionedText.text(value ? "automodpack.clientSettings.on" : "automodpack.clientSettings.off")
-				.withStyle(value ? ChatFormatting.GREEN : ChatFormatting.WHITE);
+				.withStyle(ChatFormatting.WHITE);
 	}
 
 	@Override
@@ -355,8 +355,8 @@ public final class ClientSettingsScreen extends WorkspaceScreen {
 
 		private void layoutRow(int x, int y, int width) {
 			setBounds(x, y, width, ROW_HEIGHT);
-			int resetX = x + width - RIGHT_PAD - RESET_SIZE;
-			int controlX = resetX - CONTROL_GAP - CONTROL_WIDTH;
+			int controlX = x + width - RIGHT_PAD - CONTROL_WIDTH;
+			int resetX = controlX - CONTROL_GAP - RESET_SIZE;
 			int controlY = y + (ROW_HEIGHT - 20) / 2;
 			VersionedScreen.positionWidget(control, controlX, controlY);
 			if (reset != null) {
