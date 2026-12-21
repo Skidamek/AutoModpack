@@ -2,7 +2,7 @@
 
 The server settings live in `automodpack/server.toml`, which AutoModpack creates on the first start. The file uses [TOML](https://toml.io/en/), and AutoModpack keeps your comments and formatting when it changes the file.
 
-After an edit, run `/automodpack config reload`. Most settings apply right away, but `modpack-host`, `connection-mode`, `bind-address`, `bind-port`, `disable-internal-tls`, and `bandwidth-limit` also need `/automodpack host restart`, and the reload tells you when that is the case. If the file has a syntax error, the server stops on start and the crash report names the line and column. Keys AutoModpack does not know are ignored with a warning in the log.
+After an edit, run `/automodpack config reload`. Most settings apply right away, but `modpack-host`, `connection-mode`, `bind-address`, `bind-port`, `disable-internal-tls`, `bandwidth-limit`, and `fallback-downloads` also need `/automodpack host restart`, and the reload tells you when that is the case. If the file has a syntax error, the server stops on start and the crash report names the line and column. Keys AutoModpack does not know are ignored with a warning in the log.
 
 ## General
 
@@ -75,6 +75,7 @@ Ids use lowercase letters, digits, `_`, and `-`, start with a letter or a digit,
 | `disable-internal-tls` | `false` | Turns off AutoModpack's own encryption. Players always connect with TLS, so turn this on only when a proxy or tunnel in front adds TLS for them. |
 | `accept-proxy-protocol` | `false` | Reads the player's real address from a PROXY protocol header, so IP bans and `/automodpack host activity` see it. It works only on a separate `bind-port`, and only behind a proxy you trust, because a forged header can get a banned player past an IP ban. |
 | `bandwidth-limit` | `0` | The total upload speed of the modpack host in megabits per second, shared by all players. `0` means no limit. |
+| `fallback-downloads` | `true` | Lets your host send Modrinth and CurseForge files when a site fails or is far slower. Players always try those sites first. With `false`, your host never sends them, see [where players download from](../hosting#where-players-download-from). |
 
 ## Secrets
 

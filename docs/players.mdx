@@ -27,7 +27,7 @@ You may see **Server verification**, which checks that you reach the real server
 
 - How many mod files were found on Modrinth and CurseForge.
 - A red warning for mod files on neither site, which could be private, edited, or malicious. **Download** stays locked for 10 seconds so you can read the list.
-- **Move N mods you added to Timeline** starts unticked, so mods already in your `mods` folder stay in place (they can conflict with the pack). Tick it to move them to [Timeline & Storage](managing-modpacks#timeline-and-storage), where you can restore them.
+- **Move N mods you added to Timeline** starts unticked, so mods already in your `mods` folder stay in place. They can clash with the pack, so moving them is safer. You can restore them from [Timeline & Storage](managing-modpacks#timeline-and-storage).
 - **Trust this modpack from now on** lets unverified mods install at game start. See [mods not on Modrinth or CurseForge](security#mods-not-on-modrinth-or-curseforge).
 
 **Download** installs the pack, **Customize** picks [optional groups](#choose-optional-groups), and **Back** cancels.
@@ -35,6 +35,10 @@ You may see **Server verification**, which checks that you reach the real server
 ### Download
 
 The download screen shows the files, the progress, and the time left. Music plays while you wait, the music button next to **Cancel** turns it off, and **Cancel** stops the download.
+
+Some CurseForge authors only allow downloads from the CurseForge website. When your pack needs such a file, a screen lists what is missing. Press **Open all** to open every page in your browser, and download the files as usual. AutoModpack picks them up from your Downloads folder and continues on its own. If your browser saves somewhere else, drop one file onto the game window and AutoModpack also watches the folder it came from.
+
+If an update needs your browser while the game starts, the game opens with the pack you already have. Join the server to finish the update.
 
 ## Restarts
 
@@ -53,6 +57,7 @@ These cases wait for a join instead:
 
 - The first install, unless the server gave you an install bootstrap file.
 - The update has mods not on Modrinth or CurseForge, and you do not trust the pack.
+- The update needs files from the CurseForge website. A **Modpack update waiting** message tells you.
 - The update needs a different Minecraft version or mod loader that AutoModpack cannot switch.
 - You turned off `update-selected-modpack-on-launch`.
 - The pack is [detached](#detached-packs).

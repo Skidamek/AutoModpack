@@ -4,7 +4,15 @@ By default, players download the pack through the same port they play on, so mos
 
 ## Where players download from
 
-Players download every mod they can from Modrinth and CurseForge, which gives mod authors their download counts and saves your upload. Your server sends the rest: configs, other files, and mods that are on neither site. When a site is very slow (under 10 MiB/s) and your server is at least 10 times faster, players take those files from your server instead, and interrupted downloads continue where they stopped. When a mod or pack updates, players download only the parts that changed and build the rest from the version they already have, on Modrinth, CurseForge, and your server alike.
+Players download mods, shader packs, and resource packs directly from Modrinth and CurseForge whenever those sites provide a download link, which saves your server's upload. Your server sends the rest: configs, custom files, and packs that are on neither site.
+
+By default, your server also acts as a fallback for Modrinth and CurseForge files when a site is unreachable, when a CurseForge author disabled third-party downloads, or when a site is slow (under 10 MiB/s) and your server is at least 10 times faster. Interrupted downloads continue where they stopped, and pack updates download only the parts that changed on Modrinth, CurseForge, and your server alike.
+
+As the server owner, you are responsible for what your host redistributes. The fallback includes files whose CurseForge author disabled third-party downloads. To keep every Modrinth and CurseForge file off your host, set `fallback-downloads = false` under `[network]` in `server.toml`, then run `/automodpack host restart`. Your host then sends only configs, other custom files, and mods, resource packs, shader packs, and data packs that are on neither site.
+
+Some CurseForge authors only allow downloads from the CurseForge website. For those files, players get a screen that opens each page in their browser and picks the file up from their Downloads folder. They can also drop files onto the game window.
+
+With `fallback-downloads = false`, publishing stops and names the file when an author has removed it from CurseForge, and players keep getting the previous pack. Replace or remove that file, then publish again. If Modrinth or CurseForge is down, your host uses the last answer it got for each file, holds back files it has never checked, and checks again every minute.
 
 `bandwidth-limit` in `[network]` caps the modpack host's total upload speed in megabits per second, shared by all players, and `0` means no limit. Downloads from Modrinth and CurseForge do not count against it.
 
@@ -67,7 +75,7 @@ Any web server or storage bucket that serves files over HTTPS, such as Amazon S3
 With `validate = false`, anyone who knows the address can download the pack, including players you banned.
 </Callout>
 
-By default the export leaves out the files players get from Modrinth and CurseForge. `/automodpack generate export-http all <folder>` or `[export-http] include-all = true` includes them, so players can still get a mod that a site removes. The export never deletes old files from the folder. It carries your server's signature, so the bucket cannot change the pack. Give players a [pinned address or DNS record](security#make-the-screen-never-appear), since the bucket's certificate names the bucket instead of your server.
+By default the export leaves out files listed on Modrinth and CurseForge, including CurseForge files with third-party downloads disabled. `/automodpack generate export-http all <folder>` or `[export-http] include-all = true` includes them, so players can still get a file that a site removes. The export never deletes old files from the folder. It carries your server's signature, so the bucket cannot change the pack. Give players a [pinned address or DNS record](security#make-the-screen-never-appear), since the bucket's certificate names the bucket instead of your server.
 
 ## LAN worlds
 
