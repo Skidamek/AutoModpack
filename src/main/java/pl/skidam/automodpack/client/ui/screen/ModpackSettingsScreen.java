@@ -3,6 +3,7 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -38,6 +39,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private final InstalledPacks.Pack pack;
 	private PackWorkspace.PackFacts facts;
 	private final List<AbstractWidget> actionButtons = new ArrayList<>();
+	private List<Action> actions = List.of();
 	private AbstractWidget primaryButton;
 	private int cardTop;
 	private int statusY;
@@ -68,46 +70,38 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		actionButtons.clear();
 		buildHeaderLines();
 
-		// Rows by intent, fixed here: look around, keep the pack healthy, then the ways out with Remove last.
-		List<Action> browse = new ArrayList<>();
-		browse.add(new Action("automodpack.management.packFiles", this::openFiles));
-		browse.add(new Action("automodpack.management.history", this::openHistory));
-		if (pack.record().manifest().hasChoosableGroups()) {
-			browse.add(new Action("automodpack.management.groups", this::openGroups));
-		}
+		// Rows by intent, the same grid for every pack: look around, keep the pack healthy, then the ways out with
+		// Remove last. What only the active pack can do stays in place, disabled.
+		boolean active = pack.active();
 		Action primary = new Action(
-				pack.active() ? "automodpack.management.update" : "automodpack.management.activate",
-				this::primaryAction);
-		List<Action> maintain = new ArrayList<>();
-		maintain.add(primary);
-		if (pack.active()) maintain.add(new Action("automodpack.management.repair", this::repair));
-		maintain.add(
+				active ? "automodpack.management.update" : "automodpack.management.activate", this::primaryAction);
+		List<Action> browse = List.of(
+				new Action("automodpack.management.packFiles", this::openFiles),
+				new Action("automodpack.management.history", this::openHistory),
+				new Action("automodpack.management.groups", this::openGroups));
+		List<Action> maintain = List.of(
+				primary, new Action("automodpack.management.repair", this::repair, null, active),
 				launchWrites
 						? new Action(
 								"automodpack.management.untrustPack", this::toggleTrust,
-								VersionedText.text("automodpack.management.untrustPackTooltip"))
+								VersionedText.text("automodpack.management.untrustPackTooltip"), true)
 						: new Action(
 								"automodpack.management.trustPack", this::toggleTrust,
-								PackConfirmCopy.launchWritesTooltip()));
-		List<Action> leave = new ArrayList<>();
-		if (pack.active()) {
-			leave.add(
-					pack.detached()
-							? new Action(
-									"automodpack.management.resumeSyncing", this::resumeSyncing,
-									VersionedText.text("automodpack.management.resumeSyncingTooltip"))
-							: new Action(
-									"automodpack.management.stopSyncing", this::stopSyncing,
-									VersionedText.text("automodpack.management.stopSyncingTooltip")));
-			leave.add(
-					new Action(
-							"automodpack.management.deactivate", this::deactivate,
-							VersionedText.text("automodpack.management.deactivateTooltip")));
-		}
-		leave.add(
+								PackConfirmCopy.launchWritesTooltip(), true));
+		List<Action> leave = List.of(
+				pack.detached()
+						? new Action(
+								"automodpack.management.resumeSyncing", this::resumeSyncing,
+								VersionedText.text("automodpack.management.resumeSyncingTooltip"), active)
+						: new Action(
+								"automodpack.management.stopSyncing", this::stopSyncing,
+								VersionedText.text("automodpack.management.stopSyncingTooltip"), active),
+				new Action(
+						"automodpack.management.deactivate", this::deactivate,
+						VersionedText.text("automodpack.management.deactivateTooltip"), active),
 				new Action(
 						"automodpack.management.remove", this::remove,
-						VersionedText.text("automodpack.management.removeTooltip")));
+						VersionedText.text("automodpack.management.removeTooltip"), true));
 
 		ActionRow[] grid = {intentRow(browse, primary), intentRow(maintain, primary), intentRow(leave, primary)};
 		ActionRow footer = actionRow(
@@ -120,14 +114,12 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		statusY = dialog.stackTop();
 		int gridTop = cardTop + CARD_HEIGHT + CARD_GAP;
 		actionButtons.addAll(addActionAreaAt(gridTop, grid));
-		List<Action> ordered = new ArrayList<>(browse);
-		ordered.addAll(maintain);
-		ordered.addAll(leave);
-		for (int index = 0; index < ordered.size(); index++) {
-			Component tooltip = ordered.get(index).tooltip();
+		actions = Stream.of(browse, maintain, leave).flatMap(List::stream).toList();
+		for (int index = 0; index < actions.size(); index++) {
+			Component tooltip = actions.get(index).tooltip();
 			if (tooltip != null) setTooltip(actionButtons.get(index), tooltip);
 		}
-		primaryButton = actionButtons.get(ordered.indexOf(primary));
+		primaryButton = actionButtons.get(actions.indexOf(primary));
 
 		AbstractWidget back = addActionAreaAt(dialog.actionsTop(), footer).get(0);
 		// The waiting-music preview is one square icon button 4px right of Back, the vanilla icon-button idiom.
@@ -173,9 +165,9 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		tickBusy(this::updateActions);
 	}
 
-	private record Action(String labelKey, Runnable action, Component tooltip) {
+	private record Action(String labelKey, Runnable action, Component tooltip, boolean available) {
 		Action(String labelKey, Runnable action) {
-			this(labelKey, action, null);
+			this(labelKey, action, null, true);
 		}
 	}
 
@@ -274,9 +266,10 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 
 	private void updateActions() {
 		boolean pending = pack.active() && facts.pendingGroupChanges();
-		for (AbstractWidget button : actionButtons) {
+		for (int index = 0; index < actionButtons.size(); index++) {
+			AbstractWidget button = actionButtons.get(index);
 			boolean primary = button == primaryButton;
-			button.active = !isBusyVisible()
+			button.active = !isBusyVisible() && actions.get(index).available()
 					&& (!primary || !pack.active() || pack.connectionAvailable() && (!upToDate || pending));
 		}
 		if (primaryButton == null || !pack.active()) return;

@@ -432,12 +432,16 @@ def atlas_manage(case: TestCase) -> None:
             atlas.collect(client.game_dir, case.target.id)
 
 
-@scenario("atlas-launch-update", description="Atlas: the toast for a pack updated while starting", groups=("atlas",))
+@scenario("atlas-launch-update", description="Atlas: the toast for a pack updated while starting, and the settings of a pack with nothing to choose", groups=("atlas",))
 def atlas_launch_update(case: TestCase) -> None:
     client = None
     try:
         with case.step("install the pack"):
-            _stage_pack(case)
+            overrides = _overrides()
+            overrides["categories"] = {}
+            overrides["groups"] = {"main": overrides["groups"]["main"]}
+            case.configure_server(connection_mode="HOLEPUNCH", overrides=overrides)
+            _stage_group_file(case.server.server_dir, "main", "main-content\n")
             client, bridge, fp = _boot_with_server(case)
             _install(case, bridge, fp)
             client.stop(force=False)
@@ -455,6 +459,13 @@ def atlas_launch_update(case: TestCase) -> None:
             # The toast slides out after a few seconds, so one size is all it gets.
             atlas.resize(bridge, *atlas.DEFAULT_SIZE)
             bridge.screenshot("title-launch-update-toast__640x360")
+
+        with case.step("capture the settings of a pack with nothing to choose"):
+            _open_settings(bridge)
+            _shoot(bridge, "modpack-settings-one-group")
+            bridge.click(Selector(role="button", key="automodpack.management.groups", enabled=True), timeout=15.0)
+            bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
+            _shoot(bridge, "group-selection-one-group")
             client.stop(force=False)
     finally:
         if client is not None:
