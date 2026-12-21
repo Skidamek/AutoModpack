@@ -57,6 +57,8 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private int selectedView;
 	private Map<String, String> groupNames;
 	private final BrowserAction auxiliaryAction;
+	private BrowserWork work;
+	private AbstractWidget workButton;
 	private boolean cacheLookupStarted;
 	private boolean referencesResolved;
 	private String search = "";
@@ -142,6 +144,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		return this;
 	}
 
+	/** Adds one footer action that runs while the screen stays open. */
+	public ChangeBrowserScreen withWork(BrowserWork work) {
+		this.work = work;
+		return this;
+	}
+
 	/** Called by a file action when its work finishes; the message replaces the facts line until the selection changes. */
 	public void fileActionFinished(Component message) {
 		fileActionBusy = false;
@@ -192,6 +200,11 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			rebuildBrowser();
 		});
 		List<AbstractWidget> footer = this.rail(rail);
+		workButton = work == null ? null : footer.get(footer.size() - fileActions.size() - 1);
+		if (workButton != null) {
+			workButton.active = !isBusyVisible();
+			setTooltip(workButton, work.tooltip());
+		}
 		// The file actions close the footer row, so each button pairs with its action from the end.
 		fileButtons.clear();
 		for (int index = 0; index < fileActions.size(); index++) {
@@ -233,10 +246,26 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 							? optionalAction(auxiliaryAction.label(), button -> auxiliaryAction.action().accept(this))
 							: disabledAction(auxiliaryAction.label()));
 		}
+		if (work != null) footer.add(optionalAction(work.label(), press -> runWork()));
 		for (BrowserFileAction action : fileActions) {
 			footer.add(optionalAction(action.label(), press -> runFileAction(action)));
 		}
 		return new ActionRow[]{actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
+	}
+
+	private void runWork() {
+		if (isBusy()) return;
+		beginBusy();
+		work.start().accept(() -> {
+			endBusy();
+			if (workButton != null) workButton.active = true;
+		});
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+		tickBusy(() -> { if (workButton != null) workButton.active = false; });
 	}
 
 	private BrowserView activeView() {
@@ -558,6 +587,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, line, contentWidth))
 							.withStyle(ChatFormatting.GRAY),
 					this.width / 2, this.paneTop, TextColors.WHITE);
+			drawBusyStatus(matrices, this.paneTop + this.font.lineHeight);
 		} else {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
@@ -608,6 +638,15 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		public BrowserAction {
 			label = Objects.requireNonNull(label, "browser action");
 			action = Objects.requireNonNull(action, "browser action");
+		}
+	}
+
+	/** One footer action over the whole screen; {@code start} gets the callback that ends the busy state. */
+	public record BrowserWork(Component label, Component tooltip, Consumer<Runnable> start) {
+		public BrowserWork {
+			label = Objects.requireNonNull(label, "browser work");
+			tooltip = Objects.requireNonNull(tooltip, "browser work tooltip");
+			start = Objects.requireNonNull(start, "browser work start");
 		}
 	}
 

@@ -17,7 +17,7 @@ The top card shows the pack's status, Minecraft version, mod loader, size, and s
 | **Update** | Checks the server for a new version and installs it, or shows **Up to date**. |
 | **Activate** | Makes this pack the active one. |
 | **Pack groups** | Opens [Group selection](players#choose-optional-groups), when the pack has optional groups. |
-| **Pack files** | Lists every file in the pack. |
+| **Pack files** | Lists every file in the pack, and can [export](#export) it. |
 | **Pack history** | Shows the versions the server published, see [pack history](#pack-history). |
 | **Repair** | Checks the active pack's files and fixes them, see [repair](#repair). |
 | **Stop syncing** | Keeps every file as it is and stops installing updates, which detaches the active pack. |
@@ -33,6 +33,12 @@ The top card shows the pack's status, Minecraft version, mod loader, size, and s
 **Pack history** lists every version the server published, newest first, with its date, patch notes, and changes. For the active pack, **Current** marks the version you have, **You had this** marks older versions whose files are still on your computer, and **Not kept on this computer** marks versions you can no longer restore.
 
 Selecting a **You had this** version offers **Restore version**, which installs it again from files on your computer without the server. The pack is then detached, so the next start does not update it again, until you press **Resume syncing**.
+
+## Export
+
+**Export** on the **Pack files** screen saves the version you have installed, with the groups you picked, as a `.mrpack` file in `automodpack/exports/`, which you can import into Prism Launcher, the Modrinth App, ATLauncher, and other launchers. Mods and other files on Modrinth and CurseForge become download links, and the rest go inside the file.
+
+The file holds the server's files, so your own mods and config changes stay out of it. [Merged config files](pack-content#merged-config-files) also stay out, because only AutoModpack can apply them.
 
 ## Repair
 

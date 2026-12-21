@@ -42,6 +42,14 @@ A revert publishes a new version with the old content, which players get like an
 
 Every version keeps its files, so the history grows over time. `/automodpack generate storage` shows how much space it uses, and `/automodpack generate storage collect confirm` deletes files that only older versions use. Those versions stay in the history list, but you can no longer revert to them.
 
+## Export for launchers
+
+`/automodpack generate export-mrpack <file>` saves the published pack as a `.mrpack` file, which Prism Launcher, the Modrinth App, ATLauncher, and other launchers can import. A relative path starts at the server folder.
+
+Files on Modrinth and CurseForge become download links, and the rest go inside the file. Use `export-mrpack all <file>` to put everything inside it, and make sure you may share those mods.
+
+The export holds the groups players on every system get by default. The answer names the groups and [merged config files](pack-content#merged-config-files) it left out. The imported pack is a copy of this version, and players who also install AutoModpack get later updates when they join.
+
 ## Publish errors
 
 A failed publish names the problem. The common ones:

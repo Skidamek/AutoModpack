@@ -263,15 +263,27 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "pack-history")
             bridge.key(256)
             bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
-            bridge.click(Selector(role="button", key="automodpack.management.packFiles", enabled=True), timeout=15.0)
-            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
-            _shoot(bridge, "pack-files")
-            bridge.key(256)
-            bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
             bridge.click(Selector(role="button", key="automodpack.management.repair", enabled=True), timeout=15.0)
             bridge.wait_screen("OfflineRepairScreen", timeout=60.0)
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.repair.apply")) or None, timeout=60.0, desc="repair inspected")
             _shoot(bridge, "offline-repair")
+            bridge.key(256)
+            bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+            bridge.click(Selector(role="button", key="automodpack.management.packFiles", enabled=True), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "pack-files")
+            bridge.click(Selector(role="button", key="automodpack.management.export", enabled=True), timeout=15.0)
+            archive = client.game_dir / "automodpack" / "exports" / "Skyward SMP.mrpack"
+            bridge.wait_until(lambda _: archive.exists(), timeout=60.0, use_gui=False, desc="pack exported")
+            bridge.wait_until(lambda g: any(archive.name in t["description"] for t in g["toasts"]), timeout=10.0, desc="export toast shown")
+            # The toast slides out after a few seconds, so one size is all it gets. 1.18.2 draws it after the capture.
+            atlas.resize(bridge, 640, 360)
+            time.sleep(1.0)
+            bridge.screenshot("modpack-exported-toast__640x360")
+            with zipfile.ZipFile(archive) as pack:
+                index = json.loads(pack.read("modrinth.index.json"))
+                assert index["dependencies"]["minecraft"] == case.target.minecraft, index["dependencies"]
+                assert pack.read("overrides/config/main-keys.txt") == b"main-keys\n", pack.namelist()
             bridge.key(256)
             bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
 

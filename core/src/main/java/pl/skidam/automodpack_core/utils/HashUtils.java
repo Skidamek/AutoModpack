@@ -60,6 +60,15 @@ public final class HashUtils {
 		}
 	}
 
+	/** Creates a SHA-512 digest for callers that need to update it incrementally. */
+	public static MessageDigest newSha512Digest() {
+		try {
+			return MessageDigest.getInstance("SHA-512");
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("SHA-512 is unavailable", e);
+		}
+	}
+
 	/** Returns whether {@code value} is a 40-character hexadecimal SHA-1 digest. */
 	public static boolean isSha1(String value) {
 		if (value == null || value.length() != SHA1_HEX_LENGTH) return false;

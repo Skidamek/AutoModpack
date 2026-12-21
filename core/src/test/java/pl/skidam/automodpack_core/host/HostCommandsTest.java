@@ -19,9 +19,15 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import javax.security.auth.x500.X500Principal;
 
@@ -46,6 +52,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.BootstrapPin;
@@ -171,6 +178,50 @@ class HostCommandsTest {
 		assertTrue(sink.contains("PUBLISHED"), sink.text());
 		assertTrue(sink.contains("Diff: +1"), sink.text());
 		assertTrue(executor.currentDocument().isPresent());
+	}
+
+	@Test
+	void exportMrpackWritesThePublishedDefaultGroupsAndNamesWhatItLeftOut() throws Exception {
+		installGeneratedRole();
+		TestEnvironment.swap(
+				EnvironmentType.SERVER, ModPlatform.FABRIC, "fabric", "1.21.1", "0.16.9", "test",
+				TestEnvironment.outerJar());
+		ServerConfigJsons.GroupDeclaration main = new ServerConfigJsons.GroupDeclaration();
+		main.selection = GroupSelectionMode.REQUIRED;
+		main.merge = Set.of("/config/partial.toml");
+		ServerConfigJsons.GroupDeclaration extras = new ServerConfigJsons.GroupDeclaration();
+		ServerConfigJsons.GroupDeclaration windows = new ServerConfigJsons.GroupDeclaration();
+		windows.selection = GroupSelectionMode.REQUIRED;
+		windows.compatiblePlatforms = Set.of("windows");
+		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
+		config.validateSecrets = false;
+		config.modpack.groups = new TreeMap<>(Map.of("main", main, "extras", extras, "windows", windows));
+		ServerConfigStore.install(config);
+		for (String path : List.of(
+				"main/config/plain.txt", "main/config/partial.toml", "extras/config/extra.txt",
+				"windows/config/windows.txt")) {
+			Path file = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve(path);
+			Files.createDirectories(file.getParent());
+			Files.writeString(file, "a = 1", StandardCharsets.UTF_8);
+		}
+
+		Path archive = gameDirectory.resolve(StoragePaths.SERVER_DIR).resolve("exports/pack.mrpack");
+		commands().exportMrpack("exports/pack", false);
+		assertTrue(sink.contains("No modpack generation is published"), sink.text());
+		assertTrue(Files.notExists(archive));
+
+		commands().generate(null, HostCommands.Notice.QUIET);
+		sink.clear();
+		assertEquals(1, commands().exportMrpack("exports/pack", false));
+
+		assertTrue(sink.contains("0 files linked to Modrinth/CurseForge, 1 included in the file"), sink.text());
+		assertTrue(sink.contains("only AutoModpack can apply: config/partial.toml"), sink.text());
+		assertTrue(sink.contains("by default: extras, windows"), sink.text());
+		try (ZipFile zip = new ZipFile(archive.toFile())) {
+			assertEquals(
+					Set.of("modrinth.index.json", "overrides/config/plain.txt"),
+					zip.stream().map(ZipEntry::getName).collect(Collectors.toSet()));
+		}
 	}
 
 	@Test

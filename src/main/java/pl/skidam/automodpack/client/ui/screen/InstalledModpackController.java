@@ -1,6 +1,7 @@
 package pl.skidam.automodpack.client.ui.screen;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -10,6 +11,7 @@ import org.apache.logging.log4j.Logger;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.audio.WaitingMusicPlayer;
@@ -205,6 +207,17 @@ final class InstalledModpackController {
 		storageWork(
 				"automodpack.error.storage", FailureCategory.STORAGE, completed,
 				() -> workspace.stopSyncing(pack.modpackId()));
+	}
+
+	/** Writes the pack as a {@code .mrpack}; the toast names the file even when the player has left the screen by then. */
+	private void export(InstalledPacks.Pack pack, Runnable completed) {
+		storageWork("automodpack.error.export", FailureCategory.STORAGE, completed, () -> {
+			Path archive = workspace.exportMrpack(pack).archive();
+			String shown = storage().gameDirectory().relativize(archive).toString();
+			releaseOnClient(
+					() -> VersionedToasts
+							.add(VersionedText.text("automodpack.management.exported"), VersionedText.literal(shown)));
+		});
 	}
 
 	void repair(Screen parent, InstalledPacks.Pack pack, Consumer<Boolean> completed) {
@@ -433,7 +446,17 @@ final class InstalledModpackController {
 						VersionedText.text("automodpack.files.description"),
 						ChangeSet.catalogue(pack.record().manifest()),
 						PackWorkspace.groupNames(pack.record().manifest()), null, "", 0, "")
-						.withMerged(pack.record().manifest().mergedPaths()));
+						.withMerged(pack.record().manifest().mergedPaths())
+						.withWork(
+								new ChangeBrowserScreen.BrowserWork(
+										VersionedText.text("automodpack.management.export"), exportTooltip(pack),
+										released -> export(pack, released))));
+	}
+
+	private static Component exportTooltip(InstalledPacks.Pack pack) {
+		String tooltip = VersionedText.str("automodpack.management.exportTooltip");
+		if (pack.record().manifest().mergedPaths().isEmpty()) return VersionedText.literal(tooltip);
+		return VersionedText.literal(tooltip + " " + VersionedText.str("automodpack.management.exportMergedTooltip"));
 	}
 
 	WaitingMusicPlayer waitingMusicPlayer() {

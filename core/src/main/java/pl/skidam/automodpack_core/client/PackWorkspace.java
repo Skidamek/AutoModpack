@@ -24,23 +24,28 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.PlatformReferences;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.MrpackExporter;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
+import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -63,6 +68,8 @@ import pl.skidam.automodpack_core.update.UpdatePreview;
  */
 public final class PackWorkspace {
 	private static final Logger LOGGER = LogManager.getLogger(PackWorkspace.class);
+
+	private static final int EXPORT_NAME_LENGTH = 40;
 
 	private final Supplier<ClientStorage> storage;
 	private final InstalledPacks.ServerNames serverNames;
@@ -289,6 +296,54 @@ public final class PackWorkspace {
 
 	public void setRelayed(String modpackId, boolean relayed) throws IOException {
 		RelayConsent.setRelayed(storage(), modpackId, relayed);
+	}
+
+	// ---- export ----
+
+	/**
+	 * Exports the pack as this player has it installed, with their groups, to {@code automodpack/exports/}. The active
+	 * pack exports its installed version, not a newer one that was fetched but not applied.
+	 */
+	public MrpackExporter.Receipt exportMrpack(InstalledPacks.Pack pack) throws IOException {
+		return exportMrpack(pack, PlatformSourceLookup.resolving(storage().identity().platforms));
+	}
+
+	MrpackExporter.Receipt exportMrpack(InstalledPacks.Pack pack, PlatformSourceLookup platforms) throws IOException {
+		ClientStorage client = storage();
+		ClientGenerationStore generations = new ClientGenerationStore(client);
+		PackDocument document = pack.active() ? generations.activeDocument(pack.modpackId()) : pack.record();
+		SelectionIntent applied = pack.active() ? appliedSelection(pack.modpackId()) : null;
+		SelectionIntent selection = applied != null ? applied : selection(pack.modpackId());
+		SelectedModpackTarget target = SelectedModpackTarget
+				.resolve(document, selection, selection, ClientPlatform.effective(selection));
+		Environment environment = Environment.current();
+		MrpackExporter.Receipt receipt = MrpackExporter
+				.export(
+						target.flatTarget(), pack.name(),
+						new MrpackExporter.GameVersion(
+								environment.mcVersion(), environment.loader(), environment.loaderVersion()),
+						client::objectFile,
+						files -> platforms.downloadUrls(
+								files.stream()
+										.map(
+												file -> new PlatformSourceLookup.Query(
+														file.sha1(), file.size(), file.object(), file.murmur()))
+										.toList()),
+						client.gameDirectory()
+								.resolve(StoragePaths.EXPORTS_DIR)
+								.resolve(exportFileName(pack.name(), pack.modpackId())));
+		LOGGER.info(
+				"Exported modpack {} to {}: {} linked and {} embedded files, partial configs left out: {}",
+				pack.modpackId(), receipt.archive(), receipt.linked(), receipt.embedded(), receipt.partialConfigs());
+		return receipt;
+	}
+
+	/** The pack's name as a file name every system accepts; the length keeps the toast that shows it on a small screen. */
+	static String exportFileName(String packName, String modpackId) {
+		String safe = packName.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "-").strip();
+		int characters = Math.min(EXPORT_NAME_LENGTH, safe.codePointCount(0, safe.length()));
+		safe = safe.substring(0, safe.offsetByCodePoints(0, characters)).strip();
+		return (safe.isEmpty() ? modpackId : safe) + MrpackExporter.EXTENSION;
 	}
 
 	// ---- instance timeline and storage ----

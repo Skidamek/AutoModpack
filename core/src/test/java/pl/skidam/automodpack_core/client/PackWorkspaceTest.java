@@ -13,19 +13,26 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.ZipFile;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.MrpackExporter;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -231,6 +238,44 @@ class PackWorkspaceTest {
 		assertFalse(inactive.activePack());
 		assertEquals(-1, inactive.currentSeq());
 		assertTrue(inactive.restorableSeqs().isEmpty());
+	}
+
+	/** Between a fetched update and the restart that applies it, the export is what the player has, not what is coming. */
+	@Test
+	void exportWritesTheInstalledVersionOfAnActivePack() throws Exception {
+		SelectedModpackTarget installed = TestPacks.generation(
+				storage, "export1", "fabric", "0.16.9", "1.21.1", Map.of("mods/a.jar", "installed"), Set.of(), null,
+				TestPacks.CREATED);
+		storage.selections().put("export1", installed.selection().intent());
+		storage.writeActiveState(new ActivePointer(installed.document(), installed.selection().intent()));
+		TestPacks.generation(
+				storage, "export1", "fabric", "0.16.9", "1.21.1", Map.of("mods/a.jar", "fetched"), Set.of(), installed,
+				null);
+
+		Environment previous = TestEnvironment.swap(
+				EnvironmentType.CLIENT, ModPlatform.FABRIC, "fabric", "1.21.1", "0.16.9", "test",
+				TestEnvironment.outerJar());
+		MrpackExporter.Receipt receipt;
+		try {
+			receipt = workspace.exportMrpack(workspace.installedPack("export1"), PlatformSourceLookup.none());
+		} finally {
+			TestEnvironment.restore(previous);
+		}
+
+		assertEquals(temporaryDirectory.resolve("game/automodpack/exports/export1.mrpack"), receipt.archive());
+		try (ZipFile zip = new ZipFile(receipt.archive().toFile())) {
+			byte[] mod = zip.getInputStream(zip.getEntry("overrides/mods/a.jar")).readAllBytes();
+			assertEquals("installed", new String(mod, StandardCharsets.UTF_8));
+		}
+	}
+
+	@Test
+	void exportFileNamesStayInsideTheExportsFolderOnEverySystem() {
+		assertEquals("My Pack.mrpack", PackWorkspace.exportFileName("My Pack", "abc1234"));
+		assertEquals("..-..-a-b--c-.mrpack", PackWorkspace.exportFileName("../..\\a:b\n*c?", "abc1234"));
+		assertEquals("abc1234.mrpack", PackWorkspace.exportFileName("  ", "abc1234"));
+		String emoji = "\uD83D\uDE00";
+		assertEquals(emoji.repeat(40) + ".mrpack", PackWorkspace.exportFileName(emoji.repeat(41), "abc1234"));
 	}
 
 	@Test

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.modpack.MrpackExporter;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
@@ -177,7 +178,7 @@ final class HostPresenter {
 				"/automodpack generate if-content <guard-token> [notes <text...>]",
 				"/automodpack generate revert <seq> confirm [notes <text...>]",
 				"/automodpack generate replace-notes [text...]",
-				"/automodpack generate history/storage [collect confirm]/export-http [--all] <dir>",
+				"/automodpack generate history/storage [collect confirm]/export-http [all] <dir>/export-mrpack [all] <file>",
 				"/automodpack host start/stop/restart/activity", "/automodpack host fingerprint [dns <hostname>]",
 				"/automodpack host bootstrap pin|install <address> [name <name>]",
 				"/automodpack invite <minecraft-address>", "/automodpack config reload",
@@ -571,6 +572,26 @@ final class HostPresenter {
 		for (String warning : result.warnings()) line(warning, ReplySink.Tone.RED, false);
 		if (result.imported().isEmpty() && result.skipped().isEmpty() && result.warnings().isEmpty()) {
 			line("No undeclared non-empty group folders found under host-modpack/.", ReplySink.Tone.YELLOW, false);
+		}
+	}
+
+	void mrpackExported(ModpackExecutor.MrpackExported exported) {
+		MrpackExporter.Receipt receipt = exported.receipt();
+		line(
+				"Exported the modpack to " + receipt.archive() + " (" + receipt.linked()
+						+ " files linked to Modrinth/CurseForge, " + receipt.embedded() + " included in the file)",
+				ReplySink.Tone.GREEN, true);
+		if (!receipt.partialConfigs().isEmpty()) {
+			line(
+					"Left out merged config files (" + receipt.partialConfigs().size()
+							+ "), which only AutoModpack can apply: " + String.join(", ", receipt.partialConfigs()),
+					ReplySink.Tone.YELLOW, false);
+		}
+		if (!exported.leftOutGroups().isEmpty()) {
+			line(
+					"Left out groups that not every player gets by default: "
+							+ String.join(", ", exported.leftOutGroups()),
+					ReplySink.Tone.YELLOW, false);
 		}
 	}
 

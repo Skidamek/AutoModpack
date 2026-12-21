@@ -534,6 +534,20 @@ public final class HostCommands {
 		return SUCCESS;
 	}
 
+	public int exportMrpack(String file, boolean includeAll) {
+		if (refusedGeneration()) return FAILURE;
+		async("Modpack export", () -> {
+			presenter.line("Exporting the modpack...", ReplySink.Tone.YELLOW, true);
+			ModpackExecutor.MrpackResult result = Hosting.executor().exportMrpack(Path.of(file), includeAll);
+			if (result instanceof ModpackExecutor.MrpackExported exported) {
+				presenter.mrpackExported(exported);
+			} else if (result instanceof ModpackExecutor.Rejected rejected) {
+				presenter.failure(rejected.detail(), true);
+			}
+		});
+		return SUCCESS;
+	}
+
 	public int replaceNotes(String notes) {
 		if (refusedGeneration()) return FAILURE;
 		async("Patch notes replacement", () -> {

@@ -2,13 +2,20 @@ package pl.skidam.automodpack_core.platforms;
 
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** The file size each platform reports for the hosted objects it serves itself; absent objects stay in an export. */
+/** What Modrinth and CurseForge serve themselves, for exports that leave those bytes to them. */
 public interface PlatformSourceLookup {
 
+	/** The file size each platform reports for the objects it serves itself; absent objects stay in an export. */
 	Map<String, Long> platformSizes(Collection<Query> queries);
+
+	/** The public download URLs by sha1, Modrinth first; absent objects have none. */
+	default Map<String, List<String>> downloadUrls(Collection<Query> queries) {
+		return Map.of();
+	}
 
 	/**
 	 * sha1 is normalized lowercase hex, size is the hosted object's byte size, and objectPath points at its bytes in the
@@ -38,7 +45,17 @@ public interface PlatformSourceLookup {
 
 	/** Resolves through injected lookups, sharing FetchManager's downloadable-project and opt-out rules. */
 	static PlatformSourceLookup resolving(PlatformCache cache, FetchManager.Lookups lookups) {
-		return queries -> FetchManager.resolvePlatformSizes(queries, cache, lookups);
+		return new PlatformSourceLookup() {
+			@Override
+			public Map<String, Long> platformSizes(Collection<Query> queries) {
+				return FetchManager.resolvePlatformSizes(queries, cache, lookups);
+			}
+
+			@Override
+			public Map<String, List<String>> downloadUrls(Collection<Query> queries) {
+				return FetchManager.resolveDownloadUrls(queries, cache, lookups);
+			}
+		};
 	}
 
 	/** Resolves through the real APIs without a cache; production wires the shared cache through {@link #resolving(PlatformCache)}. */

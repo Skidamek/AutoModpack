@@ -1,6 +1,8 @@
 package pl.skidam.automodpack_core.platforms;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -140,12 +142,95 @@ public class FetchManager {
 			Collection<PlatformSourceLookup.Query> queries,
 			PlatformCache cache,
 			Lookups lookups) {
-		if (queries == null || queries.isEmpty()) return Map.of();
+		Map<String, PlatformSourceLookup.Query> wanted = bySha1(queries);
+		if (wanted.isEmpty()) return Map.of();
+		FetchManager manager = askLive(wanted, cache, lookups);
+		Map<String, Long> served = new HashMap<>();
+		wanted.forEach((sha1, query) -> {
+			Entry entry = manager.entryFor(sha1);
+			if (entry == null) return;
+			synchronized (entry.servedSizes) {
+				for (long size : entry.servedSizes) {
+					Long existing = served.get(sha1);
+					if (existing != null && existing == query.size()) break;
+					if (size == query.size()) served.put(sha1, size);
+					else served.putIfAbsent(sha1, size);
+				}
+			}
+		});
+		return served;
+	}
+
+	/**
+	 * Public download URLs by sha1 for {@link PlatformSourceLookup}, Modrinth first. Asked live like
+	 * {@link #resolvePlatformSizes}, since a link written into a file cannot be refetched once it dies; only a platform
+	 * that could not be asked answers from {@code cache}, with what it last said.
+	 */
+	static Map<String, List<String>> resolveDownloadUrls(
+			Collection<PlatformSourceLookup.Query> queries,
+			PlatformCache cache,
+			Lookups lookups) {
+		Map<String, PlatformSourceLookup.Query> wanted = bySha1(queries);
+		if (wanted.isEmpty()) return Map.of();
+		FetchManager manager = askLive(wanted, cache, lookups);
+		Set<DownloadSource.Provider> unreachable = manager.unreachableProviders();
+		Map<String, PlatformCache.Record> cached = cache == null || unreachable.isEmpty() ? Map.of()
+				: cache.getAll(wanted.keySet());
+		Map<String, List<String>> urls = new HashMap<>();
+		for (String sha1 : wanted.keySet()) {
+			List<String> found = new ArrayList<>(2);
+			for (DownloadSource.Provider provider : List
+					.of(DownloadSource.Provider.MODRINTH, DownloadSource.Provider.CURSEFORGE)) {
+				String url = unreachable.contains(provider) ? cachedUrl(cached.get(sha1), provider)
+						: manager.liveUrl(sha1, provider);
+				if (isPublicUrl(url)) found.add(url);
+			}
+			if (!found.isEmpty()) urls.put(sha1, List.copyOf(found));
+		}
+		return urls;
+	}
+
+	private String liveUrl(String sha1, DownloadSource.Provider provider) {
+		for (DownloadSource source : sourcesFor(sha1)) {
+			if (source.provider() == provider) return source.url();
+		}
+		return null;
+	}
+
+	private static String cachedUrl(PlatformCache.Record record, DownloadSource.Provider provider) {
+		if (record == null) return null;
+		if (provider == DownloadSource.Provider.MODRINTH) {
+			return record.modrinth() == null ? null : record.modrinth().downloadUrl();
+		}
+		return record.curseforge() == null ? null : record.curseforge().downloadUrl();
+	}
+
+	/** Other programs read these URLs, so one that is not a well-formed HTTPS address counts as no download. */
+	private static boolean isPublicUrl(String url) {
+		if (url == null) return false;
+		try {
+			URI uri = new URI(url);
+			return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
+		} catch (URISyntaxException e) {
+			LOGGER.warn("Ignoring a malformed platform download URL: {}", url);
+			return false;
+		}
+	}
+
+	private static Map<String, PlatformSourceLookup.Query> bySha1(Collection<PlatformSourceLookup.Query> queries) {
 		Map<String, PlatformSourceLookup.Query> wanted = new LinkedHashMap<>();
+		if (queries == null) return wanted;
 		for (PlatformSourceLookup.Query query : queries) {
 			if (query != null) wanted.putIfAbsent(query.sha1().toLowerCase(Locale.ROOT), query);
 		}
-		if (wanted.isEmpty()) return Map.of();
+		return wanted;
+	}
+
+	/** One settled lookup that never reads cached positives; a failed one simply holds no sources. */
+	private static FetchManager askLive(
+			Map<String, PlatformSourceLookup.Query> wanted,
+			PlatformCache cache,
+			Lookups lookups) {
 		List<FetchData> fetchDatas = new ArrayList<>(wanted.size());
 		for (Map.Entry<String, PlatformSourceLookup.Query> item : wanted.entrySet()) {
 			PlatformSourceLookup.Query query = item.getValue();
@@ -166,20 +251,7 @@ public class FetchManager {
 		} catch (RuntimeException e) {
 			LOGGER.warn("Platform source lookup failed; exporting every unresolved object", e);
 		}
-		Map<String, Long> served = new HashMap<>();
-		wanted.forEach((sha1, query) -> {
-			Entry entry = manager.entryFor(sha1);
-			if (entry == null) return;
-			synchronized (entry.servedSizes) {
-				for (long size : entry.servedSizes) {
-					Long existing = served.get(sha1);
-					if (existing != null && existing == query.size()) break;
-					if (size == query.size()) served.put(sha1, size);
-					else served.putIfAbsent(sha1, size);
-				}
-			}
-		});
-		return served;
+		return manager;
 	}
 
 	public void cancel() {
