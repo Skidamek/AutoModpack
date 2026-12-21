@@ -516,8 +516,8 @@ public final class TomlConfigs {
 		Set<String> fallback = defaultValues == null ? Set.of() : new LinkedHashSet<>(defaultValues);
 		return new Row<>(
 				section, key, stringArray(fallback), comment, legacyNames,
-				(c, r) -> setter.accept(c, applyNormalizer(normalize, r.stringSet(key, fallback))),
-				(c, existing) -> stringArray(getter.apply(c)), (c, element) -> {
+				(c, r) -> setter.accept(c, r.stringSet(key, fallback)), (c, existing) -> stringArray(getter.apply(c)),
+				(c, element) -> {
 					List<String> values = stringList(element);
 					if (values != null) setter.accept(c, new LinkedHashSet<>(values));
 				}, normalize == null ? null : c -> setter.accept(c, normalize.apply(getter.apply(c))));
@@ -536,15 +536,11 @@ public final class TomlConfigs {
 		List<String> fallback = defaultValues == null ? List.of() : new ArrayList<>(defaultValues);
 		return new Row<>(
 				section, key, stringArray(fallback), comment, legacyNames,
-				(c, r) -> setter.accept(c, applyNormalizer(normalize, r.stringList(key, fallback))),
-				(c, existing) -> stringArray(getter.apply(c)), (c, element) -> {
+				(c, r) -> setter.accept(c, r.stringList(key, fallback)), (c, existing) -> stringArray(getter.apply(c)),
+				(c, element) -> {
 					List<String> values = stringList(element);
 					if (values != null) setter.accept(c, values);
 				}, normalize == null ? null : c -> setter.accept(c, normalize.apply(getter.apply(c))));
-	}
-
-	private static <T> T applyNormalizer(UnaryOperator<T> normalize, T value) {
-		return normalize == null ? value : normalize.apply(value);
 	}
 
 	private static <C> void normalize(C config, Kind<C> kind) {
@@ -580,11 +576,11 @@ public final class TomlConfigs {
 	}
 
 	/**
-	 * Normalizes one rule set: logs away null and blank entries, strips leading slashes and the host-modpack group prefix. A '!' rule stays put and keeps its set-local meaning: in from-server it excepts the path from
-	 * the
-	 * synced set only - the group directory may still provide it - while exclude keeps it from clients entirely, so moving one to the other would change what ships. from-server entries under the group directory are
-	 * dropped
-	 * instead of stripped: the directory is included in full, so a synced rule there can only be redundant.
+	 * Normalizes one rule set: logs away null and blank entries, strips leading slashes and the host-modpack group
+	 * prefix. A '!' rule stays put and keeps its set-local meaning: in from-server it excepts the path from the synced
+	 * set only - the group directory may still provide it - while exclude keeps it from clients entirely, so moving one
+	 * to the other would change what ships. from-server entries under the group directory are dropped instead of
+	 * stripped: the directory is included in full, so a synced rule there can only be redundant.
 	 */
 	private static Set<String> normalizeRuleSet(
 			Set<String> ruleSet,
