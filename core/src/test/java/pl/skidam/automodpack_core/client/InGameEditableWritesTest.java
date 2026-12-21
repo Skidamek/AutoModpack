@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
@@ -84,11 +86,26 @@ class InGameEditableWritesTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget launched = client.apply(client.pack(PACK, files("options.txt", "a1"), "options.txt"));
 		client.gameRunning(true);
-		LoaderServices.installOptionsReloader(() -> true);
+		LoaderServices.setLiveReloaders(List.of(new LiveReloader() {
+			@Override
+			public Phase phase() {
+				return Phase.OPTIONS_AND_RESOURCES;
+			}
+
+			@Override
+			public Set<String> claim(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return changes.containsKey("options.txt") ? Set.of("options.txt") : Set.of();
+			}
+
+			@Override
+			public Set<String> reload(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return changes.containsKey("options.txt") ? Set.of("options.txt") : Set.of();
+			}
+		}));
 		try {
 			client.apply(client.next(launched, files("options.txt", "a2"), "options.txt"));
 		} finally {
-			LoaderServices.installOptionsReloader(null);
+			LoaderServices.setLiveReloaders(List.of());
 		}
 		client.write("options.txt", "a3 edited by the game");
 		client.gameRunning(false);

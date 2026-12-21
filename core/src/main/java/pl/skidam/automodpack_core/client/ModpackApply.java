@@ -96,7 +96,7 @@ public final class ModpackApply implements AutoCloseable {
 			InstallKind installKind,
 			Set<UpdatePlan.RestartReason> restartReasons,
 			boolean touchedStandardEarlyServiceMod,
-			boolean optionsReloaded) {}
+			Set<String> handledPaths) {}
 
 	static final class Prepared {
 		private final SelectedModpackTarget target;
@@ -550,7 +550,7 @@ public final class ModpackApply implements AutoCloseable {
 		reconcileStaging();
 		return new Applied(
 				plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod,
-				applied.optionsReloaded());
+				applied.handledPaths());
 	}
 
 	private Applied applyRemoval(Prepared plan, Runnable beforeProjection) throws Exception {
@@ -571,7 +571,7 @@ public final class ModpackApply implements AutoCloseable {
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		return new Applied(
 				plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false,
-				applied.optionsReloaded());
+				applied.handledPaths());
 	}
 
 	UpdatePreview preview(Prepared plan) throws IOException {

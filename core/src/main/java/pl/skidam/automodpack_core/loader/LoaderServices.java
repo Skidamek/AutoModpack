@@ -1,14 +1,16 @@
 package pl.skidam.automodpack_core.loader;
 
+import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
-import java.util.function.BooleanSupplier;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** The services the platform side hands to core, and this launch's load plan: loading a modpack at runtime and the projection jars the locators load. */
 public final class LoaderServices {
 	private static volatile ModpackLoaderService modpackLoader;
 	private static volatile LoadPlan loadPlan;
 	private static volatile LiveModService liveMods;
-	private static volatile BooleanSupplier optionsReloader;
+	private static final CopyOnWriteArrayList<LiveReloader> LIVE_RELOADERS = new CopyOnWriteArrayList<>();
 	private static volatile PreloadProgress preloadProgress;
 
 	private LoaderServices() {}
@@ -41,20 +43,31 @@ public final class LoaderServices {
 		return liveMods;
 	}
 
-	/** Installs the running client's options reloader; null clears it for tests and server processes. */
-	public static void installOptionsReloader(BooleanSupplier reloader) {
-		optionsReloader = reloader;
+	/** Registers a live reloader for the running client, keeping the pipeline sorted by {@link LiveReloader.Phase}. */
+	public static void registerLiveReloader(LiveReloader reloader) {
+		Objects.requireNonNull(reloader, "reloader");
+		synchronized (LIVE_RELOADERS) {
+			LIVE_RELOADERS.add(reloader);
+			LIVE_RELOADERS.sort(Comparator.comparingInt(r -> r.phase().ordinal()));
+		}
 	}
 
-	/** Whether this process has a client options reloader installed. */
-	public static boolean hasOptionsReloader() {
-		return optionsReloader != null;
+	/** Replaces all registered live reloaders (null or empty clears them for tests and server processes). */
+	public static void setLiveReloaders(List<LiveReloader> reloaders) {
+		synchronized (LIVE_RELOADERS) {
+			LIVE_RELOADERS.clear();
+			if (reloaders != null && !reloaders.isEmpty()) {
+				for (LiveReloader reloader : reloaders) {
+					LIVE_RELOADERS.add(Objects.requireNonNull(reloader, "reloader"));
+				}
+				LIVE_RELOADERS.sort(Comparator.comparingInt(r -> r.phase().ordinal()));
+			}
+		}
 	}
 
-	/** Reloads the running client's options; false when this process has no reloader. */
-	public static boolean reloadOptions() {
-		BooleanSupplier reloader = optionsReloader;
-		return reloader != null && reloader.getAsBoolean();
+	/** Registered live reloaders in {@link LiveReloader.Phase} order. */
+	public static List<LiveReloader> liveReloaders() {
+		return List.copyOf(LIVE_RELOADERS);
 	}
 
 	/** Installs the preload progress sink for loaders with an early loading screen; null resets it to a no-op. */

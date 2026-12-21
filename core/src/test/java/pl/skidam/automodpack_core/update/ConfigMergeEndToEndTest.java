@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -104,10 +106,7 @@ class ConfigMergeEndToEndTest {
 		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(doc, ClientPlatform.LINUX);
 
 		AtomicInteger optionsReloads = new AtomicInteger();
-		LoaderServices.installOptionsReloader(() -> {
-			optionsReloads.incrementAndGet();
-			return true;
-		});
+		LoaderServices.setLiveReloaders(List.of(optionsOnlyReloader(optionsReloads)));
 		try {
 			// 1. Install
 			commitUpdate(storage, target);
@@ -151,7 +150,7 @@ class ConfigMergeEndToEndTest {
 			assertTrue(storage.readMergeReceipts(packId).isEmpty());
 			assertEquals(2, optionsReloads.get(), "reverting options.txt should also trigger OptionsReload");
 		} finally {
-			LoaderServices.installOptionsReloader(null);
+			LoaderServices.setLiveReloaders(List.of());
 		}
 	}
 
@@ -298,7 +297,7 @@ class ConfigMergeEndToEndTest {
 				OwnershipLedger.materialize(OwnershipLedger.empty(packId), manifest), "");
 		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(doc, ClientPlatform.LINUX);
 
-		LoaderServices.installOptionsReloader(() -> true);
+		LoaderServices.setLiveReloaders(List.of(optionsOnlyReloader(new AtomicInteger())));
 		try {
 			// 1. In-game install: options.txt reloads live; iris.properties (enforced) and sodium-options.json (editable) do not.
 			commitUpdate(storage, target, true);
@@ -335,7 +334,7 @@ class ConfigMergeEndToEndTest {
 			assertEquals(
 					initialIris, Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
 		} finally {
-			LoaderServices.installOptionsReloader(null);
+			LoaderServices.setLiveReloaders(List.of());
 		}
 	}
 
@@ -392,5 +391,26 @@ class ConfigMergeEndToEndTest {
 		new UpdateCommit(storage).gameRunning(gameRunning)
 				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(tx), null))
 				.requireApplied();
+	}
+
+	private static LiveReloader optionsOnlyReloader(AtomicInteger counter) {
+		return new LiveReloader() {
+			@Override
+			public Phase phase() {
+				return Phase.OPTIONS_AND_RESOURCES;
+			}
+
+			@Override
+			public Set<String> claim(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return changes.containsKey("options.txt") ? Set.of("options.txt") : Set.of();
+			}
+
+			@Override
+			public Set<String> reload(Path gameDirectory, Map<String, ChangeKind> changes) {
+				if (!changes.containsKey("options.txt")) return Set.of();
+				counter.incrementAndGet();
+				return Set.of("options.txt");
+			}
+		};
 	}
 }

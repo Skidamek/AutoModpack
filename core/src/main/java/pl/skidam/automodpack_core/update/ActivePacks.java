@@ -1,4 +1,4 @@
-package pl.skidam.automodpack_core.client;
+package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -25,28 +25,55 @@ import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
  * {@code resourcePacks} line of {@code options.txt} and the Iris or Oculus properties. A change to any other pack takes
  * effect without the player noticing: the game picks it up only when the player chooses it.
  */
-record ActivePacks(Set<String> resourcePacks, Set<String> shaderPacks, boolean known) {
+public record ActivePacks(Set<String> resourcePacks, Set<String> shaderPacks, boolean known) {
 	private static final Logger LOGGER = LogManager.getLogger(ActivePacks.class);
 	private static final String RESOURCE_PACKS = ModpackPathPolicy.RESOURCEPACKS_ROOT + "/";
 	private static final String SHADER_PACKS = ModpackPathPolicy.SHADERPACKS_ROOT + "/";
-	private static final List<String> SHADER_CONFIGS = List.of("config/iris.properties", "config/oculus.properties");
+	public static final List<String> SHADER_CONFIGS = List.of("config/iris.properties", "config/oculus.properties");
 
-	ActivePacks {
+	public ActivePacks {
 		resourcePacks = Set.copyOf(resourcePacks);
 		shaderPacks = Set.copyOf(shaderPacks);
+	}
+
+	/** Whether {@code logicalPath} lives under {@code resourcepacks/}. */
+	public static boolean isResourcePackPath(String logicalPath) {
+		return packName(logicalPath, RESOURCE_PACKS) != null;
+	}
+
+	/** Whether {@code logicalPath} lives under {@code shaderpacks/}. */
+	public static boolean isShaderPackPath(String logicalPath) {
+		return shaderPackName(logicalPath) != null;
+	}
+
+	/** Whether {@code logicalPath} is an Iris or Oculus properties file. */
+	public static boolean isShaderConfigPath(String logicalPath) {
+		return logicalPath != null && SHADER_CONFIGS.contains(logicalPath);
 	}
 
 	/**
 	 * Whether a write to {@code logicalPath} changes nothing the running game shows: a resource or shader pack the game
 	 * does not use. {@code options.txt} itself is never unnoticed, because it says which packs are used.
 	 */
-	boolean unnoticed(String logicalPath) {
+	public boolean unnoticed(String logicalPath) {
 		if (!known) return false;
 		String pack = packName(logicalPath, RESOURCE_PACKS);
 		if (pack != null) return !resourcePacks.contains(pack);
-		pack = packName(logicalPath, SHADER_PACKS);
+		pack = shaderPackName(logicalPath);
 		if (pack != null) return !shaderPacks.contains(pack);
 		return false;
+	}
+
+	/** Whether {@code logicalPath} belongs to a resource pack currently enabled in {@code options.txt}. */
+	public boolean isActiveResourcePack(String logicalPath) {
+		String pack = packName(logicalPath, RESOURCE_PACKS);
+		return pack != null && (!known || resourcePacks.contains(pack));
+	}
+
+	/** Whether {@code logicalPath} belongs to a shader pack (or its {@code <pack>.txt} settings) currently enabled. */
+	public boolean isActiveShaderPath(String logicalPath) {
+		String pack = shaderPackName(logicalPath);
+		return pack != null && (!known || shaderPacks.contains(pack));
 	}
 
 	/** The first name below {@code root}: the pack a file or folder entry belongs to. */
@@ -58,8 +85,22 @@ record ActivePacks(Set<String> resourcePacks, Set<String> shaderPacks, boolean k
 		return name.isEmpty() ? null : name;
 	}
 
+	/**
+	 * The shader pack a path under {@code shaderpacks/} belongs to: Iris and Oculus store per-pack settings at
+	 * {@code shaderpacks/<pack>.txt} alongside the zip or folder {@code shaderpacks/<pack>}.
+	 */
+	private static String shaderPackName(String logicalPath) {
+		String entry = packName(logicalPath, SHADER_PACKS);
+		if (entry == null) return null;
+		if (logicalPath.indexOf('/', SHADER_PACKS.length()) < 0 && entry.endsWith(".txt") && entry.length() > 4) {
+			return entry.substring(0, entry.length() - 4);
+		}
+		return entry;
+	}
+
 	/** The packs in use; when their files cannot be read every pack counts as shown, so nothing applies unseen. */
-	static ActivePacks read(Path gameDirectory) {
+	public static ActivePacks read(Path gameDirectory) {
+		if (gameDirectory == null) return new ActivePacks(Set.of(), Set.of(), false);
 		try {
 			return new ActivePacks(
 					resourcePacks(gameDirectory.resolve(ModpackPathPolicy.MINECRAFT_OPTIONS_FILE)),

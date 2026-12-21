@@ -9,7 +9,9 @@ import pl.skidam.automodpack_core.env.Environment;
 
 /*? if forge {*/
 /*import pl.skidam.automodpack.client.ForgeClientConfig;
+import pl.skidam.automodpack.client.ClientModConfigReload;
 import pl.skidam.automodpack.client.ClientOptionsReload;
+import pl.skidam.automodpack.client.ClientShaderReload;
 import pl.skidam.automodpack.client.HotwireLiveMods;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.modpack.Commands;
@@ -38,6 +40,8 @@ public class ForgeInit {
 		} else {
 			ScreenManager.install(new ScreenImpl());
 			ClientOptionsReload.install();
+			ClientShaderReload.installIfPresent();
+			ClientModConfigReload.installIfPresent();
 			HotwireLiveMods.installIfPresent();
 			ForgeClientConfig.register();
 		}

@@ -9,7 +9,9 @@ import pl.skidam.automodpack_core.env.Environment;
 
 /*? if neoforge {*/
 /*import net.neoforged.fml.common.EventBusSubscriber;
+import pl.skidam.automodpack.client.ClientModConfigReload;
 import pl.skidam.automodpack.client.ClientOptionsReload;
+import pl.skidam.automodpack.client.ClientShaderReload;
 import pl.skidam.automodpack.client.HotwireLiveMods;
 import pl.skidam.automodpack.client.NeoForgeClientConfig;
 import pl.skidam.automodpack.client.ScreenImpl;
@@ -38,6 +40,8 @@ public class NeoForgeInit {
 		} else {
 			ScreenManager.install(new ScreenImpl());
 			ClientOptionsReload.install();
+			ClientShaderReload.installIfPresent();
+			ClientModConfigReload.installIfPresent();
 			HotwireLiveMods.installIfPresent();
 			NeoForgeClientConfig.register();
 		}

@@ -17,7 +17,7 @@ AutoModpack ships whole files, so it works with almost every mod, resource pack,
 
 AutoModpack writes every modpack file itself, and Hotwire switches the mods the running game uses. When every change loads live, the summary screen says so and **Continue** takes you into the world. When the server publishes while you play, see [updates while playing](../commands#updates-while-playing).
 
-A restart is still needed when Hotwire refuses a change, for example a downgrade, when a config or other file changed too, or when AutoModpack itself or the game version changes. AutoModpack reloads updated `options.txt` files into the running game, so they do not need a restart. The summary screen names the reason.
+A restart is still needed when Hotwire refuses a change, for example a downgrade, when an unreloadable config or other file changed too, or when AutoModpack itself or the game version changes. AutoModpack reloads `options.txt`, active resource packs, Iris or Oculus shaders, and Forge or NeoForge TOML mod configs into the running game, so they do not need a restart. The summary screen names the reason.
 
 To keep Hotwire installed but stop AutoModpack from using it, add `-Dautomodpack.hotwire=false` to the game's JVM arguments.
 

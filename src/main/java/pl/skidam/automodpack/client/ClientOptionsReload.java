@@ -2,9 +2,13 @@ package pl.skidam.automodpack.client;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -25,21 +29,27 @@ import net.minecraft.sounds.SoundSource;
 import pl.skidam.automodpack.mixin.core.MinecraftFontAccessor;
 *//*?}*/
 
+import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.ActivePacks;
 
-/** Reloads the running game's options from options.txt and applies the same visible effects on every version. */
-public final class ClientOptionsReload {
+/**
+ * Reloads the running game's options from {@code options.txt} and refreshes active resource packs, applying the same
+ * visible effects on every supported Minecraft version.
+ */
+public final class ClientOptionsReload implements LiveReloader {
 	private static final Logger LOGGER = LogManager.getLogger(ClientOptionsReload.class);
 	private static final ThreadLocal<Boolean> RELOADING = ThreadLocal.withInitial(() -> false);
 	private static final AtomicBoolean JOINING = new AtomicBoolean(false);
 	private static final AtomicBoolean PENDING_RESOURCE_RELOAD = new AtomicBoolean(false);
+	private static final ConcurrentLinkedQueue<Runnable> AFTER_PENDING_RESOURCE_RELOAD = new ConcurrentLinkedQueue<>();
 
 	private ClientOptionsReload() {}
 
-	/** Registers the client's reloader with core transactions. */
+	/** Registers the client's options and resource-pack reloader with core. */
 	public static void install() {
-		LoaderServices.installOptionsReloader(ClientOptionsReload::reload);
+		LoaderServices.registerLiveReloader(new ClientOptionsReload());
 	}
 
 	/** A login connection is active; resource reloads wait for the play handler so Forge finishes registry sync. */
@@ -59,40 +69,115 @@ public final class ClientOptionsReload {
 		schedulePendingResourceReload();
 	}
 
+	/**
+	 * If a resource reload is currently deferred until login finishes, queues {@code onRenderThread} to run right after
+	 * that resource reload completes and returns {@code true}. Returns {@code false} when no resource reload is pending
+	 * so the caller can run immediately.
+	 */
+	static boolean enqueueAfterPendingResourceReload(Runnable onRenderThread) {
+		if (!PENDING_RESOURCE_RELOAD.get()) return false;
+		AFTER_PENDING_RESOURCE_RELOAD.add(onRenderThread);
+		// Re-check in case flushPendingResourceReload drained just before we added.
+		if (!PENDING_RESOURCE_RELOAD.get() && AFTER_PENDING_RESOURCE_RELOAD.remove(onRenderThread)) {
+			return false;
+		}
+		return true;
+	}
+
 	private static void schedulePendingResourceReload() {
-		if (!PENDING_RESOURCE_RELOAD.get()) return;
+		if (!PENDING_RESOURCE_RELOAD.get() && AFTER_PENDING_RESOURCE_RELOAD.isEmpty()) return;
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft == null) {
 			PENDING_RESOURCE_RELOAD.set(false);
+			AFTER_PENDING_RESOURCE_RELOAD.clear();
 			return;
 		}
 		minecraft.submit(ClientOptionsReload::flushPendingResourceReload);
 	}
 
 	private static void flushPendingResourceReload() {
-		if (JOINING.get() || !PENDING_RESOURCE_RELOAD.getAndSet(false)) return;
+		if (JOINING.get()) return;
 		Minecraft minecraft = Minecraft.getInstance();
-		if (minecraft == null) return;
-		minecraft.reloadResourcePacks();
-		LOGGER.debug("Reloading Minecraft resources after deferred options reload");
+		if (minecraft == null) {
+			PENDING_RESOURCE_RELOAD.set(false);
+			AFTER_PENDING_RESOURCE_RELOAD.clear();
+			return;
+		}
+		if (PENDING_RESOURCE_RELOAD.getAndSet(false)) {
+			LOGGER.debug("Reloading Minecraft resources after deferred options/resource-pack reload");
+			CompletableFuture<Void> future = minecraft.reloadResourcePacks();
+			future.whenComplete((ignored, error) -> minecraft.execute(ClientOptionsReload::drainAfterResourceReload));
+			return;
+		}
+		drainAfterResourceReload();
 	}
 
-	/** False when no game is running or there is no options file to read; never throws. */
-	public static boolean reload() {
+	private static void drainAfterResourceReload() {
+		Runnable task;
+		while ((task = AFTER_PENDING_RESOURCE_RELOAD.poll()) != null) {
+			try {
+				task.run();
+			} catch (RuntimeException | LinkageError e) {
+				LOGGER.warn("Deferred post-resource-reload task failed", e);
+			}
+		}
+	}
+
+	@Override
+	public Phase phase() {
+		return Phase.OPTIONS_AND_RESOURCES;
+	}
+
+	@Override
+	public Impact impact() {
+		return Impact.DISRUPTIVE;
+	}
+
+	@Override
+	public Set<String> claim(Path gameDirectory, Map<String, ChangeKind> changes) {
+		Set<String> claimed = new LinkedHashSet<>();
+		boolean optionsChanged = changes.containsKey(ModpackPathPolicy.MINECRAFT_OPTIONS_FILE);
+		if (optionsChanged) claimed.add(ModpackPathPolicy.MINECRAFT_OPTIONS_FILE);
+		ActivePacks packs = gameDirectory == null ? null : ActivePacks.read(gameDirectory);
+		for (String path : changes.keySet()) {
+			if (!ActivePacks.isResourcePackPath(path)) continue;
+			if (optionsChanged || (packs != null && packs.isActiveResourcePack(path))) {
+				claimed.add(path);
+			}
+		}
+		return claimed;
+	}
+
+	@Override
+	public Set<String> reload(Path gameDirectory, Map<String, ChangeKind> changes) {
+		Set<String> claimed = claim(gameDirectory, changes);
+		if (claimed.isEmpty()) return Set.of();
+		boolean reloadOptions = claimed.contains(ModpackPathPolicy.MINECRAFT_OPTIONS_FILE);
+		boolean forceResourceReload = false;
+		for (String path : claimed) {
+			if (ActivePacks.isResourcePackPath(path)) {
+				forceResourceReload = true;
+				break;
+			}
+		}
+		return reload(reloadOptions, forceResourceReload) ? claimed : Set.of();
+	}
+
+	private static boolean reload(boolean reloadOptions, boolean forceResourceReload) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft == null) return false;
-		if (minecraft.isSameThread()) return reloadNow(minecraft, false).reloaded();
+		if (minecraft.isSameThread()) return reloadNow(minecraft, reloadOptions, forceResourceReload, false).reloaded();
 		CompletableFuture<ReloadResult> reloaded = new CompletableFuture<>();
 		try {
 			minecraft.execute(() -> {
 				try {
-					reloaded.complete(reloadNow(minecraft, true));
+					reloaded.complete(reloadNow(minecraft, reloadOptions, forceResourceReload, true));
 				} catch (Throwable e) {
 					reloaded.completeExceptionally(e);
 				}
 			});
 		} catch (RuntimeException e) {
-			LOGGER.warn("Could not schedule Minecraft options reload", e);
+			LOGGER.warn("Could not schedule Minecraft options/resource reload", e);
 			return false;
 		}
 		try {
@@ -105,86 +190,106 @@ public final class ClientOptionsReload {
 			Thread.currentThread().interrupt();
 			return false;
 		} catch (ExecutionException e) {
-			LOGGER.warn("Could not reload Minecraft options", e.getCause());
+			LOGGER.warn("Could not reload Minecraft options/resources", e.getCause());
 			return false;
 		}
 	}
 
 	private record ReloadResult(boolean reloaded, CompletableFuture<Void> resourceReload) {}
 
-	private static ReloadResult reloadNow(Minecraft minecraft, boolean awaitResourceReload) {
+	private static ReloadResult reloadNow(
+			Minecraft minecraft,
+			boolean reloadOptions,
+			boolean forceResourceReload,
+			boolean awaitResourceReload) {
 		Options options = minecraft.options;
 		if (options == null) return new ReloadResult(false, null);
-		Path file = minecraft.gameDirectory.toPath().resolve(ModpackPathPolicy.MINECRAFT_OPTIONS_FILE);
-		if (!Files.isRegularFile(file)) return new ReloadResult(false, null);
 		PackRepository packs = minecraft.getResourcePackRepository();
-		String languageBefore = options.languageCode;
-		TextureState textureBefore = textureState(options);
-		List<String> packsBefore = List.copyOf(options.resourcePacks);
-		List<String> selectedBefore = selectedPacks(packs);
-		/*? if <1.21.11 {*/
-		/*Object graphicsBefore = graphicsMode(options);
-		*//*?}*/
-		/*? if <1.21.1 {*/
-		/*int guiScaleBefore = guiScale(options);
-		*//*?}*/
-		LegacyBefore legacyBefore = legacyBefore(options);
-		RELOADING.set(true);
-		try {
-			options.load();
-		} catch (RuntimeException | LinkageError e) {
-			LOGGER.warn("Could not reload Minecraft options from {}", file, e);
-			return new ReloadResult(false, null);
-		} finally {
-			RELOADING.set(false);
-		}
-		try {
-			options.broadcastOptions();
-			boolean reloadResources = false;
-			if (!Objects.equals(languageBefore, options.languageCode)) {
-				applyLanguage(minecraft, options.languageCode);
-				reloadResources = true;
+		boolean reloadResources = forceResourceReload;
+		if (reloadOptions) {
+			Path file = minecraft.gameDirectory.toPath().resolve(ModpackPathPolicy.MINECRAFT_OPTIONS_FILE);
+			if (!Files.isRegularFile(file)) return new ReloadResult(false, null);
+			String languageBefore = options.languageCode;
+			TextureState textureBefore = textureState(options);
+			List<String> packsBefore = List.copyOf(options.resourcePacks);
+			List<String> selectedBefore = selectedPacks(packs);
+			/*? if <1.21.11 {*/
+			/*Object graphicsBefore = graphicsMode(options);
+			*//*?}*/
+			/*? if <1.21.1 {*/
+			/*int guiScaleBefore = guiScale(options);
+			*//*?}*/
+			LegacyBefore legacyBefore = legacyBefore(options);
+			RELOADING.set(true);
+			try {
+				options.load();
+			} catch (RuntimeException | LinkageError e) {
+				LOGGER.warn("Could not reload Minecraft options from {}", file, e);
+				return new ReloadResult(false, null);
+			} finally {
+				RELOADING.set(false);
 			}
-			TextureState textureAfter = textureState(options);
-			if (!textureBefore.equals(textureAfter)) {
-				minecraft.updateMaxMipLevel(textureAfter.mipmapLevels());
-				reloadResources = true;
-			}
-			if (!packsBefore.equals(options.resourcePacks) || !selectedBefore.equals(selectedPacks(packs))) {
-				packs.reload();
-				options.loadSelectedResourcePacks(packs);
-				if (!selectedBefore.equals(selectedPacks(packs))) {
+			try {
+				options.broadcastOptions();
+				if (!Objects.equals(languageBefore, options.languageCode)) {
+					applyLanguage(minecraft, options.languageCode);
 					reloadResources = true;
 				}
+				TextureState textureAfter = textureState(options);
+				if (!textureBefore.equals(textureAfter)) {
+					minecraft.updateMaxMipLevel(textureAfter.mipmapLevels());
+					reloadResources = true;
+				}
+				if (forceResourceReload || !packsBefore.equals(options.resourcePacks)
+						|| !selectedBefore.equals(selectedPacks(packs))) {
+					packs.reload();
+					options.loadSelectedResourcePacks(packs);
+					if (!selectedBefore.equals(selectedPacks(packs))) {
+						reloadResources = true;
+					}
+				}
+				/*? if <1.21.1 {*/
+				/*if (guiScaleBefore != guiScale(options)) {
+					minecraft.resizeDisplay();
+				}
+				*//*?}*/
+				/*? if <1.21.11 {*/
+				/*if (!Objects.equals(graphicsBefore, graphicsMode(options))) {
+					minecraft.levelRenderer.allChanged();
+				}
+				*//*?}*/
+				applyLegacy(minecraft, options, legacyBefore);
+				LOGGER.debug("Reloaded Minecraft options from {}", file);
+			} catch (RuntimeException | LinkageError e) {
+				LOGGER.warn("Could not apply reloaded Minecraft options from {}", file, e);
+				return new ReloadResult(false, null);
 			}
-			/*? if <1.21.1 {*/
-			/*if (guiScaleBefore != guiScale(options)) {
-				minecraft.resizeDisplay();
+		} else if (forceResourceReload) {
+			try {
+				packs.reload();
+				options.loadSelectedResourcePacks(packs);
+			} catch (RuntimeException | LinkageError e) {
+				LOGGER.warn("Could not refresh Minecraft resource pack repository", e);
+				return new ReloadResult(false, null);
 			}
-			*//*?}*/
-			/*? if <1.21.11 {*/
-			/*if (!Objects.equals(graphicsBefore, graphicsMode(options))) {
-				minecraft.levelRenderer.allChanged();
-			}
-			*//*?}*/
-			applyLegacy(minecraft, options, legacyBefore);
+		}
+		try {
 			CompletableFuture<Void> resourceReload = null;
 			if (reloadResources) {
-				if (awaitResourceReload) {
-					resourceReload = minecraft.reloadResourcePacks();
-					LOGGER.debug("Reloading Minecraft resources synchronously before continuing from {}", file);
-				} else if (JOINING.get()) {
+				if (JOINING.get()) {
 					PENDING_RESOURCE_RELOAD.set(true);
-					LOGGER.debug("Deferring Minecraft resource reload after options reload from {} until joining finishes", file);
+					LOGGER.debug("Deferring Minecraft resource reload until joining finishes");
+				} else if (awaitResourceReload) {
+					resourceReload = minecraft.reloadResourcePacks();
+					LOGGER.debug("Reloading Minecraft resources synchronously before continuing");
 				} else {
 					minecraft.reloadResourcePacks();
-					LOGGER.debug("Reloading Minecraft resources after options reload from {}", file);
+					LOGGER.debug("Reloading Minecraft resources");
 				}
 			}
-			LOGGER.debug("Reloaded Minecraft options from {}", file);
 			return new ReloadResult(true, resourceReload);
 		} catch (RuntimeException | LinkageError e) {
-			LOGGER.warn("Could not apply reloaded Minecraft options from {}", file, e);
+			LOGGER.warn("Could not start Minecraft resource reload", e);
 			return new ReloadResult(false, null);
 		}
 	}

@@ -46,7 +46,6 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.GenerationHistory;
-import pl.skidam.automodpack_core.update.OptionsReload;
 import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
@@ -317,7 +316,7 @@ public final class PackWorkspace {
 		changelogs.replaceWith(result.changes());
 		Set<String> notLoaded = new HashSet<>();
 		for (ChangeSet.Change change : result.changes().changes()) notLoaded.add(change.logicalPath());
-		OptionsReload.excludeHandled(notLoaded, result.optionsReloaded());
+		notLoaded.removeAll(result.handledPaths());
 		SessionUpdateState.markNotLoaded(notLoaded);
 		return new RestoredState(result, changelogs);
 	}

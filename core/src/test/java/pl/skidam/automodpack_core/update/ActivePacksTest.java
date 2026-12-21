@@ -1,4 +1,4 @@
-package pl.skidam.automodpack_core.client;
+package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -32,20 +32,43 @@ class ActivePacksTest {
 		ActivePacks packs = ActivePacks.read(game);
 
 		assertFalse(packs.unnoticed("resourcepacks/Faithful 32x.zip"));
+		assertTrue(packs.isActiveResourcePack("resourcepacks/Faithful 32x.zip"));
 		assertFalse(packs.unnoticed("resourcepacks/ui-tweaks/assets/minecraft/textures/gui/icons.png"));
 		assertTrue(packs.unnoticed("resourcepacks/Spare.zip"));
+		assertFalse(packs.isActiveResourcePack("resourcepacks/Spare.zip"));
 		assertFalse(packs.unnoticed("shaderpacks/ComplementaryReimagined_r5.zip"));
+		assertTrue(packs.isActiveShaderPath("shaderpacks/ComplementaryReimagined_r5.zip"));
+		assertFalse(
+				packs.unnoticed("shaderpacks/ComplementaryReimagined_r5.zip.txt"),
+				"per-pack .txt settings belong to the active shader pack");
+		assertTrue(packs.isActiveShaderPath("shaderpacks/ComplementaryReimagined_r5.zip.txt"));
 		assertTrue(packs.unnoticed("shaderpacks/BSL.zip"));
+		assertTrue(packs.unnoticed("shaderpacks/BSL.zip.txt"));
+		assertFalse(packs.isActiveShaderPath("shaderpacks/BSL.zip.txt"));
 		assertFalse(packs.unnoticed("options.txt"), "options.txt decides which packs are used");
 		assertFalse(packs.unnoticed("mods/sodium.jar"));
 		assertFalse(packs.unnoticed("config/sodium-options.json"));
 	}
 
 	@Test
+	void folderShaderPackAndItsSettingsTxtAreBothNoticed() throws IOException {
+		Files.createDirectories(game.resolve("config"));
+		Files.writeString(game.resolve("config/iris.properties"), "enableShaders=true\nshaderPack=MyFolder\n");
+		ActivePacks packs = ActivePacks.read(game);
+
+		assertFalse(packs.unnoticed("shaderpacks/MyFolder/shaders/gbuffers_terrain.fsh"));
+		assertFalse(packs.unnoticed("shaderpacks/MyFolder.txt"));
+		assertTrue(packs.isActiveShaderPath("shaderpacks/MyFolder.txt"));
+		assertTrue(packs.unnoticed("shaderpacks/OtherFolder.txt"));
+	}
+
+	@Test
 	void aShaderPackThatIsSwitchedOffIsNotShown() throws IOException {
 		Files.createDirectories(game.resolve("config"));
 		Files.writeString(game.resolve("config/oculus.properties"), "enableShaders=false\nshaderPack=BSL.zip\n");
-		assertTrue(ActivePacks.read(game).unnoticed("shaderpacks/BSL.zip"));
+		ActivePacks packs = ActivePacks.read(game);
+		assertTrue(packs.unnoticed("shaderpacks/BSL.zip"));
+		assertTrue(packs.unnoticed("shaderpacks/BSL.zip.txt"));
 	}
 
 	@Test

@@ -49,8 +49,7 @@ public final class InGameSession {
 			ClientStorage storage,
 			UpdateTransaction transaction,
 			SelectedModpackTarget resolved,
-			Set<FileEdit> held,
-			boolean optionsReloaded) throws IOException {
+			Set<FileEdit> held) throws IOException {
 		SessionWrites session = storage.sessionWrites();
 		if (!session.started()) session = launchedSession(storage);
 		Set<String> tracked = new HashSet<>();
@@ -68,13 +67,33 @@ public final class InGameSession {
 		for (FileEdit operation : transaction.plan().operations()) {
 			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-			if (optionsReloaded && OptionsReload.isOptionsPath(path)) continue;
 			if (!session.launchedEditable(path) && !tracked.contains(PathFold.key(path))) continue;
 			writes.put(
 					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
 							: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true));
 		}
 		storage.writeSessionWrites(session.plus(writes));
+	}
+
+	/**
+	 * Drops paths that a live reloader loaded into the running game's memory, so subsequent player edits on top of the
+	 * reloaded state are not treated as stale launched-copy overwrites on the next boot.
+	 */
+	static void clearReloaded(ClientStorage storage, Set<String> reloadedPaths) throws IOException {
+		if (reloadedPaths == null || reloadedPaths.isEmpty()) return;
+		SessionWrites session = storage.sessionWrites();
+		if (!session.started()) return;
+		Set<String> reloadedKeys = new HashSet<>(reloadedPaths.size());
+		for (String path : reloadedPaths) {
+			if (path != null && !path.isBlank()) reloadedKeys.add(PathFold.key(LogicalPath.normalize(path)));
+		}
+		Set<String> kept = new HashSet<>();
+		for (SessionWrites.Entry entry : session.entries().values()) {
+			String key = PathFold.key(entry.path());
+			if (!reloadedKeys.contains(key)) kept.add(key);
+		}
+		if (kept.size() == session.entries().size()) return;
+		storage.writeSessionWrites(kept.isEmpty() ? SessionWrites.NONE : session.retainEntries(kept));
 	}
 
 	private static void addMergePaths(Set<String> tracked, Map<String, Map<String, MergeReceipt>> puts) {

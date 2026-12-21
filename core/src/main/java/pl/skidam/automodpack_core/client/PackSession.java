@@ -45,13 +45,12 @@ import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
-import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.LiveReloaders;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
-import pl.skidam.automodpack_core.update.OptionsReload;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.PendingUpdateView;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
@@ -254,30 +253,21 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 					|| !allowsUnverified(preview, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT)) {
 				return new InPlay(false, false, changes);
 			}
-			ActivePacks packs = ActivePacks.read(storage.gameDirectory());
-			Set<String> unnoticed = new LinkedHashSet<>();
-			boolean reloadsOptions = false;
-			for (String path : preview.plan().changedPaths()) {
-				if (packs.unnoticed(path)) unnoticed.add(path);
-				else if (OptionsReload.isAvailable() && OptionsReload.isOptionsPath(LogicalPath.normalize(path))) {
-					reloadsOptions = true;
-				}
-			}
+			Set<String> liveClaimed = LiveReloaders
+					.claim(storage.gameDirectory(), LiveReloaders.plannedGameDirChanges(preview.plan()));
 			LiveModService service = LoaderServices.liveModsOrNull();
 			boolean modsLive = LiveLoad.mayLoad(preview.plan(), service) && service.refusal().isEmpty()
 					&& service.openingPrompt() == null;
-			int liveHandled = unnoticed.size() + (reloadsOptions ? 1 : 0);
-			if (!modsLive && liveHandled < preview.plan().changedPaths().size()) {
+			if (!modsLive && liveClaimed.size() < preview.plan().changedPaths().size()) {
 				return new InPlay(false, false, changes);
 			}
 			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, true);
 			LiveLoad live = modsLive ? LiveLoad.plan(storage, prepared.plan(), service) : LiveLoad.NONE;
+			Set<String> preparedClaimed = LiveReloaders
+					.claim(storage.gameDirectory(), LiveReloaders.plannedGameDirChanges(prepared.plan()));
 			Set<String> remaining = new LinkedHashSet<>(prepared.plan().changedPaths());
-			remaining.removeAll(unnoticed);
+			remaining.removeAll(preparedClaimed);
 			remaining.removeAll(live.handledPaths());
-			if (reloadsOptions) {
-				remaining.removeIf(path -> OptionsReload.isOptionsPath(LogicalPath.normalize(path)));
-			}
 			if (live.isRefused()
 					|| ApplyPolicy.inGameRestartPlan(InstallKind.INSTALLED, prepared.plan().restartReasons(), remaining)
 							.demand() != RestartDemand.NONE) {
@@ -285,7 +275,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			}
 			Outcome outcome = runCommit(
 					hook -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE), hook), UpdateType.UPDATE,
-					e -> true, Commit.inPlay(live, unnoticed));
+					e -> true, Commit.inPlay(live));
 			boolean applied = outcome.result() == Result.NO_RESTART || outcome.result() == Result.RESTART_ASKED
 					|| outcome.result() == Result.DEFERRED;
 			return new InPlay(applied, applied && outcome.result() != Result.NO_RESTART, changes);
@@ -870,18 +860,17 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	/**
 	 * How one commit ends: a join's silent correction keeps only a required restart, a reviewed change shows the
-	 * restart screen or the live-load summary, and an in-play change shows nothing. {@code unnoticed} are the paths
-	 * that take effect without a restart because the game does not show them.
+	 * restart screen or the live-load summary, and an in-play change shows nothing.
 	 */
-	private record Commit(boolean silentCorrection, boolean showsScreen, LiveLoad live, Set<String> unnoticed) {
-		static final Commit SILENT_CORRECTION = new Commit(true, true, LiveLoad.NONE, Set.of());
+	private record Commit(boolean silentCorrection, boolean showsScreen, LiveLoad live) {
+		static final Commit SILENT_CORRECTION = new Commit(true, true, LiveLoad.NONE);
 
 		static Commit reviewed(LiveLoad live) {
-			return new Commit(false, true, live, Set.of());
+			return new Commit(false, true, live);
 		}
 
-		static Commit inPlay(LiveLoad live, Set<String> unnoticed) {
-			return new Commit(false, false, live, Set.copyOf(unnoticed));
+		static Commit inPlay(LiveLoad live) {
+			return new Commit(false, false, live);
 		}
 	}
 
@@ -891,7 +880,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	private Outcome runCommit(CommitCall call, UpdateType deferredRestart, Predicate<Throwable> quiet, Commit commit) {
-		Set<String> handled = new LinkedHashSet<>(commit.unnoticed());
+		Set<String> handled = new LinkedHashSet<>();
 		try {
 			ModpackApply.Applied applied;
 			try {
@@ -904,7 +893,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			} finally {
 				if (commit.live().loaded()) handled.addAll(commit.live().handledPaths());
 			}
-			OptionsReload.addHandled(handled, applied.optionsReloaded());
+			handled.addAll(applied.handledPaths());
 			ApplyPolicy.RestartPlan restart = restartPlan(applied, commit.silentCorrection(), handled);
 			Set<String> notLoaded = new LinkedHashSet<>(applied.changelogs().changedOrRemovedPaths());
 			notLoaded.removeAll(handled);

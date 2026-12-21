@@ -49,6 +49,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LiveModService;
+import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -111,7 +112,7 @@ class LaunchSyncTest {
 		screens = new RecordingScreens();
 		ScreenManager.install(screens);
 		LoaderServices.installLiveMods(null);
-		LoaderServices.installOptionsReloader(null);
+		LoaderServices.setLiveReloaders(List.of());
 		SessionUpdateState.reset();
 		RunningMods.reset();
 	}
@@ -121,7 +122,7 @@ class LaunchSyncTest {
 		ScreenManager.install(new ScreenService() {
 		});
 		LoaderServices.installLiveMods(null);
-		LoaderServices.installOptionsReloader(null);
+		LoaderServices.setLiveReloaders(List.of());
 		RunningMods.reset();
 		TestEnvironment.restore(previousEnvironment);
 	}
@@ -257,7 +258,7 @@ class LaunchSyncTest {
 			if (expectedType != null) {
 				ModpackApply.Applied applied = new ModpackApply.Applied(
 						new Changelogs(), decision.prepared().installKind(),
-						decision.prepared().plan().restartReasons(), false, false);
+						decision.prepared().plan().restartReasons(), false, Set.of());
 				assertEquals(expectedType, updater.launchRestartPlan(applied).type(), "restart type");
 			}
 		}
@@ -273,7 +274,7 @@ class LaunchSyncTest {
 				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
 			ModpackApply.Applied applied = new ModpackApply.Applied(
 					new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION),
-					false, false);
+					false, Set.of());
 			ApplyPolicy.RestartPlan restart = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, restart.demand());
 			assertEquals(ApplyPolicy.RestartGuard.FAILED, restart.guard());
@@ -814,10 +815,24 @@ class LaunchSyncTest {
 		install(world, first);
 		SelectedModpackTarget next = target(world, first, files("options.txt", "version:2\n"), "1.20.1");
 		AtomicInteger reloads = new AtomicInteger();
-		LoaderServices.installOptionsReloader(() -> {
-			reloads.incrementAndGet();
-			return true;
-		});
+		LoaderServices.setLiveReloaders(List.of(new LiveReloader() {
+			@Override
+			public Phase phase() {
+				return Phase.OPTIONS_AND_RESOURCES;
+			}
+
+			@Override
+			public Set<String> claim(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return changes.containsKey("options.txt") ? Set.of("options.txt") : Set.of();
+			}
+
+			@Override
+			public Set<String> reload(Path gameDirectory, Map<String, ChangeKind> changes) {
+				if (!changes.containsKey("options.txt")) return Set.of();
+				reloads.incrementAndGet();
+				return Set.of("options.txt");
+			}
+		}));
 
 		switchTo(world.storage(), next, null);
 

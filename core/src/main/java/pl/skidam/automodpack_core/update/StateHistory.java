@@ -28,6 +28,7 @@ import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.launchers.LauncherAdapter;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
+import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
@@ -102,10 +103,11 @@ public final class StateHistory {
 		}
 	}
 
-	public record CheckoutResult(ChangeSet changes, RestartDemand restartDemand, boolean optionsReloaded) {
+	public record CheckoutResult(ChangeSet changes, RestartDemand restartDemand, Set<String> handledPaths) {
 		public CheckoutResult {
 			Objects.requireNonNull(changes, "checkout changes");
 			Objects.requireNonNull(restartDemand, "restart demand");
+			handledPaths = handledPaths == null ? Set.of() : Set.copyOf(handledPaths);
 		}
 	}
 
@@ -422,10 +424,10 @@ public final class StateHistory {
 		UpdatePlan committed = applied.transaction().plan();
 		Set<String> changedPaths = new HashSet<>();
 		for (ChangeSet.Change change : committed.consequences().changes()) changedPaths.add(change.logicalPath());
-		OptionsReload.excludeHandled(changedPaths, applied.optionsReloaded());
+		changedPaths.removeAll(applied.handledPaths());
 		return new CheckoutResult(
 				committed.consequences(), RestartPolicy.inGame(committed.restartReasons(), changedPaths),
-				applied.optionsReloaded());
+				applied.handledPaths());
 	}
 
 	public static UpdateTransaction buildRestoreTransaction(ClientStorage storage, long seq) throws IOException {
@@ -588,7 +590,8 @@ public final class StateHistory {
 			copyWithoutOverwrite(
 					storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
 					cache, storage.playerRedirects());
-			if (OptionsReload.isOptionsPath(LogicalPath.normalize(path))) OptionsReload.reload();
+			LiveReloaders.reloadSingle(
+					storage.gameDirectory(), LogicalPath.normalize(path), LiveReloader.ChangeKind.WRITTEN);
 			snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
 			return destination;
 		});

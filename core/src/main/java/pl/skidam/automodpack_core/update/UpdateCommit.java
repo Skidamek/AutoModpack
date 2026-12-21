@@ -38,8 +38,10 @@ import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
+import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
@@ -78,8 +80,8 @@ public final class UpdateCommit {
 	private final ForceProfile.Check forceProfile;
 	private BooleanSupplier gameRunning = Environment::gameStarted;
 	private Runnable beforeProjection = () -> {};
-	private boolean optionsMutated;
-	private boolean optionsReloaded;
+	private final Map<String, LiveReloader.ChangeKind> mutatedGameDir = new LinkedHashMap<>();
+	private Set<String> handledPaths = Set.of();
 	private FileCache fileCache;
 	private ValidatedSources validatedSources;
 	/** The live state captured before the first write; null when resuming after LIVE_APPLIED. */
@@ -125,8 +127,12 @@ public final class UpdateCommit {
 			return UpdateTransaction.Status.SUCCESS;
 		}
 	}
-	public record Applied(UpdateTransaction transaction, List<String> scannedChanges, boolean optionsReloaded)
+	public record Applied(UpdateTransaction transaction, List<String> scannedChanges, Set<String> handledPaths)
 			implements Outcome {
+		public Applied {
+			handledPaths = handledPaths == null ? Set.of() : Set.copyOf(handledPaths);
+		}
+
 		public UpdateTransaction.Status status() {
 			return UpdateTransaction.Status.SUCCESS;
 		}
@@ -273,14 +279,18 @@ public final class UpdateCommit {
 		return this;
 	}
 
-	private static boolean isOptionsFile(FileEdit operation) {
-		return operation.root() == Root.GAME_DIR && OptionsReload.isOptionsPath(operation.relativePath());
+	private void recordGameDirMutation(FileEdit operation, LiveReloader.ChangeKind kind) {
+		if (operation.root() != Root.GAME_DIR) return;
+		mutatedGameDir.put(LogicalPath.normalize(operation.relativePath()), kind);
 	}
 
-	private void reloadOptionsIfWritten() {
-		if (!optionsMutated) return;
-		optionsMutated = false;
-		optionsReloaded = OptionsReload.reload();
+	private void runLiveReloaders() throws IOException {
+		if (mutatedGameDir.isEmpty()) return;
+		Map<String, LiveReloader.ChangeKind> changes = Map.copyOf(mutatedGameDir);
+		mutatedGameDir.clear();
+		LiveReloaders.Result result = LiveReloaders.reload(storage.gameDirectory(), changes);
+		if (gameRunning.getAsBoolean()) InGameSession.clearReloaded(storage, result.reloadedPaths());
+		handledPaths = result.handledPaths();
 	}
 
 	public Outcome run(Fresh fresh) throws IOException {
@@ -392,8 +402,8 @@ public final class UpdateCommit {
 	private Outcome executeTransaction(PhaseTrack track, SelectedModpackTarget knownTarget, MutableInputDrift drift)
 			throws IOException {
 		UpdateTransaction transaction = track.cursor.transaction();
-		optionsMutated = false;
-		optionsReloaded = false;
+		mutatedGameDir.clear();
+		handledPaths = Set.of();
 		if (track.cursor.phase() == UpdateTransaction.Phase.COMMITTED) return finalizeCommitted(transaction);
 		AtomicReference<FileEdit> current = new AtomicReference<>();
 		preChecked = null;
@@ -499,7 +509,7 @@ public final class UpdateCommit {
 	 */
 	private Outcome finalizeCommitted(UpdateTransaction transaction) throws IOException {
 		finalizeCommittedTail(transaction);
-		return new Applied(transaction, scannedChanges(), optionsReloaded);
+		return new Applied(transaction, scannedChanges(), handledPaths);
 	}
 
 	/**
@@ -583,12 +593,7 @@ public final class UpdateCommit {
 		if (!published) {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			if (!gameRunning.getAsBoolean()) InGameSession.captureOwedBeforeReplay(storage, transaction);
-			StageResult live;
-			try {
-				live = applyOperations(transaction, current);
-			} finally {
-				reloadOptionsIfWritten();
-			}
+			StageResult live = applyOperations(transaction, current);
 			owed = live.locks();
 			current.set(null);
 			if (gameRunning.getAsBoolean()) {
@@ -596,10 +601,11 @@ public final class UpdateCommit {
 				for (Lock lock : owed) {
 					if (lock.operation() != null) held.add(lock.operation());
 				}
-				InGameSession.recordWrites(storage, transaction, resolved, held, optionsReloaded);
+				InGameSession.recordWrites(storage, transaction, resolved, held);
 			}
 			probe.reached(Step.LIVE_APPLIED);
 			if (!owed.isEmpty()) {
+				runLiveReloaders();
 				recordCompletedOperations(transaction, live.completed());
 				return owed;
 			}
@@ -614,6 +620,7 @@ public final class UpdateCommit {
 				track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
 				PublicationSweep.settleLegacyDirectories(storage);
 				WorkStatus.phase(WorkStatus.Phase.FINISHING);
+				runLiveReloaders();
 			}
 			// A targeted repair is idempotent too: a crash after LIVE_APPLIED may have relinked only some paths.
 			List<Lock> held = writeProjection(transaction, current, resolved, liveCompleted);
@@ -631,6 +638,7 @@ public final class UpdateCommit {
 				Runnable hook = beforeProjection;
 				beforeProjection = () -> {};
 				hook.run();
+				runLiveReloaders();
 			}
 			List<Lock> held = writeProjection(transaction, current, resolved, List.of());
 			if (!held.isEmpty()) return held;
@@ -827,7 +835,7 @@ public final class UpdateCommit {
 					if (operation.operation() == OperationType.DELETE) {
 						probe.beforeWrite(target);
 						Files.delete(target);
-						if (isOptionsFile(operation)) optionsMutated = true;
+						recordGameDirMutation(operation, LiveReloader.ChangeKind.DELETED);
 						if (target.getParent() != null) touchedDirectories.add(target.getParent());
 						FileTrees.pruneEmptyAncestors(target, storage.root(operation.root()));
 						proofs.removed(operation.root(), target);
@@ -1032,10 +1040,10 @@ public final class UpdateCommit {
 			locks.add(outcome.lock());
 			return null;
 		}
-		if (outcome.touched() && outcome.target().getParent() != null) {
-			touchedDirectories.add(outcome.target().getParent());
+		if (outcome.touched()) {
+			if (outcome.target().getParent() != null) touchedDirectories.add(outcome.target().getParent());
+			recordGameDirMutation(outcome.operation(), LiveReloader.ChangeKind.WRITTEN);
 		}
-		if (outcome.touched() && isOptionsFile(outcome.operation())) optionsMutated = true;
 		installedCache.put(outcome.target(), outcome.operation().expectedHash());
 		if (outcome.scannedChange() != null) scannedChanges.add(outcome.scannedChange());
 		return null;
