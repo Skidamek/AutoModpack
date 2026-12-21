@@ -204,6 +204,9 @@ def client_jvm_args(
         f"-Dautomodpack.autotest.render={'true' if render else 'false'}",
         "-Dcom.mojang.text2speech=false",
         "-Djava.awt.headless=true",
+        # Forge 1.18.2 and 1.19.2 read IPv6 LAN announcements (a parallel 1.20.1 server sends them) on a thread that leaving
+        # the multiplayer screen interrupts; loading a Guava class there makes Java close that jar and breaks the next join.
+        "-Djava.net.preferIPv4Stack=true",
         "-Dmcholepunch.debug=true",
         *(extra_jvm_args or []),
     ]
