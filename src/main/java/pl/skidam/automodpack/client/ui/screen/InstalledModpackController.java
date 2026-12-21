@@ -46,6 +46,7 @@ import pl.skidam.automodpack_core.update.OfflineRepair;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdatePreview;
+import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
  * The pack-lifecycle entry point the pack manager screens talk to: switch, update, repair, activate, and stop syncing
@@ -324,6 +325,7 @@ final class InstalledModpackController {
 				PreviewPayload.storageRemoval(
 						preview, pack.name(), origin, null, (Runnable) () -> VersionedScreen.backgroundTask(() -> {
 							try {
+								WorkStatus.phase(WorkStatus.Phase.APPLYING);
 								workspace.forget(pack.modpackId());
 								// Still on the background task: read the next pack here instead of blocking the render thread.
 								previewStaleRemoval(stale, index + 1, completed);
@@ -335,27 +337,23 @@ final class InstalledModpackController {
 		if (!shown) completed.run();
 	}
 
-	void restoreState(ClientStateJournal.Snapshot snapshot, Runnable released) {
+	/** Restores behind the wait screen, which hands over to the restart screen or, when nothing needs one, to {@code restoredLive}. */
+	void restoreState(ClientStateJournal.Snapshot snapshot, Runnable restoredLive) {
+		ScreenManager.waiting();
+		// The player already confirmed and the work is local, so Cancel stays off from the first frame.
+		WorkStatus.phase(WorkStatus.Phase.APPLYING);
 		VersionedScreen.backgroundTask(() -> {
 			try {
 				PackWorkspace.RestoredState restored = workspace.restoreState(snapshot.seq());
 				LOGGER.info(
 						"Restored instance timeline snapshot {} ({} changed paths; restart demand {})", snapshot.seq(),
 						restored.result().changes().changes().size(), restored.result().restartDemand());
-				releaseOnClient(() -> {
-					released.run();
-					if (restored.result().restartDemand() != RestartDemand.NONE) {
-						ScreenManager.restart(UpdateType.UPDATE, restored.changelogs());
-					}
-				});
+				if (restored.result().restartDemand() == RestartDemand.NONE) releaseOnClient(restoredLive);
+				else ScreenManager.restart(UpdateType.UPDATE, restored.changelogs());
 			} catch (UpdateDeferredException e) {
 				UpdateRecovery.handoffToHelper(e);
-				releaseOnClient(() -> {
-					released.run();
-					new ReLauncher(UpdateType.UPDATE, new Changelogs()).restart(false);
-				});
+				new ReLauncher(UpdateType.UPDATE, new Changelogs()).restart(false);
 			} catch (Exception e) {
-				releaseOnClient(released);
 				failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
 			}
 		});
@@ -404,6 +402,7 @@ final class InstalledModpackController {
 
 	private void forget(InstalledPacks.Pack pack, Runnable released, Runnable removed) {
 		storageFlow("automodpack.error.storage", FailureCategory.STORAGE, released, () -> {
+			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			workspace.forget(pack.modpackId());
 			releaseOnClient(() -> {
 				released.run();

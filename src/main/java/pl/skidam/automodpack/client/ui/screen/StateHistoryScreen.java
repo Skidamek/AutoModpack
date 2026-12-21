@@ -457,10 +457,10 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		ScreenImpl.setScreen(
 				new SnapshotRestoreScreen(
 						this, snapshot, added, changed, removed, preview -> openFiles(entry, preview), () -> {
-							ScreenImpl.setScreen(this);
-							if (isBusy()) return;
-							beginWork();
-							controller.restoreState(entry.snapshot(), this::refreshAfterMutation);
+							// Reload whenever this screen shows again; it stays closed until the restore is over.
+							loading = true;
+							load = null;
+							controller.restoreState(entry.snapshot(), () -> ScreenImpl.setScreen(this));
 						}));
 	}
 

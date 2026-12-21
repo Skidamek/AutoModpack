@@ -43,8 +43,9 @@ public class DownloadScreen extends VersionedScreen {
 	private Runnable onCancel;
 
 	private boolean musicStarted = false;
-	private WorkStatus.Phase visiblePhase = WorkStatus.Phase.READING;
-	private long visibleSince = System.currentTimeMillis();
+	/** Null until the first frame, which shows the phase the work is in by then. */
+	private WorkStatus.Phase visiblePhase;
+	private long visibleSince;
 	private long lastPhasePoll;
 	private AbstractWidget cancelButton;
 	// Title line to failed count of a running download, and header line to progress bar of the work status.
@@ -297,14 +298,19 @@ public class DownloadScreen extends VersionedScreen {
 		if (now - lastPhasePoll < 250) return;
 		lastPhasePoll = now;
 		WorkStatus.Phase next = WorkStatus.phase();
-		if (next == visiblePhase || now - visibleSince < 350) return;
+		if (next == visiblePhase || visiblePhase != null && now - visibleSince < 350) return;
 		visiblePhase = next;
 		visibleSince = now;
 	}
 
 	private boolean cancellablePhase() {
 		if (download != null && download.isRunning()) return true;
-		return visiblePhase != WorkStatus.Phase.APPLYING && visiblePhase != WorkStatus.Phase.FINISHING;
+		// The shown label may lag the work, so both must still allow it.
+		return !commits(visiblePhase) && !commits(WorkStatus.phase());
+	}
+
+	private static boolean commits(WorkStatus.Phase phase) {
+		return phase == WorkStatus.Phase.APPLYING || phase == WorkStatus.Phase.FINISHING;
 	}
 
 	/** The icon shows the action, so a download that autoplayed music rests on the red X and one that did not rests on the note. */
