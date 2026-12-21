@@ -52,16 +52,17 @@ import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
-import pl.skidam.tomledit.ConfigPath;
-import pl.skidam.tomledit.Document;
-import pl.skidam.tomledit.ParseError;
-import pl.skidam.tomledit.ParseResult;
-import pl.skidam.tomledit.ReconcilePolicy;
-import pl.skidam.tomledit.TableReader;
+import pl.skidam.cstedit.CstException;
+import pl.skidam.cstedit.DocPath;
+import pl.skidam.cstedit.DocSchema;
+import pl.skidam.cstedit.Document;
+import pl.skidam.cstedit.ParseError;
+import pl.skidam.cstedit.ParseResult;
+import pl.skidam.cstedit.ReconcilePolicy;
+import pl.skidam.cstedit.Value;
+import pl.skidam.cstedit.ValueReader;
+import pl.skidam.tomledit.TomlDocument;
 import pl.skidam.tomledit.TomlEdit;
-import pl.skidam.tomledit.TomlException;
-import pl.skidam.tomledit.TomlSchema;
-import pl.skidam.tomledit.TomlValue;
 
 /**
  * The {@code toml-edit}-backed store for human-editable configs ({@code server.toml} and {@code client.toml}).
@@ -79,11 +80,11 @@ public final class TomlConfigs {
 	private record Row<C>(
 			String section,
 			String key,
-			TomlValue defaultValue,
+			Value defaultValue,
 			String comment,
 			List<String> legacyNames,
-			BiConsumer<C, TableReader> read,
-			BiFunction<C, TomlValue.Table, TomlValue> write,
+			BiConsumer<C, ValueReader> read,
+			BiFunction<C, Value.Obj, Value> write,
 			BiConsumer<C, JsonElement> legacyApply,
 			Consumer<C> normalize) {}
 
@@ -229,10 +230,10 @@ public final class TomlConfigs {
 					"automatically prune old timeline snapshots and unreachable cached files",
 					(c, v) -> c.autoPruneStorage = v, c -> c.autoPruneStorage),
 			new Row<>(
-					null, "auto-prune-days", TomlValue.integer(CLIENT_DEFAULTS.autoPruneDays),
+					null, "auto-prune-days", Value.integer(CLIENT_DEFAULTS.autoPruneDays),
 					"days to keep timeline snapshots before auto-pruning (always keeps at least 10)", NO_LEGACY,
 					(c, r) -> c.autoPruneDays = r.intVal("auto-prune-days", c.autoPruneDays),
-					(c, existing) -> TomlValue.integer(Math.max(0, c.autoPruneDays)), null,
+					(c, existing) -> Value.integer(Math.max(0, c.autoPruneDays)), null,
 					c -> c.autoPruneDays = Math.max(0, c.autoPruneDays)),
 			listField(
 					CLIENT_DEFAULTS, null, "pinned-mod-ids", camel("pinnedModIds"),
@@ -248,12 +249,12 @@ public final class TomlConfigs {
 					null, "force-update-by-rejoin", null, null, NO_LEGACY,
 					(c, r) -> c.forceUpdateByRejoin = r.bool("force-update-by-rejoin", c.forceUpdateByRejoin),
 					(c, existing) -> c.forceUpdateByRejoin || hasKey(existing, "force-update-by-rejoin")
-							? TomlValue.bool(c.forceUpdateByRejoin)
+							? Value.bool(c.forceUpdateByRejoin)
 							: null,
 					null, null));
 	private static final List<Row<ServerConfigFieldsV3>> SERVER_ROWS = concat(SERVER_FIELDS, SERVER_HIDDEN_FIELDS);
-	private static final TomlSchema SERVER_SCHEMA = schema(SERVER_FIELDS);
-	private static final TomlSchema CLIENT_SCHEMA = schema(CLIENT_FIELDS);
+	private static final DocSchema SERVER_SCHEMA = schema(SERVER_FIELDS);
+	private static final DocSchema CLIENT_SCHEMA = schema(CLIENT_FIELDS);
 	private static final Kind<ServerConfigFieldsV3> SERVER = new Kind<>(SERVER_ROWS, SERVER_SCHEMA, () -> {
 		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
 		config.modpack = new ModpackFields();
@@ -265,7 +266,7 @@ public final class TomlConfigs {
 
 	private record Kind<C>(
 			List<Row<C>> rows,
-			TomlSchema schema,
+			DocSchema schema,
 			Supplier<C> readDefaults,
 			Consumer<C> prepare,
 			Function<JsonObject, C> fromLegacy) {}
@@ -317,10 +318,10 @@ public final class TomlConfigs {
 				document.atomic(d -> {
 					for (var entry : imported.entrySet()) {
 						if (entry.getValue() == null) continue;
-						d.ensure(ConfigPath.of("groups", entry.getKey()), groupToTable(entry.getValue(), null), null);
+						d.ensure(DocPath.of("groups", entry.getKey()), groupToTable(entry.getValue(), null), null);
 					}
 				});
-			} catch (TomlException e) {
+			} catch (CstException e) {
 				throw new ConfigTools.ConfigParseException(
 						"Cannot update " + path.getFileName() + ": " + e.getMessage(), e);
 			}
@@ -347,7 +348,7 @@ public final class TomlConfigs {
 		try {
 			kind.prepare().accept(model);
 			kind.schema().apply(document, writeFields(model, document.tree(), kind.rows()), ReconcilePolicy.SYNC);
-		} catch (TomlException e) {
+		} catch (CstException e) {
 			throw new ConfigTools.ConfigParseException("Cannot save " + path.getFileName() + ": " + e.getMessage(), e);
 		}
 		return document.text();
@@ -367,18 +368,18 @@ public final class TomlConfigs {
 		try {
 			// The document is authoritative: a table it does not declare stays at the field defaults, and groups it does not declare do not exist.
 			T config = kind.readDefaults().get();
-			TableReader reader = document.reader();
+			ValueReader reader = document.reader();
 			readFields(config, reader, kind.rows());
 			normalize(config, kind);
 			warnUnknownKeys(reader, path);
 			return config;
-		} catch (TomlException e) {
+		} catch (CstException e) {
 			throw new ConfigTools.ConfigParseException(
 					"Invalid configuration " + path.getFileName() + ": " + e.getMessage(), e);
 		}
 	}
 
-	private static CategoryFields readCategory(TableReader r) {
+	private static CategoryFields readCategory(ValueReader r) {
 		CategoryFields c = new CategoryFields();
 		c.name = r.string("name", c.name);
 		c.description = r.string("description", c.description);
@@ -386,7 +387,7 @@ public final class TomlConfigs {
 		return c;
 	}
 
-	private static GroupDeclaration readGroup(TableReader r) {
+	private static GroupDeclaration readGroup(ValueReader r) {
 		GroupDeclaration g = new GroupDeclaration();
 		g.name = r.string("name", g.name);
 		g.description = r.string("description", g.description);
@@ -404,12 +405,12 @@ public final class TomlConfigs {
 		return g;
 	}
 
-	private static void warnUnknownKeys(TableReader root, Path path) {
-		List<ConfigPath> unknown = root.unknownKeys();
+	private static void warnUnknownKeys(ValueReader root, Path path) {
+		List<DocPath> unknown = root.unknownKeys();
 		if (!unknown.isEmpty()) {
 			LOGGER.warn(
 					"{}: unknown keys ignored: {}", path.getFileName(),
-					String.join(", ", unknown.stream().map(ConfigPath::toString).toList()));
+					String.join(", ", unknown.stream().map(DocPath::toString).toList()));
 		}
 	}
 
@@ -423,9 +424,9 @@ public final class TomlConfigs {
 			Predicate<C> getter) {
 		boolean defaultValue = getter.test(defaults);
 		return new Row<>(
-				section, key, TomlValue.bool(defaultValue), comment, legacyNames,
-				(c, r) -> setter.accept(c, r.bool(key, getter.test(c))),
-				(c, existing) -> TomlValue.bool(getter.test(c)), (c, element) -> {
+				section, key, Value.bool(defaultValue), comment, legacyNames,
+				(c, r) -> setter.accept(c, r.bool(key, getter.test(c))), (c, existing) -> Value.bool(getter.test(c)),
+				(c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsBoolean());
 				}, null);
 	}
@@ -440,9 +441,9 @@ public final class TomlConfigs {
 			ToIntFunction<C> getter) {
 		int defaultValue = getter.applyAsInt(defaults);
 		return new Row<>(
-				section, key, TomlValue.integer(defaultValue), comment, legacyNames,
+				section, key, Value.integer(defaultValue), comment, legacyNames,
 				(c, r) -> setter.accept(c, r.intVal(key, getter.applyAsInt(c))),
-				(c, existing) -> TomlValue.integer(getter.applyAsInt(c)), (c, element) -> {
+				(c, existing) -> Value.integer(getter.applyAsInt(c)), (c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsInt());
 				}, null);
 	}
@@ -457,9 +458,9 @@ public final class TomlConfigs {
 			ToLongFunction<C> getter) {
 		long defaultValue = getter.applyAsLong(defaults);
 		return new Row<>(
-				section, key, TomlValue.integer(defaultValue), comment, legacyNames,
+				section, key, Value.integer(defaultValue), comment, legacyNames,
 				(c, r) -> setter.accept(c, r.longVal(key, getter.applyAsLong(c))),
-				(c, existing) -> TomlValue.integer(getter.applyAsLong(c)), (c, element) -> {
+				(c, existing) -> Value.integer(getter.applyAsLong(c)), (c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsLong());
 				}, null);
 	}
@@ -474,9 +475,9 @@ public final class TomlConfigs {
 			Function<C, String> getter) {
 		String defaultValue = nonNull(getter.apply(defaults));
 		return new Row<>(
-				section, key, TomlValue.str(defaultValue), comment, legacyNames,
+				section, key, Value.str(defaultValue), comment, legacyNames,
 				(c, r) -> setter.accept(c, r.string(key, getter.apply(c))),
-				(c, existing) -> TomlValue.str(nonNull(getter.apply(c))), (c, element) -> {
+				(c, existing) -> Value.str(nonNull(getter.apply(c))), (c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsString());
 				}, null);
 	}
@@ -492,9 +493,9 @@ public final class TomlConfigs {
 		E defaultValue = getter.apply(defaults);
 		Class<E> type = defaultValue.getDeclaringClass();
 		return new Row<>(
-				section, key, TomlValue.str(defaultValue.name()), comment, legacyNames,
+				section, key, Value.str(defaultValue.name()), comment, legacyNames,
 				(c, r) -> setter.accept(c, r.enumVal(key, type, getter.apply(c))),
-				(c, existing) -> TomlValue.str(Objects.requireNonNullElse(getter.apply(c), defaultValue).name()),
+				(c, existing) -> Value.str(Objects.requireNonNullElse(getter.apply(c), defaultValue).name()),
 				(c, element) -> {
 					if (element.isJsonPrimitive()) {
 						setter.accept(c, ConfigTools.enumConstant(type, element.getAsString()));
@@ -695,42 +696,41 @@ public final class TomlConfigs {
 		return out;
 	}
 
-	private static TomlSchema schema(List<? extends Row<?>> rows) {
-		TomlSchema.Builder builder = TomlSchema.builder().banner(BANNER);
+	private static DocSchema schema(List<? extends Row<?>> rows) {
+		DocSchema.Builder builder = DocSchema.builder().banner(BANNER);
 		for (Row<?> row : rows) {
 			if (row.key() == null) {
-				builder.comment(ConfigPath.of(row.section()), row.comment());
+				builder.comment(DocPath.of(row.section()), row.comment());
 				continue;
 			}
-			ConfigPath path = row.section() == null ? ConfigPath.of(row.key())
-					: ConfigPath.of(row.section(), row.key());
+			DocPath path = row.section() == null ? DocPath.of(row.key()) : DocPath.of(row.section(), row.key());
 			if (row.defaultValue() == null) builder.dynamicTable(path);
 			else builder.field(path, row.defaultValue(), row.comment());
 		}
 		return builder.build();
 	}
 
-	private static <C> void readFields(C config, TableReader root, List<Row<C>> rows) {
-		Map<String, TableReader> sections = new HashMap<>();
+	private static <C> void readFields(C config, ValueReader root, List<Row<C>> rows) {
+		Map<String, ValueReader> sections = new HashMap<>();
 		for (Row<C> row : rows) {
 			if (row.read() == null) continue;
-			TableReader reader = row.section() == null ? root
+			ValueReader reader = row.section() == null ? root
 					: sections.computeIfAbsent(row.section(), root::tableOrEmpty);
 			row.read().accept(config, reader);
 		}
 	}
 
-	private static <C> TomlValue.Table writeFields(C config, TomlValue.Table existingTree, List<Row<C>> rows) {
-		TomlValue.Table root = TomlValue.table();
-		Map<String, TomlValue.Table> sections = new HashMap<>();
+	private static <C> Value.Obj writeFields(C config, Value.Obj existingTree, List<Row<C>> rows) {
+		Value.Obj root = Value.obj();
+		Map<String, Value.Obj> sections = new HashMap<>();
 		for (Row<C> row : rows) {
 			if (row.write() == null) continue;
-			TomlValue value = row.write().apply(config, existingTree);
+			Value value = row.write().apply(config, existingTree);
 			if (value == null) continue;
 			if (row.section() == null) root.put(row.key(), value);
 			else {
 				sections.computeIfAbsent(row.section(), section -> {
-					TomlValue.Table table = TomlValue.table();
+					Value.Obj table = Value.obj();
 					root.put(section, table);
 					return table;
 				}).put(row.key(), value);
@@ -739,14 +739,14 @@ public final class TomlConfigs {
 		return root;
 	}
 
-	private static <T> TomlValue.Table mapToTable(
+	private static <T> Value.Obj mapToTable(
 			String key,
 			Map<String, T> values,
-			TomlValue.Table existingTree,
-			BiFunction<T, TomlValue.Table, TomlValue.Table> toTable) {
+			Value.Obj existingTree,
+			BiFunction<T, Value.Obj, Value.Obj> toTable) {
 		if (values == null || values.isEmpty()) return null;
-		TomlValue.Table existing = childTable(existingTree, key);
-		TomlValue.Table table = TomlValue.table();
+		Value.Obj existing = childTable(existingTree, key);
+		Value.Obj table = Value.obj();
 		for (var entry : values.entrySet()) {
 			if (entry.getValue() == null) continue;
 			table.put(entry.getKey(), toTable.apply(entry.getValue(), childTable(existing, entry.getKey())));
@@ -754,31 +754,31 @@ public final class TomlConfigs {
 		return table.members().isEmpty() && existing == null ? null : table;
 	}
 
-	private static TomlValue.Table categoryToTable(CategoryFields cat, TomlValue.Table existing) {
-		TomlValue.Table t = TomlValue.table();
+	private static Value.Obj categoryToTable(CategoryFields cat, Value.Obj existing) {
+		Value.Obj t = Value.obj();
 		CategoryPickMode pick = cat.pick != null ? cat.pick : CategoryPickMode.ANY;
-		if (hasKey(existing, "name") || !nonNull(cat.name).isEmpty()) t.put("name", TomlValue.str(nonNull(cat.name)));
+		if (hasKey(existing, "name") || !nonNull(cat.name).isEmpty()) t.put("name", Value.str(nonNull(cat.name)));
 		if (hasKey(existing, "description") || !nonNull(cat.description).isEmpty()) {
-			t.put("description", TomlValue.str(nonNull(cat.description)));
+			t.put("description", Value.str(nonNull(cat.description)));
 		}
 		if (hasKey(existing, "pick") || pick != CategoryPickMode.ANY || t.members().isEmpty()) {
-			t.put("pick", TomlValue.str(pick.name()));
+			t.put("pick", Value.str(pick.name()));
 		}
 		return t;
 	}
 
-	private static TomlValue.Table groupToTable(GroupDeclaration g, TomlValue.Table existing) {
-		TomlValue.Table t = TomlValue.table();
+	private static Value.Obj groupToTable(GroupDeclaration g, Value.Obj existing) {
+		Value.Obj t = Value.obj();
 		GroupSelectionMode selection = g.selection != null ? g.selection : GroupSelectionMode.OPTIONAL;
-		if (hasKey(existing, "name") || !nonNull(g.name).isEmpty()) t.put("name", TomlValue.str(nonNull(g.name)));
+		if (hasKey(existing, "name") || !nonNull(g.name).isEmpty()) t.put("name", Value.str(nonNull(g.name)));
 		if (hasKey(existing, "description") || !nonNull(g.description).isEmpty()) {
-			t.put("description", TomlValue.str(nonNull(g.description)));
+			t.put("description", Value.str(nonNull(g.description)));
 		}
 		if (hasKey(existing, "category") || !nonNull(g.category).isEmpty()) {
-			t.put("category", TomlValue.str(nonNull(g.category)));
+			t.put("category", Value.str(nonNull(g.category)));
 		}
 		if (g.autoExcludeServerSideMods != null) {
-			t.put("auto-exclude-server-side-mods", TomlValue.str(g.autoExcludeServerSideMods.name()));
+			t.put("auto-exclude-server-side-mods", Value.str(g.autoExcludeServerSideMods.name()));
 		}
 		if (hasKey(existing, "requires") || !isEmpty(g.requires)) t.put("requires", stringArray(g.requires));
 		if (hasKey(existing, "conflicts") || !isEmpty(g.conflicts)) t.put("conflicts", stringArray(g.conflicts));
@@ -790,17 +790,17 @@ public final class TomlConfigs {
 		if (hasKey(existing, "editable") || !isEmpty(g.editable)) t.put("editable", stringArray(g.editable));
 		if (hasKey(existing, "merge") || !isEmpty(g.merge)) t.put("merge", stringArray(g.merge));
 		if (hasKey(existing, "selection") || selection != GroupSelectionMode.OPTIONAL || t.members().isEmpty()) {
-			t.put("selection", TomlValue.str(selection.name()));
+			t.put("selection", Value.str(selection.name()));
 		}
 		return t;
 	}
 
-	private static TomlValue.Table childTable(TomlValue.Table parent, String key) {
+	private static Value.Obj childTable(Value.Obj parent, String key) {
 		if (parent == null) return null;
-		return parent.get(key) instanceof TomlValue.Table child ? child : null;
+		return parent.get(key) instanceof Value.Obj child ? child : null;
 	}
 
-	private static boolean hasKey(TomlValue.Table table, String key) {
+	private static boolean hasKey(Value.Obj table, String key) {
 		return table != null && table.get(key) != null;
 	}
 
@@ -808,9 +808,9 @@ public final class TomlConfigs {
 		return values == null || values.isEmpty();
 	}
 
-	private static TomlValue.Array stringArray(Collection<String> values) {
-		TomlValue.Array arr = TomlValue.array();
-		if (values != null) values.stream().filter(Objects::nonNull).forEach(value -> arr.add(TomlValue.str(value)));
+	private static Value.Arr stringArray(Collection<String> values) {
+		Value.Arr arr = Value.arr();
+		if (values != null) values.stream().filter(Objects::nonNull).forEach(value -> arr.add(Value.str(value)));
 		return arr;
 	}
 
@@ -820,7 +820,7 @@ public final class TomlConfigs {
 
 	private static <T> byte[] canonicalBytes(T model, Kind<T> kind) {
 		normalize(model, kind);
-		return kind.schema().canonical(writeFields(model, null, kind.rows()));
+		return kind.schema().canonical(writeFields(model, null, kind.rows()), TomlEdit::canonical);
 	}
 
 	private static <T> void writeFresh(Path path, T model, Kind<T> kind) {
@@ -841,7 +841,7 @@ public final class TomlConfigs {
 	}
 
 	private static Document parse(byte[] bytes, String prefix, String suffix) {
-		ParseResult result = TomlEdit.parse(bytes);
+		ParseResult<TomlDocument> result = TomlEdit.parse(bytes);
 		if (result.isOk()) return result.document();
 		ParseError error = result.error();
 		throw new ConfigTools.ConfigParseException(

@@ -26,12 +26,14 @@ class ConfigMergerTest {
 	}
 
 	@Test
-	void detectsSupportedFormatsOnly() {
-		assertEquals(MergeFormat.OPTIONS_TXT, MergeFormat.forPath("options.txt"));
-		assertEquals(MergeFormat.OPTIONS_TXT, MergeFormat.forPath("optionsof.txt"));
-		assertEquals(MergeFormat.PROPERTIES, MergeFormat.forPath("optionsshaders.txt"));
-		assertEquals(MergeFormat.PROPERTIES, MergeFormat.forPath("config/iris.properties"));
+	void detectsSupportedFormatsByExtensionOnly() {
+		assertEquals(MergeFormat.KEY_VALUE, MergeFormat.forPath("options.txt"));
+		assertEquals(MergeFormat.KEY_VALUE, MergeFormat.forPath("config/custom.txt"));
+		assertEquals(MergeFormat.KEY_VALUE, MergeFormat.forPath("config/iris.properties"));
+		assertEquals(MergeFormat.KEY_VALUE, MergeFormat.forPath("config/mod.cfg"));
 		assertEquals(MergeFormat.JSON, MergeFormat.forPath("config/sodium-options.json"));
+		assertEquals(MergeFormat.JSON, MergeFormat.forPath("config/yacl.json5"));
+		assertEquals(MergeFormat.JSON, MergeFormat.forPath("config/cloth.jsonc"));
 		assertEquals(MergeFormat.TOML, MergeFormat.forPath("config/fml.toml"));
 		assertNull(MergeFormat.forPath("mods/example.jar"));
 		assertNull(MergeFormat.forPath("resourcepacks/pack.zip"));
@@ -44,7 +46,7 @@ class ConfigMergerTest {
 
 		// 1. Initial apply adds both server packs without disturbing MyPack or fov/lang.
 		ApplyResult first = ConfigMerger
-				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(patch), true)), null);
+				.apply(MergeFormat.KEY_VALUE, utf8(initial), List.of(new Layer(utf8(patch), true)), null);
 		assertTrue(first.changed());
 		assertEquals(
 				"fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\",\"file/FreshAnimations.zip\",\"file/ServerUI.zip\"]\nlang:en_us\n",
@@ -52,22 +54,21 @@ class ConfigMergerTest {
 
 		// 2. Re-applying is idempotent.
 		ApplyResult noop = ConfigMerger.apply(
-				MergeFormat.OPTIONS_TXT, first.mergedBytes(), List.of(new Layer(utf8(patch), true)),
-				first.nextReceipt());
+				MergeFormat.KEY_VALUE, first.mergedBytes(), List.of(new Layer(utf8(patch), true)), first.nextReceipt());
 		assertFalse(noop.changed());
 		assertArrayEquals(first.mergedBytes(), noop.mergedBytes());
 
 		// 3. Player disables FreshAnimations.zip manually: editable merge remembers removal and does not re-enable it.
 		String playerDisabled = "fov:0.5\nresourcePacks:[\"vanilla\",\"file/MyPack.zip\",\"file/ServerUI.zip\"]\nlang:en_us\n";
 		ApplyResult afterDisable = ConfigMerger.apply(
-				MergeFormat.OPTIONS_TXT, utf8(playerDisabled), List.of(new Layer(utf8(patch), true)),
+				MergeFormat.KEY_VALUE, utf8(playerDisabled), List.of(new Layer(utf8(patch), true)),
 				first.nextReceipt());
 		assertFalse(afterDisable.changed());
 		assertEquals(playerDisabled, str(afterDisable.mergedBytes()));
 
 		// 4. Revert removes only what AutoModpack still injected (ServerUI.zip), keeping player's MyPack.zip.
 		RevertResult reverted = ConfigMerger
-				.revert(MergeFormat.OPTIONS_TXT, afterDisable.mergedBytes(), afterDisable.nextReceipt());
+				.revert(MergeFormat.KEY_VALUE, afterDisable.mergedBytes(), afterDisable.nextReceipt());
 		assertTrue(reverted.changed());
 		assertFalse(reverted.deleteFile());
 		assertEquals(initial, str(reverted.revertedBytes()));
@@ -79,12 +80,12 @@ class ConfigMergerTest {
 		String patch = "resourcePacks:[\"...\",\"file/RequiredPack.zip\"]\n";
 
 		ApplyResult first = ConfigMerger
-				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(patch), false)), null);
+				.apply(MergeFormat.KEY_VALUE, utf8(initial), List.of(new Layer(utf8(patch), false)), null);
 		assertEquals("resourcePacks:[\"vanilla\",\"file/RequiredPack.zip\"]\n", str(first.mergedBytes()));
 
 		// Player removes it; enforced (editable = false) puts it back.
 		ApplyResult enforced = ConfigMerger.apply(
-				MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(patch), false)), first.nextReceipt());
+				MergeFormat.KEY_VALUE, utf8(initial), List.of(new Layer(utf8(patch), false)), first.nextReceipt());
 		assertTrue(enforced.changed());
 		assertEquals("resourcePacks:[\"vanilla\",\"file/RequiredPack.zip\"]\n", str(enforced.mergedBytes()));
 	}
@@ -96,7 +97,7 @@ class ConfigMergerTest {
 		String patchV2 = "shaderPack=BSL.zip\nenableShaders=true\n";
 
 		ApplyResult v1 = ConfigMerger
-				.apply(MergeFormat.PROPERTIES, utf8(initial), List.of(new Layer(utf8(patchV1), true)), null);
+				.apply(MergeFormat.KEY_VALUE, utf8(initial), List.of(new Layer(utf8(patchV1), true)), null);
 		assertTrue(v1.changed());
 		assertEquals(
 				"# Iris config\nshaderPack=Complementary.zip\nenableShaders=true\nmaxShadowRenderDistance=16\n",
@@ -105,7 +106,7 @@ class ConfigMergerTest {
 		// Player turns off enableShaders manually, leaves shaderPack untouched.
 		String playerEdited = "# Iris config\nshaderPack=Complementary.zip\nenableShaders=false\nmaxShadowRenderDistance=16\n";
 		ApplyResult v2 = ConfigMerger.apply(
-				MergeFormat.PROPERTIES, utf8(playerEdited), List.of(new Layer(utf8(patchV2), true)), v1.nextReceipt());
+				MergeFormat.KEY_VALUE, utf8(playerEdited), List.of(new Layer(utf8(patchV2), true)), v1.nextReceipt());
 		assertTrue(v2.changed());
 		// shaderPack updates from v1 -> v2; enableShaders stays false (player override wins); comment preserved.
 		assertEquals(
@@ -113,7 +114,7 @@ class ConfigMergerTest {
 				str(v2.mergedBytes()));
 
 		// Revert restores shaderPack to pre-pack (disabled) while keeping player's enableShaders=false and comment.
-		RevertResult reverted = ConfigMerger.revert(MergeFormat.PROPERTIES, v2.mergedBytes(), v2.nextReceipt());
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.KEY_VALUE, v2.mergedBytes(), v2.nextReceipt());
 		assertTrue(reverted.changed());
 		assertEquals(initial, str(reverted.revertedBytes()));
 	}
@@ -211,19 +212,19 @@ class ConfigMergerTest {
 		Layer groupB = new Layer(utf8("resourcePacks:[\"...\",\"file/PackB.zip\"]\n"), false);
 
 		// Target file does not exist yet
-		ApplyResult applied = ConfigMerger.apply(MergeFormat.OPTIONS_TXT, null, List.of(groupA, groupB), null);
+		ApplyResult applied = ConfigMerger.apply(MergeFormat.KEY_VALUE, null, List.of(groupA, groupB), null);
 		assertTrue(applied.changed());
 		assertTrue(applied.nextReceipt().createdFile);
 		assertEquals("resourcePacks:[\"file/PackA.zip\",\"file/PackB.zip\"]\n", str(applied.mergedBytes()));
 
 		// Player removes both: PackA (editable) stays removed, PackB (enforced) comes back!
 		ApplyResult mixed = ConfigMerger.apply(
-				MergeFormat.OPTIONS_TXT, utf8("resourcePacks:[]\n"), List.of(groupA, groupB), applied.nextReceipt());
+				MergeFormat.KEY_VALUE, utf8("resourcePacks:[]\n"), List.of(groupA, groupB), applied.nextReceipt());
 		assertTrue(mixed.changed());
 		assertEquals("resourcePacks:[\"file/PackB.zip\"]\n", str(mixed.mergedBytes()));
 
 		// Full revert deletes the file since AutoModpack created it and it is now empty
-		RevertResult reverted = ConfigMerger.revert(MergeFormat.OPTIONS_TXT, mixed.mergedBytes(), mixed.nextReceipt());
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.KEY_VALUE, mixed.mergedBytes(), mixed.nextReceipt());
 		assertTrue(reverted.changed());
 		assertTrue(reverted.deleteFile());
 		assertNull(reverted.revertedBytes());
@@ -235,13 +236,13 @@ class ConfigMergerTest {
 		String replacePatch = "resourcePacks:[\"file/OnlyServerPack.zip\"]\n";
 
 		ApplyResult applied = ConfigMerger
-				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(replacePatch), false)), null);
+				.apply(MergeFormat.KEY_VALUE, utf8(initial), List.of(new Layer(utf8(replacePatch), false)), null);
 		assertTrue(applied.changed());
 		assertEquals("fov:0.5\nresourcePacks:[\"file/OnlyServerPack.zip\"]\nlang:en_us\n", str(applied.mergedBytes()));
 
 		// Revert restores the player's entire original resourcePacks list.
 		RevertResult reverted = ConfigMerger
-				.revert(MergeFormat.OPTIONS_TXT, applied.mergedBytes(), applied.nextReceipt());
+				.revert(MergeFormat.KEY_VALUE, applied.mergedBytes(), applied.nextReceipt());
 		assertTrue(reverted.changed());
 		assertEquals(initial, str(reverted.revertedBytes()));
 	}
@@ -252,12 +253,12 @@ class ConfigMergerTest {
 		String prependPatch = "resourcePacks:[\"file/BasePack.zip\",\"...\"]\n";
 
 		ApplyResult applied = ConfigMerger
-				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(new Layer(utf8(prependPatch), true)), null);
+				.apply(MergeFormat.KEY_VALUE, utf8(initial), List.of(new Layer(utf8(prependPatch), true)), null);
 		assertTrue(applied.changed());
 		assertEquals("resourcePacks:[\"file/BasePack.zip\",\"file/PlayerPack.zip\"]\n", str(applied.mergedBytes()));
 
 		RevertResult reverted = ConfigMerger
-				.revert(MergeFormat.OPTIONS_TXT, applied.mergedBytes(), applied.nextReceipt());
+				.revert(MergeFormat.KEY_VALUE, applied.mergedBytes(), applied.nextReceipt());
 		assertTrue(reverted.changed());
 		assertEquals(initial, str(reverted.revertedBytes()));
 	}
@@ -269,7 +270,7 @@ class ConfigMergerTest {
 		Layer extraSplice = new Layer(utf8("resourcePacks:[\"...\",\"file/ExtraPack.zip\"]\n"), true);
 
 		ApplyResult applied = ConfigMerger
-				.apply(MergeFormat.OPTIONS_TXT, utf8(initial), List.of(mainReplace, extraSplice), null);
+				.apply(MergeFormat.KEY_VALUE, utf8(initial), List.of(mainReplace, extraSplice), null);
 		assertTrue(applied.changed());
 		assertEquals("resourcePacks:[\"file/MainPack.zip\",\"file/ExtraPack.zip\"]\n", str(applied.mergedBytes()));
 	}
@@ -295,5 +296,54 @@ class ConfigMergerTest {
 		RevertResult reverted = ConfigMerger.revert(MergeFormat.JSON, utf8(compactLive), second.nextReceipt());
 		assertFalse(reverted.changed());
 		assertEquals(compactLive, str(reverted.revertedBytes()));
+	}
+
+	@Test
+	void json5LosslessMergePreservesCommentsUnquotedKeysSingleQuotesAndTrailingCommas() throws Exception {
+		String live = """
+				{
+				  // User's YACL/FTB config
+				  enabled: true, // keep inline
+				  theme: 'dark',
+				  tags: [
+				    // player tag
+				    'alpha',
+				  ],
+				}
+				""";
+		String patch = """
+				{
+				  enabled: false,
+				  tags: ['...', 'server'],
+				}
+				""";
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.JSON, utf8(live), List.of(new Layer(utf8(patch), false)), null);
+		assertTrue(applied.changed());
+		String merged = str(applied.mergedBytes());
+		assertTrue(merged.contains("// User's YACL/FTB config"), merged);
+		assertTrue(merged.contains("enabled: false, // keep inline"), merged);
+		assertTrue(merged.contains("theme: 'dark',"), merged);
+		assertTrue(merged.contains("// player tag\n    'alpha',"), merged);
+		assertTrue(merged.contains("'server',"), merged);
+
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.JSON, applied.mergedBytes(), applied.nextReceipt());
+		assertTrue(reverted.changed());
+		String back = str(reverted.revertedBytes());
+		assertTrue(back.contains("enabled: true, // keep inline"), back);
+		assertFalse(back.contains("'server'"), back);
+		assertTrue(back.contains("// player tag\n    'alpha',"), back);
+	}
+
+	@Test
+	void compactJsonStaysCompactEvenWhenManagedKeyMutates() throws Exception {
+		String compactLive = "{\"quality\":{\"weather\":\"FANCY\",\"clouds\":true}}";
+		String patch = "{\"quality\":{\"clouds\":false}}";
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.JSON, utf8(compactLive), List.of(new Layer(utf8(patch), true)), null);
+		assertTrue(applied.changed());
+		assertEquals("{\"quality\":{\"weather\":\"FANCY\",\"clouds\":false}}", str(applied.mergedBytes()));
 	}
 }

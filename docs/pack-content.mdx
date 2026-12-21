@@ -57,7 +57,7 @@ The default is `options.txt` and `config/**`, so players can change their settin
 
 ## Merged config files
 
-`merge` lets a group supply only the keys or list entries it wants to set, instead of replacing the player's entire config file. Supported formats are `*.properties`, `*.json`, `*.toml`, and `options.txt`.
+`merge` lets a group supply only the keys or list entries it wants to set, instead of replacing the player's entire config file. Supported formats are `*.json`, `*.jsonc`, `*.json5`, `*.toml`, `*.properties`, `*.cfg`, and `*.txt` (such as `options.txt`).
 
 Any file in the pack that matches `merge` (whether placed in `automodpack/host-modpack/<group>/` or pulled in through `from-server`) is merged into the player's existing file at that path instead of replacing it. For example, a partial `options.txt` containing only `resourcePacks:["...","file/MyPack.zip"]` or a `config/iris.properties` containing `shaderPack=Complementary.zip` only touches those entries. Multiple enabled groups can merge into the same file; groups apply in the order they appear in `server.toml`, so later groups override earlier scalar keys and layer list entries on top.
 

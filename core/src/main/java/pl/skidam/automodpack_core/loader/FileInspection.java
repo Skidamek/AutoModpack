@@ -40,9 +40,10 @@ import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.tomledit.ParseResult;
+import pl.skidam.cstedit.ParseResult;
+import pl.skidam.cstedit.Value;
+import pl.skidam.tomledit.TomlDocument;
 import pl.skidam.tomledit.TomlEdit;
-import pl.skidam.tomledit.TomlValue;
 
 /**
  * The one jar extractor behind {@link JarFacts}. It opens each archive once as a {@link ZipFile}, reads the metadata
@@ -397,20 +398,20 @@ final class FileInspection {
 
 	private static ModMetadata parseTomlMetadata(byte[] bytes, boolean neoforgeSemantics, String jarVersion) {
 		try {
-			ParseResult parsed = TomlEdit.parse(bytes);
+			ParseResult<TomlDocument> parsed = TomlEdit.parse(bytes);
 			if (!parsed.isOk()) {
 				LOGGER.error("TOML Parse Error: {}", parsed.error());
 				return null;
 			}
-			TomlValue.Table root = parsed.document().tree();
-			List<TomlValue.Table> mods = tomlTables(root, "mods");
+			Value.Obj root = parsed.document().tree();
+			List<Value.Obj> mods = tomlTables(root, "mods");
 			if (mods.isEmpty()) return null;
 
 			String modId = null;
 			String version = "1";
 			Set<String> provides = new HashSet<>();
 			DisplayTest displayTest = null;
-			for (TomlValue.Table mod : mods) {
+			for (Value.Obj mod : mods) {
 				if (modId == null) modId = mod.getString("modId").orElse(null);
 				version = tomlVersion(mod, version, jarVersion);
 				provides.addAll(stringArray(mod.getArray("provides").orElse(null)));
@@ -431,18 +432,18 @@ final class FileInspection {
 		}
 	}
 
-	private static String tomlVersion(TomlValue.Table mod, String fallback, String jarVersion) {
+	private static String tomlVersion(Value.Obj mod, String fallback, String jarVersion) {
 		String declared = mod.getString("version").orElse(null);
 		if (declared == null) return fallback;
 		if (!declared.equals("${file.jarVersion}")) return declared;
 		return jarVersion == null || jarVersion.isBlank() ? fallback : jarVersion;
 	}
 
-	private static Set<String> tomlDeps(TomlValue.Table root, String modId, boolean neoforgeSemantics) {
+	private static Set<String> tomlDeps(Value.Obj root, String modId, boolean neoforgeSemantics) {
 		Set<String> deps = new HashSet<>();
-		TomlValue.Table depRoot = root.getTable("dependencies").orElse(null);
+		Value.Obj depRoot = root.getObject("dependencies").orElse(null);
 		if (depRoot == null) return deps;
-		for (TomlValue.Table dep : tomlTables(depRoot, modId)) {
+		for (Value.Obj dep : tomlTables(depRoot, modId)) {
 			String depId = dep.getString("modId").orElse(null);
 			if (depId != null && dependencyRequired(dep, neoforgeSemantics)) deps.add(depId);
 		}
@@ -454,18 +455,18 @@ final class FileInspection {
 	 * META-INF/mods.toml and gates on mandatory (absent means true). Type wins when both exist. The metadata file names
 	 * the semantics, so a jar parses the same on every loader, a fabric client planning a neoforge pack included.
 	 */
-	private static boolean dependencyRequired(TomlValue.Table dep, boolean neoforgeSemantics) {
+	private static boolean dependencyRequired(Value.Obj dep, boolean neoforgeSemantics) {
 		String type = dep.getString("type").orElse(null);
 		if (type != null) return "required".equalsIgnoreCase(type);
 		if (neoforgeSemantics) return true;
 		return dep.getBoolean("mandatory").orElse(true);
 	}
 
-	private static Set<String> stringArray(TomlValue.Array array) {
+	private static Set<String> stringArray(Value.Arr array) {
 		Set<String> values = new HashSet<>();
 		if (array == null) return values;
-		for (TomlValue element : array.elements()) {
-			if (element instanceof TomlValue.Str s) values.add(s.value());
+		for (Value element : array.elements()) {
+			if (element instanceof Value.Str s) values.add(s.value());
 		}
 		return values;
 	}
@@ -474,12 +475,12 @@ final class FileInspection {
 		return current == null || candidate.ordinal() > current.ordinal() ? candidate : current;
 	}
 
-	private static List<TomlValue.Table> tomlTables(TomlValue.Table parent, String key) {
-		TomlValue.Array array = parent.getArray(key).orElse(null);
+	private static List<Value.Obj> tomlTables(Value.Obj parent, String key) {
+		Value.Arr array = parent.getArray(key).orElse(null);
 		if (array == null) return List.of();
-		List<TomlValue.Table> out = new ArrayList<>();
-		for (TomlValue elem : array.elements()) {
-			if (elem instanceof TomlValue.Table t) out.add(t);
+		List<Value.Obj> out = new ArrayList<>();
+		for (Value elem : array.elements()) {
+			if (elem instanceof Value.Obj t) out.add(t);
 		}
 		return out;
 	}

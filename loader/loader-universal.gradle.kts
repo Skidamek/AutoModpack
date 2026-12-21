@@ -31,11 +31,12 @@ repositories {
 	mavenCentral()
 	maven { url = uri("https://maven.fabricmc.net/") }
 	maven("https://skidamek.github.io/maven/") { name = "Skidamek" }
+	mavenLocal()
 }
 
 val nettyVersion = versionProperty("versionNetty")
 val mcholepunchVersion = versionProperty("versionMcholepunch")
-val tomlEditVersion = versionProperty("versionTomlEdit")
+val cstEditVersion = versionProperty("versionCstEdit")
 val aircompressorVersion = versionProperty("versionAircompressor")
 
 dependencies {
@@ -53,9 +54,10 @@ dependencies {
 	implementation("pl.skidam:mcholepunch-core:$mcholepunchVersion") { isTransitive = false }
 	implementation("pl.skidam:mcholepunch-server-netty:$mcholepunchVersion") { isTransitive = false }
 
-	// toml-edit - the lossless TOML 1.1.0 CST editor for human-editable configs (core's compile dep,
+	// cst-edit (toml-edit + json-edit) - lossless CST editors for human-editable configs (core's compile dep,
 	// shadowed into the loader the same way as the mcholepunch jars).
-	implementation("pl.skidam:toml-edit:$tomlEditVersion")
+	implementation("pl.skidam:toml-edit:$cstEditVersion")
+	implementation("pl.skidam:json-edit:$cstEditVersion")
 }
 
 configurations {

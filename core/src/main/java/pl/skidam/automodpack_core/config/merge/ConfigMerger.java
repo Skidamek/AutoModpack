@@ -13,16 +13,20 @@ import java.util.Set;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.json.ConfigTools;
-import pl.skidam.tomledit.ConfigPath;
-import pl.skidam.tomledit.Document;
-import pl.skidam.tomledit.ParseResult;
+import pl.skidam.cstedit.Comments;
+import pl.skidam.cstedit.DocPath;
+import pl.skidam.cstedit.Document;
+import pl.skidam.cstedit.ParseResult;
+import pl.skidam.cstedit.Value;
+import pl.skidam.jsonedit.JsonDialect;
+import pl.skidam.jsonedit.JsonDocument;
+import pl.skidam.jsonedit.JsonEdit;
+import pl.skidam.tomledit.TomlDocument;
 import pl.skidam.tomledit.TomlEdit;
-import pl.skidam.tomledit.TomlValue;
 
 /**
  * Pure, deterministic 3-way partial-config merger and reverter for {@link MergeFormat}.
@@ -66,7 +70,7 @@ public final class ConfigMerger {
 		if (prior.scalars == null) prior.scalars = new LinkedHashMap<>();
 		if (prior.lists == null) prior.lists = new LinkedHashMap<>();
 
-		FormatDoc doc = openDoc(format, liveBytes);
+		FormatDoc doc = openDoc(format, liveBytes, layers);
 		MergedTarget target = composeTarget(doc, layers);
 
 		MergeReceipt next = new MergeReceipt();
@@ -217,7 +221,7 @@ public final class ConfigMerger {
 		if (liveBytes == null || previousReceipt == null || previousReceipt.isEmpty()) {
 			return new RevertResult(false, liveBytes, false);
 		}
-		FormatDoc doc = openDoc(format, liveBytes);
+		FormatDoc doc = openDoc(format, liveBytes, List.of());
 		boolean mutated = false;
 		if (previousReceipt.scalars != null) {
 			for (var entry : previousReceipt.scalars.entrySet()) {
@@ -389,16 +393,53 @@ public final class ConfigMerger {
 		byte[] serialize();
 	}
 
-	private static FormatDoc openDoc(MergeFormat format, byte[] liveBytes) throws IOException {
+	private static FormatDoc openDoc(MergeFormat format, byte[] liveBytes, List<Layer> layers) throws IOException {
 		return switch (format) {
-			case OPTIONS_TXT -> new LineKeyValueDoc(liveBytes, ':', true);
-			case PROPERTIES -> new LineKeyValueDoc(liveBytes, '=', false);
-			case JSON -> new JsonDoc(liveBytes);
-			case TOML -> new TomlDoc(liveBytes);
+			case KEY_VALUE -> {
+				char sep = detectKeyValueSeparator(liveBytes, layers);
+				yield new LineKeyValueDoc(liveBytes, sep, sep == ':');
+			}
+			case JSON -> CstDoc.openJson(liveBytes, layers);
+			case TOML -> CstDoc.openToml(liveBytes);
 		};
 	}
 
-	// --- Key-value line format (options.txt ':' and *.properties '=') ---
+	/**
+	 * Detects {@code :} vs {@code =} from the first key-value line of {@code liveBytes}, falling back
+	 * to {@code layers} when creating a new file. Defaults to {@code ':'} when no separator is found.
+	 */
+	private static char detectKeyValueSeparator(byte[] liveBytes, List<Layer> layers) {
+		char fromLive = sniffSeparator(liveBytes);
+		if (fromLive != 0) return fromLive;
+		for (Layer layer : layers) {
+			char fromLayer = sniffSeparator(layer.patchBytes());
+			if (fromLayer != 0) return fromLayer;
+		}
+		return ':';
+	}
+
+	private static char sniffSeparator(byte[] bytes) {
+		if (bytes == null || bytes.length == 0) return 0;
+		String text = new String(bytes, StandardCharsets.UTF_8);
+		int start = 0;
+		int len = text.length();
+		while (start < len) {
+			int nl = text.indexOf('\n', start);
+			int end = nl < 0 ? len : nl;
+			int contentEnd = end > start && text.charAt(end - 1) == '\r' ? end - 1 : end;
+			String trimmed = text.substring(start, contentEnd).trim();
+			if (!trimmed.isEmpty() && !trimmed.startsWith("#") && !trimmed.startsWith("!")) {
+				int eq = trimmed.indexOf('=');
+				int colon = trimmed.indexOf(':');
+				if (eq > 0 && (colon <= 0 || eq < colon)) return '=';
+				if (colon > 0 && (eq <= 0 || colon < eq)) return ':';
+			}
+			start = nl < 0 ? len : nl + 1;
+		}
+		return 0;
+	}
+
+	// --- Key-value line format (':' options.txt and '=' *.properties / *.cfg / *.txt) ---
 
 	private static final class LineKeyValueDoc implements FormatDoc {
 		private final char separator;
@@ -582,264 +623,185 @@ public final class ConfigMerger {
 		}
 	}
 
-	// --- JSON format (*.json) ---
+	// --- Shared lossless CST format (JSON/JSONC/JSON5 via json-edit & TOML via toml-edit) ---
 
-	private static final class JsonDoc implements FormatDoc {
-		private final JsonObject root;
+	private interface CstCodec {
+		String formatName();
 
-		JsonDoc(byte[] liveBytes) throws IOException {
-			if (liveBytes == null || liveBytes.length == 0) {
-				this.root = new JsonObject();
-				return;
-			}
-			String text = new String(liveBytes, StandardCharsets.UTF_8).trim();
-			if (text.isEmpty()) {
-				this.root = new JsonObject();
-				return;
-			}
-			try {
-				JsonElement parsed = JsonParser.parseString(text);
-				if (!parsed.isJsonObject()) {
-					throw new IOException("Expected a JSON object for merge target");
-				}
-				this.root = parsed.getAsJsonObject();
-			} catch (JsonParseException e) {
-				throw new IOException("Malformed JSON in merge target", e);
-			}
-		}
+		Document parse(byte[] bytes) throws IOException;
 
-		@Override
-		public ParsedPatch parsePatch(byte[] patchBytes) throws IOException {
-			String text = new String(patchBytes, StandardCharsets.UTF_8).trim();
-			if (text.isEmpty()) return new ParsedPatch();
-			JsonElement parsed;
-			try {
-				parsed = JsonParser.parseString(text);
-			} catch (JsonParseException e) {
-				throw new IOException("Malformed JSON in merge patch", e);
-			}
-			if (!parsed.isJsonObject()) {
-				throw new IOException("Expected a JSON object in merge patch");
-			}
-			ParsedPatch patch = new ParsedPatch();
-			collect("", parsed.getAsJsonObject(), patch);
-			return patch;
-		}
+		String encode(Value value);
 
-		private static void collect(String prefix, JsonObject obj, ParsedPatch out) {
-			for (var entry : obj.entrySet()) {
-				String pointer = appendPointer(prefix, entry.getKey());
-				JsonElement val = entry.getValue();
-				if (val.isJsonObject()) {
-					collect(pointer, val.getAsJsonObject(), out);
-				} else if (val.isJsonArray() && isPrimitiveArray(val.getAsJsonArray())) {
-					List<String> items = new ArrayList<>();
-					for (JsonElement elem : val.getAsJsonArray()) {
-						items.add(ConfigTools.COMPACT.toJson(elem));
-					}
-					ParsedSplice splice = splitOnSpread(items, "\"...\"");
-					if (splice != null) {
-						out.lists.put(pointer, splice);
-					} else {
-						out.scalars.put(pointer, ConfigTools.COMPACT.toJson(val));
-					}
-				} else {
-					out.scalars.put(pointer, ConfigTools.COMPACT.toJson(val));
-				}
-			}
-		}
-
-		private static boolean isPrimitiveArray(JsonArray arr) {
-			for (JsonElement elem : arr) {
-				if (!elem.isJsonPrimitive()) return false;
-			}
-			return true;
-		}
-
-		private JsonElement readAt(String pointer) {
-			List<String> segs = splitPointer(pointer);
-			JsonObject cur = root;
-			for (int i = 0; i < segs.size() - 1; i++) {
-				JsonElement next = cur.get(segs.get(i));
-				if (next == null || !next.isJsonObject()) return null;
-				cur = next.getAsJsonObject();
-			}
-			return cur.get(segs.get(segs.size() - 1));
-		}
-
-		private void writeAt(String pointer, JsonElement value) {
-			List<String> segs = splitPointer(pointer);
-			JsonObject cur = root;
-			for (int i = 0; i < segs.size() - 1; i++) {
-				String seg = segs.get(i);
-				JsonElement next = cur.get(seg);
-				if (next == null || !next.isJsonObject()) {
-					JsonObject created = new JsonObject();
-					cur.add(seg, created);
-					cur = created;
-				} else {
-					cur = next.getAsJsonObject();
-				}
-			}
-			cur.add(segs.get(segs.size() - 1), value);
-		}
-
-		@Override
-		public String getScalar(String key) {
-			JsonElement elem = readAt(key);
-			return elem == null ? null : ConfigTools.COMPACT.toJson(elem);
-		}
-
-		@Override
-		public void setScalar(String key, String value) {
-			writeAt(key, JsonParser.parseString(value));
-		}
-
-		@Override
-		public List<String> getList(String key) {
-			JsonElement elem = readAt(key);
-			if (elem == null || !elem.isJsonArray() || !isPrimitiveArray(elem.getAsJsonArray())) return null;
-			List<String> items = new ArrayList<>();
-			for (JsonElement item : elem.getAsJsonArray()) {
-				items.add(ConfigTools.COMPACT.toJson(item));
-			}
-			return items;
-		}
-
-		@Override
-		public void setList(String key, List<String> values) {
-			JsonArray arr = new JsonArray();
-			for (String v : values) arr.add(JsonParser.parseString(v));
-			writeAt(key, arr);
-		}
-
-		@Override
-		public List<String> parseListValue(String encodedScalar) {
-			try {
-				JsonElement parsed = JsonParser.parseString(encodedScalar);
-				if (!parsed.isJsonArray() || !isPrimitiveArray(parsed.getAsJsonArray())) return null;
-				List<String> items = new ArrayList<>();
-				for (JsonElement item : parsed.getAsJsonArray()) items.add(ConfigTools.COMPACT.toJson(item));
-				return items;
-			} catch (JsonParseException e) {
-				return null;
-			}
-		}
-
-		@Override
-		public String formatListValue(List<String> items) {
-			JsonArray arr = new JsonArray();
-			for (String v : items) arr.add(JsonParser.parseString(v));
-			return ConfigTools.COMPACT.toJson(arr);
-		}
-
-		@Override
-		public void removeKey(String key) {
-			List<String> segs = splitPointer(key);
-			removeRecursive(root, segs, 0);
-		}
-
-		private static void removeRecursive(JsonObject obj, List<String> segs, int depth) {
-			String seg = segs.get(depth);
-			if (depth == segs.size() - 1) {
-				obj.remove(seg);
-				return;
-			}
-			JsonElement child = obj.get(seg);
-			if (child == null || !child.isJsonObject()) return;
-			JsonObject childObj = child.getAsJsonObject();
-			removeRecursive(childObj, segs, depth + 1);
-			if (childObj.size() == 0) obj.remove(seg);
-		}
-
-		@Override
-		public boolean isEmpty() {
-			return root.size() == 0;
-		}
-
-		@Override
-		public byte[] serialize() {
-			return (ConfigTools.GSON.toJson(root) + "\n").getBytes(StandardCharsets.UTF_8);
-		}
+		Value decode(String encoded);
 	}
 
-	// --- TOML format (*.toml) via bundled comment-preserving toml-edit ---
+	private static final CstCodec JSON_CODEC = new CstCodec() {
+		@Override
+		public String formatName() {
+			return "JSON";
+		}
 
-	private static final class TomlDoc implements FormatDoc {
-		private final Document doc;
-
-		TomlDoc(byte[] liveBytes) throws IOException {
-			byte[] source = liveBytes == null ? new byte[0] : liveBytes;
-			ParseResult parsed = TomlEdit.parse(source);
-			if (!parsed.isOk()) {
-				throw new IOException("Malformed TOML in merge target: " + parsed.error());
+		@Override
+		public Document parse(byte[] bytes) throws IOException {
+			if (bytes == null || bytes.length == 0 || new String(bytes, StandardCharsets.UTF_8).trim().isEmpty()) {
+				return JsonDocument.empty();
 			}
-			this.doc = parsed.document();
+			ParseResult<JsonDocument> parsed = JsonEdit.parseAuto(bytes);
+			if (!parsed.isOk()) {
+				throw new IOException("Malformed JSON in merge file: " + parsed.error());
+			}
+			JsonDocument doc = parsed.document();
+			if (!(doc.rootValue() instanceof Value.Obj)) {
+				throw new IOException("Expected a JSON object for merge file");
+			}
+			return doc;
+		}
+
+		@Override
+		public String encode(Value value) {
+			Value.Obj wrapper = Value.obj().put("v", value);
+			String canonical = JsonEdit.canonicalString(wrapper, Comments.NONE, JsonDialect.JSON5);
+			int colon = canonical.indexOf(':');
+			int lastBrace = canonical.lastIndexOf('}');
+			if (colon < 0 || lastBrace < colon) {
+				throw new IllegalStateException("Unexpected canonical JSON output: " + canonical);
+			}
+			return canonical.substring(colon + 1, lastBrace).trim();
+		}
+
+		@Override
+		public Value decode(String encoded) {
+			ParseResult<JsonDocument> parsed = JsonEdit.parseAuto("{\"v\":" + encoded + "}");
+			if (!parsed.isOk()) {
+				throw new IllegalArgumentException("Invalid encoded JSON value: " + encoded);
+			}
+			return parsed.document().tree().get("v");
+		}
+	};
+
+	private static final CstCodec TOML_CODEC = new CstCodec() {
+		@Override
+		public String formatName() {
+			return "TOML";
+		}
+
+		@Override
+		public Document parse(byte[] bytes) throws IOException {
+			byte[] source = bytes == null ? new byte[0] : bytes;
+			ParseResult<TomlDocument> parsed = TomlEdit.parse(source);
+			if (!parsed.isOk()) {
+				throw new IOException("Malformed TOML in merge file: " + parsed.error());
+			}
+			return parsed.document();
+		}
+
+		@Override
+		public String encode(Value value) {
+			Value.Obj wrapper = Value.obj().put("v", value);
+			String canonical = TomlEdit.canonicalString(wrapper).trim();
+			int eq = canonical.indexOf('=');
+			return eq < 0 ? canonical : canonical.substring(eq + 1).trim();
+		}
+
+		@Override
+		public Value decode(String encoded) {
+			ParseResult<TomlDocument> parsed = TomlEdit.parse("v = " + encoded + "\n");
+			if (!parsed.isOk()) {
+				throw new IllegalArgumentException("Invalid encoded TOML value: " + encoded);
+			}
+			return parsed.document().tree().get("v");
+		}
+	};
+
+	private static final class CstDoc implements FormatDoc {
+		private final Document doc;
+		private final CstCodec codec;
+
+		private CstDoc(Document doc, CstCodec codec) {
+			this.doc = doc;
+			this.codec = codec;
+		}
+
+		static CstDoc openJson(byte[] liveBytes, List<Layer> layers) throws IOException {
+			if (liveBytes == null || liveBytes.length == 0
+					|| new String(liveBytes, StandardCharsets.UTF_8).trim().isEmpty()) {
+				JsonDialect dialect = JsonDialect.STRICT;
+				for (Layer layer : layers) {
+					ParseResult<JsonDocument> p = JsonEdit.parseAuto(layer.patchBytes());
+					if (p.isOk()) {
+						dialect = p.document().dialect();
+						break;
+					}
+				}
+				return new CstDoc(JsonDocument.empty(dialect), JSON_CODEC);
+			}
+			return new CstDoc(JSON_CODEC.parse(liveBytes), JSON_CODEC);
+		}
+
+		static CstDoc openToml(byte[] liveBytes) throws IOException {
+			return new CstDoc(TOML_CODEC.parse(liveBytes), TOML_CODEC);
 		}
 
 		@Override
 		public ParsedPatch parsePatch(byte[] patchBytes) throws IOException {
-			ParseResult parsed = TomlEdit.parse(patchBytes);
-			if (!parsed.isOk()) {
-				throw new IOException("Malformed TOML in merge patch: " + parsed.error());
-			}
+			Document patchDoc = codec.parse(patchBytes);
 			ParsedPatch patch = new ParsedPatch();
-			collect("", parsed.document().tree(), patch);
+			collect("", patchDoc.tree(), patch);
 			return patch;
 		}
 
-		private static void collect(String prefix, TomlValue.Table table, ParsedPatch out) {
-			for (var entry : table.members().entrySet()) {
+		private void collect(String prefix, Value.Obj obj, ParsedPatch out) {
+			for (var entry : obj.members().entrySet()) {
 				String pointer = appendPointer(prefix, entry.getKey());
-				TomlValue val = entry.getValue();
-				if (val instanceof TomlValue.Table nested) {
+				Value val = entry.getValue();
+				if (val instanceof Value.Obj nested) {
 					collect(pointer, nested, out);
-				} else if (val instanceof TomlValue.Array arr && isScalarArray(arr)) {
+				} else if (val instanceof Value.Arr arr && isScalarArray(arr)) {
 					List<String> items = new ArrayList<>();
-					for (TomlValue elem : arr.elements()) {
-						items.add(encodeTomlValue(elem));
+					for (Value elem : arr.elements()) {
+						items.add(codec.encode(elem));
 					}
 					ParsedSplice splice = splitOnSpread(items, "\"...\"");
 					if (splice != null) {
 						out.lists.put(pointer, splice);
 					} else {
-						out.scalars.put(pointer, encodeTomlValue(val));
+						out.scalars.put(pointer, codec.encode(val));
 					}
 				} else {
-					out.scalars.put(pointer, encodeTomlValue(val));
+					out.scalars.put(pointer, codec.encode(val));
 				}
 			}
 		}
 
-		private static boolean isScalarArray(TomlValue.Array arr) {
-			for (TomlValue elem : arr.elements()) {
-				if (elem instanceof TomlValue.Table || elem instanceof TomlValue.Array) return false;
+		private static boolean isScalarArray(Value.Arr arr) {
+			for (Value elem : arr.elements()) {
+				if (elem instanceof Value.Obj || elem instanceof Value.Arr) return false;
 			}
 			return true;
 		}
 
-		private TomlValue readAt(String pointer) {
+		private Value readAt(String pointer) {
 			List<String> segs = splitPointer(pointer);
-			TomlValue.Table cur = doc.tree();
+			Value.Obj cur = doc.tree();
 			for (int i = 0; i < segs.size() - 1; i++) {
-				TomlValue next = cur.get(segs.get(i));
-				if (!(next instanceof TomlValue.Table nested)) return null;
+				Value next = cur.get(segs.get(i));
+				if (!(next instanceof Value.Obj nested)) return null;
 				cur = nested;
 			}
 			return cur.get(segs.get(segs.size() - 1));
 		}
 
-		private void ensureParentTables(List<String> segs) {
-			ConfigPath path = ConfigPath.root();
-			TomlValue.Table cur = doc.tree();
+		private void ensureParentObjects(List<String> segs) {
+			DocPath path = DocPath.root();
+			Value.Obj cur = doc.tree();
 			for (int i = 0; i < segs.size() - 1; i++) {
 				String seg = segs.get(i);
-				TomlValue next = cur.get(seg);
-				if (!(next instanceof TomlValue.Table nested)) {
+				Value next = cur.get(seg);
+				if (!(next instanceof Value.Obj nested)) {
 					if (next != null) doc.remove(path.appended(seg));
-					doc.insertMember(path, seg, TomlValue.table(), null);
+					doc.insertMember(path, seg, Value.obj(), null);
 					cur = doc.tree();
-					for (int j = 0; j <= i; j++) cur = (TomlValue.Table) cur.get(segs.get(j));
+					for (int j = 0; j <= i; j++) cur = (Value.Obj) cur.get(segs.get(j));
 				} else {
 					cur = nested;
 				}
@@ -847,24 +809,24 @@ public final class ConfigMerger {
 			}
 		}
 
-		private static ConfigPath toConfigPath(List<String> segs) {
-			ConfigPath path = ConfigPath.root();
+		private static DocPath toDocPath(List<String> segs) {
+			DocPath path = DocPath.root();
 			for (String seg : segs) path = path.appended(seg);
 			return path;
 		}
 
 		@Override
 		public String getScalar(String key) {
-			TomlValue val = readAt(key);
-			return val == null ? null : encodeTomlValue(val);
+			Value val = readAt(key);
+			return val == null ? null : codec.encode(val);
 		}
 
 		@Override
 		public void setScalar(String key, String value) {
-			TomlValue decoded = decodeTomlValue(value);
+			Value decoded = codec.decode(value);
 			List<String> segs = splitPointer(key);
-			ensureParentTables(segs);
-			ConfigPath path = toConfigPath(segs);
+			ensureParentObjects(segs);
+			DocPath path = toDocPath(segs);
 			if (readAt(key) != null) {
 				doc.set(path, decoded);
 			} else {
@@ -874,11 +836,11 @@ public final class ConfigMerger {
 
 		@Override
 		public List<String> getList(String key) {
-			TomlValue val = readAt(key);
-			if (!(val instanceof TomlValue.Array arr) || !isScalarArray(arr)) return null;
+			Value val = readAt(key);
+			if (!(val instanceof Value.Arr arr) || !isScalarArray(arr)) return null;
 			List<String> items = new ArrayList<>();
-			for (TomlValue elem : arr.elements()) {
-				items.add(encodeTomlValue(elem));
+			for (Value elem : arr.elements()) {
+				items.add(codec.encode(elem));
 			}
 			return items;
 		}
@@ -886,32 +848,30 @@ public final class ConfigMerger {
 		@Override
 		public void setList(String key, List<String> values) {
 			List<String> segs = splitPointer(key);
-			ensureParentTables(segs);
-			ConfigPath path = toConfigPath(segs);
-			TomlValue existing = readAt(key);
-			if (existing instanceof TomlValue.Array existingArr && isScalarArray(existingArr)) {
+			ensureParentObjects(segs);
+			DocPath path = toDocPath(segs);
+			Value existing = readAt(key);
+			if (existing instanceof Value.Arr existingArr && isScalarArray(existingArr)) {
 				List<String> current = new ArrayList<>();
-				for (TomlValue elem : existingArr.elements()) current.add(encodeTomlValue(elem));
-				// Remove elements no longer in values (back-to-front to keep indices stable).
+				for (Value elem : existingArr.elements()) current.add(codec.encode(elem));
 				for (int i = current.size() - 1; i >= 0; i--) {
 					if (!values.contains(current.get(i))) {
 						doc.arrayRemove(path, i);
 						current.remove(i);
 					}
 				}
-				// Insert missing elements at their target positions in values (preserving existing elements and comments).
 				for (int i = 0; i < values.size(); i++) {
 					String v = values.get(i);
 					if (i < current.size() && current.get(i).equals(v)) continue;
 					if (!current.contains(v)) {
 						int insertAt = Math.min(i, current.size());
-						doc.arrayInsert(path, insertAt, decodeTomlValue(v));
+						doc.arrayInsert(path, insertAt, codec.decode(v));
 						current.add(insertAt, v);
 					}
 				}
 			} else {
-				TomlValue.Array arr = TomlValue.array();
-				for (String v : values) arr.add(decodeTomlValue(v));
+				Value.Arr arr = Value.arr();
+				for (String v : values) arr.add(codec.decode(v));
 				if (existing != null) {
 					doc.set(path, arr);
 				} else {
@@ -922,31 +882,31 @@ public final class ConfigMerger {
 
 		@Override
 		public List<String> parseListValue(String encodedScalar) {
-			TomlValue val = decodeTomlValue(encodedScalar);
-			if (!(val instanceof TomlValue.Array arr) || !isScalarArray(arr)) return null;
+			Value val = codec.decode(encodedScalar);
+			if (!(val instanceof Value.Arr arr) || !isScalarArray(arr)) return null;
 			List<String> items = new ArrayList<>();
-			for (TomlValue elem : arr.elements()) items.add(encodeTomlValue(elem));
+			for (Value elem : arr.elements()) items.add(codec.encode(elem));
 			return items;
 		}
 
 		@Override
 		public String formatListValue(List<String> items) {
-			TomlValue.Array arr = TomlValue.array();
-			for (String v : items) arr.add(decodeTomlValue(v));
-			return encodeTomlValue(arr);
+			Value.Arr arr = Value.arr();
+			for (String v : items) arr.add(codec.decode(v));
+			return codec.encode(arr);
 		}
 
 		@Override
 		public void removeKey(String key) {
 			if (readAt(key) == null) return;
 			List<String> segs = splitPointer(key);
-			doc.remove(toConfigPath(segs));
-			// Clean up empty parent tables created for this key.
+			doc.remove(toDocPath(segs));
+			// Clean up empty parent objects created for this key.
 			for (int i = segs.size() - 2; i >= 0; i--) {
 				List<String> parentSegs = segs.subList(0, i + 1);
-				TomlValue parentVal = readAt(joinPointer(parentSegs));
-				if (parentVal instanceof TomlValue.Table t && t.isEmpty()) {
-					doc.remove(toConfigPath(parentSegs));
+				Value parentVal = readAt(joinPointer(parentSegs));
+				if (parentVal instanceof Value.Obj obj && obj.isEmpty()) {
+					doc.remove(toDocPath(parentSegs));
 				} else {
 					break;
 				}
@@ -961,21 +921,6 @@ public final class ConfigMerger {
 		@Override
 		public byte[] serialize() {
 			return doc.text();
-		}
-
-		private static String encodeTomlValue(TomlValue value) {
-			TomlValue.Table wrapper = TomlValue.table().put("v", value);
-			String canonical = new String(TomlEdit.canonical(wrapper), StandardCharsets.UTF_8).trim();
-			int eq = canonical.indexOf('=');
-			return eq < 0 ? canonical : canonical.substring(eq + 1).trim();
-		}
-
-		private static TomlValue decodeTomlValue(String encoded) {
-			ParseResult parsed = TomlEdit.parse(("v = " + encoded + "\n").getBytes(StandardCharsets.UTF_8));
-			if (!parsed.isOk()) {
-				throw new IllegalArgumentException("Invalid encoded TOML value: " + encoded);
-			}
-			return parsed.document().tree().get("v");
 		}
 	}
 

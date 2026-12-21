@@ -22,6 +22,7 @@ repositories {
 		forRepository { maven("https://api.modrinth.com/maven") { name = "Modrinth" } }
 		filter { includeGroup("maven.modrinth") }
 	}
+	mavenLocal()
 }
 
 val nettyVersion = versionProperty("versionNetty")
@@ -30,7 +31,7 @@ val gsonVersion = versionProperty("versionGson")
 val bouncyCastleVersion = versionProperty("versionBouncyCastle")
 val junitVersion = versionProperty("versionJunit")
 val mcholepunchVersion = versionProperty("versionMcholepunch")
-val tomlEditVersion = versionProperty("versionTomlEdit")
+val cstEditVersion = versionProperty("versionCstEdit")
 val aircompressorVersion = versionProperty("versionAircompressor")
 val hotwireVersion = versionProperty("versionHotwire")
 
@@ -55,7 +56,8 @@ val deps =
 
 dependencies {
 	implementation("pl.skidam:mcholepunch-core:$mcholepunchVersion") { isTransitive = false }
-	implementation("pl.skidam:toml-edit:$tomlEditVersion")
+	implementation("pl.skidam:toml-edit:$cstEditVersion")
+	implementation("pl.skidam:json-edit:$cstEditVersion")
 	implementation("pl.skidam:mcholepunch-server-netty:$mcholepunchVersion") { isTransitive = false }
 
 	// minecraft/loaders uses these, so we cant just implement them because it wont resolve in gradle
