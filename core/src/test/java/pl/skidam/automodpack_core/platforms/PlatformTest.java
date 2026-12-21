@@ -144,6 +144,21 @@ class PlatformTest {
 	}
 
 	@Test
+	void aFileOfAWithdrawnProjectIsKnownButOffersNothing() {
+		for (String projects : List.of(MODS_200.replace("true", "false"), "{\"data\":[]}")) {
+			http.clear();
+			http.body("/v1/mods", projects);
+			CurseForgeAPI info = CurseForgeAPI
+					.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR))
+					.get(0);
+			assertTrue(info.projectWithdrawn());
+			assertTrue(info.describesProject());
+			assertNull(info.downloadUrl());
+			assertNull(info.browserDownloadUrl());
+		}
+	}
+
+	@Test
 	void theKeyNeverLeavesItsPinnedEndpointAndRedirectsAreNotFollowed() {
 		assertNull(
 				CurseForgeAPI.getModInfosFromFingerPrints(

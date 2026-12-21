@@ -11,10 +11,11 @@ import java.util.Locale;
 import java.util.Map;
 
 import pl.skidam.automodpack_core.fs.BinaryRecordCache;
+import pl.skidam.automodpack_core.platforms.PlatformSourceLookup.Availability;
 
 /** A shared sha1-keyed cache of resolved Modrinth and CurseForge lookups backed by a single binary index file ({@code platform-cache.bin}). */
 public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
-	private static final int FORMAT_VERSION = 4;
+	private static final int FORMAT_VERSION = 5;
 
 	public PlatformCache(Path cacheFile) throws IOException {
 		super(cacheFile, "platform");
@@ -73,6 +74,31 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		}
 	}
 
+	/** Remembers what the platforms last said about each file, for when they cannot be asked. */
+	void putAvailability(Map<String, Availability> verdicts) {
+		verdicts.forEach((sha1, availability) -> {
+			synchronized (lock(sha1)) {
+				Record record = readOrCreateRecord(sha1);
+				if (record.availability == availability) return;
+				record.availability = availability;
+				writeRecord(sha1, record);
+			}
+		});
+	}
+
+	/** The last known availability of the given normalized digests, omitting files no platform ever answered about. */
+	Map<String, Availability> availability(Collection<String> sha1s) {
+		Map<String, Availability> known = new HashMap<>();
+		for (String sha1 : sha1s) {
+			synchronized (lock(sha1)) {
+				Record record = sanitize(readRecord(sha1));
+				Availability availability = record == null ? null : record.lastAvailability();
+				if (availability != null) known.put(sha1, availability);
+			}
+		}
+		return known;
+	}
+
 	public void evict(String sha1) {
 		if (sha1 == null || sha1.isBlank()) return;
 		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
@@ -103,7 +129,6 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	@Override
 	protected void writeValue(DataOutputStream out, Record record) throws IOException {
 		writeString(out, record.sha1);
-		out.writeBoolean(false); // retired "Modrinth checked" flag; format 4 keeps its byte
 		out.writeBoolean(record.modrinth != null);
 		if (record.modrinth != null) {
 			writeString(out, record.modrinth.downloadUrl);
@@ -120,13 +145,14 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 			writeString(out, record.curseforge.fileName);
 			writeString(out, record.curseforge.fileSize);
 			writeString(out, record.curseforge.projectPageUrl);
+			out.writeInt(record.curseforge.fileId);
 		}
+		writeString(out, record.availability == null ? null : record.availability.name());
 	}
 
 	@Override
 	protected Record readValue(DataInputStream in) throws IOException {
 		Record record = new Record(readString(in));
-		in.readBoolean();
 		if (in.readBoolean()) {
 			ModrinthEntry m = new ModrinthEntry();
 			m.downloadUrl = readString(in);
@@ -144,8 +170,11 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 			c.fileName = readString(in);
 			c.fileSize = readString(in);
 			c.projectPageUrl = readString(in);
+			c.fileId = in.readInt();
 			record.curseforge = c;
 		}
+		String availability = readString(in);
+		if (availability != null) record.availability = Availability.valueOf(availability);
 		return record;
 	}
 
@@ -158,6 +187,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		private String sha1;
 		private ModrinthEntry modrinth;
 		private CurseForgeEntry curseforge;
+		private Availability availability;
 
 		private Record() {}
 
@@ -171,6 +201,15 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 		public CurseForgeEntry curseforge() {
 			return curseforge;
+		}
+
+		/** A file nobody classified yet still counts as a platform's when a lookup once found it there. */
+		private Availability lastAvailability() {
+			if (availability != null) return availability;
+			if (modrinth != null && modrinth.downloadUrl != null) return Availability.DOWNLOAD;
+			if (curseforge == null) return null;
+			if (curseforge.downloadUrl != null) return Availability.DOWNLOAD;
+			return curseforge.browserDownloadUrl() != null ? Availability.BROWSER : null;
 		}
 	}
 
@@ -224,6 +263,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		private String fileName;
 		private String fileSize;
 		private String projectPageUrl;
+		private int fileId;
 
 		private CurseForgeEntry() {}
 
@@ -233,6 +273,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 			fileName = info.fileName();
 			fileSize = info.fileSize();
 			projectPageUrl = info.projectPageUrl();
+			fileId = info.fileId();
 		}
 
 		public String downloadUrl() {
@@ -253,6 +294,11 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 		public String projectPageUrl() {
 			return projectPageUrl;
+		}
+
+		/** See {@link CurseForgeAPI#browserDownloadUrl()}. */
+		public String browserDownloadUrl() {
+			return CurseForgeAPI.browserDownloadUrl(projectPageUrl, fileId);
 		}
 	}
 }

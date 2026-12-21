@@ -7,9 +7,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.apache.logging.log4j.LogManager;
@@ -59,28 +61,32 @@ public final class HttpExporter {
 					new Refusal("The pack validates download secrets, which a public mirror cannot enforce", null));
 		}
 		boolean exportEverything = includeAll || (config != null && config.exportHttpIncludeAll);
-		return exportCopied(
-				resolveTarget(targetDirectory), exportEverything, hosting,
-				resolvePlatformServed(hosting, exportEverything));
+		Set<String> omitted = Set.of();
+		if (!exportEverything && config != null && !config.fallbackDownloads) {
+			FallbackPolicy policy = FallbackPolicy.resolve(hosting, platformSourceLookup);
+			if (policy.problem() != null) {
+				return new Result.Refused(new Refusal("Cannot export this pack: " + policy.problem(), null));
+			}
+			omitted = policy.omitted();
+		} else if (!exportEverything) {
+			omitted = platformServed(hosting);
+		}
+		return exportCopied(resolveTarget(targetDirectory), exportEverything, omitted, hosting);
 	}
 
 	private Path resolveTarget(Path targetDirectory) {
 		return (targetDirectory.isAbsolute() ? targetDirectory : serverRoot.resolve(targetDirectory)).normalize();
 	}
 
-	/**
-	 * The platform's served sizes for the snapshot's objects, asked with {@code exportEverything} as the off switch;
-	 * a failed round-trip exports every object.
-	 */
-	private Map<String, Long> resolvePlatformServed(GenerationHosting hosting, boolean exportEverything)
-			throws IOException {
+	/** Builds platform lookup queries for every hosted object whose path is eligible for Modrinth/CurseForge lookup. */
+	static List<PlatformSourceLookup.Query> platformQueries(GenerationHosting hosting) throws IOException {
 		Map<String, Path> objects = new TreeMap<>();
 		for (String key : hosting.asMap().keySet()) {
 			if (isReservedDocument(key)) continue;
 			if (!HashUtils.isSha1(key)) throw new IOException("Unexpected hosting key in the generation store: " + key);
 			objects.put(HashUtils.normalizeSha1(key), hosting.get(key));
 		}
-		if (exportEverything || objects.isEmpty() || hosting.catalogue() == null) return Map.of();
+		if (objects.isEmpty() || hosting.catalogue() == null) return List.of();
 		// Only objects a client asks the platforms for may leave the mirror, which is the client's own path rule; the
 		// staging pass already put each such file's murmur in the manifest, so no object is read again here.
 		Map<String, String> murmurs = new TreeMap<>();
@@ -96,13 +102,24 @@ public final class HttpExporter {
 			Path object = objects.get(wanted.getKey());
 			queries.add(new PlatformSourceLookup.Query(wanted.getKey(), Files.size(object), object, wanted.getValue()));
 		}
-		if (queries.isEmpty()) return Map.of();
+		return queries;
+	}
+
+	/** The objects a platform serves at their exact size; a failed round-trip exports every object. */
+	private Set<String> platformServed(GenerationHosting hosting) throws IOException {
+		List<PlatformSourceLookup.Query> queries = platformQueries(hosting);
+		if (queries.isEmpty()) return Set.of();
 		try {
-			Map<String, Long> resolved = platformSourceLookup.platformSizes(queries);
-			return resolved != null ? resolved : Map.of();
+			Map<String, Long> sizes = platformSourceLookup.platformSizes(queries);
+			Set<String> served = new HashSet<>();
+			for (PlatformSourceLookup.Query query : queries) {
+				Long size = sizes.get(query.sha1());
+				if (size != null && size == query.size()) served.add(query.sha1());
+			}
+			return served;
 		} catch (RuntimeException e) {
 			LOGGER.warn("Platform source resolution failed; exporting every object", e);
-			return Map.of();
+			return Set.of();
 		}
 	}
 
@@ -110,8 +127,8 @@ public final class HttpExporter {
 	private Result exportCopied(
 			Path target,
 			boolean exportEverything,
-			GenerationHosting hosting,
-			Map<String, Long> platformServed) throws IOException {
+			Set<String> omittedObjects,
+			GenerationHosting hosting) throws IOException {
 		Files.createDirectories(target);
 		int written = 0, omitted = 0, unresolvable = 0;
 		for (Map.Entry<String, Path> entry : hosting.asMap().entrySet()) {
@@ -122,8 +139,7 @@ public final class HttpExporter {
 			Path destination;
 			{
 				String sha1 = HashUtils.normalizeSha1(key);
-				Long served = platformServed.get(sha1);
-				if (served != null && served.longValue() == Files.size(entry.getValue())) {
+				if (omittedObjects.contains(sha1)) {
 					omitted++;
 					continue;
 				}

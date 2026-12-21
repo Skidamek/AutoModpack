@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 
@@ -119,5 +120,19 @@ public final class GenerationHosting {
 	/** The validated, pre-sized entry a request serves from memory; empty when publication did not validate the key. */
 	public Optional<HostedObject> hosted(String key) {
 		return Optional.ofNullable(objects.get(key));
+	}
+
+	/** A copy of this hosting surface with the named content-object hashes omitted; reserved documents always remain. */
+	public GenerationHosting withoutObjects(Set<String> omittedSha1s) {
+		if (omittedSha1s == null || omittedSha1s.isEmpty()) return this;
+		TreeMap<String, Path> kept = new TreeMap<>();
+		for (var entry : paths.entrySet()) {
+			String key = entry.getKey();
+			if (HEAD_DOCUMENT_KEY.equals(key) || JOURNAL_KEY.equals(key)
+					|| !omittedSha1s.contains(HashUtils.normalizeSha1(key))) {
+				kept.put(key, entry.getValue());
+			}
+		}
+		return new GenerationHosting(kept, catalogue);
 	}
 }

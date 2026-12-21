@@ -329,6 +329,8 @@ class ConfigMigrationGoldenTest {
 			disable-internal-tls = true
 			accept-proxy-protocol = true
 			bandwidth-limit = 5
+			# only a fallback: players always try Modrinth and CurseForge first, and this host sends those files only if a site fails or is far slower; false never sends them
+			fallback-downloads = true
 
 			[secrets]
 			# require a login-issued download secret
@@ -402,6 +404,8 @@ class ConfigMigrationGoldenTest {
 			disable-internal-tls = true
 			accept-proxy-protocol = true
 			bandwidth-limit = 7
+			# only a fallback: players always try Modrinth and CurseForge first, and this host sends those files only if a site fails or is far slower; false never sends them
+			fallback-downloads = true
 
 			[secrets]
 			# require a login-issued download secret
@@ -482,6 +486,8 @@ class ConfigMigrationGoldenTest {
 			disable-internal-tls = false
 			accept-proxy-protocol = false
 			bandwidth-limit = 0
+			# only a fallback: players always try Modrinth and CurseForge first, and this host sends those files only if a site fails or is far slower; false never sends them
+			fallback-downloads = true
 
 			[secrets]
 			# require a login-issued download secret

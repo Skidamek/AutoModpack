@@ -24,7 +24,10 @@ import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
 
-/** One fingerprint match. {@code fileId} is 0 when CurseForge no longer offers the file, {@code classId} when it did not describe the project. */
+/**
+ * One fingerprint match. {@code fileId} is 0 when CurseForge no longer offers the file. {@code classId} is 0 when it did
+ * not describe the project, and {@link #WITHDRAWN_PROJECT} when it no longer offers the project.
+ */
 @SuppressWarnings("deprecation")
 public record CurseForgeAPI(
 		String downloadUrl,
@@ -54,6 +57,30 @@ public record CurseForgeAPI(
 				throw new IOException("Refusing to send the CurseForge API key to an untrusted endpoint");
 			}
 		}
+	}
+
+	private static final int WITHDRAWN_PROJECT = -1;
+
+	/** Whether the project behind this match answered; without it, a missing page is an outage and not CurseForge's verdict. */
+	boolean describesProject() {
+		return classId != 0 || projectPageUrl != null;
+	}
+
+	/** Whether CurseForge knows this file but no longer offers its project to anyone. */
+	boolean projectWithdrawn() {
+		return classId == WITHDRAWN_PROJECT;
+	}
+
+	/** The page that downloads this exact file in a browser, or null when CurseForge offers players no such page. */
+	public String browserDownloadUrl() {
+		return browserDownloadUrl(projectPageUrl, fileId);
+	}
+
+	static String browserDownloadUrl(String projectPageUrl, int fileId) {
+		if (fileId <= 0 || projectPageUrl == null || projectPageUrl.isBlank()) return null;
+		int end = projectPageUrl.length();
+		while (end > 0 && projectPageUrl.charAt(end - 1) == '/') end--;
+		return projectPageUrl.substring(0, end) + "/download/" + fileId;
 	}
 
 	// key - sha1, value - murmur
@@ -95,7 +122,6 @@ public record CurseForgeAPI(
 			}
 			Map<Integer, Project> listed = getListedProjects(hits, baseUrl, endpoint);
 			if (listed == null) return hits;
-			hits.removeIf(info -> !listed.containsKey(info.modId()));
 			hits.replaceAll(info -> info.withProject(listed.get(info.modId())));
 			return hits;
 		} catch (IOException | JsonParseException | IllegalStateException e) {
@@ -233,6 +259,10 @@ public record CurseForgeAPI(
 	}
 
 	private CurseForgeAPI withProject(Project project) {
+		if (project == null) {
+			return new CurseForgeAPI(
+					null, fileVersion, fileName, fileSize, sha1Hash, modId, 0, WITHDRAWN_PROJECT, null);
+		}
 		return new CurseForgeAPI(
 				downloadUrl, fileVersion, fileName, fileSize, sha1Hash, modId, fileId, project.classId(),
 				project.pageUrl());

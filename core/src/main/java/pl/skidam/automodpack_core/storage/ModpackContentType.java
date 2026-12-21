@@ -10,6 +10,7 @@ public final class ModpackContentType {
 	public static final String CONFIG = "config";
 	public static final String SHADER = "shader";
 	public static final String RESOURCEPACK = "resourcepack";
+	private static final String DATAPACK = "datapack";
 	public static final String MINECRAFT_OPTIONS = "mc_options";
 	public static final String OTHER = "other";
 
@@ -22,23 +23,26 @@ public final class ModpackContentType {
 		return ModpackPathPolicy.typeForPath(path);
 	}
 
-	/** Jars plus shader and resource-pack trees are submitted to Modrinth and CurseForge. */
+	/** Jars and zips anywhere, which covers data packs a mod loads from its own folder, plus shader and resource-pack trees. */
 	public static boolean needsPlatformLookup(String path) {
-		if (JarUtils.hasJarExtension(path)) return true;
+		if (isArchive(path)) return true;
 		String kind = kindForPath(path);
 		return SHADER.equals(kind) || RESOURCEPACK.equals(kind);
 	}
 
-	/** A file Modrinth or CurseForge could list: a jar, or a zipped resource or shader pack rather than its loose files. */
+	/** A file Modrinth or CurseForge could list: a jar or a zipped pack, never a pack's loose files. */
 	public static boolean isPublishable(String path) {
-		return needsPlatformLookup(path)
-				&& (JarUtils.hasJarExtension(path) || path.toLowerCase(Locale.ROOT).endsWith(".zip"));
+		return isArchive(path);
+	}
+
+	private static boolean isArchive(String path) {
+		return JarUtils.hasJarExtension(path) || path.toLowerCase(Locale.ROOT).endsWith(".zip");
 	}
 
 	/** Modrinth project-page segment for a looked-up file. */
 	public static String platformProjectKind(String path) {
 		if (JarUtils.hasJarExtension(path)) return MOD;
 		String kind = kindForPath(path);
-		return SHADER.equals(kind) || RESOURCEPACK.equals(kind) ? kind : MOD;
+		return SHADER.equals(kind) || RESOURCEPACK.equals(kind) ? kind : DATAPACK;
 	}
 }

@@ -35,6 +35,7 @@ public class ConfigUtils {
 				|| previous.modpackHost != current.modpackHost
 				|| previous.disableInternalTLS != current.disableInternalTLS
 				|| previous.bandwidthLimit != current.bandwidthLimit
+				|| previous.fallbackDownloads != current.fallbackDownloads
 				|| !Objects.equals(previous.bindAddress, current.bindAddress);
 	}
 

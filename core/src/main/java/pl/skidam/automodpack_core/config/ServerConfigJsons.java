@@ -30,6 +30,7 @@ public class ServerConfigJsons {
 		public boolean acceptProxyProtocol = false;
 		public ModpackConnectionMode connectionMode = ModpackConnectionMode.HOLEPUNCH;
 		public int bandwidthLimit = 0;
+		public boolean fallbackDownloads = true;
 		public boolean validateSecrets = true;
 		public long secretLifetime = 336;
 		public String exportHttpDirectory = "";

@@ -53,7 +53,9 @@ public class FetchManager {
 		final List<DownloadSource.Provider> listings = Collections.synchronizedList(new ArrayList<>(2));
 		final List<String> mainPageUrls = Collections.synchronizedList(new ArrayList<>(2));
 		final List<Long> servedSizes = Collections.synchronizedList(new ArrayList<>(2));
-		volatile CurseForgeAPI curseForge; // CurseForge's live answer; a cached one has no ids
+		volatile CurseForgeAPI curseForge; // only CurseForge's live answer; a cached one lacks the project ids
+		volatile String browserDownloadUrl;
+		volatile String curseForgeFileName;
 
 		Entry(FetchData data) {
 			this.data = data;
@@ -75,6 +77,12 @@ public class FetchManager {
 		List<DownloadSource> sourceSnapshot() {
 			synchronized (sources) {
 				return List.copyOf(sources);
+			}
+		}
+
+		List<Long> servedSizeSnapshot() {
+			synchronized (servedSizes) {
+				return List.copyOf(servedSizes);
 			}
 		}
 
@@ -148,18 +156,49 @@ public class FetchManager {
 		FetchManager manager = askLive(wanted, cache, lookups);
 		Map<String, Long> served = new HashMap<>();
 		wanted.forEach((sha1, query) -> {
-			Entry entry = manager.entryFor(sha1);
-			if (entry == null) return;
-			synchronized (entry.servedSizes) {
-				for (long size : entry.servedSizes) {
-					Long existing = served.get(sha1);
-					if (existing != null && existing == query.size()) break;
-					if (size == query.size()) served.put(sha1, size);
-					else served.putIfAbsent(sha1, size);
-				}
-			}
+			List<Long> sizes = manager.entryFor(sha1).servedSizeSnapshot();
+			if (!sizes.isEmpty()) served.put(sha1, sizes.contains(query.size()) ? query.size() : sizes.get(0));
 		});
 		return served;
+	}
+
+	/**
+	 * What {@link PlatformSourceLookup#availability} answers: asked live, and from the last known verdict in
+	 * {@code cache} for a file the platforms that did not reply could still have.
+	 */
+	static PlatformSourceLookup.Availabilities resolveAvailability(
+			Collection<PlatformSourceLookup.Query> queries,
+			PlatformCache cache,
+			Lookups lookups) {
+		Map<String, PlatformSourceLookup.Query> wanted = bySha1(queries);
+		if (wanted.isEmpty()) return new PlatformSourceLookup.Availabilities(Map.of(), Set.of());
+		FetchManager manager = askLive(wanted, cache, lookups);
+		Map<String, PlatformSourceLookup.Availability> known = new HashMap<>();
+		List<String> unanswered = new ArrayList<>();
+		for (String sha1 : wanted.keySet()) {
+			PlatformSourceLookup.Availability live = manager.liveAvailability(sha1);
+			if (live != null) known.put(sha1, live);
+			else unanswered.add(sha1);
+		}
+		Set<DownloadSource.Provider> unreachable = new HashSet<>(manager.unreachableProviders());
+		// Modrinth always answers whole, so an open file it answered for waits on CurseForge.
+		if (!unanswered.isEmpty() && unreachable.isEmpty()) unreachable.add(DownloadSource.Provider.CURSEFORGE);
+		if (cache != null) {
+			cache.putAvailability(known);
+			known.putAll(cache.availability(unanswered));
+		}
+		return new PlatformSourceLookup.Availabilities(known, unreachable);
+	}
+
+	/** Null when a platform that did not answer could change the verdict. */
+	private PlatformSourceLookup.Availability liveAvailability(String sha1) {
+		Entry entry = entryFor(sha1);
+		if (!entry.sourceSnapshot().isEmpty()) return PlatformSourceLookup.Availability.DOWNLOAD;
+		if (entry.browserDownloadUrl != null) return PlatformSourceLookup.Availability.BROWSER;
+		CurseForgeAPI match = entry.curseForge;
+		boolean asked = entry.data.murmur != null && !entry.data.murmur.isBlank();
+		if (!asked || !unreachableProviders.isEmpty() || match != null && !match.describesProject()) return null;
+		return match == null ? PlatformSourceLookup.Availability.UNLISTED : PlatformSourceLookup.Availability.WITHDRAWN;
 	}
 
 	/**
@@ -261,7 +300,8 @@ public class FetchManager {
 		try {
 			manager.fetchAsync().join();
 		} catch (RuntimeException e) {
-			LOGGER.warn("Platform source lookup failed; exporting every unresolved object", e);
+			LOGGER.warn("Platform source lookup failed", e);
+			manager.unreachableProviders.addAll(List.of(DownloadSource.Provider.values()));
 		}
 		return manager;
 	}
@@ -375,21 +415,30 @@ public class FetchManager {
 				? platformCache.getAll(hashes.keySet())
 				: Map.of();
 		Map<String, String> missing = new LinkedHashMap<>();
+		Map<String, PlatformCache.CurseForgeEntry> halfAnswered = new HashMap<>();
 		for (Map.Entry<String, String> hash : hashes.entrySet()) {
 			String normalized = hash.getKey().toLowerCase(Locale.ROOT);
 			if (entryFor(normalized) == null) continue; // untracked, nothing to apply an answer to
 			PlatformCache.Record record = cached.get(normalized);
 			PlatformCache.CurseForgeEntry hit = record == null ? null : record.curseforge();
-			if (hit == null) {
-				missing.put(normalized, hash.getValue());
-			} else {
-				apply(
-						normalized, hit.downloadUrl(), hit.projectPageUrl(), DownloadSource.Provider.CURSEFORGE,
-						parseSize(hit.fileSize()));
+			if (hit != null && (hit.downloadUrl() != null || hit.projectPageUrl() != null)) {
+				applyCurseForge(normalized, hit);
+				continue;
 			}
+			missing.put(normalized, hash.getValue());
+			if (hit != null) halfAnswered.put(normalized, hit);
 		}
 		if (missing.isEmpty()) return;
-		curseForgeMatches(missing);
+		// A cached match with neither a download nor a page may come from a half-answered lookup, so it only stands in for no answer.
+		if (!curseForgeMatches(missing)) halfAnswered.forEach(this::applyCurseForge);
+	}
+
+	private void applyCurseForge(String sha1, PlatformCache.CurseForgeEntry hit) {
+		Entry entry = entryFor(sha1);
+		entry.browserDownloadUrl = hit.browserDownloadUrl();
+		entry.curseForgeFileName = hit.fileName();
+		entry.apply(
+				hit.downloadUrl(), hit.projectPageUrl(), DownloadSource.Provider.CURSEFORGE, parseSize(hit.fileSize()));
 	}
 
 	private void apply(
@@ -450,7 +499,8 @@ public class FetchManager {
 		}
 	}
 
-	private void curseForgeMatches(Map<String, String> murmurBySha1) {
+	/** Whether CurseForge answered at all. */
+	private boolean curseForgeMatches(Map<String, String> murmurBySha1) {
 		List<CurseForgeAPI> results;
 		try {
 			results = lookups.curseForgeByMurmurs().apply(murmurBySha1);
@@ -460,17 +510,23 @@ public class FetchManager {
 		}
 		if (results == null) {
 			unreachableProviders.add(DownloadSource.Provider.CURSEFORGE);
-			return;
+			return false;
 		}
 		for (CurseForgeAPI info : results) {
 			if (info == null || info.sha1Hash() == null) continue;
-			if (platformCache != null) platformCache.putCurseForge(info.sha1Hash(), info);
 			Entry entry = entryFor(info.sha1Hash());
 			if (entry != null) entry.curseForge = info;
-			apply(
-					info.sha1Hash(), info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE,
+			// A withdrawn project vouches for nothing: its files are neither listed nor worth remembering.
+			if (info.projectWithdrawn()) continue;
+			if (platformCache != null) platformCache.putCurseForge(info.sha1Hash(), info);
+			if (entry == null) continue;
+			entry.browserDownloadUrl = info.browserDownloadUrl();
+			entry.curseForgeFileName = info.fileName();
+			entry.apply(
+					info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE,
 					parseSize(info.fileSize()));
 		}
+		return true;
 	}
 
 	/** Evicts the cached metadata of a dead platform link and schedules its refetch; reports whether this sha1 joined the pending batch. */
@@ -592,5 +648,18 @@ public class FetchManager {
 	public List<String> mainPageUrlsFor(String sha1) {
 		Entry entry = entryFor(sha1);
 		return entry == null ? List.of() : entry.mainPageSnapshot();
+	}
+
+	/** The CurseForge page that downloads this file in a browser, or null when a program may download it or nobody can. */
+	public String manualDownloadUrlFor(String sha1) {
+		Entry entry = entryFor(sha1);
+		return entry == null || !entry.sourceSnapshot().isEmpty() ? null : entry.browserDownloadUrl;
+	}
+
+	/** Original CurseForge filename when known, or null. */
+	public String curseForgeFileNameFor(String sha1) {
+		Entry entry = entryFor(sha1);
+		if (entry == null || entry.curseForgeFileName == null || entry.curseForgeFileName.isBlank()) return null;
+		return entry.curseForgeFileName;
 	}
 }

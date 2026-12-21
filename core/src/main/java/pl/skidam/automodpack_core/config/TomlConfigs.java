@@ -179,6 +179,10 @@ public final class TomlConfigs {
 					SERVER_DEFAULTS, "network", "bandwidth-limit", camel("bandwidthLimit"), null,
 					(c, v) -> c.bandwidthLimit = v, c -> c.bandwidthLimit),
 			boolField(
+					SERVER_DEFAULTS, "network", "fallback-downloads", NO_LEGACY,
+					"only a fallback: players always try Modrinth and CurseForge first, and this host sends those files only if a site fails or is far slower; false never sends them",
+					(c, v) -> c.fallbackDownloads = v, c -> c.fallbackDownloads),
+			boolField(
 					SERVER_DEFAULTS, "secrets", "validate", camel("validateSecrets"),
 					"require a login-issued download secret", (c, v) -> c.validateSecrets = v, c -> c.validateSecrets),
 			longField(

@@ -18,8 +18,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -69,6 +72,8 @@ import pl.skidam.automodpack_core.utils.Throwables;
 public class ModpackExecutor {
 	private static final Logger LOGGER = LogManager.getLogger(ModpackExecutor.class);
 	private static final int SOURCE_CHANGE_ATTEMPTS = 4;
+	// Receipt: a pack is one or two bulk requests per platform, far under Modrinth's 300 a minute, and players wait at most this long past an outage.
+	private static final long PLATFORM_RECHECK_SECONDS = 60;
 
 	private final ThreadPoolExecutor creationExecutor;
 	private final OperationLocks locks = new OperationLocks();
@@ -84,7 +89,10 @@ public class ModpackExecutor {
 	private final HttpExporter httpExporter;
 	private final PlatformSourceLookup platformSourceLookup;
 	private final OwnedFiles ownedElsewhere;
+	private final AtomicBoolean platformRecheckPending = new AtomicBoolean();
 	private volatile PackAbsence packAbsence;
+	/** The content token of the pack this host serves, whole or in part; null while it serves none. */
+	private volatile String boundToken;
 
 	/**
 	 * An instance's executor whose scans leave out every file {@code ownedElsewhere} owns, exporting under the host's
@@ -631,7 +639,7 @@ public class ModpackExecutor {
 		packAbsence = null;
 		R bound = result;
 		try {
-			hostingBinder.bind(committed.hosting());
+			bind(committed.hosting(), serverConfig, false);
 		} catch (Exception e) {
 			LOGGER.error("The generation committed, but the hosting swap failed", e);
 			@SuppressWarnings("unchecked")
@@ -640,6 +648,89 @@ public class ModpackExecutor {
 		}
 		autoExportHttp(committed.hosting(), serverConfig);
 		return bound;
+	}
+
+	/**
+	 * Binds what {@code fallback-downloads} lets this host serve, and returns how many files wait for a platform to
+	 * answer. A pack it cannot offer whole never replaces another one, unless {@code force} says the admin asked for it.
+	 */
+	private int bind(GenerationHosting hosting, ServerConfigJsons.ServerConfigFieldsV3 serverConfig, boolean force)
+			throws Exception {
+		FallbackPolicy policy = fallbackPolicy(hosting, serverConfig);
+		boolean waiting = !policy.unverified().isEmpty();
+		if (waiting) schedulePlatformRecheck();
+		if (policy.problem() != null) {
+			String retry = waiting ? ". The host checks again every " + PLATFORM_RECHECK_SECONDS + " seconds" : "";
+			boolean replaces = boundToken != null && !boundToken.equals(hosting.catalogue().contentToken());
+			if (replaces && !force) {
+				throw new RefusedPackException("Players keep the previous pack: " + policy.problem() + retry);
+			}
+			LOGGER.error("Players will miss files of this pack: {}{}", policy.problem(), retry);
+		}
+		hostingBinder.bind(hosting.withoutObjects(policy.withheld()));
+		boundToken = hosting.catalogue() == null ? "" : hosting.catalogue().contentToken();
+		return policy.unverified().size();
+	}
+
+	private static final class RefusedPackException extends IOException {
+		private RefusedPackException(String message) {
+			super(message);
+		}
+	}
+
+	private FallbackPolicy fallbackPolicy(
+			GenerationHosting hosting,
+			ServerConfigJsons.ServerConfigFieldsV3 serverConfig) throws IOException {
+		if (serverConfig == null || serverConfig.fallbackDownloads) return FallbackPolicy.SERVE_ALL;
+		return FallbackPolicy.resolve(hosting, platformSourceLookup);
+	}
+
+	/**
+	 * Binds the published generation again under the current config, so a host restart applies a changed
+	 * {@code fallback-downloads}; returns how many files stay withheld until the platforms answer.
+	 */
+	public int rebind() throws IOException {
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.SCAN)) {
+			if (generationStore.loadCurrent().isEmpty()) return 0;
+			return bind(generationStore.hosting(), serverConfig, true);
+		} catch (OperationLocks.BusyException busy) {
+			throw new IOException(OperationLocks.BUSY, busy);
+		} catch (IOException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new IOException("Could not swap the hosted modpack", e);
+		}
+	}
+
+	private void schedulePlatformRecheck() {
+		if (!platformRecheckPending.compareAndSet(false, true)) return;
+		CompletableFuture.delayedExecutor(PLATFORM_RECHECK_SECONDS, TimeUnit.SECONDS, creationExecutor)
+				.execute(this::recheckPlatforms);
+	}
+
+	/** Serves the published generation in full once the platforms answer; the round trip runs before the lease, so an outage never blocks a publish. */
+	void recheckPlatforms() {
+		platformRecheckPending.set(false);
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		try {
+			if (!fallbackPolicy(generationStore.hosting(), serverConfig).unverified().isEmpty()) {
+				schedulePlatformRecheck();
+				return;
+			}
+			try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.SCAN)) {
+				if (creationExecutor.isShutdown()) return;
+				GenerationHosting hosting = generationStore.hosting();
+				bind(hosting, serverConfig, false);
+				LOGGER.info("The platforms answer again; this host now serves the published modpack");
+				autoExportHttp(hosting, serverConfig);
+			}
+		} catch (RefusedPackException e) {
+			LOGGER.error(e.getMessage());
+		} catch (Exception e) {
+			LOGGER.warn("Could not check the platform files again; trying later", e);
+			schedulePlatformRecheck();
+		}
 	}
 
 	/** Copies the committed snapshot to the static mirror; failures are logged, never fail the publication. */

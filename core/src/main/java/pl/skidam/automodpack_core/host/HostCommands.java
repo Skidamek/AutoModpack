@@ -275,6 +275,7 @@ public final class HostCommands {
 			roleSync.run();
 			if (refusedHostStart()) return;
 			if (Hosting.server().isRunning()) { presenter.error("Modpack hosting is already running!"); return; }
+			if (!rebound()) return;
 			presenter.line("Starting modpack hosting...", ReplySink.Tone.YELLOW, true);
 			Hosting.server().start();
 			reportHostStart("started");
@@ -294,7 +295,7 @@ public final class HostCommands {
 	public int hostRestart() {
 		async("Host restart", () -> {
 			roleSync.run();
-			if (refusedHostStart()) return;
+			if (refusedHostStart() || !rebound()) return;
 			presenter.line("Restarting modpack hosting...", ReplySink.Tone.YELLOW, true);
 			if (!Hosting.server().stop()) {
 				presenter.line("Couldn't restart server!", ReplySink.Tone.RED, true);
@@ -313,6 +314,24 @@ public final class HostCommands {
 		if (role != null && absence == null) return false;
 		presenter.failure(absence == null ? "The modpack host is not running" : absence.detail(), false);
 		return true;
+	}
+
+	/** Applies the current config to the hosted generation; a refusal is reported and leaves the host as it was. */
+	private boolean rebound() {
+		if (!(Hosting.role().source() instanceof HostSource.Generated)) return true;
+		try {
+			int withheld = Hosting.executor().rebind();
+			if (withheld > 0) {
+				presenter.line(
+						withheld + " files stay off this host until Modrinth and CurseForge can be reached to check them.",
+						ReplySink.Tone.YELLOW, false);
+			}
+			return true;
+		} catch (IOException e) {
+			LOGGER.error("Could not apply the server config to the hosted modpack", e);
+			presenter.failure(Throwables.detail(e), false);
+			return false;
+		}
 	}
 
 	private void reportHostStart(String action) {
