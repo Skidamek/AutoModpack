@@ -270,15 +270,6 @@ class PackWorkspaceTest {
 	}
 
 	@Test
-	void exportFileNamesStayInsideTheExportsFolderOnEverySystem() {
-		assertEquals("My Pack.mrpack", PackWorkspace.exportFileName("My Pack", "abc1234"));
-		assertEquals("..-..-a-b--c-.mrpack", PackWorkspace.exportFileName("../..\\a:b\n*c?", "abc1234"));
-		assertEquals("abc1234.mrpack", PackWorkspace.exportFileName("  ", "abc1234"));
-		String emoji = "\uD83D\uDE00";
-		assertEquals(emoji.repeat(40) + ".mrpack", PackWorkspace.exportFileName(emoji.repeat(41), "abc1234"));
-	}
-
-	@Test
 	void serialExecutorReportsFailuresAndKeepsRunningQueuedWrites() {
 		List<Runnable> scheduled = new ArrayList<>();
 		List<Throwable> failures = new ArrayList<>();

@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.host;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -39,6 +40,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import com.google.gson.JsonObject;
 
 import io.netty.channel.ChannelFuture;
 
@@ -299,7 +302,9 @@ class HostCommandsTest {
 
 		sink.clear();
 		assertEquals(1, commands().bootstrapInstall("play.example.com:25565", null));
-		assertTrue(sink.contains("The file includes a provisioning secret. Treat it as a credential."), sink.text());
+		assertTrue(
+				sink.contains("These files include a download secret. Send them only to players you trust."),
+				sink.text());
 		ConnectionJsons.KnownHostsBootstrapFields install = ConfigTools
 				.read(export, ConnectionJsons.KnownHostsBootstrapFields.class)
 				.orElseThrow();
@@ -318,6 +323,71 @@ class HostCommandsTest {
 		install = ConfigTools.read(export, ConnectionJsons.KnownHostsBootstrapFields.class).orElseThrow();
 		assertNull(install.fingerprint);
 		assertEquals(server.signingFingerprint(), install.signingFingerprint);
+	}
+
+	@Test
+	void bootstrapWritesPacksThatHoldOnlyAutoModpackAndTheFileForEveryLauncher() throws Exception {
+		installGeneratedRole();
+		TestEnvironment.swap(
+				EnvironmentType.SERVER, ModPlatform.NEOFORGE, "neoforge", "1.21.1", "21.1.77", "5.0.0",
+				TestEnvironment.outerJar());
+		Path exports = gameDirectory.resolve(StoragePaths.EXPORTS_DIR);
+		Path bootstrap = gameDirectory.resolve(StoragePaths.BOOTSTRAP_EXPORT_FILE);
+
+		assertEquals(1, commands().bootstrapPin("play.example.com:25565", null));
+		assertStarterPacks(exports.resolve("play.example.com-pin"), bootstrap);
+
+		Path content = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve("main/config/example.txt");
+		Files.createDirectories(content.getParent());
+		Files.writeString(content, "one", StandardCharsets.UTF_8);
+		assertInstanceOf(ModpackExecutor.Published.class, executor.publish(null));
+		assertEquals(1, commands().bootstrapInstall("play.example.com:25565", "My Server"));
+		assertTrue(Files.readString(bootstrap).contains(SECRET));
+		assertStarterPacks(exports.resolve("My Server-install"), bootstrap);
+		assertTrue(sink.contains("My Server-install.zip"), sink.text());
+
+		JsonObject manifest = json(exports.resolve("My Server-install.zip"), "manifest.json");
+		assertEquals("minecraftModpack", manifest.get("manifestType").getAsString());
+		assertEquals(1, manifest.get("manifestVersion").getAsInt());
+		assertEquals("My Server", manifest.get("name").getAsString());
+		assertEquals("overrides", manifest.get("overrides").getAsString());
+		JsonObject minecraft = manifest.getAsJsonObject("minecraft");
+		assertEquals("1.21.1", minecraft.get("version").getAsString());
+		JsonObject loader = minecraft.getAsJsonArray("modLoaders").get(0).getAsJsonObject();
+		assertEquals("neoforge-21.1.77", loader.get("id").getAsString());
+		assertTrue(loader.get("primary").getAsBoolean());
+		JsonObject index = json(exports.resolve("My Server-install.mrpack"), "modrinth.index.json");
+		assertEquals("21.1.77", index.getAsJsonObject("dependencies").get("neoforge").getAsString());
+	}
+
+	private static void assertStarterPacks(Path pack, Path bootstrap) throws IOException {
+		for (String index : List.of("modrinth.index.json", "manifest.json")) {
+			boolean mrpack = index.startsWith("modrinth");
+			Path archive = pack.resolveSibling(pack.getFileName() + (mrpack ? ".mrpack" : ".zip"));
+			try (ZipFile zip = new ZipFile(archive.toFile())) {
+				assertEquals(
+						Set.of(
+								index, "overrides/mods/automodpack-5.0.0.jar",
+								"overrides/automodpack/automodpack-bootstrap.json"),
+						zip.stream().map(ZipEntry::getName).collect(Collectors.toSet()));
+				JsonObject expected = ConfigTools.GSON.fromJson(Files.readString(bootstrap), JsonObject.class);
+				assertEquals(FINGERPRINT, expected.remove("fingerprint").getAsString());
+				assertEquals(
+						expected, json(archive, "overrides/automodpack/automodpack-bootstrap.json"),
+						"the packs ship a version that needs only the Server fingerprint");
+				assertArrayEquals(
+						Files.readAllBytes(TestEnvironment.outerJar()),
+						zip.getInputStream(zip.getEntry("overrides/mods/automodpack-5.0.0.jar")).readAllBytes());
+			}
+		}
+	}
+
+	private static JsonObject json(Path archive, String entry) throws IOException {
+		try (ZipFile zip = new ZipFile(archive.toFile())) {
+			return ConfigTools.GSON.fromJson(
+					new String(zip.getInputStream(zip.getEntry(entry)).readAllBytes(), StandardCharsets.UTF_8),
+					JsonObject.class);
+		}
 	}
 
 	@Test

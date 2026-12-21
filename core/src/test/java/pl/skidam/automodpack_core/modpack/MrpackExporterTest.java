@@ -162,6 +162,15 @@ class MrpackExporterTest {
 		}
 	}
 
+	@Test
+	void fileNamesStayInsideTheirFolderOnEverySystem() {
+		assertEquals("My Pack", LauncherArchive.fileName("My Pack", "abc1234"));
+		assertEquals("..-..-a-b--c-", LauncherArchive.fileName("../..\\a:b\n*c?", "abc1234"));
+		assertEquals("abc1234", LauncherArchive.fileName("  ", "abc1234"));
+		String emoji = "\uD83D\uDE00";
+		assertEquals(emoji.repeat(40), LauncherArchive.fileName(emoji.repeat(41), "abc1234"));
+	}
+
 	private static Set<Integer> sizes(Iterable<MrpackExporter.StoredFile> files) {
 		Set<Integer> sizes = new LinkedHashSet<>();
 		files.forEach(file -> sizes.add((int) file.size()));

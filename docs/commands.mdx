@@ -54,8 +54,8 @@ A player who clicks **[Update]**, or runs `/automodpack update`, goes through th
 | `/automodpack host fingerprint` | Shows the Server fingerprint for the verification screen, plus the `invite` command. `host fp` works too. |
 | `/automodpack host fingerprint dns <hostname>` | Prints the [DNS record](security#dns-record) for the hostname players type, without a port. |
 | `/automodpack invite <address>` | Prints a [pinned address](security#pinned-address), the join address with the Server fingerprint built in. |
-| `/automodpack host bootstrap pin <address>` | Writes a pin bootstrap file with no secret, safe for public packs. See [bootstrap files](hosting#bootstrap-files). |
-| `/automodpack host bootstrap install <address>` | Writes an install bootstrap file with a download secret (trusted players only), installing the pack on the next start. |
+| `/automodpack host bootstrap pin <address>` | Writes packs players import into their launcher to get AutoModpack and trust your server. They hold no secret and are safe to post publicly, see [bootstrap files](hosting#bootstrap-files). |
+| `/automodpack host bootstrap install <address>` | Writes the same packs with a download secret, which install your pack on the first start. Send them only to players you trust. |
 
 The fingerprint commands and `invite` need the modpack host running, unless `disable-internal-tls` is on or something else serves the pack. While the server uses its own self-signed certificate, they also print a line for [older AutoModpack versions](security#older-automodpack-versions).
 

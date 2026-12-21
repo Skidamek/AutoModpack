@@ -31,6 +31,7 @@ import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.LauncherArchive;
 import pl.skidam.automodpack_core.modpack.MrpackExporter;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
@@ -68,8 +69,6 @@ import pl.skidam.automodpack_core.update.UpdatePreview;
  */
 public final class PackWorkspace {
 	private static final Logger LOGGER = LogManager.getLogger(PackWorkspace.class);
-
-	private static final int EXPORT_NAME_LENGTH = 40;
 
 	private final Supplier<ClientStorage> storage;
 	private final InstalledPacks.ServerNames serverNames;
@@ -317,33 +316,24 @@ public final class PackWorkspace {
 		SelectedModpackTarget target = SelectedModpackTarget
 				.resolve(document, selection, selection, ClientPlatform.effective(selection));
 		Environment environment = Environment.current();
-		MrpackExporter.Receipt receipt = MrpackExporter
-				.export(
-						target.flatTarget(), pack.name(),
-						new MrpackExporter.GameVersion(
-								environment.mcVersion(), environment.loader(), environment.loaderVersion()),
-						client::objectFile,
-						files -> platforms.downloadUrls(
-								files.stream()
-										.map(
-												file -> new PlatformSourceLookup.Query(
-														file.sha1(), file.size(), file.object(), file.murmur()))
-										.toList()),
-						client.gameDirectory()
-								.resolve(StoragePaths.EXPORTS_DIR)
-								.resolve(exportFileName(pack.name(), pack.modpackId())));
+		MrpackExporter.Receipt receipt = MrpackExporter.export(
+				target.flatTarget(), pack.name(),
+				new MrpackExporter.GameVersion(
+						environment.mcVersion(), environment.loader(), environment.loaderVersion()),
+				client::objectFile,
+				files -> platforms.downloadUrls(
+						files.stream()
+								.map(
+										file -> new PlatformSourceLookup.Query(
+												file.sha1(), file.size(), file.object(), file.murmur()))
+								.toList()),
+				client.gameDirectory()
+						.resolve(StoragePaths.EXPORTS_DIR)
+						.resolve(LauncherArchive.fileName(pack.name(), pack.modpackId()) + MrpackExporter.EXTENSION));
 		LOGGER.info(
 				"Exported modpack {} to {}: {} linked and {} embedded files, partial configs left out: {}",
 				pack.modpackId(), receipt.archive(), receipt.linked(), receipt.embedded(), receipt.partialConfigs());
 		return receipt;
-	}
-
-	/** The pack's name as a file name every system accepts; the length keeps the toast that shows it on a small screen. */
-	static String exportFileName(String packName, String modpackId) {
-		String safe = packName.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "-").strip();
-		int characters = Math.min(EXPORT_NAME_LENGTH, safe.codePointCount(0, safe.length()));
-		safe = safe.substring(0, safe.offsetByCodePoints(0, characters)).strip();
-		return (safe.isEmpty() ? modpackId : safe) + MrpackExporter.EXTENSION;
 	}
 
 	// ---- instance timeline and storage ----

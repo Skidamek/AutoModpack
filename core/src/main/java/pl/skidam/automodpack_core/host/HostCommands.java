@@ -188,15 +188,18 @@ public final class HostCommands {
 	 */
 	private static String legacyCertificateFingerprint() {
 		NettyServer server = Hosting.server();
-		if (server.endpointOwner() != NettyServer.EndpointOwner.BUILT_IN
-				|| ServerConfigStore.current().disableInternalTLS) {
-			return null;
-		}
+		if (!terminatesTls(server)) return null;
 		X509Certificate[] chain = server.certificateChain();
 		if (chain == null) {
 			throw new IllegalArgumentException("The host certificate is unavailable; start the AutoModpack host first");
 		}
 		return NetUtils.isSelfSigned(chain) ? server.getCertificateFingerprint() : null;
+	}
+
+	/** Whether players meet this host's own certificate, which its signed head then names. */
+	private static boolean terminatesTls(NettyServer server) {
+		return server.endpointOwner() == NettyServer.EndpointOwner.BUILT_IN
+				&& !ServerConfigStore.current().disableInternalTLS;
 	}
 
 	public int bootstrapPin(String originArgument, String serverName) {
@@ -215,9 +218,12 @@ public final class HostCommands {
 				BootstrapPin.Decision pin = bootstrapPin(origin, endpoint, config.connectionMode);
 				String signingFingerprint = Hosting.server().signingFingerprint();
 				writeBootstrap(
-						BootstrapConfig.pin(origin, pin.fingerprint(), signingFingerprint, serverName), pin, false);
+						BootstrapConfig.pin(origin, pin.fingerprint(), signingFingerprint, serverName), pin,
+						packName(serverName, Hosting.role().currentDocument().orElse(null), origin), false);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
+			} catch (IOException e) {
+				presenter.error("The published modpack is invalid; check the server logs");
 			}
 		});
 		return SUCCESS;
@@ -253,7 +259,7 @@ public final class HostCommands {
 						BootstrapConfig.install(
 								origin, pin.fingerprint(), Hosting.server().signingFingerprint(), modpackId,
 								resolvedEndpoint, resolvedMode, pins.provisioningSecret(gameDirectory), serverName),
-						pin, true);
+						pin, packName(serverName, current, origin), true);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
 			} catch (IOException e) {
@@ -266,6 +272,7 @@ public final class HostCommands {
 	private void writeBootstrap(
 			ConnectionJsons.KnownHostsBootstrapFields fields,
 			BootstrapPin.Decision pin,
+			String packName,
 			boolean install) {
 		Path bootstrapPath = gameDirectory.resolve(StoragePaths.BOOTSTRAP_EXPORT_FILE).normalize();
 		try {
@@ -276,9 +283,27 @@ public final class HostCommands {
 			presenter.error("Failed to write bootstrap file: " + e.getMessage());
 			return;
 		}
+		StarterPacks packs = null;
+		// The packs ship this AutoModpack version, which binds the certificate through the signed head and needs no pin
+		// of it. A front that serves this host's certificate is not named there, so only the pin lets the secret travel.
+		if (terminatesTls(Hosting.server())) fields.fingerprint = null;
+		try {
+			packs = StarterPacks.write(
+					gameDirectory, packName, install ? "install" : "pin", fields, Hosting.executor()::platformLinks);
+		} catch (IOException e) {
+			LOGGER.error("Failed to write the launcher packs", e);
+			presenter.error("Failed to write the launcher packs: " + Throwables.detail(e));
+		}
 		presenter.bootstrapExported(
-				bootstrapPath.toAbsolutePath().normalize().toString(), fields.serverName, pin,
+				bootstrapPath.toAbsolutePath().normalize().toString(), packs, fields.serverName, pin,
 				fields.signingFingerprint, install);
+	}
+
+	/** What a launcher calls the instance: the name the operator gave, then the pack's, then the address players type. */
+	private static String packName(String serverName, PackDocument current, InetSocketAddress origin) {
+		if (serverName != null && !serverName.isBlank()) return serverName.strip();
+		String modpackName = current == null ? null : current.manifest().modpackName();
+		return modpackName == null || modpackName.isBlank() ? origin.getHostString() : modpackName;
 	}
 
 	/**
@@ -293,8 +318,7 @@ public final class HostCommands {
 		NettyServer server = Hosting.server();
 		X509Certificate[] servedChain = null;
 		String ownFingerprint = null;
-		if (server.endpointOwner() == NettyServer.EndpointOwner.BUILT_IN
-				&& !ServerConfigStore.current().disableInternalTLS) {
+		if (terminatesTls(server)) {
 			servedChain = server.certificateChain();
 			if (servedChain == null) {
 				throw new IllegalArgumentException(

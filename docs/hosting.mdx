@@ -79,14 +79,21 @@ Open the world, then the **Open to LAN** screen, and press **Hosting**. With no 
 
 ## Bootstrap files
 
-A bootstrap file is a single JSON file that sets up a player's game before the first join. It needs no specific launcher or pack format: send the file on its own, or include it inside any exported pack at `automodpack/automodpack-bootstrap.json` (a copy at the instance root is ignored). On the next start, AutoModpack reads it once and deletes it.
+A bootstrap file sets up a player's game before the first join. One command writes it, together with small packs that players import into their launcher to get the right Minecraft version, mod loader, and AutoModpack:
 
-- `/automodpack host bootstrap pin play.example.com` writes a **pin bootstrap file** with only the address and your Server fingerprint. It holds no secret and is safe to ship in a public pack; players verify without a prompt and install the pack on their first join.
-- `/automodpack host bootstrap install play.example.com` writes an **install bootstrap file** with the address, your Server fingerprint, the pack, the download address, and a download secret. It installs the whole pack on the next start with no prompts, so share it only with players you trust.
+| File in `automodpack/exports/` | Launchers |
+| --- | --- |
+| `<name>-install.mrpack` or `<name>-pin.mrpack` | Modrinth App, Prism Launcher, ATLauncher, and others |
+| `<name>-install.zip` or `<name>-pin.zip` | CurseForge app |
 
-Use the address players type, and put it in quotes when it has a port, like `"play.example.com:25566"`. Add `name My Server` at the end to also add the server to the player's list. Both commands write `automodpack/automodpack-bootstrap.exported.json` on the server and need the modpack host running, and `install` also needs a published pack. When no CA certificate or `v=amp1` record vouches for your certificate, both files also pin it for players on AutoModpack rc.8 and older, and for them the file stops working when you change the certificate.
+The packs hold no mods of yours, so an old file still installs the newest version of your pack. After you change the Minecraft version or mod loader, run the command again and send the new file.
 
-To hand players a ready instance, export an instance whose `mods` folder holds only AutoModpack with the bootstrap file placed at `automodpack/automodpack-bootstrap.json`. Any pack format the player's launcher imports works.
+- `/automodpack host bootstrap pin play.example.com` writes **pin** files with only the address and your Server fingerprint. They hold no secret and are safe to post publicly; players verify without a prompt and install the pack on their first join.
+- `/automodpack host bootstrap install play.example.com` writes **install** files with the address, your Server fingerprint, the pack, the download address, and a download secret. They install the whole pack on the first start with no prompts, so share them only with players you trust.
+
+Use the address players type, and put it in quotes when it has a port, like `"play.example.com:25566"`. Add `name My Server` at the end to name the packs and to also add the server to the player's list. Both commands need the modpack host running, and `install` also needs a published pack. When no CA certificate or `v=amp1` record vouches for your certificate, `automodpack-bootstrap.exported.json` also pins it for players on AutoModpack rc.8 and older, and for them the file stops working when you change the certificate.
+
+The commands also write the file on its own, as `automodpack/automodpack-bootstrap.exported.json`. To use it in your own pack or in an instance that already has AutoModpack, place it at `automodpack/automodpack-bootstrap.json`. AutoModpack reads it on the next start and deletes it.
 
 <Callout variant="warning">
 An install bootstrap file installs the whole pack without the review screen, and its secret lets anyone download the pack, even players who are banned or not on the whitelist. Share it only with players you trust, see [bootstrap file risks](security#bootstrap-file-risks).

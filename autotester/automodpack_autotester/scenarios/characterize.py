@@ -246,20 +246,23 @@ def preload_first_install(case: TestCase) -> None:
         case.server.start()
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
         rcon_generate(case)
-        fingerprint = wait_for_tls_fingerprint(case)
-        projection = json.loads((case.server.server_dir / "automodpack" / "server" / "current-projection.json").read_text(encoding="utf-8"))
-        secret = (case.server.server_dir / "automodpack" / "credentials" / "provisioning-secret").read_text(encoding="utf-8").strip()
+        wait_for_tls_fingerprint(case)
         address = f"{case.server.host}:{case.server.game_port}"
-        bootstrap = {
-            "origin": address,
-            "fingerprint": fingerprint,
-            "modpackId": projection["policy"]["modpackId"],
-            "endpoint": address,
-            "connectionMode": "HOLEPUNCH",
-            "secret": secret,
-        }
+        assert case.server.rcon(f'automodpack host bootstrap install "{address}" name Starter').returncode == 0
+        exports = case.server.server_dir / "automodpack" / "exports"
         client = case.client("default")
-        client.write_game_file("automodpack/automodpack-bootstrap.json", (json.dumps(bootstrap) + "\n").encode("utf-8"))
+        # The CurseForge zip is written last, so once it exists both packs are complete.
+        deadline = time.monotonic() + 60.0
+        while not (exports / "Starter-install.zip").exists():
+            assert time.monotonic() < deadline, "the bootstrap command wrote no launcher packs"
+            time.sleep(0.25)
+        bootstrap_entry = "overrides/automodpack/automodpack-bootstrap.json"
+        with zipfile.ZipFile(exports / "Starter-install.mrpack") as mrpack, zipfile.ZipFile(exports / "Starter-install.zip") as curseforge:
+            assert mrpack.read(bootstrap_entry) == curseforge.read(bootstrap_entry)
+            [server_jar] = (case.server.server_dir / "mods").glob("automodpack-*.jar")
+            [packed_jar] = [name for name in curseforge.namelist() if name.startswith("overrides/mods/")]
+            assert curseforge.read(packed_jar) == server_jar.read_bytes(), "the pack must ship the server's own AutoModpack"
+            client.write_game_file("automodpack/automodpack-bootstrap.json", mrpack.read(bootstrap_entry))
 
     with case.step("launch a fresh client so the bootstrap installs before mods load"):
         bridge, completed_logs = start_through_restart(case, client)

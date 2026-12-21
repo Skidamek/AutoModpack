@@ -1,14 +1,9 @@
 package pl.skidam.automodpack_core.modpack;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -17,14 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.UUID;
 import java.util.function.Function;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
-import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.fs.FileTrees;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -38,9 +27,6 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  */
 public final class MrpackExporter {
 	public static final String EXTENSION = ".mrpack";
-	private static final String OVERRIDES = "overrides/";
-	/** The zip format stores local time, so one fixed local date keeps the archive identical in every timezone. */
-	private static final LocalDateTime ENTRY_TIME = LocalDateTime.of(1980, 2, 1, 0, 0);
 
 	private MrpackExporter() {}
 
@@ -58,8 +44,12 @@ public final class MrpackExporter {
 
 	/** The game a pack runs on; launchers build the instance from it. */
 	public record GameVersion(String minecraft, String loader, String loaderVersion) {
-		private boolean complete() {
+		boolean complete() {
 			return present(minecraft) && present(loader) && present(loaderVersion);
+		}
+
+		private static boolean present(String value) {
+			return value != null && !value.isBlank();
 		}
 	}
 
@@ -98,11 +88,12 @@ public final class MrpackExporter {
 		Map<String, List<String>> urls = links.find(linkable(items, objects));
 		List<ModpackContentItem> embedded = new ArrayList<>();
 		for (ModpackContentItem item : items) {
-			List<String> downloads = linkable(item) ? urls.getOrDefault(sha1(item), List.of()) : List.of();
+			List<String> downloads = linkable(item) ? urls.getOrDefault(LauncherArchive.sha1(item), List.of())
+					: List.of();
 			if (downloads.isEmpty()) embedded.add(item);
 			else index.files.add(linkedFile(item, objects, downloads));
 		}
-		write(archive, index, embedded, objects);
+		LauncherArchive.write(archive, "modrinth.index.json", index, embedded, objects);
 		return new Receipt(archive, index.files.size(), embedded.size(), partialConfigs);
 	}
 
@@ -110,7 +101,7 @@ public final class MrpackExporter {
 		Map<String, StoredFile> wanted = new LinkedHashMap<>();
 		for (ModpackContentItem item : items) {
 			if (!linkable(item)) continue;
-			String sha1 = sha1(item);
+			String sha1 = LauncherArchive.sha1(item);
 			wanted.putIfAbsent(sha1, new StoredFile(sha1, item.size, objects.apply(sha1), item.murmur));
 		}
 		return List.copyOf(wanted.values());
@@ -143,7 +134,7 @@ public final class MrpackExporter {
 	private static IndexFile linkedFile(ModpackContentItem item, Function<String, Path> objects, List<String> downloads)
 			throws IOException {
 		MessageDigest sha512 = HashUtils.newSha512Digest();
-		copyVerified(item, objects, new OutputStream() {
+		LauncherArchive.copyVerified(item, objects, new OutputStream() {
 			@Override
 			public void write(int value) {
 				sha512.update((byte) value);
@@ -156,77 +147,11 @@ public final class MrpackExporter {
 		});
 		IndexFile file = new IndexFile();
 		file.path = LogicalPath.requireCanonical(item.file);
-		file.hashes.put("sha1", sha1(item));
+		file.hashes.put("sha1", LauncherArchive.sha1(item));
 		file.hashes.put("sha512", HexFormat.of().formatHex(sha512.digest()));
 		file.downloads = List.copyOf(downloads);
 		file.fileSize = item.size;
 		return file;
-	}
-
-	private static void write(
-			Path archive,
-			Index index,
-			List<ModpackContentItem> embedded,
-			Function<String, Path> objects) throws IOException {
-		Path parent = archive.toAbsolutePath().normalize().getParent();
-		if (parent == null) throw new IOException("Not a file path: " + archive);
-		Files.createDirectories(parent);
-		Path temporary = parent
-				.resolve("." + archive.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
-		try {
-			try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temporary))) {
-				putEntry(zip, "modrinth.index.json");
-				zip.write(ConfigTools.GSON.toJson(index).getBytes(StandardCharsets.UTF_8));
-				zip.closeEntry();
-				for (ModpackContentItem item : embedded) {
-					putEntry(zip, OVERRIDES + LogicalPath.requireCanonical(item.file));
-					copyVerified(item, objects, zip);
-					zip.closeEntry();
-				}
-			}
-			FileTrees.forceFile(temporary);
-			DurableFiles.replace(temporary, archive);
-			FileTrees.forceDirectory(parent);
-		} finally {
-			Files.deleteIfExists(temporary);
-		}
-	}
-
-	private static void putEntry(ZipOutputStream zip, String name) throws IOException {
-		ZipEntry entry = new ZipEntry(name);
-		entry.setTimeLocal(ENTRY_TIME);
-		zip.putNextEntry(entry);
-	}
-
-	/** The archive leaves AutoModpack's own checks behind, so stored bytes are proven against the pack on their way in. */
-	private static void copyVerified(ModpackContentItem item, Function<String, Path> objects, OutputStream out)
-			throws IOException {
-		Path object = objects.apply(sha1(item));
-		if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) {
-			throw new IOException("The stored copy of " + item.file + " is missing");
-		}
-		MessageDigest digest = HashUtils.newSha1Digest();
-		long size = 0;
-		byte[] buffer = new byte[32 * 1024];
-		try (InputStream in = Files.newInputStream(object)) {
-			int read;
-			while ((read = in.read(buffer)) != -1) {
-				digest.update(buffer, 0, read);
-				out.write(buffer, 0, read);
-				size += read;
-			}
-		}
-		if (size != item.size || !HexFormat.of().formatHex(digest.digest()).equals(sha1(item))) {
-			throw new IOException("The stored copy of " + item.file + " is damaged");
-		}
-	}
-
-	private static String sha1(ModpackContentItem item) {
-		return HashUtils.normalizeSha1(item.sha1);
-	}
-
-	private static boolean present(String value) {
-		return value != null && !value.isBlank();
 	}
 
 	/** {@code modrinth.index.json}; the field names are the format's. */

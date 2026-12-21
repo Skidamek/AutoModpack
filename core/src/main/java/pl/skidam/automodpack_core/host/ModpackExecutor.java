@@ -312,7 +312,7 @@ public class ModpackExecutor {
 		}, e -> new Rejected(new Refusal(Throwables.detail(e), e)));
 	}
 
-	private Map<String, List<String>> platformLinks(Collection<MrpackExporter.StoredFile> files) {
+	Map<String, List<String>> platformLinks(Collection<MrpackExporter.StoredFile> files) {
 		return platformSourceLookup.downloadUrls(
 				files.stream()
 						.map(

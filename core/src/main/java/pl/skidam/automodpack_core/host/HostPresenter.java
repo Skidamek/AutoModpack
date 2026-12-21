@@ -240,16 +240,29 @@ final class HostPresenter {
 
 	void bootstrapExported(
 			String absolutePath,
+			StarterPacks packs,
 			String serverName,
 			BootstrapPin.Decision pin,
 			String signingFingerprint,
 			boolean install) {
+		if (packs != null) {
+			line(
+					"Packs with only AutoModpack, for players to import into their launcher:", ReplySink.Tone.GREEN,
+					false);
+			String mrpack = packs.mrpack().toString();
+			copyable(
+					"Modrinth App, Prism, ATLauncher and others", ReplySink.Tone.WHITE, mrpack, mrpack,
+					ReplySink.Tone.YELLOW, false);
+			String curseForge = packs.curseForge().toString();
+			copyable("CurseForge app", ReplySink.Tone.WHITE, curseForge, curseForge, ReplySink.Tone.YELLOW, false);
+		}
 		copyable(
 				"Bootstrap file exported", ReplySink.Tone.GREEN, absolutePath, absolutePath, ReplySink.Tone.YELLOW,
 				false);
 		copyable(
-				"Copy it to clients as", ReplySink.Tone.WHITE, "automodpack/automodpack-bootstrap.json",
-				"automodpack/automodpack-bootstrap.json", ReplySink.Tone.YELLOW, false);
+				"Or copy it to clients that have AutoModpack as", ReplySink.Tone.WHITE,
+				"automodpack/automodpack-bootstrap.json", "automodpack/automodpack-bootstrap.json",
+				ReplySink.Tone.YELLOW, false);
 		if (serverName != null && !serverName.isBlank()) {
 			line("Clients will also get '" + serverName + "' added to their server list", ReplySink.Tone.GRAY, false);
 		}
@@ -260,15 +273,14 @@ final class HostPresenter {
 					ReplySink.Tone.GRAY, false);
 		} else {
 			line(
-					"Also pins certificate " + NetUtils.shortenFingerprint(pin.fingerprint())
+					"The bootstrap file also pins certificate " + NetUtils.shortenFingerprint(pin.fingerprint())
 							+ " for AutoModpack rc.8 and older. Changing the certificate locks out those clients until they remove the pin.",
 					ReplySink.Tone.GRAY, false);
 		}
-		line(
-				"The exported file is not imported on this instance. Clients must already have AutoModpack installed.",
-				ReplySink.Tone.GRAY, false);
 		if (install) {
-			line("The file includes a provisioning secret. Treat it as a credential.", ReplySink.Tone.YELLOW, false);
+			line(
+					"These files include a download secret. Send them only to players you trust.",
+					ReplySink.Tone.YELLOW, false);
 		}
 	}
 
