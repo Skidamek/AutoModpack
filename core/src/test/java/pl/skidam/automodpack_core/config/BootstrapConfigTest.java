@@ -70,7 +70,7 @@ class BootstrapConfigTest {
 		assertFalse(validated.hasSecret());
 		assertNull(validated.fingerprint());
 		ConnectionJsons.KnownHostsBootstrapFields installed = BootstrapConfig.install(
-				validated.origin(), null, validated.modpackId(), validated.endpoint(), ModpackConnectionMode.HTTP,
+				validated.origin(), null, validated.modpackId(), validated.endpoint(), ModpackConnectionMode.HTTP, null,
 				null);
 		assertEquals(ModpackConnectionMode.HTTP, installed.connectionMode);
 		assertNull(installed.secret);

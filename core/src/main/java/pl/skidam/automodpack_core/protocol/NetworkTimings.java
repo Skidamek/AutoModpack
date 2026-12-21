@@ -79,16 +79,6 @@ public final class NetworkTimings {
 	public static final Duration PRETRUST_OPEN_TIMEOUT = DIRECT_DNS_TIMEOUT.plus(LANE_OPEN_TIMEOUT);
 	/** Whole holepunch pre-trust open including its DNS phase. */
 	public static final Duration HOLEPUNCH_PRETRUST_OPEN_TIMEOUT = DIRECT_DNS_TIMEOUT.plus(HOLEPUNCH_LANE_OPEN_TIMEOUT);
-	/** Admin bootstrap probe backstop for direct routes, excluding the skipped control response. */
-	public static final Duration PROBE_BACKSTOP_TIMEOUT = PRETRUST_OPEN_TIMEOUT.minus(HEAD_SIGNATURE_TIMEOUT);
-	/** Holepunch bootstrap probe backstop excluding its skipped control response. */
-	public static final Duration HOLEPUNCH_PROBE_BACKSTOP_TIMEOUT = HOLEPUNCH_PRETRUST_OPEN_TIMEOUT
-			.minus(HEAD_SIGNATURE_TIMEOUT);
-
-	public static Duration probeBackstop(boolean holepunch) {
-		return holepunch ? HOLEPUNCH_PROBE_BACKSTOP_TIMEOUT : PROBE_BACKSTOP_TIMEOUT;
-	}
-
 	public static Duration pretrustOpenTimeout(boolean holepunch) {
 		return holepunch ? HOLEPUNCH_PRETRUST_OPEN_TIMEOUT : PRETRUST_OPEN_TIMEOUT;
 	}

@@ -10,7 +10,7 @@ import java.util.Locale;
  */
 public final class NetworkTimeoutException extends SocketTimeoutException {
 	public enum Phase {
-		DNS, CONNECT, HANDSHAKE, HEAD_SIGNATURE, PROBE_BACKSTOP, PRETRUST_OPEN
+		DNS, CONNECT, HANDSHAKE, HEAD_SIGNATURE, PRETRUST_OPEN
 	}
 
 	private final Phase phase;

@@ -81,25 +81,13 @@ public final class BootstrapConfig {
 
 	public static ConnectionJsons.KnownHostsBootstrapFields pin(
 			InetSocketAddress origin,
-			String fingerprint,
 			String signingFingerprint,
 			String serverName) {
-		return validated(fields(origin, fingerprint, signingFingerprint, null, null, null, null, serverName));
+		return validated(fields(origin, null, signingFingerprint, null, null, null, null, serverName));
 	}
 
 	public static ConnectionJsons.KnownHostsBootstrapFields install(
 			InetSocketAddress origin,
-			String fingerprint,
-			String modpackId,
-			InetSocketAddress endpoint,
-			ModpackConnectionMode connectionMode,
-			String secret) {
-		return install(origin, fingerprint, null, modpackId, endpoint, connectionMode, secret, null);
-	}
-
-	public static ConnectionJsons.KnownHostsBootstrapFields install(
-			InetSocketAddress origin,
-			String fingerprint,
 			String signingFingerprint,
 			String modpackId,
 			InetSocketAddress endpoint,
@@ -107,9 +95,7 @@ public final class BootstrapConfig {
 			String secret,
 			String serverName) {
 		return validated(
-				fields(
-						origin, fingerprint, signingFingerprint, modpackId, endpoint, connectionMode, secret,
-						serverName));
+				fields(origin, null, signingFingerprint, modpackId, endpoint, connectionMode, secret, serverName));
 	}
 
 	/** The normalized form of {@code fields}, so an export always writes what an import accepts. */

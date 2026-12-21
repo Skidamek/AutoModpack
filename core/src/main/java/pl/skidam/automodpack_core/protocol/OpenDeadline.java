@@ -13,9 +13,7 @@ import pl.skidam.automodpack_core.utils.Throwables;
  */
 final class OpenDeadline {
 	private final Deadline deadline;
-	private final NetworkTimeoutException.Phase phase;
 	private final String peer;
-	private final boolean promptPauses;
 	private final CompletableFuture<DownloadClient> result = new CompletableFuture<>();
 	private final AtomicReference<DownloadClient> created = new AtomicReference<>();
 	private final Object lock = new Object();
@@ -23,11 +21,9 @@ final class OpenDeadline {
 	private boolean released;
 	private boolean timedOut;
 
-	OpenDeadline(Deadline deadline, NetworkTimeoutException.Phase phase, String peer, boolean promptPauses) {
+	OpenDeadline(Deadline deadline, String peer) {
 		this.deadline = deadline;
-		this.phase = phase;
 		this.peer = peer;
-		this.promptPauses = promptPauses;
 		this.result.whenComplete((client, error) -> {
 			if (result.isCancelled()) {
 				synchronized (lock) {
@@ -68,7 +64,7 @@ final class OpenDeadline {
 	NetworkTimeoutException enterPrompt() {
 		synchronized (lock) {
 			if (timedOut) return timeout();
-			if (!promptPauses || released) return null;
+			if (released) return null;
 			released = true;
 			cancelTimerLocked();
 			return null;
@@ -105,7 +101,7 @@ final class OpenDeadline {
 	}
 
 	private NetworkTimeoutException timeout() {
-		return NetworkTimeoutException.expired(phase, peer, deadline);
+		return NetworkTimeoutException.expired(NetworkTimeoutException.Phase.PRETRUST_OPEN, peer, deadline);
 	}
 
 	private void cancelTimerLocked() {

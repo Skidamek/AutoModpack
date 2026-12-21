@@ -93,7 +93,7 @@ The packs hold no mods of yours, so an old file still installs the newest versio
 - `/automodpack host bootstrap pin play.example.com` writes **pin** files with only the address and your Server fingerprint. They hold no secret and are safe to post publicly; players verify without a prompt and install the pack on their first join.
 - `/automodpack host bootstrap install play.example.com` writes **install** files with the address, your Server fingerprint, the pack, the download address, and a download secret. They install the whole pack on the first start with no prompts, so share them only with players you trust.
 
-Use the address players type, and put it in quotes when it has a port, like `"play.example.com:25566"`. Add `name My Server` at the end to name the packs and to also add the server to the player's list. Both commands need the modpack host running, and `install` also needs a published pack. When no CA certificate or `v=amp1` record vouches for your certificate, `automodpack-bootstrap.exported.json` also pins it for players on AutoModpack rc.8 and older, and for them the file stops working when you change the certificate.
+Use the address players type, and put it in quotes when it has a port, like `"play.example.com:25566"`. Add `name My Server` at the end to name the packs and to also add the server to the player's list. `install` needs a published pack.
 
 The commands also write the file on its own, as `automodpack/automodpack-bootstrap.exported.json`. To use it in your own pack or in an instance that already has AutoModpack, place it at `automodpack/automodpack-bootstrap.json`. AutoModpack reads it on the next start and deletes it.
 

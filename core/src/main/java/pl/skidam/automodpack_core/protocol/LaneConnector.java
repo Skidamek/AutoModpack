@@ -64,7 +64,6 @@ final class LaneConnector {
 	private final SSLContext sslContext;
 	private final AtomicReference<Deadline> initialOpenDeadline;
 	private final PromptGate promptGate;
-	private final boolean promptFetchesHeadSignature;
 
 	private final CodingLedger codings = new CodingLedger();
 
@@ -80,13 +79,12 @@ final class LaneConnector {
 	/** {@code trustStore} is the CA set; null is the JDK's, and only tests pass their own. */
 	LaneConnector(ConnectionJsons.ConnectionInfo connectionInfo,
 			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt, HolepunchRoute route, KeyStore trustStore,
-			Deadline initialOpenDeadline, PromptGate promptGate, boolean promptFetchesHeadSignature) {
+			Deadline initialOpenDeadline, PromptGate promptGate) {
 		this.connectionInfo = connectionInfo;
 		this.route = route;
 		this.trustPrompt = trustPrompt;
 		this.initialOpenDeadline = new AtomicReference<>(initialOpenDeadline);
 		this.promptGate = promptGate;
-		this.promptFetchesHeadSignature = promptFetchesHeadSignature;
 		this.sessionTrust = new CustomizableTrustManager.SessionTrust(
 				AddressHelpers.formatAddress(connectionInfo.origin), connectionInfo.expectedFingerprint,
 				connectionInfo.expectedSigningFingerprint);
@@ -265,9 +263,8 @@ final class LaneConnector {
 
 	/**
 	 * The player's Verify step for a leaf nothing vouched for. The parked lane is UNBOUND, so it fetches
-	 * {@code /head.sig} without the secret when the prompt offers the Server fingerprint: when it verifies and names
-	 * this exact leaf, the player is also offered the Server fingerprint. A probe skips that signer fetch because its
-	 * callback only consumes the leaf fingerprint.
+	 * {@code /head.sig} without the secret: when it verifies and names this exact leaf, the player is also offered the
+	 * Server fingerprint.
 	 */
 	private CompletableFuture<Void> askPlayer(
 			Connection connection,
@@ -275,10 +272,7 @@ final class LaneConnector {
 			X509Certificate leaf,
 			String leafFingerprint,
 			Deadline openDeadline) {
-		CompletableFuture<HybridPublicKey> signerFuture = promptFetchesHeadSignature
-				? fetchPromptSigner(connection, socket, leafFingerprint, openDeadline)
-				: CompletableFuture.completedFuture(null);
-		return signerFuture.thenCompose(signer -> {
+		return fetchPromptSigner(connection, socket, leafFingerprint, openDeadline).thenCompose(signer -> {
 			NetworkTimeoutException blocked = promptGate.enterPrompt();
 			if (blocked != null) return rejectPlayerLane(connection, socket, blocked);
 			CompletableFuture<Boolean> decision;

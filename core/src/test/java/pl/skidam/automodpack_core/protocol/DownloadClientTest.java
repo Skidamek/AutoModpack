@@ -295,34 +295,6 @@ class DownloadClientTest {
 	}
 
 	@Test
-	void aBootstrapProbePinsOnlyThisServersOwnCertificate() throws Exception {
-		ConnectionJsons.ConnectionInfo info;
-		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
-			info = peer.connectionInfo();
-			assertEquals(
-					peer.fingerprint(),
-					BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, peer.fingerprint())
-							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)
-							.fingerprint(),
-					"the handshake proved the endpoint holds this server's key");
-			// Any other unvouched certificate may be an on-path attacker's.
-			ExecutionException refused = assertThrows(
-					ExecutionException.class,
-					() -> BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, "ab".repeat(32))
-							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-			assertTrue(refused.getCause().getMessage().contains("Nothing vouches"), refused.getCause()::toString);
-			assertTrue(
-					peer.requests.isEmpty(),
-					"a probe only needs the TLS leaf fingerprint and must not fetch /head.sig; saw " + peer.requests);
-		}
-		ExecutionException closed = assertThrows(
-				ExecutionException.class,
-				() -> BootstrapPin.probe(info.origin, info.endpoint, info.connectionMode, null)
-						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-		assertFalse(closed.getCause().getMessage().contains("Nothing vouches"), closed.getCause()::toString);
-	}
-
-	@Test
 	void aClosedTlsPeerRefusesAConnectionImmediately() throws Exception {
 		int port;
 		try (TlsPeer peer = new TlsPeer()) {
@@ -336,7 +308,7 @@ class DownloadClientTest {
 	}
 
 	@Test
-	void aBootstrapProbeStopsAtItsDeadlineAndClosesTheHandshakeSocket() throws Exception {
+	void anOpenStopsAtItsDeadlineAndClosesTheHandshakeSocket() throws Exception {
 		try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
 			CountDownLatch accepted = new CountDownLatch(1);
 			CountDownLatch closed = new CountDownLatch(1);
@@ -345,7 +317,7 @@ class DownloadClientTest {
 					accepted.countDown();
 					socket.setSoTimeout(5000);
 					while (socket.getInputStream().read() != -1) {
-						// Never answer the AMMH magic; the probe deadline must close the client side.
+						// Never answer the AMMH magic; the open deadline must close the client side.
 					}
 				} catch (IOException ignored) {
 					// The client's deadline closes the connection.
@@ -362,21 +334,18 @@ class DownloadClientTest {
 			long started = System.nanoTime();
 			ExecutionException failure = assertThrows(
 					ExecutionException.class,
-					() -> BootstrapPin
-							.probe(
-									info.origin, info.endpoint, info.connectionMode, null,
-									Deadline.after(Duration.ofMillis(500)))
+					() -> DownloadClient.createAsync(info, null, null, null, Deadline.after(Duration.ofMillis(500)))
 							.get(2, TimeUnit.SECONDS));
 			NetworkTimeoutException timeout = assertInstanceOf(
 					NetworkTimeoutException.class, Throwables.unwrap(failure));
 			assertTrue(
 					timeout.phase() == NetworkTimeoutException.Phase.HANDSHAKE
-							|| timeout.phase() == NetworkTimeoutException.Phase.PROBE_BACKSTOP
+							|| timeout.phase() == NetworkTimeoutException.Phase.PRETRUST_OPEN
 							|| timeout.phase() == NetworkTimeoutException.Phase.CONNECT,
 					"the stalled magic handshake must end at its absolute deadline: " + timeout);
 			assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 2000);
 			assertTrue(accepted.await(2, TimeUnit.SECONDS), "the silent server accepted the transport");
-			assertTrue(closed.await(2, TimeUnit.SECONDS), "the probe deadline must close the handshake socket");
+			assertTrue(closed.await(2, TimeUnit.SECONDS), "the open deadline must close the handshake socket");
 		}
 	}
 

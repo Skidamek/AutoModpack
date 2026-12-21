@@ -59,22 +59,6 @@ public class DownloadClient implements PackTransport, HostTiles {
 	// at 1, while clean and 0.1%-loss runs are indistinguishable across {1,3,5}; the count stays 5.
 	public static final int LANES = 5;
 
-	private enum OpenKind {
-		PLAYER(NetworkTimeoutException.Phase.PRETRUST_OPEN, true, true),
-		PROBE(NetworkTimeoutException.Phase.PROBE_BACKSTOP, false, false);
-
-		final NetworkTimeoutException.Phase timeoutPhase;
-		final boolean promptPausesDeadline;
-		final boolean promptFetchesHeadSignature;
-
-		OpenKind(NetworkTimeoutException.Phase timeoutPhase, boolean promptPausesDeadline,
-				boolean promptFetchesHeadSignature) {
-			this.timeoutPhase = timeoutPhase;
-			this.promptPausesDeadline = promptPausesDeadline;
-			this.promptFetchesHeadSignature = promptFetchesHeadSignature;
-		}
-	}
-
 	// Receipt: a schema-1 /head.sig measures about 7.7 KB of JSON (ML-DSA-65 key and signature dominate) and
 	// /advertise.sig shares its envelope; 64 KiB is the same tripwire as the advertisement's, past any honest document.
 	static final int MAX_SIGNATURE_BYTES = 64 * 1024;
@@ -97,12 +81,11 @@ public class DownloadClient implements PackTransport, HostTiles {
 
 	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret,
 			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt, HolepunchRoute route, KeyStore trustStore,
-			OpenDeadline openDeadline, boolean promptFetchesHeadSignature) {
+			OpenDeadline openDeadline) {
 		this.endpointHost = route.handshakeHost();
 		this.origin = AddressHelpers.formatAddress(connectionInfo.origin);
 		LaneConnector connector = new LaneConnector(
-				connectionInfo, trustPrompt, route, trustStore, openDeadline.deadline(), openDeadline::enterPrompt,
-				promptFetchesHeadSignature);
+				connectionInfo, trustPrompt, route, trustStore, openDeadline.deadline(), openDeadline::enterPrompt);
 		this.sessionTrust = connector.sessionTrust();
 		this.codings = connector.codings();
 		this.lanes = new LanePool(
@@ -134,7 +117,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 		boolean holepunch = connectionInfo != null && connectionInfo.connectionMode == ModpackConnectionMode.HOLEPUNCH;
 		return createAsync(
 				connectionInfo, secret, trustPrompt, trustStore,
-				Deadline.after(NetworkTimings.pretrustOpenTimeout(holepunch)), OpenKind.PLAYER);
+				Deadline.after(NetworkTimings.pretrustOpenTimeout(holepunch)));
 	}
 
 	/** Test seam: the same pre-trust open under a caller-owned deadline. */
@@ -144,40 +127,23 @@ public class DownloadClient implements PackTransport, HostTiles {
 			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
 			KeyStore trustStore,
 			Deadline deadline) {
-		return createAsync(connectionInfo, secret, trustPrompt, trustStore, deadline, OpenKind.PLAYER);
-	}
-
-	/** Probe session: no signer fetch before the prompt, bounded by the probe backstop including its callback. */
-	static CompletableFuture<DownloadClient> createAsyncForProbe(
-			ConnectionJsons.ConnectionInfo connectionInfo,
-			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
-			Deadline deadline) {
-		return createAsync(connectionInfo, null, trustPrompt, null, deadline, OpenKind.PROBE);
-	}
-
-	private static CompletableFuture<DownloadClient> createAsync(
-			ConnectionJsons.ConnectionInfo connectionInfo,
-			String secret,
-			Function<ManualVerify, CompletableFuture<Boolean>> trustPrompt,
-			KeyStore trustStore,
-			Deadline deadline,
-			OpenKind kind) {
 		if (connectionInfo == null || !connectionInfo.isComplete()) {
 			return CompletableFuture
 					.failedFuture(new IllegalArgumentException("Connection origin or endpoint is missing"));
 		}
 		String peer = AddressHelpers.formatAddress(connectionInfo.endpoint);
 		if (deadline.expired()) {
-			return CompletableFuture.failedFuture(NetworkTimeoutException.expired(kind.timeoutPhase, peer, deadline));
+			return CompletableFuture.failedFuture(
+					NetworkTimeoutException.expired(NetworkTimeoutException.Phase.PRETRUST_OPEN, peer, deadline));
 		}
 
-		OpenDeadline open = new OpenDeadline(deadline, kind.timeoutPhase, peer, kind.promptPausesDeadline);
+		OpenDeadline open = new OpenDeadline(deadline, peer);
 		open.start();
 		CompletableFuture<DownloadClient> chain;
 		try {
 			chain = LaneConnector.resolveRouteAsync(connectionInfo, deadline).thenCompose(route -> {
 				DownloadClient client = new DownloadClient(
-						connectionInfo, secret, trustPrompt, route, trustStore, open, kind.promptFetchesHeadSignature);
+						connectionInfo, secret, trustPrompt, route, trustStore, open);
 				NetworkTimeoutException expired = open.register(client);
 				if (expired != null) {
 					client.close();

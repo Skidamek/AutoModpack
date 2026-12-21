@@ -236,23 +236,10 @@ public final class CandidateTrustValidation {
 	}
 
 	/**
-	 * The ladder below the pin, shared by every caller that must agree with a first connection: an unrevoked CA chain
-	 * covering the typed origin, else the DNS record, else nobody and the player decides. {@code caFailure} is the JDK
-	 * chain and endpoint-name verdict, null when the CAs vouched.
-	 */
-	static CompletableFuture<Vouch> vouch(
-			X509Certificate certificate,
-			X509Certificate[] presented,
-			CertificateException caFailure,
-			String originHost,
-			String endpointHost,
-			Runnable onRevoked) {
-		return vouch(certificate, presented, caFailure, originHost, endpointHost, false, onRevoked);
-	}
-
-	/**
-	 * The same ladder, optionally checking DNS in parallel with CA revocation when no signing pin is known yet so a CA
-	 * certificate can never bypass a published {@code amp2} record.
+	 * The ladder below the pin: an unrevoked CA chain covering the typed origin, else the DNS record, else nobody and
+	 * the player decides. {@code caFailure} is the JDK chain and endpoint-name verdict, null when the CAs vouched. DNS is
+	 * checked in parallel with CA revocation when no signing pin is known yet, so a CA certificate can never bypass a
+	 * published {@code amp2} record.
 	 */
 	static CompletableFuture<Vouch> vouch(
 			X509Certificate certificate,

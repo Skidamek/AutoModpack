@@ -99,7 +99,7 @@ class BootSelfUpdateTest {
 				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(
 				AddressHelpers.parseOrigin("play.example.com"), null, "abc1234",
-				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null);
+				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null, null);
 		Files.createDirectories(storage.bootstrapFile().getParent());
 		Durable.rebuildable(
 				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")

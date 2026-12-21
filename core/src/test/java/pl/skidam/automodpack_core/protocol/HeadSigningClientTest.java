@@ -1109,9 +1109,10 @@ class HeadSigningClientTest {
 			String certificate,
 			String signingFingerprint) throws Exception {
 		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(
-				origin, certificate, signingFingerprint, MODPACK_ID,
-				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP,
-				Secrets.generateSecret().secret(), "Pack Server");
+				origin, signingFingerprint, MODPACK_ID, AddressHelpers.parseEndpoint("downloads.example.com:25564"),
+				ModpackConnectionMode.HTTP, Secrets.generateSecret().secret(), "Pack Server");
+		// Exports carry no certificate pin; files from servers on rc.10 and older do.
+		fields.fingerprint = certificate;
 		Durable.rebuildable(
 				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
 				.write(fields);

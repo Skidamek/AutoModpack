@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigInteger;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,7 +23,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
@@ -56,9 +54,7 @@ import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
-import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.BootstrapPin;
 import pl.skidam.automodpack_core.protocol.DnsPinResolver;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
@@ -67,7 +63,6 @@ import pl.skidam.automodpack_core.storage.StoragePaths;
 
 /** Host command wording and side effects: generation, host start refusal, pins and bootstrap round trips, and group import. */
 class HostCommandsTest {
-	private static final String FINGERPRINT = "ab".repeat(32);
 	private static final String SECRET = Secrets.generateSecret().secret();
 
 	@TempDir
@@ -98,19 +93,6 @@ class HostCommandsTest {
 		@Override
 		public String legacyDnsRecord(String hostname, String certificateFingerprint) {
 			return DnsPinResolver.formatRecord(hostname, certificateFingerprint);
-		}
-
-		@Override
-		public CompletableFuture<BootstrapPin.Decision> bootstrapPin(
-				X509Certificate[] servedChain,
-				String ownFingerprint,
-				InetSocketAddress origin,
-				InetSocketAddress endpoint,
-				ModpackConnectionMode mode) {
-			return CompletableFuture.completedFuture(
-					servedChain == null
-							? new BootstrapPin.Decision(null, "probed " + AddressHelpers.formatAddress(endpoint))
-							: new BootstrapPin.Decision(FINGERPRINT, null));
 		}
 	};
 
@@ -285,7 +267,7 @@ class HostCommandsTest {
 	}
 
 	@Test
-	void bootstrapPinAndInstallRoundTripPinsOnlyTheServedCertificate() throws Exception {
+	void bootstrapPinAndInstallCarryTheServerFingerprintAndNoCertificate() throws Exception {
 		installGeneratedRole();
 		Path content = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve("main/config/example.txt");
 		Files.createDirectories(content.getParent());
@@ -300,7 +282,7 @@ class HostCommandsTest {
 				.read(export, ConnectionJsons.KnownHostsBootstrapFields.class)
 				.orElseThrow();
 		assertEquals("play.example.com:25565", pin.origin);
-		assertEquals(FINGERPRINT, pin.fingerprint);
+		assertNull(pin.fingerprint);
 		assertEquals(server.signingFingerprint(), pin.signingFingerprint);
 		assertNull(pin.endpoint);
 
@@ -313,17 +295,18 @@ class HostCommandsTest {
 				.read(export, ConnectionJsons.KnownHostsBootstrapFields.class)
 				.orElseThrow();
 		assertEquals("play.example.com:25565", install.origin);
-		assertEquals(FINGERPRINT, install.fingerprint);
+		assertNull(install.fingerprint);
 		assertEquals("play.example.com:25565", install.endpoint);
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, install.connectionMode);
 		assertEquals(SECRET, install.secret);
 		assertEquals(server.signingFingerprint(), install.signingFingerprint);
 
-		// TLS terminated in front of a plaintext listener is the front's certificate: probed at the endpoint, never this host's pin.
+		// A front's certificate vouches for the front alone, so only the download secret depends on it.
 		ServerConfigStore.current().disableInternalTLS = true;
+		ServerConfigStore.current().validateSecrets = true;
 		sink.clear();
 		assertEquals(1, commands().bootstrapInstall("play.example.com:25565", null));
-		assertTrue(sink.contains("No certificate pin: probed play.example.com:25565"), sink.text());
+		assertTrue(sink.contains("If its certificate does not cover play.example.com,"), sink.text());
 		install = ConfigTools.read(export, ConnectionJsons.KnownHostsBootstrapFields.class).orElseThrow();
 		assertNull(install.fingerprint);
 		assertEquals(server.signingFingerprint(), install.signingFingerprint);
@@ -379,10 +362,7 @@ class HostCommandsTest {
 								"overrides/automodpack/automodpack-bootstrap.json"),
 						zip.stream().map(ZipEntry::getName).collect(Collectors.toSet()));
 				JsonObject expected = ConfigTools.GSON.fromJson(Files.readString(bootstrap), JsonObject.class);
-				assertEquals(FINGERPRINT, expected.remove("fingerprint").getAsString());
-				assertEquals(
-						expected, json(archive, "overrides/automodpack/automodpack-bootstrap.json"),
-						"the packs ship a version that needs only the Server fingerprint");
+				assertEquals(expected, json(archive, "overrides/automodpack/automodpack-bootstrap.json"));
 				assertArrayEquals(
 						Files.readAllBytes(TestEnvironment.outerJar()),
 						zip.getInputStream(zip.getEntry("overrides/mods/automodpack-5.0.0.jar")).readAllBytes());

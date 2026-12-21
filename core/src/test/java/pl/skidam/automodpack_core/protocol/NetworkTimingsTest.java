@@ -33,13 +33,10 @@ class NetworkTimingsTest {
 		assertEquals(NetworkTimings.NETWORK_TIMEOUT.multipliedBy(2), NetworkTimings.HTTP_EXCHANGE_DEADLINE);
 		assertEquals(NetworkTimings.NETWORK_TIMEOUT.multipliedBy(6), NetworkTimings.NONINTERACTIVE_MANIFEST_BUDGET);
 
-		Duration probePhases = NetworkTimings.DIRECT_DNS_TIMEOUT.plus(NetworkTimings.CONNECT_TIMEOUT)
+		Duration directPhases = NetworkTimings.DIRECT_DNS_TIMEOUT.plus(NetworkTimings.CONNECT_TIMEOUT)
 				.plus(NetworkTimings.HANDSHAKE_TIMEOUT)
 				.plus(NetworkTimings.DOH_DEADLINE);
-		assertTrue(NetworkTimings.PROBE_BACKSTOP_TIMEOUT.compareTo(probePhases) >= 0);
-		assertEquals(
-				NetworkTimings.PROBE_BACKSTOP_TIMEOUT.plus(NetworkTimings.HEAD_SIGNATURE_TIMEOUT),
-				NetworkTimings.PRETRUST_OPEN_TIMEOUT);
+		assertEquals(directPhases.plus(NetworkTimings.HEAD_SIGNATURE_TIMEOUT), NetworkTimings.PRETRUST_OPEN_TIMEOUT);
 		Duration floorHead = Duration
 				.ofSeconds(DownloadClient.MAX_SIGNATURE_BYTES / NetworkTimings.TAKE_RATE_FLOOR_BYTES_PER_SECOND);
 		assertTrue(
@@ -48,9 +45,8 @@ class NetworkTimingsTest {
 		Duration holepunchPhases = NetworkTimings.DIRECT_DNS_TIMEOUT.plus(NetworkTimings.HOLEPUNCH_CONNECT_TIMEOUT)
 				.plus(NetworkTimings.HANDSHAKE_TIMEOUT)
 				.plus(NetworkTimings.DOH_DEADLINE);
-		assertTrue(NetworkTimings.HOLEPUNCH_PROBE_BACKSTOP_TIMEOUT.compareTo(holepunchPhases) >= 0);
 		assertEquals(
-				NetworkTimings.HOLEPUNCH_PROBE_BACKSTOP_TIMEOUT.plus(NetworkTimings.HEAD_SIGNATURE_TIMEOUT),
+				holepunchPhases.plus(NetworkTimings.HEAD_SIGNATURE_TIMEOUT),
 				NetworkTimings.HOLEPUNCH_PRETRUST_OPEN_TIMEOUT);
 	}
 

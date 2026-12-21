@@ -18,7 +18,6 @@ import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.BootstrapPin;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
@@ -242,7 +241,6 @@ final class HostPresenter {
 			String absolutePath,
 			LauncherPacks packs,
 			String serverName,
-			BootstrapPin.Decision pin,
 			String signingFingerprint,
 			boolean install) {
 		if (packs != null) {
@@ -272,21 +270,18 @@ final class HostPresenter {
 			line("Clients will also get '" + serverName + "' added to their server list", ReplySink.Tone.GRAY, false);
 		}
 		line("Pins Server fingerprint " + NetUtils.shortenFingerprint(signingFingerprint), ReplySink.Tone.GRAY, false);
-		if (pin.fingerprint() == null) {
-			line(
-					"No certificate pin: " + pin.vouchedBy() + ", so certificate renewals keep working",
-					ReplySink.Tone.GRAY, false);
-		} else {
-			line(
-					"The bootstrap file also pins certificate " + NetUtils.shortenFingerprint(pin.fingerprint())
-							+ " for AutoModpack rc.8 and older. Changing the certificate locks out those clients until they remove the pin.",
-					ReplySink.Tone.GRAY, false);
-		}
 		if (install) {
 			line(
 					"These files include a download secret. Send them only to players you trust.",
 					ReplySink.Tone.YELLOW, false);
 		}
+	}
+
+	void secretNeedsCoveredFront(String address) {
+		line(
+				"Something in front of this server handles TLS. If its certificate does not cover " + address
+						+ ", set [secrets] validate = false, or players cannot download the pack.",
+				ReplySink.Tone.YELLOW, false);
 	}
 
 	// ------------------------------------------------------------------ host control
