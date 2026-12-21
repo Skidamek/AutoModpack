@@ -97,7 +97,7 @@ public final class LaunchApplyState {
 		return System.currentTimeMillis() + TRUST_LEASE.toMillis();
 	}
 
-	/** Marks that a launch apply changed this pack and the player has not seen its history yet. */
+	/** Marks that a launch apply changed this pack. Durable, because the apply may relaunch the game before the player can be told. */
 	public static void recordUnseenApply(ClientStorage storage, String modpackId) {
 		try {
 			ModpackId.requireValid(modpackId);
@@ -107,29 +107,16 @@ public final class LaunchApplyState {
 		}
 	}
 
-	/** The selected pack whose launch apply the player has not been shown, or null; reading does not consume it. */
-	public static String unseenNoticeModpackId(ClientStorage storage) {
+	/** Consumes the receipt, so the notice fires once; false when there was none, it already went, or the record is unreadable. */
+	static boolean takeUnseenApply(ClientStorage storage, String modpackId) {
 		try {
-			String modpackId = storage.activeModpackId();
-			if (modpackId == null || modpackId.isBlank()) return null;
-			return hasUnseenApply(storage, modpackId) ? modpackId : null;
-		} catch (IOException e) {
-			LOGGER.debug("The launch-apply notice is unavailable", e);
-			return null;
+			if (ConnectionStore.read(storage, modpackId).unseenLaunchApply != Boolean.TRUE) return false;
+			ConnectionStore.update(storage, modpackId, record -> record.unseenLaunchApply = null);
+			return true;
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The launch-apply receipt of {} could not be read", modpackId, e);
+			return false;
 		}
-	}
-
-	/** Whether the receipt is set, without consuming it. */
-	public static boolean hasUnseenApply(ClientStorage storage, String modpackId) throws IOException {
-		return ConnectionStore.read(storage, modpackId).unseenLaunchApply == Boolean.TRUE;
-	}
-
-	/** Consumes the receipt, so the notice fires once; false when there was none or it already went. */
-	public static boolean takeUnseenApply(ClientStorage storage, String modpackId) throws IOException {
-		ConnectionJsons.ConnectionRecordFields fields = ConnectionStore.read(storage, modpackId);
-		if (fields.unseenLaunchApply != Boolean.TRUE) return false;
-		ConnectionStore.update(storage, modpackId, record -> record.unseenLaunchApply = null);
-		return true;
 	}
 
 	/** Persists the standard mods fingerprint an apply left behind, so a later launch can tell it is unchanged. */

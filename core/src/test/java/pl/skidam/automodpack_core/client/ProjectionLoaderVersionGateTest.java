@@ -104,6 +104,39 @@ class ProjectionLoaderVersionGateTest {
 	}
 
 	@Test
+	void anUpdateAppliedAtLaunchIsToldOnceByTheBootThatLoadsIt() throws Exception {
+		ClientStorage storage = storageWithActive("1.20.1", "fabric", "0.16.0");
+		ProjectionLoader loader = new ProjectionLoader(storage, () -> null, request -> {});
+
+		loader.loadSelectedActiveProjection();
+		assertTrue(SessionNotices.take().isEmpty(), "a boot that updated nothing says nothing");
+
+		LaunchApplyState.recordUnseenApply(storage, PACK);
+		loader.loadSelectedActiveProjection();
+		List<SessionNotices.Notice> notices = SessionNotices.take();
+		assertEquals(1, notices.size());
+		assertEquals("automodpack.preload.updated.toast.title", notices.get(0).title());
+		assertEquals(List.of(PACK), notices.get(0).args());
+
+		SessionNotices.reset();
+		loader.loadSelectedActiveProjection();
+		assertTrue(SessionNotices.take().isEmpty(), "the next boot does not repeat it");
+	}
+
+	@Test
+	void anUpdateThisBootCannotLoadStaysUntold() throws Exception {
+		ClientStorage storage = storageWithActive("1.21.1", "fabric", "0.16.0");
+		LaunchApplyState.recordUnseenApply(storage, PACK);
+
+		new ProjectionLoader(storage, () -> null, request -> {}).loadSelectedActiveProjection();
+
+		List<SessionNotices.Notice> notices = SessionNotices.take();
+		assertEquals(1, notices.size());
+		assertEquals("automodpack.preload.versionMismatch.toast.title", notices.get(0).title());
+		assertTrue(LaunchApplyState.takeUnseenApply(storage, PACK));
+	}
+
+	@Test
 	void theRequiredVersionNamesOnlyTheConfiguredAxes() {
 		assertEquals(
 				"Minecraft 1.21.1 (fabric)",

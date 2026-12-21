@@ -277,6 +277,16 @@ def preload_first_install(case: TestCase) -> None:
         _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "Restart"))
         loaded_log = client.game_log()
         assert "amp_preload_fx" in loaded_log or mod_filename in loaded_log or "AutoModpack autotest fixture" in loaded_log, "the target mod was not discovered by the loader"
+        updated = "Modpack updated"
+        assert all(toast["title"] != updated for toast in bridge.gui()["toasts"]), "a first install was announced as an update"
+        client.stop(force=False)
+
+    with case.step("take an update at launch and announce it once"):
+        case.stage_server_file(marker_rel, "preload-v2\n")
+        rcon_generate(case)
+        bridge, _ = start_through_restart(case, client)
+        assert client.read_game_file(marker_rel) == "preload-v2\n"
+        bridge.wait_until(lambda g: any(toast["title"] == updated for toast in g["toasts"]), timeout=10.0, desc="launch update toast")
         client.stop(force=False)
 
 

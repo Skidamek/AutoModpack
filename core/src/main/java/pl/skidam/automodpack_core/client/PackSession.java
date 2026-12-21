@@ -548,7 +548,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				ModpackApply.Applied applied = apply
 						.apply(apply.consent(decision.prepared(), ModpackApply.Consent.APPROVE));
 				if (applyFirstInstall) rememberLaunchConsent();
-				recordLaunchApplyReceipt(applied.changelogs());
+				if (decision.prepared().installKind() == InstallKind.INSTALLED) {
+					recordLaunchApplyReceipt(applied.changelogs());
+				}
 				ApplyPolicy.RestartPlan restart = launchRestartPlan(applied);
 				LOGGER.info(
 						"Launch apply completed; restart demand: {} Took: {}ms", restart.demand(),

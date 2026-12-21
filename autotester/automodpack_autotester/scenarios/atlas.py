@@ -429,6 +429,35 @@ def atlas_manage(case: TestCase) -> None:
             atlas.collect(client.game_dir, case.target.id)
 
 
+@scenario("atlas-launch-update", description="Atlas: the toast for a pack updated while starting", groups=("atlas",))
+def atlas_launch_update(case: TestCase) -> None:
+    client = None
+    try:
+        with case.step("install the pack"):
+            _stage_pack(case)
+            client, bridge, fp = _boot_with_server(case)
+            _install(case, bridge, fp)
+            client.stop(force=False)
+
+        with case.step("capture the launch update toast"):
+            _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
+            rcon_generate(case)
+            # The pinned address trusted one session only; the launch sync needs a saved pin.
+            origin = f"{case.server.host}:{case.server.game_port}"
+            client.write_game_file("automodpack/automodpack-bootstrap.json", json.dumps({"origin": origin, "fingerprint": fp}).encode())
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            bridge.wait_until(lambda g: any(t["title"] == "Modpack updated" for t in g["toasts"]), timeout=10.0, desc="launch update toast shown")
+            time.sleep(0.35)
+            # The toast slides out after a few seconds, so one size is all it gets.
+            atlas.resize(bridge, *atlas.DEFAULT_SIZE)
+            bridge.screenshot("title-launch-update-toast__640x360")
+            client.stop(force=False)
+    finally:
+        if client is not None:
+            atlas.collect(client.game_dir, case.target.id)
+
+
 @scenario("atlas-version-switch", description="Atlas: preload version-mismatch toast and the manual and automatic version-switch previews", groups=("atlas",))
 def atlas_version_switch(case: TestCase) -> None:
     client = None

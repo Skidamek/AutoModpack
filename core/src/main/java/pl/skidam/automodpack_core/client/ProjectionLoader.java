@@ -39,6 +39,8 @@ final class ProjectionLoader {
 	private static final Logger LOGGER = LogManager.getLogger(ProjectionLoader.class);
 	private static final String VERSION_MISMATCH_TITLE = "automodpack.preload.versionMismatch.toast.title";
 	private static final String VERSION_MISMATCH_DESCRIPTION = "automodpack.preload.versionMismatch.toast.description";
+	private static final String UPDATED_TITLE = "automodpack.preload.updated.toast.title";
+	private static final String UPDATED_DESCRIPTION = "automodpack.preload.updated.toast.description";
 
 	/**
 	 * The installed projection view of the owning updater; reading it may observe the pending transaction. It must be
@@ -94,6 +96,9 @@ final class ProjectionLoader {
 			return;
 		}
 		loadModpack();
+		if (active.manifest() != null && LaunchApplyState.takeUnseenApply(storage, active.manifest().modpackId())) {
+			SessionNotices.postKey(UPDATED_TITLE, UPDATED_DESCRIPTION, packName(active.manifest()));
+		}
 	}
 
 	/** True when the active pack names a game this process cannot run, after telling the player once. */

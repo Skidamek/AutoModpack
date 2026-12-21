@@ -3,7 +3,6 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -264,43 +263,24 @@ final class InstalledModpackController {
 	}
 
 	void openHistory(InstalledPacks.Pack pack, Runnable released) {
-		openHistory(null, pack.modpackId(), pack.name(), released);
-	}
-
-	void openHistory(Screen parent, String modpackId, String modpackName, Runnable closed) {
-		Objects.requireNonNull(modpackId, "modpack id");
-		Objects.requireNonNull(closed, "closed callback");
+		String modpackId = pack.modpackId();
 		VersionedScreen.backgroundTask(() -> {
 			try {
 				PackWorkspace.HistoryView view = workspace.history(modpackId);
 				Consumer<JournalEntry> restore = view.activePack()
 						? entry -> ModpackUpdater.rollbackInstalled(
-								storage(), modpackId, entry, modpackName, closed, LoaderServices.modpackLoader())
+								storage(), modpackId, entry, pack.name(), released, LoaderServices.modpackLoader())
 						: null;
-				HistoryViewRequest request = new HistoryViewRequest(
-						view.journal(), view.currentSeq(), modpackName, closed, view.restorableSeqs(), restore);
-				if (parent == null) ScreenManager.history(request);
-				else {
-					Minecraft.getInstance()
-							.execute(() -> ScreenImpl.setScreen(new ContentHistoryScreen(parent, request)));
-				}
+				ScreenManager.history(
+						new HistoryViewRequest(
+								view.journal(), view.currentSeq(), pack.name(), released, view.restorableSeqs(),
+								restore));
 			} catch (Exception e) {
-				Minecraft.getInstance().execute(closed);
+				Minecraft.getInstance().execute(released);
 				ScreenManager.failure(
 						FailureRequest.of(
 								e, "automodpack.error.storage", FailureCategory.STORAGE,
 								FailureDestination.CURRENT_SCREEN, null));
-			}
-		});
-	}
-
-	void openLaunchApplyHistory(Screen parent, String modpackId) {
-		VersionedScreen.backgroundTask(() -> {
-			try {
-				if (!workspace.takeUnseenApply(modpackId)) return;
-				openHistory(parent, modpackId, workspace.packName(modpackId), () -> {});
-			} catch (Exception e) {
-				LOGGER.warn("The launch-apply history could not be opened", e);
 			}
 		});
 	}

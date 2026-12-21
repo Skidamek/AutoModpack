@@ -401,16 +401,6 @@ public final class PackWorkspace {
 		return new HistoryView(view.journal(), view.currentSeq(), view.restorableSeqs(), activePack);
 	}
 
-	// ---- launch-apply notice ----
-
-	public String unseenLaunchApplyModpackId() {
-		return LaunchApplyState.unseenNoticeModpackId(storage());
-	}
-
-	public boolean takeUnseenApply(String modpackId) throws IOException {
-		return LaunchApplyState.takeUnseenApply(storage(), modpackId);
-	}
-
 	// ---- display projections ----
 
 	/** Display names for the active pack's groups, for browsers that only see group ids, like the changelog. */
