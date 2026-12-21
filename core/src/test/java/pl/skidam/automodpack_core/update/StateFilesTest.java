@@ -35,6 +35,7 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -50,6 +51,18 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class StateFilesTest {
 	@TempDir
 	Path temporaryDirectory;
+
+	@Test
+	void aStateFileWithAnEmptyMergeEntryIsRefusedWhenItIsRead() {
+		String packId = ModpackId.generate();
+		for (String merges : List.of("null", "{\"options.txt\": null}")) {
+			var state = ConfigTools.GSON.fromJson(
+					"{\"schemaVersion\": 1, \"merges\": {\"" + packId + "\": " + merges + "}}",
+					ClientStorageJsons.ClientStateFields.class);
+			var refused = assertThrows(IllegalArgumentException.class, () -> ClientStateFiles.validatedState(state));
+			assertTrue(refused.getMessage().contains(packId), refused.getMessage());
+		}
+	}
 
 	// ---- one state file, concurrent sections ----
 

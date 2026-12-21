@@ -473,7 +473,7 @@ public final class ClientStateFiles {
 			String id = ModpackId.requireValid(pack.getKey());
 			if (pack.getValue() == null) throw new IllegalArgumentException("Merges of " + id + " is null");
 			Map<String, MergeReceipt> paths = new TreeMap<>(pack.getValue());
-			paths.values().removeIf(receipt -> receipt == null || receipt.isEmpty());
+			paths.values().removeIf(MergeReceipt::isEmpty);
 			if (!paths.isEmpty()) merges.put(id, paths);
 		}
 		state.merges = merges;
@@ -560,8 +560,8 @@ public final class ClientStateFiles {
 		if (state.merges != null) {
 			for (var pack : state.merges.entrySet()) {
 				ModpackId.requireValid(pack.getKey());
-				if (pack.getValue() == null) {
-					throw new IllegalArgumentException("Merges of " + pack.getKey() + " is null");
+				if (pack.getValue() == null || pack.getValue().containsValue(null)) {
+					throw new IllegalArgumentException("Merges of " + pack.getKey() + " are incomplete");
 				}
 			}
 		}
