@@ -835,13 +835,98 @@ def options_reload_pack(case: TestCase) -> None:
         reload_lines = [line for line in client.game_log()[log_before:].splitlines() if "Reloading ResourceManager:" in line]
         assert reload_lines, "in-world options reload did not reload Minecraft resources"
         assert "options-reload-pack.zip" in reload_lines[-1], f"the selected resource pack was not loaded: {reload_lines[-1]}"
+
+    with case.step("update the active resource pack without touching options.txt and check resources reload in place"):
+        updated_title_button = "Active Pack Reloaded"
+        case.stage_server_file(pack_rel, _resource_pack_bytes(case, updated_title_button))
+        reloads_before = bridge.state().get("reloadCount", 0)
+        log_before = len(client.game_log())
+        rcon_generate(case)
+        _wait_reload_done(bridge, reloads_before)
+        assert bridge.state().get("inWorld"), "in-world active resource pack reload left the world"
+        reload_lines = [line for line in client.game_log()[log_before:].splitlines() if "Reloading ResourceManager:" in line]
+        assert reload_lines, "updating an active resource pack without options.txt did not reload Minecraft resources"
+        assert "options-reload-pack.zip" in reload_lines[-1], f"the updated resource pack was not loaded: {reload_lines[-1]}"
         bridge.disconnect()
         bridge.wait_screen("TitleScreen", timeout=30.0)
         bridge.wait_until(
-            lambda g: any(b.get("text") == title_button for b in (g.get("buttons") or [])),
+            lambda g: any(b.get("text") == updated_title_button for b in (g.get("buttons") or [])),
             timeout=120.0,
-            desc=f"title button text from the reloaded resource pack {title_button!r}",
+            desc=f"title button text from the updated active resource pack {updated_title_button!r}",
         )
+        client.stop(force=False)
+
+
+_MODCONFIG_TARGETS = tuple(t for t in _OPTIONS_TARGETS if not t.endswith("-fabric"))
+
+
+@scenario(
+    "modconfig-reload",
+    description="Updating a Forge or NeoForge CLIENT ModConfig TOML while in world reloads it synchronously via ConfigTracker with no restart",
+    groups=("characterize",),
+    targets=_MODCONFIG_TARGETS,
+)
+def modconfig_reload(case: TestCase) -> None:
+    address = f"{case.server.host}:{case.server.game_port}"
+    client = case.client("default")
+    loader = case.target.loader
+    config_rel = f"config/{loader}-client.toml"
+
+    with case.step(f"create baseline {config_rel}"):
+        client.start(fast_timers=case.fast_timers)
+        client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        client.stop(force=False)
+        baseline = client.read_game_file(config_rel)
+        assert baseline, f"expected loader to create {config_rel}"
+        assert "showLoadWarnings = true" in baseline, f"expected showLoadWarnings = true in {config_rel}"
+
+    with case.step(f"install pack with baseline {config_rel} and enter world"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={
+                "modpack": {"editable": [config_rel]},
+                "groups": {
+                    "main": {
+                        "selection": "REQUIRED",
+                        "from-server": [config_rel],
+                        "editable": [config_rel],
+                    }
+                },
+            },
+        )
+        case.stage_server_file(config_rel, baseline)
+        case.server.start()
+        client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(address)
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        bridge.wait_until(
+            lambda s: s.get("inWorld") or s.get("screenName") == "Restart",
+            timeout=60.0,
+            use_gui=False,
+            desc="reach the world or restart prompt after first install",
+        )
+        if bridge.state().get("screenName") == "Restart":
+            bridge.click(Selector(role="button", key="automodpack.restart.cancel", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda s: s.get("screenName") != "Restart", timeout=30.0, use_gui=False, desc="leave restart prompt")
+            bridge.connect(address)
+        bridge.wait_in_world(timeout=120.0)
+
+    with case.step(f"update {config_rel} in world and verify synchronous ConfigTracker reload"):
+        updated = baseline.replace("showLoadWarnings = true", "showLoadWarnings = false", 1)
+        case.stage_server_file(config_rel, updated)
+        log_before = len(client.game_log())
+        rcon_generate(case)
+        expected_log = f"Reloaded {'NeoForge' if loader == 'neoforge' else 'Forge'} ModConfig {loader}-client.toml"
+        bridge.wait_until(
+            lambda _s: expected_log in client.game_log()[log_before:],
+            timeout=60.0,
+            use_gui=False,
+            desc=f"game log to contain {expected_log!r}",
+        )
+        assert bridge.state().get("inWorld"), "in-world ModConfig reload left the world"
+        assert "showLoadWarnings = false" in client.read_game_file(config_rel), f"updated {config_rel} was not kept"
         client.stop(force=False)
 
 

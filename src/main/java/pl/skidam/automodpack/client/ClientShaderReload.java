@@ -121,7 +121,7 @@ public final class ClientShaderReload implements LiveReloader {
 	private boolean invokeReloadLogging() {
 		try {
 			reloadMethod.invoke(null);
-			LOGGER.debug("Reloaded Iris/Oculus shaders");
+			LOGGER.info("Reloaded Iris/Oculus shaders");
 			return true;
 		} catch (InvocationTargetException e) {
 			LOGGER.warn("Could not reload Iris/Oculus shaders", e.getCause());

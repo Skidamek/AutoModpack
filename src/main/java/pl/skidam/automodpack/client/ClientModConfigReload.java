@@ -176,7 +176,7 @@ public final class ClientModConfigReload implements LiveReloader {
 				Path fullPath = (Path) getFullPath.invoke(modConfig);
 				if (fullPath == null) return false;
 				loadConfig.invoke(null, modConfig, fullPath, reloadingEventFactory);
-				LOGGER.debug("Reloaded NeoForge ModConfig {}", configRelativePath);
+				LOGGER.info("Reloaded NeoForge ModConfig {}", configRelativePath);
 				return true;
 			} catch (InvocationTargetException e) {
 				LOGGER.warn("Could not reload NeoForge ModConfig {}", configRelativePath, e.getCause());
@@ -194,15 +194,19 @@ public final class ClientModConfigReload implements LiveReloader {
 		private final Method getType;
 		private final Method getConfigData;
 		private final Method getSpec;
+		private final Method fileConfigLoad;
+		private final Method specAfterReload;
 		private final Method fireEvent;
 		private final Method reloadingEvent;
 
-		private ForgeTracker(Map<?, ?> fileMap, Method getType, Method getConfigData, Method getSpec, Method fireEvent,
-				Method reloadingEvent) {
+		private ForgeTracker(Map<?, ?> fileMap, Method getType, Method getConfigData, Method getSpec,
+				Method fileConfigLoad, Method specAfterReload, Method fireEvent, Method reloadingEvent) {
 			this.fileMap = fileMap;
 			this.getType = getType;
 			this.getConfigData = getConfigData;
 			this.getSpec = getSpec;
+			this.fileConfigLoad = fileConfigLoad;
+			this.specAfterReload = specAfterReload;
 			this.fireEvent = fireEvent;
 			this.reloadingEvent = reloadingEvent;
 		}
@@ -213,16 +217,23 @@ public final class ClientModConfigReload implements LiveReloader {
 				Class<?> trackerClass = Class.forName("net.minecraftforge.fml.config.ConfigTracker", false, loader);
 				Class<?> modConfigClass = Class.forName("net.minecraftforge.fml.config.ModConfig", false, loader);
 				Class<?> configEventClass = Class.forName("net.minecraftforge.fml.config.IConfigEvent", false, loader);
+				Class<?> configSpecClass = Class.forName("net.minecraftforge.fml.config.IConfigSpec", false, loader);
+				Class<?> fileConfigClass = Class
+						.forName("com.electronwill.nightconfig.core.file.FileConfig", false, loader);
 				Object instance = trackerClass.getField("INSTANCE").get(null);
 				Object mapObj = trackerClass.getMethod("fileMap").invoke(instance);
 				if (!(mapObj instanceof Map<?, ?> map)) return null;
 				Method getType = modConfigClass.getMethod("getType");
 				Method getConfigData = modConfigClass.getMethod("getConfigData");
 				Method getSpec = modConfigClass.getMethod("getSpec");
+				Method fileConfigLoad = fileConfigClass.getMethod("load");
+				Method specAfterReload = configSpecClass.getMethod("afterReload");
 				Method fireEvent = modConfigClass.getDeclaredMethod("fireEvent", configEventClass);
 				fireEvent.setAccessible(true);
 				Method reloadingEvent = configEventClass.getMethod("reloading", modConfigClass);
-				return new ForgeTracker(map, getType, getConfigData, getSpec, fireEvent, reloadingEvent);
+				return new ForgeTracker(
+						map, getType, getConfigData, getSpec, fileConfigLoad, specAfterReload, fireEvent,
+						reloadingEvent);
 			} catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
 				return null;
 			}
@@ -240,14 +251,13 @@ public final class ClientModConfigReload implements LiveReloader {
 			if (modConfig == null || !isClientOrCommon(modConfig, getType)) return false;
 			try {
 				Object data = getConfigData.invoke(modConfig);
-				if (data == null) return false;
-				Method load = data.getClass().getMethod("load");
-				load.invoke(data);
+				if (data == null || !fileConfigLoad.getDeclaringClass().isInstance(data)) return false;
+				fileConfigLoad.invoke(data);
 				Object spec = getSpec.invoke(modConfig);
-				if (spec != null) spec.getClass().getMethod("afterReload").invoke(spec);
+				if (spec != null) specAfterReload.invoke(spec);
 				Object event = reloadingEvent.invoke(null, modConfig);
 				fireEvent.invoke(modConfig, event);
-				LOGGER.debug("Reloaded Forge ModConfig {}", configRelativePath);
+				LOGGER.info("Reloaded Forge ModConfig {}", configRelativePath);
 				return true;
 			} catch (InvocationTargetException e) {
 				LOGGER.warn("Could not reload Forge ModConfig {}", configRelativePath, e.getCause());
