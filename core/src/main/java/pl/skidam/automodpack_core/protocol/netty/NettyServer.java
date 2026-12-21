@@ -83,7 +83,6 @@ public class NettyServer {
 	private volatile boolean sharedMagicEnabled;
 	private volatile boolean holepunchActive;
 	private String certificateFingerprint;
-	private X509Certificate[] certificateChain;
 	private SslContext sslCtx;
 	private final Path certFile;
 	private final Path privateKeyFile;
@@ -164,12 +163,6 @@ public class NettyServer {
 
 	public String getCertificateFingerprint() {
 		return certificateFingerprint;
-	}
-
-	/** The chain the built-in listener presents, leaf first; null while TLS is not prepared here. */
-	public X509Certificate[] certificateChain() {
-		X509Certificate[] chain = certificateChain;
-		return chain == null ? null : chain.clone();
 	}
 
 	public synchronized void replacePaths(GenerationHosting hosting) {
@@ -486,7 +479,6 @@ public class NettyServer {
 	private void prepareTls() throws Exception {
 		sslCtx = null;
 		certificateFingerprint = null;
-		certificateChain = null;
 
 		if (ServerConfigStore.current().disableInternalTLS) {
 			LOGGER.warn(
@@ -512,7 +504,6 @@ public class NettyServer {
 				.sessionTimeout(NetworkTimings.TLS_SESSION_TIMEOUT_SECONDS)
 				.build();
 		certificateFingerprint = NetUtils.getFingerprint(chain[0]);
-		certificateChain = chain;
 		// The signature names the leaf every listener now presents, so a new certificate is re-signed before it serves.
 		documents = documents.signed(signingKeys, certificateFingerprint, documents);
 	}
@@ -573,7 +564,6 @@ public class NettyServer {
 		SecretsStore.stop();
 		sslCtx = null;
 		certificateFingerprint = null;
-		certificateChain = null;
 		return stopped;
 	}
 

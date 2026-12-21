@@ -15,7 +15,7 @@ This proves where the pack comes from. Whether the pack is safe is up to its own
 
 Both choices save a pin for that address across all your instances, so the screen does not return. To remove it, select the server in the multiplayer menu, press **Edit**, and press **Server pin (click twice)** twice.
 
-**Server verification** accepts either fingerprint `/automodpack host fingerprint` prints. A server on AutoModpack rc.8 or older shows **Certificate verification** with its certificate fingerprint instead. So does a server behind a tunnel or proxy that handles TLS, which shows the front's certificate; ask its owner for a pinned address.
+A server on AutoModpack rc.8 or older shows **Certificate verification** with its certificate fingerprint instead. So does a server behind a tunnel or proxy that handles TLS, which shows the front's certificate; ask its owner for a pinned address.
 
 ## Make the screen never appear
 
@@ -64,10 +64,6 @@ Any mod running on the Minecraft server can read `automodpack/credentials/privat
 3. Run `/automodpack host restart`.
 
 A revoked certificate is refused, and one whose revocation status cannot be checked falls back to the DNS record or the verification screen. With only a key, AutoModpack makes a self-signed certificate for it, and with only a certificate, the modpack host does not start. A tunnel's certificate names the tunnel instead of your address, so behind a tunnel use a pinned address or a DNS record.
-
-### Older AutoModpack versions
-
-AutoModpack rc.8 and older read only the certificate fingerprint. While your server uses its own self-signed certificate, `/automodpack host fingerprint`, `/automodpack invite`, and `/automodpack host fingerprint dns` also print a line labeled `AutoModpack rc.8 and older` with the certificate fingerprint, a `#amp1=` address, or a `v=amp1` record. Share it with players on those versions. Both TXT records can sit side by side in DNS. Players on those versions need a new `#amp1=` address or `v=amp1` record whenever the certificate changes.
 
 ## How the check works
 

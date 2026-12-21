@@ -431,20 +431,12 @@ public final class DnsPinResolver {
 		return normalizeFingerprint(fingerprint);
 	}
 
-	/** The {@code amp1} certificate record, the only one AutoModpack rc.8 and older read. */
-	public static String formatRecord(String minecraftHost, String fingerprint) {
-		return formatRecord(minecraftHost, RECORD_VERSION, fingerprint);
-	}
-
 	/** The {@code amp2} Server fingerprint record. */
 	public static String formatSigningRecord(String minecraftHost, String signingFingerprint) {
-		return formatRecord(minecraftHost, SIGNING_RECORD_VERSION, signingFingerprint);
-	}
-
-	private static String formatRecord(String minecraftHost, String version, String fingerprint) {
 		String owner = AddressHelpers.normalizeDnsHost(minecraftHost)
 				.orElseThrow(() -> new IllegalArgumentException("Minecraft address must be a DNS hostname"));
-		return RECORD_PREFIX + owner + ". IN TXT \"v=" + version + ";fp=" + normalizeFingerprint(fingerprint) + "\"";
+		return RECORD_PREFIX + owner + ". IN TXT \"v=" + SIGNING_RECORD_VERSION + ";fp="
+				+ normalizeFingerprint(signingFingerprint) + "\"";
 	}
 
 	private static final class Reader {

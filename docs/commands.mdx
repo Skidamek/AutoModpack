@@ -57,8 +57,6 @@ A player who clicks **[Update]**, or runs `/automodpack update`, goes through th
 | `/automodpack host bootstrap pin <address>` | Writes packs players import into their launcher to get AutoModpack and trust your server. They hold no secret and are safe to post publicly, see [bootstrap files](hosting#bootstrap-files). |
 | `/automodpack host bootstrap install <address>` | Writes the same packs with a download secret, which install your pack on the first start. Send them only to players you trust. |
 
-The fingerprint commands and `invite` need the modpack host running, unless `disable-internal-tls` is on or something else serves the pack. While the server uses its own self-signed certificate, they also print a line for [older AutoModpack versions](security#older-automodpack-versions).
-
 Put an address with a port in quotes, like `"play.example.com:25566"`. Both `bootstrap` commands accept `name <server name>` at the end, and `bootstrap install` also accepts `endpoint "<host:port>" <mode>` before it, which sets the download address and its [connection mode](hosting#connection-modes). [Bootstrap files](hosting#bootstrap-files) explains the rest.
 
 ## Config

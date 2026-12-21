@@ -25,17 +25,7 @@ final class CommandHostServices implements HostPinServices {
 	}
 
 	@Override
-	public String legacyPinnedAddress(String address, String certificateFingerprint) {
-		return ServerAddressPin.format(address, certificateFingerprint);
-	}
-
-	@Override
 	public String dnsRecord(String hostname, String signingFingerprint) {
 		return DnsPinResolver.formatSigningRecord(hostname, signingFingerprint);
-	}
-
-	@Override
-	public String legacyDnsRecord(String hostname, String certificateFingerprint) {
-		return DnsPinResolver.formatRecord(hostname, certificateFingerprint);
 	}
 }

@@ -39,8 +39,6 @@ final class HostPresenter {
 	private static final DateTimeFormatter ACTIVITY_PRECISE_CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
 			.withZone(ZoneId.systemDefault());
 	private static final int ACTIVITY_SHOWN_ENTRIES = 5;
-	/** Labels what only AutoModpack rc.8 and older need: they read no Server fingerprint, only the certificate's. */
-	private static final String LEGACY_CLIENTS = "AutoModpack rc.8 and older";
 
 	private final ReplySink sink;
 	private final Function<String, String> quoting;
@@ -186,15 +184,10 @@ final class HostPresenter {
 		}
 	}
 
-	void fingerprint(String signingFingerprint, String legacyCertificateFingerprint) {
+	void fingerprint(String signingFingerprint) {
 		copyable(
 				"Server fingerprint", ReplySink.Tone.WHITE, signingFingerprint, signingFingerprint,
 				ReplySink.Tone.GREEN, false);
-		if (legacyCertificateFingerprint != null) {
-			copyable(
-					LEGACY_CLIENTS, ReplySink.Tone.WHITE, legacyCertificateFingerprint, legacyCertificateFingerprint,
-					ReplySink.Tone.YELLOW, false);
-		}
 		line(
 				"Share a pinned address so players verify without a prompt: /automodpack invite <address>",
 				ReplySink.Tone.GRAY, false);
@@ -204,28 +197,20 @@ final class HostPresenter {
 		line("Usage: /automodpack host fingerprint dns <minecraft-hostname>", ReplySink.Tone.RED, false);
 	}
 
-	void dnsRecords(String record, String legacyRecord) {
+	void dnsRecord(String record) {
 		copyable(
 				"Publish this TXT record in DNS for the Minecraft hostname players use (enable DNSSEC if your provider supports it).",
 				ReplySink.Tone.WHITE, record, record, ReplySink.Tone.GREEN, false);
-		if (legacyRecord != null) {
-			copyable(
-					LEGACY_CLIENTS + " also need this record", ReplySink.Tone.WHITE, legacyRecord, legacyRecord,
-					ReplySink.Tone.YELLOW, false);
-		}
 	}
 
 	void inviteUsage() {
 		line("Usage: /automodpack invite <minecraft-address>", ReplySink.Tone.RED, false);
 	}
 
-	void invite(String pinned, String legacyPinned, String address) {
+	void invite(String pinned, String address) {
 		copyable("Pinned AutoModpack join address", ReplySink.Tone.WHITE, pinned, pinned, ReplySink.Tone.GREEN, false);
-		if (legacyPinned != null) {
-			copyable(LEGACY_CLIENTS, ReplySink.Tone.WHITE, legacyPinned, legacyPinned, ReplySink.Tone.YELLOW, false);
-		}
 		copyable(
-				"Plain Minecraft address (vanilla and older clients)", ReplySink.Tone.WHITE, address, address,
+				"Plain Minecraft address (players without AutoModpack)", ReplySink.Tone.WHITE, address, address,
 				ReplySink.Tone.YELLOW, false);
 		line(
 				"Pin bootstrap file (no secret, safe to share): /automodpack host bootstrap pin "

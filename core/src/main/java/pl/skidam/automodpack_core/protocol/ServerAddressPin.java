@@ -71,22 +71,13 @@ public final class ServerAddressPin {
 		return parsed.isMalformed() ? rawAddress : parsed.address();
 	}
 
-	/** The address pinned to a certificate fingerprint ({@code #amp1=}), the only suffix AutoModpack rc.8 and older read. */
-	public static String format(String address, String fingerprint) {
-		return format(address, CERTIFICATE_KEY, fingerprint);
-	}
-
 	/** The address pinned to a Server fingerprint ({@code #amp2=}). */
 	public static String formatSigning(String address, String signingFingerprint) {
-		return format(address, SIGNING_KEY, signingFingerprint);
-	}
-
-	private static String format(String address, String key, String fingerprint) {
 		if (address == null || address.isBlank()) throw new IllegalArgumentException("Minecraft address is invalid");
 		Parsed parsed = parse(address.trim());
 		if (parsed.isMalformed() || parsed.hasPin()) {
 			throw new IllegalArgumentException("Minecraft address already contains AutoModpack metadata");
 		}
-		return address.trim() + "#" + key + "=" + NetUtils.normalizeFingerprint(fingerprint);
+		return address.trim() + "#" + SIGNING_KEY + "=" + NetUtils.normalizeFingerprint(signingFingerprint);
 	}
 }

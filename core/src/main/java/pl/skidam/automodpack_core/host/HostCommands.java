@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.host;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
-import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
@@ -24,7 +23,6 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.StoragePaths;
@@ -117,18 +115,7 @@ public final class HostCommands {
 	}
 
 	public int fingerprint() {
-		async("Fingerprint", () -> {
-			String signing = Hosting.server().signingFingerprint();
-			String legacy = null;
-			String legacyError = null;
-			try {
-				legacy = legacyCertificateFingerprint();
-			} catch (IllegalArgumentException e) {
-				legacyError = e.getMessage();
-			}
-			presenter.fingerprint(signing, legacy);
-			if (legacyError != null) presenter.error(legacyError);
-		});
+		async("Fingerprint", () -> presenter.fingerprint(Hosting.server().signingFingerprint()));
 		return SUCCESS;
 	}
 
@@ -140,10 +127,7 @@ public final class HostCommands {
 	public int fingerprintDns(String hostname) {
 		async("DNS record", () -> {
 			try {
-				String legacy = legacyCertificateFingerprint();
-				presenter.dnsRecords(
-						pins.dnsRecord(hostname, Hosting.server().signingFingerprint()),
-						legacy == null ? null : pins.legacyDnsRecord(hostname, legacy));
+				presenter.dnsRecord(pins.dnsRecord(hostname, Hosting.server().signingFingerprint()));
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
 			}
@@ -167,30 +151,12 @@ public final class HostCommands {
 		String address = AddressHelpers.formatAddress(origin);
 		async("Invite", () -> {
 			try {
-				String legacy = legacyCertificateFingerprint();
-				presenter.invite(
-						pins.pinnedAddress(address, Hosting.server().signingFingerprint()),
-						legacy == null ? null : pins.legacyPinnedAddress(address, legacy), address);
+				presenter.invite(pins.pinnedAddress(address, Hosting.server().signingFingerprint()), address);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
 			}
 		});
 		return SUCCESS;
-	}
-
-	/**
-	 * The certificate fingerprint AutoModpack rc.8 and older pin, which read neither the Server fingerprint nor its
-	 * {@code #amp2=} and {@code v=amp2} forms. Only this host's own self-signed certificate needs one; null for a CA
-	 * chain, a certificate terminated in front of this host, or an external endpoint.
-	 */
-	private static String legacyCertificateFingerprint() {
-		NettyServer server = Hosting.server();
-		if (!terminatesTls(server)) return null;
-		X509Certificate[] chain = server.certificateChain();
-		if (chain == null) {
-			throw new IllegalArgumentException("The host certificate is unavailable; start the AutoModpack host first");
-		}
-		return NetUtils.isSelfSigned(chain) ? server.getCertificateFingerprint() : null;
 	}
 
 	/** Whether players meet this host's own certificate, which its signed head then names. */

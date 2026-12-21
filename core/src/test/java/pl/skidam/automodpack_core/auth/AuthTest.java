@@ -103,10 +103,7 @@ class AuthTest {
 				DnsPinResolver.parseTxtRecords(List.of("google-site-verification=example", "v=amp1;fp=" + FP_A), true)
 						.result());
 		assertEquals(FP_A, pin.fingerprint());
-		assertEquals(
-				"_automodpack.play.example.com. IN TXT \"v=amp1;fp=" + FP_A + "\"",
-				DnsPinResolver.formatRecord("Play.Example.COM.", FP_A));
-		assertThrows(IllegalArgumentException.class, () -> DnsPinResolver.formatRecord("192.0.2.1", FP_A));
+		assertThrows(IllegalArgumentException.class, () -> DnsPinResolver.formatSigningRecord("192.0.2.1", FP_A));
 		String signing = DnsPinResolver.formatSigningRecord("Play.Example.COM.", FP_B);
 		assertEquals("_automodpack.play.example.com. IN TXT \"v=amp2;fp=" + FP_B + "\"", signing);
 		assertEquals(
@@ -740,13 +737,13 @@ class AuthTest {
 	@Test
 	void parsesAndFormatsPinnedAddresses() {
 		String fingerprint = "ab".repeat(32);
-		String pinned = ServerAddressPin.format("play.example.com:25565", fingerprint.toUpperCase(Locale.ROOT));
-		assertEquals("play.example.com:25565#amp1=" + fingerprint, pinned);
+		String pinned = "play.example.com:25565#amp1=" + fingerprint.toUpperCase(Locale.ROOT);
 		var parsed = ServerAddressPin.parse(pinned);
 		assertEquals("play.example.com:25565", parsed.address());
 		assertEquals(fingerprint, parsed.fingerprint());
 		assertFalse(parsed.isMalformed());
-		String signingPinned = ServerAddressPin.formatSigning("play.example.com:25565", fingerprint);
+		String signingPinned = ServerAddressPin
+				.formatSigning("play.example.com:25565", fingerprint.toUpperCase(Locale.ROOT));
 		assertEquals("play.example.com:25565#amp2=" + fingerprint, signingPinned);
 		assertEquals(fingerprint, ServerAddressPin.parse(signingPinned).signingFingerprint());
 		assertNull(ServerAddressPin.parse(signingPinned).fingerprint());
@@ -772,7 +769,9 @@ class AuthTest {
 		String last = "play.example.com:25565#othermod1=value#amp1=" + fingerprint;
 		assertEquals("play.example.com:25565#othermod1=value", ServerAddressPin.lenientAddress(first));
 		assertEquals("play.example.com:25565#othermod1=value", ServerAddressPin.lenientAddress(last));
-		assertEquals(last, ServerAddressPin.format("play.example.com:25565#othermod1=value", fingerprint));
+		assertEquals(
+				"play.example.com:25565#othermod1=value#amp2=" + fingerprint,
+				ServerAddressPin.formatSigning("play.example.com:25565#othermod1=value", fingerprint));
 		for (String malformed : List.of(
 				"#amp1=" + fingerprint, "play.example.com#amp1=abc",
 				"play.example.com#amp1=" + fingerprint + "#amp1=" + fingerprint,
