@@ -117,7 +117,8 @@ class LaunchSyncTest {
 	}
 
 	@AfterEach
-	void restoreEnvironment() {
+	void restoreEnvironment() throws Exception {
+		ClientScenario.awaitSessions();
 		ScreenManager.install(new ScreenService() {
 		});
 		LoaderServices.installLiveMods(null);

@@ -84,7 +84,8 @@ class JoinSessionTest {
 	}
 
 	@AfterEach
-	void tearDown() {
+	void tearDown() throws Exception {
+		ClientScenario.awaitSessions();
 		TestEnvironment.restore(previousEnvironment);
 	}
 

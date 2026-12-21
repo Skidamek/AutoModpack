@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -9,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.TestEnvironment;
@@ -47,6 +50,19 @@ final class ClientScenario {
 	static ClientScenario open(Path root) throws Exception {
 		ClientStorage storage = TestDataRoot.openWithMods(root.resolve("game"), root.resolve("data"));
 		return new ClientScenario(root, storage, TestEnvironment.noopLoader());
+	}
+
+	/**
+	 * Waits out every session's background work. A session shows its last screen before it closes and saves its caches, so
+	 * a test that stops at the screen would delete its directories under those writes, which Windows refuses.
+	 */
+	static void awaitSessions() throws InterruptedException {
+		ThreadPoolExecutor sessions = (ThreadPoolExecutor) PackSession.executor();
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+		while (sessions.getActiveCount() > 0) {
+			assertTrue(System.nanoTime() < deadline, "a modpack session is still working");
+			Thread.sleep(5);
+		}
 	}
 
 	SelectedModpackTarget apply(SelectedModpackTarget target) throws Exception {

@@ -31,6 +31,7 @@ import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -77,6 +78,11 @@ class ReviewTest {
 	@AfterAll
 	static void restoreEnvironment() {
 		TestEnvironment.restore(previousEnvironment);
+	}
+
+	@AfterEach
+	void awaitSessions() throws Exception {
+		ClientScenario.awaitSessions();
 	}
 
 	private record World(
