@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..bridge import AUTOTEST_DIR, BridgeClient, Selector, select_elements
 from ..harness import TestCase
-from ..mod_fixtures import pack_metadata_for
+from ..mod_fixtures import pack_metadata_for, write_valid_mod_fixture
 from . import (
     UPDATE_JOURNAL_REL,
     accept_certificate_and_confirm,
@@ -229,6 +229,24 @@ def drift_repair(case: TestCase) -> None:
         client.stop(force=False)
 
 
+_BOOTSTRAP_ENTRY = "overrides/automodpack/automodpack-bootstrap.json"
+
+
+def _write_install_bootstrap(case: TestCase, client) -> Path:
+    """Give the client the running server's install bootstrap, and return the folder with the launcher packs it came from."""
+    address = f"{case.server.host}:{case.server.game_port}"
+    assert case.server.rcon(f'automodpack host bootstrap install "{address}" name Starter').returncode == 0
+    exports = case.server.server_dir / "automodpack" / "exports"
+    # The CurseForge zip is written last, so once it exists both packs are complete.
+    deadline = time.monotonic() + 60.0
+    while not (exports / "Starter-install.zip").exists():
+        assert time.monotonic() < deadline, "the bootstrap command wrote no launcher packs"
+        time.sleep(0.25)
+    with zipfile.ZipFile(exports / "Starter-install.mrpack") as mrpack:
+        client.write_game_file("automodpack/automodpack-bootstrap.json", mrpack.read(_BOOTSTRAP_ENTRY))
+    return exports
+
+
 @scenario(
     "preload-first-install",
     description="A trusted bootstrap installs at launch before mods load; the target mod is present in the world",
@@ -247,22 +265,13 @@ def preload_first_install(case: TestCase) -> None:
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
         rcon_generate(case)
         wait_for_tls_fingerprint(case)
-        address = f"{case.server.host}:{case.server.game_port}"
-        assert case.server.rcon(f'automodpack host bootstrap install "{address}" name Starter').returncode == 0
-        exports = case.server.server_dir / "automodpack" / "exports"
         client = case.client("default")
-        # The CurseForge zip is written last, so once it exists both packs are complete.
-        deadline = time.monotonic() + 60.0
-        while not (exports / "Starter-install.zip").exists():
-            assert time.monotonic() < deadline, "the bootstrap command wrote no launcher packs"
-            time.sleep(0.25)
-        bootstrap_entry = "overrides/automodpack/automodpack-bootstrap.json"
+        exports = _write_install_bootstrap(case, client)
         with zipfile.ZipFile(exports / "Starter-install.mrpack") as mrpack, zipfile.ZipFile(exports / "Starter-install.zip") as curseforge:
-            assert mrpack.read(bootstrap_entry) == curseforge.read(bootstrap_entry)
+            assert mrpack.read(_BOOTSTRAP_ENTRY) == curseforge.read(_BOOTSTRAP_ENTRY)
             [server_jar] = (case.server.server_dir / "mods").glob("automodpack-*.jar")
             [packed_jar] = [name for name in curseforge.namelist() if name.startswith("overrides/mods/")]
             assert curseforge.read(packed_jar) == server_jar.read_bytes(), "the pack must ship the server's own AutoModpack"
-            client.write_game_file("automodpack/automodpack-bootstrap.json", mrpack.read(bootstrap_entry))
 
     with case.step("launch a fresh client so the bootstrap installs before mods load"):
         bridge, completed_logs = start_through_restart(case, client)
@@ -287,6 +296,39 @@ def preload_first_install(case: TestCase) -> None:
         bridge, _ = start_through_restart(case, client)
         assert client.read_game_file(marker_rel) == "preload-v2\n"
         bridge.wait_until(lambda g: any(toast["title"] == updated for toast in g["toasts"]), timeout=10.0, desc="launch update toast")
+        client.stop(force=False)
+
+
+@scenario(
+    "preload-loader-config",
+    description="A NeoForge dependency override merged into fml.toml at launch already counts for the mod installed in that launch",
+    groups=("characterize",),
+    loaders=("neoforge",),
+)
+def preload_loader_config(case: TestCase) -> None:
+    fml_rel = "config/fml.toml"
+    mod_id = "amp_override_fx"
+    pack_dir = "automodpack/host-modpack/main"
+
+    with case.step("publish a client mod that only loads with the dependency override shipped beside it"):
+        case.configure_server(connection_mode="HOLEPUNCH", overrides={"modpack": {"merge": [fml_rel]}})
+        fixture = {"modId": mod_id, "version": "1.0.0", "marker": "v1", "neoforgeIncompatible": ["minecraft"]}
+        write_valid_mod_fixture(case.server.server_dir / pack_dir / "mods" / "amp-override-mod.jar", fixture, case.target.minecraft)
+        case.stage_server_file(f"{pack_dir}/{fml_rel}", f'[dependencyOverrides]\n{mod_id} = ["-minecraft"]\n')
+        case.server.start()
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        rcon_generate(case)
+        wait_for_tls_fingerprint(case)
+        client = case.client("default")
+        _write_install_bootstrap(case, client)
+
+    with case.step("install at launch and reach the title screen in the same launch"):
+        client.start(fast_timers=case.fast_timers)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.wait_screen("TitleScreen", timeout=30.0)
+        assert "Launch apply completed" in client.game_log(), "the pack was not installed during this launch"
+        assert mod_id in client.read_game_file(fml_rel), "the dependency override was not merged"
+        assert "earlyWindowControl = false" in client.read_game_file(fml_rel), "the merge lost the player's own setting"
         client.stop(force=False)
 
 

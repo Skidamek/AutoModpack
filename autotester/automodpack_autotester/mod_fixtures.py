@@ -58,7 +58,8 @@ def valid_mod_jar_bytes(fixture: dict, minecraft_version: str = DEFAULT_MINECRAF
     ``fixture["depends"]`` lists extra hard Fabric dependency mod ids (declared in
     fabric.mod.json only, like the built-in minecraft dependency). ``fixture["nested"]``
     lists child fixture mappings whose valid mod jars are written under META-INF/jars/,
-    so fabric-loader's jar-in-jar discovery accepts them.
+    so fabric-loader's jar-in-jar discovery accepts them. ``fixture["neoforgeIncompatible"]``
+    lists mod ids NeoForge must refuse to load this mod with.
     """
     if not isinstance(fixture, dict):
         raise ValueError("mod fixture must be a mapping")
@@ -101,9 +102,12 @@ version = "{version}"
 displayName = "AutoModpack autotest fixture"
 description = "Harmless metadata-only release-gate fixture"
 '''.encode("utf-8")
+    incompatible = "".join(
+        f'\n[[dependencies.{mod_id}]]\nmodId = "{other}"\ntype = "incompatible"\n' for other in fixture.get("neoforgeIncompatible") or []
+    )
     entries = {
         "META-INF/mods.toml": loader_metadata("lowcodefml"),
-        "META-INF/neoforge.mods.toml": loader_metadata("lowcodefml"),
+        "META-INF/neoforge.mods.toml": loader_metadata("lowcodefml") + incompatible.encode("utf-8"),
         "data/automodpack-autotest-fixture.txt": marker.encode("utf-8"),
         "fabric.mod.json": (json.dumps(fabric, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"),
         "pack.mcmeta": (json.dumps(pack, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"),

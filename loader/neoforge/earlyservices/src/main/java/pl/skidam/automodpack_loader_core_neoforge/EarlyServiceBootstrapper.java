@@ -17,6 +17,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.loading.FMLConfig;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.VersionInfo;
 import net.neoforged.fml.loading.progress.ProgressMeter;
@@ -88,6 +89,8 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 		try (StartupProgress ignored = StartupProgress.open()) {
 			new Preload(new LoaderManager(), new ModpackLoader());
 		}
+		// FML read its config before this hook, and the update may have changed it. FML 4-9 read it again themselves.
+		FMLConfig.load();
 
 		try {
 			if (!Environment.current().isClient()) return;
