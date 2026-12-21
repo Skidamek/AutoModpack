@@ -172,13 +172,16 @@ class ChangeTextTest {
 	}
 
 	@Test
-	void sourceFilterSeparatesPublishedOccurrencesFromUnreferencedJars() {
+	void sourceFilterSeparatesPublishedFilesFromModsAndPacksWithoutASource() {
 		ChangeSet changes = ChangeSet.of(
 				List.of(
 						change(
 								"mods/published.jar", ChangeSet.Kind.PRESERVED, "mod",
 								List.of("https://modrinth.com/mod/example")),
 						change("mods/custom.jar", ChangeSet.Kind.PRESERVED, "mod", List.of()),
+						change("resourcepacks/custom.zip", ChangeSet.Kind.PRESERVED, "resourcepack", List.of()),
+						change("shaderpacks/custom.zip", ChangeSet.Kind.PRESERVED, "shader", List.of()),
+						change("shaderpacks/custom.zip.txt", ChangeSet.Kind.PRESERVED, "shader", List.of()),
 						change("config/kept.cfg", ChangeSet.Kind.PRESERVED, "config", List.of())));
 		assertEquals(
 				List.of("mods/published.jar"),
@@ -187,7 +190,7 @@ class ChangeTextTest {
 								changes, ChangeBrowserProjection.Mode.LIST,
 								new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.TRUE))));
 		assertEquals(
-				List.of("mods/custom.jar"),
+				List.of("mods/custom.jar", "resourcepacks/custom.zip", "shaderpacks/custom.zip"),
 				paths(
 						ChangeBrowserProjection.project(
 								changes, ChangeBrowserProjection.Mode.LIST,

@@ -13,8 +13,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
-import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
 
 /**
  * Pure projections of a canonical {@link ChangeSet} for file browsers. A tree folder counts its descendant logical
@@ -103,7 +103,7 @@ public final class ChangeBrowserProjection {
 		TREE, LIST
 	}
 
-	/** A query shared by tree and list projections. Empty sets mean no restriction; {@code source} is {@code null} for no restriction, TRUE for occurrences with references, FALSE for unreferenced jars. */
+	/** A query shared by tree and list projections. Empty sets mean no restriction; {@code source} is {@code null} for no restriction, TRUE for occurrences with references, FALSE for mods, resource packs and shader packs without one. */
 	public record Filter(String search, Set<String> contentKinds, Set<String> featureIds, Boolean source) {
 		public Filter {
 			search = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
@@ -128,7 +128,8 @@ public final class ChangeBrowserProjection {
 			return (contentKinds.isEmpty() || contentKinds.contains(occurrence.contentKind()))
 					&& (featureIds.isEmpty() || occurrence.featureIds().stream().anyMatch(featureIds::contains))
 					&& (source == null || (source ? !occurrence.references().isEmpty()
-							: occurrence.references().isEmpty() && JarUtils.hasJarExtension(occurrence.logicalPath())));
+							: occurrence.references().isEmpty()
+									&& ModpackContentType.isPublishable(occurrence.logicalPath())));
 		}
 
 		private boolean matchesSearch(ChangeSet.Occurrence occurrence) {

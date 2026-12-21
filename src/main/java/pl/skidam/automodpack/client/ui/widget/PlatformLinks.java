@@ -82,7 +82,7 @@ public final class PlatformLinks {
 
 	/** The tooltip of the badge under the pointer, or null when no badge is hovered. */
 	public Component hoveredTooltip(int mouseX, int mouseY) {
-		if (overNotFound(mouseX, mouseY)) return VersionedText.text("automodpack.browser.source.custom");
+		if (overNotFound(mouseX, mouseY)) return VersionedText.text("automodpack.browser.source.none");
 		for (Chip chip : chips) {
 			if (chip.isMouseOver(mouseX, mouseY)) return chip.tooltip;
 		}

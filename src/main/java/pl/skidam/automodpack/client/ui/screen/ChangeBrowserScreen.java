@@ -29,6 +29,7 @@ import net.minecraft.network.chat.MutableComponent;
 import pl.skidam.automodpack.client.ui.MarkdownText;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ChangeBrowserWidget;
@@ -220,8 +221,8 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		this.groupDropdown = filterAt.apply(first + 1);
 		this.sourceDropdown = filterAt.apply(first + 2);
 		refreshDropdowns();
+		setTooltip(sourceDropdown, VersionedText.text("automodpack.browser.sourceTooltip"));
 		rebuildBrowser();
-		refreshPane();
 	}
 
 	/**
@@ -338,7 +339,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	}
 
 	private static String sourceLabelKey(boolean published) {
-		return published ? "automodpack.browser.source.published" : "automodpack.browser.source.custom";
+		return published ? "automodpack.browser.source.published" : "automodpack.browser.source.none";
 	}
 
 	private <T> void fillFilter(
@@ -407,6 +408,8 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				browserTop, browserBottom);
 		this.addRenderableWidget(this.browser);
 		this.browser.selectPath(selectedPath);
+		// A filter or a collapsed folder can hide the selected file, so its hash and actions follow the new list.
+		refreshPane();
 	}
 
 	/** The totals line under the browser, computed from the cached projection whenever the projection changes. */
@@ -424,8 +427,10 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			summary += " · " + UiFormat.plural(currentProjection.effects().size(), "automodpack.browser.effectsSummary")
 					.getString();
 		}
-		long custom = currentProjection.files().stream().filter(ChangeBrowserScreen::isUnreferencedJar).count();
-		if (custom > 0) summary += " · " + UiFormat.plural(custom, "automodpack.browser.customSummary").getString();
+		long noSource = currentProjection.files().stream().filter(ChangeBrowserScreen::isUnreferencedJar).count();
+		if (noSource > 0) {
+			summary += " · " + UiFormat.plural(noSource, "automodpack.browser.noSourceSummary").getString();
+		}
 		if (downloadBytes > 0) {
 			summary += " · "
 					+ VersionedText.str("automodpack.browser.downloadCost", UiFormat.formatSize(downloadBytes));
@@ -511,7 +516,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
 			this.browser.restoreScrollAmount(scrollAmount);
 			if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
-			refreshPane();
 		}, error -> {
 			LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
 			referencesResolved = true;
@@ -580,6 +584,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 					this.width / 2, browserTop + 24, TextColors.WHITE);
 		}
 		ChangeBrowserProjection.FileRow selected = selectedFile();
+		if (hashLink != null) VersionedControl.setVisible(hashLink, selected != null);
 		if (selected == null) {
 			String hint = VersionedText.str("automodpack.browser.selectHint");
 			String line = summaryText == null || summaryText.isEmpty() ? hint : summaryText + " · " + hint;

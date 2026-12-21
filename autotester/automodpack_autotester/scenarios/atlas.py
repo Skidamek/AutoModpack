@@ -36,8 +36,7 @@ def _shoot_scrolled(bridge: BridgeClient, screen: str, over: str) -> None:
     line = select_elements(bridge.gui(), Selector(text=over))
     assert line, f"{screen}: no visible line {over!r} to scroll over"
     bridge.scroll(-1000.0, element_id=line[0]["id"])
-    time.sleep(0.25)
-    bridge.screenshot(f"{screen}-scrolled__{atlas.DEFAULT_SIZE[0]}x{atlas.DEFAULT_SIZE[1]}")
+    _shoot_once(bridge, f"{screen}-scrolled")
 
 
 def _shoot(bridge: BridgeClient, screen: str, *, clean: bool = True) -> None:
@@ -45,6 +44,24 @@ def _shoot(bridge: BridgeClient, screen: str, *, clean: bool = True) -> None:
         bridge.assert_layout_clean()
     time.sleep(0.25)
     atlas.capture(bridge, screen)
+
+
+def _check_hash_follows_selection(bridge: BridgeClient) -> None:
+    """The selected file's hash leaves the screen under an open menu and once a filter hides the file."""
+    sha1 = Selector(role="button", text="sha1 ")
+    assert select_elements(bridge.gui(), sha1), "a selected file must show its hash"
+    bridge.click(Selector(role="button", key="automodpack.browser.contentFilter", enabled=True), timeout=15.0)
+    bridge.wait_until(lambda g: not select_elements(g, sha1), timeout=5.0, desc="an open menu hides the hash")
+    _shoot_once(bridge, "browser-menu-open")
+    bridge.click(Selector(role="other", text="Config"), timeout=15.0)
+    bridge.wait_until(lambda g: not select_elements(g, Selector(role="other", text="mods/sodium")), timeout=5.0, desc="the filter hides the selected mod")
+    assert not select_elements(bridge.gui(), sha1), "a filtered-out file must not leave its hash behind"
+    _shoot_once(bridge, "browser-filtered")
+
+
+def _shoot_once(bridge: BridgeClient, screen: str) -> None:
+    time.sleep(0.25)
+    bridge.screenshot(f"{screen}__{atlas.DEFAULT_SIZE[0]}x{atlas.DEFAULT_SIZE[1]}")
 
 
 # Markdown patch notes, long enough (about 80 lines) to wrap and to scroll every surface that shows them.
@@ -181,6 +198,7 @@ def atlas_fixtures(case: TestCase) -> None:
                 if fixture.startswith("browser."):
                     bridge.click(Selector(role="other", text="mods/sodium"), timeout=15.0)
                     _shoot(bridge, fixture.replace(".", "-") + "-selected")
+                    _check_hash_follows_selection(bridge)
     finally:
         atlas.collect(client.game_dir, case.target.id)
         client.stop(force=True)

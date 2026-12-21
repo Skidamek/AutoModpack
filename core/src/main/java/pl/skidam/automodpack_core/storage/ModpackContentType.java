@@ -1,5 +1,7 @@
 package pl.skidam.automodpack_core.storage;
 
+import java.util.Locale;
+
 import pl.skidam.automodpack_core.fs.JarUtils;
 
 /** Local labels derived from a logical path. The pack does not persist these. */
@@ -25,6 +27,12 @@ public final class ModpackContentType {
 		if (JarUtils.hasJarExtension(path)) return true;
 		String kind = kindForPath(path);
 		return SHADER.equals(kind) || RESOURCEPACK.equals(kind);
+	}
+
+	/** A file Modrinth or CurseForge could list: a jar, or a zipped resource or shader pack rather than its loose files. */
+	public static boolean isPublishable(String path) {
+		return needsPlatformLookup(path)
+				&& (JarUtils.hasJarExtension(path) || path.toLowerCase(Locale.ROOT).endsWith(".zip"));
 	}
 
 	/** Modrinth project-page segment for a looked-up file. */
