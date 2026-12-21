@@ -15,7 +15,6 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import pl.skidam.automodpack_core.config.merge.ConfigMerger;
-import pl.skidam.automodpack_core.config.merge.MergeFormat;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -108,64 +107,39 @@ public final class ClientMergeResolver {
 		Map<String, Set<String>> removals = new LinkedHashMap<>();
 		boolean switchingPack = installedPackId != null && !installedPackId.equals(targetPackId);
 
-		// 1. Revert paths from the installed pack that are leaving (pack switch, group disabled, or server retired merge).
-		Map<String, byte[]> revertedLive = new LinkedHashMap<>();
-		if (installedPackId != null && !installedReceipts.isEmpty()) {
-			for (var entry : installedReceipts.entrySet()) {
-				String path = entry.getKey();
-				if (!switchingPack && targetMergeItems.containsKey(path)) continue;
-				MergeFormat format = MergeFormat.forPath(path);
-				if (format == null) continue;
-				byte[] live = readLiveBytes(storage, path);
-				ConfigMerger.RevertResult reverted = ConfigMerger.revert(format, live, entry.getValue());
-				removals.computeIfAbsent(installedPackId, k -> new LinkedHashSet<>()).add(path);
-				if (targetMergeItems.containsKey(path)) {
-					// Switching packs and the new pack ALSO merges this same path: chain the revert into the new pack's apply!
-					revertedLive.put(path, reverted.deleteFile() ? null : reverted.revertedBytes());
-				} else if (reverted.deleteFile()) {
-					edits.put(path, ResolvedEdit.delete());
-				} else if (reverted.changed()) {
-					edits.put(path, resolvedInstall(reverted.revertedBytes()));
-				} else {
-					edits.put(path, ResolvedEdit.NOOP);
-				}
-			}
+		// 1. Take out what is leaving: another pack's merges, a disabled group's file, or a file the server stopped merging.
+		Map<String, byte[]> reverted = new LinkedHashMap<>();
+		for (var entry : installedReceipts.entrySet()) {
+			String path = entry.getKey();
+			boolean stillMerged = targetMergeItems.containsKey(path);
+			if (!switchingPack && stillMerged) continue;
+			byte[] live = readLiveBytes(storage, path);
+			byte[] result = ConfigMerger.revert(path, live, entry.getValue());
+			removals.computeIfAbsent(installedPackId, k -> new LinkedHashSet<>()).add(path);
+			if (stillMerged) reverted.put(path, result);
+			else edits.put(path, edit(live, result));
 		}
 
-		// 2. Apply target merge items.
+		// 2. Merge what the target ships.
 		for (var entry : targetMergeItems.entrySet()) {
 			String path = entry.getKey();
 			ModpackJsons.ModpackContentFields.ModpackContentItem item = entry.getValue();
-			MergeFormat format = MergeFormat.forPath(path);
-			if (format == null) continue;
-
 			List<ConfigMerger.Layer> layers = readPatchLayers(storage, item);
 			if (layers == null) {
 				// One or more patch objects are not in CAS yet (pre-acquisition preview or verdict check).
 				edits.put(path, ResolvedEdit.install(item.sha1, item.size));
 				continue;
 			}
-			byte[] live = revertedLive.containsKey(path) ? revertedLive.get(path) : readLiveBytes(storage, path);
+			byte[] live = readLiveBytes(storage, path);
 			MergeReceipt prior = switchingPack ? null : targetReceipts.get(path);
-			ConfigMerger.ApplyResult applied = ConfigMerger.apply(format, live, layers, prior);
-
-			if (applied.nextReceipt() != null && !applied.nextReceipt().isEmpty()) {
-				puts.computeIfAbsent(targetPackId, k -> new LinkedHashMap<>()).put(path, applied.nextReceipt());
+			ConfigMerger.Merged merged = ConfigMerger
+					.apply(path, reverted.containsKey(path) ? reverted.get(path) : live, layers, prior);
+			if (merged.receipt() != null && !merged.receipt().isEmpty()) {
+				puts.computeIfAbsent(targetPackId, k -> new LinkedHashMap<>()).put(path, merged.receipt());
 			} else if (prior != null) {
 				removals.computeIfAbsent(targetPackId, k -> new LinkedHashSet<>()).add(path);
 			}
-
-			boolean differsFromDisk = applied.changed() || revertedLive.containsKey(path);
-			if (differsFromDisk) {
-				byte[] diskBytes = readLiveBytes(storage, path);
-				if (diskBytes != null && Arrays.equals(diskBytes, applied.mergedBytes())) {
-					edits.put(path, ResolvedEdit.NOOP);
-				} else {
-					edits.put(path, resolvedInstall(applied.mergedBytes()));
-				}
-			} else {
-				edits.put(path, ResolvedEdit.NOOP);
-			}
+			edits.put(path, edit(live, merged.bytes()));
 		}
 
 		return new Resolution(edits, puts, removals);
@@ -185,18 +159,9 @@ public final class ClientMergeResolver {
 		Map<String, Set<String>> removals = new LinkedHashMap<>();
 		for (var entry : receipts.entrySet()) {
 			String path = entry.getKey();
-			MergeFormat format = MergeFormat.forPath(path);
-			removals.computeIfAbsent(packId, k -> new LinkedHashSet<>()).add(path);
-			if (format == null) continue;
 			byte[] live = readLiveBytes(storage, path);
-			ConfigMerger.RevertResult reverted = ConfigMerger.revert(format, live, entry.getValue());
-			if (reverted.deleteFile()) {
-				edits.put(path, ResolvedEdit.delete());
-			} else if (reverted.changed()) {
-				edits.put(path, resolvedInstall(reverted.revertedBytes()));
-			} else {
-				edits.put(path, ResolvedEdit.NOOP);
-			}
+			edits.put(path, edit(live, ConfigMerger.revert(path, live, entry.getValue())));
+			removals.computeIfAbsent(packId, k -> new LinkedHashSet<>()).add(path);
 		}
 		return new Resolution(edits, Map.of(), removals);
 	}
@@ -231,7 +196,9 @@ public final class ClientMergeResolver {
 		return Files.readAllBytes(live);
 	}
 
-	private static ResolvedEdit resolvedInstall(byte[] bytes) {
-		return ResolvedEdit.install(HashUtils.sha1(bytes), bytes);
+	/** Returns what turns {@code live} into {@code wanted}, where null stands for no file. */
+	private static ResolvedEdit edit(byte[] live, byte[] wanted) {
+		if (Arrays.equals(live, wanted)) return ResolvedEdit.NOOP;
+		return wanted == null ? ResolvedEdit.delete() : ResolvedEdit.install(HashUtils.sha1(wanted), wanted);
 	}
 }

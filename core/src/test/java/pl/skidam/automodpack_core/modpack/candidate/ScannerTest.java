@@ -148,6 +148,37 @@ class ScannerTest {
 	}
 
 	@Test
+	void mergeFilesThatCannotBeMergedStopTheScanAndLeaveNothingStaged() throws Exception {
+		Path server = Files.createDirectories(tempDir.resolve("server"));
+		Path groups = tempDir.resolve("groups");
+		Path main = Files.createDirectories(groups.resolve("main/config")).resolve("mod.conf");
+		Path extra = Files.createDirectories(groups.resolve("extra/config")).resolve("mod.conf");
+		Map<String, ServerConfigJsons.GroupDeclaration> declarations = new LinkedHashMap<>();
+		for (String id : List.of("main", "extra")) {
+			ServerConfigJsons.GroupDeclaration declaration = group();
+			declaration.merge = Set.of("config/**");
+			declarations.put(id, declaration);
+		}
+
+		Files.writeString(main, "{\"fov\": 70}", StandardCharsets.UTF_8);
+		Files.writeString(extra, "{\"gamma\": 1}", StandardCharsets.UTF_8);
+		ModpackCandidate mergeable = scan(server, groups, declarations);
+		assertTrue(mergeable.manifest().groups().get("extra").files().get("config/mod.conf").merge());
+		for (StagedObject object : mergeable.objects().values()) object.delete();
+
+		Files.writeString(extra, "gamma=1\n", StandardCharsets.UTF_8);
+		String together = assertThrows(CandidateBuildException.class, () -> scan(server, groups, declarations))
+				.getMessage();
+		assertTrue(together.contains("main, extra") && together.contains("config/mod.conf"), together);
+
+		Files.writeString(extra, "just some prose\n", StandardCharsets.UTF_8);
+		String alone = assertThrows(CandidateBuildException.class, () -> scan(server, groups, declarations))
+				.getMessage();
+		assertTrue(alone.contains("'extra'") && alone.contains("config/mod.conf"), alone);
+		assertStagingEmpty(tempDir.resolve("staging"));
+	}
+
+	@Test
 	void synchronizedRulesCannotScanOutsideTheServerRoot() throws Exception {
 		Path server = Files.createDirectories(tempDir.resolve("server"));
 		Path groups = Files.createDirectories(tempDir.resolve("groups"));

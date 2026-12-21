@@ -33,7 +33,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
-import pl.skidam.automodpack_core.config.merge.MergeFormat;
+import pl.skidam.automodpack_core.config.merge.ConfigMerger;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.loader.JarFacts;
@@ -241,6 +241,7 @@ public final class ModpackCandidateScanner {
 		Map<String, StagedObject> objects = new TreeMap<>();
 		List<ExcludedCandidate> exclusions = new ArrayList<>(ruleExclusions);
 		try {
+			requireMergeableTogether(modpack.groups.keySet(), results);
 			for (PathResult result : results) {
 				exclusions.addAll(result.exclusions);
 				if (result.selected == null || result.file == null) continue;
@@ -322,12 +323,16 @@ public final class ModpackCandidateScanner {
 		if (selected != null && file != null) {
 			PathRuleSet.Decision editable = rules.editable(selected.logicalPath());
 			PathRuleSet.Decision merge = rules.merge(selected.logicalPath());
-			if (merge.matched() && !MergeFormat.isSupported(selected.logicalPath())) {
-				deleteStaged(object, selected);
-				throw new CandidateBuildException(
-						"Group '" + rules.groupId() + "' merge rule matched unsupported file format: "
-								+ selected.logicalPath()
-								+ " (supported: options.txt, optionsof.txt, optionsshaders.txt, *.properties, *.json, *.toml)");
+			if (merge.matched()) {
+				try {
+					ConfigMerger.requireMergeable(selected.logicalPath(), List.of(content(selected, object)));
+				} catch (IOException e) {
+					deleteStaged(object, selected);
+					throw new CandidateBuildException(
+							"Group '" + rules.groupId() + "' cannot merge " + selected.logicalPath() + ": "
+									+ e.getMessage() + ". Fix the file, or leave it out of 'merge' to ship it whole",
+							e);
+				}
 			}
 			file = new GroupManifest.GroupFile(
 					file.size(), editable.matched(), merge.matched(), file.sha1(), file.murmur());
@@ -336,6 +341,38 @@ public final class ModpackCandidateScanner {
 				selected, file, object, exclusions, pair.explicit != null ? pair.explicit : pair.synced,
 				snapshot == null ? null : snapshot.facts(),
 				file != null && HashUtils.isSha1(file.sha1()) ? HashUtils.normalizeSha1(file.sha1()) : null, exclusion);
+	}
+
+	/** Refuses merge files that are fine alone but cannot be combined when a player enables all their groups. */
+	private static void requireMergeableTogether(Collection<String> groupIds, List<PathResult> results)
+			throws CandidateBuildException {
+		Map<String, Map<String, PathResult>> merged = new TreeMap<>();
+		for (PathResult result : results) {
+			if (result.selected == null || result.file == null || !result.file.merge()) continue;
+			merged.computeIfAbsent(result.selected.logicalPath(), ignored -> new LinkedHashMap<>())
+					.put(result.selected.groupId(), result);
+		}
+		for (var entry : merged.entrySet()) {
+			if (entry.getValue().size() < 2) continue;
+			List<String> groups = groupIds.stream().filter(entry.getValue()::containsKey).toList();
+			try {
+				List<byte[]> contents = new ArrayList<>();
+				for (String group : groups) {
+					PathResult result = entry.getValue().get(group);
+					contents.add(content(result.selected, result.object));
+				}
+				ConfigMerger.requireMergeable(entry.getKey(), contents);
+			} catch (IOException e) {
+				throw new CandidateBuildException(
+						"Groups " + String.join(", ", groups) + " cannot all merge " + entry.getKey()
+								+ ", because their files do not fit together: " + e.getMessage(),
+						e);
+			}
+		}
+	}
+
+	private static byte[] content(CandidateSource source, StagedObject object) throws IOException {
+		return Files.readAllBytes(object == null ? source.sourcePath() : object.stagedPath());
 	}
 
 	/** A file the host placed in a group folder is the host's choice; only a synced file can be an installed pack's leftover. */

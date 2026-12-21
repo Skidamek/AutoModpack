@@ -1,953 +1,568 @@
 package pl.skidam.automodpack_core.config.merge;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.json.ConfigTools;
-import pl.skidam.cstedit.Comments;
+import pl.skidam.automodpack_core.config.merge.MergeReceipt.ItemList;
+import pl.skidam.automodpack_core.config.merge.MergeReceipt.Setting;
 import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.Document;
-import pl.skidam.cstedit.ParseResult;
+import pl.skidam.cstedit.EditException;
 import pl.skidam.cstedit.Value;
-import pl.skidam.jsonedit.JsonDialect;
-import pl.skidam.jsonedit.JsonDocument;
 import pl.skidam.jsonedit.JsonEdit;
-import pl.skidam.tomledit.TomlDocument;
-import pl.skidam.tomledit.TomlEdit;
 
 /**
- * Pure, deterministic 3-way partial-config merger and reverter for {@link MergeFormat}.
+ * Merges a pack's partial config files into the player's own file and takes them back out.
  *
  * <p>
- * Every format shares one state machine:
- * <ul>
- * <li>Editable keys/list items ({@code editable = true}) apply as defaults; if the player changes or removes a value
- * AutoModpack applied, their edit wins and never snaps back.</li>
- * <li>Enforced keys/list items ({@code editable = false}) are ensured on every sync while leaving every untouched key
- * in the player's file intact.</li>
- * <li>Reverting (or removing a key from the server's merge file) restores the player's pre-pack value for untouched
- * keys and removes only list entries AutoModpack injected.</li>
- * </ul>
+ * Enforced settings and list items return on every sync. Editable ones work as presets, like whole editable files do:
+ * the pack's value is applied when the server first ships it and whenever the server changes it, and in between the
+ * player's edits and removals stay. Reverting gives back the player's own values and removes only what AutoModpack
+ * added. Everything else in the file keeps its exact bytes.
  */
 public final class ConfigMerger {
-	private ConfigMerger() {}
+	private static final Logger LOGGER = LogManager.getLogger(ConfigMerger.class);
+	/** Stands for the player's own items inside a list of a merge file. */
+	private static final Value KEPT_ITEMS = Value.str("...");
+	private static final Pattern NUMBER = Pattern.compile("[+-]?\\d{1,40}(\\.\\d{1,40})?");
 
-	/** One contributing merge file layer and whether its keys are player-overridable. */
-	public record Layer(byte[] patchBytes, boolean editable) {
+	/** One contributing merge file, and whether players may edit what it sets. */
+	public record Layer(byte[] patch, boolean editable) {
 		public Layer {
-			Objects.requireNonNull(patchBytes, "patchBytes");
+			Objects.requireNonNull(patch, "patch");
 		}
 	}
 
-	/** Result of applying merge layers to a live config file. */
-	public record ApplyResult(boolean changed, byte[] mergedBytes, MergeReceipt nextReceipt) {}
+	/** The file's new content and the receipt that goes with it. */
+	public record Merged(byte[] bytes, MergeReceipt receipt) {}
 
-	/** Result of reverting all AutoModpack-managed keys from a live config file. */
-	public record RevertResult(boolean changed, byte[] revertedBytes, boolean deleteFile) {}
+	private final MergeFormat format;
+	private final Document doc;
+	private final MergeReceipt prior;
+	/** True while filling a file that did not exist, where everything in it comes from the pack. */
+	private final boolean fresh;
+	private final MergeReceipt next = new MergeReceipt();
+	/** The data in {@link #doc}, read again after an edit that later steps depend on. */
+	private Value.Obj tree;
 
-	public static ApplyResult apply(
-			MergeFormat format,
-			byte[] liveBytes,
-			List<Layer> layers,
-			MergeReceipt previousReceipt) throws IOException {
-		Objects.requireNonNull(format, "format");
-		Objects.requireNonNull(layers, "layers");
-		boolean fileExisted = liveBytes != null;
-		MergeReceipt prior = previousReceipt == null ? new MergeReceipt() : previousReceipt.copy();
-		if (prior.scalars == null) prior.scalars = new LinkedHashMap<>();
-		if (prior.lists == null) prior.lists = new LinkedHashMap<>();
-
-		FormatDoc doc = openDoc(format, liveBytes, layers);
-		MergedTarget target = composeTarget(doc, layers);
-
-		MergeReceipt next = new MergeReceipt();
-		next.createdFile = previousReceipt != null ? prior.createdFile : !fileExisted;
-		boolean mutated = false;
-
-		// 1. Revert scalar keys that were previously managed by this pack but are no longer in the target.
-		for (var entry : prior.scalars.entrySet()) {
-			String key = entry.getKey();
-			if (target.scalars.containsKey(key)) continue;
-			if (revertScalar(doc, key, entry.getValue())) mutated = true;
-		}
-
-		// 2. Revert list keys that were previously managed by this pack but are no longer in the target.
-		for (var entry : prior.lists.entrySet()) {
-			String key = entry.getKey();
-			if (target.lists.containsKey(key)) continue;
-			if (revertList(doc, key, entry.getValue())) mutated = true;
-		}
-
-		// 3. Apply target scalar keys.
-		for (var entry : target.scalars.entrySet()) {
-			String key = entry.getKey();
-			ScalarTarget desired = entry.getValue();
-			MergeReceipt.ScalarEntry prev = prior.scalars.get(key);
-			String live = doc.getScalar(key);
-			boolean livePresent = live != null;
-
-			if (prev == null) {
-				// First time this pack manages this key.
-				boolean hadPrev = livePresent;
-				String prevVal = live;
-				if (!livePresent || !Objects.equals(live, desired.value)) {
-					doc.setScalar(key, desired.value);
-					mutated = true;
-				}
-				next.scalars.put(key, new MergeReceipt.ScalarEntry(hadPrev, prevVal, desired.value, false));
-			} else if (!desired.editable) {
-				// Enforced: always converge to server's value while keeping the player's original pre-pack value.
-				if (!Objects.equals(live, desired.value)) {
-					doc.setScalar(key, desired.value);
-					mutated = true;
-				}
-				next.scalars
-						.put(key, new MergeReceipt.ScalarEntry(prev.hadPrevious, prev.previous, desired.value, false));
-			} else {
-				// Editable: player edits win.
-				boolean overridden = prev.userOverridden || !Objects.equals(live, prev.applied);
-				if (overridden) {
-					next.scalars.put(
-							key, new MergeReceipt.ScalarEntry(prev.hadPrevious, prev.previous, prev.applied, true));
-				} else {
-					if (!Objects.equals(live, desired.value)) {
-						doc.setScalar(key, desired.value);
-						mutated = true;
-					}
-					next.scalars.put(
-							key, new MergeReceipt.ScalarEntry(prev.hadPrevious, prev.previous, desired.value, false));
-				}
-			}
-		}
-
-		// 4. Apply target list keys.
-		for (var entry : target.lists.entrySet()) {
-			String key = entry.getKey();
-			ListTarget desired = entry.getValue();
-			MergeReceipt.ListEntry prev = prior.lists.get(key);
-			List<String> liveList = doc.getList(key);
-			boolean hadPrev = prev != null ? prev.hadPrevious : liveList != null;
-			List<String> working = liveList == null ? new ArrayList<>() : new ArrayList<>(liveList);
-
-			Set<String> prevApplied = prev == null || prev.applied == null ? Set.of() : prev.applied;
-			Set<String> prevRemoved = prev == null || prev.userRemoved == null ? Set.of() : prev.userRemoved;
-
-			Set<String> nextApplied = new LinkedHashSet<>();
-			Set<String> nextRemoved = new LinkedHashSet<>();
-
-			// Remove items we previously injected that the server no longer requests.
-			for (String item : prevApplied) {
-				if (!desired.contains(item)) {
-					working.remove(item);
-				}
-			}
-
-			// Detect items we previously injected that the player removed while the server still wants them.
-			for (String item : prevApplied) {
-				if (!desired.contains(item)) continue;
-				boolean editableItem = desired.isEditable(item);
-				if (editableItem && !working.contains(item)) {
-					nextRemoved.add(item);
-				}
-			}
-			// Carry forward still-relevant user removals for editable items.
-			for (String item : prevRemoved) {
-				if (desired.contains(item) && desired.isEditable(item)) {
-					nextRemoved.add(item);
-				}
-			}
-
-			// Ensure each desired item is present unless the player removed an editable item.
-			List<String> toPrepend = new ArrayList<>();
-			for (var itemEntry : desired.before.entrySet()) {
-				String item = itemEntry.getKey();
-				boolean editableItem = itemEntry.getValue();
-				if (editableItem && nextRemoved.contains(item)) continue;
-				if (!working.contains(item)) {
-					toPrepend.add(item);
-					nextApplied.add(item);
-				} else if (prevApplied.contains(item)) {
-					nextApplied.add(item);
-				}
-			}
-			if (!toPrepend.isEmpty()) {
-				working.addAll(0, toPrepend);
-			}
-			for (var itemEntry : desired.after.entrySet()) {
-				String item = itemEntry.getKey();
-				boolean editableItem = itemEntry.getValue();
-				if (editableItem && nextRemoved.contains(item)) continue;
-				if (!working.contains(item)) {
-					working.add(item);
-					nextApplied.add(item);
-				} else if (prevApplied.contains(item)) {
-					nextApplied.add(item);
-				}
-			}
-
-			if (liveList == null || !working.equals(liveList)) {
-				doc.setList(key, working);
-				mutated = true;
-			}
-			if (!nextApplied.isEmpty() || !nextRemoved.isEmpty()) {
-				next.lists.put(key, new MergeReceipt.ListEntry(hadPrev, nextApplied, nextRemoved));
-			}
-		}
-
-		if (!mutated && fileExisted) {
-			return new ApplyResult(false, liveBytes, next);
-		}
-		byte[] output = doc.serialize();
-		boolean changed = !fileExisted || !Arrays.equals(liveBytes, output);
-		return new ApplyResult(changed, output, next);
-	}
-
-	public static RevertResult revert(MergeFormat format, byte[] liveBytes, MergeReceipt previousReceipt)
-			throws IOException {
-		Objects.requireNonNull(format, "format");
-		if (liveBytes == null || previousReceipt == null || previousReceipt.isEmpty()) {
-			return new RevertResult(false, liveBytes, false);
-		}
-		FormatDoc doc = openDoc(format, liveBytes, List.of());
-		boolean mutated = false;
-		if (previousReceipt.scalars != null) {
-			for (var entry : previousReceipt.scalars.entrySet()) {
-				if (revertScalar(doc, entry.getKey(), entry.getValue())) mutated = true;
-			}
-		}
-		if (previousReceipt.lists != null) {
-			for (var entry : previousReceipt.lists.entrySet()) {
-				if (revertList(doc, entry.getKey(), entry.getValue())) mutated = true;
-			}
-		}
-		if (previousReceipt.createdFile && doc.isEmpty()) {
-			return new RevertResult(true, null, true);
-		}
-		if (!mutated) {
-			return new RevertResult(false, liveBytes, false);
-		}
-		byte[] output = doc.serialize();
-		boolean changed = !Arrays.equals(liveBytes, output);
-		return new RevertResult(changed, output, false);
-	}
-
-	private static boolean revertScalar(FormatDoc doc, String key, MergeReceipt.ScalarEntry prev) {
-		if (prev == null || prev.userOverridden) return false;
-		String live = doc.getScalar(key);
-		if (!Objects.equals(live, prev.applied)) return false;
-		if (prev.hadPrevious && prev.previous != null) {
-			if (Objects.equals(live, prev.previous)) return false;
-			doc.setScalar(key, prev.previous);
-		} else {
-			doc.removeKey(key);
-		}
-		return true;
-	}
-
-	private static boolean revertList(FormatDoc doc, String key, MergeReceipt.ListEntry prev) {
-		if (prev == null || prev.applied == null || prev.applied.isEmpty()) return false;
-		List<String> live = doc.getList(key);
-		if (live == null) return false;
-		List<String> updated = new ArrayList<>(live);
-		boolean removedAny = false;
-		for (String item : prev.applied) {
-			if (updated.remove(item)) removedAny = true;
-		}
-		if (!removedAny) return false;
-		if (updated.isEmpty() && !prev.hadPrevious) {
-			doc.removeKey(key);
-		} else {
-			doc.setList(key, updated);
-		}
-		return true;
-	}
-
-	private record ScalarTarget(String value, boolean editable) {}
-
-	private static final class ListTarget {
-		/** Items to prepend before existing player entries -> editable (false if any layer enforces). */
-		final Map<String, Boolean> before = new LinkedHashMap<>();
-		/** Items to append after existing player entries -> editable (false if any layer enforces). */
-		final Map<String, Boolean> after = new LinkedHashMap<>();
-
-		boolean contains(String item) {
-			return before.containsKey(item) || after.containsKey(item);
-		}
-
-		boolean isEditable(String item) {
-			boolean editable = true;
-			if (before.containsKey(item)) editable = before.get(item);
-			if (after.containsKey(item)) editable = editable && after.get(item);
-			return editable;
-		}
-	}
-
-	private record ParsedSplice(List<String> before, List<String> after) {}
-
-	private static final class MergedTarget {
-		final Map<String, ScalarTarget> scalars = new LinkedHashMap<>();
-		final Map<String, ListTarget> lists = new LinkedHashMap<>();
-	}
-
-	private static MergedTarget composeTarget(FormatDoc doc, List<Layer> layers) throws IOException {
-		MergedTarget target = new MergedTarget();
-		for (Layer layer : layers) {
-			ParsedPatch parsed = doc.parsePatch(layer.patchBytes());
-			for (var entry : parsed.scalars.entrySet()) {
-				// Full replacement supersedes any earlier splice on the same key.
-				target.lists.remove(entry.getKey());
-				ScalarTarget existing = target.scalars.get(entry.getKey());
-				boolean editable = existing == null ? layer.editable() : (existing.editable() && layer.editable());
-				target.scalars.put(entry.getKey(), new ScalarTarget(entry.getValue(), editable));
-			}
-			for (var entry : parsed.lists.entrySet()) {
-				String key = entry.getKey();
-				ParsedSplice splice = entry.getValue();
-				ScalarTarget priorReplace = target.scalars.get(key);
-				if (priorReplace != null) {
-					// Splicing onto an earlier full-list replacement composes into one replaced list.
-					List<String> base = doc.parseListValue(priorReplace.value);
-					if (base != null) {
-						List<String> combined = new ArrayList<>();
-						for (String item : splice.before()) {
-							if (!base.contains(item) && !combined.contains(item)) combined.add(item);
-						}
-						combined.addAll(base);
-						for (String item : splice.after()) {
-							if (!combined.contains(item)) combined.add(item);
-						}
-						boolean editable = priorReplace.editable() && layer.editable();
-						target.scalars.put(key, new ScalarTarget(doc.formatListValue(combined), editable));
-						continue;
-					}
-				}
-				ListTarget list = target.lists.computeIfAbsent(key, k -> new ListTarget());
-				for (String item : splice.before()) {
-					Boolean existing = list.before.get(item);
-					list.before.put(item, existing == null ? layer.editable() : (existing && layer.editable()));
-				}
-				for (String item : splice.after()) {
-					Boolean existing = list.after.get(item);
-					list.after.put(item, existing == null ? layer.editable() : (existing && layer.editable()));
-				}
-			}
-		}
-		return target;
-	}
-
-	private static final class ParsedPatch {
-		final Map<String, String> scalars = new LinkedHashMap<>();
-		final Map<String, ParsedSplice> lists = new LinkedHashMap<>();
-	}
-
-	private static ParsedSplice splitOnSpread(List<String> items, String spreadToken) {
-		int idx = items.indexOf(spreadToken);
-		if (idx < 0) return null;
-		List<String> before = new ArrayList<>();
-		List<String> after = new ArrayList<>();
-		for (int i = 0; i < items.size(); i++) {
-			String item = items.get(i);
-			if (spreadToken.equals(item)) continue;
-			if (i < idx) before.add(item);
-			else after.add(item);
-		}
-		return new ParsedSplice(before, after);
-	}
-
-	private interface FormatDoc {
-		ParsedPatch parsePatch(byte[] patchBytes) throws IOException;
-
-		String getScalar(String key);
-
-		void setScalar(String key, String value);
-
-		List<String> getList(String key);
-
-		void setList(String key, List<String> values);
-
-		default List<String> parseListValue(String encodedScalar) {
-			return null;
-		}
-
-		default String formatListValue(List<String> items) {
-			throw new UnsupportedOperationException();
-		}
-
-		void removeKey(String key);
-
-		boolean isEmpty();
-
-		byte[] serialize();
-	}
-
-	private static FormatDoc openDoc(MergeFormat format, byte[] liveBytes, List<Layer> layers) throws IOException {
-		return switch (format) {
-			case KEY_VALUE -> {
-				char sep = detectKeyValueSeparator(liveBytes, layers);
-				yield new LineKeyValueDoc(liveBytes, sep, sep == ':');
-			}
-			case JSON -> CstDoc.openJson(liveBytes, layers);
-			case TOML -> CstDoc.openToml(liveBytes);
-		};
+	private ConfigMerger(MergeFormat format, Document doc, MergeReceipt prior, boolean fresh) {
+		this.format = format;
+		this.doc = doc;
+		this.prior = prior;
+		this.fresh = fresh;
+		next.format = format;
+		next.createdFile = fresh || prior.createdFile;
+		next.objects.addAll(prior.objects);
 	}
 
 	/**
-	 * Detects {@code :} vs {@code =} from the first key-value line of {@code liveBytes}, falling back
-	 * to {@code layers} when creating a new file. Defaults to {@code ':'} when no separator is found.
+	 * Merges {@code layers}, in order, into {@code live}. Without a file to merge into, the merge file itself is
+	 * installed as it is. So it is over a file that cannot be read, unless every layer is editable, which leaves the
+	 * player's file alone.
+	 *
+	 * @param live the player's file, or null
+	 * @param prior the receipt of the last merge into this file, or null
+	 * @throws IOException if the merge files themselves cannot be read together
 	 */
-	private static char detectKeyValueSeparator(byte[] liveBytes, List<Layer> layers) {
-		char fromLive = sniffSeparator(liveBytes);
-		if (fromLive != 0) return fromLive;
-		for (Layer layer : layers) {
-			char fromLayer = sniffSeparator(layer.patchBytes());
-			if (fromLayer != 0) return fromLayer;
-		}
-		return ':';
-	}
-
-	private static char sniffSeparator(byte[] bytes) {
-		if (bytes == null || bytes.length == 0) return 0;
-		String text = new String(bytes, StandardCharsets.UTF_8);
-		int start = 0;
-		int len = text.length();
-		while (start < len) {
-			int nl = text.indexOf('\n', start);
-			int end = nl < 0 ? len : nl;
-			int contentEnd = end > start && text.charAt(end - 1) == '\r' ? end - 1 : end;
-			String trimmed = text.substring(start, contentEnd).trim();
-			if (!trimmed.isEmpty() && !trimmed.startsWith("#") && !trimmed.startsWith("!")) {
-				int eq = trimmed.indexOf('=');
-				int colon = trimmed.indexOf(':');
-				if (eq > 0 && (colon <= 0 || eq < colon)) return '=';
-				if (colon > 0 && (eq <= 0 || colon < eq)) return ':';
-			}
-			start = nl < 0 ? len : nl + 1;
-		}
-		return 0;
-	}
-
-	// --- Key-value line format (':' options.txt and '=' *.properties / *.cfg / *.txt) ---
-
-	private static final class LineKeyValueDoc implements FormatDoc {
-		private final char separator;
-		private final boolean jsonLists;
-		private final String lineEnding;
-		private final boolean trailingNewline;
-		private final List<Line> lines = new ArrayList<>();
-
-		private static final class Line {
-			String key;
-			String value;
-			String raw;
-			boolean deleted;
-
-			Line(String key, String value, String raw) {
-				this.key = key;
-				this.value = value;
-				this.raw = raw;
-			}
-		}
-
-		LineKeyValueDoc(byte[] liveBytes, char separator, boolean jsonLists) {
-			this.separator = separator;
-			this.jsonLists = jsonLists;
-			if (liveBytes == null || liveBytes.length == 0) {
-				this.lineEnding = "\n";
-				this.trailingNewline = true;
-				return;
-			}
-			String text = new String(liveBytes, StandardCharsets.UTF_8);
-			this.lineEnding = text.contains("\r\n") ? "\r\n" : "\n";
-			this.trailingNewline = text.endsWith("\n");
-			parseIntoLines(text, this.lines, separator);
-		}
-
-		private static void parseIntoLines(String text, List<Line> out, char separator) {
-			int start = 0;
-			int len = text.length();
-			while (start < len) {
-				int nl = text.indexOf('\n', start);
-				int end = nl < 0 ? len : nl;
-				int contentEnd = end > start && text.charAt(end - 1) == '\r' ? end - 1 : end;
-				String raw = text.substring(start, contentEnd);
-				String trimmed = raw.trim();
-				if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) {
-					out.add(new Line(null, null, raw));
-				} else {
-					int sepIdx = raw.indexOf(separator);
-					if (sepIdx <= 0) {
-						out.add(new Line(null, null, raw));
-					} else {
-						String key = raw.substring(0, sepIdx).trim();
-						String value = raw.substring(sepIdx + 1);
-						out.add(new Line(key, value, raw));
-					}
-				}
-				start = nl < 0 ? len : nl + 1;
-			}
-		}
-
-		@Override
-		public ParsedPatch parsePatch(byte[] patchBytes) {
-			ParsedPatch patch = new ParsedPatch();
-			String text = new String(patchBytes, StandardCharsets.UTF_8);
-			List<Line> patchLines = new ArrayList<>();
-			parseIntoLines(text, patchLines, separator);
-			for (Line line : patchLines) {
-				if (line.key == null) continue;
-				List<String> list = jsonLists ? tryParseJsonStringList(line.value) : null;
-				ParsedSplice splice = list == null ? null : splitOnSpread(list, "...");
-				if (splice != null) {
-					patch.lists.put(line.key, splice);
-				} else {
-					patch.scalars.put(line.key, list == null ? line.value : formatListValue(list));
-				}
-			}
-			return patch;
-		}
-
-		@Override
-		public List<String> parseListValue(String encodedScalar) {
-			return jsonLists ? tryParseJsonStringList(encodedScalar) : null;
-		}
-
-		@Override
-		public String formatListValue(List<String> items) {
-			JsonArray array = new JsonArray();
-			for (String v : items) array.add(v);
-			return ConfigTools.COMPACT.toJson(array);
-		}
-
-		private Line findLine(String key) {
-			for (int i = lines.size() - 1; i >= 0; i--) {
-				Line line = lines.get(i);
-				if (!line.deleted && key.equals(line.key)) return line;
-			}
-			return null;
-		}
-
-		@Override
-		public String getScalar(String key) {
-			Line line = findLine(key);
-			return line == null ? null : line.value;
-		}
-
-		@Override
-		public void setScalar(String key, String value) {
-			Line line = findLine(key);
-			String rendered = key + separator + value;
-			if (line != null) {
-				line.value = value;
-				line.raw = rendered;
-			} else {
-				lines.add(new Line(key, value, rendered));
-			}
-		}
-
-		@Override
-		public List<String> getList(String key) {
-			if (!jsonLists) return null;
-			Line line = findLine(key);
-			if (line == null) return null;
-			return tryParseJsonStringList(line.value);
-		}
-
-		@Override
-		public void setList(String key, List<String> values) {
-			JsonArray array = new JsonArray();
-			for (String v : values) array.add(v);
-			setScalar(key, ConfigTools.COMPACT.toJson(array));
-		}
-
-		@Override
-		public void removeKey(String key) {
-			for (Line line : lines) {
-				if (!line.deleted && key.equals(line.key)) {
-					line.deleted = true;
-				}
-			}
-		}
-
-		@Override
-		public boolean isEmpty() {
-			for (Line line : lines) {
-				if (!line.deleted && !line.raw.trim().isEmpty()) return false;
-			}
-			return true;
-		}
-
-		@Override
-		public byte[] serialize() {
-			StringBuilder sb = new StringBuilder();
-			boolean first = true;
-			for (Line line : lines) {
-				if (line.deleted) continue;
-				if (!first) sb.append(lineEnding);
-				sb.append(line.raw);
-				first = false;
-			}
-			if (!first && trailingNewline) sb.append(lineEnding);
-			return sb.toString().getBytes(StandardCharsets.UTF_8);
-		}
-
-		private static List<String> tryParseJsonStringList(String rawValue) {
-			if (rawValue == null) return null;
-			String trimmed = rawValue.trim();
-			if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return null;
+	public static Merged apply(String path, byte[] live, List<Layer> layers, MergeReceipt prior) throws IOException {
+		List<Layer> patches = layers.stream().filter(layer -> !isBlank(layer.patch())).toList();
+		if (!isBlank(live)) {
 			try {
-				JsonElement parsed = JsonParser.parseString(trimmed);
-				if (!parsed.isJsonArray()) return null;
-				JsonArray arr = parsed.getAsJsonArray();
-				List<String> items = new ArrayList<>(arr.size());
-				for (JsonElement elem : arr) {
-					if (!elem.isJsonPrimitive() || !elem.getAsJsonPrimitive().isString()) return null;
-					items.add(elem.getAsString());
+				return merge(path, live, patches, prior);
+			} catch (IOException | EditException e) {
+				if (layers.stream().allMatch(Layer::editable)) {
+					LOGGER.warn(
+							"Leaving {} as it is, because the pack's settings cannot be merged into it: {}", path,
+							e.getMessage());
+					return new Merged(live, prior);
 				}
-				return items;
-			} catch (JsonParseException e) {
-				return null;
+				LOGGER.warn(
+						"Replacing {} with the pack's version, because it cannot be merged into: {}", path,
+						e.getMessage());
+			}
+		}
+		if (patches.isEmpty()) {
+			MergeReceipt receipt = new MergeReceipt();
+			receipt.createdFile = true;
+			return new Merged(layers.get(0).patch(), receipt);
+		}
+		MergeFormat.Opened opened = MergeFormat.open(path, null, patches.stream().map(Layer::patch).toList());
+		Document doc = opened.documents().get(0);
+		ConfigMerger merger = new ConfigMerger(opened.format(), doc, new MergeReceipt(), true);
+		Map<String, Want> wants = merger.wants(opened.documents(), patches);
+		try {
+			doc.atomic(edits -> merger.sync(wants));
+		} catch (EditException e) {
+			throw new IOException("its settings cannot be combined: " + e.getMessage(), e);
+		}
+		return new Merged(doc.text(), merger.next);
+	}
+
+	/** Checks that a pack can ship {@code patches}, in group order, as merge files for {@code path}. */
+	public static void requireMergeable(String path, List<byte[]> patches) throws IOException {
+		apply(path, null, patches.stream().map(patch -> new Layer(patch, false)).toList(), null);
+	}
+
+	private static Merged merge(String path, byte[] live, List<Layer> patches, MergeReceipt prior) throws IOException {
+		List<byte[]> contents = new ArrayList<>();
+		contents.add(live);
+		for (Layer patch : patches) contents.add(patch.patch());
+		MergeFormat.Opened opened = MergeFormat.open(path, prior == null ? null : prior.format, contents);
+		MergeReceipt known = prior != null && prior.format == opened.format() ? prior : new MergeReceipt();
+		Document doc = opened.documents().get(0);
+		ConfigMerger merger = new ConfigMerger(opened.format(), doc, known, false);
+		Map<String, Want> wants = merger.wants(opened.documents().subList(1, contents.size()), patches);
+		doc.atomic(edits -> merger.sync(wants));
+		return new Merged(doc.text(), merger.next);
+	}
+
+	/** Returns {@code live} without what {@code receipt} says the pack put there, or null when no file should remain. */
+	public static byte[] revert(String path, byte[] live, MergeReceipt receipt) {
+		if (isBlank(live)) return receipt.createdFile ? null : live;
+		if (receipt.format == null) return live;
+		try {
+			MergeFormat.Opened opened = MergeFormat.open(path, receipt.format, List.of(live));
+			if (opened.format() != receipt.format) {
+				throw new IOException("it is no longer a " + receipt.format + " file");
+			}
+			Document doc = opened.documents().get(0);
+			ConfigMerger merger = new ConfigMerger(opened.format(), doc, receipt, false);
+			doc.atomic(edits -> merger.sync(Map.of()));
+			return receipt.createdFile && doc.tree().isEmpty() ? null : doc.text();
+		} catch (IOException | EditException e) {
+			LOGGER.warn(
+					"Leaving {} as it is, because the pack's settings cannot be taken out of it: {}", path,
+					e.getMessage());
+			return live;
+		}
+	}
+
+	private static boolean isBlank(byte[] content) {
+		if (content == null) return true;
+		for (byte b : content) {
+			if (b != ' ' && b != '\t' && b != '\n' && b != '\r') return false;
+		}
+		return true;
+	}
+
+	// --- What the pack wants ---
+
+	private sealed interface Want {}
+
+	/** The whole value of a setting. */
+	private record WantValue(String source, Value value, boolean editable) implements Want {}
+
+	/** Items around the player's own, which sit between {@code before} and {@code after}. */
+	private record WantItems(List<Item> before, List<Item> after) implements Want {}
+
+	private record Item(String source, Value value, boolean editable) {}
+
+	private Map<String, Want> wants(List<Document> documents, List<Layer> layers) {
+		Map<String, Want> wants = new LinkedHashMap<>();
+		for (int i = 0; i < documents.size(); i++) {
+			Map<String, Want> layer = new LinkedHashMap<>();
+			Document patch = documents.get(i);
+			collect(patch, DocPath.root(), patch.tree(), layers.get(i).editable(), layer);
+			for (var entry : layer.entrySet()) {
+				if (i > 0) {
+					wants.keySet().removeIf(key -> isInside(key, entry.getKey()) || isInside(entry.getKey(), key));
+				}
+				wants.merge(entry.getKey(), entry.getValue(), this::onTopOf);
+			}
+		}
+		return wants;
+	}
+
+	private void collect(Document patch, DocPath path, Value.Obj members, boolean editable, Map<String, Want> into) {
+		for (var member : members.members().entrySet()) {
+			DocPath child = path.appended(member.getKey());
+			if (member.getValue() instanceof Value.Obj nested) {
+				collect(patch, child, nested, editable, into);
+				continue;
+			}
+			String source = patch.source(child);
+			Value value = format.meaning(member.getValue());
+			Want want = new WantValue(source, value, editable);
+			if (value instanceof Value.Arr list && list.elements().contains(KEPT_ITEMS)) {
+				List<Item> items = items(source, list, editable);
+				int split = list.elements().indexOf(KEPT_ITEMS);
+				want = new WantItems(wanted(items.subList(0, split)), wanted(items.subList(split, items.size())));
+			}
+			into.put(pointer(child), want);
+		}
+	}
+
+	private List<Item> items(String source, Value.Arr list, boolean editable) {
+		List<String> sources = format.itemSources(source);
+		List<Item> items = new ArrayList<>();
+		for (int i = 0; i < list.size(); i++) items.add(new Item(sources.get(i), list.get(i), editable));
+		return items;
+	}
+
+	private static List<Item> wanted(List<Item> items) {
+		return items.stream().filter(item -> !item.value().equals(KEPT_ITEMS)).toList();
+	}
+
+	/** Composes a later group's want onto an earlier one's. */
+	private Want onTopOf(Want earlier, Want later) {
+		if (earlier instanceof WantValue below) {
+			if (later instanceof WantValue above) {
+				return new WantValue(above.source(), above.value(), below.editable() && above.editable());
+			}
+			if (!(below.value() instanceof Value.Arr list)) return later;
+			WantItems added = (WantItems) later;
+			List<Item> own = items(below.source(), list, below.editable());
+			return whole(union(union(added.before(), own), added.after()));
+		}
+		if (later instanceof WantValue) return later;
+		WantItems below = (WantItems) earlier;
+		WantItems above = (WantItems) later;
+		return new WantItems(union(below.before(), above.before()), union(below.after(), above.after()));
+	}
+
+	private WantValue whole(List<Item> items) {
+		String separator = format == MergeFormat.LINES ? "," : ", ";
+		String source = "[" + String.join(separator, items.stream().map(Item::source).toList()) + "]";
+		return new WantValue(source, format.read(source), items.stream().allMatch(Item::editable));
+	}
+
+	/** Returns both lists of items without repeats. An item is enforced as soon as one group enforces it. */
+	private static List<Item> union(List<Item> first, List<Item> second) {
+		List<Item> union = new ArrayList<>(first);
+		for (Item item : second) {
+			int at = indexOf(union.stream().map(Item::value).toList(), item.value());
+			if (at < 0) {
+				union.add(item);
+			} else if (!item.editable()) {
+				union.set(at, item);
+			}
+		}
+		return union;
+	}
+
+	// --- Bringing the file in line ---
+
+	private void sync(Map<String, Want> wants) {
+		undoAllBut(wants);
+		for (var entry : wants.entrySet()) {
+			DocPath path = path(entry.getKey());
+			if (entry.getValue() instanceof WantValue want) syncValue(path, entry.getKey(), want);
+			else syncItems(path, entry.getKey(), (WantItems) entry.getValue());
+		}
+		if (fresh) collectObjects(DocPath.root(), doc.tree());
+	}
+
+	private void syncValue(DocPath path, String key, WantValue want) {
+		Setting before = prior.settings.get(key);
+		Value applied = before == null || before.applied == null ? null : format.read(before.applied);
+		Value live = value(path);
+		boolean unchanged = applied != null && same(applied, want.value(), false);
+		boolean ours = applied != null && live != null && same(live, applied, true);
+		if (unchanged && (ours || want.editable())) {
+			next.settings.put(key, before);
+			return;
+		}
+		boolean keepPrevious = before != null && (ours || !want.editable());
+		next.settings.put(key, new Setting(keepPrevious ? before.previous : ownSource(path), want.source()));
+		if (live == null || !same(live, want.value(), false)) write(path, want);
+	}
+
+	private void write(DocPath path, WantValue want) {
+		makeRoom(path);
+		boolean restyled = format == MergeFormat.JSON
+				&& (want.value() instanceof Value.Obj || want.value() instanceof Value.Arr);
+		Value value = format == MergeFormat.LINES ? Value.str(want.source()) : want.value();
+		if (!doc.has(path)) {
+			doc.ensure(path, value, null);
+		} else if (restyled) {
+			doc.set(path, value);
+		}
+		if (!restyled) doc.setSource(path, want.source());
+	}
+
+	/** Records the objects that creating {@code path} is about to add, and replaces any other value in their place. */
+	private void makeRoom(DocPath path) {
+		for (int size = 1; size < path.size(); size++) {
+			DocPath parent = new DocPath(path.segments().subList(0, size));
+			String key = pointer(parent);
+			Value value = value(parent);
+			if (value instanceof Value.Obj) continue;
+			if (value == null) {
+				if (!next.settings.containsKey(key)) next.objects.add(key);
+			} else {
+				next.settings.putIfAbsent(key, new Setting(ownSource(parent), null));
+				if (format == MergeFormat.LINES) doc.remove(parent);
+				else doc.set(parent, Value.obj());
+				tree = doc.tree();
 			}
 		}
 	}
 
-	// --- Shared lossless CST format (JSON/JSONC/JSON5 via json-edit & TOML via toml-edit) ---
-
-	private interface CstCodec {
-		String formatName();
-
-		Document parse(byte[] bytes) throws IOException;
-
-		String encode(Value value);
-
-		Value decode(String encoded);
+	private void syncItems(DocPath path, String key, WantItems want) {
+		Value live = value(path);
+		if (live != null && !(live instanceof Value.Arr)) {
+			syncValue(path, key, whole(union(want.before(), want.after())));
+			return;
+		}
+		ItemList before = prior.lists.get(key);
+		ItemList now = new ItemList(before == null ? ownSource(path) : before.previous);
+		next.lists.put(key, now);
+		ListEdits list = new ListEdits(path);
+		if (fresh) list.removeAll(KEPT_ITEMS);
+		if (before != null) {
+			for (var item : before.items.entrySet()) {
+				Value value = format.items().read(item.getKey());
+				boolean wanted = Stream.concat(want.before().stream(), want.after().stream())
+						.anyMatch(other -> same(other.value(), value, true));
+				if (!wanted && item.getValue()) list.remove(value);
+			}
+		}
+		int at = 0;
+		for (Item item : want.before()) {
+			int found = syncItem(list, item, at, before, now);
+			if (found >= 0) at = found + 1;
+		}
+		at = list.items.size();
+		for (int i = want.after().size() - 1; i >= 0; i--) {
+			int found = syncItem(list, want.after().get(i), at, before, now);
+			if (found >= 0) at = found;
+		}
+		list.save();
 	}
 
-	private static final CstCodec JSON_CODEC = new CstCodec() {
-		@Override
-		public String formatName() {
-			return "JSON";
-		}
-
-		@Override
-		public Document parse(byte[] bytes) throws IOException {
-			if (bytes == null || bytes.length == 0 || new String(bytes, StandardCharsets.UTF_8).trim().isEmpty()) {
-				return JsonDocument.empty();
+	/** Returns where {@code item} is after adding it at {@code at} if missing, or -1 when the player removed it. */
+	private int syncItem(ListEdits list, Item item, int at, ItemList before, ItemList now) {
+		Boolean ours = null;
+		if (before != null) {
+			for (var known : before.items.entrySet()) {
+				if (same(format.items().read(known.getKey()), item.value(), true)) ours = known.getValue();
 			}
-			ParseResult<JsonDocument> parsed = JsonEdit.parseAuto(bytes);
-			if (!parsed.isOk()) {
-				throw new IOException("Malformed JSON in merge file: " + parsed.error());
+		}
+		int found = indexOf(list.items, item.value());
+		if (found >= 0) {
+			now.items.putIfAbsent(item.source(), fresh || Boolean.TRUE.equals(ours));
+			return found;
+		}
+		if (ours != null && item.editable()) {
+			now.items.put(item.source(), false);
+			return -1;
+		}
+		list.insert(at, item);
+		now.items.put(item.source(), true);
+		return at;
+	}
+
+	/** Takes back every setting, list item, and object from the last merge that {@code wants} no longer covers. */
+	private void undoAllBut(Map<String, Want> wants) {
+		tree = doc.tree();
+		for (var entry : prior.settings.entrySet()) {
+			if (entry.getValue().applied == null || wants.get(entry.getKey()) instanceof WantValue) continue;
+			DocPath path = path(entry.getKey());
+			Value live = value(path);
+			if (live != null && same(live, format.read(entry.getValue().applied), true)) {
+				restore(path, entry.getValue());
 			}
-			JsonDocument doc = parsed.document();
-			if (!(doc.rootValue() instanceof Value.Obj)) {
-				throw new IOException("Expected a JSON object for merge file");
+		}
+		for (var entry : prior.lists.entrySet()) {
+			if (wants.get(entry.getKey()) instanceof WantItems) continue;
+			DocPath path = path(entry.getKey());
+			if (!(value(path) instanceof Value.Arr)) continue;
+			ListEdits list = new ListEdits(path);
+			entry.getValue().items.forEach((item, ours) -> { if (ours) list.remove(format.items().read(item)); });
+			String previous = entry.getValue().previous;
+			if (previous == null && list.items.isEmpty()) {
+				doc.remove(path);
+				continue;
 			}
-			return doc;
+			list.save();
+			// Adding and removing items can move spaces, so the player's own list goes back as they wrote it
+			boolean restored = previous != null && same(format.read(previous), Value.arr(list.items), false);
+			if (restored && !doc.source(path).equals(previous)) doc.setSource(path, previous);
 		}
-
-		@Override
-		public String encode(Value value) {
-			Value.Obj wrapper = Value.obj().put("v", value);
-			String canonical = JsonEdit.canonicalString(wrapper, Comments.NONE, JsonDialect.JSON5);
-			int colon = canonical.indexOf(':');
-			int lastBrace = canonical.lastIndexOf('}');
-			if (colon < 0 || lastBrace < colon) {
-				throw new IllegalStateException("Unexpected canonical JSON output: " + canonical);
+		tree = doc.tree();
+		for (String key : deepestFirst(prior.objects)) {
+			if (value(path(key)) instanceof Value.Obj object) {
+				if (!object.isEmpty()) continue;
+				doc.remove(path(key));
+				tree = doc.tree();
 			}
-			return canonical.substring(colon + 1, lastBrace).trim();
+			next.objects.remove(key);
 		}
-
-		@Override
-		public Value decode(String encoded) {
-			ParseResult<JsonDocument> parsed = JsonEdit.parseAuto("{\"v\":" + encoded + "}");
-			if (!parsed.isOk()) {
-				throw new IllegalArgumentException("Invalid encoded JSON value: " + encoded);
+		for (String key : deepestFirst(prior.settings.keySet())) {
+			Setting setting = prior.settings.get(key);
+			if (setting.applied != null) continue;
+			if (wants.keySet().stream().anyMatch(want -> isInside(want, key))) {
+				next.settings.put(key, setting);
+				continue;
 			}
-			return parsed.document().tree().get("v");
-		}
-	};
-
-	private static final CstCodec TOML_CODEC = new CstCodec() {
-		@Override
-		public String formatName() {
-			return "TOML";
-		}
-
-		@Override
-		public Document parse(byte[] bytes) throws IOException {
-			byte[] source = bytes == null ? new byte[0] : bytes;
-			ParseResult<TomlDocument> parsed = TomlEdit.parse(source);
-			if (!parsed.isOk()) {
-				throw new IOException("Malformed TOML in merge file: " + parsed.error());
+			if (value(path(key)) instanceof Value.Obj object && object.isEmpty()) {
+				restore(path(key), setting);
+				tree = doc.tree();
 			}
-			return parsed.document();
 		}
+	}
 
-		@Override
-		public String encode(Value value) {
-			Value.Obj wrapper = Value.obj().put("v", value);
-			String canonical = TomlEdit.canonicalString(wrapper).trim();
-			int eq = canonical.indexOf('=');
-			return eq < 0 ? canonical : canonical.substring(eq + 1).trim();
+	private void restore(DocPath path, Setting setting) {
+		if (setting.previous == null) doc.remove(path);
+		else doc.setSource(path, setting.previous);
+	}
+
+	private void collectObjects(DocPath path, Value.Obj object) {
+		for (var member : object.members().entrySet()) {
+			if (!(member.getValue() instanceof Value.Obj nested)) continue;
+			DocPath child = path.appended(member.getKey());
+			next.objects.add(pointer(child));
+			collectObjects(child, nested);
 		}
+	}
 
-		@Override
-		public Value decode(String encoded) {
-			ParseResult<TomlDocument> parsed = TomlEdit.parse("v = " + encoded + "\n");
-			if (!parsed.isOk()) {
-				throw new IllegalArgumentException("Invalid encoded TOML value: " + encoded);
-			}
-			return parsed.document().tree().get("v");
-		}
-	};
+	/** Edits to one list, which line files keep as JSON text inside a value. */
+	private final class ListEdits {
+		private final DocPath path;
+		private final List<Value> items = new ArrayList<>();
+		private Document holder;
+		private DocPath at;
+		private boolean changed;
 
-	private static final class CstDoc implements FormatDoc {
-		private final Document doc;
-		private final CstCodec codec;
-
-		private CstDoc(Document doc, CstCodec codec) {
-			this.doc = doc;
-			this.codec = codec;
-		}
-
-		static CstDoc openJson(byte[] liveBytes, List<Layer> layers) throws IOException {
-			if (liveBytes == null || liveBytes.length == 0
-					|| new String(liveBytes, StandardCharsets.UTF_8).trim().isEmpty()) {
-				JsonDialect dialect = JsonDialect.STRICT;
-				for (Layer layer : layers) {
-					ParseResult<JsonDocument> p = JsonEdit.parseAuto(layer.patchBytes());
-					if (p.isOk()) {
-						dialect = p.document().dialect();
-						break;
-					}
-				}
-				return new CstDoc(JsonDocument.empty(dialect), JSON_CODEC);
-			}
-			return new CstDoc(JSON_CODEC.parse(liveBytes), JSON_CODEC);
-		}
-
-		static CstDoc openToml(byte[] liveBytes) throws IOException {
-			return new CstDoc(TOML_CODEC.parse(liveBytes), TOML_CODEC);
-		}
-
-		@Override
-		public ParsedPatch parsePatch(byte[] patchBytes) throws IOException {
-			Document patchDoc = codec.parse(patchBytes);
-			ParsedPatch patch = new ParsedPatch();
-			collect("", patchDoc.tree(), patch);
-			return patch;
-		}
-
-		private void collect(String prefix, Value.Obj obj, ParsedPatch out) {
-			for (var entry : obj.members().entrySet()) {
-				String pointer = appendPointer(prefix, entry.getKey());
-				Value val = entry.getValue();
-				if (val instanceof Value.Obj nested) {
-					collect(pointer, nested, out);
-				} else if (val instanceof Value.Arr arr && isScalarArray(arr)) {
-					List<String> items = new ArrayList<>();
-					for (Value elem : arr.elements()) {
-						items.add(codec.encode(elem));
-					}
-					ParsedSplice splice = splitOnSpread(items, "\"...\"");
-					if (splice != null) {
-						out.lists.put(pointer, splice);
-					} else {
-						out.scalars.put(pointer, codec.encode(val));
-					}
-				} else {
-					out.scalars.put(pointer, codec.encode(val));
-				}
+		private ListEdits(DocPath path) {
+			this.path = path;
+			if (value(path) instanceof Value.Arr list) {
+				items.addAll(list.elements());
+				open();
 			}
 		}
 
-		private static boolean isScalarArray(Value.Arr arr) {
-			for (Value elem : arr.elements()) {
-				if (elem instanceof Value.Obj || elem instanceof Value.Arr) return false;
+		private void open() {
+			boolean nested = format == MergeFormat.LINES;
+			holder = nested ? JsonEdit.parseAuto(doc.source(path)).document() : doc;
+			at = nested ? DocPath.root() : path;
+		}
+
+		private void insert(int index, Item item) {
+			if (holder == null) {
+				makeRoom(path);
+				doc.ensure(path, format == MergeFormat.LINES ? Value.str("[]") : Value.arr(), null);
+				open();
+			}
+			holder.arrayInsert(at, index, item.value());
+			if (!(item.value() instanceof Value.Obj || item.value() instanceof Value.Arr)) {
+				holder.setSource(at.appended(index), item.source());
+			}
+			items.add(index, item.value());
+			changed = true;
+		}
+
+		private void remove(Value item) {
+			int index = indexOf(items, item);
+			if (index < 0) return;
+			holder.arrayRemove(at, index);
+			items.remove(index);
+			changed = true;
+		}
+
+		private void removeAll(Value item) {
+			while (items.contains(item)) remove(item);
+		}
+
+		private void save() {
+			if (changed && holder != doc) doc.setSource(path, holder.textString());
+		}
+	}
+
+	// --- Reading ---
+
+	private Value value(DocPath path) {
+		Value value = tree;
+		for (DocPath.Segment segment : path.segments()) {
+			if (!(value instanceof Value.Obj object)) return null;
+			value = object.get(((DocPath.Segment.Key) segment).name());
+		}
+		return value == null ? null : format.meaning(value);
+	}
+
+	/** Returns the player's own text at {@code path}, or null when they have none. */
+	private String ownSource(DocPath path) {
+		return fresh || value(path) == null ? null : doc.source(path);
+	}
+
+	private static int indexOf(List<Value> items, Value item) {
+		for (int i = 0; i < items.size(); i++) {
+			if (same(items.get(i), item, true)) return i;
+		}
+		return -1;
+	}
+
+	/**
+	 * Compares values by meaning, so {@code 1} equals {@code 1.0}. {@code resaved} also accepts what a mod's own save
+	 * makes of a number, such as {@code 0.1} kept as a float and written back as {@code 0.10000000149011612}.
+	 */
+	private static boolean same(Value a, Value b, boolean resaved) {
+		if (a instanceof Value.Arr x && b instanceof Value.Arr y) {
+			if (x.size() != y.size()) return false;
+			for (int i = 0; i < x.size(); i++) {
+				if (!same(x.get(i), y.get(i), resaved)) return false;
 			}
 			return true;
 		}
-
-		private Value readAt(String pointer) {
-			List<String> segs = splitPointer(pointer);
-			Value.Obj cur = doc.tree();
-			for (int i = 0; i < segs.size() - 1; i++) {
-				Value next = cur.get(segs.get(i));
-				if (!(next instanceof Value.Obj nested)) return null;
-				cur = nested;
+		if (a instanceof Value.Obj x && b instanceof Value.Obj y) {
+			if (!x.members().keySet().equals(y.members().keySet())) return false;
+			for (String key : x.members().keySet()) {
+				if (!same(x.get(key), y.get(key), resaved)) return false;
 			}
-			return cur.get(segs.get(segs.size() - 1));
+			return true;
 		}
-
-		private void ensureParentObjects(List<String> segs) {
-			DocPath path = DocPath.root();
-			Value.Obj cur = doc.tree();
-			for (int i = 0; i < segs.size() - 1; i++) {
-				String seg = segs.get(i);
-				Value next = cur.get(seg);
-				if (!(next instanceof Value.Obj nested)) {
-					if (next != null) doc.remove(path.appended(seg));
-					doc.insertMember(path, seg, Value.obj(), null);
-					cur = doc.tree();
-					for (int j = 0; j <= i; j++) cur = (Value.Obj) cur.get(segs.get(j));
-				} else {
-					cur = nested;
-				}
-				path = path.appended(seg);
-			}
-		}
-
-		private static DocPath toDocPath(List<String> segs) {
-			DocPath path = DocPath.root();
-			for (String seg : segs) path = path.appended(seg);
-			return path;
-		}
-
-		@Override
-		public String getScalar(String key) {
-			Value val = readAt(key);
-			return val == null ? null : codec.encode(val);
-		}
-
-		@Override
-		public void setScalar(String key, String value) {
-			Value decoded = codec.decode(value);
-			List<String> segs = splitPointer(key);
-			ensureParentObjects(segs);
-			DocPath path = toDocPath(segs);
-			if (readAt(key) != null) {
-				doc.set(path, decoded);
-			} else {
-				doc.insertMember(path.parent(), segs.get(segs.size() - 1), decoded, null);
-			}
-		}
-
-		@Override
-		public List<String> getList(String key) {
-			Value val = readAt(key);
-			if (!(val instanceof Value.Arr arr) || !isScalarArray(arr)) return null;
-			List<String> items = new ArrayList<>();
-			for (Value elem : arr.elements()) {
-				items.add(codec.encode(elem));
-			}
-			return items;
-		}
-
-		@Override
-		public void setList(String key, List<String> values) {
-			List<String> segs = splitPointer(key);
-			ensureParentObjects(segs);
-			DocPath path = toDocPath(segs);
-			Value existing = readAt(key);
-			if (existing instanceof Value.Arr existingArr && isScalarArray(existingArr)) {
-				List<String> current = new ArrayList<>();
-				for (Value elem : existingArr.elements()) current.add(codec.encode(elem));
-				for (int i = current.size() - 1; i >= 0; i--) {
-					if (!values.contains(current.get(i))) {
-						doc.arrayRemove(path, i);
-						current.remove(i);
-					}
-				}
-				for (int i = 0; i < values.size(); i++) {
-					String v = values.get(i);
-					if (i < current.size() && current.get(i).equals(v)) continue;
-					if (!current.contains(v)) {
-						int insertAt = Math.min(i, current.size());
-						doc.arrayInsert(path, insertAt, codec.decode(v));
-						current.add(insertAt, v);
-					}
-				}
-			} else {
-				Value.Arr arr = Value.arr();
-				for (String v : values) arr.add(codec.decode(v));
-				if (existing != null) {
-					doc.set(path, arr);
-				} else {
-					doc.insertMember(path.parent(), segs.get(segs.size() - 1), arr, null);
-				}
-			}
-		}
-
-		@Override
-		public List<String> parseListValue(String encodedScalar) {
-			Value val = codec.decode(encodedScalar);
-			if (!(val instanceof Value.Arr arr) || !isScalarArray(arr)) return null;
-			List<String> items = new ArrayList<>();
-			for (Value elem : arr.elements()) items.add(codec.encode(elem));
-			return items;
-		}
-
-		@Override
-		public String formatListValue(List<String> items) {
-			Value.Arr arr = Value.arr();
-			for (String v : items) arr.add(codec.decode(v));
-			return codec.encode(arr);
-		}
-
-		@Override
-		public void removeKey(String key) {
-			if (readAt(key) == null) return;
-			List<String> segs = splitPointer(key);
-			doc.remove(toDocPath(segs));
-			// Clean up empty parent objects created for this key.
-			for (int i = segs.size() - 2; i >= 0; i--) {
-				List<String> parentSegs = segs.subList(0, i + 1);
-				Value parentVal = readAt(joinPointer(parentSegs));
-				if (parentVal instanceof Value.Obj obj && obj.isEmpty()) {
-					doc.remove(toDocPath(parentSegs));
-				} else {
-					break;
-				}
-			}
-		}
-
-		@Override
-		public boolean isEmpty() {
-			return doc.tree().isEmpty();
-		}
-
-		@Override
-		public byte[] serialize() {
-			return doc.text();
-		}
+		BigDecimal x = number(a, resaved);
+		BigDecimal y = number(b, resaved);
+		if (x == null || y == null) return a.equals(b);
+		return x.compareTo(y) == 0 || resaved && (x.scale() > 0 || y.scale() > 0) && x.floatValue() == y.floatValue();
 	}
 
-	// --- RFC 6901 JSON Pointer helpers for collision-free nested keys ---
-
-	private static String appendPointer(String prefix, String segment) {
-		String escaped = segment.replace("~", "~0").replace("/", "~1");
-		return prefix + "/" + escaped;
+	private static BigDecimal number(Value value, boolean fromText) {
+		if (value instanceof Value.Int integer) return BigDecimal.valueOf(integer.value());
+		if (value instanceof Value.Float decimal && Double.isFinite(decimal.value())) {
+			return BigDecimal.valueOf(decimal.value());
+		}
+		if (fromText && value instanceof Value.Str text && NUMBER.matcher(text.value()).matches()) {
+			return new BigDecimal(text.value());
+		}
+		return null;
 	}
 
-	private static String joinPointer(List<String> segments) {
-		StringBuilder sb = new StringBuilder();
-		for (String seg : segments) {
-			sb.append('/').append(seg.replace("~", "~0").replace("/", "~1"));
+	private static String pointer(DocPath path) {
+		StringBuilder pointer = new StringBuilder();
+		for (DocPath.Segment segment : path.segments()) {
+			pointer.append('/').append(((DocPath.Segment.Key) segment).name().replace("~", "~0").replace("/", "~1"));
 		}
-		return sb.toString();
+		return pointer.toString();
 	}
 
-	private static List<String> splitPointer(String pointer) {
-		if (pointer == null || !pointer.startsWith("/")) {
-			return List.of(pointer == null ? "" : pointer);
+	private static DocPath path(String pointer) {
+		DocPath path = DocPath.root();
+		for (String key : pointer.substring(1).split("/", -1)) {
+			path = path.appended(key.replace("~1", "/").replace("~0", "~"));
 		}
-		String[] raw = pointer.substring(1).split("/", -1);
-		List<String> result = new ArrayList<>(raw.length);
-		for (String part : raw) {
-			result.add(part.replace("~1", "/").replace("~0", "~"));
-		}
-		return result;
+		return path;
+	}
+
+	private static boolean isInside(String pointer, String ancestor) {
+		return pointer.startsWith(ancestor + "/");
+	}
+
+	private static List<String> deepestFirst(Set<String> pointers) {
+		return pointers.stream()
+				.sorted(Comparator.comparingInt((String pointer) -> path(pointer).size()).reversed())
+				.toList();
 	}
 }

@@ -978,12 +978,7 @@ public final class UpdateCommit {
 		}
 		if (transaction.mergeReceiptPuts != null) {
 			for (var pack : transaction.mergeReceiptPuts.entrySet()) {
-				var existing = state.merges.computeIfAbsent(pack.getKey(), k -> new TreeMap<>());
-				for (var entry : pack.getValue().entrySet()) {
-					if (entry.getValue() != null && !entry.getValue().isEmpty()) {
-						existing.put(entry.getKey(), entry.getValue().copy());
-					}
-				}
+				state.merges.computeIfAbsent(pack.getKey(), k -> new TreeMap<>()).putAll(pack.getValue());
 			}
 		}
 	}

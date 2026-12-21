@@ -10,8 +10,6 @@ import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,28 +59,8 @@ public final class UpdateTransaction {
 	public UpdateTransaction() {}
 
 	public void setMergeReceiptChanges(Map<String, Map<String, MergeReceipt>> puts, Map<String, Set<String>> removals) {
-		if (puts == null || puts.isEmpty()) {
-			this.mergeReceiptPuts = null;
-		} else {
-			Map<String, Map<String, MergeReceipt>> copy = new LinkedHashMap<>();
-			for (var pack : puts.entrySet()) {
-				Map<String, MergeReceipt> paths = new LinkedHashMap<>();
-				for (var entry : pack.getValue().entrySet()) {
-					if (entry.getValue() != null) paths.put(entry.getKey(), entry.getValue().copy());
-				}
-				if (!paths.isEmpty()) copy.put(pack.getKey(), paths);
-			}
-			this.mergeReceiptPuts = copy.isEmpty() ? null : copy;
-		}
-		if (removals == null || removals.isEmpty()) {
-			this.mergeReceiptRemovals = null;
-		} else {
-			Map<String, Set<String>> copy = new LinkedHashMap<>();
-			for (var pack : removals.entrySet()) {
-				if (!pack.getValue().isEmpty()) copy.put(pack.getKey(), new LinkedHashSet<>(pack.getValue()));
-			}
-			this.mergeReceiptRemovals = copy.isEmpty() ? null : copy;
-		}
+		mergeReceiptPuts = puts.isEmpty() ? null : puts;
+		mergeReceiptRemovals = removals.isEmpty() ? null : removals;
 	}
 
 	static UpdateTransaction validated(UpdateTransaction transaction) {

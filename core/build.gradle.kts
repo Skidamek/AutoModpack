@@ -58,6 +58,7 @@ dependencies {
 	implementation("pl.skidam:mcholepunch-core:$mcholepunchVersion") { isTransitive = false }
 	implementation("pl.skidam:toml-edit:$cstEditVersion")
 	implementation("pl.skidam:json-edit:$cstEditVersion")
+	implementation("pl.skidam:ini-edit:$cstEditVersion")
 	implementation("pl.skidam:mcholepunch-server-netty:$mcholepunchVersion") { isTransitive = false }
 
 	// minecraft/loaders uses these, so we cant just implement them because it wont resolve in gradle

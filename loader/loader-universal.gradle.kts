@@ -54,10 +54,11 @@ dependencies {
 	implementation("pl.skidam:mcholepunch-core:$mcholepunchVersion") { isTransitive = false }
 	implementation("pl.skidam:mcholepunch-server-netty:$mcholepunchVersion") { isTransitive = false }
 
-	// cst-edit (toml-edit + json-edit) - lossless CST editors for human-editable configs (core's compile dep,
+	// cst-edit (toml-edit, json-edit, ini-edit) - lossless CST editors for human-editable configs (core's compile dep,
 	// shadowed into the loader the same way as the mcholepunch jars).
 	implementation("pl.skidam:toml-edit:$cstEditVersion")
 	implementation("pl.skidam:json-edit:$cstEditVersion")
+	implementation("pl.skidam:ini-edit:$cstEditVersion")
 }
 
 configurations {

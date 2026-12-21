@@ -363,23 +363,13 @@ public final class ClientStateFiles {
 			for (ClientStorageJsons.OverlayRowFields row : pack.getValue()) rows.add(row(row));
 			overlays.put(pack.getKey(), List.copyOf(rows));
 		}
-		Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
-		if (fields.merges != null) {
-			for (var pack : fields.merges.entrySet()) {
-				Map<String, MergeReceipt> paths = new TreeMap<>();
-				for (var pathEntry : pack.getValue().entrySet()) {
-					if (pathEntry.getValue() != null) paths.put(pathEntry.getKey(), pathEntry.getValue().copy());
-				}
-				if (!paths.isEmpty()) merges.put(pack.getKey(), paths);
-			}
-		}
 		Map<String, StateCompactionReceipt> receipts = new TreeMap<>();
 		for (var entry : fields.compactionReceipts.entrySet()) {
 			receipts.put(entry.getKey(), receipt(entry.getValue()));
 		}
 		ActiveState active = fields.active == null ? null : activeStateFromLegacy(fields.active);
 		return new StateSnapshot(
-				revision, active, selections, relayed, fields.pendingInstall, overlays, merges, receipts);
+				revision, active, selections, relayed, fields.pendingInstall, overlays, fields.merges, receipts);
 	}
 
 	private static MutableClientState mutableFromSnapshot(StateSnapshot snapshot) {
@@ -391,11 +381,7 @@ public final class ClientStateFiles {
 			mutable.overlays.put(pack.getKey(), new ArrayList<>(pack.getValue()));
 		}
 		for (var pack : snapshot.merges().entrySet()) {
-			Map<String, MergeReceipt> paths = new TreeMap<>();
-			for (var pathEntry : pack.getValue().entrySet()) {
-				paths.put(pathEntry.getKey(), pathEntry.getValue().copy());
-			}
-			mutable.merges.put(pack.getKey(), paths);
+			mutable.merges.put(pack.getKey(), new TreeMap<>(pack.getValue()));
 		}
 		mutable.compactionReceipts = new TreeMap<>(snapshot.compactionReceipts());
 		ActiveState active = snapshot.active();
@@ -447,15 +433,7 @@ public final class ClientStateFiles {
 			for (ClientOverlaySnapshot.Row row : pack.getValue()) rows.add(fields(row));
 			fields.overlays.put(pack.getKey(), rows);
 		}
-		Map<String, Map<String, MergeReceipt>> serializedMerges = new LinkedHashMap<>();
-		for (var pack : state.merges.entrySet()) {
-			Map<String, MergeReceipt> paths = new LinkedHashMap<>();
-			for (var pathEntry : pack.getValue().entrySet()) {
-				if (pathEntry.getValue() != null) paths.put(pathEntry.getKey(), pathEntry.getValue().copy());
-			}
-			if (!paths.isEmpty()) serializedMerges.put(pack.getKey(), paths);
-		}
-		fields.merges = serializedMerges.isEmpty() ? null : serializedMerges;
+		fields.merges = state.merges.isEmpty() ? null : state.merges;
 		for (var entry : state.compactionReceipts.entrySet()) {
 			fields.compactionReceipts.put(entry.getKey(), fields(entry.getValue()));
 		}
@@ -494,12 +472,8 @@ public final class ClientStateFiles {
 		for (var pack : new TreeMap<>(state.merges).entrySet()) {
 			String id = ModpackId.requireValid(pack.getKey());
 			if (pack.getValue() == null) throw new IllegalArgumentException("Merges of " + id + " is null");
-			Map<String, MergeReceipt> paths = new TreeMap<>();
-			for (var pathEntry : new TreeMap<>(pack.getValue()).entrySet()) {
-				if (pathEntry.getValue() != null && !pathEntry.getValue().isEmpty()) {
-					paths.put(pathEntry.getKey(), pathEntry.getValue().copy());
-				}
-			}
+			Map<String, MergeReceipt> paths = new TreeMap<>(pack.getValue());
+			paths.values().removeIf(receipt -> receipt == null || receipt.isEmpty());
 			if (!paths.isEmpty()) merges.put(id, paths);
 		}
 		state.merges = merges;
@@ -694,15 +668,7 @@ public final class ClientStateFiles {
 		for (var pack : snapshot.overlays().entrySet()) {
 			fields.overlays.put(pack.getKey(), pack.getValue().stream().map(ClientStateFiles::fields).toList());
 		}
-		Map<String, Map<String, MergeReceipt>> legacyMerges = new LinkedHashMap<>();
-		for (var pack : snapshot.merges().entrySet()) {
-			Map<String, MergeReceipt> paths = new LinkedHashMap<>();
-			for (var pathEntry : pack.getValue().entrySet()) {
-				paths.put(pathEntry.getKey(), pathEntry.getValue().copy());
-			}
-			if (!paths.isEmpty()) legacyMerges.put(pack.getKey(), paths);
-		}
-		fields.merges = legacyMerges.isEmpty() ? null : legacyMerges;
+		fields.merges = snapshot.merges().isEmpty() ? null : snapshot.merges();
 		for (var entry : snapshot.compactionReceipts().entrySet()) {
 			fields.compactionReceipts.put(entry.getKey(), fields(entry.getValue()));
 		}

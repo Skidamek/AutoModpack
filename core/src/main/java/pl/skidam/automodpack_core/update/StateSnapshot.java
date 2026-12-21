@@ -42,11 +42,7 @@ long revision,
 		Map<String, Map<String, MergeReceipt>> normalizedMerges = new TreeMap<>();
 		if (merges != null) {
 			for (var pack : merges.entrySet()) {
-				Map<String, MergeReceipt> paths = new TreeMap<>();
-				for (var pathEntry : pack.getValue().entrySet()) {
-					if (pathEntry.getValue() != null) paths.put(pathEntry.getKey(), pathEntry.getValue().copy());
-				}
-				if (!paths.isEmpty()) normalizedMerges.put(pack.getKey(), Collections.unmodifiableMap(paths));
+				normalizedMerges.put(pack.getKey(), Collections.unmodifiableMap(new TreeMap<>(pack.getValue())));
 			}
 		}
 		merges = Collections.unmodifiableMap(normalizedMerges);
