@@ -181,6 +181,31 @@ class ConfigMergerTest {
 	}
 
 	@Test
+	void tomlListSpreadPreservesPrependAndAppendOrderWithComments() throws Exception {
+		String initial = "# keep this comment\nitems = [\"player1\", \"player2\"]\n";
+		String patch = "items = [\"first\", \"second\", \"...\", \"last\"]\n";
+
+		ApplyResult applied = ConfigMerger
+				.apply(MergeFormat.TOML, utf8(initial), List.of(new Layer(utf8(patch), true)), null);
+		assertTrue(applied.changed());
+		String merged = str(applied.mergedBytes());
+		assertTrue(merged.contains("# keep this comment"), merged);
+		assertTrue(
+				merged.indexOf("\"first\"") < merged.indexOf("\"second\"")
+						&& merged.indexOf("\"second\"") < merged.indexOf("\"player1\"")
+						&& merged.indexOf("\"player1\"") < merged.indexOf("\"player2\"")
+						&& merged.indexOf("\"player2\"") < merged.indexOf("\"last\""),
+				"expected prepend before player items and append after: " + merged);
+
+		RevertResult reverted = ConfigMerger.revert(MergeFormat.TOML, applied.mergedBytes(), applied.nextReceipt());
+		assertTrue(reverted.changed());
+		String back = str(reverted.revertedBytes());
+		assertTrue(back.contains("# keep this comment"), back);
+		assertTrue(back.contains("\"player1\"") && back.contains("\"player2\""), back);
+		assertFalse(back.contains("\"first\"") || back.contains("\"second\"") || back.contains("\"last\""), back);
+	}
+
+	@Test
 	void multiGroupLayersComposeAndDeleteCreatedFileOnRevert() throws Exception {
 		Layer groupA = new Layer(utf8("resourcePacks:[\"...\",\"file/PackA.zip\"]\n"), true);
 		Layer groupB = new Layer(utf8("resourcePacks:[\"...\",\"file/PackB.zip\"]\n"), false);

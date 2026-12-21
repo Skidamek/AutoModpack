@@ -899,11 +899,14 @@ public final class ConfigMerger {
 						current.remove(i);
 					}
 				}
-				// Append new elements in order.
-				for (String v : values) {
+				// Insert missing elements at their target positions in values (preserving existing elements and comments).
+				for (int i = 0; i < values.size(); i++) {
+					String v = values.get(i);
+					if (i < current.size() && current.get(i).equals(v)) continue;
 					if (!current.contains(v)) {
-						doc.arrayInsert(path, current.size(), decodeTomlValue(v));
-						current.add(v);
+						int insertAt = Math.min(i, current.size());
+						doc.arrayInsert(path, insertAt, decodeTomlValue(v));
+						current.add(insertAt, v);
 					}
 				}
 			} else {
