@@ -37,7 +37,7 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
  * write lane with no side effects (for example, live waiting music is toggled only from the download screen).
  */
 public final class ClientSettingsScreen extends WorkspaceScreen {
-	private static final int ROW_HEIGHT = 34;
+	private static final int ROW_HEIGHT = 30;
 	private static final int CONTROL_WIDTH = 64;
 	private static final int RESET_SIZE = 20;
 	private static final int CONTROL_GAP = 4;
@@ -271,7 +271,7 @@ public final class ClientSettingsScreen extends WorkspaceScreen {
 
 	private static Component boolLabel(boolean value) {
 		return VersionedText.text(value ? "automodpack.clientSettings.on" : "automodpack.clientSettings.off")
-				.withStyle(value ? ChatFormatting.GREEN : ChatFormatting.GRAY);
+				.withStyle(value ? ChatFormatting.GREEN : ChatFormatting.WHITE);
 	}
 
 	@Override
@@ -399,8 +399,8 @@ public final class ClientSettingsScreen extends WorkspaceScreen {
 			MutableComponent drawnDescription = VersionedText
 					.literal(truncateToWidth(font, description.getString(), maxTextWidth))
 					.withStyle(ChatFormatting.GRAY);
-			drawTextWithShadow(matrices, font, drawnTitle, x + LEFT_PAD, y + 6, TextColors.WHITE);
-			drawTextWithShadow(matrices, font, drawnDescription, x + LEFT_PAD, y + 18, TextColors.WHITE);
+			drawTextWithShadow(matrices, font, drawnTitle, x + LEFT_PAD, y + 5, TextColors.WHITE);
+			drawTextWithShadow(matrices, font, drawnDescription, x + LEFT_PAD, y + 16, TextColors.WHITE);
 
 			VersionedControl.renderChild(control, matrices, mouseX, mouseY, tickDelta);
 			if (showReset()) VersionedControl.renderChild(reset, matrices, mouseX, mouseY, tickDelta);
