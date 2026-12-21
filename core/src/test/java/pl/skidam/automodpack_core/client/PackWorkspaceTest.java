@@ -262,7 +262,7 @@ class PackWorkspaceTest {
 			TestEnvironment.restore(previous);
 		}
 
-		assertEquals(temporaryDirectory.resolve("game/automodpack/exports/export1.mrpack"), receipt.archive());
+		assertEquals(storage.gameDirectory().resolve("automodpack/exports/export1.mrpack"), receipt.archive());
 		try (ZipFile zip = new ZipFile(receipt.archive().toFile())) {
 			byte[] mod = zip.getInputStream(zip.getEntry("overrides/mods/a.jar")).readAllBytes();
 			assertEquals("installed", new String(mod, StandardCharsets.UTF_8));
