@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "نشطة",
   "automodpack.packManager.badgeDetached": "منفصلة",
   "automodpack.packManager.badgeInactive": "غير نشطة",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "التنظيف التلقائي: مفعّل",
   "automodpack.storage.autoPruneOff": "التنظيف التلقائي: متوقف",
   "automodpack.storage.autoPruneTooltip": "يحذف تلقائيًا اللقطات الأقدم من %s يومًا (مع الإبقاء دائمًا على %s على الأقل)، وينظف الملفات المخزنة مؤقتًا والسجل المحلي لإصدارات الحزمة خارج الإصدار النشط وأحدث خمسة إصدارات للتراجع. يحتفظ بالملفات التي تحتاجها لقطات الخط الزمني المحفوظة. غيّر auto-prune-days في client.toml.",

@@ -454,6 +454,7 @@
   "automodpack.packManager.badgeActive": "Active",
   "automodpack.packManager.badgeDetached": "Detached",
   "automodpack.packManager.badgeInactive": "Inactive",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "Auto-prune: On",
   "automodpack.storage.autoPruneOff": "Auto-prune: Off",
   "automodpack.storage.autoPruneTooltip": "Automatically deletes snapshots older than %s days (always keeping at least %s) and cleans up cached files and local history for pack versions outside the active version and the newest five versions for rollback. Keeps files that kept timeline snapshots need. Change the number of days in Client settings.",

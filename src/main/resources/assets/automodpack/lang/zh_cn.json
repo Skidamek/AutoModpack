@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "已启用",
   "automodpack.packManager.badgeDetached": "已脱离",
   "automodpack.packManager.badgeInactive": "未启用",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "自动清理：开",
   "automodpack.storage.autoPruneOff": "自动清理：关",
   "automodpack.storage.autoPruneTooltip": "自动清理超过 %s 天的快照（至少保留 %s 个），并清理除当前活动版本和最新五个可回滚版本外的整合包版本缓存文件与本地历史。保留时间线快照所需的文件。可在 client.toml 中修改 auto-prune-days。",

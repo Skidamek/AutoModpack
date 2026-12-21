@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "Aktív",
   "automodpack.packManager.badgeDetached": "Leválasztva",
   "automodpack.packManager.badgeInactive": "Inaktív",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "Auto-tisztítás: Be",
   "automodpack.storage.autoPruneOff": "Auto-tisztítás: Ki",
   "automodpack.storage.autoPruneTooltip": "Automatikusan törli a %s napnál régebbi pillanatképeket (legalább %s megmarad), valamint a pack aktív verzióján és legutóbbi öt visszaállítási verzióján kívüli verzióinak gyorsítótárazott fájljait és helyi előzményeit. Megőrzi a megtartott idővonal-pillanatképekhez szükséges fájlokat. Módosítható: auto-prune-days a client.toml-ban.",

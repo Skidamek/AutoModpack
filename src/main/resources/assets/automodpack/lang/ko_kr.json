@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "활성",
   "automodpack.packManager.badgeDetached": "분리됨",
   "automodpack.packManager.badgeInactive": "비활성",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "자동 정리: 켜짐",
   "automodpack.storage.autoPruneOff": "자동 정리: 꺼짐",
   "automodpack.storage.autoPruneTooltip": "%s일이 지난 스냅샷(최소 %s개 유지)을 자동 삭제하고, 활성 버전과 최신 5개 롤백 버전을 제외한 팩 버전의 캐시 파일과 로컬 기록을 정리합니다. 보관된 타임라인 스냅샷에 필요한 파일은 유지합니다. client.toml의 auto-prune-days에서 변경하세요.",

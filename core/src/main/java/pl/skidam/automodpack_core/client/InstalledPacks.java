@@ -41,6 +41,7 @@ public final class InstalledPacks {
 			String name,
 			boolean active,
 			boolean detached,
+			boolean trusted,
 			String connectionOrigin,
 			int fileCount,
 			long fileBytes) {
@@ -102,6 +103,7 @@ public final class InstalledPacks {
 				pending.add(
 						pack(
 								record, modpackId.equals(activeId(activeState)), detached(activeState, modpackId),
+								LaunchApplyState.allowsUnverifiedLaunchWrites(storage, modpackId),
 								connection(storage, modpackId, failure), serverNames));
 			}
 			pending.sort(Comparator.comparing(Pack::name, String.CASE_INSENSITIVE_ORDER));
@@ -170,6 +172,7 @@ public final class InstalledPacks {
 			PackDocument record,
 			boolean active,
 			boolean detached,
+			boolean trusted,
 			ConnectionJsons.ConnectionInfo connection,
 			ServerNames serverNames) {
 		int fileCount = 0;
@@ -182,7 +185,8 @@ public final class InstalledPacks {
 		}
 		String origin = connection == null ? null : displayOrigin(AddressHelpers.formatAddress(connection.origin));
 		return new Pack(
-				record, displayName(record, origin, serverNames), active, detached, origin, fileCount, byteCount);
+				record, displayName(record, origin, serverNames), active, detached, trusted, origin, fileCount,
+				byteCount);
 	}
 
 	private static String displayName(PackDocument record, String connectionOrigin, ServerNames serverNames) {

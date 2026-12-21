@@ -483,6 +483,7 @@
   "automodpack.packManager.badgeActive": "Активен",
   "automodpack.packManager.badgeDetached": "Отключён",
   "automodpack.packManager.badgeInactive": "Неактивен",
+  "automodpack.packManager.badgeTrusted": "Доверенный",
   "automodpack.storage.autoPruneOn": "Автоочистка: Вкл",
   "automodpack.storage.autoPruneOff": "Автоочистка: Выкл",
   "automodpack.storage.autoPruneTooltip": "Автоматически удаляет снимки старше %s дн. (оставляя минимум %s) и очищает кэш и локальную историю версий модпака за пределами активной версии и пяти последних версий для отката. Сохраняет файлы, нужные сохранённым снимкам хронологии. Настройте auto-prune-days в client.toml.",

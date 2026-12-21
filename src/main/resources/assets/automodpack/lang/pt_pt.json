@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "Ativo",
   "automodpack.packManager.badgeDetached": "Desassociado",
   "automodpack.packManager.badgeInactive": "Inativo",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "Limpeza auto: Sim",
   "automodpack.storage.autoPruneOff": "Limpeza auto: Não",
   "automodpack.storage.autoPruneTooltip": "Remove automaticamente instantâneos com mais de %s dias (mantendo pelo menos %s) e limpa ficheiros em cache e o histórico local de versões do pack fora da versão ativa e das cinco versões mais recentes para rollback. Mantém os ficheiros necessários aos instantâneos de cronologia mantidos. Altere auto-prune-days em client.toml.",

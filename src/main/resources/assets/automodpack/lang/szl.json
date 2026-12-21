@@ -483,6 +483,7 @@
   "automodpack.packManager.badgeActive": "Aktywno",
   "automodpack.packManager.badgeDetached": "Ôdłōnczōno",
   "automodpack.packManager.badgeInactive": "Niyaktywno",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "Auto-czyszczynie: Wł.",
   "automodpack.storage.autoPruneOff": "Auto-czyszczynie: Wył.",
   "automodpack.storage.autoPruneTooltip": "Autōmatycznie wyciepuje migawki starsze niż %s dni (zostawiajōnc co nojmynij %s) i porzōndzi pliki w pōmiyńci i lokalnō historyjo wersyji modpaka poza aktywnō wersyjō i piyńciōma nojnowszymi wersyjami do wrōcynia. Zachowuje pliki potrzebne zachowanym migawkom ôsy casu. Zmiyń auto-prune-days w client.toml.",

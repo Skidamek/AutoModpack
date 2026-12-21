@@ -45,7 +45,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private int statusY;
 	private boolean upToDate;
 	private MutableComponent nameLine;
-	private Component statusBadge;
+	private MutableComponent statusBadge;
 	private int statusAccent;
 	private String metaLine;
 	private MutableComponent headerTooltip;
@@ -291,7 +291,12 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			}
 		} else {
 			statusBadge = VersionedText.text("automodpack.packManager.badgeInactive").withStyle(ChatFormatting.GRAY);
-			statusAccent = 0;
+			statusAccent = ListChrome.ACCENT_INACTIVE;
+		}
+		if (launchWrites) {
+			statusBadge.append(
+					VersionedText.literal(" · " + VersionedText.str("automodpack.packManager.badgeTrusted"))
+							.withStyle(ChatFormatting.YELLOW));
 		}
 
 		GroupManifest manifest = pack.record().manifest();

@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "Aktiv",
   "automodpack.packManager.badgeDetached": "Getrennt",
   "automodpack.packManager.badgeInactive": "Inaktiv",
+  "automodpack.packManager.badgeTrusted": "Vertraut",
   "automodpack.storage.autoPruneOn": "Auto-Bereinigung: An",
   "automodpack.storage.autoPruneOff": "Auto-Bereinigung: Aus",
   "automodpack.storage.autoPruneTooltip": "Löscht automatisch Snapshots älter als %s Tage (behält mindestens %s) und räumt zwischengespeicherte Dateien sowie den lokalen Versionsverlauf von Pack-Versionen außerhalb der aktiven Version und der neuesten fünf Versionen für Rollbacks auf. Dateien, die behaltene Verlaufs-Snapshots benötigen, bleiben erhalten. Ändere auto-prune-days in client.toml.",

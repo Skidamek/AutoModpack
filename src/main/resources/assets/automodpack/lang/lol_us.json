@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "On",
   "automodpack.packManager.badgeDetached": "Solo",
   "automodpack.packManager.badgeInactive": "Off",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "Auto-cleen: Yez",
   "automodpack.storage.autoPruneOff": "Auto-cleen: Nu",
   "automodpack.storage.autoPruneTooltip": "Auto-deletz snapz older than %s dayz (keepz at least %s) an cleanz cached filez an local vershun history fer pak vershunz outside da active vershun an newest five vershunz fer rollback. Keepz filez dat kept timelin snapz need. Edit auto-prune-days in client.toml.",

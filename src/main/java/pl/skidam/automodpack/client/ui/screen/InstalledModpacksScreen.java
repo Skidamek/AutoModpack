@@ -5,7 +5,6 @@ import java.util.List;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
@@ -66,7 +65,7 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 			InstalledPacks.Pack entry = entries.get(index);
 			boolean active = entry.active();
 			ChatFormatting tint = ChatFormatting.WHITE;
-			Component badge;
+			MutableComponent badge;
 			int accent;
 			if (active) {
 				activeIndex = index;
@@ -79,6 +78,11 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 			} else {
 				accent = ListChrome.ACCENT_INACTIVE;
 				badge = VersionedText.text("automodpack.packManager.badgeInactive").withStyle(ChatFormatting.GRAY);
+			}
+			if (entry.trusted()) {
+				badge.append(
+						VersionedText.literal(" · " + VersionedText.str("automodpack.packManager.badgeTrusted"))
+								.withStyle(ChatFormatting.YELLOW));
 			}
 			MutableComponent name = VersionedText.literal(entry.name())
 					.withStyle(active ? ChatFormatting.BOLD : ChatFormatting.WHITE)

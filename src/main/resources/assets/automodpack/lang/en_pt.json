@@ -451,6 +451,7 @@
   "automodpack.packManager.badgeActive": "Hoisted",
   "automodpack.packManager.badgeDetached": "Adrift",
   "automodpack.packManager.badgeInactive": "Stowed",
+  "automodpack.packManager.badgeTrusted": "Trusted",
   "automodpack.storage.autoPruneOn": "Auto-swab: Aye",
   "automodpack.storage.autoPruneOff": "Auto-swab: Nay",
   "automodpack.storage.autoPruneTooltip": "Tosses logbooks older than %s days (keepin' at least %s) an' cleans cached cargo an' local version log fer pack versions outside the active version an' the newest five versions fer rollback. Keeps what kept timeline logbooks need. Tweak auto-prune-days in client.toml.",
