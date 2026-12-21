@@ -146,6 +146,34 @@ class StateJournalTest {
 		assertEquals(3, views.get(1).treeBytes());
 	}
 
+	@Test
+	void goingBackAndForthBetweenTwoStatesKeepsTwoRowsNamedAfterWhatMadeThem() throws Exception {
+		ClientStorage storage = storage();
+		Set<Key> extra = Set.of(new Key(Root.GAME_DIR, "", "mods/a.jar"));
+		writeTrackedObject(storage, "oldest");
+		StateHistory.snapshotIfDirty(storage, extra, Kind.UPDATE, "abc1234", "txn-0");
+		writeTrackedObject(storage, "before");
+		StateHistory.snapshotIfDirty(storage, extra, Kind.LIVE, "abc1234", "txn-1");
+		writeTrackedObject(storage, "installed");
+		StateHistory.snapshotIfDirty(storage, extra, Kind.INSTALL, "abc1234", "txn-1");
+		for (int round = 0; round < StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS; round++) {
+			boolean toBefore = round % 2 == 0;
+			StateHistory.checkout(storage, toBefore ? 2 : 3);
+			List<StateHistory.TimelineState> states = StateHistory.states(StateHistory.views(storage));
+			assertEquals(
+					toBefore ? List.of(Kind.LIVE, Kind.INSTALL, Kind.UPDATE)
+							: List.of(Kind.INSTALL, Kind.LIVE, Kind.UPDATE),
+					states.stream().map(state -> state.origin().snapshot().kind()).toList());
+			assertEquals(StateHistory.Restorability.CURRENT, states.get(0).latest().restorability());
+			assertTrue(states.get(0).returned());
+		}
+		Instant expired = Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(60);
+		assertEquals(0, StateHistory.autoPrune(storage, expired).prunedSnapshots());
+		writeTrackedObject(storage, "before");
+		StateHistory.snapshotIfDirty(storage, extra, Kind.REMOVAL, "abc1234", "txn-2");
+		assertEquals(Kind.REMOVAL, StateHistory.states(StateHistory.views(storage)).get(0).origin().snapshot().kind());
+	}
+
 	private static void writeTrackedObject(ClientStorage storage, String content) throws IOException {
 		byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
 		Path file = storage.gamePath("mods/a.jar");

@@ -495,6 +495,20 @@ public final class InstanceTree {
 						|| Objects.equals(left.launcherVersions(), right.launcherVersions()));
 	}
 
+	/** What makes two snapshots one state to the player: equal files, pack version, groups and launcher versions; sync being on or off is not part of it. */
+	record StateKey(
+			String modpackId,
+			String contentToken,
+			SelectionIntent selection,
+			LauncherVersionSwapper.Versions launcherVersions,
+			Set<TrackedFile> files) {}
+
+	StateKey stateKey() {
+		return new StateKey(
+				identity.activeModpackId(), identity.contentToken(), identity.selection(), identity.launcherVersions(),
+				Set.copyOf(instanceFiles()));
+	}
+
 	boolean sameFiles(InstanceTree other) {
 		List<TrackedFile> mine = instanceFiles();
 		List<TrackedFile> theirs = other.instanceFiles();

@@ -41,8 +41,9 @@ import pl.skidam.automodpack_core.update.StateHistory.FileGate;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
- * Instance timeline: the states this computer lived. Rows name the pack and the change, fold identical neighbours, and
- * open the shared file browser. Restore checkouts the whole tree. Forget drops older snapshots.
+ * Instance timeline: the states this computer lived. Each state is one row, however often the player went back to it;
+ * rows name the pack and the change that made the state, and open the shared file browser. Restore checkouts the whole
+ * tree. Forget drops older snapshots.
  */
 public final class StateHistoryScreen extends WorkspaceScreen {
 	private static final int STORAGE_BAR_TOP = PAGE_TOP;
@@ -56,12 +57,16 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		FORGET, COMPACT
 	}
 
-	/** One visible row: a snapshot, how many identical neighbours it folds, and what its title says. */
-	private record TimelineRow(
-			StateHistory.SnapshotView view,
-			int copies,
-			StateHistory.SnapshotView returnedTo,
-			Pairing pairing) {}
+	/** One visible row: a state, and the change the snapshot that made it came before. */
+	private record TimelineRow(StateHistory.TimelineState state, Pairing pairing) {
+		StateHistory.SnapshotView view() {
+			return state.latest();
+		}
+
+		Snapshot origin() {
+			return state.origin().snapshot();
+		}
+	}
 
 	private final InstalledModpackController controller;
 	private List<StateHistory.SnapshotView> views;
@@ -219,8 +224,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	private RowListWidget.Row entryRow(TimelineRow row) {
 		StateHistory.SnapshotView view = row.view();
-		Snapshot entry = view.snapshot();
-		ChatFormatting color = switch (entry.kind()) {
+		ChatFormatting color = switch (row.origin().kind()) {
 			case INSTALL, UPDATE, ROLLBACK, RESTORE -> ChatFormatting.GREEN;
 			case LIVE, FILE_RESTORE, REPAIR, SYNC_BACK -> ChatFormatting.YELLOW;
 			case DEACTIVATION, REMOVAL -> ChatFormatting.RED;
@@ -240,8 +244,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	}
 
 	private MutableComponent eventTitle(TimelineRow row) {
-		StateHistory.SnapshotView view = row.view();
-		Snapshot entry = view.snapshot();
+		Snapshot entry = row.origin();
 		String pack = packName(entry.modpackId());
 		if (entry.kind() == Kind.LIVE) {
 			return switch (row.pairing()) {
@@ -252,19 +255,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				case NONE -> VersionedText.text("automodpack.stateHistory.event.LIVE", pack);
 			};
 		}
-		if (row.returnedTo() != null && returnsToEarlierState(entry.kind())) {
-			return VersionedText.text(
-					"automodpack.stateHistory.event.backTo", pack,
-					UiFormat.formatInstant(row.returnedTo().snapshot().createdAt()));
-		}
 		return VersionedText.text("automodpack.stateHistory.event." + entry.kind().name(), pack);
-	}
-
-	private static boolean returnsToEarlierState(Kind kind) {
-		return switch (kind) {
-			case ROLLBACK, RESTORE, INSTALL, UPDATE -> true;
-			default -> false;
-		};
 	}
 
 	private String summaryLine(TimelineRow row) {
@@ -290,8 +281,9 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 						String breakdown = breakdown(diffs);
 						if (!breakdown.isEmpty()) summary += " (" + breakdown + ")";
 					}
-		if (row.copies() > 1) {
-			summary += " · " + UiFormat.plural(row.copies(), "automodpack.stateHistory.copies").getString();
+		if (row.state().returned()) {
+			date += " · " + VersionedText
+					.str("automodpack.stateHistory.backTo", UiFormat.formatInstant(row.origin().createdAt()));
 		}
 		return date + " · " + summary;
 	}
@@ -331,7 +323,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			String modpackId = view.snapshot().modpackId();
 			if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.workspace().packName(modpackId));
 		}
-		return new Entries(loaded, names, report, preferences.autoPruneStorage(), preferences.autoPruneDays());
+		return new Entries(
+				loaded, buildRows(loaded), names, report, preferences.autoPruneStorage(), preferences.autoPruneDays());
 	}
 
 	private void loaded(Entries entries) {
@@ -342,7 +335,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		autoPruneDays = entries.autoPruneDays();
 		loading = false;
 		load = null;
-		rows = buildRows(entries.views());
+		rows = entries.rows();
 		boolean keepSelection = selectedSeq != null
 				&& rows.stream().anyMatch(row -> row.view().snapshot().seq() == selectedSeq);
 		if (!keepSelection) selectedSeq = rows.isEmpty() ? null : rows.get(0).view().snapshot().seq();
@@ -351,35 +344,17 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	private record Entries(
 			List<StateHistory.SnapshotView> views,
+			List<TimelineRow> rows,
 			Map<String, String> names,
 			StorageReport report,
 			boolean autoPrune,
 			int autoPruneDays) {}
 
 	private static List<TimelineRow> buildRows(List<StateHistory.SnapshotView> views) {
-		if (views.isEmpty()) return List.of();
-		Snapshot head = views.get(views.size() - 1).snapshot();
-		List<StateHistory.SnapshotView> visible = new ArrayList<>();
-		for (StateHistory.SnapshotView view : views) {
-			Snapshot snapshot = view.snapshot();
-			if (snapshot.kind() == Kind.LIVE && snapshot.treeSha1().equals(head.treeSha1())) continue;
-			visible.add(view);
-		}
-		List<TimelineRow> newestFirst = new ArrayList<>();
-		for (int index = visible.size() - 1; index >= 0; index--) {
-			StateHistory.SnapshotView view = visible.get(index);
-			if (!newestFirst.isEmpty()) {
-				TimelineRow previous = newestFirst.get(newestFirst.size() - 1);
-				if (previous.view().snapshot().treeSha1().equals(view.snapshot().treeSha1())) {
-					newestFirst.set(
-							newestFirst.size() - 1, new TimelineRow(
-									previous.view(), previous.copies() + 1, previous.returnedTo(), previous.pairing()));
-					continue;
-				}
-			}
-			newestFirst.add(new TimelineRow(view, 1, returnedTo(views, view), pairedKind(views, view)));
-		}
-		return List.copyOf(newestFirst);
+		return StateHistory.states(views)
+				.stream()
+				.map(state -> new TimelineRow(state, pairedKind(views, state.origin())))
+				.toList();
 	}
 
 	private enum Pairing {
@@ -401,18 +376,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			};
 		}
 		return Pairing.NONE;
-	}
-
-	private static StateHistory.SnapshotView returnedTo(
-			List<StateHistory.SnapshotView> views,
-			StateHistory.SnapshotView view) {
-		if (!returnsToEarlierState(view.snapshot().kind())) return null;
-		StateHistory.SnapshotView returned = null;
-		for (StateHistory.SnapshotView candidate : views) {
-			if (candidate.snapshot().seq() >= view.snapshot().seq()) break;
-			if (candidate.snapshot().treeSha1().equals(view.snapshot().treeSha1())) returned = candidate;
-		}
-		return returned;
 	}
 
 	private static String breakdown(List<StateHistory.FileDiff> diffs) {
@@ -692,8 +655,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			barColor = ChatFormatting.GREEN;
 		} else if (storageReport != null) {
 			barText = VersionedText.str(
-					"automodpack.storage.barSummary", UiFormat.formatSize(storageReport.objectBytes()),
-					views == null ? 0 : views.size());
+					"automodpack.storage.barSummary", UiFormat.formatSize(storageReport.objectBytes()), rows.size());
 		} else {
 			barText = VersionedText.str("automodpack.stateHistory.loading");
 			barColor = ChatFormatting.GRAY;

@@ -244,6 +244,57 @@ def atlas_install(case: TestCase) -> None:
             atlas.collect(client.game_dir, case.target.id)
 
 
+def _open_timeline(bridge: BridgeClient) -> None:
+    _to_installed_modpacks(bridge)
+    bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
+    bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+    bridge.wait_until(lambda g: any(_row_texts(g)), timeout=20.0, desc="timeline loaded")
+
+
+def _restore_and_watch(bridge: BridgeClient, row: str) -> list[str]:
+    """Restores the timeline row titled `row` and returns every screen seen from the confirm to the one after the loading screen."""
+    bridge.click(Selector(role="other", text=row), timeout=15.0)
+    bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
+    bridge.wait_screen("SnapshotRestoreScreen", timeout=30.0)
+    bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
+    seen: list[str] = []
+
+    def settled(state: dict) -> bool:
+        name = state.get("screenName")
+        if not seen or seen[-1] != name:
+            seen.append(name)
+        return "DownloadScreen" in seen and name != "DownloadScreen"
+
+    bridge.wait_until(settled, timeout=60.0, poll=0.0, use_gui=False, desc="the restore leaves the loading screen")
+    return seen
+
+
+@scenario("atlas-timeline-restore", description="Atlas: restoring back and forth goes through the loading screen and never duplicates timeline rows", groups=("atlas",))
+def atlas_timeline_restore(case: TestCase) -> None:
+    client = None
+    try:
+        with case.step("install the pack"):
+            _stage_pack(case)
+            # A pack mod makes every restore end on the restart prompt.
+            _unverified_jar(case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "atlas-pack-mod.jar", "restore")
+            client, bridge, fp = _boot_with_server(case)
+            _install(case, bridge, fp)
+
+        with case.step("restore the two states in turn"):
+            for turn in range(4):
+                _open_timeline(bridge)
+                rows = [text for text in _row_texts(bridge.gui()) if text]
+                assert len(rows) == 2, f"turn {turn}: one row per state, got {rows}"
+                _shoot_once(bridge, f"timeline-turn-{turn}")
+                seen = _restore_and_watch(bridge, "Before Skyward SMP install" if turn % 2 == 0 else "Skyward SMP installed")
+                assert [name for name in seen if name != "SnapshotRestoreScreen"] == ["DownloadScreen", "Restart"], f"turn {turn}: {seen}"
+            _open_timeline(bridge)
+            _shoot(bridge, "timeline-after-restores")
+    finally:
+        if client is not None:
+            atlas.collect(client.game_dir, case.target.id)
+
+
 @scenario("atlas-manage", description="Atlas: management pages, timeline, files, repair, and every update/rollback/deactivate/remove preview", groups=("atlas",))
 def atlas_manage(case: TestCase) -> None:
     client = None

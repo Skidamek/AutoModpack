@@ -12,6 +12,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,7 +45,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 public final class StateHistory {
-	/** Generous retention tripwires for opt-out auto-pruning: keep at least the newest 10 snapshots or everything within 30 days, whichever keeps more. */
+	/** Generous retention tripwires for opt-out auto-pruning: keep at least the newest 10 distinct states or everything within 30 days, whichever keeps more. */
 	public static final int AUTO_PRUNE_KEEP_SNAPSHOTS = 10;
 	public static final Duration AUTO_PRUNE_MAX_AGE = Duration.ofDays(30);
 
@@ -100,6 +101,17 @@ public final class StateHistory {
 
 		public ChangeSet allFiles() {
 			return toChangeSet(diffs, tree());
+		}
+	}
+
+	/**
+	 * One state the timeline shows, however often the player went back to it: {@code latest} is the newest snapshot of it,
+	 * and {@code origin} the newest one whose event made it. A restore or rollback made nothing new, so it borrows the
+	 * event it returned to.
+	 */
+	public record TimelineState(SnapshotView latest, SnapshotView origin) {
+		public boolean returned() {
+			return latest != origin;
 		}
 	}
 
@@ -180,6 +192,29 @@ public final class StateHistory {
 		}
 		return List.copyOf(views);
 
+	}
+
+	/** Every distinct state in {@code views}, the one lived last first. */
+	public static List<TimelineState> states(List<SnapshotView> views) {
+		Map<InstanceTree.StateKey, TimelineState> states = new LinkedHashMap<>();
+		for (int index = views.size() - 1; index >= 0; index--) {
+			SnapshotView view = views.get(index);
+			states.merge(
+					view.tree().stateKey(), new TimelineState(view, view),
+					(known, older) -> originRank(view) > originRank(known.origin())
+							? new TimelineState(known.latest(), view)
+							: known);
+		}
+		return List.copyOf(states.values());
+	}
+
+	/** How well a snapshot's kind says where its state came from. */
+	private static int originRank(SnapshotView view) {
+		return switch (view.snapshot().kind()) {
+			case RESTORE, ROLLBACK -> 0;
+			case LIVE -> 1;
+			case INSTALL, UPDATE, REMOVAL, DEACTIVATION, REPAIR, FILE_RESTORE, SYNC_BACK -> 2;
+		};
 	}
 
 	private static Restorability restorabilityOf(int index, int current, boolean updatePending, long missingObjects) {
@@ -523,22 +558,26 @@ public final class StateHistory {
 			int pruned = ClientStorageMutation.run(storage, () -> {
 				ClientStateJournal journal = ClientStateJournal.open(storage);
 				List<Snapshot> entries = journal.entries();
-				int forgotten = 0;
-				if (entries.size() > AUTO_PRUNE_KEEP_SNAPSHOTS) {
-					Instant ageFloor = now.minus(maxAge);
-					int cutoff = entries.size() - AUTO_PRUNE_KEEP_SNAPSHOTS;
-					while (cutoff > 0 && entries.get(cutoff - 1).createdAt().isAfter(ageFloor)) cutoff--;
-					if (cutoff > 0) {
-						long keepFromSeq = entries.get(cutoff).seq();
-						forgotten = forgetOlderThanLocked(storage, journal, entries, keepFromSeq);
-					}
-				}
-				return forgotten;
+				Instant ageFloor = now.minus(maxAge);
+				int cutoff = olderThanNewestStates(entries, AUTO_PRUNE_KEEP_SNAPSHOTS);
+				while (cutoff > 0 && entries.get(cutoff - 1).createdAt().isAfter(ageFloor)) cutoff--;
+				return cutoff == 0 ? 0 : forgetOlderThanLocked(storage, journal, entries, entries.get(cutoff).seq());
 			});
 			ClientObjectStore.PruneResult collection = ClientObjectStore
 					.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
 			return new AutoPruneResult(pruned, collection);
 		});
+	}
+
+	/** How many leading entries fall outside the newest {@code keep} distinct states; going back and forth between two states never pushes a third out. */
+	private static int olderThanNewestStates(List<Snapshot> entries, int keep) {
+		if (entries.size() <= keep) return 0;
+		Set<InstanceTree.StateKey> states = new HashSet<>();
+		for (int index = entries.size() - 1; index >= 0; index--) {
+			states.add(entries.get(index).tree().stateKey());
+			if (states.size() > keep) return index + 1;
+		}
+		return 0;
 	}
 
 	private static int forgetOlderThanLocked(

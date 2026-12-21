@@ -24,6 +24,7 @@ import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -67,7 +68,12 @@ class ObjectBatchLeaseTest {
 			int entries = StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 2;
 			for (int index = 0; index < entries; index++) {
 				journal.append(
-						InstanceTree.of(new InstanceTree.LiveIdentity("", "", false, null, List.of()), List.of()),
+						InstanceTree.of(
+								new InstanceTree.LiveIdentity("", "", false, null, List.of()),
+								List.of(
+										new InstanceTree.TrackedFile(
+												Root.GAME_DIR, "", "config/state.txt", HashUtils.sha1(bytes(8, index)),
+												8))),
 						ClientStateJournal.Kind.LIVE, "", "lease-" + index);
 			}
 			StateHistory.AutoPruneResult pruned = StateHistory
