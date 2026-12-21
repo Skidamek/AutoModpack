@@ -36,7 +36,8 @@ public final class ConfigMerger {
 	private static final Logger LOGGER = LogManager.getLogger(ConfigMerger.class);
 	/** Stands for the player's own items inside a list of a merge file. */
 	private static final Value KEPT_ITEMS = Value.str("...");
-	private static final Pattern NUMBER = Pattern.compile("[+-]?\\d{1,40}(\\.\\d{1,40})?");
+	/** At most 38 digits before the point, which always fit a float. */
+	private static final Pattern NUMBER = Pattern.compile("[+-]?\\d{1,38}(\\.\\d{1,38})?");
 
 	/** One contributing merge file, and whether players may edit what it sets. */
 	public record Layer(byte[] patch, boolean editable) {
@@ -268,8 +269,15 @@ public final class ConfigMerger {
 		Setting before = prior.settings.get(key);
 		Value applied = before == null || before.applied == null ? null : format.read(before.applied);
 		Value live = value(path);
+		if (format == MergeFormat.LINES && live instanceof Value.Obj && !fresh) {
+			LOGGER.warn(
+					"Leaving out the pack's setting {}, because it is a section in the player's file",
+					key.substring(1));
+			if (before != null) next.settings.put(key, before);
+			return;
+		}
 		boolean unchanged = applied != null && same(applied, want.value(), false);
-		boolean ours = applied != null && live != null && same(live, applied, true);
+		boolean ours = applied != null && live != null && isOurs(live, applied);
 		if (unchanged && (ours || want.editable())) {
 			next.settings.put(key, before);
 			return;
@@ -365,7 +373,7 @@ public final class ConfigMerger {
 			if (entry.getValue().applied == null || wants.get(entry.getKey()) instanceof WantValue) continue;
 			DocPath path = path(entry.getKey());
 			Value live = value(path);
-			if (live != null && same(live, format.read(entry.getValue().applied), true)) {
+			if (live != null && isOurs(live, format.read(entry.getValue().applied))) {
 				restore(path, entry.getValue());
 			}
 		}
@@ -499,6 +507,19 @@ public final class ConfigMerger {
 	}
 
 	/**
+	 * Returns whether {@code live} is still the setting the pack applied, also after a mod saved it in its own way. Only
+	 * the plain settings of line files are text that may stand for a number. Everywhere else {@code "1.2"} and
+	 * {@code "1.20"} are two different texts.
+	 */
+	private boolean isOurs(Value live, Value applied) {
+		if (format == MergeFormat.LINES && live instanceof Value.Str a && applied instanceof Value.Str b
+				&& NUMBER.matcher(a.value()).matches() && NUMBER.matcher(b.value()).matches()) {
+			return sameNumber(new BigDecimal(a.value()), new BigDecimal(b.value()), true);
+		}
+		return same(live, applied, true);
+	}
+
+	/**
 	 * Compares values by meaning, so {@code 1} equals {@code 1.0}. {@code resaved} also accepts what a mod's own save
 	 * makes of a number, such as {@code 0.1} kept as a float and written back as {@code 0.10000000149011612}.
 	 */
@@ -517,19 +538,19 @@ public final class ConfigMerger {
 			}
 			return true;
 		}
-		BigDecimal x = number(a, resaved);
-		BigDecimal y = number(b, resaved);
-		if (x == null || y == null) return a.equals(b);
+		BigDecimal x = number(a);
+		BigDecimal y = number(b);
+		return x == null || y == null ? a.equals(b) : sameNumber(x, y, resaved);
+	}
+
+	private static boolean sameNumber(BigDecimal x, BigDecimal y, boolean resaved) {
 		return x.compareTo(y) == 0 || resaved && (x.scale() > 0 || y.scale() > 0) && x.floatValue() == y.floatValue();
 	}
 
-	private static BigDecimal number(Value value, boolean fromText) {
+	private static BigDecimal number(Value value) {
 		if (value instanceof Value.Int integer) return BigDecimal.valueOf(integer.value());
 		if (value instanceof Value.Float decimal && Double.isFinite(decimal.value())) {
 			return BigDecimal.valueOf(decimal.value());
-		}
-		if (fromText && value instanceof Value.Str text && NUMBER.matcher(text.value()).matches()) {
-			return new BigDecimal(text.value());
 		}
 		return null;
 	}

@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
@@ -22,6 +23,8 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 class ConfigMergerTest {
 	private static final boolean EDITABLE = true;
 	private static final boolean ENFORCED = false;
+	/** List items, some of which are equal as numbers but not as text. */
+	private static final List<String> ITEMS = List.of("\"1.2\"", "\"1.20\"", "\"01\"", "\"1\"", "\"p\"", "\"q\"");
 
 	/** One player's file, kept in sync by the same calls a client makes, receipt storage included. */
 	private static final class PlayerFile {
@@ -147,6 +150,44 @@ class ConfigMergerTest {
 		String resaved = file.text;
 		assertEquals(resaved, file.sync(ENFORCED, "{\"scale\": 0.1, \"speed\": 1}"));
 		assertEquals(own, file.removePack());
+	}
+
+	@Test
+	void textThatLooksLikeANumberIsStillText() throws Exception {
+		record Case(String path, String own, String patch, String merged) {}
+		for (Case c : List.of(
+				new Case(
+						"m.json", "{\"v\": [\"1.2\"]}", "{\"v\": [\"...\", \"1.20\"]}", "{\"v\": [\"1.2\", \"1.20\"]}"),
+				new Case("m.toml", "v = [\"1.2\"]\n", "v = [\"...\", \"1.20\"]\n", "v = [\"1.2\", \"1.20\"]\n"),
+				new Case("options.txt", "v:[\"1.2\"]\n", "v:[\"...\",\"1.20\"]\n", "v:[\"1.2\",\"1.20\"]\n"))) {
+			PlayerFile file = new PlayerFile(c.path(), c.own());
+			assertEquals(c.merged(), file.sync(ENFORCED, c.patch()));
+			assertEquals(c.own(), file.removePack());
+		}
+		PlayerFile json = new PlayerFile("m.json", "{\"version\": \"1.0\"}");
+		json.sync(ENFORCED, "{\"version\": \"1.20\"}");
+		json.edit("1.20", "1.2");
+		assertEquals("{\"version\": \"1.20\"}", json.sync(ENFORCED, "{\"version\": \"1.20\"}"));
+	}
+
+	@Test
+	void aLineFilesNumberIsRecognizedAfterAModSavesIt() throws Exception {
+		PlayerFile options = new PlayerFile("options.txt", "gamma:0.5\nlang:en_us\n");
+		options.sync(ENFORCED, "gamma:0.1\n");
+		options.edit("0.1", "0.10000000149011612");
+		String resaved = options.text;
+		assertEquals(resaved, options.sync(ENFORCED, "gamma:0.1\n"));
+		assertEquals("gamma:0.5\nlang:en_us\n", options.removePack());
+	}
+
+	@Test
+	void aSettingThatIsASectionInThePlayersFileIsLeftOutAndTheRestMerges() throws Exception {
+		String own = "keep=1\nview=12\n\n[fog]\nnear=3\n";
+		for (boolean editable : new boolean[]{EDITABLE, ENFORCED}) {
+			PlayerFile file = new PlayerFile("config/mod.ini", own);
+			assertEquals(own.replace("view=12", "view=8"), file.sync(editable, "view=8\nfog=2\n"));
+			assertEquals(own, file.removePack());
+		}
 	}
 
 	// --- Groups ---
@@ -288,11 +329,14 @@ class ConfigMergerTest {
 		assertThrows(
 				IOException.class,
 				() -> ConfigMerger.requireMergeable("config/mod.cfg", List.of(utf8("{\"a\": 1}"), utf8("a=1\n"))));
+		assertThrows(
+				IOException.class,
+				() -> ConfigMerger.requireMergeable("config/mod.ini", List.of(utf8("[a]\nb=1\n"), utf8("a=1\n"))));
 	}
 
 	/**
-	 * For any file and any sequence of enforced or editable packs without player edits, syncing twice equals syncing once
-	 * and removing the pack gives back the exact original file.
+	 * For any file and any sequence of enforced or editable packs without player edits, every list item the pack asks for
+	 * is there, syncing twice equals syncing once, and removing the pack gives back the exact original file.
 	 */
 	@Test
 	void removingThePackRestoresAnyUneditedFile() throws Exception {
@@ -308,6 +352,11 @@ class ConfigMergerTest {
 				String patch = randomConfig(random, format, keys, true);
 				patches.add(patch);
 				file.sync(random.nextBoolean(), patch);
+				for (String item : ITEMS) {
+					assertTrue(
+							!patch.contains(item) || file.text.contains(item),
+							() -> item + "\n" + patch + "\n" + file.text);
+				}
 			}
 			String trace = "own:\n" + own + "\npatches:\n" + String.join("\n--\n", patches) + "\nmerged:\n" + file.text;
 			assertArrayEquals(utf8(own), utf8(file.removePack()), trace + "\nreverted:\n" + file.text);
@@ -323,9 +372,10 @@ class ConfigMergerTest {
 				case "a", "b" -> String.valueOf(random.nextInt(4));
 				case "c" -> {
 					List<String> items = new ArrayList<>();
-					for (int i = 0; i < random.nextInt(4); i++) {
-						items.add("\"" + (char) ('p' + random.nextInt(6)) + i + "\"");
+					for (String item : ITEMS) {
+						if (random.nextInt(3) == 0) items.add(item);
 					}
+					Collections.shuffle(items, random);
 					if (patch && random.nextBoolean()) items.add(random.nextInt(items.size() + 1), "\"...\"");
 					yield "[" + String.join(format == 2 ? "," : ", ", items) + "]";
 				}
@@ -334,7 +384,12 @@ class ConfigMergerTest {
 			if (random.nextInt(3) > 0) members.add((format == 0 ? "\"" + key + "\"" : key) + assign + value);
 		}
 		if (members.isEmpty()) members.add((format == 0 ? "\"z\"" : "z") + assign + "1");
-		if (format == 2 && random.nextBoolean()) members.add("[s]\nn:" + random.nextInt(4));
+		// In a line file the pack may want a plain setting where the player has a section
+		if (format == 2 && patch && random.nextInt(4) == 0) {
+			members.add("s:1");
+		} else if (format == 2 && random.nextBoolean()) {
+			members.add("[s]\nn:" + random.nextInt(4));
+		}
 		return format == 0 ? "{\n  " + String.join(",\n  ", members) + "\n}\n" : String.join("\n", members) + "\n";
 	}
 }
