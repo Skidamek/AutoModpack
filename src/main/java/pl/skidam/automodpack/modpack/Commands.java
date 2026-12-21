@@ -76,12 +76,9 @@ public class Commands {
 						.then(literal("all")
 								.then(argument("directory", StringArgument.greedyString())
 										.executes(context -> host(context).exportHttp(arg(context, "directory"), true)))))
-				.then(literal("export-mrpack")
-						.then(argument("file", StringArgument.greedyString())
-								.executes(context -> host(context).exportMrpack(arg(context, "file"), false)))
-						.then(literal("all")
-								.then(argument("file", StringArgument.greedyString())
-										.executes(context -> host(context).exportMrpack(arg(context, "file"), true)))));
+				.then(literal("export-packs")
+						.executes(context -> host(context).exportPacks(false))
+						.then(literal("all").executes(context -> host(context).exportPacks(true))));
 		var registeredGenerate = generateNode.build();
 		var genAliasNode = literal("gen")
 				.requires(OPERATOR)

@@ -279,7 +279,7 @@
   "automodpack.management.shareOn": "LAN 共享：开启",
   "automodpack.management.packFiles": "整合包文件",
   "automodpack.management.export": "导出",
-  "automodpack.management.exportTooltip": "将此整合包保存为其他启动器可以导入的 .mrpack 文件。",
+  "automodpack.management.exportTooltip": "将此整合包保存给其他启动器使用：.mrpack 文件，以及用于 CurseForge 应用的 .zip 文件。",
   "automodpack.management.exportMergedTooltip": "不包含已合并的配置文件。",
   "automodpack.management.exported": "整合包已导出",
   "automodpack.management.groups": "整合包分组",

@@ -279,7 +279,7 @@
   "automodpack.management.shareOn": "المشاركة عبر الشبكة المحلية: مفعّلة",
   "automodpack.management.packFiles": "ملفات الحزمة",
   "automodpack.management.export": "تصدير",
-  "automodpack.management.exportTooltip": "يحفظ حزمة التعديلات هذه كملف .mrpack يمكن لمشغّلات أخرى استيراده.",
+  "automodpack.management.exportTooltip": "يحفظ حزمة التعديلات للمشغّلات الأخرى: ملف .mrpack، وملف .zip لتطبيق CurseForge.",
   "automodpack.management.exportMergedTooltip": "لا يشمل ملفات الإعدادات المدمجة.",
   "automodpack.management.exported": "تم تصدير حزمة التعديلات",
   "automodpack.management.groups": "مجموعات الحزمة",

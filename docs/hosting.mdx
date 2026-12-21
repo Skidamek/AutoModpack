@@ -86,6 +86,8 @@ A bootstrap file sets up a player's game before the first join. One command writ
 | `<name>-install.mrpack` or `<name>-pin.mrpack` | Modrinth App, Prism Launcher, ATLauncher, and others |
 | `<name>-install.zip` or `<name>-pin.zip` | CurseForge app |
 
+When Modrinth and CurseForge have your AutoModpack version, the packs link to it. Otherwise the command tells you, and the jar goes inside: launchers then warn players, who have to allow it (**All Files** in the CurseForge app).
+
 The packs hold no mods of yours, so an old file still installs the newest version of your pack. After you change the Minecraft version or mod loader, run the command again and send the new file.
 
 - `/automodpack host bootstrap pin play.example.com` writes **pin** files with only the address and your Server fingerprint. They hold no secret and are safe to post publicly; players verify without a prompt and install the pack on their first join.

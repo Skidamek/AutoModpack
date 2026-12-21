@@ -279,7 +279,7 @@
   "automodpack.management.shareOn": "LAN 共用：開啟",
   "automodpack.management.packFiles": "模組包檔案",
   "automodpack.management.export": "匯出",
-  "automodpack.management.exportTooltip": "將此模組包儲存為其他啟動器可以匯入的 .mrpack 檔案。",
+  "automodpack.management.exportTooltip": "將此模組包儲存給其他啟動器使用：.mrpack 檔案，以及用於 CurseForge 應用程式的 .zip 檔案。",
   "automodpack.management.exportMergedTooltip": "不包含已合併的設定檔。",
   "automodpack.management.exported": "模組包已匯出",
   "automodpack.management.groups": "模組包分組",

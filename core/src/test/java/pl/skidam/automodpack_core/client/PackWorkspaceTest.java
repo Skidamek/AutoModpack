@@ -24,8 +24,8 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
+import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.MrpackExporter;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -255,17 +255,21 @@ class PackWorkspaceTest {
 		Environment previous = TestEnvironment.swap(
 				EnvironmentType.CLIENT, ModPlatform.FABRIC, "fabric", "1.21.1", "0.16.9", "test",
 				TestEnvironment.outerJar());
-		MrpackExporter.Receipt receipt;
+		LauncherPacks packs;
 		try {
-			receipt = workspace.exportMrpack(workspace.installedPack("export1"), PlatformSourceLookup.none());
+			packs = workspace.exportPacks(workspace.installedPack("export1"), PlatformSourceLookup.none());
 		} finally {
 			TestEnvironment.restore(previous);
 		}
 
-		assertEquals(storage.gameDirectory().resolve("automodpack/exports/export1.mrpack"), receipt.archive());
-		try (ZipFile zip = new ZipFile(receipt.archive().toFile())) {
-			byte[] mod = zip.getInputStream(zip.getEntry("overrides/mods/a.jar")).readAllBytes();
-			assertEquals("installed", new String(mod, StandardCharsets.UTF_8));
+		Path exports = storage.gameDirectory().resolve("automodpack/exports");
+		assertEquals(exports.resolve("export1.mrpack"), packs.mrpack().file());
+		assertEquals(exports.resolve("export1.zip"), packs.curseForge().file());
+		for (LauncherPacks.Archive archive : List.of(packs.mrpack(), packs.curseForge())) {
+			try (ZipFile zip = new ZipFile(archive.file().toFile())) {
+				byte[] mod = zip.getInputStream(zip.getEntry("overrides/mods/a.jar")).readAllBytes();
+				assertEquals("installed", new String(mod, StandardCharsets.UTF_8));
+			}
 		}
 	}
 

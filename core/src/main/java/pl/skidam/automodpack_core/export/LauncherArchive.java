@@ -1,4 +1,4 @@
-package pl.skidam.automodpack_core.modpack;
+package pl.skidam.automodpack_core.export;
 
 import java.io.IOException;
 import java.io.InputStream;

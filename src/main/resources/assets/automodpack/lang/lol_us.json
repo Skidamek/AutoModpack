@@ -279,7 +279,7 @@
   "automodpack.management.shareOn": "LAN sharez: on",
   "automodpack.management.packFiles": "pak filez",
   "automodpack.management.export": "exportz",
-  "automodpack.management.exportTooltip": "savez dis modpak as .mrpack fiel dat othr launcherz can importz.",
+  "automodpack.management.exportTooltip": "savez dis modpak 4 othr launcherz: a .mrpack, an a .zip 4 teh CurseForge app.",
   "automodpack.management.exportMergedTooltip": "mergd config filez stai behind.",
   "automodpack.management.exported": "modpak exportd",
   "automodpack.management.groups": "pak groupz",

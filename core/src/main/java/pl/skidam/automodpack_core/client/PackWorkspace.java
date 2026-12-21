@@ -24,15 +24,14 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.PlatformReferences;
-import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.export.LauncherArchive;
+import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.LauncherArchive;
-import pl.skidam.automodpack_core.modpack.MrpackExporter;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
@@ -46,7 +45,6 @@ import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
-import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -300,14 +298,14 @@ public final class PackWorkspace {
 	// ---- export ----
 
 	/**
-	 * Exports the pack as this player has it installed, with their groups, to {@code automodpack/exports/}. The active
+	 * Exports the pack for other launchers as this player has it installed, with their groups. The active
 	 * pack exports its installed version, not a newer one that was fetched but not applied.
 	 */
-	public MrpackExporter.Receipt exportMrpack(InstalledPacks.Pack pack) throws IOException {
-		return exportMrpack(pack, PlatformSourceLookup.resolving(storage().identity().platforms));
+	public LauncherPacks exportPacks(InstalledPacks.Pack pack) throws IOException {
+		return exportPacks(pack, PlatformSourceLookup.resolving(storage().identity().platforms));
 	}
 
-	MrpackExporter.Receipt exportMrpack(InstalledPacks.Pack pack, PlatformSourceLookup platforms) throws IOException {
+	LauncherPacks exportPacks(InstalledPacks.Pack pack, PlatformSourceLookup platforms) throws IOException {
 		ClientStorage client = storage();
 		ClientGenerationStore generations = new ClientGenerationStore(client);
 		PackDocument document = pack.active() ? generations.activeDocument(pack.modpackId()) : pack.record();
@@ -315,25 +313,13 @@ public final class PackWorkspace {
 		SelectionIntent selection = applied != null ? applied : selection(pack.modpackId());
 		SelectedModpackTarget target = SelectedModpackTarget
 				.resolve(document, selection, selection, ClientPlatform.effective(selection));
-		Environment environment = Environment.current();
-		MrpackExporter.Receipt receipt = MrpackExporter.export(
-				target.flatTarget(), pack.name(),
-				new MrpackExporter.GameVersion(
-						environment.mcVersion(), environment.loader(), environment.loaderVersion()),
-				client::objectFile,
-				files -> platforms.downloadUrls(
-						files.stream()
-								.map(
-										file -> new PlatformSourceLookup.Query(
-												file.sha1(), file.size(), file.object(), file.murmur()))
-								.toList()),
-				client.gameDirectory()
-						.resolve(StoragePaths.EXPORTS_DIR)
-						.resolve(LauncherArchive.fileName(pack.name(), pack.modpackId()) + MrpackExporter.EXTENSION));
+		LauncherPacks packs = LauncherPacks.write(
+				client.gameDirectory(), LauncherArchive.fileName(pack.name(), pack.modpackId()), pack.name(),
+				target.flatTarget(), client::objectFile, platforms);
 		LOGGER.info(
-				"Exported modpack {} to {}: {} linked and {} embedded files, partial configs left out: {}",
-				pack.modpackId(), receipt.archive(), receipt.linked(), receipt.embedded(), receipt.partialConfigs());
-		return receipt;
+				"Exported modpack {} to {} and {}; partial configs left out: {}", pack.modpackId(),
+				packs.mrpack().file(), packs.curseForge().file(), packs.partialConfigs());
+		return packs;
 	}
 
 	// ---- instance timeline and storage ----

@@ -184,7 +184,7 @@ class HostCommandsTest {
 	}
 
 	@Test
-	void exportMrpackWritesThePublishedDefaultGroupsAndNamesWhatItLeftOut() throws Exception {
+	void exportPacksWritesThePublishedDefaultGroupsAndNamesWhatItLeftOut() throws Exception {
 		installGeneratedRole();
 		TestEnvironment.swap(
 				EnvironmentType.SERVER, ModPlatform.FABRIC, "fabric", "1.21.1", "0.16.9", "test",
@@ -208,22 +208,26 @@ class HostCommandsTest {
 			Files.writeString(file, "a = 1", StandardCharsets.UTF_8);
 		}
 
-		Path archive = gameDirectory.resolve(StoragePaths.SERVER_DIR).resolve("exports/pack.mrpack");
-		commands().exportMrpack("exports/pack", false);
+		Path exports = gameDirectory.resolve(StoragePaths.EXPORTS_DIR);
+		commands().exportPacks(false);
 		assertTrue(sink.contains("No modpack generation is published"), sink.text());
-		assertTrue(Files.notExists(archive));
+		assertTrue(Files.notExists(exports));
 
 		commands().generate(null, HostCommands.Notice.QUIET);
+		String fileName = executor.currentDocument().orElseThrow().manifest().modpackId();
 		sink.clear();
-		assertEquals(1, commands().exportMrpack("exports/pack", false));
+		assertEquals(1, commands().exportPacks(false));
 
-		assertTrue(sink.contains("0 files linked to Modrinth/CurseForge, 1 included in the file"), sink.text());
 		assertTrue(sink.contains("only AutoModpack can apply: config/partial.toml"), sink.text());
 		assertTrue(sink.contains("by default: extras, windows"), sink.text());
-		try (ZipFile zip = new ZipFile(archive.toFile())) {
-			assertEquals(
-					Set.of("modrinth.index.json", "overrides/config/plain.txt"),
-					zip.stream().map(ZipEntry::getName).collect(Collectors.toSet()));
+		for (Map.Entry<String, String> index : Map.of(".mrpack", "modrinth.index.json", ".zip", "manifest.json")
+				.entrySet()) {
+			assertTrue(sink.contains(fileName + index.getKey()), sink.text());
+			try (ZipFile zip = new ZipFile(exports.resolve(fileName + index.getKey()).toFile())) {
+				assertEquals(
+						Set.of(index.getValue(), "overrides/config/plain.txt"),
+						zip.stream().map(ZipEntry::getName).collect(Collectors.toSet()));
+			}
 		}
 	}
 
@@ -345,18 +349,22 @@ class HostCommandsTest {
 		assertTrue(Files.readString(bootstrap).contains(SECRET));
 		assertStarterPacks(exports.resolve("My Server-install"), bootstrap);
 		assertTrue(sink.contains("My Server-install.zip"), sink.text());
+		assertTrue(sink.contains("not found on Modrinth, so the .mrpack holds it"), sink.text());
+		assertTrue(sink.contains("not found on CurseForge, so the .zip holds it"), sink.text());
 
 		JsonObject manifest = json(exports.resolve("My Server-install.zip"), "manifest.json");
 		assertEquals("minecraftModpack", manifest.get("manifestType").getAsString());
 		assertEquals(1, manifest.get("manifestVersion").getAsInt());
 		assertEquals("My Server", manifest.get("name").getAsString());
 		assertEquals("overrides", manifest.get("overrides").getAsString());
+		assertEquals("", manifest.get("version").getAsString());
 		JsonObject minecraft = manifest.getAsJsonObject("minecraft");
 		assertEquals("1.21.1", minecraft.get("version").getAsString());
 		JsonObject loader = minecraft.getAsJsonArray("modLoaders").get(0).getAsJsonObject();
 		assertEquals("neoforge-21.1.77", loader.get("id").getAsString());
 		assertTrue(loader.get("primary").getAsBoolean());
 		JsonObject index = json(exports.resolve("My Server-install.mrpack"), "modrinth.index.json");
+		assertEquals("", index.get("versionId").getAsString());
 		assertEquals("21.1.77", index.getAsJsonObject("dependencies").get("neoforge").getAsString());
 	}
 

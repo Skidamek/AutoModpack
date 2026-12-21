@@ -97,12 +97,12 @@ class PlatformTest {
 	void listedProjectsRequireIsAvailable() {
 		JsonObject listed = new JsonObject();
 		listed.addProperty("isAvailable", true);
-		assertTrue(CurseForgeAPI.isListedProject(listed));
+		assertTrue(CurseForgeAPI.isAvailable(listed));
 		JsonObject deleted = new JsonObject();
 		deleted.addProperty("isAvailable", false);
-		assertFalse(CurseForgeAPI.isListedProject(deleted));
-		assertFalse(CurseForgeAPI.isListedProject(new JsonObject()));
-		assertFalse(CurseForgeAPI.isListedProject(null));
+		assertFalse(CurseForgeAPI.isAvailable(deleted));
+		assertFalse(CurseForgeAPI.isAvailable(new JsonObject()));
+		assertFalse(CurseForgeAPI.isAvailable(null));
 	}
 
 	@Test
@@ -211,7 +211,8 @@ class PlatformTest {
 		try (PlatformCache cache = new PlatformCache(cacheFile)) {
 			cache.putModrinth(SHA1, modrinth("client_and_server"), "https://modrinth.com/mod/example");
 			cache.putCurseForge(
-					SHA1, new CurseForgeAPI("https://example/a.jar", "1.0", "a.jar", "1", SHA1, 1, "https://example"));
+					SHA1,
+					new CurseForgeAPI("https://example/a.jar", "1.0", "a.jar", "1", SHA1, 1, 0, 0, "https://example"));
 		}
 		Path copied = temporaryDirectory.resolve("platform-cache-copy.bin");
 		Files.copy(cacheFile, copied);
@@ -292,7 +293,7 @@ class PlatformTest {
 	void aCurseForgeListingWithoutADownloadUrlVerifiesWithoutBecomingASource(@TempDir Path temporaryDirectory)
 			throws Exception {
 		CurseForgeAPI listed = new CurseForgeAPI(
-				null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
+				null, "A 1.2.3", "a.jar", "123", SHA1, 7, 0, 0, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
 		FetchManager.Lookups lookups = new FetchManager.Lookups(
 				sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
@@ -314,7 +315,7 @@ class PlatformTest {
 	void aCachedListingVerifiesTheNextLookupWithoutAskingThePlatforms(@TempDir Path temporaryDirectory)
 			throws Exception {
 		CurseForgeAPI listed = new CurseForgeAPI(
-				null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
+				null, "A 1.2.3", "a.jar", "123", SHA1, 7, 0, 0, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
 		FetchManager.Lookups listing = new FetchManager.Lookups(
 				sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {

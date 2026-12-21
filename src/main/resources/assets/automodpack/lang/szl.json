@@ -297,7 +297,7 @@
   "automodpack.management.shareOn": "Udostympnianie w LAN: włōnczōne",
   "automodpack.management.packFiles": "Pliki paka",
   "automodpack.management.export": "Eksportuj",
-  "automodpack.management.exportTooltip": "Zapisuje tyn modpak jako plik .mrpack, co idzie go zaimportować we inkszych launcherach.",
+  "automodpack.management.exportTooltip": "Zapisuje tyn modpak do inkszych launcherōw: jako .mrpack i jako .zip do aplikacyje CurseForge.",
   "automodpack.management.exportMergedTooltip": "Szkōmpōnowane pliki kōnfiguracyje sōm pōminiynte.",
   "automodpack.management.exported": "Modpak wyeksportowany",
   "automodpack.management.groups": "Grupy paka",

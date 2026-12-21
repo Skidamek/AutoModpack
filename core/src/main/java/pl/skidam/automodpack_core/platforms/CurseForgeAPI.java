@@ -24,6 +24,7 @@ import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
 
+/** One fingerprint match. {@code fileId} is 0 when CurseForge no longer offers the file, {@code classId} when it did not describe the project. */
 @SuppressWarnings("deprecation")
 public record CurseForgeAPI(
 		String downloadUrl,
@@ -32,6 +33,8 @@ public record CurseForgeAPI(
 		String fileSize,
 		String sha1Hash,
 		int modId,
+		int fileId,
+		int classId,
 		String projectPageUrl) {
 	private static final Logger LOGGER = LogManager.getLogger(CurseForgeAPI.class);
 
@@ -90,10 +93,10 @@ public record CurseForgeAPI(
 				CurseForgeAPI info = parseJsonObject(match.getAsJsonObject(), hashes);
 				if (info != null) hits.add(info);
 			}
-			Map<Integer, String> listedPages = getListedProjectPages(hits, baseUrl, endpoint);
-			if (listedPages == null) return hits;
-			hits.removeIf(info -> !listedPages.containsKey(info.modId()));
-			hits.replaceAll(info -> info.withProjectPageUrl(listedPages.get(info.modId())));
+			Map<Integer, Project> listed = getListedProjects(hits, baseUrl, endpoint);
+			if (listed == null) return hits;
+			hits.removeIf(info -> !listed.containsKey(info.modId()));
+			hits.replaceAll(info -> info.withProject(listed.get(info.modId())));
 			return hits;
 		} catch (IOException | JsonParseException | IllegalStateException e) {
 			// A malformed payload is an unavailable answer, never a crash that strands the lookup future.
@@ -120,9 +123,10 @@ public record CurseForgeAPI(
 		return start > 0 && start < end && isPlaceholderSlug(url.substring(start, end));
 	}
 
-	public static boolean isListedProject(JsonObject project) {
-		if (project == null || !project.has("isAvailable") || project.get("isAvailable").isJsonNull()) return false;
-		return project.get("isAvailable").getAsBoolean();
+	/** Whether CurseForge still offers this project or file; both carry the same flag. */
+	public static boolean isAvailable(JsonObject listing) {
+		if (listing == null || !listing.has("isAvailable") || listing.get("isAvailable").isJsonNull()) return false;
+		return listing.get("isAvailable").getAsBoolean();
 	}
 
 	public static String publicProjectPageUrl(String websiteUrl, String slug) {
@@ -168,18 +172,22 @@ public record CurseForgeAPI(
 				: fileJson.get("displayName").getAsString();
 		String fileSize = String.valueOf(fileJson.get("fileLength").getAsLong());
 		int modId = fileJson.has("modId") && !fileJson.get("modId").isJsonNull() ? fileJson.get("modId").getAsInt() : 0;
+		int fileId = isAvailable(fileJson) && fileJson.has("id") ? fileJson.get("id").getAsInt() : 0;
 
-		return new CurseForgeAPI(downloadUrl, fileVersion, fileName, fileSize, sha1, modId, null);
+		return new CurseForgeAPI(downloadUrl, fileVersion, fileName, fileSize, sha1, modId, fileId, 0, null);
 	}
 
-	/** Listed projects keyed by mod id; the page url may be null. Null means the bulk lookup failed, which costs the pages but never the confirmed fingerprint hits. */
-	private static Map<Integer, String> getListedProjectPages(
+	/** What a listed project adds to its files; the page url may be null. */
+	private record Project(int classId, String pageUrl) {}
+
+	/** Listed projects keyed by mod id. Null means the bulk lookup failed, which costs the pages but never the confirmed fingerprint hits. */
+	private static Map<Integer, Project> getListedProjects(
 			List<CurseForgeAPI> infos,
 			String baseUrl,
 			TrustedEndpoint endpoint) {
 		List<Integer> modIds = infos.stream().map(CurseForgeAPI::modId).filter(id -> id > 0).distinct().toList();
 		if (modIds.isEmpty()) return new HashMap<>();
-		List<Map.Entry<Integer, String>> entries = PlatformBatches.ask("CurseForge mods", modIds, 256, batch -> {
+		List<Map.Entry<Integer, Project>> entries = PlatformBatches.ask("CurseForge mods", modIds, 256, batch -> {
 			JsonObject response;
 			try {
 				JsonObject request = new JsonObject();
@@ -194,10 +202,10 @@ public record CurseForgeAPI(
 				return null;
 			}
 			if (response == null || !response.has("data") || !response.get("data").isJsonArray()) return null;
-			List<Map.Entry<Integer, String>> batchListed = new ArrayList<>();
+			List<Map.Entry<Integer, Project>> batchListed = new ArrayList<>();
 			for (JsonElement element : response.getAsJsonArray("data")) {
 				JsonObject project = element.getAsJsonObject();
-				if (!project.has("id") || !isListedProject(project)) continue;
+				if (!project.has("id") || !isAvailable(project)) continue;
 				String websiteUrl = null;
 				if (project.has("links") && project.get("links").isJsonObject()) {
 					JsonElement website = project.getAsJsonObject("links").get("websiteUrl");
@@ -208,18 +216,26 @@ public record CurseForgeAPI(
 				String slug = project.has("slug") && !project.get("slug").isJsonNull()
 						? project.get("slug").getAsString()
 						: null;
-				batchListed.add(Map.entry(project.get("id").getAsInt(), publicProjectPageUrl(websiteUrl, slug)));
+				int classId = project.has("classId") && !project.get("classId").isJsonNull()
+						? project.get("classId").getAsInt()
+						: 0;
+				batchListed.add(
+						Map.entry(
+								project.get("id").getAsInt(),
+								new Project(classId, publicProjectPageUrl(websiteUrl, slug))));
 			}
 			return batchListed;
 		});
 		if (entries == null) return null;
-		Map<Integer, String> listed = new HashMap<>();
-		for (Map.Entry<Integer, String> entry : entries) listed.put(entry.getKey(), entry.getValue());
+		Map<Integer, Project> listed = new HashMap<>();
+		for (Map.Entry<Integer, Project> entry : entries) listed.put(entry.getKey(), entry.getValue());
 		return listed;
 	}
 
-	private CurseForgeAPI withProjectPageUrl(String url) {
-		return new CurseForgeAPI(downloadUrl, fileVersion, fileName, fileSize, sha1Hash, modId, url);
+	private CurseForgeAPI withProject(Project project) {
+		return new CurseForgeAPI(
+				downloadUrl, fileVersion, fileName, fileSize, sha1Hash, modId, fileId, project.classId(),
+				project.pageUrl());
 	}
 
 	private static JsonObject murmurRequest(List<String> murmurHashes) {

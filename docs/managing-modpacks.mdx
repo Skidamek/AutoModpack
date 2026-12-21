@@ -36,9 +36,9 @@ Selecting a **You had this** version offers **Restore version**, which installs 
 
 ## Export
 
-**Export** on the **Pack files** screen saves the version you have installed, with the groups you picked, as a `.mrpack` file in `automodpack/exports/`, which you can import into Prism Launcher, the Modrinth App, ATLauncher, and other launchers. Mods and other files on Modrinth and CurseForge become download links, and the rest go inside the file.
+**Export** on the **Pack files** screen saves the version you have installed, with the groups you picked, as two files in `automodpack/exports/`: a `.mrpack` for Prism Launcher, the Modrinth App, ATLauncher, and others, and a `.zip` for the CurseForge app. The `.mrpack` links to files on Modrinth and CurseForge, the `.zip` links to files on CurseForge, and the rest go inside. Launchers may warn you about the mods inside.
 
-The file holds the server's files, so your own mods and config changes stay out of it. [Merged config files](pack-content#merged-config-files) also stay out, because only AutoModpack can apply them.
+They hold the server's files, so your own mods and config changes stay out. [Merged config files](pack-content#merged-config-files) also stay out, because only AutoModpack can apply them.
 
 ## Repair
 

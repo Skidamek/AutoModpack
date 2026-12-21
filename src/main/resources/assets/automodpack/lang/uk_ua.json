@@ -297,7 +297,7 @@
   "automodpack.management.shareOn": "Спільний доступ у LAN: увімк.",
   "automodpack.management.packFiles": "Файли пака",
   "automodpack.management.export": "Експорт",
-  "automodpack.management.exportTooltip": "Зберігає цей модпак у файл .mrpack, який можна імпортувати в інші лаунчери.",
+  "automodpack.management.exportTooltip": "Зберігає цей модпак для інших лаунчерів: .mrpack і .zip для застосунку CurseForge.",
   "automodpack.management.exportMergedTooltip": "Обʼєднані файли конфігурації не включаються.",
   "automodpack.management.exported": "Модпак експортовано",
   "automodpack.management.groups": "Групи пака",

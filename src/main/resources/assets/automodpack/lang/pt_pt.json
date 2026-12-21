@@ -279,7 +279,7 @@
   "automodpack.management.shareOn": "Partilha em LAN: ativada",
   "automodpack.management.packFiles": "Ficheiros do pack",
   "automodpack.management.export": "Exportar",
-  "automodpack.management.exportTooltip": "Guarda este modpack como um ficheiro .mrpack que outros launchers podem importar.",
+  "automodpack.management.exportTooltip": "Guarda este modpack para outros launchers: um .mrpack e um .zip para a aplicação CurseForge.",
   "automodpack.management.exportMergedTooltip": "Os ficheiros de configuração unidos ficam de fora.",
   "automodpack.management.exported": "Modpack exportado",
   "automodpack.management.groups": "Grupos do pack",

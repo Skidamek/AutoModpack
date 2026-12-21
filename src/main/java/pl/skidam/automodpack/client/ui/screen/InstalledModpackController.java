@@ -208,11 +208,12 @@ final class InstalledModpackController {
 				() -> workspace.stopSyncing(pack.modpackId()));
 	}
 
-	/** Writes the pack as a {@code .mrpack}; the toast names the file even when the player has left the screen by then. */
+	/** Writes the pack for other launchers; the toast names both files even when the player has left the screen by then. */
 	private void export(InstalledPacks.Pack pack, Runnable completed) {
 		storageWork("automodpack.error.export", FailureCategory.STORAGE, completed, () -> {
-			Path archive = workspace.exportMrpack(pack).archive();
-			String shown = storage().gameDirectory().relativize(archive).toString();
+			Path mrpack = workspace.exportPacks(pack).mrpack().file();
+			// The second file differs only in its ending, and one toast line holds no second path.
+			String shown = storage().gameDirectory().relativize(mrpack) + " + .zip";
 			releaseOnClient(
 					() -> VersionedToasts
 							.add(VersionedText.text("automodpack.management.exported"), VersionedText.literal(shown)));

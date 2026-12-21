@@ -258,7 +258,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 					curseForgeSha,
 					new CurseForgeAPI(
 							"https://cdn.example/b.jar", "1.0.0", "b.jar", String.valueOf(curseForgeSize),
-							curseForgeSha, 7, "https://www.curseforge.com/minecraft/mc-mods/b"));
+							curseForgeSha, 7, 0, 0, "https://www.curseforge.com/minecraft/mc-mods/b"));
 			AtomicInteger modrinthCalls = new AtomicInteger();
 			AtomicInteger curseForgeCalls = new AtomicInteger();
 			Map<String, String> curseForgeAsked = new HashMap<>();
@@ -316,7 +316,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 						objectSha,
 						new CurseForgeAPI(
 								"https://cdn.example/x.zip", "1.0.0", "x.zip", String.valueOf("was-listed".length()),
-								objectSha, 7, "https://www.curseforge.com/minecraft/mc-mods/x"));
+								objectSha, 7, 0, 0, "https://www.curseforge.com/minecraft/mc-mods/x"));
 			}
 			AtomicInteger modrinthCalls = new AtomicInteger();
 			AtomicInteger curseForgeCalls = new AtomicInteger();

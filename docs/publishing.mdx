@@ -44,9 +44,9 @@ Every version keeps its files, so the history grows over time. `/automodpack gen
 
 ## Export for launchers
 
-`/automodpack generate export-mrpack <file>` saves the published pack as a `.mrpack` file, which Prism Launcher, the Modrinth App, ATLauncher, and other launchers can import. A relative path starts at the server folder.
+`/automodpack generate export-packs` saves the published pack as two files in `automodpack/exports/`: a `.mrpack` for Prism Launcher, the Modrinth App, ATLauncher, and others, and a `.zip` for the CurseForge app.
 
-Files on Modrinth and CurseForge become download links, and the rest go inside the file. Use `export-mrpack all <file>` to put everything inside it, and make sure you may share those mods.
+The `.mrpack` links to files on Modrinth and CurseForge, the `.zip` links to files on CurseForge, and the rest go inside. Launchers may warn players about the mods inside, because nobody at Modrinth or CurseForge checked them. Use `export-packs all` to put everything inside, and make sure you may share those mods.
 
 The export holds the groups players on every system get by default. The answer names the groups and [merged config files](pack-content#merged-config-files) it left out. The imported pack is a copy of this version, and players who also install AutoModpack get later updates when they join.
 

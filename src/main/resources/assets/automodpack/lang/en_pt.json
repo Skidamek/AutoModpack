@@ -279,7 +279,7 @@
   "automodpack.management.shareOn": "LAN sharin': On",
   "automodpack.management.packFiles": "Pack files",
   "automodpack.management.export": "Export",
-  "automodpack.management.exportTooltip": "Stows this modpack in a .mrpack file that other launchers can haul aboard.",
+  "automodpack.management.exportTooltip": "Stows this modpack fer other launchers: a .mrpack, and a .zip fer the CurseForge app.",
   "automodpack.management.exportMergedTooltip": "Spliced config files be left ashore.",
   "automodpack.management.exported": "Modpack exported",
   "automodpack.management.groups": "Pack groups",

@@ -284,6 +284,9 @@ def atlas_manage(case: TestCase) -> None:
                 index = json.loads(pack.read("modrinth.index.json"))
                 assert index["dependencies"]["minecraft"] == case.target.minecraft, index["dependencies"]
                 assert pack.read("overrides/config/main-keys.txt") == b"main-keys\n", pack.namelist()
+            with zipfile.ZipFile(archive.with_suffix(".zip")) as pack:
+                assert json.loads(pack.read("manifest.json"))["minecraft"]["version"] == case.target.minecraft
+                assert pack.read("overrides/config/main-keys.txt") == b"main-keys\n", pack.namelist()
             bridge.key(256)
             bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
 

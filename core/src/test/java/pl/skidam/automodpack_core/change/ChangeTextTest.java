@@ -206,7 +206,7 @@ class ChangeTextTest {
 			cache.putCurseForge(
 					NEW_HASH,
 					new CurseForgeAPI(
-							"https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 1318792,
+							"https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 1318792, 0, 0,
 							"https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
 			ChangeSet referenced = PlatformReferences.withCachedReferences(catalogue(), cache);
 			assertEquals(List.of(MODRINTH_PAGE), occurrences(referenced).get(0).references());
@@ -226,7 +226,7 @@ class ChangeTextTest {
 			cache.putCurseForge(
 					NEW_HASH,
 					new CurseForgeAPI(
-							"https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 12,
+							"https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 12, 0, 0,
 							CURSEFORGE_PAGE));
 			assertEquals(
 					List.of(MODRINTH_PAGE, CURSEFORGE_PAGE),

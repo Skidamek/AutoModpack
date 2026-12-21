@@ -20,6 +20,7 @@ import pl.skidam.automodpack_core.config.ConfigUtils;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
@@ -283,13 +284,13 @@ public final class HostCommands {
 			presenter.error("Failed to write bootstrap file: " + e.getMessage());
 			return;
 		}
-		StarterPacks packs = null;
+		LauncherPacks packs = null;
 		// The packs ship this AutoModpack version, which binds the certificate through the signed head and needs no pin
 		// of it. A front that serves this host's certificate is not named there, so only the pin lets the secret travel.
 		if (terminatesTls(Hosting.server())) fields.fingerprint = null;
 		try {
 			packs = StarterPacks.write(
-					gameDirectory, packName, install ? "install" : "pin", fields, Hosting.executor()::platformLinks);
+					gameDirectory, packName, install ? "install" : "pin", fields, Hosting.executor().platforms());
 		} catch (IOException e) {
 			LOGGER.error("Failed to write the launcher packs", e);
 			presenter.error("Failed to write the launcher packs: " + Throwables.detail(e));
@@ -558,13 +559,13 @@ public final class HostCommands {
 		return SUCCESS;
 	}
 
-	public int exportMrpack(String file, boolean includeAll) {
+	public int exportPacks(boolean includeAll) {
 		if (refusedGeneration()) return FAILURE;
 		async("Modpack export", () -> {
 			presenter.line("Exporting the modpack...", ReplySink.Tone.YELLOW, true);
-			ModpackExecutor.MrpackResult result = Hosting.executor().exportMrpack(Path.of(file), includeAll);
-			if (result instanceof ModpackExecutor.MrpackExported exported) {
-				presenter.mrpackExported(exported);
+			ModpackExecutor.PacksResult result = Hosting.executor().exportPacks(gameDirectory, includeAll);
+			if (result instanceof ModpackExecutor.PacksExported exported) {
+				presenter.packsExported(exported);
 			} else if (result instanceof ModpackExecutor.Rejected rejected) {
 				presenter.failure(rejected.detail(), true);
 			}

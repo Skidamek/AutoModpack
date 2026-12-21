@@ -13,7 +13,7 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.env.EnvironmentType;
-import pl.skidam.automodpack_core.modpack.MrpackExporter;
+import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
@@ -178,7 +178,7 @@ final class HostPresenter {
 				"/automodpack generate if-content <guard-token> [notes <text...>]",
 				"/automodpack generate revert <seq> confirm [notes <text...>]",
 				"/automodpack generate replace-notes [text...]",
-				"/automodpack generate history/storage [collect confirm]/export-http [all] <dir>/export-mrpack [all] <file>",
+				"/automodpack generate history/storage [collect confirm]/export-http [all] <dir>/export-packs [all]",
 				"/automodpack host start/stop/restart/activity", "/automodpack host fingerprint [dns <hostname>]",
 				"/automodpack host bootstrap pin|install <address> [name <name>]",
 				"/automodpack invite <minecraft-address>", "/automodpack config reload",
@@ -240,7 +240,7 @@ final class HostPresenter {
 
 	void bootstrapExported(
 			String absolutePath,
-			StarterPacks packs,
+			LauncherPacks packs,
 			String serverName,
 			BootstrapPin.Decision pin,
 			String signingFingerprint,
@@ -249,12 +249,17 @@ final class HostPresenter {
 			line(
 					"Packs with only AutoModpack, for players to import into their launcher:", ReplySink.Tone.GREEN,
 					false);
-			String mrpack = packs.mrpack().toString();
-			copyable(
-					"Modrinth App, Prism, ATLauncher and others", ReplySink.Tone.WHITE, mrpack, mrpack,
-					ReplySink.Tone.YELLOW, false);
-			String curseForge = packs.curseForge().toString();
-			copyable("CurseForge app", ReplySink.Tone.WHITE, curseForge, curseForge, ReplySink.Tone.YELLOW, false);
+			packFiles(packs);
+			if (packs.mrpack().linked() == 0) {
+				line(
+						"This AutoModpack version was not found on Modrinth, so the .mrpack holds it and launchers will warn players about it.",
+						ReplySink.Tone.YELLOW, false);
+			}
+			if (packs.curseForge().linked() == 0) {
+				line(
+						"This AutoModpack version was not found on CurseForge, so the .zip holds it. Players have to choose All Files when the CurseForge app asks.",
+						ReplySink.Tone.YELLOW, false);
+			}
 		}
 		copyable(
 				"Bootstrap file exported", ReplySink.Tone.GREEN, absolutePath, absolutePath, ReplySink.Tone.YELLOW,
@@ -587,16 +592,28 @@ final class HostPresenter {
 		}
 	}
 
-	void mrpackExported(ModpackExecutor.MrpackExported exported) {
-		MrpackExporter.Receipt receipt = exported.receipt();
+	private void packFiles(LauncherPacks packs) {
+		String mrpack = packs.mrpack().file().toString();
+		copyable(
+				"Modrinth App, Prism, ATLauncher and others", ReplySink.Tone.WHITE, mrpack, mrpack,
+				ReplySink.Tone.YELLOW, false);
+		String curseForge = packs.curseForge().file().toString();
+		copyable("CurseForge app", ReplySink.Tone.WHITE, curseForge, curseForge, ReplySink.Tone.YELLOW, false);
+	}
+
+	void packsExported(ModpackExecutor.PacksExported exported) {
+		LauncherPacks packs = exported.packs();
+		line("Exported the modpack, for players to import into their launcher:", ReplySink.Tone.GREEN, true);
+		packFiles(packs);
 		line(
-				"Exported the modpack to " + receipt.archive() + " (" + receipt.linked()
-						+ " files linked to Modrinth/CurseForge, " + receipt.embedded() + " included in the file)",
-				ReplySink.Tone.GREEN, true);
-		if (!receipt.partialConfigs().isEmpty()) {
+				"Players download " + packs.mrpack().linked() + " files of the .mrpack and "
+						+ packs.curseForge().linked() + " files of the .zip from Modrinth or CurseForge. The other "
+						+ packs.mrpack().embedded() + " and " + packs.curseForge().embedded() + " are inside.",
+				ReplySink.Tone.GRAY, false);
+		if (!packs.partialConfigs().isEmpty()) {
 			line(
-					"Left out merged config files (" + receipt.partialConfigs().size()
-							+ "), which only AutoModpack can apply: " + String.join(", ", receipt.partialConfigs()),
+					"Left out merged config files (" + packs.partialConfigs().size()
+							+ "), which only AutoModpack can apply: " + String.join(", ", packs.partialConfigs()),
 					ReplySink.Tone.YELLOW, false);
 		}
 		if (!exported.leftOutGroups().isEmpty()) {

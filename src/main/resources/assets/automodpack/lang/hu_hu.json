@@ -279,7 +279,7 @@
   "automodpack.management.shareOn": "LAN-megosztás: be",
   "automodpack.management.packFiles": "Pack fájljai",
   "automodpack.management.export": "Exportálás",
-  "automodpack.management.exportTooltip": "Elmenti ezt a modpacket egy .mrpack fájlba, amelyet más indítók is importálhatnak.",
+  "automodpack.management.exportTooltip": "Elmenti ezt a modpacket más indítókhoz: egy .mrpack fájlba, és egy .zip fájlba a CurseForge alkalmazáshoz.",
   "automodpack.management.exportMergedTooltip": "Az összefésült konfigurációs fájlok kimaradnak.",
   "automodpack.management.exported": "Modpack exportálva",
   "automodpack.management.groups": "Pack csoportjai",

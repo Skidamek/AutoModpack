@@ -1,6 +1,5 @@
 # Cross-domain import edges that exist in core/src/main/java today.
 # coreMainHasNoNewCrossDomainEdges fails on a new edge; add the line here when the dependency is deliberate.
-
 <root> -> client
 <root> -> config
 <root> -> env
@@ -30,6 +29,7 @@ client -> change
 client -> config
 client -> delta
 client -> env
+client -> export
 client -> fs
 client -> identity
 client -> json
@@ -53,12 +53,20 @@ config -> modpack
 config -> net
 config -> storage
 delta -> utils
+export -> env
+export -> fs
+export -> json
+export -> modpack
+export -> platforms
+export -> storage
+export -> utils
 fs -> utils
 host -> auth
 host -> change
 host -> client
 host -> config
 host -> env
+host -> export
 host -> fs
 host -> identity
 host -> json

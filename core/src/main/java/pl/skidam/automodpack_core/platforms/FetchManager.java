@@ -53,6 +53,7 @@ public class FetchManager {
 		final List<DownloadSource.Provider> listings = Collections.synchronizedList(new ArrayList<>(2));
 		final List<String> mainPageUrls = Collections.synchronizedList(new ArrayList<>(2));
 		final List<Long> servedSizes = Collections.synchronizedList(new ArrayList<>(2));
+		volatile CurseForgeAPI curseForge; // CurseForge's live answer; a cached one has no ids
 
 		Entry(FetchData data) {
 			this.data = data;
@@ -162,11 +163,11 @@ public class FetchManager {
 	}
 
 	/**
-	 * Public download URLs by sha1 for {@link PlatformSourceLookup}, Modrinth first. Asked live like
-	 * {@link #resolvePlatformSizes}, since a link written into a file cannot be refetched once it dies; only a platform
-	 * that could not be asked answers from {@code cache}, with what it last said.
+	 * What {@link PlatformSourceLookup#publicFiles} answers. Asked live like {@link #resolvePlatformSizes}, since a link
+	 * written into a file cannot be refetched once it dies; only a platform that could not be asked answers from
+	 * {@code cache}, with the URL it last gave.
 	 */
-	static Map<String, List<String>> resolveDownloadUrls(
+	static Map<String, PlatformSourceLookup.PublicFile> resolvePublicFiles(
 			Collection<PlatformSourceLookup.Query> queries,
 			PlatformCache cache,
 			Lookups lookups) {
@@ -176,18 +177,29 @@ public class FetchManager {
 		Set<DownloadSource.Provider> unreachable = manager.unreachableProviders();
 		Map<String, PlatformCache.Record> cached = cache == null || unreachable.isEmpty() ? Map.of()
 				: cache.getAll(wanted.keySet());
-		Map<String, List<String>> urls = new HashMap<>();
+		Map<String, PlatformSourceLookup.PublicFile> files = new HashMap<>();
 		for (String sha1 : wanted.keySet()) {
-			List<String> found = new ArrayList<>(2);
+			String url = null;
+			// Modrinth answers last, so its URL wins.
 			for (DownloadSource.Provider provider : List
-					.of(DownloadSource.Provider.MODRINTH, DownloadSource.Provider.CURSEFORGE)) {
-				String url = unreachable.contains(provider) ? cachedUrl(cached.get(sha1), provider)
+					.of(DownloadSource.Provider.CURSEFORGE, DownloadSource.Provider.MODRINTH)) {
+				String found = unreachable.contains(provider) ? cachedUrl(cached.get(sha1), provider)
 						: manager.liveUrl(sha1, provider);
-				if (isPublicUrl(url)) found.add(url);
+				if (isPublicUrl(found)) url = found;
 			}
-			if (!found.isEmpty()) urls.put(sha1, List.copyOf(found));
+			PlatformSourceLookup.CurseForgeFile curseForge = curseForgeFile(manager.entryFor(sha1).curseForge);
+			if (url != null || curseForge != null) {
+				files.put(sha1, new PlatformSourceLookup.PublicFile(url, curseForge));
+			}
 		}
-		return urls;
+		return files;
+	}
+
+	/** Null for a file other programs cannot name: one CurseForge withdrew, or a project it did not describe. */
+	private static PlatformSourceLookup.CurseForgeFile curseForgeFile(CurseForgeAPI match) {
+		if (match == null || match.modId() <= 0 || match.fileId() <= 0 || match.classId() <= 0) return null;
+		return new PlatformSourceLookup.CurseForgeFile(
+				match.modId(), match.fileId(), match.classId(), match.fileName());
 	}
 
 	private String liveUrl(String sha1, DownloadSource.Provider provider) {
@@ -453,6 +465,8 @@ public class FetchManager {
 		for (CurseForgeAPI info : results) {
 			if (info == null || info.sha1Hash() == null) continue;
 			if (platformCache != null) platformCache.putCurseForge(info.sha1Hash(), info);
+			Entry entry = entryFor(info.sha1Hash());
+			if (entry != null) entry.curseForge = info;
 			apply(
 					info.sha1Hash(), info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE,
 					parseSize(info.fileSize()));

@@ -18,7 +18,7 @@ All commands start with `/automodpack`, and the short form `/amp` does the same 
 | `/automodpack generate storage` | Shows how much disk space the published versions use. |
 | `/automodpack generate storage collect confirm` | Deletes files that only older versions use. Those versions stay in the history, but you can no longer revert to them. |
 | `/automodpack generate export-http [all] <folder>` | Copies the pack to a folder a web server can serve, see [static hosting](hosting#static-hosting). `all` also copies the files players get from Modrinth and CurseForge. It runs only while `[secrets] validate` is `false`. |
-| `/automodpack generate export-mrpack [all] <file>` | Saves the published pack as a `.mrpack` file, see [exporting for launchers](publishing#export-for-launchers). `all` puts every file inside it. |
+| `/automodpack generate export-packs [all]` | Saves the published pack as files other launchers can import, see [exporting for launchers](publishing#export-for-launchers). `all` puts every file inside them. |
 
 ## Updates while playing
 

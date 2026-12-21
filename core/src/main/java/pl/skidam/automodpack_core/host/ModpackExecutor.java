@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -32,13 +31,14 @@ import pl.skidam.automodpack_core.change.GenerationDiff;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.export.LauncherArchive;
+import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
-import pl.skidam.automodpack_core.modpack.MrpackExporter;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.PackAbsence.Kind;
 import pl.skidam.automodpack_core.modpack.Refusal;
@@ -283,42 +283,31 @@ public class ModpackExecutor {
 	}
 
 	/**
-	 * Exports the published pack as a {@code .mrpack}: the groups a player gets by default on any system, since the
-	 * format has neither groups nor platforms. {@code includeAll} embeds the files a platform would serve.
+	 * Exports the published pack for other launchers into {@code gameDirectory}'s exports folder: the groups a player
+	 * gets by default on any system, since their formats have neither groups nor platforms. {@code includeAll} embeds
+	 * the files a platform would serve.
 	 */
-	public MrpackResult exportMrpack(Path file, boolean includeAll) {
+	public PacksResult exportPacks(Path gameDirectory, boolean includeAll) {
 		return under(OperationLocks.Operation.SCAN, "Failed to export the modpack", lease -> {
 			GenerationHosting hosting = generationStore.hosting();
 			GroupManifest manifest = hosting.catalogue().manifest();
 			ModpackJsons.ModpackContentFields target = SelectedModpackTarget.composeDefault(manifest, null);
 			target.contentToken = hosting.catalogue().contentToken();
-			Environment environment = Environment.current();
-			if (file.getFileName() == null) throw new IOException("Not a file path: " + file);
-			String fileName = file.getFileName().toString();
-			Path archive = fileName.toLowerCase(Locale.ROOT).endsWith(MrpackExporter.EXTENSION) ? file
-					: file.resolveSibling(fileName + MrpackExporter.EXTENSION);
-			MrpackExporter.Receipt receipt = MrpackExporter.export(
-					target, present(manifest.modpackName()) ? manifest.modpackName() : manifest.modpackId(),
-					new MrpackExporter.GameVersion(
-							environment.mcVersion(), environment.loader(), environment.loaderVersion()),
-					hosting::get, includeAll ? MrpackExporter.Links.NONE : this::platformLinks,
-					serverRoot.resolve(archive).normalize());
+			String name = present(manifest.modpackName()) ? manifest.modpackName() : manifest.modpackId();
+			LauncherPacks packs = LauncherPacks.write(
+					gameDirectory, LauncherArchive.fileName(name, manifest.modpackId()), name, target, hosting::get,
+					includeAll ? PlatformSourceLookup.none() : platformSourceLookup);
 			List<String> leftOut = manifest.groups()
 					.keySet()
 					.stream()
 					.filter(group -> !target.selectedGroups.contains(group))
 					.toList();
-			return new MrpackExported(receipt, leftOut);
+			return new PacksExported(packs, leftOut);
 		}, e -> new Rejected(new Refusal(Throwables.detail(e), e)));
 	}
 
-	Map<String, List<String>> platformLinks(Collection<MrpackExporter.StoredFile> files) {
-		return platformSourceLookup.downloadUrls(
-				files.stream()
-						.map(
-								file -> new PlatformSourceLookup.Query(
-										file.sha1(), file.size(), file.object(), file.murmur()))
-						.toList());
+	PlatformSourceLookup platforms() {
+		return platformSourceLookup;
 	}
 
 	public GenerationStore.StorageReport storageReport() throws IOException {
@@ -784,7 +773,7 @@ public class ModpackExecutor {
 
 	/** The refusal every outcome shares; each result family stays a separate sealed type so a publication result cannot pass for a preview. */
 	public record Rejected(Refusal refusal)
-			implements PreviewResult, RevertResult, PublishResult, LoadResult, ReplaceNotesResult, MrpackResult {
+			implements PreviewResult, RevertResult, PublishResult, LoadResult, ReplaceNotesResult, PacksResult {
 		public String detail() {
 			return refusal.detail();
 		}
@@ -925,10 +914,10 @@ public class ModpackExecutor {
 		}
 	}
 
-	public sealed interface MrpackResult permits MrpackExported, Rejected {}
+	public sealed interface PacksResult permits PacksExported, Rejected {}
 
-	/** A written {@code .mrpack} and the ids of the groups that are not in it. */
-	public record MrpackExported(MrpackExporter.Receipt receipt, List<String> leftOutGroups) implements MrpackResult {}
+	/** The written packs and the ids of the groups that are not in them. */
+	public record PacksExported(LauncherPacks packs, List<String> leftOutGroups) implements PacksResult {}
 
 	public sealed interface ReplaceNotesResult permits NotesReplaced, Rejected {}
 

@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.platforms;
 
 import java.nio.file.Path;
 import java.util.Collection;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -12,10 +11,22 @@ public interface PlatformSourceLookup {
 	/** The file size each platform reports for the objects it serves itself; absent objects stay in an export. */
 	Map<String, Long> platformSizes(Collection<Query> queries);
 
-	/** The public download URLs by sha1, Modrinth first; absent objects have none. */
-	default Map<String, List<String>> downloadUrls(Collection<Query> queries) {
+	/** What the platforms publicly say about each object by sha1; absent objects are on neither. */
+	default Map<String, PublicFile> publicFiles(Collection<Query> queries) {
 		return Map.of();
 	}
+
+	/**
+	 * One object as other programs can refer to it. {@code url} is its public download, Modrinth's when there is one,
+	 * and null when neither platform lets other apps download it. {@code curseForge} is null when CurseForge does not
+	 * have it; its author may still keep it out of other apps, so it can stand without a {@code url}.
+	 */
+	record PublicFile(String url, CurseForgeFile curseForge) {
+		public static final PublicFile NONE = new PublicFile(null, null);
+	}
+
+	/** An available CurseForge file, by the ids its modpack format names; {@code projectClass} is CurseForge's {@code classId}. */
+	record CurseForgeFile(int projectId, int fileId, int projectClass, String fileName) {}
 
 	/**
 	 * sha1 is normalized lowercase hex, size is the hosted object's byte size, and objectPath points at its bytes in the
@@ -52,8 +63,8 @@ public interface PlatformSourceLookup {
 			}
 
 			@Override
-			public Map<String, List<String>> downloadUrls(Collection<Query> queries) {
-				return FetchManager.resolveDownloadUrls(queries, cache, lookups);
+			public Map<String, PublicFile> publicFiles(Collection<Query> queries) {
+				return FetchManager.resolvePublicFiles(queries, cache, lookups);
 			}
 		};
 	}
