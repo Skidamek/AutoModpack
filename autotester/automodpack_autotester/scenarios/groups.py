@@ -245,9 +245,15 @@ def _rewrite_installed_mc_version(game_dir: Path, target: Target, *, deactivate:
             if head.get("policy"):
                 head["policy"]["mcVersion"] = target_mc
                 policy_bytes = json.dumps(head["policy"], separators=(",", ":")).encode("utf-8")
-                new_sha1 = hashlib.sha1(policy_bytes).hexdigest()
+                old_sha1, new_sha1 = head["policySha1"], hashlib.sha1(policy_bytes).hexdigest()
                 head["policySha1"] = new_sha1
-                obj_path = objects_dir / new_sha1[:2] / new_sha1
+                records = client_dir / "generations" / head_path.parent.name
+                record = json.loads((records / f"{old_sha1}.json").read_text(encoding="utf-8"))
+                (records / f"{old_sha1}.json").unlink()
+                record["policySha1"] = new_sha1
+                record["manifest"]["mcVersion"] = target_mc
+                (records / f"{new_sha1}.json").write_text(json.dumps(record), encoding="utf-8")
+                obj_path = objects_dir / new_sha1[:2] / new_sha1[2:]
                 obj_path.parent.mkdir(parents=True, exist_ok=True)
                 obj_path.write_bytes(policy_bytes)
                 journal_path = head_path.parent / "journal.jsonl"
