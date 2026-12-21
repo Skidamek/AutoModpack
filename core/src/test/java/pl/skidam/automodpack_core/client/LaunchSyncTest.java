@@ -1257,8 +1257,8 @@ class LaunchSyncTest {
 		assertTrue(harness.updater().existingMods().archived().isEmpty());
 
 		harness.updater().beginFirstInstallReview();
-		assertEquals(1, harness.updater().existingMods().archived().size());
-		assertFalse(harness.updater().existingMods().keepExisting());
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
+		assertTrue(harness.updater().existingMods().keepExisting());
 		harness.actions().setFirstInstallLocalModCleanup().accept(true);
 		assertEquals(1, harness.updater().existingMods().archived().size());
 		assertFalse(harness.updater().existingMods().keepExisting());
@@ -1276,25 +1276,25 @@ class LaunchSyncTest {
 	void firstInstallKeepExistingAndLaunchConsentSurviveReselectAndCancel() throws Exception {
 		Harness harness = harness(true);
 		harness.updater().beginFirstInstallReview();
-		assertFalse(screens.lastWelcome.keepExistingMods());
+		assertTrue(screens.lastWelcome.keepExistingMods());
 		assertFalse(screens.lastWelcome.launchWritesUnverified());
 
-		harness.actions().setFirstInstallLocalModCleanup().accept(false);
+		harness.actions().setFirstInstallLocalModCleanup().accept(true);
 		harness.actions().setLaunchWritesUnverified().accept(true);
 		harness.actions().reselectAndPreview().accept(SelectionIntent.ofEnabled(Set.of("main")));
 
 		assertEquals(RecordingScreens.Kind.WELCOME, screens.last);
-		assertTrue(screens.lastWelcome.keepExistingMods());
+		assertFalse(screens.lastWelcome.keepExistingMods());
 		assertTrue(screens.lastWelcome.launchWritesUnverified());
-		assertTrue(harness.updater().existingMods().keepExisting());
-		assertTrue(harness.updater().existingMods().archived().isEmpty());
+		assertFalse(harness.updater().existingMods().keepExisting());
+		assertEquals(1, harness.updater().existingMods().archived().size());
 
 		harness.actions().cancelConfirmation().run();
 
 		assertTrue(harness.actions().reviewClosed().getAsBoolean());
 		assertEquals(RecordingScreens.Kind.RESTORE, screens.last);
-		assertTrue(harness.updater().existingMods().keepExisting());
-		assertTrue(harness.updater().existingMods().archived().isEmpty());
+		assertFalse(harness.updater().existingMods().keepExisting());
+		assertEquals(1, harness.updater().existingMods().archived().size());
 		assertEquals(Boolean.TRUE, harness.updater().stagedLaunchConsent());
 		assertFalse(
 				LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), harness.modpackId()),

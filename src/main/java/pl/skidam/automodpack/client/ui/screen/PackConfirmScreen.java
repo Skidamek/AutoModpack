@@ -68,6 +68,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private String headerTitle = "";
 	private String headerSubtitle = "";
 	private int titleTop;
+	private List<MutableComponent> existingModsLines = List.of();
+	private int existingModsTop;
 	private int historyWidth;
 
 	/** First-install confirm; every selected jar matched Modrinth or CurseForge unless unverified jars were picked. */
@@ -159,16 +161,16 @@ public final class PackConfirmScreen extends VersionedScreen {
 		if (leftover) {
 			leftoverCheckbox = new CheckboxWidget(
 					this.font, checkboxLeft(), 0, checkboxWidth(),
-					PackConfirmCopy.leftoverLabel(welcome.firstInstallLocalModPaths().size()), keepExistingMods,
+					PackConfirmCopy.leftoverLabel(welcome.firstInstallLocalModPaths().size()), !keepExistingMods,
 					value -> {
-						keepExistingMods = value;
-						actions.setFirstInstallLocalModCleanup().accept(!keepExistingMods);
+						keepExistingMods = !value;
+						actions.setFirstInstallLocalModCleanup().accept(value);
 						rebuild();
 					});
 			String joined = String
 					.join("\n", wrapToWidth(this.font, String.join(", ", welcome.firstInstallLocalModPaths()), 240, 8));
-			VersionedScreen
-					.setTooltip(leftoverCheckbox, VersionedText.text("automodpack.confirm.leftoverTooltip", joined));
+			VersionedScreen.setTooltip(
+					leftoverCheckbox, VersionedText.text("automodpack.confirm.moveExistingTooltip", joined));
 		}
 		launchWritesCheckbox = null;
 		if (actions != null && unverified) {
@@ -245,7 +247,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 		List<CheckboxWidget> stack = new ArrayList<>();
 		if (leftoverCheckbox != null) stack.add(leftoverCheckbox);
 		if (launchWritesCheckbox != null) stack.add(launchWritesCheckbox);
-		int stackHeight = checkboxStackHeight(stack);
+		existingModsLines = existingModsLines();
+		int adviceHeight = existingModsLines.isEmpty() ? 0
+				: existingModsLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM;
+		int stackHeight = adviceHeight + checkboxStackHeight(stack);
 		int header = 2 * LINE_HEIGHT + (jarListHeight > 0 ? LINE_HEIGHT + jarListHeight : 0);
 		Dialog dialog = layoutDialog(header, lines.size() * LINE_HEIGHT, stackHeight, footer);
 		titleTop = dialog.titleTop();
@@ -266,7 +271,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 							unverifiedFiles));
 		}
 		this.addDialogBody(dialog, lines);
-		addCheckboxStack(stack, dialog.stackTop());
+		existingModsTop = dialog.stackTop();
+		addCheckboxStack(stack, dialog.stackTop() + adviceHeight);
 		this.addActionAreaAt(dialog.actionsTop(), footer);
 	}
 
@@ -275,7 +281,6 @@ public final class PackConfirmScreen extends VersionedScreen {
 			List<MutableComponent> lines = new ArrayList<>();
 			appendVersionSwitchLines(lines, wrapWidth);
 			appendGroupLines(lines, wrapWidth);
-			appendExistingModsLine(lines, wrapWidth);
 			appendVerificationLines(lines, wrapWidth);
 			if (!lines.isEmpty()) lines.add(blankLine());
 			lines.addAll(
@@ -328,7 +333,6 @@ public final class PackConfirmScreen extends VersionedScreen {
 		}
 		List<MutableComponent> metaLines = new ArrayList<>();
 		appendGroupLines(metaLines, wrapWidth);
-		appendExistingModsLine(metaLines, wrapWidth);
 		appendVerificationLines(metaLines, wrapWidth);
 		if (!metaLines.isEmpty()) {
 			warningLines.add(blankLine());
@@ -358,15 +362,12 @@ public final class PackConfirmScreen extends VersionedScreen {
 		if (!unavailable.isEmpty()) lines.addAll(wrapParagraph(this.font, unavailable, wrapWidth, ChatFormatting.RED));
 	}
 
-	private void appendExistingModsLine(List<MutableComponent> lines, int wrapWidth) {
-		if (!firstInstall) return;
-		String existing = PackConfirmCopy.existingMods(keepExistingMods, welcome.firstInstallLocalModPaths().size());
-		if (!existing.isEmpty()) {
-			lines.addAll(
-					wrapParagraph(
-							this.font, existing, wrapWidth,
-							keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY));
-		}
+	/** What happens to the player's own mods, right above the checkbox that decides it so it never scrolls away. */
+	private List<MutableComponent> existingModsLines() {
+		if (leftoverCheckbox == null) return List.of();
+		return wrapParagraph(
+				this.font, PackConfirmCopy.existingMods(keepExistingMods, welcome.firstInstallLocalModPaths().size()),
+				dialogWidth(), keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY);
 	}
 
 	private void appendVerificationLines(List<MutableComponent> lines, int wrapWidth) {
@@ -492,6 +493,11 @@ public final class PackConfirmScreen extends VersionedScreen {
 				matrices, this.font, VersionedText.literal(truncateToWidth(this.font, headerSubtitle, dialogWidth()))
 						.withStyle(ChatFormatting.GRAY),
 				this.width / 2, titleTop + LINE_HEIGHT, TextColors.WHITE);
+		for (int line = 0; line < existingModsLines.size(); line++) {
+			drawCenteredTextWithShadow(
+					matrices, this.font, existingModsLines.get(line), this.width / 2,
+					existingModsTop + line * LINE_HEIGHT, TextColors.WHITE);
+		}
 	}
 
 	/** The title stays centered, so a History button on its row takes its width from both sides. */

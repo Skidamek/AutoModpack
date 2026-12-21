@@ -1125,7 +1125,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		apply.startSourceFetch();
 		if (apply.isCancelled()) throw new InterruptedException("Modpack update cancelled by the player");
 		firstInstallLocalModPaths = ExistingMods.scan(storage);
-		existingMods = ExistingMods.archive(firstInstallLocalModPaths);
+		existingMods = ExistingMods.keep();
 		launchConsent = null;
 		if (apply.isCancelled()) throw new InterruptedException("Modpack update cancelled by the player");
 		review();

@@ -25,11 +25,12 @@ import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
- * What the plan does with mod files the player already had: keep them, or archive the named paths to the timeline. Keep
- * also stops the pack's own tombstones from applying. With another pack installed, its managed files are still swapped
- * out as a normal pack switch does; keep leaves only the player's own unowned files in place. Paths, not bytes: the
- * plan archives whatever the path holds when it runs, so a mods folder touched while the review was open still gets a
- * well-defined answer.
+ * What the plan does with mod files the player already had: keep them, or archive the named paths to the timeline.
+ * Exact historical copies of files the target pack previously shipped and removed (tombstones) are still cleaned up
+ * regardless of this choice; the player's own unowned mods are never matched by tombstones. With another pack
+ * installed, its managed files are still swapped out as a normal pack switch does; keep leaves only the player's own
+ * unowned files in place. Paths, not bytes: the plan archives whatever the path holds when it runs, so a mods folder
+ * touched while the review was open still gets a well-defined answer.
  */
 public record ExistingMods(boolean keepExisting, Set<String> archived) {
 	public static final ExistingMods NONE = new ExistingMods(false, Set.of());

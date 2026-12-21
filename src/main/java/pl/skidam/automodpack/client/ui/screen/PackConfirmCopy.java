@@ -102,10 +102,8 @@ final class PackConfirmCopy {
 	}
 
 	static String existingMods(boolean keep, int count) {
-		if (count <= 0) return "";
-		return VersionedText.str(
-				keep ? "automodpack.firstConnect.existingModsKeep" : "automodpack.firstConnect.existingModsArchive",
-				count);
+		if (keep) return UiFormat.plural(count, "automodpack.firstConnect.existingModsKeep").getString();
+		return VersionedText.str("automodpack.firstConnect.existingModsArchive", count);
 	}
 
 	private static final int MAX_INLINE_GROUPS = 3;
@@ -142,7 +140,7 @@ final class PackConfirmCopy {
 	}
 
 	static Component leftoverLabel(int count) {
-		return UiFormat.plural(count, "automodpack.confirm.keepExistingMods");
+		return UiFormat.plural(count, "automodpack.confirm.moveExistingMods");
 	}
 
 	static MutableComponent launchWritesLabel() {

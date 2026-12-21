@@ -90,11 +90,11 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			localModsCheckbox = new CheckboxWidget(
 					this.font, checkboxLeft(), 0, checkboxWidth(),
 					PackConfirmCopy.leftoverLabel(preview.unownedLocalMods().size()),
-					!actions.localModArchive().getAsBoolean(), value -> actions.setLocalModCleanup().accept(!value));
+					actions.localModArchive().getAsBoolean(), value -> actions.setLocalModCleanup().accept(value));
 			String joined = String
 					.join("\n", wrapToWidth(this.font, String.join(", ", preview.unownedLocalMods()), 240, 8));
-			VersionedScreen
-					.setTooltip(localModsCheckbox, VersionedText.text("automodpack.confirm.leftoverTooltip", joined));
+			VersionedScreen.setTooltip(
+					localModsCheckbox, VersionedText.text("automodpack.confirm.moveExistingTooltip", joined));
 			stack.add(localModsCheckbox);
 		}
 		launchWritesCheckbox = null;

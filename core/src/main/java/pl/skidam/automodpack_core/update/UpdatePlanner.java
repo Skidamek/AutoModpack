@@ -499,11 +499,8 @@ public final class UpdatePlanner {
 					installedLedger, installedItems.keySet(), targetItems.keySet(), input.mergeEdits().keySet(),
 					baselines, baselineObjects, switchesPack, listedPins, standardModsByPath, session);
 		}
-		if (!input.existingMods().keepExisting()) {
-			planServerKnownCleanup(
-					ledger.tombstonesSince(installedLedger, targetItems.keySet()), listedPins, standardModsByPath,
-					session);
-		}
+		planServerKnownCleanup(
+				ledger.tombstonesSince(installedLedger, targetItems.keySet()), listedPins, standardModsByPath, session);
 		if (input.installedManifest() != null
 				&& !Objects.equals(input.installedManifest().selectedGroups, target.selectedGroups)) {
 			session.restart(RestartReason.CHANGED_GROUP_SELECTION);
