@@ -16,7 +16,13 @@ import pl.skidam.automodpack_core.update.UpdatePlan;
  */
 final class ApplyPolicy {
 	enum LaunchAction {
-		APPLY, REUSE_ACTIVE, WAIT_FOR_REVIEW, SKIP_NO_TARGET, SKIP_MANUAL_VERSION, SKIP_UNVERIFIED_JARS
+		APPLY,
+		REUSE_ACTIVE,
+		WAIT_FOR_REVIEW,
+		SKIP_NO_TARGET,
+		SKIP_MANUAL_VERSION,
+		SKIP_UNVERIFIED_JARS,
+		SKIP_MANUAL_DOWNLOAD
 	}
 
 	/** What the restart-loop guard decided; a guard that cannot record its state refuses the restart instead of looping. */

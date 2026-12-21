@@ -2,7 +2,9 @@ package pl.skidam.automodpack.client.autotest;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -16,6 +18,7 @@ import net.minecraft.client.Minecraft;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen;
 import pl.skidam.automodpack.client.ui.screen.DownloadScreen;
+import pl.skidam.automodpack.client.ui.screen.ManualDownloadScreen;
 import pl.skidam.automodpack.client.ui.screen.WorldModpackWarningScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeSet;
@@ -24,6 +27,7 @@ import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.ManualDownloadView;
 import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
@@ -166,6 +170,9 @@ final class AutoTestScreens {
 				"download.progress",
 				() -> ScreenImpl.setScreen(new DownloadScreen(new FakeDownload(), "Skyward SMP", () -> {})));
 		f.put("download.waiting", ScreenManager::waiting);
+		f.put("manualDownload", () -> manualDownload(new FakeManualDownload(3, 1, true)));
+		f.put("manualDownload.many", () -> manualDownload(new FakeManualDownload(24, 5, true)));
+		f.put("manualDownload.unreadable", () -> manualDownload(new FakeManualDownload(3, 0, false)));
 		f.put("browser.links", AutoTestScreens::browserLinks);
 		for (WorldModpackWarningScreen.Reason reason : WorldModpackWarningScreen.Reason.values()) {
 			for (boolean switchAvailable : new boolean[]{false, true}) {
@@ -264,6 +271,56 @@ final class AutoTestScreens {
 		ScreenImpl.setScreen(
 				new WorldModpackWarningScreen(
 						ScreenImpl.currentScreen(), model, () -> {}, () -> {}, () -> {}, () -> {}));
+	}
+
+	private static void manualDownload(ManualDownloadView view) {
+		ScreenImpl.setScreen(new ManualDownloadScreen(ScreenImpl.currentScreen(), view, "Skyward SMP", () -> {}));
+	}
+
+	/** Browser downloads of which the first {@code ready} have arrived; one name is longer than any row. */
+	private record FakeManualDownload(int totalCount, int resolvedCount, boolean watchReadable)
+			implements ManualDownloadView {
+		@Override
+		public List<Item> items() {
+			List<Item> items = new ArrayList<>();
+			for (int i = 0; i < totalCount; i++) {
+				String name = i == 1
+						? "[1.21.1-1.21.8] a-rather-long-optional-tweaks-addon-name-for-fabric-and-neoforge-2.14.0+build.77.jar"
+						: "farmers-delight-refabricated-" + (i + 1) + ".4.2.jar";
+				items.add(
+						new Item(
+								"mods/" + name, name, HashUtils.sha1(name), 2_811_004L + i * 91_000L,
+								"https://example.org"));
+			}
+			return items;
+		}
+
+		@Override
+		public boolean isResolved(String sha1) {
+			return items().stream().limit(resolvedCount).anyMatch(item -> item.sha1().equals(sha1));
+		}
+
+		@Override
+		public Path watchDirectory() {
+			return Path.of("/home/player/Downloads");
+		}
+
+		@Override
+		public void offer(Collection<Path> files) {}
+
+		@Override
+		public void openItemUrl(Item item) {}
+
+		@Override
+		public void openAllUrls() {}
+
+		@Override
+		public void openWatchDirectory() {}
+
+		@Override
+		public boolean isCancelled() {
+			return false;
+		}
 	}
 
 	/** A download frozen mid-transfer: two files in flight, one failure, about a third done. */

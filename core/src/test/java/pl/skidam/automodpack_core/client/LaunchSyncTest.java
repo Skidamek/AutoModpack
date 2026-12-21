@@ -23,6 +23,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.TestEnvironment;
@@ -63,11 +65,13 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.platforms.CurseForgeAPI;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.LiveLoadStatus;
+import pl.skidam.automodpack_core.screen.ManualDownloadView;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.Prompts;
@@ -368,6 +372,99 @@ class LaunchSyncTest {
 				UpdateType.SELECT, ApplyPolicy
 						.launchRestartType(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK)));
 		assertEquals(UpdateType.UPDATE, ApplyPolicy.launchRestartType(InstallKind.INSTALLED, Set.of()));
+	}
+
+	// --- files only the player's browser can fetch ---
+
+	/** The next generation adds a jar nobody holds: the store lost it, the wire is dead and CurseForge only shows its page. */
+	private SelectedModpackTarget browserOnlyTarget(World world, SelectedModpackTarget installed) throws Exception {
+		SelectedModpackTarget target = target(world, installed, Target.UNVERIFIED_JAR);
+		byte[] jar = "jar bytes".getBytes(StandardCharsets.UTF_8);
+		String sha1 = HashUtils.sha1(jar);
+		assertTrue(ImmutableFiles.deleteIfExists(world.storage().objectFile(sha1)));
+		world.storage().identity().platforms.putCurseForge(
+				sha1,
+				new CurseForgeAPI(
+						null, "1.0", "extra.jar", String.valueOf(jar.length), sha1, 42, 999, 6,
+						"https://www.curseforge.com/minecraft/mc-mods/extra"));
+		return target;
+	}
+
+	@Test
+	void aLaunchThatNeedsTheBrowserKeepsTheInstalledPackAndTellsThePlayer() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = install(world, target(world, null, files(CONFIG, "base"), "1.20.1"));
+		SelectedModpackTarget next = browserOnlyTarget(world, installed);
+		SessionNotices.reset();
+
+		try (ModpackUpdater updater = open(world, next, false)) {
+			PackSession.LaunchDecision decision = updater.decideLaunch(false, false, () -> true);
+			assertEquals(ApplyPolicy.LaunchAction.SKIP_MANUAL_DOWNLOAD, decision.action());
+			assertNull(decision.prepared());
+		}
+
+		assertEquals(installed.document().policySha1(), world.storage().readActiveState().manifestSha1);
+		assertEquals(
+				List.of("automodpack.preload.manualDownload.toast.title"),
+				SessionNotices.take().stream().map(SessionNotices.Notice::title).toList());
+	}
+
+	@Test
+	void aLoginCommitThatNeedsTheBrowserHandsBackForReview() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = install(world, target(world, null, files(CONFIG, "base"), "1.20.1"));
+		SelectedModpackTarget next = browserOnlyTarget(world, installed);
+
+		try (ModpackUpdater updater = open(world, next, false)) {
+			assertEquals(PackSession.SilentOutcome.NEEDS_REVIEW, updater.processSilentUpdate());
+		}
+
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertEquals(installed.document().policySha1(), world.storage().readActiveState().manifestSha1);
+	}
+
+	private enum BrowserEnding {
+		FILES_DROPPED, CANCELLED, SESSION_CLOSED
+	}
+
+	@ParameterizedTest
+	@EnumSource(BrowserEnding.class)
+	void everyWayOutOfTheBrowserDownloadSettlesTheJoin(BrowserEnding ending) throws Exception {
+		World world = world();
+		SelectedModpackTarget target = browserOnlyTarget(world, null);
+		ModpackUpdater updater = open(world, target, false);
+		CompletableFuture<JoinOutcome> join = updater.processJoinUpdate(() -> {});
+		await(() -> screens.last == RecordingScreens.Kind.WELCOME);
+		updater.startConfirmedUpdate();
+		await(() -> screens.manualDownload != null);
+		ManualDownloadView view = screens.manualDownload;
+		assertEquals(1, view.totalCount());
+		assertFalse(join.isDone(), "the join waits for the player's files");
+
+		switch (ending) {
+			case FILES_DROPPED -> {
+				Path dropped = Files
+						.writeString(temporaryDirectory.resolve("renamed by the browser (1).jar"), "jar bytes");
+				view.offer(List.of(dropped));
+				assertEquals(JoinOutcome.UPDATE_REQUIRED, join.get(30, TimeUnit.SECONDS));
+				await(() -> screens.restart);
+				assertEquals("jar bytes", Files.readString(world.storage().activeDirectory().resolve(JAR)));
+				assertFalse(view.isCancelled());
+			}
+			case CANCELLED -> {
+				screens.cancelManualDownload.run();
+				assertEquals(JoinOutcome.JOIN_CANCELLED, join.get(30, TimeUnit.SECONDS));
+			}
+			case SESSION_CLOSED -> {
+				updater.close();
+				assertEquals(JoinOutcome.UPDATE_REQUIRED, join.get(30, TimeUnit.SECONDS));
+			}
+		}
+		if (ending != BrowserEnding.FILES_DROPPED) {
+			assertTrue(view.isCancelled(), "the screen learns that nobody waits for its files");
+			await(() -> screens.last == RecordingScreens.Kind.RESTORE);
+			assertNull(world.storage().readActiveState());
+		}
 	}
 
 	// --- the cheap join verdict ---
@@ -1459,7 +1556,7 @@ class LaunchSyncTest {
 	/** Records the screen seam the flows drive; one recorder serves the review, switch and removal cases. */
 	private static final class RecordingScreens implements ScreenService {
 		enum Kind {
-			WAITING, WELCOME, PREVIEW, FAILURE, RESTORE, DOWNLOAD
+			WAITING, WELCOME, PREVIEW, FAILURE, RESTORE, DOWNLOAD, MANUAL_DOWNLOAD
 		}
 
 		volatile Kind last;
@@ -1472,6 +1569,8 @@ class LaunchSyncTest {
 		volatile Throwable failure;
 		volatile Prompt shownPrompt;
 		volatile Function<Prompt, String> promptAnswer = Prompt::closeAnswer;
+		volatile Runnable cancelManualDownload;
+		volatile ManualDownloadView manualDownload;
 
 		@Override
 		public void waiting(Runnable onCancel) {
@@ -1515,6 +1614,19 @@ class LaunchSyncTest {
 		public void download(DownloadView download, String modpackName, Runnable onCancel) {
 			show(Kind.DOWNLOAD);
 			waitOpen = true;
+		}
+
+		@Override
+		public void manualDownload(ManualDownloadView view, String modpackName, Runnable onCancel) {
+			show(Kind.MANUAL_DOWNLOAD);
+			waitOpen = true;
+			cancelManualDownload = onCancel;
+			manualDownload = view;
+		}
+
+		@Override
+		public Optional<String> getScreenKind() {
+			return Optional.ofNullable(last).map(Kind::name);
 		}
 
 		@Override

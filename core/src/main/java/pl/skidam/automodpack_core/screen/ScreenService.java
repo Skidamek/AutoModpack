@@ -8,6 +8,8 @@ public interface ScreenService {
 
 	default void download(DownloadView download, String modpackName, Runnable onCancel) {}
 
+	default void manualDownload(ManualDownloadView session, String modpackName, Runnable onCancel) {}
+
 	default void changelog(Changelogs changelogs) {}
 
 	default void restart(UpdateType updateType, Changelogs changelogs) {}

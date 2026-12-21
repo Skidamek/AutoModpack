@@ -452,6 +452,8 @@
   "automodpack.preload.errors": "AutoModpack hit these errors. The game log has the details:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack not loaded",
   "automodpack.preload.versionMismatch.toast.description": "%s needs %s. Switch this instance in your launcher.",
+  "automodpack.preload.manualDownload.toast.title": "Modpack update waiting",
+  "automodpack.preload.manualDownload.toast.description": "%s needs files from your browser. Join its server to get them.",
   "automodpack.preload.updated.toast.title": "Modpack updated",
   "automodpack.preload.updated.toast.description": "%s. See its history for changes.",
   "automodpack.preload.unsupportedGame": "This AutoModpack version does not run on Minecraft %s. Check for an AutoModpack update or use a different Minecraft version.",
@@ -596,5 +598,14 @@
   "automodpack.clientSettings.pinnedMods.description": "Mods that keep loading from your mods folder instead of the pack copy.",
   "automodpack.clientSettings.pinnedMods.none": "None pinned",
   "automodpack.clientSettings.pinnedMods.count.one": "%s pinned",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned",
+  "automodpack.manualDownload.title": "Manual download required",
+  "automodpack.manualDownload.titleNamed": "Manual download: %s",
+  "automodpack.manualDownload.description": "Only CurseForge's website offers these files. Ready: %s / %s",
+  "automodpack.manualDownload.folder": "Drop them on this window, or save them to %s",
+  "automodpack.manualDownload.folderUnreadable": "Drop them on this window. Your system blocks reading %s",
+  "automodpack.manualDownload.pending": "Click to open on CurseForge",
+  "automodpack.manualDownload.done": "Downloaded",
+  "automodpack.manualDownload.openAll": "Open all",
+  "automodpack.manualDownload.openFolder": "Open folder"
 }

@@ -48,6 +48,7 @@ import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.Changelogs;
+import pl.skidam.automodpack_core.screen.ManualDownloadView;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.SourceAvailability;
 import pl.skidam.automodpack_core.screen.SourceCounts;
@@ -164,6 +165,7 @@ public final class ModpackApply implements AutoCloseable {
 	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 	private volatile FetchManager sourceFetchManager;
 	private volatile DownloadManager downloadManager;
+	private ManualDownloadSession manualDownload;
 	private volatile Prefetch prefetch;
 	private volatile Prepared last;
 	private volatile SelectedModpackTarget selectedTarget;
@@ -257,6 +259,7 @@ public final class ModpackApply implements AutoCloseable {
 		cancelBackgroundPrefetch();
 		cancelSourceFetch();
 		drainDownload();
+		cancelManualDownload();
 		return true;
 	}
 
@@ -765,7 +768,7 @@ public final class ModpackApply implements AutoCloseable {
 			FetchManager fetchManager,
 			boolean playerFacing,
 			FileCache cache,
-			AtomicBoolean stopped) throws InterruptedException {
+			AtomicBoolean stopped) throws IOException, InterruptedException {
 		if (files.isEmpty()) {
 			LOGGER.info("No files to download.");
 			return true;
@@ -826,6 +829,13 @@ public final class ModpackApply implements AutoCloseable {
 				LOGGER.error("Object acquisition failed locally; regeneration is not allowed: {}", failed);
 				return false;
 			}
+			List<ManualDownloadView.Item> manual = manualDownloads(fetchManager);
+			if (!manual.isEmpty()) {
+				if (!playerFacing || !ScreenManager.hasScreen()) {
+					throw new ManualDownloadRequiredException(manual.size());
+				}
+				return awaitManualDownloads(manual, cache);
+			}
 			LOGGER.error(
 					"Remote object acquisition failed for {}; the advertised generation remains unchanged",
 					failed.keySet());
@@ -833,6 +843,47 @@ public final class ModpackApply implements AutoCloseable {
 		} finally {
 			manager.finish();
 		}
+	}
+
+	/** The failed files as browser downloads, or nothing when any of them has no page to download it from. */
+	private List<ManualDownloadView.Item> manualDownloads(FetchManager fetchManager) {
+		List<ManualDownloadView.Item> items = new ArrayList<>();
+		for (ModpackJsons.ModpackContentFields.ModpackContentItem item : failed.keySet()) {
+			String url = fetchManager.manualDownloadUrlFor(item.sha1);
+			if (url == null) return List.of();
+			String cfName = fetchManager.curseForgeFileNameFor(item.sha1);
+			String fileName = cfName != null ? cfName : fileNameOf(item.file);
+			items.add(new ManualDownloadView.Item(item.file, fileName, item.sha1, item.size, url));
+		}
+		return items;
+	}
+
+	private boolean awaitManualDownloads(List<ManualDownloadView.Item> items, FileCache cache)
+			throws InterruptedException {
+		ManualDownloadSession session = new ManualDownloadSession(items, storage, cache);
+		synchronized (this) {
+			if (cancelled.get() || closed.get()) return false;
+			manualDownload = session;
+		}
+		LOGGER.info("Waiting for manual browser download of {} CurseForge opt-out file(s)", items.size());
+		ScreenManager.manualDownload(session, modpackName(), this::cancelFromPlayer);
+		if (!session.awaitCompletion()) {
+			LOGGER.info("Manual download canceled");
+			return false;
+		}
+		ScreenManager.waiting(this::cancelFromPlayer);
+		failed.clear();
+		return true;
+	}
+
+	private synchronized void cancelManualDownload() {
+		if (manualDownload != null) manualDownload.cancel();
+	}
+
+	private static String fileNameOf(String logicalPath) {
+		if (logicalPath == null) return "";
+		int slash = logicalPath.lastIndexOf('/');
+		return slash >= 0 && slash + 1 < logicalPath.length() ? logicalPath.substring(slash + 1) : logicalPath;
 	}
 
 	/** The installed object each missing archive most likely updates: the active pack's files still in the store. */
@@ -1201,6 +1252,7 @@ public final class ModpackApply implements AutoCloseable {
 		cancelBackgroundPrefetch();
 		cancelSourceFetch();
 		drainDownload();
+		cancelManualDownload();
 		releaseReservations();
 		synchronized (this) {
 			if (closed.compareAndSet(false, true)) {

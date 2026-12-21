@@ -485,6 +485,8 @@
   "automodpack.preload.errors": "AutoModpack столкнулся с этими ошибками. Подробности есть в журнале игры:",
   "automodpack.preload.versionMismatch.toast.title": "Модпак не загружен",
   "automodpack.preload.versionMismatch.toast.description": "%s требует %s. Переключите этот экземпляр в лаунчере.",
+  "automodpack.preload.manualDownload.toast.title": "Обновление модпака ожидает",
+  "automodpack.preload.manualDownload.toast.description": "Для %s нужны файлы из браузера. Зайдите на сервер модпака, чтобы получить их.",
   "automodpack.preload.updated.toast.title": "Модпак обновлён",
   "automodpack.preload.updated.toast.description": "%s. Изменения смотрите в его истории.",
   "automodpack.preload.unsupportedGame": "Эта версия AutoModpack не работает на Minecraft %s. Проверьте, есть ли обновление AutoModpack, или используйте другую версию Minecraft.",
@@ -650,5 +652,14 @@
   "automodpack.clientSettings.pinnedMods.count.one": "%s закреплён",
   "automodpack.clientSettings.pinnedMods.count.few": "%s закреплены",
   "automodpack.clientSettings.pinnedMods.count.many": "%s закреплено",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s закреплено"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s закреплено",
+  "automodpack.manualDownload.title": "Требуется ручная загрузка",
+  "automodpack.manualDownload.titleNamed": "Ручная загрузка: %s",
+  "automodpack.manualDownload.description": "Эти файлы есть только на сайте CurseForge. Готово: %s / %s",
+  "automodpack.manualDownload.folder": "Перетащите их в это окно или сохраните в %s",
+  "automodpack.manualDownload.folderUnreadable": "Перетащите их в это окно. Система не даёт прочитать %s",
+  "automodpack.manualDownload.pending": "Нажмите, чтобы открыть на CurseForge",
+  "automodpack.manualDownload.done": "Загружено",
+  "automodpack.manualDownload.openAll": "Открыть все",
+  "automodpack.manualDownload.openFolder": "Открыть папку"
 }

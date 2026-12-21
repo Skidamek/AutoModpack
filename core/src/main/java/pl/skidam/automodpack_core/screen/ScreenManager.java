@@ -33,6 +33,10 @@ public final class ScreenManager {
 		instance.download(download, modpackName, onCancel);
 	}
 
+	public static void manualDownload(ManualDownloadView session, String modpackName, Runnable onCancel) {
+		instance.manualDownload(session, modpackName, onCancel);
+	}
+
 	public static void changelog(Changelogs changelogs) {
 		instance.changelog(changelogs);
 	}

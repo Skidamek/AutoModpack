@@ -485,6 +485,8 @@
   "automodpack.preload.errors": "AutoModpack trefiōł na te felyry. Szczegóły sōm w logu gry:",
   "automodpack.preload.versionMismatch.toast.title": "Modpak niy ma załadowany",
   "automodpack.preload.versionMismatch.toast.description": "%s potrzebuje %s. Przełōncz ta instancyjŏ we launcherze.",
+  "automodpack.preload.manualDownload.toast.title": "Aktualizacyjo modpaka czako",
+  "automodpack.preload.manualDownload.toast.description": "%s potrzebuje zbiorōw z twojij przeglōndarki. Dołōncz do serwera, coby je pobrać.",
   "automodpack.preload.updated.toast.title": "Modpak zaktualizowany",
   "automodpack.preload.updated.toast.description": "%s. Zmiany znojdziesz we jego historyji.",
   "automodpack.preload.unsupportedGame": "Ta wersyjo AutoModpack niy fungiyruje na Minecrafcie %s. Poszukej aktualizacyje AutoModpack abo użyj inkszyj wersyje Minecrafta.",
@@ -650,5 +652,14 @@
   "automodpack.clientSettings.pinnedMods.count.one": "%s przypiynty",
   "automodpack.clientSettings.pinnedMods.count.few": "%s przypiynte",
   "automodpack.clientSettings.pinnedMods.count.many": "%s przypiyntych",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s przypiyntych"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s przypiyntych",
+  "automodpack.manualDownload.title": "Trza pobrać ryncznie",
+  "automodpack.manualDownload.titleNamed": "Rynczne pobrańy: %s",
+  "automodpack.manualDownload.description": "Te zbiory sōm ino na strōnie CurseForge. Gotowe: %s / %s",
+  "automodpack.manualDownload.folder": "Upuść je na te ôkno abo zapisz we %s",
+  "automodpack.manualDownload.folderUnreadable": "Upuść je na te ôkno. Systym blokuje czytanie %s",
+  "automodpack.manualDownload.pending": "Kliknij, coby ôtworzić na CurseForge",
+  "automodpack.manualDownload.done": "Pobrane",
+  "automodpack.manualDownload.openAll": "Ôtwórz wszyjske",
+  "automodpack.manualDownload.openFolder": "Ôtwórz katalog"
 }

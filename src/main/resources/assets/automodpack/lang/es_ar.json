@@ -449,6 +449,8 @@
   "automodpack.preload.errors": "AutoModpack encontró estos errores. El registro del juego tiene los detalles:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack no cargado",
   "automodpack.preload.versionMismatch.toast.description": "%s necesita %s. Cambiá esta instancia en tu lanzador.",
+  "automodpack.preload.manualDownload.toast.title": "Actualización de modpack pendiente",
+  "automodpack.preload.manualDownload.toast.description": "%s necesita archivos de tu navegador. Entrá a su servidor para obtenerlos.",
   "automodpack.preload.updated.toast.title": "Modpack actualizado",
   "automodpack.preload.updated.toast.description": "%s. Mirá los cambios en su historial.",
   "automodpack.preload.unsupportedGame": "Esta versión de AutoModpack no funciona en Minecraft %s. Buscá una actualización de AutoModpack o usá otra versión de Minecraft.",
@@ -596,5 +598,14 @@
   "automodpack.clientSettings.pinnedMods.description": "Mods that keep loading from your mods folder instead of the pack copy.",
   "automodpack.clientSettings.pinnedMods.none": "None pinned",
   "automodpack.clientSettings.pinnedMods.count.one": "%s pinned",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned",
+  "automodpack.manualDownload.title": "Descarga manual requerida",
+  "automodpack.manualDownload.titleNamed": "Descarga manual: %s",
+  "automodpack.manualDownload.description": "Solo la web de CurseForge ofrece estos archivos. Listos: %s / %s",
+  "automodpack.manualDownload.folder": "Soltalos en esta ventana o guardalos en %s",
+  "automodpack.manualDownload.folderUnreadable": "Soltalos en esta ventana. Tu sistema bloquea la lectura de %s",
+  "automodpack.manualDownload.pending": "Hacé clic para abrir en CurseForge",
+  "automodpack.manualDownload.done": "Descargado",
+  "automodpack.manualDownload.openAll": "Abrir todo",
+  "automodpack.manualDownload.openFolder": "Abrir carpeta"
 }

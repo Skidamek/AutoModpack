@@ -449,6 +449,8 @@
   "automodpack.preload.errors": "AutoModpack ist auf diese Fehler gestoßen. Das Spielprotokoll enthält die Details:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack nicht geladen",
   "automodpack.preload.versionMismatch.toast.description": "%s braucht %s. Stelle diese Instanz in deinem Launcher um.",
+  "automodpack.preload.manualDownload.toast.title": "Modpack-Update wartet",
+  "automodpack.preload.manualDownload.toast.description": "%s braucht Dateien aus deinem Browser. Tritt dem Server bei, um sie zu holen.",
   "automodpack.preload.updated.toast.title": "Modpack aktualisiert",
   "automodpack.preload.updated.toast.description": "%s. Die Änderungen stehen im Verlauf.",
   "automodpack.preload.unsupportedGame": "Diese AutoModpack-Version läuft nicht auf Minecraft %s. Suche nach einem AutoModpack-Update oder nutze eine andere Minecraft-Version.",
@@ -596,5 +598,14 @@
   "automodpack.clientSettings.pinnedMods.description": "Mods that keep loading from your mods folder instead of the pack copy.",
   "automodpack.clientSettings.pinnedMods.none": "None pinned",
   "automodpack.clientSettings.pinnedMods.count.one": "%s pinned",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned",
+  "automodpack.manualDownload.title": "Manueller Download erforderlich",
+  "automodpack.manualDownload.titleNamed": "Manueller Download: %s",
+  "automodpack.manualDownload.description": "Diese Dateien gibt es nur auf der CurseForge-Website. Bereit: %s / %s",
+  "automodpack.manualDownload.folder": "Zieh sie auf dieses Fenster oder speichere sie in %s",
+  "automodpack.manualDownload.folderUnreadable": "Zieh sie auf dieses Fenster. Dein System sperrt den Zugriff auf %s",
+  "automodpack.manualDownload.pending": "Klicken, um auf CurseForge zu öffnen",
+  "automodpack.manualDownload.done": "Heruntergeladen",
+  "automodpack.manualDownload.openAll": "Alle öffnen",
+  "automodpack.manualDownload.openFolder": "Ordner öffnen"
 }

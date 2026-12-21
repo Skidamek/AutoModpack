@@ -71,6 +71,8 @@ import pl.skidam.automodpack_core.utils.WorkStatus;
  */
 class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	private static final Logger LOGGER = LogManager.getLogger(PackSession.class);
+	private static final String MANUAL_DOWNLOAD_TITLE = "automodpack.preload.manualDownload.toast.title";
+	private static final String MANUAL_DOWNLOAD_DESCRIPTION = "automodpack.preload.manualDownload.toast.description";
 	private static final String LAUNCH_FAILURE = "Failed to apply the selected modpack; no projection changes were made outside the existing transaction guarantees";
 	private static final ExecutorService APP_EXECUTOR = Executors.newCachedThreadPool(r -> {
 		Thread t = new Thread(r, "automodpack-update");
@@ -520,6 +522,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			if (outcome.result() != Result.NO_RESTART) return SilentOutcome.UPDATING;
 			LOGGER.info("Committed the modpack without an update screen");
 			return SilentOutcome.CONTINUE;
+		} catch (ManualDownloadRequiredException e) {
+			LOGGER.info("The silent update needs the player: {}", e.getMessage());
+			handedBack = true;
+			return SilentOutcome.NEEDS_REVIEW;
 		} catch (Exception e) {
 			showUpdateFailure(e);
 			return SilentOutcome.UPDATING;
@@ -588,7 +594,11 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		if (!offline) apply.requireLiveConnection();
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId());
 		if (firstInstall && !trustedBootstrap) {
-			apply.preacquire();
+			try {
+				apply.preacquire();
+			} catch (ManualDownloadRequiredException e) {
+				LOGGER.info("The first install will ask the player for some files: {}", e.getMessage());
+			}
 			LOGGER.info("Launch apply is waiting for first-install review");
 			return new LaunchDecision(ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW, null);
 		}
@@ -597,7 +607,14 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			return new LaunchDecision(ApplyPolicy.LaunchAction.REUSE_ACTIVE, null);
 		}
 		apply.startSourceFetch();
-		ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+		ModpackApply.Prepared prepared;
+		try {
+			prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+		} catch (ManualDownloadRequiredException e) {
+			LOGGER.warn("Launch apply skipped: {}. Joining the server opens them", e.getMessage());
+			SessionNotices.postKey(MANUAL_DOWNLOAD_TITLE, MANUAL_DOWNLOAD_DESCRIPTION, apply.modpackName());
+			return new LaunchDecision(ApplyPolicy.LaunchAction.SKIP_MANUAL_DOWNLOAD, null);
+		}
 		ApplyPolicy.LaunchAction action = ApplyPolicy.launchDecision(
 				prepared.installKind(),
 				prepared.plan().restartReasons().contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH),
@@ -748,7 +765,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		synchronized (this) {
 			current = null;
 		}
-		finishJoin(JoinOutcome.UPDATE_REQUIRED, true);
+		finishJoin(isCancelledByPlayer() ? JoinOutcome.JOIN_CANCELLED : JoinOutcome.UPDATE_REQUIRED, true);
 		apply.close();
 		ScreenManager.restore();
 	}

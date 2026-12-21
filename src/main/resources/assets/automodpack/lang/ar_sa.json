@@ -449,6 +449,8 @@
   "automodpack.preload.errors": "واجه AutoModpack هذه الأخطاء. سجل اللعبة يحتوي على التفاصيل:",
   "automodpack.preload.versionMismatch.toast.title": "لم تُحمَّل حزمة التعديلات",
   "automodpack.preload.versionMismatch.toast.description": "تحتاج %s إلى %s. بدّل هذه النسخة في مشغّلك.",
+  "automodpack.preload.manualDownload.toast.title": "تحديث حزمة التعديلات بالانتظار",
+  "automodpack.preload.manualDownload.toast.description": "تحتاج %s إلى ملفات من متصفحك. انضم إلى خادمها للحصول عليها.",
   "automodpack.preload.updated.toast.title": "حُدّثت حزمة التعديلات",
   "automodpack.preload.updated.toast.description": "%s. راجع سجلها لمعرفة التغييرات.",
   "automodpack.preload.unsupportedGame": "إصدار AutoModpack هذا لا يعمل على Minecraft %s. ابحث عن تحديث لـ AutoModpack أو استخدم إصدارًا مختلفًا من Minecraft.",
@@ -596,5 +598,14 @@
   "automodpack.clientSettings.pinnedMods.description": "Mods that keep loading from your mods folder instead of the pack copy.",
   "automodpack.clientSettings.pinnedMods.none": "None pinned",
   "automodpack.clientSettings.pinnedMods.count.one": "%s pinned",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s pinned",
+  "automodpack.manualDownload.title": "مطلوب تنزيل يدوي",
+  "automodpack.manualDownload.titleNamed": "تنزيل يدوي: %s",
+  "automodpack.manualDownload.description": "هذه الملفات متاحة على موقع CurseForge فقط. الجاهز: %s / %s",
+  "automodpack.manualDownload.folder": "أفلِتها على هذه النافذة، أو احفظها في %s",
+  "automodpack.manualDownload.folderUnreadable": "أفلِتها على هذه النافذة. نظامك يمنع قراءة %s",
+  "automodpack.manualDownload.pending": "انقر للفتح على CurseForge",
+  "automodpack.manualDownload.done": "تم التنزيل",
+  "automodpack.manualDownload.openAll": "فتح الكل",
+  "automodpack.manualDownload.openFolder": "فتح المجلد"
 }

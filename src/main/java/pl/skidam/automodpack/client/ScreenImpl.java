@@ -18,6 +18,7 @@ import pl.skidam.automodpack.client.ui.screen.ContentHistoryScreen;
 import pl.skidam.automodpack.client.ui.screen.DownloadScreen;
 import pl.skidam.automodpack.client.ui.screen.GroupSelectionScreen;
 import pl.skidam.automodpack.client.ui.screen.LoginGate;
+import pl.skidam.automodpack.client.ui.screen.ManualDownloadScreen;
 import pl.skidam.automodpack.client.ui.screen.MessageScreen;
 import pl.skidam.automodpack.client.ui.screen.PackConfirmScreen;
 import pl.skidam.automodpack.client.ui.screen.UpdatePreviewScreen;
@@ -34,6 +35,7 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 import pl.skidam.automodpack_core.screen.LiveLoadStatus;
+import pl.skidam.automodpack_core.screen.ManualDownloadView;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.Prompts;
@@ -66,6 +68,12 @@ public class ScreenImpl implements ScreenService {
 			if (!ATTENTION.isCurrent(token)) return;
 			showDownload(download, modpackName, onCancel);
 		});
+	}
+
+	@Override
+	public void manualDownload(ManualDownloadView session, String modpackName, Runnable onCancel) {
+		ATTENTION.commitSuccessor();
+		executeOnClient(() -> setScreen(new ManualDownloadScreen(returnTarget(flowParent()), session, modpackName, onCancel)));
 	}
 
 	@Override

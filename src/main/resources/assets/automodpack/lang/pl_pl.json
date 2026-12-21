@@ -485,6 +485,8 @@
   "automodpack.preload.errors": "AutoModpack napotkał te błędy. Szczegóły są w logu gry:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack nie został załadowany",
   "automodpack.preload.versionMismatch.toast.description": "%s wymaga %s. Przełącz tę instancję w launcherze.",
+  "automodpack.preload.manualDownload.toast.title": "Aktualizacja modpacka czeka",
+  "automodpack.preload.manualDownload.toast.description": "%s wymaga plików pobranych w przeglądarce. Dołącz do serwera, aby je pobrać.",
   "automodpack.preload.updated.toast.title": "Modpack zaktualizowany",
   "automodpack.preload.updated.toast.description": "%s. Zmiany znajdziesz w jego historii.",
   "automodpack.preload.unsupportedGame": "Ta wersja AutoModpack nie działa na Minecrafcie %s. Sprawdź, czy jest aktualizacja AutoModpack, albo użyj innej wersji Minecrafta.",
@@ -650,5 +652,14 @@
   "automodpack.clientSettings.pinnedMods.count.one": "%s przypięty",
   "automodpack.clientSettings.pinnedMods.count.few": "%s przypięte",
   "automodpack.clientSettings.pinnedMods.count.many": "%s przypiętych",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s przypiętych"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s przypiętych",
+  "automodpack.manualDownload.title": "Wymagane ręczne pobranie",
+  "automodpack.manualDownload.titleNamed": "Ręczne pobranie: %s",
+  "automodpack.manualDownload.description": "Te pliki są dostępne tylko na stronie CurseForge. Gotowe: %s / %s",
+  "automodpack.manualDownload.folder": "Upuść je na to okno albo zapisz w %s",
+  "automodpack.manualDownload.folderUnreadable": "Upuść je na to okno. System blokuje odczyt folderu %s",
+  "automodpack.manualDownload.pending": "Kliknij, aby otworzyć na CurseForge",
+  "automodpack.manualDownload.done": "Pobrano",
+  "automodpack.manualDownload.openAll": "Otwórz wszystkie",
+  "automodpack.manualDownload.openFolder": "Otwórz folder"
 }

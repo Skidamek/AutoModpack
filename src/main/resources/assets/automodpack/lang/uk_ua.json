@@ -485,6 +485,8 @@
   "automodpack.preload.errors": "AutoModpack зіткнувся з цими помилками. Подробиці є в журналі гри:",
   "automodpack.preload.versionMismatch.toast.title": "Модпак не завантажено",
   "automodpack.preload.versionMismatch.toast.description": "%s потребує %s. Перемкніть цей екземпляр у лаунчері.",
+  "automodpack.preload.manualDownload.toast.title": "Оновлення модпака очікує",
+  "automodpack.preload.manualDownload.toast.description": "Для %s потрібні файли з браузера. Зайдіть на сервер модпака, щоб отримати їх.",
   "automodpack.preload.updated.toast.title": "Модпак оновлено",
   "automodpack.preload.updated.toast.description": "%s. Зміни дивіться в його історії.",
   "automodpack.preload.unsupportedGame": "Ця версія AutoModpack не працює на Minecraft %s. Перевірте, чи є оновлення AutoModpack, або використайте іншу версію Minecraft.",
@@ -650,5 +652,14 @@
   "automodpack.clientSettings.pinnedMods.count.one": "%s закріплений",
   "automodpack.clientSettings.pinnedMods.count.few": "%s закріплені",
   "automodpack.clientSettings.pinnedMods.count.many": "%s закріплено",
-  "automodpack.clientSettings.pinnedMods.count.other": "%s закріплено"
+  "automodpack.clientSettings.pinnedMods.count.other": "%s закріплено",
+  "automodpack.manualDownload.title": "Потрібне ручне завантаження",
+  "automodpack.manualDownload.titleNamed": "Ручне завантаження: %s",
+  "automodpack.manualDownload.description": "Ці файли є лише на сайті CurseForge. Готово: %s / %s",
+  "automodpack.manualDownload.folder": "Перетягніть їх у це вікно або збережіть у %s",
+  "automodpack.manualDownload.folderUnreadable": "Перетягніть їх у це вікно. Система не дає прочитати %s",
+  "automodpack.manualDownload.pending": "Натисніть, щоб відкрити на CurseForge",
+  "automodpack.manualDownload.done": "Завантажено",
+  "automodpack.manualDownload.openAll": "Відкрити всі",
+  "automodpack.manualDownload.openFolder": "Відкрити папку"
 }
