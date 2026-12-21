@@ -50,8 +50,8 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 						VersionedText.text("automodpack.management.timelineAndStorage"),
 						press -> controller.openStateHistory(this, this::reloadEntries)),
 				optionalAction(
-						VersionedText.text("automodpack.pinnedMods.button"),
-						press -> ScreenImpl.setScreen(new PinnedModsScreen(this))));
+						VersionedText.text("automodpack.clientSettings.title"),
+						press -> ScreenImpl.setScreen(new ClientSettingsScreen(this, controller))));
 		List<RowListWidget.Row> rows = rows();
 		ActionRow[] rail = {footer};
 		buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 8, rows, index -> open(entries.get(index)), activeIndex);
