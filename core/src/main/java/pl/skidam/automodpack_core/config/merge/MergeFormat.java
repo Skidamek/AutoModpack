@@ -37,8 +37,8 @@ public enum MergeFormat {
 	 */
 	public static Opened open(String path, MergeFormat first, List<byte[]> contents) throws IOException {
 		for (byte[] content : contents) {
-			ParseResult<JsonDocument> json = JsonEdit.parseAuto(content);
-			if (json.isOk() && !(json.document().rootValue() instanceof Value.Obj)) {
+			ParseResult<JsonDocument> json = JsonEdit.parse(content);
+			if (json.isOk() && !(json.document().get(DocPath.root()) instanceof Value.Obj)) {
 				throw new IOException(
 						"only a file of named settings can be merged, and this one is a bare JSON list or value");
 			}
@@ -88,7 +88,7 @@ public enum MergeFormat {
 		}
 		List<Document> documents = new ArrayList<>();
 		for (byte[] content : contents) {
-			documents.add(this == JSON ? require(JsonEdit.parseAuto(content)) : require(TomlEdit.parse(content)));
+			documents.add(this == JSON ? require(JsonEdit.parse(content)) : require(TomlEdit.parse(content)));
 		}
 		return documents;
 	}
@@ -110,8 +110,8 @@ public enum MergeFormat {
 	Value read(String source) {
 		return switch (this) {
 			case JSON -> {
-				ParseResult<JsonDocument> parsed = JsonEdit.parseAuto(source);
-				yield parsed.isOk() ? parsed.document().rootValue() : null;
+				ParseResult<JsonDocument> parsed = JsonEdit.parse(source);
+				yield parsed.isOk() ? parsed.document().get(DocPath.root()) : null;
 			}
 			case TOML -> {
 				ParseResult<TomlDocument> parsed = TomlEdit.parse("v = " + source + "\n");
@@ -138,7 +138,7 @@ public enum MergeFormat {
 	/** Returns the source text of every item in {@code list}, the source text of a list. */
 	List<String> itemSources(String list) {
 		boolean toml = this == TOML;
-		Document holder = toml ? TomlEdit.parse("v = " + list + "\n").document() : JsonEdit.parseAuto(list).document();
+		Document holder = toml ? TomlEdit.parse("v = " + list + "\n").document() : JsonEdit.parse(list).document();
 		DocPath at = toml ? DocPath.of("v") : DocPath.root();
 		List<String> sources = new ArrayList<>();
 		while (holder.has(at.appended(sources.size()))) sources.add(holder.source(at.appended(sources.size())));

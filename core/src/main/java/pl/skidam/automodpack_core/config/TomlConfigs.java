@@ -58,7 +58,6 @@ import pl.skidam.cstedit.DocSchema;
 import pl.skidam.cstedit.Document;
 import pl.skidam.cstedit.ParseError;
 import pl.skidam.cstedit.ParseResult;
-import pl.skidam.cstedit.ReconcilePolicy;
 import pl.skidam.cstedit.Value;
 import pl.skidam.cstedit.ValueReader;
 import pl.skidam.tomledit.TomlDocument;
@@ -70,8 +69,8 @@ import pl.skidam.tomledit.TomlEdit;
  * <p>
  * Legacy predecessors ({@code server.conf}/{@code client.conf} from v5-rc, or v4 JSON files) are
  * migrated once on load into a fresh canonical {@code .toml} and renamed to {@code .backup}; after
- * that only {@code .toml} is read. Saves reconcile the existing document in place with
- * {@link ReconcilePolicy#SYNC} so user comments, blank lines, layout, and line endings survive.
+ * that only {@code .toml} is read. Saves change only what differs in the existing
+ * file, so user comments, blank lines, layout, and line endings survive.
  */
 public final class TomlConfigs {
 	private static final Logger LOGGER = LogManager.getLogger(TomlConfigs.class);
@@ -298,9 +297,8 @@ public final class TomlConfigs {
 	}
 
 	/**
-	 * Saves by reconciliation: the current document is reconciled with {@code model} using
-	 * {@link ReconcilePolicy#SYNC}, missing declared fields are materialized with their defaults and
-	 * comments, and the result is written atomically. A corrupt existing file fails loudly.
+	 * Updates the existing file to match {@code model}, adding missing fields with their comments, and writes it
+	 * atomically. A corrupt existing file fails loudly.
 	 */
 	public static <T> void save(Path path, T model, Class<T> type) throws IOException {
 		byte[] bytes = prepareSaveBytes(path, model, type);
@@ -318,14 +316,14 @@ public final class TomlConfigs {
 				document.atomic(d -> {
 					for (var entry : imported.entrySet()) {
 						if (entry.getValue() == null) continue;
-						d.ensure(DocPath.of("groups", entry.getKey()), groupToTable(entry.getValue(), null), null);
+						d.ensure(DocPath.of("groups", entry.getKey()), groupToTable(entry.getValue(), null));
 					}
 				});
 			} catch (CstException e) {
 				throw new ConfigTools.ConfigParseException(
 						"Cannot update " + path.getFileName() + ": " + e.getMessage(), e);
 			}
-			bytes = document.text();
+			bytes = document.bytes();
 		} else {
 			ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
 			config.modpack.groups.putAll(imported);
@@ -347,11 +345,11 @@ public final class TomlConfigs {
 		Document document = parseExistingForEdit(path);
 		try {
 			kind.prepare().accept(model);
-			kind.schema().apply(document, writeFields(model, document.tree(), kind.rows()), ReconcilePolicy.SYNC);
+			kind.schema().apply(document, writeFields(model, document.tree(), kind.rows()));
 		} catch (CstException e) {
 			throw new ConfigTools.ConfigParseException("Cannot save " + path.getFileName() + ": " + e.getMessage(), e);
 		}
-		return document.text();
+		return document.bytes();
 	}
 
 	// ------------------------------------------------------------------ TOML read / write
@@ -816,7 +814,7 @@ public final class TomlConfigs {
 
 	private static <T> byte[] canonicalBytes(T model, Kind<T> kind) {
 		normalize(model, kind);
-		return kind.schema().canonical(writeFields(model, null, kind.rows()), TomlEdit::canonical);
+		return kind.schema().write(writeFields(model, null, kind.rows()), TomlEdit::write);
 	}
 
 	private static <T> void writeFresh(Path path, T model, Kind<T> kind) {

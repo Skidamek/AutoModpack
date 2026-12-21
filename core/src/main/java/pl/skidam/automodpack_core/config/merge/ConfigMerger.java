@@ -107,7 +107,7 @@ public final class ConfigMerger {
 		} catch (EditException e) {
 			throw new IOException("its settings cannot be combined: " + e.getMessage(), e);
 		}
-		return new Merged(doc.text(), merger.next);
+		return new Merged(doc.bytes(), merger.next);
 	}
 
 	/** Checks that a pack can ship {@code patches}, in group order, as merge files for {@code path}. */
@@ -125,7 +125,7 @@ public final class ConfigMerger {
 		ConfigMerger merger = new ConfigMerger(opened.format(), doc, known, false);
 		Map<String, Want> wants = merger.wants(opened.documents().subList(1, contents.size()), patches);
 		doc.atomic(edits -> merger.sync(wants));
-		return new Merged(doc.text(), merger.next);
+		return new Merged(doc.bytes(), merger.next);
 	}
 
 	/** Returns {@code live} without what {@code receipt} says the pack put there, or null when no file should remain. */
@@ -140,7 +140,7 @@ public final class ConfigMerger {
 			Document doc = opened.documents().get(0);
 			ConfigMerger merger = new ConfigMerger(opened.format(), doc, receipt, false);
 			doc.atomic(edits -> merger.sync(Map.of()));
-			return receipt.createdFile && doc.tree().isEmpty() ? null : doc.text();
+			return receipt.createdFile && doc.tree().isEmpty() ? null : doc.bytes();
 		} catch (IOException | EditException e) {
 			LOGGER.warn(
 					"Leaving {} as it is, because the pack's settings cannot be taken out of it: {}", path,
@@ -281,15 +281,9 @@ public final class ConfigMerger {
 
 	private void write(DocPath path, WantValue want) {
 		makeRoom(path);
-		boolean restyled = format == MergeFormat.JSON
-				&& (want.value() instanceof Value.Obj || want.value() instanceof Value.Arr);
-		Value value = format == MergeFormat.LINES ? Value.str(want.source()) : want.value();
-		if (!doc.has(path)) {
-			doc.ensure(path, value, null);
-		} else if (restyled) {
-			doc.set(path, value);
-		}
-		if (!restyled) doc.setSource(path, want.source());
+		// A JSON list takes the layout of the player's file; everything else keeps the pack's spelling
+		if (format == MergeFormat.JSON && want.value() instanceof Value.Arr) doc.set(path, want.value());
+		else doc.setSource(path, want.source());
 	}
 
 	/** Records the objects that creating {@code path} is about to add, and replaces any other value in their place. */
@@ -446,17 +440,17 @@ public final class ConfigMerger {
 
 		private void open() {
 			boolean nested = format == MergeFormat.LINES;
-			holder = nested ? JsonEdit.parseAuto(doc.source(path)).document() : doc;
+			holder = nested ? JsonEdit.parse(doc.source(path)).document() : doc;
 			at = nested ? DocPath.root() : path;
 		}
 
 		private void insert(int index, Item item) {
 			if (holder == null) {
 				makeRoom(path);
-				doc.ensure(path, format == MergeFormat.LINES ? Value.str("[]") : Value.arr(), null);
+				doc.ensure(path, format == MergeFormat.LINES ? Value.str("[]") : Value.arr());
 				open();
 			}
-			holder.arrayInsert(at, index, item.value());
+			holder.insert(at.appended(index), item.value());
 			if (!(item.value() instanceof Value.Obj || item.value() instanceof Value.Arr)) {
 				holder.setSource(at.appended(index), item.source());
 			}
@@ -467,7 +461,7 @@ public final class ConfigMerger {
 		private void remove(Value item) {
 			int index = indexOf(items, item);
 			if (index < 0) return;
-			holder.arrayRemove(at, index);
+			holder.remove(at.appended(index));
 			items.remove(index);
 			changed = true;
 		}
@@ -477,7 +471,7 @@ public final class ConfigMerger {
 		}
 
 		private void save() {
-			if (changed && holder != doc) doc.setSource(path, holder.textString());
+			if (changed && holder != doc) doc.setSource(path, holder.text());
 		}
 	}
 
