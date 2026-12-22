@@ -512,6 +512,21 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "offline-repair-files")
             _back_to(bridge, "OfflineRepairScreen")
             _shoot(bridge, "offline-repair-findings-partial")
+
+        with case.step("capture Clean up armed, then with nothing left to free"):
+            _back_to(bridge, "ModpackSettingsScreen")
+            _back_to(bridge, "InstalledModpacksScreen")
+            _open_timeline(bridge)
+            _shoot(bridge, "timeline-before-clean-up")
+            bridge.click(Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True), timeout=15.0)
+            _shoot(bridge, "timeline-clean-up-armed")
+            bridge.click(Selector(role="button", text="Free ", enabled=True), timeout=15.0)
+            bridge.wait_until(
+                lambda g: select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=False)) and not any("installed" in row for row in _row_texts(g)),
+                timeout=30.0,
+                desc="only the newest snapshot left and nothing to free",
+            )
+            _shoot(bridge, "timeline-cleaned-up")
     finally:
         if client is not None:
             atlas.collect(client.game_dir, case.target.id)
