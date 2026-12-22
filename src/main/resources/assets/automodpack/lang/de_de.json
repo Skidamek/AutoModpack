@@ -526,7 +526,6 @@
   "automodpack.browser.saveCopyMissing": "Entfernte Dateien sind nicht mehr in dieser Momentaufnahme, es gibt nichts zu speichern.",
   "automodpack.browser.broughtBack": "Wieder mit dem Pack synchronisiert",
   "automodpack.browser.merged": "Zusammengeführt",
-  "automodpack.browser.groups": "Gruppen: %s",
   "automodpack.stateHistory.event.beforeInstall": "Vor der Installation von %s",
   "automodpack.stateHistory.event.beforeRepair": "Vor der Reparatur von %s",
   "automodpack.stateHistory.emptyInstance": "leere Instanz",

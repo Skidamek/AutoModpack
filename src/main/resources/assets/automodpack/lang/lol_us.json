@@ -526,7 +526,6 @@
   "automodpack.browser.saveCopyMissing": "remoovd filez aint in dis snapshot no moar, so theres nuthin 2 save.",
   "automodpack.browser.broughtBack": "put bak in sync wif da pak",
   "automodpack.browser.merged": "mergd",
-  "automodpack.browser.groups": "groupz: %s",
   "automodpack.stateHistory.event.beforeInstall": "b4 %s install",
   "automodpack.stateHistory.event.beforeRepair": "b4 %s fix",
   "automodpack.stateHistory.emptyInstance": "empty instans",

@@ -155,16 +155,15 @@ public final class DropdownWidget extends VersionedControl {
 		ListChrome.drawRow(
 				matrices, left, top, width, height,
 				ListChrome.Look.of(this.active, hovered || isFocused(), menu != null));
-		String chevron = menu != null ? "▴" : "▾";
-		int chevronWidth = font.width(chevron);
-		int textRight = left + width - 6 - chevronWidth - 4;
+		int arrowLeft = left + width - 6 - ListChrome.ARROW_SIZE;
+		int textRight = arrowLeft - 4;
 		int maxLabelWidth = Math.max(1, textRight - (left + 6));
 		String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), maxLabelWidth);
 		int textY = top + (height - font.lineHeight + 1) / 2;
 		int labelColor = this.active ? TextColors.WHITE : ListChrome.TEXT_MUTED;
 		VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + 6, textY, labelColor);
-		VersionedScreen.drawTextWithShadow(
-				matrices, font, VersionedText.literal(chevron), left + width - 6 - chevronWidth, textY,
+		ListChrome.drawArrow(
+				matrices, menu != null ? ListChrome.Arrow.UP : ListChrome.Arrow.DOWN, arrowLeft, textY + 1,
 				this.active ? TextColors.LIGHT_GRAY : ListChrome.TEXT_MUTED);
 	}
 }

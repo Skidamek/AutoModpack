@@ -578,7 +578,6 @@
   "automodpack.browser.saveCopyMissing": "Видалених файлів більше немає в цьому знімку, зберігати нічого.",
   "automodpack.browser.broughtBack": "Повернуто відповідність збірці",
   "automodpack.browser.merged": "Обʼєднано",
-  "automodpack.browser.groups": "Групи: %s",
   "automodpack.stateHistory.event.beforeInstall": "Перед встановленням %s",
   "automodpack.stateHistory.event.beforeRepair": "Перед відновленням %s",
   "automodpack.stateHistory.emptyInstance": "порожній екземпляр",

@@ -77,6 +77,8 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private int browserBottom;
 	private int paneTop;
 	private ChangeBrowserProjection.Projection currentProjection;
+	/** The filter behind the rows on screen, or null when they belong to another view. */
+	private ChangeBrowserProjection.Filter shownFilter;
 	private String summaryText;
 	private final Map<AbstractWidget, BrowserFileAction> fileButtons = new LinkedHashMap<>();
 	private Set<String> broughtBack = Set.of();
@@ -276,6 +278,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private void selectView(int index) {
 		if (index < 0 || index >= views.size() || index == selectedView) return;
 		selectedView = index;
+		shownFilter = null;
 		selectedPath = "";
 		feedback = null;
 		rebuild();
@@ -396,38 +399,36 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		ChangeBrowserProjection.Filter filter = new ChangeBrowserProjection.Filter(
 				search, selectedContent.isBlank() ? Set.of() : Set.of(selectedContent),
 				selectedGroup.isBlank() ? Set.of() : Set.of(selectedGroup), selectedSource);
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(displayedChanges(), ChangeBrowserProjection.Mode.TREE, filter);
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(displayedChanges(), filter);
 		this.currentProjection = projection.collapse(collapsedFolders);
-		recomputeSummary();
+		recomputeSummary(projection);
 		if (menuOpen()) return;
-		if (this.browser != null) this.removeWidget(this.browser);
+		ChangeBrowserWidget previous = this.browser;
+		if (previous != null) this.removeWidget(previous);
 		this.browser = new ChangeBrowserWidget(
 				this.currentProjection, groupNames, fileLabels, broughtBack, merged, collapsedFolders,
 				referencesResolved, this::toggleFolder, this::onFileSelected, this.minecraft, this.width, this.height,
-				browserTop, browserBottom);
+				pageWidth(), browserTop, browserBottom);
 		this.addRenderableWidget(this.browser);
 		this.browser.selectPath(selectedPath);
+		if (filter.equals(shownFilter)) this.browser.keepScrollOf(previous);
+		shownFilter = filter;
 		// A filter or a collapsed folder can hide the selected file, so its hash and actions follow the new list.
 		refreshPane();
 	}
 
-	/** The totals line under the browser, computed from the cached projection whenever the projection changes. */
-	private void recomputeSummary() {
-		if (currentProjection == null) {
-			this.summaryText = "";
-			return;
-		}
+	/** The totals line under the browser; folded folders still count. */
+	private void recomputeSummary(ChangeBrowserProjection.Projection projection) {
 		String summary = UiFormat
 				.plural(
-						currentProjection.total().fileCount(), "automodpack.browser.summary",
-						UiFormat.formatSize(currentProjection.total().byteCount()))
+						projection.total().fileCount(), "automodpack.browser.summary",
+						UiFormat.formatSize(projection.total().byteCount()))
 				.getString();
-		if (!currentProjection.effects().isEmpty()) {
-			summary += " · " + UiFormat.plural(currentProjection.effects().size(), "automodpack.browser.effectsSummary")
-					.getString();
+		if (!projection.effects().isEmpty()) {
+			summary += " · "
+					+ UiFormat.plural(projection.effects().size(), "automodpack.browser.effectsSummary").getString();
 		}
-		long noSource = currentProjection.files().stream().filter(ChangeBrowserScreen::isUnreferencedJar).count();
+		long noSource = projection.files().stream().filter(ChangeBrowserScreen::isUnreferencedJar).count();
 		if (noSource > 0) {
 			summary += " · " + UiFormat.plural(noSource, "automodpack.browser.noSourceSummary").getString();
 		}
@@ -510,12 +511,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			this.views = List.copyOf(resolved.views());
 			this.fileLabels = resolved.labels();
 			// In-place refresh instead of a full screen rebuild, so the search field keeps its content and focus.
-			double scrollAmount = this.browser == null ? 0 : this.browser.preservedScrollAmount();
 			rebuildBrowser();
-			if (this.browser == null) return;
-			// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
-			this.browser.restoreScrollAmount(scrollAmount);
-			if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
 		}, error -> {
 			LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
 			referencesResolved = true;
@@ -570,8 +566,13 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				this.font, this.browser.facts() + FACTS_SEPARATOR, Math.max(1, pageWidth() - link.getWidth()));
 		int factsWidth = this.font.width(factsLine);
 		this.factsLeft = this.width / 2 - (factsWidth + link.getWidth()) / 2;
-		positionWidget(link, factsLeft + factsWidth, this.paneTop + this.font.lineHeight - 1);
+		positionWidget(link, factsLeft + factsWidth, factsY() - 1);
 		this.hashLink = this.addRenderableWidget(link);
+	}
+
+	/** The details pane's second line. */
+	private int factsY() {
+		return this.paneTop + this.font.lineHeight + 2;
 	}
 
 	@Override
@@ -592,14 +593,14 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, line, contentWidth))
 							.withStyle(ChatFormatting.GRAY),
 					this.width / 2, this.paneTop, TextColors.WHITE);
-			drawBusyStatus(matrices, this.paneTop + this.font.lineHeight);
+			drawBusyStatus(matrices, factsY());
 		} else {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.literal(truncateToWidth(this.font, selected.path(), contentWidth))
 							.withStyle(ChatFormatting.WHITE),
 					this.width / 2, this.paneTop, TextColors.WHITE);
-			int factsY = this.paneTop + this.font.lineHeight;
+			int factsY = factsY();
 			if (feedback != null) {
 				drawCenteredTextWithShadow(
 						matrices, this.font,

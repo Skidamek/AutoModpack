@@ -526,7 +526,6 @@
   "automodpack.browser.saveCopyMissing": "Removed files be no longer in this snapshot, so there be nothing to save.",
   "automodpack.browser.broughtBack": "Brought back in sync with the pack",
   "automodpack.browser.merged": "Spliced",
-  "automodpack.browser.groups": "Groups: %s",
   "automodpack.stateHistory.event.beforeInstall": "Afore the %s install",
   "automodpack.stateHistory.event.beforeRepair": "Afore the %s repair",
   "automodpack.stateHistory.emptyInstance": "empty instance",

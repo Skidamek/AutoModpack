@@ -526,7 +526,6 @@
   "automodpack.browser.saveCopyMissing": "Les fichiers supprimés ne sont plus dans cet instantané, il n'y a rien à enregistrer.",
   "automodpack.browser.broughtBack": "Remis en phase avec le pack",
   "automodpack.browser.merged": "Fusionné",
-  "automodpack.browser.groups": "Groupes : %s",
   "automodpack.stateHistory.event.beforeInstall": "Avant l'installation de %s",
   "automodpack.stateHistory.event.beforeRepair": "Avant la réparation de %s",
   "automodpack.stateHistory.emptyInstance": "instance vide",

@@ -526,7 +526,6 @@
   "automodpack.browser.saveCopyMissing": "Os ficheiros removidos já não estão nesta captura, não há nada para guardar.",
   "automodpack.browser.broughtBack": "Devolvido à versão do pacote",
   "automodpack.browser.merged": "Unido",
-  "automodpack.browser.groups": "Grupos: %s",
   "automodpack.stateHistory.event.beforeInstall": "Antes da instalação de %s",
   "automodpack.stateHistory.event.beforeRepair": "Antes da reparação de %s",
   "automodpack.stateHistory.emptyInstance": "instância vazia",

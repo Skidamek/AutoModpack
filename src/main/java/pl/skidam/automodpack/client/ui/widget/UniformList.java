@@ -189,6 +189,11 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		this.syncLayout();
 	}
 
+	/** Keeps the rows where the list this one replaces had them; a resized window shows its selection instead. */
+	public final void keepScrollOf(UniformList<?> previous) {
+		if (previous != null && previous.height == this.height) restoreScrollAmount(previous.preservedScrollAmount());
+	}
+
 	public int getRowWidth() {
 		return this.contentWidth;
 	}

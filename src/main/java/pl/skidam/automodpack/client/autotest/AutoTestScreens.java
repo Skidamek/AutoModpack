@@ -184,7 +184,7 @@ final class AutoTestScreens {
 		return f;
 	}
 
-	/** A timeline file browser over a small pack: files on Modrinth, CurseForge, both, neither, and a plain config. */
+	/** A timeline file browser over a small pack: files on Modrinth, CurseForge, both, neither, and nested configs. */
 	private static void browserLinks() {
 		List<ChangeSet.Change> changes = List.of(
 				change(
@@ -201,6 +201,12 @@ final class AutoTestScreens {
 						"mods/lithium-0.14.3.jar", ChangeSet.Kind.REMOVED, 702_118L, "main",
 						"https://modrinth.com/mod/lithium", "https://www.curseforge.com/minecraft/mc-mods/lithium"),
 				change("config/sodium-options.json", ChangeSet.Kind.MODIFIED, 1_204L, "main"),
+				change(
+						"config/fancymenu/customization/title_screen_layout_for_the_spring_season.txt",
+						ChangeSet.Kind.REMOVED, 9_120L, "extras"),
+				change(
+						"config/extras/quark_delight_1.0.0_forge_1.20.1.jar", ChangeSet.Kind.ADDED, 72_089L, "main",
+						"https://www.curseforge.com/minecraft/mc-mods/quark-delight"),
 				change(
 						"resourcepacks/FreshAnimations.zip", ChangeSet.Kind.ADDED, 9_806_441L, "extras",
 						"https://modrinth.com/resourcepack/fresh-animations"));

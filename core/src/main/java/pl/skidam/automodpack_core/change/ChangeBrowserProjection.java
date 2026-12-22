@@ -17,31 +17,29 @@ import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
 
 /**
- * Pure projections of a canonical {@link ChangeSet} for file browsers. A tree folder counts its descendant logical
- * files once, even when a file has more than one physical occurrence.
+ * Pure projections of a canonical {@link ChangeSet} for file browsers: every folder that holds files is one section
+ * under its full path, so nothing nests. A section counts its own logical files once, even when a file has more than
+ * one physical occurrence.
  */
 public final class ChangeBrowserProjection {
-	private static final Comparator<Map.Entry<String, TreeNode>> TREE_ORDER = Comparator
-			.comparing((Map.Entry<String, TreeNode> entry) -> entry.getValue().isDirectory() ? 0 : 1)
-			.thenComparing(Map.Entry::getKey);
+	/** Orders paths segment by segment, so a folder's subfolders follow it before any sibling whose name extends its own. */
+	private static final Comparator<String> PATH_ORDER = Comparator.comparing(path -> path.replace('/', '\0'));
+
 	private ChangeBrowserProjection() {}
 
-	public static Projection project(ChangeSet changes, Mode mode, Filter filter) {
+	public static Projection project(ChangeSet changes, Filter filter) {
 		Objects.requireNonNull(changes, "changes");
-		Objects.requireNonNull(mode, "projection mode");
 		Objects.requireNonNull(filter, "change filter");
 		List<FileRow> files = visibleFiles(changes, filter);
-		Aggregate total = aggregate(files);
+		TreeMap<String, List<FileRow>> folders = new TreeMap<>(PATH_ORDER);
+		for (FileRow file : files) folders.computeIfAbsent(file.folder(), ignored -> new ArrayList<>()).add(file);
 		List<Row> rows = new ArrayList<>(visibleEffects(changes, filter));
-		if (mode == Mode.LIST) {
-			for (FileRow file : files) rows.add(file.withDepth(0));
-			return new Projection(mode, rows, total);
-		}
-		TreeNode root = new TreeNode("");
-		for (FileRow file : files) root.add(file);
-		aggregateNode(root);
-		appendTreeRows(root, 0, rows);
-		return new Projection(mode, rows, total);
+		folders.forEach((folder, members) -> {
+			// Files at the root of the game directory have no folder to name; "" sorts first, so they lead the list.
+			if (!folder.isEmpty()) rows.add(new FolderRow(folder, aggregate(members)));
+			members.stream().sorted(Comparator.comparing(FileRow::path)).forEach(rows::add);
+		});
+		return new Projection(rows, aggregate(files));
 	}
 
 	private static List<EffectRow> visibleEffects(ChangeSet changes, Filter filter) {
@@ -56,7 +54,7 @@ public final class ChangeBrowserProjection {
 					&& !Filter.contains(filter.search(), effect.value())) {
 				continue;
 			}
-			visible.add(new EffectRow("metadata/" + visible.size(), 0, effect));
+			visible.add(new EffectRow("metadata/" + visible.size(), effect));
 		}
 		return List.copyOf(visible);
 	}
@@ -65,45 +63,18 @@ public final class ChangeBrowserProjection {
 		List<FileRow> visible = new ArrayList<>();
 		for (ChangeSet.Change change : changes.changes()) {
 			List<ChangeSet.Occurrence> occurrences = filter.visibleOccurrences(change);
-			if (!occurrences.isEmpty()) visible.add(new FileRow(change.logicalPath(), 0, change.kind(), occurrences));
+			if (!occurrences.isEmpty()) visible.add(new FileRow(change.logicalPath(), change.kind(), occurrences));
 		}
 		return List.copyOf(visible);
 	}
 
-	private static void appendTreeRows(TreeNode node, int depth, List<Row> rows) {
-		for (Map.Entry<String, TreeNode> entry : node.children.entrySet().stream().sorted(TREE_ORDER).toList()) {
-			TreeNode child = entry.getValue();
-			if (child.file != null) rows.add(child.file.withDepth(depth));
-			if (!child.children.isEmpty()) {
-				rows.add(new FolderRow(child.path, depth, aggregateChildren(child)));
-				appendTreeRows(child, depth + 1, rows);
-			}
-		}
-	}
-
-	private static Aggregate aggregateNode(TreeNode node) {
-		Aggregate aggregate = node.file == null ? Aggregate.empty() : node.file.aggregate();
-		for (TreeNode child : node.children.values()) aggregate = aggregate.merge(aggregateNode(child));
-		return node.aggregate = aggregate;
-	}
-
-	private static Aggregate aggregateChildren(TreeNode node) {
-		Aggregate aggregate = Aggregate.empty();
-		for (TreeNode child : node.children.values()) aggregate = aggregate.merge(child.aggregate);
-		return aggregate;
-	}
-
 	private static Aggregate aggregate(Collection<FileRow> files) {
 		Aggregate aggregate = Aggregate.empty();
-		for (FileRow file : files) aggregate = aggregate.merge(file.aggregate());
+		for (FileRow file : files) aggregate = aggregate.merge(Aggregate.single(file.kind(), file.size()));
 		return aggregate;
 	}
 
-	public enum Mode {
-		TREE, LIST
-	}
-
-	/** A query shared by tree and list projections. Empty sets mean no restriction; {@code source} is {@code null} for no restriction, TRUE for occurrences with references, FALSE for mods, resource packs and shader packs without one. */
+	/** A file query. Empty sets mean no restriction; {@code source} is {@code null} for no restriction, TRUE for occurrences with references, FALSE for mods, resource packs and shader packs without one. */
 	public record Filter(String search, Set<String> contentKinds, Set<String> featureIds, Boolean source) {
 		public Filter {
 			search = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
@@ -154,9 +125,8 @@ public final class ChangeBrowserProjection {
 		}
 	}
 
-	public record Projection(Mode mode, List<Row> rows, Aggregate total) {
+	public record Projection(List<Row> rows, Aggregate total) {
 		public Projection {
-			mode = Objects.requireNonNull(mode, "projection mode");
 			rows = List.copyOf(rows);
 			total = Objects.requireNonNull(total, "projection total");
 		}
@@ -169,22 +139,11 @@ public final class ChangeBrowserProjection {
 			return rows.stream().filter(EffectRow.class::isInstance).map(EffectRow.class::cast).toList();
 		}
 
-		/** Returns this tree with descendants of the supplied folders hidden; totals remain the full query totals. */
-		public Projection collapse(Collection<String> collapsedFolders) {
-			if (mode != Mode.TREE || collapsedFolders == null || collapsedFolders.isEmpty()) return this;
-			Set<String> normalized = new TreeSet<>();
-			for (String folder : collapsedFolders) {
-				if (folder != null && !folder.isBlank()) normalized.add(LogicalPath.requireCanonical(folder.trim()));
-			}
-			if (normalized.isEmpty()) return this;
+		/** Returns these sections with the files of the supplied folders hidden; totals remain the full query totals. */
+		public Projection collapse(Set<String> collapsedFolders) {
 			return new Projection(
-					mode,
 					rows.stream()
-							.filter(
-									row -> normalized.stream()
-											.noneMatch(
-													folder -> !row.path().equals(folder)
-															&& row.path().startsWith(folder + "/")))
+							.filter(row -> !(row instanceof FileRow file && collapsedFolders.contains(file.folder())))
 							.toList(),
 					total);
 		}
@@ -192,23 +151,18 @@ public final class ChangeBrowserProjection {
 
 	public sealed interface Row permits FileRow, FolderRow, EffectRow {
 		String path();
-
-		int depth();
-
-		Aggregate aggregate();
 	}
 
-	public record FileRow(String path, int depth, ChangeSet.Kind kind, List<ChangeSet.Occurrence> occurrences)
-			implements Row {
+	public record FileRow(String path, ChangeSet.Kind kind, List<ChangeSet.Occurrence> occurrences) implements Row {
 		public FileRow {
 			path = LogicalPath.requireCanonical(path);
 			kind = Objects.requireNonNull(kind, "file row change kind");
 			occurrences = List.copyOf(occurrences);
 		}
 
-		@Override
-		public Aggregate aggregate() {
-			return Aggregate.single(kind, size());
+		/** The folder that holds the file, or "" at the root of the game directory. */
+		public String folder() {
+			return path.substring(0, Math.max(0, path.lastIndexOf('/')));
 		}
 
 		/** The hash of the state this row writes: the first occurrence's after-hash, falling back to its before-hash, else {@code null}. */
@@ -246,32 +200,23 @@ public final class ChangeBrowserProjection {
 			for (ChangeSet.Occurrence occurrence : occurrences) features.addAll(occurrence.featureIds());
 			return Collections.unmodifiableSet(features);
 		}
-
-		private FileRow withDepth(int value) {
-			return new FileRow(path, value, kind, occurrences);
-		}
 	}
 
-	public record FolderRow(String path, int depth, Aggregate aggregate) implements Row {
+	public record FolderRow(String path, Aggregate aggregate) implements Row {
 		public FolderRow {
 			path = LogicalPath.requireCanonical(path);
 			aggregate = Objects.requireNonNull(aggregate, "folder aggregate");
 		}
 	}
 
-	public record EffectRow(String path, int depth, ChangeSet.Effect effect) implements Row {
+	public record EffectRow(String path, ChangeSet.Effect effect) implements Row {
 		public EffectRow {
 			path = Objects.requireNonNull(path, "effect row path");
 			effect = Objects.requireNonNull(effect, "change effect");
 		}
-
-		@Override
-		public Aggregate aggregate() {
-			return Aggregate.empty();
-		}
 	}
 
-	/** A grouped-browser heading for one change kind; the row carries the member count for its count line. */
+	/** File and byte counts, in total and per change kind. */
 	public record Aggregate(long fileCount, long byteCount, Map<ChangeSet.Kind, KindAggregate> byKind) {
 		public Aggregate {
 			EnumMap<ChangeSet.Kind, KindAggregate> normalized = new EnumMap<>(ChangeSet.Kind.class);
@@ -318,34 +263,6 @@ public final class ChangeBrowserProjection {
 		private static KindAggregate merge(KindAggregate first, KindAggregate second) {
 			return new KindAggregate(
 					Math.addExact(first.fileCount, second.fileCount), Math.addExact(first.byteCount, second.byteCount));
-		}
-	}
-
-	private static final class TreeNode {
-		private final String path;
-		private final Map<String, TreeNode> children = new TreeMap<>();
-		private FileRow file;
-		private Aggregate aggregate = Aggregate.empty();
-
-		private TreeNode(String path) {
-			this.path = path;
-		}
-
-		private boolean isDirectory() {
-			return !children.isEmpty();
-		}
-
-		private void add(FileRow value) {
-			String[] parts = value.path().split("/");
-			TreeNode current = this;
-			StringBuilder pathBuilder = new StringBuilder();
-			for (int index = 0; index < parts.length; index++) {
-				if (index > 0) pathBuilder.append('/');
-				pathBuilder.append(parts[index]);
-				current = current.children
-						.computeIfAbsent(parts[index], ignored -> new TreeNode(pathBuilder.toString()));
-			}
-			current.file = value;
 		}
 	}
 }

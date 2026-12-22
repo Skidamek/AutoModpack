@@ -143,6 +143,12 @@ public final class ListChrome {
 		matrices.fill(x, y, x + width, y + height, ROW_TINT_HOVER);
 	}
 
+	/** The selected row of a menu or plain list, like vanilla's own lists: solid black in a white frame. */
+	public static void drawMenuSelection(VersionedMatrices matrices, int x, int y, int width, int height) {
+		matrices.fill(x, y, x + width, y + height, 0xFFFFFFFF);
+		matrices.fill(x + 1, y + 1, x + width - 1, y + height - 1, 0xFF000000);
+	}
+
 	/** A read-only row: a recessed wash without a frame, so nothing about it asks for a click. */
 	public static void drawReadOnlyRow(VersionedMatrices matrices, int x, int y, int width, int height) {
 		matrices.fill(x, y, x + width, y + height, ROW_FILL_READONLY);
@@ -170,6 +176,29 @@ public final class ListChrome {
 		matrices.fill(x + 6, y + 1, x + 7, y + 4, color);
 		matrices.fill(x, y + 4, x + 8, y + 10, color);
 		matrices.fill(x + 3, y + 6, x + 5, y + 8, keyholeColor);
+	}
+
+	public enum Arrow {
+		UP, DOWN, RIGHT
+	}
+
+	/** The box every {@link #drawArrow} fills; its bottom right pixels are the shadow, as in text. */
+	public static final int ARROW_SIZE = 6;
+
+	/** A small solid arrow with a text shadow; font triangles are taller than the text next to them. */
+	public static void drawArrow(VersionedMatrices matrices, Arrow arrow, int x, int y, int color) {
+		fillArrow(matrices, arrow, x + 1, y + 1, 0xFF000000 | (color & 0xFCFCFC) >> 2);
+		fillArrow(matrices, arrow, x, y, color);
+	}
+
+	private static void fillArrow(VersionedMatrices matrices, Arrow arrow, int x, int y, int color) {
+		for (int step = 0; step < 3; step++) {
+			switch (arrow) {
+				case UP -> matrices.fill(x + step, y + 3 - step, x + 5 - step, y + 4 - step, color);
+				case DOWN -> matrices.fill(x + step, y + 1 + step, x + 5 - step, y + 2 + step, color);
+				case RIGHT -> matrices.fill(x + 1 + step, y + step, x + 2 + step, y + 5 - step, color);
+			}
+		}
 	}
 
 	private static void drawOutline(VersionedMatrices matrices, int x, int y, int width, int height, int border) {

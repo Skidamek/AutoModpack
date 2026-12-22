@@ -90,12 +90,11 @@ class ChangeTextTest {
 	}
 
 	@Test
-	void treeKeepsOnlyMatchingAncestorsAndAggregatesKinds() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(
-				changes(), ChangeBrowserProjection.Mode.TREE,
-				new ChangeBrowserProjection.Filter("SUB", Set.of("CONFIG"), Set.of("main"), null));
-		assertEquals(List.of("config", "config/sub", "config/sub/changed.json"), paths(projection));
-		ChangeBrowserProjection.FolderRow folder = (ChangeBrowserProjection.FolderRow) projection.rows().get(1);
+	void foldersKeepOnlyMatchingFilesAndAggregateKinds() {
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
+				.project(changes(), new ChangeBrowserProjection.Filter("SUB", Set.of("CONFIG"), Set.of("main"), null));
+		assertEquals(List.of("config/sub", "config/sub/changed.json"), paths(projection));
+		ChangeBrowserProjection.FolderRow folder = (ChangeBrowserProjection.FolderRow) projection.rows().get(0);
 		assertEquals(1, folder.aggregate().fileCount());
 		assertEquals(8, folder.aggregate().byteCount());
 		assertEquals(
@@ -104,16 +103,36 @@ class ChangeTextTest {
 	}
 
 	@Test
-	void listUsesTheSameFilterAndDoesNotExposeTreeAncestors() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(
-				changes(), ChangeBrowserProjection.Mode.LIST,
-				new ChangeBrowserProjection.Filter("", Set.of(), Set.of("optional"), null));
-		ChangeBrowserProjection.FileRow row = projection.files().get(0);
+	void groupFilterKeepsTheFilesOfThatGroup() {
+		ChangeBrowserProjection.FileRow row = ChangeBrowserProjection
+				.project(changes(), new ChangeBrowserProjection.Filter("", Set.of(), Set.of("optional"), null))
+				.files()
+				.get(0);
 		assertEquals("mods/removed.jar", row.path());
-		assertEquals(0, row.depth());
 		assertEquals(Set.of("mod"), row.contentKinds());
 		assertEquals(Set.of("optional"), row.features());
 		assertEquals(ChangeSet.Kind.REMOVED, row.kind());
+	}
+
+	@Test
+	void everyFolderHeadsItsOwnFilesOnly() {
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(
+				ChangeSet.of(
+						List.of(
+								change("config-old/a.cfg", ChangeSet.Kind.ADDED, "config", List.of()),
+								change("config/sub/b.cfg", ChangeSet.Kind.ADDED, "config", List.of()),
+								change("config/z.cfg", ChangeSet.Kind.ADDED, "config", List.of()),
+								change("options.txt", ChangeSet.Kind.ADDED, "config", List.of()))),
+				ChangeBrowserProjection.Filter.all());
+		assertEquals(
+				List.of(
+						"options.txt", "config", "config/z.cfg", "config/sub", "config/sub/b.cfg", "config-old",
+						"config-old/a.cfg"),
+				paths(projection));
+		assertEquals(1, ((ChangeBrowserProjection.FolderRow) projection.rows().get(1)).aggregate().fileCount());
+		assertEquals(
+				List.of("options.txt", "config", "config/sub", "config/sub/b.cfg", "config-old", "config-old/a.cfg"),
+				paths(projection.collapse(Set.of("config"))));
 	}
 
 	@Test
@@ -121,15 +140,14 @@ class ChangeTextTest {
 		ChangeSet catalogue = ChangeSet
 				.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(5, false, NEW_HASH, null))));
 		ChangeBrowserProjection.FileRow row = ChangeBrowserProjection
-				.project(catalogue, ChangeBrowserProjection.Mode.LIST, ChangeBrowserProjection.Filter.all())
+				.project(catalogue, ChangeBrowserProjection.Filter.all())
 				.files()
 				.get(0);
 		assertEquals(ChangeSet.Kind.PRESERVED, row.kind());
 		assertEquals(Set.of("mod"), row.contentKinds());
 		assertEquals(
 				new ChangeBrowserProjection.KindAggregate(1, 5),
-				ChangeBrowserProjection
-						.project(catalogue, ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all())
+				ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Filter.all())
 						.total()
 						.forKind(ChangeSet.Kind.PRESERVED));
 	}
@@ -143,18 +161,20 @@ class ChangeTextTest {
 	@Test
 	void projectionsAndFiltersAreImmutable() {
 		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(changes(), ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all());
+				.project(changes(), ChangeBrowserProjection.Filter.all());
 		assertThrows(UnsupportedOperationException.class, () -> projection.rows().clear());
 		assertThrows(UnsupportedOperationException.class, () -> projection.total().byKind().clear());
 	}
 
 	@Test
-	void treeCollapseKeepsTheFolderAndFullTotals() {
+	void collapseKeepsTheFolderAndFullTotals() {
 		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(changes(), ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all());
+				.project(changes(), ChangeBrowserProjection.Filter.all());
 		ChangeBrowserProjection.Projection collapsed = projection.collapse(Set.of("config"));
 		assertEquals(
-				List.of("config", "mods", "mods/removed.jar", "resourcepacks", "resourcepacks/kept.zip"),
+				List.of(
+						"config", "config/sub", "config/sub/changed.json", "mods", "mods/removed.jar", "resourcepacks",
+						"resourcepacks/kept.zip"),
 				paths(collapsed));
 		assertEquals(projection.total(), collapsed.total());
 	}
@@ -164,7 +184,7 @@ class ChangeTextTest {
 		ChangeSet changes = ChangeSet.empty()
 				.withEffects(List.of(new ChangeSet.Effect("pack.modified", "modpackName")));
 		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(changes, ChangeBrowserProjection.Mode.TREE, ChangeBrowserProjection.Filter.all());
+				.project(changes, ChangeBrowserProjection.Filter.all());
 		assertEquals(
 				List.of(new ChangeSet.Effect("pack.modified", "modpackName")),
 				projection.effects().stream().map(ChangeBrowserProjection.EffectRow::effect).toList());
@@ -184,17 +204,17 @@ class ChangeTextTest {
 						change("shaderpacks/custom.zip.txt", ChangeSet.Kind.PRESERVED, "shader", List.of()),
 						change("config/kept.cfg", ChangeSet.Kind.PRESERVED, "config", List.of())));
 		assertEquals(
-				List.of("mods/published.jar"),
+				List.of("mods", "mods/published.jar"),
 				paths(
 						ChangeBrowserProjection.project(
-								changes, ChangeBrowserProjection.Mode.LIST,
-								new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.TRUE))));
+								changes, new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.TRUE))));
 		assertEquals(
-				List.of("mods/custom.jar", "resourcepacks/custom.zip", "shaderpacks/custom.zip"),
+				List.of(
+						"mods", "mods/custom.jar", "resourcepacks", "resourcepacks/custom.zip", "shaderpacks",
+						"shaderpacks/custom.zip"),
 				paths(
 						ChangeBrowserProjection.project(
-								changes, ChangeBrowserProjection.Mode.LIST,
-								new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.FALSE))));
+								changes, new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.FALSE))));
 	}
 
 	@Test
@@ -354,7 +374,7 @@ class ChangeTextTest {
 		ChangeSet.Change change = new ChangeSet.Change(
 				path, kind,
 				List.of(new ChangeSet.Occurrence("projection", path, 3, null, null, null, null, List.of(), List.of())));
-		return new ChangeBrowserProjection.FileRow(change.logicalPath(), 0, change.kind(), change.occurrences());
+		return new ChangeBrowserProjection.FileRow(change.logicalPath(), change.kind(), change.occurrences());
 	}
 
 	private static List<String> paths(ChangeBrowserProjection.Projection projection) {

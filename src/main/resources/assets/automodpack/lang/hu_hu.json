@@ -526,7 +526,6 @@
   "automodpack.browser.saveCopyMissing": "Az eltávolított fájlok már nincsenek ebben a pillanatképben, nincs mit menteni.",
   "automodpack.browser.broughtBack": "Visszaállítva a csomag verziójára",
   "automodpack.browser.merged": "Összefésülve",
-  "automodpack.browser.groups": "Csoportok: %s",
   "automodpack.stateHistory.event.beforeInstall": "%s telepítése előtt",
   "automodpack.stateHistory.event.beforeRepair": "%s javítása előtt",
   "automodpack.stateHistory.emptyInstance": "üres példány",

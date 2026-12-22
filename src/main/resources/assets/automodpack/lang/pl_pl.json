@@ -578,7 +578,6 @@
   "automodpack.browser.saveCopyMissing": "Usuniętych plików nie ma już w tej migawce, więc nie ma czego zapisywać.",
   "automodpack.browser.broughtBack": "Przywrócono zgodność z paczką",
   "automodpack.browser.merged": "Scalony",
-  "automodpack.browser.groups": "Grupy: %s",
   "automodpack.stateHistory.event.beforeInstall": "Przed instalacją %s",
   "automodpack.stateHistory.event.beforeRepair": "Przed naprawą %s",
   "automodpack.stateHistory.emptyInstance": "pusta instancja",
