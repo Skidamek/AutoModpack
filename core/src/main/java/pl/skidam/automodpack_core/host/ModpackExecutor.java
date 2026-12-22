@@ -372,7 +372,7 @@ public class ModpackExecutor {
 						"Deleted the files of {} old pack versions and freed {}; auto-prune-storage and auto-prune-days in server.toml control this",
 						summary.lostVersions(), ByteFormat.formatSize(summary.deletedBytes()));
 			}
-		} catch (IOException e) {
+		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("Could not delete the files of old pack versions; the next publish tries again", e);
 		}
 		return result;

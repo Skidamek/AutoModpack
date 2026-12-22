@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.storage;
 
 import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -149,13 +150,15 @@ public final class ObjectStoreMaintenance {
 	 * Deletes every object outside the reachable set, deciding by reachability alone: the store is closed under
 	 * verified promotion, and content verification of existing reachable objects is the explicit fsck/integrity
 	 * pass, so GC never re-reads bytes it is about to unlink. A concurrent collector removing an object between
-	 * listing and stat is benign and skipped. The store directory is fsynced when anything was deleted.
+	 * listing and stat is benign and skipped. An object that cannot be deleted, such as one Windows holds open, fails
+	 * the pass only after every other object is gone. The store directory is fsynced when anything was deleted.
 	 */
 	public static DeletionReceipt deleteUnreachable(Path objectsDirectory, Set<String> reachableHashes)
 			throws IOException {
 		List<Path> objects = objectFiles(objectsDirectory);
 		long deletedCount = 0;
 		long deletedBytes = 0;
+		IOException failed = null;
 		for (Path object : objects) {
 			String hash = DataRootResolver.objectHash(objectsDirectory, object);
 			if (hash == null || reachableHashes.contains(hash)) continue;
@@ -166,12 +169,17 @@ public final class ObjectStoreMaintenance {
 				// Another collector removed the unreachable object between the listing and this stat.
 				continue;
 			}
-			if (ImmutableFiles.deleteIfExists(object)) {
-				deletedCount = addExact(deletedCount, 1, "deleted object count");
-				deletedBytes = addExact(deletedBytes, size, "deleted object bytes");
+			try {
+				if (!ImmutableFiles.deleteIfExists(object)) continue;
+			} catch (FileSystemException e) {
+				if (failed == null) failed = e;
+				continue;
 			}
+			deletedCount = addExact(deletedCount, 1, "deleted object count");
+			deletedBytes = addExact(deletedBytes, size, "deleted object bytes");
 		}
 		if (deletedCount > 0) FileTrees.forceDirectory(objectsDirectory);
+		if (failed != null) throw failed;
 		return new DeletionReceipt(deletedCount, deletedBytes);
 	}
 }
