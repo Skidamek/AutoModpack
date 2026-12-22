@@ -31,6 +31,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -78,7 +79,7 @@ class ClientObjectStoreTest {
 				StandardCharsets.UTF_8);
 		new PackMirror(storage).replaceHeadFrom(fetched);
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertTrue(Files.exists(storage.objectFile(track)));
 		assertFalse(Files.exists(storage.objectFile(orphan)));
 		assertEquals(1, result.deletedObjectCount());
@@ -94,7 +95,7 @@ class ClientObjectStoreTest {
 		TestPacks.stageGeneration(storage, record);
 		storage.writeActiveState(new ActivePointer(record, null));
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(1, result.deletedObjectCount());
 		assertEquals("orphan".getBytes(StandardCharsets.UTF_8).length, result.deletedObjectBytes());
 		assertTrue(Files.exists(storage.objectFile(referenced)));
@@ -112,7 +113,7 @@ class ClientObjectStoreTest {
 		TestPacks.stageGeneration(second, TestPacks.document(manifest(hash, bytes.length)));
 		ClientObjectStore.publishOwnership(second);
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(first, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(first, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(first.objectFile(hash)));
 		assertFalse(Files.exists(first.objectFile(orphan)));
@@ -127,7 +128,7 @@ class ClientObjectStoreTest {
 		SharedObjectOwnership.publish(removed.dataLocation(), "client", Set.of(hash));
 		FileTrees.delete(removed.gameDirectory());
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(first, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(first, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(0, result.deletedObjectCount());
 		assertTrue(Files.exists(first.objectFile(hash)));
 	}
@@ -143,11 +144,13 @@ class ClientObjectStoreTest {
 		Path receipt = sharedData.resolve("object-owners").resolve(second.dataLocation().ownerId() + ".client.json");
 		Files.writeString(receipt, "{not a receipt", StandardCharsets.UTF_8);
 		assertThrows(
-				IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(first, RetentionPolicy.automatic()));
+				IOException.class, () -> ClientObjectStore
+						.pruneUnreachableObjects(first, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS)));
 		assertTrue(Files.exists(first.objectFile(referenced)));
 		assertTrue(Files.exists(first.objectFile(orphan)));
 		assertThrows(
-				IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(first, RetentionPolicy.automatic()));
+				IOException.class, () -> ClientObjectStore
+						.pruneUnreachableObjects(first, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS)));
 		try (var receipts = Files.list(receipt.getParent())) {
 			assertTrue(
 					receipts.anyMatch(
@@ -155,7 +158,7 @@ class ClientObjectStoreTest {
 		}
 		SharedObjectOwnership.publish(second.dataLocation(), "client", Set.of(referenced));
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(first, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(first, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(first.objectFile(referenced)));
 		assertFalse(Files.exists(first.objectFile(orphan)));
@@ -194,7 +197,7 @@ class ClientObjectStoreTest {
 		TestPacks.stageGeneration(storage, active);
 		storage.writeActiveState(new ActivePointer(active, null));
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(activeHash)));
 		assertTrue(Files.exists(storage.objectFile(historicalHash)));
@@ -209,7 +212,7 @@ class ClientObjectStoreTest {
 		Files.createDirectories(storage.historyJournalFile(FIRST_PACK).getParent());
 		Files.writeString(storage.historyJournalFile(FIRST_PACK), "{not a journal", StandardCharsets.UTF_8);
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(1, result.deletedObjectCount());
 		assertFalse(Files.exists(storage.objectFile(orphan)));
 		assertTrue(Files.notExists(storage.historyJournalFile(FIRST_PACK)));
@@ -230,7 +233,7 @@ class ClientObjectStoreTest {
 		String orphan = store(storage, "orphan");
 		stageContradictoryServerClaims(storage, contested, bytes.length);
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(contested)));
 		assertFalse(Files.exists(storage.objectFile(orphan)));
@@ -262,7 +265,7 @@ class ClientObjectStoreTest {
 		assertEquals(0, report.referencedObjectCount());
 		assertEquals(0, report.missingReferencedObjectCount());
 		ClientObjectStore.PruneResult pruned = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(1, pruned.deletedObjectCount());
 		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertFalse(Files.exists(storage.objectFile(current)));
@@ -282,7 +285,7 @@ class ClientObjectStoreTest {
 		System.arraycopy(hash.getBytes(StandardCharsets.US_ASCII), 0, bytes, 2, hash.length());
 		Files.write(evidence, bytes);
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertEquals(0, result.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(hash)));
 	}
@@ -327,8 +330,8 @@ class ClientObjectStoreTest {
 		Files.createSymbolicLink(storage.objectsDirectory().resolve("not-an-object"), target);
 		assertThrows(IOException.class, () -> ClientObjectStore.measure(storage));
 		assertThrows(
-				IOException.class,
-				() -> ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()));
+				IOException.class, () -> ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS)));
 		assertTrue(Files.exists(target));
 	}
 
@@ -359,7 +362,10 @@ class ClientObjectStoreTest {
 				publishedReceiptHashes(storage).contains(hash), "the receipt that settles the snapshot names its blob");
 		assertEquals(Set.of(), leasedHashes(storage), "the durable receipt releases the planning lease it superseded");
 		assertEquals(
-				0, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
+				0,
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"the settled receipt keeps the blob through a same-instance collection");
 		assertTrue(Files.exists(storage.objectFile(hash)));
 	}
@@ -401,7 +407,10 @@ class ClientObjectStoreTest {
 		ClientObjectStore.leaseForPlan(storage, Set.of(planned));
 
 		assertEquals(
-				0, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
+				0,
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"a planning lease is a collection pin");
 		assertTrue(Files.exists(storage.objectFile(planned)));
 
@@ -412,7 +421,10 @@ class ClientObjectStoreTest {
 		}
 		assertEquals(0, leases, "the receipt closes the planning lease it superseded");
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
+				1,
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"once released, an unreferenced planned object is collectable");
 	}
 
@@ -487,11 +499,11 @@ class ClientObjectStoreTest {
 		ClientObjectStore.publishOwnership(storage);
 		long sweepMillis = (System.nanoTime() - start) / 1_000_000;
 		ClientObjectStore.PruneResult pruned = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertTrue(
 				sweepMillis < 5_000,
 				"The reference sweep took " + sweepMillis + "ms for a 200-entry journal and 201-snapshot timeline");
-		int droppedGenerations = 200 - RetentionPolicy.DEFAULT_ROLLBACK_GENERATIONS;
+		int droppedGenerations = 200 - RetentionPolicy.PACK_VERSIONS;
 		assertEquals(
 				droppedGenerations * 2L, pruned.deletedObjectCount(),
 				"automatic retention keeps only the newest rollback window and its policy documents");
@@ -535,7 +547,8 @@ class ClientObjectStoreTest {
 		corrupt.corrupt(storage);
 		assertThrows(
 				IOException.class,
-				() -> ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()),
+				() -> ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS)),
 				"Collection must refuse when the " + name + " owner is unreadable");
 		assertTrue(
 				Files.exists(storage.objectFile(referenced)), name + " owner bytes must survive a refused collection");

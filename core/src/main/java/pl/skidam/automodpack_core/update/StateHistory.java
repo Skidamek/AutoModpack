@@ -22,6 +22,7 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -35,6 +36,7 @@ import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
@@ -45,7 +47,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 public final class StateHistory {
-	/** Generous retention tripwires for opt-out auto-pruning: keep at least the newest 10 distinct states or everything within 30 days, whichever keeps more. */
+	/** Generous retention tripwires for opt-out auto-pruning: keep at least the newest 10 distinct states or everything still in use within 30 days, whichever keeps more. */
 	public static final int AUTO_PRUNE_KEEP_SNAPSHOTS = 10;
 	public static final Duration AUTO_PRUNE_MAX_AGE = Duration.ofDays(30);
 
@@ -536,14 +538,17 @@ public final class StateHistory {
 
 	static RetentionPolicy retentionPolicy(ClientStorage storage) {
 		var config = storage.clientConfig().current();
-		return config == null || config.autoPruneStorage ? RetentionPolicy.automatic() : null;
+		if (config != null && !config.autoPruneStorage) return null;
+		return RetentionPolicy.newestOrRecent(RetentionPolicy.PACK_VERSIONS, maxAge(config), Instant.now());
 	}
 
 	/** Opt-out automatic maintenance: expires snapshots beyond both count and age retention, then reclaims unreachable cached objects and stale staging. */
 	public static AutoPruneResult autoPrune(ClientStorage storage) throws IOException {
-		var config = storage.clientConfig().current();
-		int days = config == null ? (int) AUTO_PRUNE_MAX_AGE.toDays() : Math.max(0, config.autoPruneDays);
-		return autoPrune(storage, Duration.ofDays(days), Instant.now());
+		return autoPrune(storage, maxAge(storage.clientConfig().current()), Instant.now());
+	}
+
+	private static Duration maxAge(ClientConfigFieldsV3 config) {
+		return config == null ? AUTO_PRUNE_MAX_AGE : Duration.ofDays(Math.max(0, config.autoPruneDays));
 	}
 
 	public static AutoPruneResult autoPrune(ClientStorage storage, Instant now) throws IOException {
@@ -558,26 +563,14 @@ public final class StateHistory {
 			int pruned = ClientStorageMutation.run(storage, () -> {
 				ClientStateJournal journal = ClientStateJournal.open(storage);
 				List<Snapshot> entries = journal.entries();
-				Instant ageFloor = now.minus(maxAge);
-				int cutoff = olderThanNewestStates(entries, AUTO_PRUNE_KEEP_SNAPSHOTS);
-				while (cutoff > 0 && entries.get(cutoff - 1).createdAt().isAfter(ageFloor)) cutoff--;
+				int cutoff = RetentionPolicy.newestOrRecent(AUTO_PRUNE_KEEP_SNAPSHOTS, maxAge, now)
+						.firstKept(entries, entry -> entry.tree().stateKey(), Snapshot::createdAt);
 				return cutoff == 0 ? 0 : forgetOlderThanLocked(storage, journal, entries, entries.get(cutoff).seq());
 			});
-			ClientObjectStore.PruneResult collection = ClientObjectStore
-					.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+			ClientObjectStore.PruneResult collection = ClientObjectStore.pruneUnreachableObjects(
+					storage, RetentionPolicy.newestOrRecent(RetentionPolicy.PACK_VERSIONS, maxAge, now));
 			return new AutoPruneResult(pruned, collection);
 		});
-	}
-
-	/** How many leading entries fall outside the newest {@code keep} distinct states; going back and forth between two states never pushes a third out. */
-	private static int olderThanNewestStates(List<Snapshot> entries, int keep) {
-		if (entries.size() <= keep) return 0;
-		Set<InstanceTree.StateKey> states = new HashSet<>();
-		for (int index = entries.size() - 1; index >= 0; index--) {
-			states.add(entries.get(index).tree().stateKey());
-			if (states.size() > keep) return index + 1;
-		}
-		return 0;
 	}
 
 	private static int forgetOlderThanLocked(

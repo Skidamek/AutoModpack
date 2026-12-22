@@ -43,6 +43,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
@@ -639,7 +640,9 @@ class StateJournalTest {
 		ClientStateJournal.open(storage).append(tree, Kind.INSTALL, "abc1234", "txn-1");
 		assertEquals(
 				0,
-				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(installed)));
 	}
 
@@ -915,7 +918,9 @@ class StateJournalTest {
 
 		assertEquals(
 				1,
-				ClientObjectStore.pruneUnreachableObjects(reopened, RetentionPolicy.automatic()).deletedObjectCount());
+				ClientObjectStore
+						.pruneUnreachableObjects(reopened, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount());
 		assertFalse(Files.exists(reopened.objectFile(orphan)));
 	}
 
@@ -940,8 +945,8 @@ class StateJournalTest {
 
 		ClientStorage reopened = TestDataRoot.open(game, data);
 		assertThrows(
-				IOException.class,
-				() -> ClientObjectStore.pruneUnreachableObjects(reopened, RetentionPolicy.automatic()));
+				IOException.class, () -> ClientObjectStore
+						.pruneUnreachableObjects(reopened, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS)));
 		assertTrue(Files.exists(journalFile), "collection refusal leaves the unique timeline in place");
 	}
 
@@ -1119,7 +1124,9 @@ class StateJournalTest {
 		assertTrue(Files.exists(storage.objectFile(unparseableEvidenceHash)));
 		assertEquals(
 				0,
-				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount());
 		assertTrue(Files.exists(evidence.get(0)));
 	}
 
@@ -1137,7 +1144,9 @@ class StateJournalTest {
 		StateHistory.autoPrune(storage, Instant.now());
 		assertEquals(
 				0,
-				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(evidenceHash)));
 		try (Stream<Path> listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
 			assertTrue(

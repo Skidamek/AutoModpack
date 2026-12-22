@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 
@@ -883,7 +884,7 @@ class ClientGenerationStoreTest {
 		assertEquals(installed.policySha1(), target.document().policySha1());
 		IOException refused = assertThrows(IOException.class, () -> RelayHosting.of(storage, FIRST_PACK));
 		assertTrue(refused.getMessage().contains("different generation"));
-		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(installedHash)));
 		new PackLifecycle(storage).compact();

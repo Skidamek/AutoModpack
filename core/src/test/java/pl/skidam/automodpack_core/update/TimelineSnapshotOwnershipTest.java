@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -52,7 +53,7 @@ class TimelineSnapshotOwnershipTest {
 		// Only the timeline snapshot and the shared store hold the live file's bytes now.
 		Files.deleteIfExists(gameB.resolve(TimelineSnapshotChild.SNAPSHOT_PATH));
 		ClientObjectStore.PruneResult pruned = ClientObjectStore
-				.pruneUnreachableObjects(a, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(a, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertFalse(Files.exists(a.objectFile(orphan), LinkOption.NOFOLLOW_LINKS), "collection reclaimed the orphan");
 		assertTrue(
 				Files.exists(a.objectFile(snapshotted), LinkOption.NOFOLLOW_LINKS),

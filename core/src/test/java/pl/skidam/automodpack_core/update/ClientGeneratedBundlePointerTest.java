@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -143,7 +144,7 @@ class ClientGeneratedBundlePointerTest {
 		String orphan = UpdateTestFixtures.store(storage, "orphan".getBytes(StandardCharsets.UTF_8));
 
 		ClientObjectStore.PruneResult result = ClientObjectStore
-				.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+				.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 
 		assertTrue(Files.exists(storage.objectFile(bundle)));
 		assertFalse(Files.exists(storage.objectFile(orphan)));

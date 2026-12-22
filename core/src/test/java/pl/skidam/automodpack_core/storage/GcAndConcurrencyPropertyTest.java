@@ -66,7 +66,6 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
-import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -139,7 +138,9 @@ class GcAndConcurrencyPropertyTest {
 		try (SharedObjectOwnership.Lease firstLease = ClientObjectStore.acquireLease(storage, Set.of(first));
 				SharedObjectOwnership.Lease secondLease = ClientObjectStore.acquireLease(storage, Set.of(second))) {
 			assertEquals(
-					0, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+					0,
+					ClientObjectStore
+							.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
 							.deletedObjectCount(),
 					"both leases must survive a collection from their own instance");
 			assertTrue(Files.isRegularFile(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
@@ -147,7 +148,9 @@ class GcAndConcurrencyPropertyTest {
 
 			firstLease.close();
 			assertEquals(
-					1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+					1,
+					ClientObjectStore
+							.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
 							.deletedObjectCount(),
 					"closing one lease reclaims only the object it pinned");
 			assertFalse(Files.exists(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
@@ -157,7 +160,10 @@ class GcAndConcurrencyPropertyTest {
 		}
 
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
+				1,
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"after the last lease closes its unreferenced object is reclaimed");
 		assertFalse(Files.exists(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS));
 	}
@@ -174,7 +180,9 @@ class GcAndConcurrencyPropertyTest {
 		try (SharedObjectOwnership.Lease lease = ClientObjectStore.acquireLease(storage, Set.of(first))) {
 			lease.add(Set.of(second));
 			assertEquals(
-					1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+					1,
+					ClientObjectStore
+							.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
 							.deletedObjectCount(),
 					"only the unleased orphan is collectable");
 			assertTrue(Files.isRegularFile(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
@@ -184,7 +192,9 @@ class GcAndConcurrencyPropertyTest {
 
 		assertEquals(
 				2,
-				ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount());
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount());
 	}
 
 	/**
@@ -201,7 +211,8 @@ class GcAndConcurrencyPropertyTest {
 		try (SharedObjectOwnership.Lease lease = ClientObjectStore.acquireLease(storage, Set.of(leased))) {
 			assertEquals(
 					0,
-					ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic())
+					ClientObjectStore
+							.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
 							.deletedObjectCount(),
 					"a same-instance collection must respect the lease it did not write into its receipt");
 			assertFalse(
@@ -211,7 +222,10 @@ class GcAndConcurrencyPropertyTest {
 		}
 
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()).deletedObjectCount(),
+				1,
+				ClientObjectStore
+						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"the object is reclaimed as soon as the lease closes");
 		assertFalse(Files.exists(storage.objectFile(leased), LinkOption.NOFOLLOW_LINKS));
 	}
@@ -229,7 +243,9 @@ class GcAndConcurrencyPropertyTest {
 		String orphanHash = HashUtils.sha1(orphan);
 		ClientObjectStore.storeObject(alpha, orphanHash, orphan);
 		assertEquals(
-				1, ClientObjectStore.pruneUnreachableObjects(alpha, RetentionPolicy.automatic()).deletedObjectCount(),
+				1,
+				ClientObjectStore.pruneUnreachableObjects(alpha, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"collection must remove an object no receipt and no lease names");
 
 		byte[] pinned = "an-object-alpha-pins".getBytes(StandardCharsets.UTF_8);
@@ -237,7 +253,9 @@ class GcAndConcurrencyPropertyTest {
 		ClientObjectStore.storeObject(alpha, pinnedHash, pinned);
 		SharedObjectOwnership.publish(alpha.dataLocation(), "client", Set.of(pinnedHash));
 		assertEquals(
-				0, ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
+				0,
+				ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"collection must keep an object another instance's receipt names");
 		assertTrue(Files.isRegularFile(alpha.objectFile(pinnedHash), LinkOption.NOFOLLOW_LINKS));
 	}
@@ -262,7 +280,9 @@ class GcAndConcurrencyPropertyTest {
 					"the lease must be on disk while it pins");
 			assertEquals(
 					0,
-					ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
+					ClientObjectStore
+							.pruneUnreachableObjects(beta, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+							.deletedObjectCount(),
 					"another instance's collection must keep a live lease's bytes");
 			assertTrue(Files.isRegularFile(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 			// Publishing before the lease closes is the handoff that turns an in-flight pin into a durable one.
@@ -271,13 +291,17 @@ class GcAndConcurrencyPropertyTest {
 		}
 
 		assertEquals(
-				0, ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
+				0,
+				ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"a closed lease whose bytes a receipt now names must still keep them");
 		assertTrue(Files.isRegularFile(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 		assertTrue(Files.isRegularFile(alpha.objectFile(second.getKey()), LinkOption.NOFOLLOW_LINKS));
 		SharedObjectOwnership.publish(alpha.dataLocation(), "client", Set.of());
 		assertEquals(
-				2, ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.automatic()).deletedObjectCount(),
+				2,
+				ClientObjectStore.pruneUnreachableObjects(beta, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
+						.deletedObjectCount(),
 				"dropping the durable receipt must make exactly those bytes collectable again");
 		assertFalse(Files.exists(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 		assertFalse(Files.exists(alpha.objectFile(second.getKey()), LinkOption.NOFOLLOW_LINKS));
@@ -319,7 +343,8 @@ class GcAndConcurrencyPropertyTest {
 					publish(random, instance, payloads);
 					receipts.put(instance.dataLocation().ownerId(), receiptHashes(instance));
 				} else {
-					ClientObjectStore.pruneUnreachableObjects(instance, RetentionPolicy.automatic());
+					ClientObjectStore
+							.pruneUnreachableObjects(instance, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 					receipts.put(instance.dataLocation().ownerId(), receiptHashes(instance));
 				}
 				assertNothingPinnedWasUnlinked(seed, step, alpha, receipts, leases);
@@ -765,7 +790,8 @@ class GcAndConcurrencyPropertyTest {
 				new PackLifecycle(instance).compact();
 			} else {
 				ClientObjectStore.pruneUnreachableObjects(
-						instances[random.nextInt(instances.length)], RetentionPolicy.automatic());
+						instances[random.nextInt(instances.length)],
+						RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 			}
 			ClientObjectStore.publishOwnership(instance);
 			assertMirrorsByteExact(instance, state);
@@ -774,11 +800,13 @@ class GcAndConcurrencyPropertyTest {
 		for (int index = 0; index < instances.length; index++) {
 			StateHistory
 					.autoPrune(instances[index], Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
-			ClientObjectStore.pruneUnreachableObjects(instances[index], RetentionPolicy.automatic());
+			ClientObjectStore
+					.pruneUnreachableObjects(instances[index], RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		}
 		for (int pass = 0; pass < 2; pass++) {
 			for (ClientStorage instance : instances) {
-				ClientObjectStore.pruneUnreachableObjects(instance, RetentionPolicy.automatic());
+				ClientObjectStore
+						.pruneUnreachableObjects(instance, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 			}
 		}
 
@@ -807,7 +835,7 @@ class GcAndConcurrencyPropertyTest {
 				totalRetainedObjects += generation.contentRefs().size() + 1;
 			}
 			assertTrue(
-					keptForInstance <= RetentionPolicy.DEFAULT_ROLLBACK_GENERATIONS + 1,
+					keptForInstance <= RetentionPolicy.PACK_VERSIONS + 1,
 					"automatic retention bounds retained generations for instance " + index);
 			for (PackDocument document : state.documents) {
 				ClientGenerationCatalog.GenerationLookup lookup = catalog
@@ -835,7 +863,7 @@ class GcAndConcurrencyPropertyTest {
 				objectCount <= unionRoots.size(),
 				"collection leaves no unpinned objects: objects=" + objectCount + " roots=" + unionRoots.size());
 		int boundedMaximum = instances.length
-				* ((RetentionPolicy.DEFAULT_ROLLBACK_GENERATIONS + 1) * 2 + StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 2);
+				* ((RetentionPolicy.PACK_VERSIONS + 1) * 2 + StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 2);
 		assertTrue(
 				objectCount <= boundedMaximum, "CAS object count " + objectCount
 						+ " must stay bounded by the retention window, max " + boundedMaximum);

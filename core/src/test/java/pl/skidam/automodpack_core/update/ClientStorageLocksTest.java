@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -106,8 +107,9 @@ class ClientStorageLocksTest {
 				return null;
 			});
 			publish.get(10, TimeUnit.SECONDS);
-			Future<ClientObjectStore.PruneResult> prune = pool
-					.submit(() -> ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic()));
+			Future<ClientObjectStore.PruneResult> prune = pool.submit(
+					() -> ClientObjectStore
+							.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS)));
 			assertNotNull(prune.get(10, TimeUnit.SECONDS));
 		} finally {
 			release.countDown();

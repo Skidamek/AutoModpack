@@ -38,6 +38,7 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -103,8 +104,11 @@ public final class ClientGenerationCatalog {
 			contentRefs = List.copyOf(contentRefs == null ? List.of() : contentRefs);
 		}
 
-		public RetentionPolicy.GenerationKey key() {
-			return new RetentionPolicy.GenerationKey(modpackId, contentToken, policySha1);
+		/** Whether the active pointer names this generation; a pointer without a known policy matches by content alone. */
+		boolean isActive(ActiveState active) {
+			return active != null && modpackId.equals(active.modpackId()) && contentToken.equals(active.contentToken())
+					&& (!HashUtils.isSha1(active.manifestSha1())
+							|| policySha1.equals(HashUtils.normalizeSha1(active.manifestSha1())));
 		}
 
 		public PackDocument document(String waitingMusicSha1) {
@@ -404,27 +408,21 @@ public final class ClientGenerationCatalog {
 			ensureActiveRecord(active, modpackId);
 			List<RetainedGeneration> records = sortedOldestToNewest(modpackId, loadRecords(modpackId));
 			if (records.isEmpty()) continue;
-			String activePack = active != null && modpackId.equals(active.modpackId()) ? modpackId : null;
-			String activeToken = activePack == null ? null : active.contentToken();
-			String activePolicy = null;
-			if (activePack != null && HashUtils.isSha1(active.manifestSha1())) {
-				activePolicy = HashUtils.normalizeSha1(active.manifestSha1());
-			}
-			List<RetainedGeneration> kept = policy.select(
-					activePack, activeToken, activePolicy, timelineTokens.getOrDefault(modpackId, Set.of()), records,
-					RetainedGeneration::key);
-			Set<String> keptPolicies = new HashSet<>();
-			for (RetainedGeneration generation : kept) keptPolicies.add(generation.policySha1());
+			Set<String> timeline = timelineTokens.getOrDefault(modpackId, Set.of());
+			int firstKept = policy.firstKept(records, RetainedGeneration::contentToken, RetainedGeneration::createdAt);
 			boolean changed = false;
-			for (RetainedGeneration generation : records) {
-				if (keptPolicies.contains(generation.policySha1())) continue;
+			for (int index = 0; index < records.size(); index++) {
+				RetainedGeneration generation = records.get(index);
+				if (index >= firstKept || generation.isActive(active) || timeline.contains(generation.contentToken())) {
+					retainedCount++;
+					continue;
+				}
 				Path file = storage.generationRecordFile(modpackId, generation.policySha1());
 				if (Files.deleteIfExists(file)) {
 					droppedCount++;
 					changed = true;
 				}
 			}
-			retainedCount += kept.size();
 			if (changed) forceDirectoryIfPresent(storage.generationPackDirectory(modpackId));
 		}
 		return new PolicyResult(retainedCount, droppedCount);

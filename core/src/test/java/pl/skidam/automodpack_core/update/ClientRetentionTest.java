@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.protocol.PartialResume;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -66,7 +67,7 @@ class ClientRetentionTest {
 			assertTrue(Files.exists(fetcher.objectFile(policySha1)), "the fetched policy enters the CAS");
 			new PackMirror(fetcher).replaceHeadFrom(fetched);
 			ClientObjectStore.PruneResult racing = ClientObjectStore
-					.pruneUnreachableObjects(collector, RetentionPolicy.automatic());
+					.pruneUnreachableObjects(collector, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 			assertEquals(0, racing.deletedObjectCount(), "another instance's live lease keeps the fetched head bytes");
 			assertTrue(
 					Files.exists(fetcher.objectFile(policySha1)),
@@ -76,7 +77,7 @@ class ClientRetentionTest {
 			pin.close();
 		}
 
-		ClientObjectStore.pruneUnreachableObjects(collector, RetentionPolicy.automatic());
+		ClientObjectStore.pruneUnreachableObjects(collector, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertTrue(
 				Files.exists(fetcher.objectFile(policySha1)),
 				"the published receipt keeps the policy after the lease closes");
@@ -100,7 +101,7 @@ class ClientRetentionTest {
 
 		try (PartialResume.SliceGuard guard = PartialResume.acquireSlice(activeSlice)) {
 			ClientObjectStore.PruneResult result = ClientObjectStore
-					.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+					.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 			assertEquals(1, result.deletedStagingCount(), "only the stale slice directory is wiped");
 			assertTrue(Files.isDirectory(activeSlice), "the active download slice stays in place");
 			assertArrayEquals(
@@ -108,7 +109,7 @@ class ClientRetentionTest {
 					Files.readAllBytes(PartialResume.dataFile(activeSlice)));
 			assertFalse(Files.exists(staleSlice), "the stale slice directory is gone");
 		}
-		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertFalse(Files.exists(activeSlice), "after the acquisition guard closes the slice is collectable");
 	}
 
@@ -155,7 +156,7 @@ class ClientRetentionTest {
 		StateHistory.AutoPruneResult automatic = StateHistory
 				.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 		assertEquals(0, automatic.prunedSnapshots());
-		int keptAutomatic = RetentionPolicy.DEFAULT_ROLLBACK_GENERATIONS;
+		int keptAutomatic = RetentionPolicy.PACK_VERSIONS;
 		List<PackDocument> unretainedAutomatic = documents.subList(1, documents.size() - keptAutomatic);
 		for (int index = 0; index < documents.size(); index++) {
 			PackDocument document = documents.get(index);

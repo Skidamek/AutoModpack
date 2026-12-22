@@ -44,6 +44,7 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ActivePointer;
@@ -55,7 +56,6 @@ import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PlanInputs;
 import pl.skidam.automodpack_core.update.PlanRows;
 import pl.skidam.automodpack_core.update.PlannedAgainst;
-import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateJournal;
@@ -238,7 +238,7 @@ class BootSelfUpdateTest {
 		assertEquals(activeManifest.modpackId(), savedPointer.modpackId);
 		assertEquals(activeDocument.contentToken(), savedPointer.contentToken);
 
-		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.automatic());
+		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertTrue(Files.exists(storage.objectFile(editHash)), "the overlay CAS object stays a GC root");
 
 		BootRecovery.forgetUnresolvableModpack(storage, new MissingGenerationContentException("missing again"));

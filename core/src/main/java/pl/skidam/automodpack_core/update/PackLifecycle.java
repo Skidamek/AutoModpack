@@ -14,6 +14,7 @@ import java.util.TreeSet;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 
 /** Removal and manual compaction of one client's retained pack history; every mutation runs under the client apply lock. */
 public final class PackLifecycle {
@@ -150,7 +151,7 @@ public final class PackLifecycle {
 				"Cannot compact client history while an update transaction is active: " + storage.transactionFile());
 		// Fetch caches can go, but a removed pack's mirror is the identity record its retained instance snapshots restore.
 		pruneUnreferencedMirrorsLocked(Set.copyOf(mirror.mirroredPackIds()));
-		catalog.applyPolicy(RetentionPolicy.manualCompact());
+		catalog.applyPolicy(RetentionPolicy.newest(1));
 		List<KeptPack> keptPacks = new ArrayList<>();
 		for (String modpackId : generations.installedPackIds()) {
 			List<JournalEntry> entries = mirror.journalEntries(modpackId);
