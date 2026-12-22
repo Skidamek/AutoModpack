@@ -23,7 +23,7 @@ class PreloadSelfUpdateRecoveryTest {
 	Path gameDirectory;
 
 	@Test
-	void aLockedRetireKeepsTheRecordAndRequestsTheHelper() throws Exception {
+	void aHeldJarKeepsTheRecordAndRequestsTheHelper() throws Exception {
 		Path record = gameDirectory.resolve(StoragePaths.SELF_UPDATE_FILE);
 		Files.createDirectories(record.getParent());
 		Files.writeString(record, "pending");
@@ -31,7 +31,7 @@ class PreloadSelfUpdateRecoveryTest {
 
 		assertDoesNotThrow(
 				() -> Preload.recoverPendingSelfUpdate(
-						gameDirectory, null, (directory, dataLocation) -> SelfUpdateSwap.Recovery.RETIRE_LOCKED,
+						gameDirectory, null, (directory, dataLocation) -> SelfUpdateSwap.Recovery.HELD,
 						handoffs::incrementAndGet));
 
 		assertEquals(1, handoffs.get());

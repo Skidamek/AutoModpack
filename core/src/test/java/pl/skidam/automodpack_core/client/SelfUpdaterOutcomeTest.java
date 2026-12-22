@@ -15,16 +15,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.json.Durable;
-import pl.skidam.automodpack_core.storage.LogicalPath;
-import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** The self-update installation outcomes: failures stay failures, held files defer, and pending swaps refuse stacking. */
+/** The self-update installation outcomes: failures stay failures and held files defer. */
 class SelfUpdaterOutcomeTest {
 	@TempDir
 	Path temporaryDirectory;
@@ -109,24 +106,11 @@ class SelfUpdaterOutcomeTest {
 	}
 
 	@Test
-	void aPendingRecordForAnotherTargetRefusesTheNewSelfUpdate() throws Exception {
-		Fixture fixture = fixture();
-		Path pendingTarget = fixture.storage.modsDirectory().resolve("automodpack-a.jar");
-		writeRecord(
-				fixture, relative(fixture.storage, fixture.current), relative(fixture.storage, pendingTarget),
-				fixture.targetHash, fixture.targetSize);
-
-		SelfUpdater.InstallOutcome outcome = SelfUpdater.commitDownloaded(
-				fixture.storage.gameDirectory(), fixture.storage.dataLocation(), fixture.current, fixture.target,
-				fixture.targetHash, fixture.targetSize, fixture.currentHash);
-
-		SelfUpdater.InstallOutcome.Failed failed = assertInstanceOf(SelfUpdater.InstallOutcome.Failed.class, outcome);
-		assertTrue(failed.cause() instanceof IOException);
-		assertTrue(failed.cause().getMessage().contains("already pending"));
-		assertTrue(Files.exists(fixture.recordFile));
-		assertTrue(Files.readString(fixture.recordFile, StandardCharsets.UTF_8).contains("automodpack-a.jar"));
-		assertFalse(Files.exists(fixture.target));
-		assertTrue(Files.exists(fixture.current));
+	void onlyAJarInTheInstancesModsDirectoryIsReplaceable() {
+		Path game = temporaryDirectory.resolve("game");
+		assertTrue(SelfUpdater.isReplaceable(game, game.resolve("mods/automodpack.jar")));
+		assertFalse(SelfUpdater.isReplaceable(game, game.resolve("mods/nested/automodpack.jar")));
+		assertFalse(SelfUpdater.isReplaceable(game, temporaryDirectory.resolve("elsewhere/mods/automodpack.jar")));
 	}
 
 	private Fixture fixture() throws Exception {
@@ -150,26 +134,6 @@ class SelfUpdaterOutcomeTest {
 			long targetSize,
 			String currentHash,
 			Path recordFile) {}
-
-	private static void writeRecord(
-			Fixture fixture,
-			String currentPath,
-			String targetPath,
-			String targetSha1,
-			long targetSize) throws Exception {
-		StorageJsons.SelfUpdateFields record = new StorageJsons.SelfUpdateFields();
-		record.currentPath = currentPath;
-		record.targetPath = targetPath;
-		record.targetSha1 = targetSha1;
-		record.targetSize = targetSize;
-		record.currentSha1 = fixture.currentHash;
-		Durable.unique(fixture.recordFile, StorageJsons.SelfUpdateFields.class, "Pending self-update record")
-				.write(record);
-	}
-
-	private static String relative(ClientStorage storage, Path path) {
-		return LogicalPath.normalize(storage.gameDirectory().relativize(path).toString());
-	}
 
 	private static String store(ClientStorage storage, byte[] bytes) throws Exception {
 		Path temporary = Files.createTempFile(storage.objectsDirectory(), ".object-", ".tmp");

@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -25,6 +26,7 @@ import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -32,58 +34,66 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * The durable swap of AutoModpack's own jar in the instance's {@code mods/} directory. Instance-level state: both a
  * client and a dedicated server run their real jars from {@code mods/}, can crash mid-swap, and can hold the old jar
  * locked on Windows until exit; the record is recovered before any role machinery wakes up and applied idempotently.
+ *
+ * <p>
+ * {@code mods/} holds exactly one AutoModpack jar at every moment. ModLauncher puts every early-service jar into one
+ * module layer, so two versions side by side end the launch with a {@code ResolutionException} before any mod code
+ * runs (seen on Forge 1.18.2, Forge 1.20.1 and NeoForge 1.21.1). The new bytes therefore replace the superseded jar in place, and
+ * only then does the file take its new name.
+ * </p>
  */
 public final class SelfUpdateSwap {
 	private static final Logger LOGGER = LogManager.getLogger(SelfUpdateSwap.class);
+
+	/** The shared-CAS ownership component that keeps a pending swap's new bytes, which only the store holds until then. */
+	private static final String OWNER = "selfupdate";
+
 	private SelfUpdateSwap() {}
 
-	/** APPLIED: the swap is done. DEFERRED: the record is durable and only a held file blocked finishing it. */
+	/** APPLIED: the swap is done. DEFERRED: the record is durable and only a held jar blocked finishing it. */
 	public enum CommitResult {
 		APPLIED, DEFERRED
 	}
 
-	@FunctionalInterface
-	interface Retire {
-		void retire(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException;
-	}
-
+	/** HELD: the jar to swap is in use, by this process or another, and the record waits for the helper. */
 	public enum Recovery {
-		COMPLETE, BUSY, RETIRE_LOCKED
+		COMPLETE, BUSY, HELD
+	}
+
+	/** Every change the swap makes in {@code mods/}, so a test can hold a jar or stop the process at each one. */
+	interface JarFiles {
+		JarFiles DISK = new JarFiles() {
+			@Override
+			public void overwrite(Path source, Path jar, long size, String sha1) throws IOException {
+				VerifiedFileTransfer.publish(
+						VerifiedFileTransfer.Request.of(
+								source, jar, size, sha1, VerifiedFileTransfer.How.COPY,
+								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE));
+			}
+
+			@Override
+			public void rename(Path jar, Path target) throws IOException {
+				DurableFiles.moveCreateOnly(jar, target);
+				FileTrees.forceDirectory(target.getParent());
+			}
+
+			@Override
+			public void delete(Path jar) throws IOException {
+				Files.delete(jar);
+			}
+		};
+
+		void overwrite(Path source, Path jar, long size, String sha1) throws IOException;
+
+		void rename(Path jar, Path target) throws IOException;
+
+		void delete(Path jar) throws IOException;
 	}
 
 	/**
-	 * Refuses before any download starts when a pending swap for a different plan already exists; commit repeats the
-	 * check under its lock so two swaps can never stack.
-	 */
-	public static void requireNoConflictingPending(
-			Path gameDirectory,
-			String currentPath,
-			String targetPath,
-			String targetSha1,
-			long targetSize,
-			String currentSha1) throws IOException {
-		StorageJsons.SelfUpdateFields swap = validated(currentPath, targetPath, targetSha1, targetSize, currentSha1);
-		Path lockFile = gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize();
-		FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
-			StorageJsons.SelfUpdateFields pending = record(gameDirectory).readUnlocked().orElse(null);
-			requireCompatible(pending, swap);
-			return null;
-		});
-	}
-
-	private static void requireCompatible(StorageJsons.SelfUpdateFields pending, StorageJsons.SelfUpdateFields next)
-			throws IOException {
-		if (pending != null && !samePlan(pending, next)) {
-			throw new IOException(
-					"Another AutoModpack self-update is already pending for " + pending.targetPath
-							+ "; restart to finish it before installing " + next.targetPath);
-		}
-	}
-
-	/**
-	 * Applies the swap strictly, or leaves a durable record when a held file blocks it. A target that changed after
-	 * planning is a failed update, not a deferred one, and a different pending swap refuses a second one so two swaps
-	 * never stack.
+	 * Applies the swap strictly, or leaves a durable record when a held jar blocks it. A jar that changed after
+	 * planning is a failed update, not a deferred one. A different pending swap gives way, because until it is applied {@code mods/}
+	 * still holds the one jar the new plan starts from; only one that owes a delete refuses, or that jar would stay.
 	 */
 	public static CommitResult commit(
 			Path gameDirectory,
@@ -95,7 +105,7 @@ public final class SelfUpdateSwap {
 			String currentSha1) throws IOException {
 		return commit(
 				gameDirectory, dataLocation, currentPath, targetPath, targetSha1, targetSize, currentSha1,
-				SelfUpdateSwap::retireSupersededJar);
+				JarFiles.DISK);
 	}
 
 	static CommitResult commit(
@@ -106,21 +116,28 @@ public final class SelfUpdateSwap {
 			String targetSha1,
 			long targetSize,
 			String currentSha1,
-			Retire retire) throws IOException {
+			JarFiles files) throws IOException {
 		StorageJsons.SelfUpdateFields swap = validated(currentPath, targetPath, targetSha1, targetSize, currentSha1);
 		Path recordFile = gameDirectory.resolve(SELF_UPDATE_FILE).normalize();
 		Path lockFile = gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize();
 		return FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
 			Durable.Rebuildable<StorageJsons.SelfUpdateFields> record = record(gameDirectory);
 			StorageJsons.SelfUpdateFields pending = record.readUnlocked().orElse(null);
-			requireCompatible(pending, swap);
+			if (pending != null && !samePlan(pending, swap)
+					&& Jars.of(gameDirectory, dataLocation, pending).owesDelete()) {
+				throw new IOException(
+						"Another AutoModpack self-update is already pending for " + pending.targetPath
+								+ "; restart to finish it before installing " + swap.targetPath);
+			}
 			// Strict on purpose: a swap failing moments after it was planned means the plan is wrong now, so it fails
 			// before a record exists instead of quietly staying on the old jar.
-			installTargetPreflight(gameDirectory, dataLocation, swap);
+			Jars jars = Jars.of(gameDirectory, dataLocation, swap);
+			jars.requirePlanHolds();
+			SharedObjectOwnership.publish(dataLocation, OWNER, Set.of(swap.targetSha1));
 			record.writeUnlocked(swap);
 			try {
-				installTarget(gameDirectory, dataLocation, swap);
-				retire.retire(gameDirectory, swap);
+				jars.apply(files);
+				release(dataLocation);
 				Files.deleteIfExists(recordFile);
 				return CommitResult.APPLIED;
 			} catch (IOException e) {
@@ -137,14 +154,18 @@ public final class SelfUpdateSwap {
 	}
 
 	/**
-	 * Applies and clears a pending swap; a no-op when none is pending. An unreadable record or missing target bytes is
-	 * set aside and skipped, so a stale record never loops the boot, and a retire lock keeps the record for the next boot.
+	 * Applies and clears a pending swap; a no-op when none is pending. An unreadable record, or a plan the disk no longer
+	 * matches, is set aside and skipped, so a stale record never loops the boot, and a held jar keeps the record.
+	 *
+	 * @param runningJar the jar this process booted from, or null in the detached helper. The rest of the boot still
+	 *            reads that file by name, so a swap that would move it waits for the helper instead.
 	 */
-	public static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation) throws IOException {
-		return recover(gameDirectory, dataLocation, SelfUpdateSwap::retireSupersededJar);
+	public static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation, Path runningJar)
+			throws IOException {
+		return recover(gameDirectory, dataLocation, runningJar, JarFiles.DISK);
 	}
 
-	static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation, Retire retire)
+	static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation, Path runningJar, JarFiles files)
 			throws IOException {
 		Path recordFile = gameDirectory.resolve(SELF_UPDATE_FILE).normalize();
 		if (!Files.exists(recordFile, LinkOption.NOFOLLOW_LINKS)) return Recovery.COMPLETE;
@@ -161,25 +182,46 @@ public final class SelfUpdateSwap {
 			if (lock == null) return Recovery.BUSY;
 			try (lock) {
 				StorageJsons.SelfUpdateFields swap = record(gameDirectory).readUnlocked().orElse(null);
-				if (swap == null) return Recovery.COMPLETE;
+				if (swap == null) {
+					release(dataLocation);
+					return Recovery.COMPLETE;
+				}
+				Jars jars;
 				try {
-					installTarget(gameDirectory, dataLocation, swap);
+					jars = Jars.of(gameDirectory, dataLocation, swap);
+					jars.requirePlanHolds();
 				} catch (IOException | RuntimeException e) {
+					release(dataLocation);
 					DurableFiles.setAside(recordFile, "Pending self-update record", e);
 					LOGGER.error(
 							"The pending self-update of {} could not be applied, so AutoModpack stays on its current jar; re-run the update to retry",
 							swap.targetPath, e);
 					return Recovery.COMPLETE;
 				}
-				try {
-					retire.retire(gameDirectory, swap);
-				} catch (IOException e) {
-					if (StorageConditions.isLockFailure(e)) return Recovery.RETIRE_LOCKED;
-					throw e;
+				if (jars.isOwed()) {
+					if (runningJar != null && jars.current.equals(runningJar.toAbsolutePath().normalize())) {
+						return Recovery.HELD;
+					}
+					try {
+						jars.apply(files);
+					} catch (IOException e) {
+						if (StorageConditions.isLockFailure(e)) return Recovery.HELD;
+						throw e;
+					}
 				}
+				release(dataLocation);
 				Files.deleteIfExists(recordFile);
 				return Recovery.COMPLETE;
 			}
+		}
+	}
+
+	/** Before the record goes, so a stop in between releases again on the next boot. */
+	private static void release(DataRootResolver.Location dataLocation) {
+		try {
+			SharedObjectOwnership.publish(dataLocation, OWNER, Set.of());
+		} catch (IOException e) {
+			LOGGER.warn("Could not release the self-update jar from the shared store; the next self-update will", e);
 		}
 	}
 
@@ -198,47 +240,60 @@ public final class SelfUpdateSwap {
 				}, Durable.Options.defaults().withLockPath(gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize()));
 	}
 
-	/** Refuses a target changed after planning and a missing source object before the swap record exists. */
-	private static void installTargetPreflight(
-			Path gameDirectory,
-			DataRootResolver.Location dataLocation,
-			StorageJsons.SelfUpdateFields swap) throws IOException {
-		Path target = LogicalPath.resolve(gameDirectory, swap.targetPath);
-		if (FileIntegrity.matches(target, swap.targetSize, swap.targetSha1)) return;
-		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-			throw new IOException("Self-update target changed after planning: " + target);
+	/**
+	 * One swap against what is on disk now, so a run stopped at any point is picked up from there: the superseded jar,
+	 * then the new bytes under its name, then the new name. Releases up to rc.10 added the new jar first; a record they
+	 * left behind may still find both, and only the superseded one is owed its delete then.
+	 */
+	private record Jars(Path current, Path target, Path source, StorageJsons.SelfUpdateFields swap) {
+		static Jars of(Path gameDirectory, DataRootResolver.Location dataLocation, StorageJsons.SelfUpdateFields swap) {
+			Path root = gameDirectory.toAbsolutePath().normalize();
+			return new Jars(
+					LogicalPath.resolve(root, swap.currentPath), LogicalPath.resolve(root, swap.targetPath),
+					dataLocation.layout().objectFile(swap.targetSha1), swap);
 		}
-		Path source = dataLocation.layout().objectFile(swap.targetSha1);
-		if (!FileIntegrity.matches(source, swap.targetSize, swap.targetSha1)) {
-			throw new IOException("Self-update CAS object is missing or corrupt: " + source);
-		}
-	}
 
-	private static void installTarget(
-			Path gameDirectory,
-			DataRootResolver.Location dataLocation,
-			StorageJsons.SelfUpdateFields swap) throws IOException {
-		Path target = LogicalPath.resolve(gameDirectory, swap.targetPath);
-		if (FileIntegrity.matches(target, swap.targetSize, swap.targetSha1)) return;
-		installTargetPreflight(gameDirectory, dataLocation, swap);
-		Path source = dataLocation.layout().objectFile(swap.targetSha1);
-		Files.createDirectories(target.getParent());
-		VerifiedFileTransfer.publish(
-				VerifiedFileTransfer.Request.of(
-						source, target, swap.targetSize, swap.targetSha1, VerifiedFileTransfer.How.COPY,
-						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE));
-	}
-
-	private static void retireSupersededJar(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException {
-		if (swap.currentPath.equals(swap.targetPath)) return;
-		Path current = LogicalPath.resolve(gameDirectory, swap.currentPath);
-		if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) return;
-		String liveHash = FileIntegrity.identityHash(current, null);
-		if (liveHash == null || !liveHash.equalsIgnoreCase(swap.currentSha1)) {
-			throw new IOException("Superseded AutoModpack jar changed after planning: " + current);
+		/** Refuses a jar that changed after planning and missing new bytes while nothing has been touched. */
+		void requirePlanHolds() throws IOException {
+			if (isNew(target)) return;
+			if (renames() && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+				throw new IOException("Self-update target changed after planning: " + target);
+			}
+			if (isNew(current)) return;
+			if (!isSuperseded(current)) {
+				throw new IOException("Superseded AutoModpack jar changed after planning: " + current);
+			}
+			if (!isNew(source)) throw new IOException("Self-update CAS object is missing or corrupt: " + source);
 		}
-		Files.delete(current);
-		FileTrees.pruneEmptyAncestors(current, gameDirectory);
+
+		boolean isOwed() {
+			return !isNew(target) || owesDelete();
+		}
+
+		boolean owesDelete() {
+			return renames() && isNew(target) && (isSuperseded(current) || isNew(current));
+		}
+
+		void apply(JarFiles files) throws IOException {
+			if (isNew(target)) {
+				if (owesDelete()) files.delete(current);
+				return;
+			}
+			if (!isNew(current)) files.overwrite(source, current, swap.targetSize, swap.targetSha1);
+			if (renames()) files.rename(current, target);
+		}
+
+		private boolean renames() {
+			return !current.equals(target);
+		}
+
+		private boolean isNew(Path jar) {
+			return FileIntegrity.matches(jar, swap.targetSize, swap.targetSha1);
+		}
+
+		private boolean isSuperseded(Path jar) {
+			return swap.currentSha1.equalsIgnoreCase(FileIntegrity.identityHash(jar, null));
+		}
 	}
 
 	private static StorageJsons.SelfUpdateFields validated(

@@ -77,7 +77,9 @@ public class Preload {
 	private void recoverPendingSelfUpdate() {
 		Path gameDirectory = GameDirectory.current();
 		recoverPendingSelfUpdate(
-				gameDirectory, DataRootResolver.resolve(gameDirectory), SelfUpdateSwap::recover,
+				gameDirectory, DataRootResolver.resolve(gameDirectory),
+				(directory, dataLocation) -> SelfUpdateSwap
+						.recover(directory, dataLocation, Environment.current().thisModJar()),
 				UpdateRecovery::handoffToHelper);
 	}
 
@@ -97,9 +99,9 @@ public class Preload {
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot recover the pending AutoModpack self-update", e);
 		}
-		if (result == SelfUpdateSwap.Recovery.RETIRE_LOCKED) {
+		if (result == SelfUpdateSwap.Recovery.HELD) {
 			LOGGER.error(
-					"The pending AutoModpack self-update cannot retire its superseded jar because it is held open; keeping the record so the detached helper finishes the delete after this game exits");
+					"The pending AutoModpack self-update cannot replace its superseded jar while this game runs from it; the detached helper finishes the swap after this game exits");
 			handoffToHelper.run();
 		} else if (result == SelfUpdateSwap.Recovery.BUSY) {
 			LOGGER.debug(

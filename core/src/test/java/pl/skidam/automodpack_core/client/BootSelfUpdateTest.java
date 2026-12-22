@@ -346,7 +346,8 @@ class BootSelfUpdateTest {
 				"mods/automodpack-5.0.0.jar", HashUtils.sha1(target), target.length,
 				HashUtils.sha1("old jar".getBytes(StandardCharsets.UTF_8)));
 
-		SelfUpdateSwap.Recovery recovery = SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation());
+		SelfUpdateSwap.Recovery recovery = SelfUpdateSwap
+				.recover(storage.gameDirectory(), storage.dataLocation(), null);
 
 		assertSame(SelfUpdateSwap.Recovery.COMPLETE, recovery);
 		assertArrayEquals(target, Files.readAllBytes(storage.modsDirectory().resolve("automodpack-5.0.0.jar")));
@@ -396,23 +397,6 @@ class BootSelfUpdateTest {
 	}
 
 	// --- the planner's self-update floor ---
-
-	@Test
-	void aSameNameUpdateGetsADistinctTarget() throws Exception {
-		Path modsDirectory = Files.createDirectories(temporaryDirectory.resolve("mods")).toAbsolutePath().normalize();
-		Path currentJar = modsDirectory.resolve("automodpack-5.0.0.jar");
-		String targetSha1 = "0123456789abcdef0123456789abcdef01234567";
-
-		Path target = SelfUpdater.plannedTarget(modsDirectory, currentJar, "automodpack-5.0.0.jar", targetSha1);
-
-		assertTrue(!currentJar.equals(target));
-		assertEquals(modsDirectory, target.getParent());
-		assertTrue(target.getFileName().toString().startsWith("automodpack-5.0.0-"));
-		assertTrue(target.getFileName().toString().endsWith(".jar"));
-		assertEquals(
-				modsDirectory.resolve("automodpack-5.1.0.jar"),
-				SelfUpdater.plannedTarget(modsDirectory, currentJar, "automodpack-5.1.0.jar", targetSha1));
-	}
 
 	@Test
 	void unadvertisedPackVersionsFallBackToTheRunningGameVersion() {

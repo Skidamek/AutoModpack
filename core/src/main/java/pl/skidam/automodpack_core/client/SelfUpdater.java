@@ -38,9 +38,6 @@ public class SelfUpdater {
 
 	public static final String AUTOMODPACK_ID = "k68glP2e"; // AutoModpack modrinth id
 
-	/** The shared-CAS ownership component pinning an in-flight self-update download. */
-	private static final String SELF_UPDATE_OWNER = "selfupdate";
-
 	// Hardcoded floor: 5.0.0 Stable.
 	// Logic: 5.0.0-beta1 < 5.0.0 Stable. This prevents downgrading to unsafe betas.
 	private static final SemanticVersion MINIMUM_SAFE_VERSION = new SemanticVersion(5, 0, 0, List.of());
@@ -223,14 +220,13 @@ public class SelfUpdater {
 		return true;
 	}
 
-	static Path plannedTarget(Path modsDirectory, Path currentJar, String fileName, String targetSha1) {
-		Path target = modsDirectory.resolve(Path.of(fileName).getFileName()).normalize();
-		if (!target.equals(currentJar)) return target;
-		String name = target.getFileName().toString();
-		int extension = name.lastIndexOf('.');
-		String stem = extension > 0 ? name.substring(0, extension) : name;
-		String suffix = extension > 0 ? name.substring(extension) : "";
-		return target.resolveSibling(stem + "-update-" + targetSha1.substring(0, 8) + suffix).normalize();
+	/** The swap only ever replaces a jar that sits directly in the instance's mods directory. */
+	static boolean isReplaceable(Path gameDirectory, Path runningJar) {
+		return modsDirectory(gameDirectory).equals(runningJar.toAbsolutePath().normalize().getParent());
+	}
+
+	private static Path modsDirectory(Path gameDirectory) {
+		return gameDirectory.resolve(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 	}
 
 	/**
@@ -311,23 +307,14 @@ public class SelfUpdater {
 	public static InstallOutcome installModVersion(ModrinthAPI automodpack) {
 		Path gameDirectory = GameDirectory.current();
 		DataRootResolver.Location dataLocation = DataRootResolver.resolve(gameDirectory);
-		try {
-			SharedObjectOwnership.publish(dataLocation, SELF_UPDATE_OWNER, Set.of(automodpack.SHA1Hash()));
-			Path modsDirectory = gameDirectory.resolve(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
+		try (SharedObjectOwnership.Lease lease = SharedObjectOwnership
+				.acquireLease(dataLocation, Set.of(automodpack.SHA1Hash()))) {
 			Path currentJar = Environment.current().thisModJar().toAbsolutePath().normalize();
-			if (!currentJar.getParent().equals(modsDirectory)) {
-				throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
-			}
-			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
+			Path targetJar = modsDirectory(gameDirectory).resolve(Path.of(automodpack.fileName()).getFileName());
 			String currentHash = FileIntegrity.identityHash(currentJar, null);
 			if (currentHash == null || !Files.isRegularFile(currentJar)) {
 				throw new IllegalStateException("Loaded AutoModpack JAR cannot be verified");
 			}
-			SelfUpdateSwap.requireNoConflictingPending(
-					gameDirectory, LogicalPath.normalize(gameDirectory.relativize(currentJar).toString()),
-					LogicalPath.normalize(gameDirectory.relativize(targetJar).toString()), automodpack.SHA1Hash(),
-					automodpack.fileSize(), currentHash);
-
 			Identity identity = Identity.of(dataLocation.root());
 			DownloadManager downloadManager = new DownloadManager(
 					automodpack.fileSize(), dataLocation, dataLocation.stagingDirectory(),
@@ -356,12 +343,6 @@ public class SelfUpdater {
 					currentHash);
 		} catch (Exception e) {
 			return new InstallOutcome.Failed(e);
-		} finally {
-			try {
-				SharedObjectOwnership.publish(dataLocation, SELF_UPDATE_OWNER, Set.of());
-			} catch (IOException e) {
-				LOGGER.warn("Could not release the self-update CAS pin; the next startup will refresh it", e);
-			}
 		}
 	}
 }
