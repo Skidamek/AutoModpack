@@ -273,9 +273,12 @@ public final class ModpackApply implements AutoCloseable {
 	/** The one attach exit: clears the pack's detach flag and re-links its projection files. */
 	public static void attach(ClientStorage storage, String modpackId) throws IOException {
 		storage.apply(() -> {
+			boolean wasDetached = storage.isDetached(modpackId);
 			storage.setDetached(modpackId, false);
 			new ProjectionOwnership(storage).reconcile();
-			LOGGER.info("Modpack {} is attached again: syncing to the server's current generation", modpackId);
+			if (wasDetached) {
+				LOGGER.info("Modpack {} is attached again: syncing to the server's current generation", modpackId);
+			}
 			return null;
 		});
 	}

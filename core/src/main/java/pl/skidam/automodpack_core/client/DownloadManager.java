@@ -780,7 +780,14 @@ public class DownloadManager implements DownloadView {
 	/** Charges the task as failed without touching the join permit: a flush failure already holds the permit it would release. */
 	private void recordGiveUp(QueuedDownload task) {
 		failedFiles.incrementAndGet();
-		LOGGER.error("Permanently failed to download {} ({})", task.name, task.lastFailureCategory);
+		String browserPage = task.lastFailureCategory == FailureCategory.REMOTE_SOURCE
+				? metadataFetcher.manualDownloadUrlFor(task.sha1)
+				: null;
+		if (browserPage == null) {
+			LOGGER.error("Permanently failed to download {} ({})", task.name, task.lastFailureCategory);
+		} else {
+			LOGGER.info("{} can only be downloaded in a browser: {}", task.name, browserPage);
+		}
 		ObjectBatch.deletePartial(task);
 		task.failureCallback.accept(task.lastFailureCategory);
 	}
