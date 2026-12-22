@@ -414,7 +414,7 @@ def _client_generations(client, generations: int) -> list[int]:
 
 @scenario(
     "retention-prune-rollback",
-    description="With no days to keep, a server deletes the oldest of six generations right after the publish, and a client once its timeline forgets older snapshots, while a retained rollback applies and Clean up keeps only the active and the newest version",
+    description="With no days to keep, a server deletes the oldest of six generations right after the publish, while a client rolls back to an older one and Clean up keeps only the active and the newest version",
     groups=("characterize",),
 )
 def retention_prune_rollback(case: TestCase) -> None:
@@ -463,62 +463,21 @@ def retention_prune_rollback(case: TestCase) -> None:
         kept = [generation for generation in range(1, generations + 1) if _server_object(case, f"gen-{generation}\n").is_file()]
         assert kept == list(range(2, generations + 1)), f"the server kept the files of generations {kept}"
 
-    with case.step("forget the snapshots before generation 4, which frees the generations only they needed"):
+    with case.step("roll back to generation 4 from pack history"):
         assert bridge.state().get("screenName") == "TitleScreen"
-        for generation in range(1, generations + 1):
-            assert client.game_file_exists(_object_rel(f"gen-{generation}\n")), f"generation {generation} object was not kept before pruning"
         _to_installed_modpacks(bridge)
-        bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
-        bridge.wait_screen("StateHistoryScreen", timeout=30.0)
-        bridge.wait_until(
-            lambda g: len(select_elements(g, Selector(role="other", text="updated"))) >= generations - 1,
-            timeout=30.0,
-            desc="the timeline lists every applied generation",
-        )
-        bridge.click(Selector(role="other", text="updated", index=2), timeout=15.0)
-        bridge.click(Selector(role="button", text="Forget older", enabled=True), timeout=15.0)
-        bridge.click(Selector(role="button", text="Click again to forget older snapshots", enabled=True), timeout=15.0)
-        deadline = time.monotonic() + 60.0
-        while _client_generations(client, generations) != [4, 5, 6]:
-            assert time.monotonic() < deadline, f"the client kept the files of generations {_client_generations(client, generations)}"
-            time.sleep(0.1)
-
-    with case.step("assert generation 1 is no longer offered and roll back to retained generation 4"):
-        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
-        bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
         bridge.click(Selector(role="other", text=_pack_address(case)), timeout=15.0)
         bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
         bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True), timeout=15.0)
         bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
-        bridge.wait_until(
-            lambda g: any("gen-1" in str(e.get("text") or "") for e in g.get("other") or ())
-            and any("gen-4" in str(e.get("text") or "") for e in g.get("other") or ()),
-            timeout=20.0,
-            desc="both the pruned and retained generations are listed",
-        )
-        rows = [str(e.get("text") or "") for e in bridge.gui().get("other") or ()]
-        pruned_row = next(text for text in rows if "gen-1" in text)
-        retained_row = next(text for text in rows if "gen-4" in text)
-        assert "Not kept on this computer" in pruned_row, f"the pruned generation must be marked not restorable: {pruned_row}"
-        assert "You had this" not in pruned_row, f"the pruned generation must not be offered a rollback: {pruned_row}"
-        assert "You had this" in retained_row, f"generation 4 must be offered a rollback: {retained_row}"
-        bridge.click(Selector(role="other", text="gen-1"), timeout=15.0)
-        bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
-        assert not select_elements(
-            bridge.gui(), Selector(role="button", key="automodpack.history.restore")
-        ), "the pruned generation still offered a restore button"
-        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
-        bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
         bridge.click(Selector(role="other", text="gen-4"), timeout=15.0)
         bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
-        restore = Selector(role="button", key="automodpack.history.restore", enabled=True)
-        bridge.click(restore, timeout=15.0)
+        bridge.click(Selector(role="button", key="automodpack.history.restore", enabled=True), timeout=15.0)
         bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
         bridge.click(Selector(role="button", key="automodpack.update.rollbackApply", enabled=True), timeout=15.0)
         wait_for_client_file(client, marker_rel, expected_text="gen-4\n", timeout=120.0)
         wait_for_client_file(client, active_marker_rel, expected_text="gen-4\n", timeout=30.0)
         wait_for_update_journal_settled(client, stable_seconds=0.5)
-        assert _client_generations(client, generations) == [4, 5, 6], "the rollback brought back a pruned generation"
         client.stop(force=False)
 
     with case.step("clean up keeps the active and the newest generation, and pack history still offers the newest"):
@@ -543,6 +502,11 @@ def retention_prune_rollback(case: TestCase) -> None:
         )
         offered = [generation for generation in range(1, generations + 1) if any(f"gen-{generation}" in row and "You had this" in row for row in rows)]
         assert offered == [6], f"pack history offers generations {offered}: {rows}"
+        forgotten = next(row for row in rows if "gen-1" in row)
+        assert "Not kept on this computer" in forgotten, f"the forgotten generation must be marked not restorable: {forgotten}"
+        bridge.click(Selector(role="other", text="gen-1"), timeout=15.0)
+        bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+        assert not select_elements(bridge.gui(), Selector(role="button", key="automodpack.history.restore")), "the forgotten generation still offered a restore button"
         client.stop(force=False)
 
 

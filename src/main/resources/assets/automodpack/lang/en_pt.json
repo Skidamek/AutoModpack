@@ -326,8 +326,6 @@
   "automodpack.stateHistory.restoreNotKept": "This snapshot's files be no longer kept on this ship.",
   "automodpack.stateHistory.restoreUpdatePending": "A modpack update still be pendin'. Finish it or restart th' game before changin' th' timeline.",
   "automodpack.stateHistory.previewTitle": "Bring back a bygone state",
-  "automodpack.stateHistory.forgetOlder": "Ferget older",
-  "automodpack.stateHistory.forgetArmed": "Click again to ferget older snapshots",
   "automodpack.stateHistory.files": "Files",
   "automodpack.stateHistory.restoredTo": "Put th' file back to its original path.",
   "automodpack.stateHistory.savedTo": "Stashed a copy in th' recovered folder.",

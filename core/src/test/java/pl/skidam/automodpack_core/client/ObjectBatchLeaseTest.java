@@ -79,11 +79,6 @@ class ObjectBatchLeaseTest {
 			assertEquals(0, pruned.collection().deletedObjectCount(), "autoPrune must keep the batch's leased object");
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
-			StateHistory.forgetOlderThan(storage, ClientStateJournal.open(storage).head().seq());
-			assertTrue(
-					Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS),
-					"forgetOlderThan must keep the batch's leased object");
-
 			assertEquals(
 					0, StateHistory.cleanUp(storage).deletedObjectCount(),
 					"Clean up must keep the batch's leased object");

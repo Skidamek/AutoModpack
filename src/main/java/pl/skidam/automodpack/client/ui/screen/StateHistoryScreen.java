@@ -42,7 +42,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 /**
  * Instance timeline: the states this computer lived. Each state is one row, however often the player went back to it;
  * rows name the pack and the change that made the state, and open the shared file browser. Restore checkouts the whole
- * tree. Forget drops older snapshots.
+ * tree.
  */
 public final class StateHistoryScreen extends WorkspaceScreen {
 	private static final int STORAGE_BAR_TOP = PAGE_TOP;
@@ -53,7 +53,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	/** The destructive actions this screen puts behind the shared two-click confirmation. */
 	private enum Step {
-		FORGET, CLEAN_UP
+		CLEAN_UP
 	}
 
 	/** One visible row: a state, and the change the snapshot that made it came before. */
@@ -73,7 +73,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private Long selectedSeq;
 	private AbstractWidget restoreButton;
 	private AbstractWidget filesButton;
-	private AbstractWidget forgetButton;
 	private boolean loading = true;
 	private boolean autoPrune;
 	private int autoPruneDays;
@@ -123,12 +122,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				VersionedText.text("automodpack.stateHistory.restore"), press -> previewRestore());
 		ActionDefinition filesAction = optionalAction(
 				VersionedText.text("automodpack.stateHistory.files"), press -> openFiles(selectedView(), this));
-		ActionDefinition forget = optionalAction(
-				VersionedText.text(
-						isArmed(Step.FORGET) ? "automodpack.stateHistory.forgetArmed"
-								: "automodpack.stateHistory.forgetOlder"),
-				press -> forgetOlder());
-		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.FOOTER, backAction(), restore, filesAction, forget)};
+		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.FOOTER, backAction(), restore, filesAction)};
 		this.detailsTop = railTop(rail) - DETAILS_HEIGHT - 4;
 		List<RowListWidget.Row> listRows = new ArrayList<>(rows.size());
 		int selectedIndex = -1;
@@ -143,7 +137,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		List<AbstractWidget> footer = rail(rail);
 		this.restoreButton = footer.get(1);
 		this.filesButton = footer.get(2);
-		this.forgetButton = footer.get(3);
 		updateTimelineButtons();
 	}
 
@@ -193,8 +186,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		boolean timelineLocked = restorability == StateHistory.Restorability.UPDATE_PENDING;
 		restoreButton.active = selected != null && restorability == StateHistory.Restorability.READY && !isBusy();
 		filesButton.active = selected != null && !isBusy() && !timelineLocked;
-		forgetButton.active = selected != null && !isBusy() && !timelineLocked
-				&& newestSeq() != selected.snapshot().seq();
 		MutableComponent restoreTooltip;
 		if (selected == null) {
 			restoreTooltip = VersionedText.text("automodpack.stateHistory.restorePickFirst");
@@ -265,7 +256,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 						String breakdown = breakdown(diffs);
 						if (!breakdown.isEmpty()) summary += " (" + breakdown + ")";
 					}
-		if (row.state().returned()) {
+		if (row.state().latest() != row.state().origin()) {
 			date += " · " + VersionedText
 					.str("automodpack.stateHistory.backTo", UiFormat.formatInstant(row.origin().createdAt()));
 		}
@@ -410,18 +401,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 							load = null;
 							controller.restoreState(entry.snapshot(), () -> ScreenImpl.setScreen(this));
 						}));
-	}
-
-	private void forgetOlder() {
-		StateHistory.SnapshotView entry = selectedView();
-		if (entry == null || isBusy() || views == null || newestSeq() == entry.snapshot().seq()) return;
-		if (entry.restorability() == StateHistory.Restorability.UPDATE_PENDING) return;
-		if (!confirm(Step.FORGET)) {
-			rebuild();
-			return;
-		}
-		beginWork();
-		controller.forgetOlderThan(entry.snapshot().seq(), this::refreshAfterMutation);
 	}
 
 	/** Opens the shared browser for this snapshot's changes, with restore and save copy for the player's own files. */
@@ -578,11 +557,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private void select(int index) {
 		if (index < 0 || index >= rows.size()) return;
 		selectedSeq = rows.get(index).view().snapshot().seq();
-		if (isArmed(Step.FORGET)) {
-			disarm();
-			super.rebuild();
-			return;
-		}
 		updateTimelineButtons();
 	}
 
@@ -600,10 +574,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			if (view.snapshot().seq() == selectedSeq) return view;
 		}
 		return null;
-	}
-
-	private long newestSeq() {
-		return rows.isEmpty() ? -1 : rows.get(0).view().snapshot().seq();
 	}
 
 	private String packName(String modpackId) {

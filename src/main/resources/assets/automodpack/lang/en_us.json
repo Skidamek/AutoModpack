@@ -329,8 +329,6 @@
   "automodpack.stateHistory.restoreNotKept": "This snapshot's files are no longer kept on this computer.",
   "automodpack.stateHistory.restoreUpdatePending": "A modpack update is still pending. Finish it or restart the game before changing the timeline.",
   "automodpack.stateHistory.previewTitle": "Restore an earlier state",
-  "automodpack.stateHistory.forgetOlder": "Forget older",
-  "automodpack.stateHistory.forgetArmed": "Click again to forget older snapshots",
   "automodpack.stateHistory.files": "Files",
   "automodpack.stateHistory.restoredTo": "Restored the file to its original path.",
   "automodpack.stateHistory.savedTo": "Saved a copy to the recovered folder.",

@@ -350,8 +350,6 @@
   "automodpack.stateHistory.restoreNotKept": "Файлы этого снимка больше не хранятся на этом компьютере.",
   "automodpack.stateHistory.restoreUpdatePending": "Обновление модпака всё ещё ожидает завершения. Заверши его или перезапусти игру перед изменением хронологии.",
   "automodpack.stateHistory.previewTitle": "Вернуть прежнее состояние",
-  "automodpack.stateHistory.forgetOlder": "Забыть старые",
-  "automodpack.stateHistory.forgetArmed": "Нажмите ещё раз, чтобы забыть старые снимки",
   "automodpack.stateHistory.files": "Файлы",
   "automodpack.stateHistory.restoredTo": "Файл возвращён на исходный путь.",
   "automodpack.stateHistory.savedTo": "Копия сохранена в папку automodpack/recovered.",

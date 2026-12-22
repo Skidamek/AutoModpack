@@ -359,11 +359,6 @@ final class InstalledModpackController {
 		});
 	}
 
-	void forgetOlderThan(long seq, Runnable released) {
-		storageWork(
-				"automodpack.error.storage", FailureCategory.STORAGE, released, () -> workspace.forgetOlderThan(seq));
-	}
-
 	void deactivate(InstalledPacks.Pack pack, Runnable released, Runnable completed) {
 		removeActive(pack, true, released, completed);
 	}

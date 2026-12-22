@@ -8,17 +8,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
@@ -72,12 +73,14 @@ public final class StateHistory {
 
 	/**
 	 * One timeline entry with everything a restore decision needs: what the entry changed, what restoring it would
-	 * change now, how many of its objects are still on disk, and how large its tree is. {@code syncOff} is set when the
-	 * entry is the active state of a detached pack.
+	 * change now, how many of its objects are still on disk, and how large its tree is. {@code unchanged} says the
+	 * instance was exactly the same at the entry before it. {@code syncOff} is set when the entry is the active state of
+	 * a detached pack.
 	 */
 	public record SnapshotView(
 			Snapshot snapshot,
 			List<FileDiff> diffs,
+			boolean unchanged,
 			Restorability restorability,
 			List<FileDiff> restoreDiff,
 			long missingObjects,
@@ -106,15 +109,10 @@ public final class StateHistory {
 	}
 
 	/**
-	 * One state the timeline shows, however often the player went back to it: {@code latest} is the newest snapshot of it,
-	 * and {@code origin} the newest one whose event made it. A restore or rollback made nothing new, so it borrows the
-	 * event it returned to.
+	 * One state the timeline shows, however often the player went back to it: {@code origin} is the snapshot that made it
+	 * and {@code latest} the newest one of it.
 	 */
-	public record TimelineState(SnapshotView latest, SnapshotView origin) {
-		public boolean returned() {
-			return latest != origin;
-		}
-	}
+	public record TimelineState(SnapshotView latest, SnapshotView origin) {}
 
 	public record CheckoutResult(ChangeSet changes, RestartDemand restartDemand, Set<String> handledPaths) {
 		public CheckoutResult {
@@ -141,20 +139,20 @@ public final class StateHistory {
 		Set<Key> extra = new TreeSet<>(Key.ORDER);
 		for (Snapshot snapshot : entries) extra.addAll(snapshot.tree().keys());
 		InstanceTree live = InstanceTree.observe(storage, extra);
+		Set<Key> touchedMods = modsPacksTouched(entries);
 		Map<String, Set<String>> packVersions = packVersions(storage);
 		boolean updatePending = UpdateCommit.transactionPending(storage);
 		ActivePointerView active = storage.activePointer();
 		// Exactly one entry is Current: the newest one whose tree still matches the running instance.
 		int current = -1;
 		for (int index = entries.size() - 1; index >= 0; index--) {
-			if (live.sameRestorableState(entries.get(index).tree())) {
+			if (live.sameRestorableState(against(entries.get(index), live, touchedMods))) {
 				current = index;
 				break;
 			}
 		}
 		List<SnapshotView> views = new ArrayList<>(entries.size());
 		Map<String, Boolean> objectKept = new HashMap<>();
-		InstanceTree parent = null;
 		for (int index = 0; index < entries.size(); index++) {
 			Snapshot snapshot = entries.get(index);
 			InstanceTree tree = snapshot.tree();
@@ -172,37 +170,60 @@ public final class StateHistory {
 			Restorability restorability = restorabilityOf(index, current, updatePending, missingObjects);
 			boolean syncOff = restorability == Restorability.CURRENT && active != null && active.detached()
 					&& Objects.equals(active.modpackId(), snapshot.modpackId());
+			InstanceTree parent = index == 0 ? null : against(entries.get(index - 1), tree, touchedMods);
 			views.add(
 					new SnapshotView(
-							snapshot, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL), restorability,
-							diff(live, tree, packVersions, false), missingObjects, treeBytes, syncOff));
-			parent = tree;
+							snapshot, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
+							parent != null && tree.sameRestorableState(parent), restorability,
+							diff(live, against(snapshot, live, touchedMods), packVersions, false), missingObjects,
+							treeBytes, syncOff));
 		}
 		return List.copyOf(views);
-
 	}
 
-	/** Every distinct state in {@code views}, the one lived last first. */
+	/** Every distinct state in {@code views}, newest first by when it was first reached, so going back never moves one. */
 	public static List<TimelineState> states(List<SnapshotView> views) {
-		Map<InstanceTree.StateKey, TimelineState> states = new LinkedHashMap<>();
-		for (int index = views.size() - 1; index >= 0; index--) {
-			SnapshotView view = views.get(index);
-			states.merge(
-					view.tree().stateKey(), new TimelineState(view, view),
-					(known, older) -> originRank(view) > originRank(known.origin())
-							? new TimelineState(known.latest(), view)
-							: known);
+		List<TimelineState> states = new ArrayList<>();
+		Map<InstanceTree.StateKey, Integer> known = new HashMap<>();
+		int state = -1;
+		for (SnapshotView view : views) {
+			InstanceTree.StateKey key = view.tree().stateKey();
+			if (!view.unchanged()) state = known.getOrDefault(key, states.size());
+			if (state == states.size()) {
+				states.add(new TimelineState(view, view));
+			} else {
+				states.set(state, new TimelineState(view, states.get(state).origin()));
+			}
+			known.putIfAbsent(key, state);
 		}
-		return List.copyOf(states.values());
+		Collections.reverse(states);
+		return List.copyOf(states);
 	}
 
-	/** How well a snapshot's kind says where its state came from. */
-	private static int originRank(SnapshotView view) {
-		return switch (view.snapshot().kind()) {
-			case RESTORE, ROLLBACK -> 0;
-			case LIVE -> 1;
-			case INSTALL, UPDATE, REMOVAL, DEACTIVATION, REPAIR, FILE_RESTORE, SYNC_BACK -> 2;
-		};
+	/** Every mods folder jar a snapshot that recorded only those names: the ones a pack touched before 5.0.0-rc.11. */
+	private static Set<Key> modsPacksTouched(List<Snapshot> entries) {
+		Set<Key> touched = new HashSet<>();
+		for (Snapshot snapshot : entries) {
+			if (snapshot.modsFolder()) continue;
+			for (TrackedFile file : snapshot.tree().files()) {
+				if (InstanceTree.inModsFolder(file)) touched.add(file.key());
+			}
+		}
+		return touched;
+	}
+
+	/**
+	 * {@code snapshot}'s tree as {@code other} can be compared with it. A snapshot that did not record the mods folder says
+	 * nothing about the jars no pack touched, so it takes the ones {@code other} has: unknown is never shown as removed.
+	 */
+	private static InstanceTree against(Snapshot snapshot, InstanceTree other, Set<Key> touchedMods) {
+		InstanceTree tree = snapshot.tree();
+		if (snapshot.modsFolder()) return tree;
+		List<TrackedFile> files = new ArrayList<>(tree.files());
+		for (TrackedFile file : other.files()) {
+			if (InstanceTree.inModsFolder(file) && !touchedMods.contains(file.key())) files.add(file);
+		}
+		return files.size() == tree.files().size() ? tree : InstanceTree.of(tree.identity(), files);
 	}
 
 	private static Restorability restorabilityOf(int index, int current, boolean updatePending, long missingObjects) {
@@ -391,6 +412,36 @@ public final class StateHistory {
 	}
 
 	/**
+	 * Records the instance as it is now, so the timeline always has the state the player is in. An empty timeline stays
+	 * empty: a player who never installed a pack has nothing to go back to and pays nothing.
+	 */
+	public static void recordNow(ClientStorage storage) throws IOException {
+		if (ClientStateJournal.open(storage).entries().isEmpty() || UpdateCommit.transactionPending(storage)) return;
+		snapshotIfDirty(storage, Set.of(), Kind.LIVE, activeModpackId(storage), "now-" + UUID.randomUUID());
+	}
+
+	/**
+	 * {@link #recordNow} when the player added, removed or replaced a mod since the last snapshot. Only the mods folder
+	 * is looked at: the game rewrites its settings every session, and a row for each would bury the player's own changes.
+	 */
+	public static void recordModsFolder(ClientStorage storage) throws IOException {
+		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+		if (entries.isEmpty()) return;
+		Snapshot head = entries.get(entries.size() - 1);
+		Set<TrackedFile> recorded = new HashSet<>();
+		for (TrackedFile file : head.tree().files()) {
+			if (InstanceTree.inModsFolder(file)) recorded.add(file);
+		}
+		if (head.modsFolder() && recorded.equals(Set.copyOf(InstanceTree.observeModsFolder(storage)))) return;
+		recordNow(storage);
+	}
+
+	private static String activeModpackId(ClientStorage storage) throws IOException {
+		ActivePointerView active = storage.activePointer();
+		return active == null ? "" : active.modpackId();
+	}
+
+	/**
 	 * Records the state a finished apply produced: projection rows answer from the plan's verified final state, so the
 	 * timeline checkpoint never re-reads pack content the publication just proved. Non-projection keys observe the
 	 * worktree exactly like any other row.
@@ -455,20 +506,21 @@ public final class StateHistory {
 
 	public static UpdateTransaction buildRestoreTransaction(ClientStorage storage, long seq) throws IOException {
 		FileCache cache = storage.identity().files;
-		Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
+		ClientStateJournal journal = ClientStateJournal.open(storage);
+		Snapshot snapshot = journal.require(seq);
 		InstanceTree target = snapshot.tree();
 		if (!blobsPresent(storage, target, cache)) {
 			throw new IOException("Instance snapshot " + seq + " is missing file data on this computer");
 		}
 		InstanceTree live = InstanceTree.observe(storage, target.keys());
+		InstanceTree restored = against(snapshot, live, modsPacksTouched(journal.entries()));
 		Map<Key, TrackedFile> liveMap = filesByKey(live);
-		Set<Key> targetKeys = new HashSet<>();
+		Map<Key, TrackedFile> restoredMap = filesByKey(restored);
 		List<FileEdit> files = new ArrayList<>();
 		for (TrackedFile file : target.instanceFiles()) {
 			if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.path()))) {
 				continue;
 			}
-			targetKeys.add(file.key());
 			TrackedFile current = liveMap.get(file.key());
 			Content before = current == null ? null : new Content(current.sha1(), current.size());
 			files.add(
@@ -477,7 +529,7 @@ public final class StateHistory {
 							null, null));
 		}
 		for (TrackedFile file : live.instanceFiles()) {
-			if (file.root() == Root.PROJECTION || targetKeys.contains(file.key())) continue;
+			if (file.root() == Root.PROJECTION || restoredMap.containsKey(file.key())) continue;
 			if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.path()))) {
 				continue;
 			}
@@ -489,8 +541,8 @@ public final class StateHistory {
 		files.sort(
 				Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
 						.thenComparing(FileEdit::relativePath));
-		UpdatePlan plan = UpdatePlan
-				.forTimelineRestore(target.identity().activeModpackId(), files, Set.of(), changesBetween(live, target));
+		UpdatePlan plan = UpdatePlan.forTimelineRestore(
+				target.identity().activeModpackId(), files, Set.of(), changesBetween(live, restored));
 		LauncherVersionSwapper.Versions targetVersions = target.identity().launcherVersions();
 		if (targetVersions != null && targetVersions.loader() != null && targetVersions.loaderVersion() != null
 				&& targetVersions.mcVersion() != null) {
@@ -507,19 +559,6 @@ public final class StateHistory {
 
 	}
 
-	/**
-	 * Forgets every snapshot older than {@code seq} and every pack version only those needed, whatever auto-prune would
-	 * keep: the player asked for exactly this.
-	 */
-	public static ClientObjectStore.PruneResult forgetOlderThan(ClientStorage storage, long seq) throws IOException {
-		return trim(storage, () -> HistoryTrim.before(storage, seq));
-	}
-
-	/** Keeps the instance as it is now and forgets the whole history before it. */
-	public static ClientObjectStore.PruneResult cleanUp(ClientStorage storage) throws IOException {
-		return trim(storage, () -> HistoryTrim.beforeNewest(storage));
-	}
-
 	/** The bytes {@link #cleanUp} would free now. */
 	public static long cleanUpBytes(ClientStorage storage) throws IOException {
 		ExpectedSizes roots = ClientStorageMutation
@@ -527,15 +566,14 @@ public final class StateHistory {
 		return CasCollector.freeableBytes(storage, roots);
 	}
 
-	private static ClientObjectStore.PruneResult trim(
-			ClientStorage storage,
-			ClientStorageMutation.Operation<HistoryTrim> decision) throws IOException {
+	/** Keeps the instance as it is now and forgets the whole history before it. */
+	public static ClientObjectStore.PruneResult cleanUp(ClientStorage storage) throws IOException {
 		return storage.apply(() -> {
 			ClientStorageMutation.run(storage, () -> {
 				UpdateCommit.requireNoTransactionPending(
 						storage,
 						"A modpack update is still pending; finish it or restart the game before changing the instance timeline");
-				return decision.run().apply();
+				return HistoryTrim.beforeNewest(storage).apply();
 			});
 			return ClientObjectStore.pruneUnreachableObjects(storage);
 		});
@@ -612,8 +650,8 @@ public final class StateHistory {
 	 * The player's own game-directory bytes under every {@code leaving} path the pack layer holds now: for each path, its row
 	 * in the newest snapshot before the run of snapshots in which the pack layer held it, whichever packs those were, so bytes
 	 * an earlier pack put there are never mistaken for the player's and a pack removed and reinstalled measures from the
-	 * reinstall. Missing path means a pack created it. A path the pack layer held in every snapshot answers from what the
-	 * oldest one remembers of the forgotten ones. An older spelling counts as the path when the filesystem resolves both to
+	 * reinstall. Missing path means a pack created it. At a snapshot whose predecessors are forgotten, every path still
+	 * held answers from what it remembers of them. An older spelling counts as the path when the filesystem resolves both to
 	 * the one file there now, as after a case-only rename on a folding disk. The walk ends once every path is resolved.
 	 */
 	public static Map<String, TrackedFile> priorGameDir(ClientStorage storage, Predicate<String> leaving)
@@ -635,10 +673,12 @@ public final class StateHistory {
 		Set<String> keys = new HashSet<>();
 		for (String path : held) keys.add(folded.computeIfAbsent(path, PathFold::key));
 		Map<String, TrackedFile> files = new TreeMap<>();
-		for (int index = entries.size() - 2; index >= 0 && !held.isEmpty(); index--) {
+		for (int index = entries.size() - 1; index >= 0 && !held.isEmpty(); index--) {
+			List<TrackedFile> replaced = entries.get(index).replaced();
+			if (replaced == null && index == 0) break;
 			Map<String, List<TrackedFile>> holding = new HashMap<>();
 			Map<String, List<TrackedFile>> game = new HashMap<>();
-			for (TrackedFile file : entries.get(index).tree().files()) {
+			for (TrackedFile file : replaced == null ? entries.get(index - 1).tree().files() : replaced) {
 				if (file.root() != Root.PROJECTION && file.root() != Root.GAME_DIR) continue;
 				String key = folded.computeIfAbsent(file.path(), PathFold::key);
 				if (keys.contains(key)) {
@@ -651,16 +691,6 @@ public final class StateHistory {
 				if (spelledAs(storage, path, holding.get(folded.get(path))) != null) continue;
 				released.remove();
 				TrackedFile prior = spelledAs(storage, path, game.get(folded.get(path)));
-				if (prior != null) files.put(path, prior);
-			}
-		}
-		if (!held.isEmpty()) {
-			Map<String, List<TrackedFile>> replaced = new HashMap<>();
-			for (TrackedFile file : entries.get(0).replaced()) {
-				replaced.computeIfAbsent(PathFold.key(file.path()), ignored -> new ArrayList<>()).add(file);
-			}
-			for (String path : held) {
-				TrackedFile prior = spelledAs(storage, path, replaced.get(folded.get(path)));
 				if (prior != null) files.put(path, prior);
 			}
 		}

@@ -75,9 +75,10 @@ public final class ClientStateJournal {
 	}
 
 	/**
-	 * One state of the instance. {@code replaced} is what the player had at each path this snapshot's pack layer holds,
-	 * from snapshots that are forgotten now. Only the oldest snapshot carries it: removing the pack gives those files
-	 * back, so forgetting history must not forget them.
+	 * One state of the instance. {@code modsFolder} says the tree holds every mod in the mods folder; older versions
+	 * recorded only the ones a pack touched. {@code replaced} is what the player had at each path this snapshot's pack
+	 * layer holds, from the snapshots before it that are forgotten now, and null when none are: removing the pack gives
+	 * those files back, so forgetting history must not forget them.
 	 */
 	public record Snapshot(
 			long seq,
@@ -86,10 +87,11 @@ public final class ClientStateJournal {
 			String transactionId,
 			Instant createdAt,
 			InstanceTree tree,
+			boolean modsFolder,
 			List<TrackedFile> replaced) {
 		public Snapshot(long seq, Kind kind, String modpackId, String transactionId, Instant createdAt,
 				InstanceTree tree) {
-			this(seq, kind, modpackId, transactionId, createdAt, tree, List.of());
+			this(seq, kind, modpackId, transactionId, createdAt, tree, true, null);
 		}
 
 		public Snapshot {
@@ -101,11 +103,11 @@ public final class ClientStateJournal {
 			}
 			createdAt = Objects.requireNonNull(createdAt, "createdAt");
 			Objects.requireNonNull(tree, "tree");
-			replaced = List.copyOf(replaced);
+			replaced = replaced == null ? null : List.copyOf(replaced);
 		}
 
 		Snapshot replacing(Collection<TrackedFile> files) {
-			return new Snapshot(seq, kind, modpackId, transactionId, createdAt, tree, List.copyOf(files));
+			return new Snapshot(seq, kind, modpackId, transactionId, createdAt, tree, modsFolder, List.copyOf(files));
 		}
 
 		/** The tree hash this snapshot records: the hash of the tree itself, proven when the line is folded. */
@@ -239,7 +241,8 @@ public final class ClientStateJournal {
 					InstanceTree.recorded(
 							fields.tree, fields.delta ? previous.tree().files() : List.of(),
 							fields.delta ? fields.removed : List.of(), fields.treeSha1, proven),
-					fields.replaced == null ? List.of() : fields.replaced.stream().map(InstanceTree::tracked).toList());
+					fields.modsFolder,
+					fields.replaced == null ? null : fields.replaced.stream().map(InstanceTree::tracked).toList());
 			if (!proven) {
 				if (PROVEN.size() >= MAX_PROVEN) PROVEN.clear();
 				PROVEN.add(proof);
@@ -274,11 +277,10 @@ public final class ClientStateJournal {
 		fields.modpackId = entry.modpackId();
 		fields.transactionId = entry.transactionId();
 		fields.createdAt = entry.createdAt().toString();
+		fields.modsFolder = entry.modsFolder();
+		if (entry.replaced() != null) fields.replaced = entry.replaced().stream().map(InstanceTree::fields).toList();
 		if (parent == null) {
 			fields.tree = entry.tree().toFields();
-			if (!entry.replaced().isEmpty()) {
-				fields.replaced = entry.replaced().stream().map(InstanceTree::fields).toList();
-			}
 			return fields;
 		}
 		Map<Key, TrackedFile> before = new HashMap<>();
@@ -418,7 +420,7 @@ public final class ClientStateJournal {
 				InstanceTree tree = InstanceTree.readRc7(storage, fields.treeSha1);
 				snapshot = new Snapshot(
 						fields.seq, Fold.kind(fields.kind), fields.modpackId, fields.transactionId,
-						Fold.instant(fields.createdAt), tree);
+						Fold.instant(fields.createdAt), tree, false, null);
 			} catch (InstanceTree.UnusableTreeException | IllegalArgumentException e) {
 				unusable.add(fields.seq + " (" + e.getMessage() + ")");
 				return;
@@ -537,6 +539,7 @@ public final class ClientStateJournal {
 		Map<String, Long> pinned = new HashMap<>();
 		for (Snapshot snapshot : snapshots) {
 			for (TrackedFile file : snapshot.tree().files()) pin(file, pinned, retained);
+			if (snapshot.replaced() == null) continue;
 			for (TrackedFile file : snapshot.replaced()) pin(file, pinned, retained);
 		}
 	}

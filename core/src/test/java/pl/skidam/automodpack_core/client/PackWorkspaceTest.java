@@ -205,7 +205,7 @@ class PackWorkspaceTest {
 	}
 
 	@Test
-	void stateViewsReadTheTimelineAndForgetOlderPrunesIt() throws Exception {
+	void stateViewsReadTheTimelineAndCleanUpKeepsTheNewest() throws Exception {
 		snapshot("one");
 		snapshot("two");
 
@@ -217,7 +217,7 @@ class PackWorkspaceTest {
 				workspace.stateFileGates(List.of("mods/live.jar")).get("mods/live.jar"));
 
 		long newest = views.get(1).snapshot().seq();
-		workspace.forgetOlderThan(newest);
+		workspace.cleanUpStorage();
 
 		List<StateHistory.SnapshotView> kept = workspace.stateViews();
 		assertEquals(1, kept.size());

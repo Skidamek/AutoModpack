@@ -365,7 +365,9 @@ public final class PackWorkspace {
 
 	// ---- instance timeline and storage ----
 
+	/** The timeline, with the instance as it is now as its newest entry. */
 	public List<StateHistory.SnapshotView> stateViews() throws IOException {
+		StateHistory.recordNow(storage());
 		return StateHistory.views(storage());
 	}
 
@@ -391,10 +393,6 @@ public final class PackWorkspace {
 		notLoaded.removeAll(result.handledPaths());
 		SessionUpdateState.markNotLoaded(notLoaded);
 		return new RestoredState(result, changelogs);
-	}
-
-	public void forgetOlderThan(long seq) throws IOException {
-		StateHistory.forgetOlderThan(storage(), seq);
 	}
 
 	/** What the cache holds, and what Clean up would free. */

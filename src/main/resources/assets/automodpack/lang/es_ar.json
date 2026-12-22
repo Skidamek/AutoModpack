@@ -326,8 +326,6 @@
   "automodpack.stateHistory.restoreNotKept": "Los archivos de esta instantánea ya no se conservan en esta computadora.",
   "automodpack.stateHistory.restoreUpdatePending": "Todavía hay una actualización de modpack pendiente. Termínala o reiniciá el juego antes de cambiar la cronología.",
   "automodpack.stateHistory.previewTitle": "Restaurar un estado anterior",
-  "automodpack.stateHistory.forgetOlder": "Olvidar anteriores",
-  "automodpack.stateHistory.forgetArmed": "Hacé clic otra vez para olvidar instantáneas anteriores",
   "automodpack.stateHistory.files": "Archivos",
   "automodpack.stateHistory.restoredTo": "Archivo restaurado en su ruta original.",
   "automodpack.stateHistory.savedTo": "Copia guardada en la carpeta automodpack/recovered.",

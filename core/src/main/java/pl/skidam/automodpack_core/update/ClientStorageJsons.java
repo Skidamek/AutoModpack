@@ -157,7 +157,9 @@ public class ClientStorageJsons {
 		public InstanceTreeFields tree = null;
 		/** On a delta line, the rows the previous tree had and this one does not. */
 		public List<FileKeyFields> removed = List.of();
-		/** On the first line, the player's files that this snapshot's pack layer replaced in snapshots forgotten since. */
+		/** Whether the tree holds every mod of the mods folder; false in lines from before 5.0.0-rc.11. */
+		public boolean modsFolder = false;
+		/** On a line whose predecessors are forgotten, the player's files its pack layer replaced in them. */
 		public List<InstanceTreeFields.FileFields> replaced = null;
 	}
 

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -101,7 +102,7 @@ class StateJournalTest {
 	}
 
 	@Test
-	void dirtySnapshotThenAfterAndForgetPrefix() throws Exception {
+	void dirtySnapshotThenAfterAndCleanUp() throws Exception {
 		ClientStorage storage = storage();
 		Files.createDirectories(storage.modsDirectory());
 		byte[] bytes = "player-mod".getBytes(StandardCharsets.UTF_8);
@@ -120,7 +121,7 @@ class StateJournalTest {
 		StateHistory.snapshotIfDirty(
 				storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.UPDATE, "abc1234", "after");
 		assertEquals(2, ClientStateJournal.open(storage).entries().size());
-		StateHistory.forgetOlderThan(storage, ClientStateJournal.open(storage).entries().get(1).seq());
+		StateHistory.cleanUp(storage);
 		assertEquals(1, ClientStateJournal.open(storage).entries().size());
 		assertEquals(Kind.UPDATE, ClientStateJournal.open(storage).entries().get(0).kind());
 	}
@@ -147,7 +148,7 @@ class StateJournalTest {
 	}
 
 	@Test
-	void goingBackAndForthBetweenTwoStatesKeepsTwoRowsNamedAfterWhatMadeThem() throws Exception {
+	void goingBackAndForthBetweenTwoStatesMovesNoRow() throws Exception {
 		ClientStorage storage = storage();
 		Set<Key> extra = Set.of(new Key(Root.GAME_DIR, "", "mods/a.jar"));
 		writeTrackedObject(storage, "oldest");
@@ -161,17 +162,62 @@ class StateJournalTest {
 			StateHistory.checkout(storage, toBefore ? 2 : 3);
 			List<StateHistory.TimelineState> states = StateHistory.states(StateHistory.views(storage));
 			assertEquals(
-					toBefore ? List.of(Kind.LIVE, Kind.INSTALL, Kind.UPDATE)
-							: List.of(Kind.INSTALL, Kind.LIVE, Kind.UPDATE),
+					List.of(Kind.INSTALL, Kind.LIVE, Kind.UPDATE),
 					states.stream().map(state -> state.origin().snapshot().kind()).toList());
-			assertEquals(StateHistory.Restorability.CURRENT, states.get(0).latest().restorability());
-			assertTrue(states.get(0).returned());
+			assertEquals(StateHistory.Restorability.CURRENT, states.get(toBefore ? 1 : 0).latest().restorability());
 		}
 		Instant expired = Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(60);
 		assertEquals(0, StateHistory.autoPrune(storage, expired).prunedSnapshots());
 		writeTrackedObject(storage, "before");
 		StateHistory.snapshotIfDirty(storage, extra, Kind.REMOVAL, "abc1234", "txn-2");
-		assertEquals(Kind.REMOVAL, StateHistory.states(StateHistory.views(storage)).get(0).origin().snapshot().kind());
+		assertEquals(3, StateHistory.states(StateHistory.views(storage)).size());
+	}
+
+	/** A timeline from 5.0.0-rc.10 never says which mods the player had, so it must not claim they are new or delete them. */
+	@Test
+	void aTimelineFromBeforeModsWereRecordedLeavesTheUnrecordedOnesAlone() throws Exception {
+		ClientStorage storage = storage();
+		try (InputStream fixture = StateJournalTest.class.getResourceAsStream("journals/rc.10-timeline.jsonl")) {
+			Files.createDirectories(storage.stateHistoryJournalFile().getParent());
+			Files.write(storage.stateHistoryJournalFile(), fixture.readAllBytes());
+		}
+		Path own = storage.gamePath("mods/own.jar");
+		Files.createDirectories(own.getParent());
+		Files.writeString(own, "own", StandardCharsets.UTF_8);
+
+		StateHistory.recordModsFolder(storage);
+		StateHistory.recordModsFolder(storage);
+
+		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
+		assertEquals(6, views.size());
+		assertTrue(views.get(5).snapshot().modsFolder());
+		assertTrue(views.get(5).unchanged());
+		assertEquals(List.of(), views.get(0).restoreDiff());
+		List<StateHistory.TimelineState> states = StateHistory.states(views);
+		assertEquals(List.of(2L, 1L), states.stream().map(state -> state.origin().snapshot().seq()).toList());
+		assertEquals(StateHistory.Restorability.CURRENT, states.get(1).latest().restorability());
+
+		StateHistory.checkout(storage, 1);
+		assertEquals("own", Files.readString(own, StandardCharsets.UTF_8));
+
+		Files.writeString(storage.gamePath("mods/added.jar"), "added", StandardCharsets.UTF_8);
+		StateHistory.recordModsFolder(storage);
+		long added = ClientStateJournal.open(storage).head().seq();
+		assertEquals(3, StateHistory.states(StateHistory.views(storage)).size());
+		StateHistory.checkout(storage, 6);
+		assertFalse(Files.exists(storage.gamePath("mods/added.jar")));
+		StateHistory.checkout(storage, added);
+		assertEquals("added", Files.readString(storage.gamePath("mods/added.jar"), StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void anInstanceWithoutATimelineRecordsNothing() throws Exception {
+		ClientStorage storage = storage();
+		Files.createDirectories(storage.modsDirectory());
+		Files.writeString(storage.gamePath("mods/own.jar"), "own", StandardCharsets.UTF_8);
+		StateHistory.recordModsFolder(storage);
+		StateHistory.recordNow(storage);
+		assertTrue(ClientStateJournal.open(storage).entries().isEmpty());
 	}
 
 	private static void writeTrackedObject(ClientStorage storage, String content) throws IOException {
@@ -293,7 +339,7 @@ class StateJournalTest {
 		journal = ClientStateJournal.open(storage);
 		journal.append(removed, Kind.REMOVAL, document.manifest().modpackId(), "remove-again");
 		new PackLifecycle(storage).forgetModpack(document.manifest().modpackId());
-		StateHistory.forgetOlderThan(storage, ClientStateJournal.open(storage).head().seq());
+		StateHistory.cleanUp(storage);
 		assertFalse(Files.exists(storage.historyJournalFile(document.manifest().modpackId())));
 		assertFalse(Files.exists(storage.objectFile(hash)));
 		assertFalse(Files.exists(storage.objectFile(document.policySha1())));
@@ -623,7 +669,7 @@ class StateJournalTest {
 		IOException error = assertThrows(IOException.class, () -> StateHistory.checkout(storage, 1));
 		assertTrue(error.getMessage().contains("pending"));
 		assertArrayEquals(journalBefore, Files.readAllBytes(storage.transactionFile()));
-		error = assertThrows(IOException.class, () -> StateHistory.forgetOlderThan(storage, 1));
+		error = assertThrows(IOException.class, () -> StateHistory.cleanUp(storage));
 		assertTrue(error.getMessage().contains("pending"));
 	}
 
@@ -1055,7 +1101,7 @@ class StateJournalTest {
 			migrated.add(
 					new Snapshot(
 							fields.seq, Kind.valueOf(fields.kind), fields.modpackId, fields.transactionId,
-							Instant.parse(fields.createdAt), tree));
+							Instant.parse(fields.createdAt), tree, false, null));
 		}
 		ClientStorage referenceStorage = TestDataRoot
 				.open(referenceRoot.resolve("game"), referenceRoot.resolve("data"));

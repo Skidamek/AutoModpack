@@ -33,13 +33,16 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
+import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -48,6 +51,7 @@ public final class InstanceTree {
 	static final Comparator<TrackedFile> FILE_ORDER = Comparator.comparing((TrackedFile file) -> file.root().ordinal())
 			.thenComparing(TrackedFile::overlayPackId)
 			.thenComparing(TrackedFile::path);
+	private static final String MODS_FOLDER = ModpackPathPolicy.MODS_ROOT + "/";
 	private static final Comparator<Tombstone> TOMBSTONE_ORDER = Comparator.comparing(Tombstone::modpackId);
 
 	/**
@@ -340,6 +344,29 @@ public final class InstanceTree {
 		return value;
 	}
 
+	/** A jar straight in the mods folder, which is what every loader runs next to the pack's own. */
+	static boolean inModsFolder(TrackedFile file) {
+		return file.root() == Root.GAME_DIR && file.path().startsWith(MODS_FOLDER)
+				&& file.path().indexOf('/', MODS_FOLDER.length()) < 0 && JarUtils.hasJarExtension(file.path());
+	}
+
+	/** Every mod in the mods folder as it is now, but AutoModpack: it updates itself and no snapshot may bring an old one back. */
+	static List<TrackedFile> observeModsFolder(ClientStorage storage) throws IOException {
+		FileCache cache = storage.identity().files;
+		ModFileCache mods = storage.identity().mods;
+		List<TrackedFile> files = new ArrayList<>();
+		FileCache.listRegularFiles(storage.modsDirectory(), (path, snapshot) -> {
+			if (!JarUtils.hasJarExtension(path) || isRunningModJar(path)) return;
+			// A backslash is a legal Linux name character no logical path can hold.
+			if (path.getFileName().toString().indexOf('\\') >= 0) return;
+			String hash = cache.getOrComputeHashEditable(path, snapshot);
+			if (ModpackPathPolicy.isSelfMod(mods.inspect(path, hash, cache).ids())) return;
+			String logical = MODS_FOLDER + path.getFileName();
+			files.add(new TrackedFile(Root.GAME_DIR, "", logical, HashUtils.normalizeSha1(hash), snapshot.size()));
+		});
+		return files;
+	}
+
 	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths) throws IOException {
 		return observe(storage, extraPaths, null);
 	}
@@ -378,7 +405,8 @@ public final class InstanceTree {
 			}
 		}
 		Map<String, Object> objectKeys = new HashMap<>();
-		List<TrackedFile> files = new ArrayList<>();
+		List<TrackedFile> files = new ArrayList<>(observeModsFolder(storage));
+		for (TrackedFile mod : files) paths.remove(mod.key());
 		for (Key key : paths) {
 			if (key.root() == Root.PROJECTION) {
 				UpdatePlan.FileEdit projected = publishedProjection.get(key.path());

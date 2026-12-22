@@ -326,8 +326,6 @@
   "automodpack.stateHistory.restoreNotKept": "此快照的文件已不再保存在这台电脑上。",
   "automodpack.stateHistory.restoreUpdatePending": "仍有模组包更新待处理。请先完成更新或重新启动游戏，再更改时间线。",
   "automodpack.stateHistory.previewTitle": "恢复之前的状态",
-  "automodpack.stateHistory.forgetOlder": "忘记更早的",
-  "automodpack.stateHistory.forgetArmed": "再次点击即可忘记更早的快照",
   "automodpack.stateHistory.files": "文件",
   "automodpack.stateHistory.restoredTo": "已将文件恢复到其原始路径。",
   "automodpack.stateHistory.savedTo": "已将副本保存到 automodpack/recovered 文件夹。",

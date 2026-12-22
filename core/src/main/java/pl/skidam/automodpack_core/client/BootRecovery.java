@@ -68,6 +68,7 @@ public final class BootRecovery {
 		InGameSession.settle(storage);
 		recoverPendingTransaction();
 		relaunchIfScannedProjectionMoved();
+		recordOwnMods();
 		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {
 			storage.clientConfig().adopt(receipt.clientConfig());
 			trustedBootstrapApply = receipt.installsModpack();
@@ -104,6 +105,15 @@ public final class BootRecovery {
 	 */
 	private void relaunchIfScannedProjectionMoved() {
 		if (ProjectionAvailability.mustRelaunch(storage)) new ReLauncher(UpdateType.UPDATE).restart(true);
+	}
+
+	private void recordOwnMods() {
+		try {
+			StateHistory.recordModsFolder(storage);
+		} catch (IOException e) {
+			// The game runs on what is in the folder either way, and the next launch or apply records it.
+			LOGGER.error("The mods folder changed, but the timeline could not record it", e);
+		}
 	}
 
 	private void recoverPendingTransaction() throws IOException {

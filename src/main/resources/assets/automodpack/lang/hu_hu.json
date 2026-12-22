@@ -326,8 +326,6 @@
   "automodpack.stateHistory.restoreNotKept": "Ennek a pillanatképnek a fájljai már nincsenek megőrizve ezen a számítógépen.",
   "automodpack.stateHistory.restoreUpdatePending": "Egy modpack-frissítés még függőben van. Fejezd be, vagy indítsd újra a játékot az idővonal módosítása előtt.",
   "automodpack.stateHistory.previewTitle": "Korábbi állapot visszaállítása",
-  "automodpack.stateHistory.forgetOlder": "Régebbiek elfelejtése",
-  "automodpack.stateHistory.forgetArmed": "Kattints még egyszer a régebbi pillanatképek elfelejtéséhez",
   "automodpack.stateHistory.files": "Fájlok",
   "automodpack.stateHistory.restoredTo": "A fájl visszaállítva az eredeti útvonalára.",
   "automodpack.stateHistory.savedTo": "Másolat mentve az automodpack/recovered mappába.",
