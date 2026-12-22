@@ -50,7 +50,7 @@ public final class PlatformLinks {
 	public static TextLink namedLink(Font font, String platform, String url) {
 		return new TextLink(
 				font, VersionedText.str("automodpack.browser." + platform),
-				platform.equals("modrinth") ? MODRINTH_COLOR : CURSEFORGE_COLOR, press -> UriOpener.openUri(url));
+				platform.equals("modrinth") ? MODRINTH_COLOR : CURSEFORGE_COLOR, true, press -> UriOpener.openUri(url));
 	}
 
 	/** The row's controls, for click, focus and narration routing; the not-found mark is not one. */

@@ -603,7 +603,8 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		String hash = selected == null ? null : selected.writtenHash();
 		if (hash == null || feedback != null) return;
 		TextLink link = new TextLink(
-				this.font, "sha1 " + hash.substring(0, Math.min(12, hash.length())), TextColors.LIGHT_GRAY, press -> {
+				this.font, "sha1 " + hash.substring(0, Math.min(12, hash.length())), TextColors.LIGHT_GRAY, false,
+				press -> {
 					Minecraft.getInstance().keyboardHandler.setClipboard(hash);
 					feedback = VersionedText.text("automodpack.browser.hashCopied");
 					rebuild();
