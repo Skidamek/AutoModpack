@@ -122,10 +122,11 @@ public class Preload {
 		if (!ImplStore.runningJarCovers(environment.loader(), environment.mcVersion())) SelfUpdater.update();
 	}
 
-	private void initializeEnvironment(LoaderManagerService loaderManager, ModpackLoaderService modpackLoader) {
+	private void initializeEnvironment(LoaderManagerService loaderManager, ModpackLoaderService modpackLoader)
+			throws IOException {
 		Environment.beginPrelaunch();
 		LoaderServices.installModpackLoader(modpackLoader);
-		Path thisModJar = JarUtils.getJarPath(this.getClass());
+		Path thisModJar = GameDirectory.instanceJar(GameDirectory.current(), JarUtils.getJarPath(this.getClass()));
 		Environment.install(
 				loaderManager.getEnvironmentType(), loaderManager.getPlatformType(),
 				loaderManager.getPlatformType().toString().toLowerCase(Locale.ROOT),

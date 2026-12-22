@@ -57,15 +57,16 @@ public class SelfUpdater {
 		return update(null);
 	}
 
+	/** Returns whether a restart into the new build is due. After a failed update the game goes on with this jar, so the caller still has a pack to load. */
 	public static boolean update(ModpackJsons.ModpackContentFields serverModpackContent) {
 		Optional<ModrinthAPI> update = findUpdate(serverModpackContent);
 		if (update.isEmpty()) return false;
 		InstallOutcome outcome = installModVersion(update.get());
 		if (outcome instanceof InstallOutcome.Failed failed) {
 			PreloadErrors.error(LOGGER, "Failed to update AutoModpack", failed.cause());
-		} else {
-			new ReLauncher(UpdateType.AUTOMODPACK).restart(true);
+			return false;
 		}
+		new ReLauncher(UpdateType.AUTOMODPACK).restart(true);
 		return true;
 	}
 
@@ -92,6 +93,13 @@ public class SelfUpdater {
 				: null;
 		if (!gettingServerVersion && clientConfig != null && !clientConfig.selfUpdater) {
 			LOGGER.info("AutoModpack self-updater is disabled in client config.");
+			return Optional.empty();
+		}
+
+		if (!isReplaceable(GameDirectory.current(), Environment.current().thisModJar())) {
+			LOGGER.warn(
+					"AutoModpack runs from {}, outside this instance's mods directory, so it cannot replace itself; update that jar by hand",
+					Environment.current().thisModJar());
 			return Optional.empty();
 		}
 

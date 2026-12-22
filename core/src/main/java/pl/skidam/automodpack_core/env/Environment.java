@@ -7,7 +7,7 @@ import java.nio.file.Path;
  * sits, and which phase the process is in.
  * Installed once by the process entrypoint (Preload for a game launch, Server for a standalone host); the facts never
  * change afterwards, so a reader cannot observe a half-seeded environment. Reading the facts before the install throws
- * instead of returning null.
+ * instead of returning null. {@code thisModJar} is the jar's path inside this instance, never a link's resolved target.
  */
 public record Environment(
 		EnvironmentType side,
