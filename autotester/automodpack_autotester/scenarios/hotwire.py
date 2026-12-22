@@ -581,6 +581,126 @@ def hotwire_sources(case: TestCase) -> None:
         client.stop(force=False)
 
 
+@scenario(
+    "hotwire-only-on-server",
+    description="With 'Load packs only while on their server' on: joining loads the pack live, leaving and a kick unload it, a rejoin asks nothing, and the next start ends a visit the game never left",
+    groups=("hotwire",),
+    loaders=("fabric",),
+    min_minecraft=(1, 21, 1),
+)
+def hotwire_only_on_server(case: TestCase) -> None:
+    render = case.provider.capabilities.rendered_ui
+    hotwire = _hotwire_jar(case)
+    client = case.client("default")
+    hotwire_args = [f"-Dhotwire.cacheFolder={(client.client_root / 'hotwire-cache').as_posix()}"]
+    review_screens = ("PackConfirmScreen", "UpdatePreviewScreen", "Restart")
+
+    def shoot(name: str) -> None:
+        if render:
+            bridge.assert_layout_clean()
+            time.sleep(0.25)
+            bridge.screenshot(name)
+
+    def expect_unloaded(log_before: int) -> None:
+        deadline = time.monotonic() + 60.0
+        while "Hotwire loaded the modpack's mods" not in client.game_log()[log_before:]:
+            assert time.monotonic() < deadline, f"The pack did not unload: {client.game_log()[log_before:][-3000:]}"
+            time.sleep(0.1)
+        left = client.game_log()[log_before:]
+        planned = re.search(r"Planning the live load of (\d+) jars, turning off \[([^]]*)\] and back on \[\]", left)
+        assert planned and planned[1] == "0" and "amp_live" in planned[2], f"Leaving did not only turn the pack's mods off: {left[-3000:]}"
+        deadline = time.monotonic() + 30.0
+        while client.read_game_file(_MARKER) is not None:
+            assert time.monotonic() < deadline, "The pack's config is still there after leaving"
+            time.sleep(0.1)
+
+    def join(*, reviewed: bool) -> None:
+        seen: list[str] = []
+        log_before = len(client.game_log())
+        bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
+        if reviewed:
+            bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+            # The fixture mod is on no platform, so a rejoin stays quiet only with this answer.
+            allow = Selector(key="automodpack.confirm.launchWrites")
+            bridge.click(allow, timeout=15.0)
+            bridge.wait_until(lambda g: any(e.get("checked") for e in select_elements(g, allow)), timeout=10.0, desc="allow unverified mods from now on")
+            accept_certificate_and_confirm(case, bridge, check_layout=False, fingerprint=fp)
+        shot = False
+        deadline = time.monotonic() + 120.0
+        while not (state := bridge.state()).get("inWorld"):
+            name = state.get("screenName") or ""
+            if name not in seen:
+                seen.append(name)
+            if name == "DownloadScreen" and reviewed and not shot and _has_key(bridge.gui(), "automodpack.progress.loading_mods"):
+                shoot("visit_loading_mods")
+                shot = True
+            assert time.monotonic() < deadline, f"The join did not reach the world; screens: {seen}"
+            time.sleep(0.02)
+        assert not reviewed or "Restart" not in seen, f"A visit asked for a restart: {seen}"
+        assert reviewed or not set(seen) & set(review_screens), f"Rejoining an unchanged pack asked again: {seen}"
+        assert "Hotwire loaded the modpack's mods" in client.game_log()[log_before:], "The join did not load the pack live"
+        assert client.read_game_file(_MARKER) == "v1\n", "The pack's config is missing on its server"
+
+    with case.step("stage a pack with one mod and a config, and turn the setting on in the client's settings"):
+        case.configure_server(connection_mode="HOLEPUNCH", overrides={"modpack": {"name": "Live Pack"}})
+        case.stage_server_file(_MARKER, "v1\n")
+        case.stage_server_mod("amp-live-1.0.0.jar", {"modId": "amp_live", "version": "1.0.0", "marker": "v1"})
+        fabric_api = resolve_mod(_FABRIC_API, target_id=case.target.id)
+        for mod in (hotwire, fabric_api):
+            client.write_game_file(f"mods/{mod.name}", mod.read_bytes())
+        case.stage_server_file(f"mods/{fabric_api.name}", fabric_api.read_bytes())
+        settings = {"sessionsUnused": 0, "promptAcceptedFor": _major_version(hotwire)}
+        client.write_game_file("config/hotwire/settings.json", json.dumps(settings).encode("utf-8"))
+        case.server.start()
+        bridge = _boot(case, client, hotwire_args, render=render)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        fp = wait_for_tls_fingerprint(case, timeout=60.0)
+        config = client.game_dir / "automodpack" / "client.toml"
+        text = config.read_text(encoding="utf-8")
+        assert "load-packs-only-on-their-server = false" in text, "client.toml does not turn the setting off by default"
+        config.write_text(text.replace("load-packs-only-on-their-server = false", "load-packs-only-on-their-server = true"), encoding="utf-8")
+        _back_to_manager(bridge)
+        bridge.click(Selector(role="button", key="automodpack.clientSettings.title", enabled=True), timeout=15.0)
+        bridge.wait_screen("ClientSettingsScreen", timeout=30.0)
+        shoot("visit_setting")
+
+    with case.step("join: the review, then the pack loads live and the world opens without a summary"):
+        join(reviewed=True)
+
+    with case.step("leave: the pack unloads and the game is as before"):
+        log_before = len(client.game_log())
+        bridge.disconnect()
+        expect_unloaded(log_before)
+        assert bridge.state().get("screenName") in ("TitleScreen", "LeavingScreen"), "Leaving opened a review"
+
+    with case.step("rejoin: no review, straight into the world"):
+        join(reviewed=False)
+
+    with case.step("a kick shows its reason and the pack unloads behind it"):
+        log_before = len(client.game_log())
+        player_name, _ = offline_identity(client.name)
+        assert case.server.rcon(f"kick {player_name} amp-kicked").returncode == 0
+        bridge.wait_screen("DisconnectedScreen", timeout=30.0)
+        expect_unloaded(log_before)
+        assert bridge.state().get("screenName") == "DisconnectedScreen", "The unload replaced the kick reason"
+        shoot("visit_kicked")
+
+    with case.step("leave and rejoin at once: the join waits for the unload"):
+        join(reviewed=False)
+        bridge.disconnect()
+        join(reviewed=False)
+
+    with case.step("kill the game on the server: the next start is the player's own game"):
+        client.stop(force=True)
+        assert client.read_game_file(_MARKER) == "v1\n", "The killed game had already unloaded the pack"
+        bridge = _boot(case, client, hotwire_args)
+        log = client.game_log()
+        assert "amp_live" not in re.sub(r"(?m)^.*(Ending the last session|Planning).*$", "", log).split("Loading ", 1)[-1].split("Setting user", 1)[0], "The next start still loads the pack"
+        assert client.read_game_file(_MARKER) is None, "The pack's config is still there after the restart"
+        assert client.game_file_exists(f"mods/{hotwire.name}") and client.game_file_exists(f"mods/{fabric_api.name}"), "The player's own mods are gone"
+        client.stop(force=False)
+
+
 class _Recording:
 
     def __init__(self, proc: subprocess.Popen, raw: Path, out: Path, ffmpeg: str):
