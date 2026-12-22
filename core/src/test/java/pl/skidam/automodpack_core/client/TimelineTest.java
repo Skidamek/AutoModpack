@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -22,6 +23,7 @@ import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.InstanceChanges;
 import pl.skidam.automodpack_core.update.StateHistory;
@@ -84,6 +86,38 @@ class TimelineTest {
 		points = timeline(client);
 		assertEquals(4, points.size());
 		assertEquals(StateHistory.Restorability.CURRENT, points.get(1).view().restorability());
+	}
+
+	/** Windows and most macOS disks resolve both spellings to one file, so the newer name must not be deleted as a second file. */
+	@Test
+	void goingBackKeepsAFileThatOnlyChangedItsLetterCase() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		var first = client.apply(client.pack("packaa1", Map.of("config/Pack.txt", "a", "mods/Pack.jar", "jar a")));
+		mod(client, "Jade.jar", "jade", "Jade", "1");
+		long before = timeline(client).get(0).view().snapshot().seq();
+		client.apply(client.next(first, Map.of("config/pack.txt", "b", "mods/pack.jar", "jar b")));
+		Files.move(client.storage.gamePath("mods/Jade.jar"), client.storage.gamePath("mods/jade.jar"));
+		long after = timeline(client).get(0).view().snapshot().seq();
+
+		StateHistory.checkout(client.storage, before);
+		assertEquals("a", client.read("config/Pack.txt"));
+		assertEquals("jar a", Files.readString(client.storage.activePath("mods/Pack.jar")));
+		assertTrue(client.exists("mods/Jade.jar"));
+
+		StateHistory.checkout(client.storage, after);
+		assertEquals("b", client.read("config/pack.txt"));
+		assertEquals("jar b", Files.readString(client.storage.activePath("mods/pack.jar")));
+		assertTrue(client.exists("mods/jade.jar"));
+		for (TimelinePoint point : timeline(client)) {
+			List<String> files = point.view()
+					.snapshot()
+					.tree()
+					.files()
+					.stream()
+					.map(file -> file.root() + " " + PathFold.key(file.path()))
+					.toList();
+			assertEquals(Set.copyOf(files).size(), files.size(), "one file is recorded under one name: " + files);
+		}
 	}
 
 	/** After Clean up nothing says what came before, so the one row left says what the game holds. */

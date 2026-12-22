@@ -520,7 +520,6 @@ public final class StateHistory {
 		InstanceTree live = InstanceTree.observe(storage, target.keys());
 		InstanceTree restored = against(snapshot, live, modsPacksTouched(journal.entries()));
 		Map<Key, TrackedFile> liveMap = filesByKey(live);
-		Map<Key, TrackedFile> restoredMap = filesByKey(restored);
 		List<FileEdit> files = new ArrayList<>();
 		for (TrackedFile file : target.instanceFiles()) {
 			if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.path()))) {
@@ -533,8 +532,15 @@ public final class StateHistory {
 							file.root(), file.path(), before, new Content(file.sha1(), file.size()), Boolean.TRUE, null,
 							null, null));
 		}
+		Map<Key, List<TrackedFile>> restoredByFold = new HashMap<>();
+		for (TrackedFile file : restored.instanceFiles()) {
+			restoredByFold.computeIfAbsent(file.foldedKey(), ignored -> new ArrayList<>()).add(file);
+		}
 		for (TrackedFile file : live.instanceFiles()) {
-			if (file.root() == Root.PROJECTION || restoredMap.containsKey(file.key())) continue;
+			if (file.root() == Root.PROJECTION) continue;
+			// A restored file under another spelling is this same file on a disk that ignores case, so it does not leave.
+			List<TrackedFile> spellings = restoredByFold.get(file.foldedKey());
+			if (InstanceTree.spelledAs(storage.root(file.root()), file.path(), spellings) != null) continue;
 			if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.path()))) {
 				continue;
 			}
@@ -674,6 +680,7 @@ public final class StateHistory {
 				if (file.root() == Root.PROJECTION && leaving.test(file.path())) held.add(file.path());
 			}
 		}
+		Path root = storage.gameDirectory();
 		Map<String, String> folded = new HashMap<>();
 		Set<String> keys = new HashSet<>();
 		for (String path : held) keys.add(folded.computeIfAbsent(path, PathFold::key));
@@ -693,26 +700,13 @@ public final class StateHistory {
 			}
 			for (var released = held.iterator(); released.hasNext();) {
 				String path = released.next();
-				if (spelledAs(storage, path, holding.get(folded.get(path))) != null) continue;
+				if (InstanceTree.spelledAs(root, path, holding.get(folded.get(path))) != null) continue;
 				released.remove();
-				TrackedFile prior = spelledAs(storage, path, game.get(folded.get(path)));
+				TrackedFile prior = InstanceTree.spelledAs(root, path, game.get(folded.get(path)));
 				if (prior != null) files.put(path, prior);
 			}
 		}
 		return Map.copyOf(files);
-	}
-
-	/** The row for {@code path} under its own spelling, else under one the filesystem resolves to the same file. */
-	private static TrackedFile spelledAs(ClientStorage storage, String path, List<TrackedFile> candidates)
-			throws IOException {
-		if (candidates == null) return null;
-		for (TrackedFile file : candidates) {
-			if (file.path().equals(path)) return file;
-		}
-		for (TrackedFile file : candidates) {
-			if (PathFold.sameFile(storage.gameDirectory(), path, file.path())) return file;
-		}
-		return null;
 	}
 
 	static Set<Key> planPaths(UpdatePlan plan) {

@@ -19,11 +19,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -34,6 +36,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.loader.ModFileCache;
@@ -76,6 +79,11 @@ public final class InstanceTree {
 
 		public Key key() {
 			return new Key(root, overlayPackId, path);
+		}
+
+		/** The key every spelling of this path shares; two files of one disk may still have it in common. */
+		Key foldedKey() {
+			return new Key(root, overlayPackId, PathFold.key(path));
 		}
 	}
 
@@ -377,7 +385,8 @@ public final class InstanceTree {
 		Set<Key> paths = new TreeSet<>(Key.ORDER);
 		paths.addAll(extraPaths);
 		ClientStateJournal journal = ClientStateJournal.open(storage);
-		if (!journal.entries().isEmpty()) paths.addAll(journal.head().tree().keys());
+		Set<Key> recorded = journal.entries().isEmpty() ? Set.of() : journal.head().tree().keys();
+		paths.addAll(recorded);
 		Map<String, UpdatePlan.FileEdit> publishedProjection = new HashMap<>();
 		Map<Key, UpdatePlan.FileEdit> publishedLiveInstalls = new HashMap<>();
 		if (published != null) {
@@ -448,7 +457,52 @@ public final class InstanceTree {
 			files.add(
 					new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(hash), size));
 		}
-		return of(identity, files);
+		Set<Key> written = published == null ? Set.of()
+				: published.files()
+						.stream()
+						.filter(file -> file.after() != null)
+						.map(file -> new Key(file.root(), "", LogicalPath.normalize(file.relativePath())))
+						.collect(Collectors.toSet());
+		return of(identity, oneNamePerFile(storage, files, List.of(written, extraPaths, recorded)));
+	}
+
+	/**
+	 * A disk that ignores case answers for every spelling of a file, so a respelled path would be recorded as two files.
+	 * The spelling of the first set in {@code preferred} that has one stays.
+	 */
+	private static List<TrackedFile> oneNamePerFile(
+			ClientStorage storage,
+			List<TrackedFile> files,
+			List<Set<Key>> preferred) throws IOException {
+		Map<Key, List<TrackedFile>> byFold = new LinkedHashMap<>();
+		for (TrackedFile file : files) byFold.computeIfAbsent(file.foldedKey(), ignored -> new ArrayList<>()).add(file);
+		if (byFold.size() == files.size()) return files;
+		List<TrackedFile> named = new ArrayList<>();
+		for (List<TrackedFile> spellings : byFold.values()) {
+			spellings.sort(Comparator.comparingInt(file -> {
+				int rank = 0;
+				while (rank < preferred.size() && !preferred.get(rank).contains(file.key())) rank++;
+				return rank;
+			}));
+			List<TrackedFile> kept = new ArrayList<>();
+			for (TrackedFile file : spellings) {
+				if (spelledAs(storage.root(file.root()), file.path(), kept) == null) kept.add(file);
+			}
+			named.addAll(kept);
+		}
+		return named;
+	}
+
+	/** The row for {@code path} under its own spelling, else under one the filesystem resolves to the same file. */
+	static TrackedFile spelledAs(Path root, String path, List<TrackedFile> candidates) throws IOException {
+		if (candidates == null) return null;
+		for (TrackedFile file : candidates) {
+			if (file.path().equals(path)) return file;
+		}
+		for (TrackedFile file : candidates) {
+			if (PathFold.sameFile(root, path, file.path())) return file;
+		}
+		return null;
 	}
 
 	/**
