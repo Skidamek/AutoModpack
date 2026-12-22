@@ -320,7 +320,8 @@ final class LiveLoad {
 
 	/**
 	 * The jars in the order they can go in one by one, which is how the service judges and loads them: a jar follows
-	 * every jar it needs.
+	 * every jar it needs, and every jar whose mod it only carries a nested copy of. A start weighs all copies at once and
+	 * runs the newest, but live the copy that comes first stays, and the mod's own jar is then refused as already there.
 	 */
 	private static List<Path> librariesFirst(List<Arrival> arrivals) {
 		Map<String, Arrival> owners = new HashMap<>();
@@ -340,7 +341,7 @@ final class LiveLoad {
 	/** Two mods that need each other keep their given order: the second visit returns at once. */
 	private static void visit(Arrival arrival, Map<String, Arrival> owners, Set<Arrival> visited, Set<Path> ordered) {
 		if (!visited.add(arrival)) return;
-		Set<String> first = new TreeSet<>();
+		Set<String> first = nestedIds(arrival.facts(), new TreeSet<>());
 		addNeeds(arrival.facts(), first);
 		for (String id : first) {
 			Arrival owner = owners.get(id);

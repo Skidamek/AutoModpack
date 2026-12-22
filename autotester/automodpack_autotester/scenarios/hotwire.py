@@ -361,19 +361,24 @@ def hotwire_live_update(case: TestCase) -> None:
         _expect_live(bridge, client, "hotwire_current" if render else None)
         assert (client.read_game_file("hotwire/logs/latest.log") or "").count("asked to plan") == asked, "Hotwire was asked about mods the game already runs"
 
-    with case.step("update to v4: a mod named before the jar nesting the library it needs, and a changed config"):
+    with case.step("update to v4: a mod named before the jar nesting the library it needs, a mod nesting an older copy and named before the newer one, and a changed config"):
         case.stage_server_mod("amp-extra-1.0.0.jar", {
             "modId": "amp_extra", "version": "1.0.0", "marker": "extra",
             "nested": [{"modId": "amp_extra_lib", "version": "1.0.0", "marker": "lib"}],
         })
         case.stage_server_mod("amp-a-user-1.0.0.jar", {"modId": "amp_user", "version": "1.0.0", "marker": "user", "depends": ["amp_extra_lib"]})
+        case.stage_server_mod("amp-b-carrier-1.0.0.jar", {
+            "modId": "amp_carrier", "version": "1.0.0", "marker": "carrier",
+            "nested": [{"modId": "amp_shared", "version": "1.0.0", "marker": "shared-old"}],
+        })
+        case.stage_server_mod("amp-shared-2.0.0.jar", {"modId": "amp_shared", "version": "2.0.0", "marker": "shared-new"})
         case.stage_server_file(marker_rel, "v4\n")
         _publish(case)
         _run_from_settings(case, bridge, "automodpack.management.update", fp)
         assert client.read_game_file(marker_rel) == "v4\n", "v4 config did not land"
         _expect_live(bridge, client, "hotwire_restart_optional" if render else None)
         hotwire_log = client.read_game_file("hotwire/logs/latest.log") or ""
-        for mod in ("amp_extra", "amp_extra_lib", "amp_user"):
+        for mod in ("amp_extra", "amp_extra_lib", "amp_user", "amp_carrier", "amp_shared"):
             assert mod in hotwire_log, f"Hotwire's log never names {mod!r}"
 
     with case.step("update to v5, a changed config alone: the plain optional restart, Hotwire not asked"):
@@ -396,7 +401,7 @@ def hotwire_live_update(case: TestCase) -> None:
         _boot(case, client, hotwire_args)
         log = client.game_log()
         assert re.search(r"- hotwire \d", log), "Hotwire is gone after the deactivation"
-        for mod in ("amp_live", "amp_extra", "amp_user"):
+        for mod in ("amp_live", "amp_extra", "amp_user", "amp_carrier", "amp_shared"):
             assert mod not in log, f"A deactivated pack mod still loads: {mod}"
         client.stop(force=False)
 

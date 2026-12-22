@@ -210,6 +210,23 @@ class LiveLoadTest {
 	}
 
 	@Test
+	void aJarGoesInBeforeTheJarsThatNestACopyOfItsMod() throws IOException {
+		// Almanac 1.6.2 nests Cloth Config 20, BetterF3 nests 21.11.153, and the pack ships 21.11.169.
+		library(ZOOMIFY, "almanac", Set.of(), nested("cloth-config"));
+		library(OLD_SODIUM, "betterf3", Set.of(), nested("betterf3-core", nested("cloth-config")));
+		library(NEW_SODIUM, "cloth-config", Set.of());
+
+		LiveLoad.ModChange change = change(
+				new FileEdit(Root.PROJECTION, "mods/almanac.jar", null, content(ZOOMIFY)),
+				new FileEdit(Root.PROJECTION, "mods/betterf3.jar", null, content(OLD_SODIUM)),
+				new FileEdit(Root.PROJECTION, "mods/cloth-config.jar", null, content(NEW_SODIUM)));
+
+		assertEquals(
+				List.of(objects.resolve(NEW_SODIUM), objects.resolve(ZOOMIFY), objects.resolve(OLD_SODIUM)),
+				change.jars());
+	}
+
+	@Test
 	void aModFollowsTheJarThatNestsTheLibraryItNeeds() throws IOException {
 		library(ZOOMIFY, "addon", Set.of("shared-lib"));
 		library(NEW_SODIUM, "main", Set.of(), nested("shared-lib"));
