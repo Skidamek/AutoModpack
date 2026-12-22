@@ -12,6 +12,9 @@ import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+/*? if >=1.20.2 {*/
+import net.minecraft.client.gui.screens.multiplayer.ServerReconfigScreen;
+/*?}*/
 import pl.skidam.automodpack.client.ui.LoadingTransition;
 import pl.skidam.automodpack.client.ui.screen.ChangelogScreen;
 import pl.skidam.automodpack.client.ui.screen.ContentHistoryScreen;
@@ -46,6 +49,7 @@ import pl.skidam.automodpack_core.screen.TransientAttention;
 public class ScreenImpl implements ScreenService {
 	private static final Logger LOGGER = LogManager.getLogger(ScreenImpl.class);
 	private static Screen interactiveParent;
+	private static Screen connectingScreen;
 	// A Preparing/Download screen owns the player's attention from the moment one is asked for until a real screen shows again; the loading transition delays that swap, so this flag and not the live screen says when a flow is transient.
 	private static boolean transientAttention;
 	private static final TransientAttention ATTENTION = new TransientAttention();
@@ -182,7 +186,25 @@ public class ScreenImpl implements ScreenService {
 
 	@Override
 	public void discardReturnTarget() {
-		executeOnClient(() -> interactiveParent = null);
+		executeOnClient(() -> {
+			interactiveParent = null;
+			connectingScreen = null;
+		});
+	}
+
+	/**
+	 * Gives the display back to Minecraft's connecting screen once AutoModpack has answered and the server decides.
+	 * Only that screen ticks a joining connection, so a kick that lands under one of ours would never be shown.
+	 */
+	public static void resumeConnecting() {
+		executeOnClient(() -> {
+			Screen connecting = connectingScreen;
+			connectingScreen = null;
+			if (connecting == null) return;
+			LOADING_TRANSITION.complete(() -> {
+				if (isTransient(getScreen()) || getScreen() instanceof LoginGate) setScreenNow(connecting);
+			});
+		});
 	}
 
 	@Override
@@ -215,6 +237,7 @@ public class ScreenImpl implements ScreenService {
 	}
 
 	public static void setScreen(Screen screen) {
+		if (ticksJoiningConnection(getScreen())) connectingScreen = getScreen();
 		// A live login screen must be replaced instantly, without the transition: the vanilla join proceeds under our screens.
 		if (getScreen() instanceof ConnectScreen) {
 			LOADING_TRANSITION.cancel();
@@ -277,6 +300,13 @@ public class ScreenImpl implements ScreenService {
 			return;
 		}
 		setScreen(new DownloadScreen(download, modpackName, cancel));
+	}
+
+	private static boolean ticksJoiningConnection(Screen screen) {
+		/*? if >=1.20.2 {*/
+		if (screen instanceof ServerReconfigScreen) return true;
+		/*?}*/
+		return screen instanceof ConnectScreen;
 	}
 
 	private static boolean isTransient(Screen screen) {

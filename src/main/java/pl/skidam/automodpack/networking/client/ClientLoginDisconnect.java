@@ -2,6 +2,7 @@ package pl.skidam.automodpack.networking.client;
 
 import net.minecraft.network.chat.Component;
 
+import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 
@@ -24,5 +25,6 @@ public final class ClientLoginDisconnect {
 	/** A failure disconnect that shows its reason on the disconnect screen: the standard protocol path, without the intentional-disconnect screen suppression. */
 	public static void disconnect(JoinListener handler, Component reason) {
 		handler.automodpack$connection().disconnect(reason);
+		ScreenImpl.resumeConnecting();
 	}
 }

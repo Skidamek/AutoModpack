@@ -9,6 +9,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 
+import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
 import pl.skidam.automodpack.networking.packet.ConnectC2SPacket;
@@ -42,6 +43,7 @@ public final class ClientConfigConnect {
 							ScreenManager.completeWithoutRestart();
 							return;
 						}
+						ScreenImpl.resumeConnecting();
 						FriendlyByteBuf reply = outcome == null ? new FriendlyByteBuf(Unpooled.buffer()) : result;
 						// Straight to the connection: NeoForge's listener send refuses channels the server never negotiated.
 						listener.automodpack$connection().send(new ServerboundCustomPayloadPacket(new ConfigConnectPayload(reply)));

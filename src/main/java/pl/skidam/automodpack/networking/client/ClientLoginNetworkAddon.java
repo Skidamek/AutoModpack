@@ -10,6 +10,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.resources.Identifier;
+import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.mixin.core.ClientLoginNetworkHandlerAccessor;
 import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.packet.ConnectC2SPacket;
@@ -62,12 +63,14 @@ public class ClientLoginNetworkAddon {
 			future.whenComplete((resultBuf, throwable) -> {
 				if (throwable != null) LOGGER.error("Failed to handle login query in channel \"{}\"", channel, throwable);
 				var connection = ((ClientLoginNetworkHandlerAccessor) this.handler).getConnection();
-				boolean continued = throwable == null && resultBuf != null && resultBuf.isReadable()
-						&& JoinOutcome.fromCode(resultBuf.getByte(resultBuf.readerIndex())) == JoinOutcome.CONTINUE;
-				if (!connection.isConnected()) {
-					if (continued) ScreenManager.completeWithoutRestart();
+				JoinOutcome outcome = throwable != null || resultBuf == null || !resultBuf.isReadable() ? null
+						: JoinOutcome.fromCode(resultBuf.getByte(resultBuf.readerIndex()));
+				if (outcome == JoinOutcome.CONTINUE && !connection.isConnected()) {
+					ScreenManager.completeWithoutRestart();
 					return;
 				}
+				if (outcome == null || outcome.leavesJoinToServer()) ScreenImpl.resumeConnecting();
+				if (!connection.isConnected()) return;
 				sendResponse(queryId, channel, resultBuf == null || throwable != null ? new FriendlyByteBuf(Unpooled.buffer()) : resultBuf);
 			});
 		} catch (Throwable e) {

@@ -21,6 +21,11 @@ public enum JoinOutcome {
 		return code;
 	}
 
+	/** The client stays connected after this answer, so what happens next is the server's decision. */
+	public boolean leavesJoinToServer() {
+		return this == CONTINUE || this == CONTRACT_MISMATCH || this == LOADER_MISMATCH;
+	}
+
 	public static JoinOutcome fromCode(byte code) {
 		for (JoinOutcome outcome : values()) {
 			if (outcome.code == code) return outcome;
