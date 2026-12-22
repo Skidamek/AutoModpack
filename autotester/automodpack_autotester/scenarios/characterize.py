@@ -427,7 +427,8 @@ def retention_prune_rollback(case: TestCase) -> None:
     with case.step("stage the server and install generation 1"):
         case.configure_server(
             connection_mode="HOLEPUNCH",
-            overrides={"modpack": {"editable": []}, "groups": {"main": {"editable": []}}},
+            # Only the marker: Forge rewrites its own configs at every launch, and each rewrite is a timeline row.
+            overrides={"modpack": {"editable": []}, "groups": {"main": {"editable": [], "from-server": [marker_rel]}}},
         )
         case.stage_server_file(marker_rel, "gen-1\n")
         case.stage_server_file("automodpack/host-modpack/patch-notes.md", "gen-1\n")
@@ -1040,6 +1041,7 @@ def config_merge_pack(case: TestCase) -> None:
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         reloads_before = bridge.state().get("reloadCount", 0)
+        log_before = len(client.game_log())
         bridge.connect(address)
         accept_certificate_and_confirm(case, bridge, check_layout=False)
         bridge.wait_until(
@@ -1053,11 +1055,9 @@ def config_merge_pack(case: TestCase) -> None:
             bridge.wait_until(lambda s: s.get("screenName") != "Restart", timeout=30.0, use_gui=False, desc="leave restart prompt")
             bridge.connect(address)
         bridge.wait_in_world(timeout=120.0)
-        assert bridge.state().get("reloadCount", 0) > reloads_before, (
-            "resource reload did not finish before entering the world"
-        )
-        log_at_world_entry = len(client.game_log())
-        reloads_at_world_entry = bridge.state().get("reloadCount", 0)
+        # The reload waits for the join to finish, so Forge's registry sync never runs beside it.
+        _wait_reload_done(bridge, reloads_before)
+        assert bridge.state().get("inWorld"), "the deferred resource reload left the world"
 
         merged_options = client.read_game_file("options.txt")
         assert _options_value(merged_options, "guiScale:") == "1", "player guiScale was clobbered"
@@ -1066,13 +1066,9 @@ def config_merge_pack(case: TestCase) -> None:
         assert player_pack_id in packs, f"player resource pack missing: {packs}"
         assert server_pack_id in packs, f"server merged resource pack missing: {packs}"
 
-        assert bridge.state().get("reloadCount", 0) == reloads_at_world_entry, (
-            "a late resource reload triggered after entering the world"
-        )
-        late_reloads = [
-            line for line in client.game_log()[log_at_world_entry:].splitlines() if "Reloading ResourceManager:" in line
-        ]
-        assert not late_reloads, f"resource reload happened after entering the world: {late_reloads}"
+        reload_lines = [line for line in client.game_log()[log_before:].splitlines() if "Reloading ResourceManager:" in line]
+        assert len(reload_lines) == 1, f"the merged options.txt must reload resources exactly once: {reload_lines}"
+        assert "server-merged-pack.zip" in reload_lines[0], f"the merged resource pack was not loaded: {reload_lines[0]}"
 
         bridge.disconnect()
         bridge.wait_screen("TitleScreen", timeout=30.0)

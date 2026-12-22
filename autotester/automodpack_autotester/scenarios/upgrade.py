@@ -23,6 +23,7 @@ _MARKER = "config/amp-upgrade/marker.txt"
 _EDITABLE = "config/amp-upgrade/editable.txt"
 _TIMELINE = "automodpack/client/state-history/journal.jsonl"
 _LOCAL_EDIT = "player-edit\n"
+_RC7_SETTLE_SECONDS = 6.0
 
 
 def legacy_autotest_jar(tag: str) -> Path:
@@ -128,6 +129,10 @@ def _rc7_boot(case: TestCase, client) -> _LegacyBridge:
     client.start(fast_timers=case.fast_timers, extra_jvm_args=["-Djava.net.preferIPv4Stack=true"])
     bridge = _LegacyBridge(client)
     bridge.wait_ready(float(case.settings["timeouts"]["clientStartSeconds"]))
+    # rc.7 reports ready before Minecraft has a title screen, and a join started then is replaced by that screen.
+    # Fabric shows the runtime name, which rc.7 does not map back.
+    bridge.wait(lambda g: str(g.get("screenClass") or "").endswith((".TitleScreen", ".class_442")), 60.0, "title screen")
+    time.sleep(_RC7_SETTLE_SECONDS)
     return bridge
 
 

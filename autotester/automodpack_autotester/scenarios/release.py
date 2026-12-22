@@ -254,8 +254,16 @@ def future_contract_server(case: TestCase) -> None:
     render = case.provider.capabilities.rendered_ui
     client = case.client("default")
 
-    def open_offer() -> object:
+    def connect(*, first_contact: bool) -> None:
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        if not first_contact:
+            return
+        bridge.wait_screen("FingerprintVerificationScreen", timeout=60.0)
+        bridge.type_text(Selector(role="textfield"), wait_for_tls_fingerprint(case), timeout=10.0)
+        bridge.click(Selector(role="button", key="automodpack.validation.verify", enabled=True), timeout=10.0)
+
+    def open_offer(*, first_contact: bool = False) -> object:
+        connect(first_contact=first_contact)
         bridge.wait_screen("MessageScreen", timeout=60.0)
         bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.offer.joinWithout")), timeout=15.0, desc="short version offer")
         return bridge.gui()
@@ -265,7 +273,7 @@ def future_contract_server(case: TestCase) -> None:
         client.start(fast_timers=case.fast_timers, render=render)
         case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
         bridge = client.wait_ready(timeout=float(timeouts["clientStartSeconds"]))
-        gui = open_offer()
+        gui = open_offer(first_contact=True)
         assert not select_elements(gui, Selector(role="button", key="automodpack.versionOffer.updateButton")), "no AutoModpack 99.0.0 exists, so Update must not show"
         assert "Action: SHORT_OFFER" in client.game_log(), "client did not take the short-offer cell"
         bridge.assert_layout_clean()
@@ -284,15 +292,19 @@ def future_contract_server(case: TestCase) -> None:
         assert not list(client.game_dir.rglob("amp-future-mod*.jar")), "a pack file reached the client across a contract mismatch"
         client.stop(force=False)
 
-    with case.step("a required future server refuses"):
+    with case.step("a required future server refuses, on first contact and once trusted"):
         case.server.stop(force=False)
         case.configure_server(overrides={"require-automodpack": True})
         case.server.start(extra_jvm_args=_FUTURE_SERVER)
-        case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
+        client = case.client("newcomer")
         client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
         bridge = client.wait_ready(timeout=float(timeouts["clientStartSeconds"]))
-        bridge.connect(f"{case.server.host}:{case.server.game_port}")
-        bridge.wait_screen("DisconnectedScreen", timeout=60.0)
+        for first_contact in (True, False):
+            connect(first_contact=first_contact)
+            bridge.wait_screen("DisconnectedScreen", timeout=60.0)
+            bridge.click(Selector(role="button", key="gui.toMenu", enabled=True), timeout=15.0)
+            bridge.wait_screen("TitleScreen", timeout=30.0)
         assert "Action: SYNC_VERSION_OR_REFUSE" in client.game_log(), "client did not take the required-mismatch cell"
         assert not list(client.game_dir.rglob("amp-future-mod*.jar")), "a pack file reached the client across a contract mismatch"
         client.stop(force=False)

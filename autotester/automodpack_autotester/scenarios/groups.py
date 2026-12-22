@@ -244,8 +244,9 @@ def groups_ui(case: TestCase) -> None:
 
 
 def _rewrite_installed_mc_version(game_dir: Path, target: Target, *, deactivate: bool = False) -> None:
-    """Make the installed pack claim a Minecraft version that ``target`` never accepts."""
-    target_mc = "1.19.2" if target.minecraft == "1.20.1" else "1.20.1"
+    """Make the installed pack claim another Minecraft version that the jar also covers on the target's loader."""
+    covered = ("1.21.1", "1.21.4") if target.loader == "neoforge" else ("1.20.1", "1.19.2")
+    target_mc = next(version for version in covered if version != target.minecraft)
     client_dir = game_dir / "automodpack" / "client"
     state_path = client_dir / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
