@@ -262,7 +262,7 @@ class LaunchSyncTest {
 			if (expectedType != null) {
 				ModpackApply.Applied applied = new ModpackApply.Applied(
 						new Changelogs(), decision.prepared().installKind(),
-						decision.prepared().plan().restartReasons(), false, Set.of());
+						decision.prepared().plan().restartReasons(), false, Set.of(), Set.of());
 				assertEquals(expectedType, updater.launchRestartPlan(applied).type(), "restart type");
 			}
 		}
@@ -278,7 +278,7 @@ class LaunchSyncTest {
 				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
 			ModpackApply.Applied applied = new ModpackApply.Applied(
 					new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION),
-					false, Set.of());
+					false, Set.of(), Set.of());
 			ApplyPolicy.RestartPlan restart = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, restart.demand());
 			assertEquals(ApplyPolicy.RestartGuard.FAILED, restart.guard());
@@ -374,6 +374,58 @@ class LaunchSyncTest {
 		assertEquals(UpdateType.UPDATE, ApplyPolicy.launchRestartType(InstallKind.INSTALLED, Set.of()));
 	}
 
+	// --- optional groups an update brings ---
+
+	/** The same files plus an optional group nobody picked yet. */
+	private static SelectedModpackTarget withOptionalGroup(World world, SelectedModpackTarget installed)
+			throws Exception {
+		ModpackJsons.CompleteModpackContentFields fields = installed.manifest().toFields();
+		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields extras = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		extras.name = "Extras";
+		extras.selection = GroupSelectionMode.OPTIONAL;
+		extras.files = Map.of();
+		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups = new LinkedHashMap<>(
+				fields.groups);
+		groups.put("extras", extras);
+		fields.groups = groups;
+		PackDocument document = TestPacks.document(
+				GroupManifestValidator.validate(fields), installed.document().ownershipLedger(),
+				TestPacks.CREATED.plusSeconds(1));
+		TestPacks.stageGeneration(world.storage(), document);
+		return SelectedModpackTarget
+				.prepare(document, SelectionIntent.DEFAULTS, SelectionIntent.DEFAULTS, ClientPlatform.LINUX);
+	}
+
+	@Test
+	void anOptionalGroupThatChangesNoFilesIsStillAnnounced() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = install(world, target(world, null, files(CONFIG, "base"), "1.20.1"));
+		assertEquals(Set.of(), LaunchApplyState.newGroups(world.storage(), PACK), "a first install has no news");
+		SelectedModpackTarget next = withOptionalGroup(world, installed);
+		SessionNotices.reset();
+
+		try (ModpackUpdater updater = open(world, next, false)) {
+			assertEquals(PackSession.SilentOutcome.CONTINUE, updater.processSilentUpdate());
+		}
+
+		assertEquals(Set.of("extras"), LaunchApplyState.newGroups(world.storage(), PACK));
+		List<SessionNotices.Notice> notices = SessionNotices.take();
+		assertEquals(1, notices.size());
+		assertEquals(List.of(PACK, "Extras"), notices.get(0).args());
+	}
+
+	@Test
+	void theUpdateReviewNamesNewOptionalGroups() throws Exception {
+		World world = world();
+		SelectedModpackTarget next = withOptionalGroup(
+				world, install(world, target(world, null, files(CONFIG, "base"), "1.20.1")));
+
+		try (ModpackApply apply = ModpackApply.open(next, world.storage(), null, null, null, false, world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+			assertEquals(Set.of("extras"), apply.preview(prepared).groupConsequences().newGroups());
+		}
+	}
+
 	// --- files only the player's browser can fetch ---
 
 	/** The next generation adds a jar nobody holds: the store lost it, the wire is dead and CurseForge only shows its page. */
@@ -404,9 +456,10 @@ class LaunchSyncTest {
 		}
 
 		assertEquals(installed.document().policySha1(), world.storage().readActiveState().manifestSha1);
-		assertEquals(
-				List.of("automodpack.preload.manualDownload.toast.title"),
-				SessionNotices.take().stream().map(SessionNotices.Notice::title).toList());
+		List<SessionNotices.Notice> notices = SessionNotices.take();
+		assertEquals(1, notices.size());
+		assertEquals("automodpack.preload.manualDownload.toast.title", notices.get(0).title());
+		assertEquals(List.of(PACK), notices.get(0).args(), "a pack without a name is called by its id");
 	}
 
 	@Test

@@ -121,11 +121,16 @@ public final class InstalledPacks {
 	public static String nameOf(ClientStorage storage, String modpackId, ServerNames serverNames) {
 		try {
 			PackDocument record = new ClientGenerationStore(storage).newestDocument(modpackId);
-			if (record != null) return displayName(record, originOf(storage, modpackId), serverNames);
+			if (record != null) return displayName(record.manifest(), originOf(storage, modpackId), serverNames);
 		} catch (IOException | RuntimeException ignored) {
 			// The name is cosmetic; the raw id is the honest fallback, not a discovery failure.
 		}
 		return modpackId;
+	}
+
+	/** What a preload notice calls a pack: its name, else the server address the pack list also shows. */
+	static String noticeName(ClientStorage storage, GroupManifest manifest) {
+		return displayName(manifest, originOf(storage, manifest.modpackId()), ServerNames.NONE);
 	}
 
 	/** Installed packs whose saved origin now serves the active pack instead: the leftovers of a republished server. */
@@ -185,19 +190,19 @@ public final class InstalledPacks {
 		}
 		String origin = connection == null ? null : displayOrigin(AddressHelpers.formatAddress(connection.origin));
 		return new Pack(
-				record, displayName(record, origin, serverNames), active, detached, trusted, origin, fileCount,
-				byteCount);
+				record, displayName(record.manifest(), origin, serverNames), active, detached, trusted, origin,
+				fileCount, byteCount);
 	}
 
-	private static String displayName(PackDocument record, String connectionOrigin, ServerNames serverNames) {
-		String name = record.manifest().modpackName();
+	private static String displayName(GroupManifest manifest, String connectionOrigin, ServerNames serverNames) {
+		String name = manifest.modpackName();
 		if (!name.isBlank()) return name;
 		if (connectionOrigin != null) {
 			String server = serverNames.nameOf(connectionOrigin);
 			if (server != null && !server.isBlank()) return server;
 			return connectionOrigin;
 		}
-		return record.manifest().modpackId();
+		return manifest.modpackId();
 	}
 
 	private static boolean detached(ActiveState activeState, String modpackId) {

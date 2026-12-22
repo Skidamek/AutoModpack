@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -59,13 +60,15 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	}
 
 	public GroupSelectionList(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
-			List<Item> items, Consumer<Item> onToggle, Consumer<Item> onInspect, Consumer<Item> onCategoryReset) {
+			List<Item> items, Consumer<Item> onToggle, Consumer<Item> onInspect, Consumer<Item> onCategoryReset,
+			Consumer<Item> onSeen) {
 		super(client, width, height, 0, top, bottom, contentWidth, ROW_HEIGHT);
 		Consumer<Item> toggle = Objects.requireNonNull(onToggle, "onToggle");
 		Consumer<Item> inspect = Objects.requireNonNull(onInspect, "onInspect");
 		Consumer<Item> reset = Objects.requireNonNull(onCategoryReset, "onCategoryReset");
+		Consumer<Item> seen = Objects.requireNonNull(onSeen, "onSeen");
 		for (Item item : Objects.requireNonNull(items, "items")) {
-			this.addEntry(new Entry(item, toggle, inspect, reset));
+			this.addEntry(new Entry(item, toggle, inspect, reset, seen));
 		}
 		this.syncLayout();
 	}
@@ -86,6 +89,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	public RowView rowView(int index) {
 		Item item = this.children().get(index).item();
 		StringBuilder text = new StringBuilder(item.title().getString());
+		if (item.isNew()) text.append(' ').append(newLabel().getString());
 		String badge = item.badge().getString();
 		if (!badge.isBlank()) text.append(' ').append(badge);
 		String subtitle = item.subtitle().getString();
@@ -117,7 +121,9 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			int accentColor,
 			/** How many of a category's groups are on, for the header's select-all checkbox; null without one. */
 			CheckboxWidget.State bulk,
-			boolean resettable) {
+			boolean resettable,
+			/** An update brought this group and the player has yet to look at it. */
+			boolean isNew) {
 		public Item {
 			Objects.requireNonNull(kind, "kind");
 			id = id == null ? "" : id;
@@ -139,7 +145,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				boolean resettable) {
 			return new Item(
 					Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false, false,
-					0, bulk, resettable);
+					0, bulk, resettable, false);
 		}
 
 		public static Item checkable(
@@ -151,10 +157,11 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				Component tooltip,
 				boolean selected,
 				boolean canToggle,
-				int accentColor) {
+				int accentColor,
+				boolean isNew) {
 			return new Item(
 					Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle,
-					accentColor, null, false);
+					accentColor, null, false, isNew);
 		}
 
 		/** The None option names no group, so it is the one radio row without a files control. */
@@ -167,11 +174,12 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				Component tooltip,
 				boolean selected,
 				boolean canToggle,
-				int accentColor) {
+				int accentColor,
+				boolean isNew) {
 			String rowId = id == null ? "" : id;
 			return new Item(
 					Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle,
-					accentColor, null, false);
+					accentColor, null, false, isNew);
 		}
 
 		public static Item included(
@@ -182,7 +190,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				Component badge,
 				Component tooltip) {
 			return new Item(
-					Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, 0, null, false);
+					Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, 0, null, false,
+					false);
 		}
 	}
 
@@ -198,7 +207,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		private final AbstractWidget filesButton;
 		private final List<AbstractWidget> children;
 
-		private Entry(Item item, Consumer<Item> onToggle, Consumer<Item> onInspect, Consumer<Item> onCategoryReset) {
+		private Entry(Item item, Consumer<Item> onToggle, Consumer<Item> onInspect, Consumer<Item> onCategoryReset,
+				Consumer<Item> onSeen) {
 			this.item = item;
 			int rowWidth = GroupSelectionList.this.getRowWidth();
 			if (item.kind() == Kind.HEADER) {
@@ -216,7 +226,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 
 			int cardWidth = Math.max(1, rowWidth);
 			GroupCardButton card = new GroupCardButton(
-					minecraft.font, 0, 0, cardWidth, CARD_HEIGHT, item, () -> onToggle.accept(item));
+					minecraft.font, 0, 0, cardWidth, CARD_HEIGHT, item, () -> onToggle.accept(item),
+					() -> onSeen.accept(item));
 			card.active = item.canToggle();
 			if (item.tooltip() != null) VersionedScreen.setTooltip(card, item.tooltip());
 			this.primaryControl = card;
@@ -305,6 +316,10 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 	}
 
+	private static MutableComponent newLabel() {
+		return VersionedText.text("automodpack.selection.new").withStyle(ChatFormatting.YELLOW);
+	}
+
 	/** The category's select-all box, in the same column as its groups' boxes; pressing a part-ticked one ticks them all. */
 	private static final class BulkCheckbox extends VersionedControl {
 		private final CheckboxWidget.State state;
@@ -376,12 +391,26 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		private final Item item;
 		/** The folder button nested in this card; its area belongs to it, not to the card. */
 		private AbstractWidget nested;
+		private final Runnable onSeen;
+		private boolean seen;
 
-		private GroupCardButton(Font font, int x, int y, int width, int height, Item item, Runnable onPressAction) {
+		private GroupCardButton(Font font, int x, int y, int width, int height, Item item, Runnable onPressAction,
+				Runnable onSeen) {
 			super(x, y, Math.max(1, width), Math.max(1, height), item.title());
 			this.font = font;
 			this.item = item;
-			setPressAction(button -> onPressAction.run());
+			this.onSeen = onSeen;
+			this.seen = !item.isNew();
+			setPressAction(button -> {
+				markSeen();
+				onPressAction.run();
+			});
+		}
+
+		private void markSeen() {
+			if (seen) return;
+			seen = true;
+			onSeen.run();
 		}
 
 		@Override
@@ -401,6 +430,10 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			int width = getWidth();
 			int height = getHeight();
 			boolean hovered = isControlHovered(mouseX, mouseY);
+			// The mark stays while the player looks at the card and is gone once they move on.
+			boolean looking = hovered || isFocused();
+			boolean marked = item.isNew() && (!seen || looking);
+			if (looking) markSeen();
 
 			if (item.kind() == Kind.INCLUDED_GROUP) {
 				renderReadOnlyCard(matrices, left, top, width, height);
@@ -408,8 +441,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			}
 
 			ListChrome.drawRow(
-					matrices, left, top, width, height,
-					ListChrome.Look.of(this.active, hovered || isFocused(), item.selected()));
+					matrices, left, top, width, height, ListChrome.Look.of(this.active, looking, item.selected()));
 			if (item.accentColor() != 0) matrices.fill(left, top, left + 2, top + height, item.accentColor());
 
 			if (item.kind() == Kind.RADIO_GROUP) {
@@ -422,7 +454,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			}
 
 			drawRowText(
-					matrices, left, top, width, height, TextColors.WHITE, TextColors.LIGHT_GRAY, TextColors.LIGHT_GRAY);
+					matrices, left, top, width, height, TextColors.WHITE, TextColors.LIGHT_GRAY, TextColors.LIGHT_GRAY,
+					marked);
 		}
 
 		/** A locked group: quiet row with a padlock and muted text. */
@@ -432,7 +465,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 					matrices, left + 8, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);
 			drawRowText(
 					matrices, left, top, width, height, ListChrome.TEXT_READONLY_TITLE, ListChrome.TEXT_MUTED,
-					ListChrome.TEXT_READONLY_SUBTITLE);
+					ListChrome.TEXT_READONLY_SUBTITLE, false);
 		}
 
 		/** Title, badge and subtitle of one card, truncated into the column shared by every row kind. */
@@ -444,18 +477,21 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				int height,
 				int titleColor,
 				int badgeColor,
-				int subtitleColor) {
+				int subtitleColor,
+				boolean marked) {
 			int textLeft = left + CARD_TEXT_INSET;
 			int textRight = left + width - FILES_RESERVE - 6;
-			int badgeWidth = font.width(item.badge());
+			MutableComponent badge = VersionedText.literal("");
+			if (marked) badge.append(newLabel()).append("  ");
+			badge.append(item.badge());
+			int badgeWidth = font.width(badge);
 			int titleMaxWidth = Math.max(1, textRight - textLeft - (badgeWidth > 0 ? badgeWidth + 6 : 0));
 			String subtitleText = item.subtitle().getString();
 			boolean hasSubtitle = !subtitleText.isBlank();
 			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
 			drawStyled(matrices, font, item.title(), textLeft, titleY, titleMaxWidth, titleColor);
 			if (badgeWidth > 0) {
-				VersionedScreen
-						.drawTextWithShadow(matrices, font, item.badge(), textRight - badgeWidth, titleY, badgeColor);
+				VersionedScreen.drawTextWithShadow(matrices, font, badge, textRight - badgeWidth, titleY, badgeColor);
 			}
 			if (hasSubtitle) {
 				drawStyled(

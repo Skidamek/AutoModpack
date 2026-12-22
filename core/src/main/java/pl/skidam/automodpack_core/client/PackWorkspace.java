@@ -17,6 +17,7 @@ import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
@@ -99,7 +100,8 @@ public final class PackWorkspace {
 			boolean launchWritesUnverified,
 			boolean pendingGroupChanges,
 			SelectionIntent savedSelection,
-			String origin) {}
+			String origin,
+			Set<String> newGroups) {}
 
 	/** The active pack's relay consent for the hosting screen. */
 	public record RelayState(String modpackId, boolean relayed) {}
@@ -206,7 +208,21 @@ public final class PackWorkspace {
 	public PackFacts packFacts(InstalledPacks.Pack pack) {
 		return new PackFacts(
 				launchWritesUnverified(pack), pack.active() && pendingGroupChanges(pack),
-				savedSelection(pack.modpackId()), originFor(pack.modpackId()));
+				savedSelection(pack.modpackId()), originFor(pack.modpackId()), unseenGroups(pack));
+	}
+
+	/** Only groups the player can still find and choose in this pack; a removed one would stay news forever. */
+	private Set<String> unseenGroups(InstalledPacks.Pack pack) {
+		Map<String, GroupManifest.Group> groups = pack.record().manifest().groups();
+		return LaunchApplyState.newGroups(storage(), pack.modpackId())
+				.stream()
+				.filter(id -> groups.containsKey(id) && groups.get(id).selection().choosable())
+				.collect(Collectors.toUnmodifiableSet());
+	}
+
+	/** The player looked at this group, so it stops being news. */
+	public void markGroupSeen(String modpackId, String groupId) {
+		writes.execute(() -> LaunchApplyState.markGroupSeen(storage(), modpackId, groupId));
 	}
 
 	// ---- installed catalogue and selections ----

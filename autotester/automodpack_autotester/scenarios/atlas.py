@@ -517,7 +517,7 @@ def atlas_manage(case: TestCase) -> None:
             atlas.collect(client.game_dir, case.target.id)
 
 
-@scenario("atlas-launch-update", description="Atlas: the toast for a pack updated while starting, and the settings of a pack with nothing to choose", groups=("atlas",))
+@scenario("atlas-launch-update", description="Atlas: the toasts for a pack updated while starting, a pack with nothing to choose, and a new optional group", groups=("atlas",))
 def atlas_launch_update(case: TestCase) -> None:
     client = None
     try:
@@ -551,6 +551,41 @@ def atlas_launch_update(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.management.groups", enabled=True), timeout=15.0)
             bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
             _shoot(bridge, "group-selection-one-group")
+            client.stop(force=False)
+
+        with case.step("capture the toast and the badge of an optional group a launch update brought"):
+            overrides["groups"]["zoom"] = {"name": "Zoomify", "description": "Smooth spyglass zoom", "selection": "OPTIONAL"}
+            case.configure_server(connection_mode="HOLEPUNCH", overrides=overrides)
+            _stage_group_file(case.server.server_dir, "main", "main-content-v3\n")
+            _stage_group_file(case.server.server_dir, "zoom", "zoom-content\n")
+            assert case.server.rcon("automodpack config reload").returncode == 0
+            rcon_generate(case)
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            bridge.wait_until(lambda g: any(t["title"] == "Modpack updated" for t in g["toasts"]), timeout=10.0, desc="launch update toast shown")
+            time.sleep(0.35)
+            atlas.resize(bridge, *atlas.DEFAULT_SIZE)
+            bridge.screenshot("title-launch-update-new-group-toast__640x360")
+            _open_settings(bridge)
+            _shoot(bridge, "modpack-settings-new-group")
+            groups = Selector(role="button", key="automodpack.management.groups", enabled=True)
+            marked_groups = Selector(role="button", text="Pack groups New", enabled=True)
+            assert select_elements(bridge.gui(), marked_groups), "the way to the groups must say that one is new"
+            zoom_is_new = lambda g: any(t.startswith("Zoomify New") for t in _row_texts(g))
+            bridge.click(marked_groups, timeout=15.0)
+            bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
+            bridge.wait_until(zoom_is_new, timeout=5.0, desc="the new group is marked")
+            _shoot(bridge, "group-selection-new-group")
+            bridge.click(Selector(role="other", text="Zoomify"), timeout=10.0)
+            bridge.wait_until(lambda g: not zoom_is_new(g), timeout=5.0, desc="a group the player has looked at is no longer new")
+            _back_to(bridge, "ModpackSettingsScreen")
+            _back_to(bridge, "InstalledModpacksScreen")
+            bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+            bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+            assert not select_elements(bridge.gui(), marked_groups), "nothing is new any more"
+            bridge.click(groups, timeout=15.0)
+            bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
+            assert not zoom_is_new(bridge.gui()), "a group the player has looked at stays seen"
             client.stop(force=False)
     finally:
         if client is not None:

@@ -127,6 +127,10 @@ public class ConnectionJsons {
 		/** When {@code allowUnverifiedLaunchWrites} lapses; absent in records written before the lease, which never lapse until the next update stamps them. */
 		public Long trustedUntilMillis;
 		public Boolean unseenLaunchApply;
+		/** The optional groups those launch updates brought, for the notice to name; absent when there are none. */
+		public List<String> unseenLaunchGroups;
+		/** Optional groups updates added that the player has yet to look at; absent when there are none. */
+		public List<String> newGroups;
 	}
 
 	public static class KnownHostsFields {

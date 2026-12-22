@@ -428,7 +428,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 		};
 		ScreenImpl.setScreen(
 				GroupSelectionScreen.forReview(
-						this, target(), originFull.isBlank() ? "" : PackConfirmCopy.displayOrigin(originFull), actions,
+						this, target(), originFull.isBlank() ? "" : PackConfirmCopy.displayOrigin(originFull),
+						laterPreview == null ? Set.of() : laterPreview.groupConsequences().newGroups(), actions,
 						action));
 	}
 

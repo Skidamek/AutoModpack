@@ -278,6 +278,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			Outcome outcome = runCommit(
 					hook -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE), hook), UpdateType.UPDATE,
 					e -> true, Commit.inPlay(live));
+			if (outcome.applied() != null) announceNewGroups(outcome.applied());
 			boolean applied = outcome.result() == Result.NO_RESTART || outcome.result() == Result.RESTART_ASKED
 					|| outcome.result() == Result.DEFERRED;
 			return new InPlay(applied, applied && outcome.result() != Result.NO_RESTART, changes);
@@ -520,6 +521,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 					hook -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE), hook), UpdateType.UPDATE,
 					e -> false, Commit.SILENT_CORRECTION);
 			if (outcome.result() != Result.NO_RESTART) return SilentOutcome.UPDATING;
+			announceNewGroups(outcome.applied());
 			LOGGER.info("Committed the modpack without an update screen");
 			return SilentOutcome.CONTINUE;
 		} catch (ManualDownloadRequiredException e) {
@@ -554,9 +556,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				ModpackApply.Applied applied = apply
 						.apply(apply.consent(decision.prepared(), ModpackApply.Consent.APPROVE));
 				if (applyFirstInstall) rememberLaunchConsent();
-				if (decision.prepared().installKind() == InstallKind.INSTALLED) {
-					recordLaunchApplyReceipt(applied.changelogs());
-				}
+				if (decision.prepared().installKind() == InstallKind.INSTALLED) recordLaunchApplyReceipt(applied);
 				ApplyPolicy.RestartPlan restart = launchRestartPlan(applied);
 				LOGGER.info(
 						"Launch apply completed; restart demand: {} Took: {}ms", restart.demand(),
@@ -612,7 +612,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 		} catch (ManualDownloadRequiredException e) {
 			LOGGER.warn("Launch apply skipped: {}. Joining the server opens them", e.getMessage());
-			SessionNotices.postKey(MANUAL_DOWNLOAD_TITLE, MANUAL_DOWNLOAD_DESCRIPTION, apply.modpackName());
+			SessionNotices.postKey(
+					MANUAL_DOWNLOAD_TITLE, MANUAL_DOWNLOAD_DESCRIPTION,
+					InstalledPacks.noticeName(storage, target.manifest()));
 			return new LaunchDecision(ApplyPolicy.LaunchAction.SKIP_MANUAL_DOWNLOAD, null);
 		}
 		ApplyPolicy.LaunchAction action = ApplyPolicy.launchDecision(
@@ -712,10 +714,18 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 	}
 
-	private void recordLaunchApplyReceipt(Changelogs changelogs) {
+	/** No screen showed this update, so a notice names the optional groups it brought. */
+	private void announceNewGroups(ModpackApply.Applied applied) {
+		if (!applied.newGroups().isEmpty()) {
+			ProjectionLoader.postUpdatedNotice(storage, apply.target().manifest(), applied.newGroups());
+		}
+	}
+
+	private void recordLaunchApplyReceipt(ModpackApply.Applied applied) {
 		SelectedModpackTarget target = apply.targetOrNull();
-		if (target != null && !changelogs.changedOrRemovedPaths().isEmpty()) {
-			LaunchApplyState.recordUnseenApply(storage, target.manifest().modpackId());
+		if (target != null
+				&& (!applied.changelogs().changedOrRemovedPaths().isEmpty() || !applied.newGroups().isEmpty())) {
+			LaunchApplyState.recordUnseenApply(storage, target.manifest().modpackId(), applied.newGroups());
 		}
 	}
 

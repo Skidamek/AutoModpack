@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -111,7 +112,7 @@ class ProjectionLoaderVersionGateTest {
 		loader.loadSelectedActiveProjection();
 		assertTrue(SessionNotices.take().isEmpty(), "a boot that updated nothing says nothing");
 
-		LaunchApplyState.recordUnseenApply(storage, PACK);
+		LaunchApplyState.recordUnseenApply(storage, PACK, Set.of());
 		loader.loadSelectedActiveProjection();
 		List<SessionNotices.Notice> notices = SessionNotices.take();
 		assertEquals(1, notices.size());
@@ -124,16 +125,40 @@ class ProjectionLoaderVersionGateTest {
 	}
 
 	@Test
+	void newOptionalGroupsAreNamedAndStayMarkedUntilTheGroupScreenOpens() throws Exception {
+		ClientStorage storage = storageWithActive("1.20.1", "fabric", "0.16.0");
+		String group = storage.activeState().manifest().groups().keySet().iterator().next();
+
+		LaunchApplyState.recordNewGroups(storage, PACK, Set.of(group));
+		LaunchApplyState.recordNewGroups(storage, PACK, Set.of("removed-since"));
+		LaunchApplyState.recordUnseenApply(storage, PACK, Set.of(group));
+		new ProjectionLoader(storage, () -> null, request -> {}).loadSelectedActiveProjection();
+
+		SessionNotices.Notice notice = SessionNotices.take().get(0);
+		assertEquals("automodpack.preload.updated.toast.newGroups", notice.message());
+		assertEquals(List.of(PACK, storage.activeState().manifest().displayName(group)), notice.args());
+		assertEquals(Set.of(group, "removed-since"), LaunchApplyState.newGroups(storage, PACK));
+
+		LaunchApplyState.markGroupSeen(storage, PACK, group);
+		assertEquals(Set.of("removed-since"), LaunchApplyState.newGroups(storage, PACK));
+
+		LaunchApplyState.recordUnseenApply(storage, PACK, Set.of());
+		new ProjectionLoader(storage, () -> null, request -> {}).loadSelectedActiveProjection();
+		assertEquals("automodpack.preload.updated.toast.description", SessionNotices.take().get(0).message());
+	}
+
+	@Test
 	void anUpdateThisBootCannotLoadStaysUntold() throws Exception {
 		ClientStorage storage = storageWithActive("1.21.1", "fabric", "0.16.0");
-		LaunchApplyState.recordUnseenApply(storage, PACK);
+		LaunchApplyState.recordUnseenApply(storage, PACK, Set.of());
 
 		new ProjectionLoader(storage, () -> null, request -> {}).loadSelectedActiveProjection();
 
 		List<SessionNotices.Notice> notices = SessionNotices.take();
 		assertEquals(1, notices.size());
 		assertEquals("automodpack.preload.versionMismatch.toast.title", notices.get(0).title());
-		assertTrue(LaunchApplyState.takeUnseenApply(storage, PACK));
+		assertEquals(Set.of(), LaunchApplyState.takeUnseenApply(storage, PACK));
+		assertNull(LaunchApplyState.takeUnseenApply(storage, PACK));
 	}
 
 	@Test

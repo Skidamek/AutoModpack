@@ -270,7 +270,9 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 								null));
 			}
 		};
-		ScreenImpl.setScreen(GroupSelectionScreen.forReview(this, target, origin, actions, action));
+		ScreenImpl.setScreen(
+				GroupSelectionScreen
+						.forReview(this, target, origin, preview.groupConsequences().newGroups(), actions, action));
 	}
 
 	private void openFiles() {

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -41,6 +42,7 @@ final class ProjectionLoader {
 	private static final String VERSION_MISMATCH_DESCRIPTION = "automodpack.preload.versionMismatch.toast.description";
 	private static final String UPDATED_TITLE = "automodpack.preload.updated.toast.title";
 	private static final String UPDATED_DESCRIPTION = "automodpack.preload.updated.toast.description";
+	private static final String UPDATED_GROUPS_DESCRIPTION = "automodpack.preload.updated.toast.newGroups";
 
 	/**
 	 * The installed projection view of the owning updater; reading it may observe the pending transaction. It must be
@@ -96,9 +98,21 @@ final class ProjectionLoader {
 			return;
 		}
 		loadModpack();
-		if (active.manifest() != null && LaunchApplyState.takeUnseenApply(storage, active.manifest().modpackId())) {
-			SessionNotices.postKey(UPDATED_TITLE, UPDATED_DESCRIPTION, packName(active.manifest()));
-		}
+		if (active.manifest() == null) return;
+		Set<String> newGroups = LaunchApplyState.takeUnseenApply(storage, active.manifest().modpackId());
+		if (newGroups != null) postUpdatedNotice(storage, active.manifest(), newGroups);
+	}
+
+	/** Tells the player the pack changed without a screen, naming the optional groups the update brought. */
+	static void postUpdatedNotice(ClientStorage storage, GroupManifest manifest, Set<String> groups) {
+		String newGroups = groups.stream()
+				.filter(id -> manifest.groups().containsKey(id))
+				.map(manifest::displayName)
+				.sorted()
+				.collect(Collectors.joining(", "));
+		String name = InstalledPacks.noticeName(storage, manifest);
+		if (newGroups.isEmpty()) SessionNotices.postKey(UPDATED_TITLE, UPDATED_DESCRIPTION, name);
+		else SessionNotices.postKey(UPDATED_TITLE, UPDATED_GROUPS_DESCRIPTION, name, newGroups);
 	}
 
 	/** True when the active pack names a game this process cannot run, after telling the player once. */

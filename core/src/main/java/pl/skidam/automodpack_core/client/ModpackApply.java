@@ -55,6 +55,7 @@ import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.ActivePointerView;
+import pl.skidam.automodpack_core.update.ActiveState;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -97,7 +98,8 @@ public final class ModpackApply implements AutoCloseable {
 			InstallKind installKind,
 			Set<UpdatePlan.RestartReason> restartReasons,
 			boolean touchedStandardEarlyServiceMod,
-			Set<String> handledPaths) {}
+			Set<String> handledPaths,
+			Set<String> newGroups) {}
 
 	static final class Prepared {
 		private final SelectedModpackTarget target;
@@ -515,6 +517,7 @@ public final class ModpackApply implements AutoCloseable {
 		String modpackId = target.manifest().modpackId();
 		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ProjectionOwnership(storage).declareDetached(modpackId);
 		recordChangelogs(plan, plan.update);
+		Set<String> newGroups = plan.mode == UpdatePreview.Mode.UPDATE ? newlyAddedChoosableGroups(target) : Set.of();
 		storage.selections().put(modpackId, target.selection().intent());
 		if (Environment.isPrelaunching()) preloadProgress.stage("Applying updates...");
 		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
@@ -549,11 +552,12 @@ public final class ModpackApply implements AutoCloseable {
 		plan.launchWritesUnverified = null;
 		if (allowed != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId, allowed);
 		LaunchApplyState.renewTrustLease(storage, modpackId);
+		if (!newGroups.isEmpty()) LaunchApplyState.recordNewGroups(storage, modpackId, newGroups);
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		reconcileStaging();
 		return new Applied(
 				plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod,
-				applied.handledPaths());
+				applied.handledPaths(), newGroups);
 	}
 
 	private Applied applyRemoval(Prepared plan, Runnable beforeProjection) throws Exception {
@@ -574,7 +578,7 @@ public final class ModpackApply implements AutoCloseable {
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		return new Applied(
 				plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false,
-				applied.handledPaths());
+				applied.handledPaths(), Set.of());
 	}
 
 	UpdatePreview preview(Prepared plan) throws IOException {
@@ -605,10 +609,16 @@ public final class ModpackApply implements AutoCloseable {
 		return mirrorHeadFallback ? new PackMirror(storage).lastJournalToken(modpackId).orElse("") : "";
 	}
 
+	/**
+	 * The optional groups this target offers that the applied generation did not. The mirror cannot answer: fetching the
+	 * target already made it the newest entry there.
+	 */
 	private Set<String> newlyAddedChoosableGroups(SelectedModpackTarget target) throws IOException {
-		var installed = new ClientGenerationStore(storage).newestDocument(target.manifest().modpackId());
-		if (installed == null) return Set.of();
-		Set<String> known = installed.manifest().groups().keySet();
+		ActiveState active = storage.activeState();
+		if (active == null || active.manifest() == null || !active.modpackId().equals(target.manifest().modpackId())) {
+			return Set.of();
+		}
+		Set<String> known = active.manifest().groups().keySet();
 		Set<String> added = new TreeSet<>();
 		target.manifest().groups().forEach((id, group) -> {
 			if (group.selection().choosable() && !known.contains(id)) added.add(id);

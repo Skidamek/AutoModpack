@@ -33,6 +33,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private static final int CARD_HEIGHT = 44;
 	/** The card is the dialog's title block, so the actions sit one dialog gap under it. */
 	private static final int CARD_GAP = 16;
+	private static final String GROUPS_KEY = "automodpack.management.groups";
 
 	private final Screen parent;
 	private final InstalledModpackController controller;
@@ -78,7 +79,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		List<Action> browse = List.of(
 				new Action("automodpack.management.packFiles", this::openFiles),
 				new Action("automodpack.management.history", this::openHistory),
-				new Action("automodpack.management.groups", this::openGroups));
+				new Action(GROUPS_KEY, this::openGroups));
 		List<Action> maintain = List.of(
 				primary, new Action("automodpack.management.repair", this::repair, null, active),
 				launchWrites
@@ -148,7 +149,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		if (isBusy()) return;
 		launchWrites = !launchWrites;
 		facts = new PackWorkspace.PackFacts(
-				launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin());
+				launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin(), facts.newGroups());
 		controller.workspace().setLaunchWritesUnverified(pack, launchWrites);
 		rebuild();
 	}
@@ -193,8 +194,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private void openGroups() {
 		if (isBusy()) return;
 		ScreenImpl.setScreen(
-				GroupSelectionScreen
-						.forInstalled(this, controller, pack.record(), facts.savedSelection(), facts.origin()));
+				GroupSelectionScreen.forInstalled(
+						this, controller, pack.record(), facts.savedSelection(), facts.origin(), facts.newGroups()));
 	}
 
 	private void openHistory() {
@@ -271,11 +272,20 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			boolean primary = button == primaryButton;
 			button.active = !isBusyVisible() && actions.get(index).available()
 					&& (!primary || !pack.active() || pack.connectionAvailable() && (!upToDate || pending));
+			if (actions.get(index).labelKey().equals(GROUPS_KEY)) button.setMessage(groupsLabel());
 		}
 		if (primaryButton == null || !pack.active()) return;
 		primaryButton.setMessage(
 				VersionedText.text(
 						upToDate && !pending ? "automodpack.management.upToDate" : "automodpack.management.update"));
+	}
+
+	/** The groups button carries the mark until the player has looked at every new group. */
+	private MutableComponent groupsLabel() {
+		MutableComponent label = VersionedText.text(GROUPS_KEY);
+		if (facts.newGroups().isEmpty()) return label;
+		return label.append(" ")
+				.append(VersionedText.text("automodpack.selection.new").withStyle(ChatFormatting.YELLOW));
 	}
 
 	private void buildHeaderLines() {

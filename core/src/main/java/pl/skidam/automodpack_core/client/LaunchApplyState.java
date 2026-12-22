@@ -6,6 +6,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -97,25 +100,74 @@ public final class LaunchApplyState {
 		return System.currentTimeMillis() + TRUST_LEASE.toMillis();
 	}
 
-	/** Marks that a launch apply changed this pack. Durable, because the apply may relaunch the game before the player can be told. */
-	public static void recordUnseenApply(ClientStorage storage, String modpackId) {
+	/**
+	 * Marks that a launch apply changed this pack and which optional groups it brought. Durable, because the apply may
+	 * relaunch the game before the player can be told.
+	 */
+	static void recordUnseenApply(ClientStorage storage, String modpackId, Set<String> newGroups) {
 		try {
 			ModpackId.requireValid(modpackId);
-			ConnectionStore.update(storage, modpackId, fields -> fields.unseenLaunchApply = Boolean.TRUE);
+			ConnectionStore.update(storage, modpackId, fields -> {
+				fields.unseenLaunchApply = Boolean.TRUE;
+				fields.unseenLaunchGroups = withAll(fields.unseenLaunchGroups, newGroups);
+			});
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("The launch-apply receipt of {} could not be saved", modpackId, e);
 		}
 	}
 
-	/** Consumes the receipt, so the notice fires once; false when there was none, it already went, or the record is unreadable. */
-	static boolean takeUnseenApply(ClientStorage storage, String modpackId) {
+	/** Consumes the receipt, so the notice fires once, and returns the groups to name; null when there was none, it already went, or the record is unreadable. */
+	static Set<String> takeUnseenApply(ClientStorage storage, String modpackId) {
 		try {
-			if (ConnectionStore.read(storage, modpackId).unseenLaunchApply != Boolean.TRUE) return false;
-			ConnectionStore.update(storage, modpackId, record -> record.unseenLaunchApply = null);
-			return true;
+			ConnectionJsons.ConnectionRecordFields fields = ConnectionStore.read(storage, modpackId);
+			if (fields.unseenLaunchApply != Boolean.TRUE) return null;
+			ConnectionStore.update(storage, modpackId, record -> {
+				record.unseenLaunchApply = null;
+				record.unseenLaunchGroups = null;
+			});
+			return fields.unseenLaunchGroups == null ? Set.of() : Set.copyOf(fields.unseenLaunchGroups);
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("The launch-apply receipt of {} could not be read", modpackId, e);
-			return false;
+			return null;
+		}
+	}
+
+	/** Adds optional groups an update brought to the ones the player has yet to see. */
+	static void recordNewGroups(ClientStorage storage, String modpackId, Set<String> newGroups) {
+		try {
+			ConnectionStore
+					.update(storage, modpackId, fields -> fields.newGroups = withAll(fields.newGroups, newGroups));
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The new groups of {} could not be saved", modpackId, e);
+		}
+	}
+
+	private static List<String> withAll(List<String> groups, Set<String> added) {
+		Set<String> all = new TreeSet<>(added);
+		if (groups != null) all.addAll(groups);
+		return all.isEmpty() ? null : List.copyOf(all);
+	}
+
+	/** Optional groups updates brought that the player has yet to look at. */
+	static Set<String> newGroups(ClientStorage storage, String modpackId) {
+		try {
+			List<String> groups = ConnectionStore.read(storage, modpackId).newGroups;
+			return groups == null ? Set.of() : Set.copyOf(groups);
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The new groups of {} could not be read", modpackId, e);
+			return Set.of();
+		}
+	}
+
+	static void markGroupSeen(ClientStorage storage, String modpackId, String groupId) {
+		try {
+			ConnectionStore.update(storage, modpackId, fields -> {
+				if (fields.newGroups == null) return;
+				List<String> unseen = fields.newGroups.stream().filter(id -> !id.equals(groupId)).toList();
+				fields.newGroups = unseen.isEmpty() ? null : unseen;
+			});
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The new groups of {} could not be updated", modpackId, e);
 		}
 	}
 
