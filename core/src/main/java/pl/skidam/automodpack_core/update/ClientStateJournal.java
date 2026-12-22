@@ -15,6 +15,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,13 +74,24 @@ public final class ClientStateJournal {
 		}
 	}
 
+	/**
+	 * One state of the instance. {@code replaced} is what the player had at each path this snapshot's pack layer holds,
+	 * from snapshots that are forgotten now. Only the oldest snapshot carries it: removing the pack gives those files
+	 * back, so forgetting history must not forget them.
+	 */
 	public record Snapshot(
 			long seq,
 			Kind kind,
 			String modpackId,
 			String transactionId,
 			Instant createdAt,
-			InstanceTree tree) {
+			InstanceTree tree,
+			List<TrackedFile> replaced) {
+		public Snapshot(long seq, Kind kind, String modpackId, String transactionId, Instant createdAt,
+				InstanceTree tree) {
+			this(seq, kind, modpackId, transactionId, createdAt, tree, List.of());
+		}
+
 		public Snapshot {
 			if (seq < 1) throw new IllegalArgumentException("Snapshot sequence must be positive");
 			Objects.requireNonNull(kind, "kind");
@@ -89,6 +101,11 @@ public final class ClientStateJournal {
 			}
 			createdAt = Objects.requireNonNull(createdAt, "createdAt");
 			Objects.requireNonNull(tree, "tree");
+			replaced = List.copyOf(replaced);
+		}
+
+		Snapshot replacing(Collection<TrackedFile> files) {
+			return new Snapshot(seq, kind, modpackId, transactionId, createdAt, tree, List.copyOf(files));
 		}
 
 		/** The tree hash this snapshot records: the hash of the tree itself, proven when the line is folded. */
@@ -221,7 +238,8 @@ public final class ClientStateJournal {
 					fields.seq, kind(fields.kind), fields.modpackId, fields.transactionId, instant(fields.createdAt),
 					InstanceTree.recorded(
 							fields.tree, fields.delta ? previous.tree().files() : List.of(),
-							fields.delta ? fields.removed : List.of(), fields.treeSha1, proven));
+							fields.delta ? fields.removed : List.of(), fields.treeSha1, proven),
+					fields.replaced == null ? List.of() : fields.replaced.stream().map(InstanceTree::tracked).toList());
 			if (!proven) {
 				if (PROVEN.size() >= MAX_PROVEN) PROVEN.clear();
 				PROVEN.add(proof);
@@ -258,6 +276,9 @@ public final class ClientStateJournal {
 		fields.createdAt = entry.createdAt().toString();
 		if (parent == null) {
 			fields.tree = entry.tree().toFields();
+			if (!entry.replaced().isEmpty()) {
+				fields.replaced = entry.replaced().stream().map(InstanceTree::fields).toList();
+			}
 			return fields;
 		}
 		Map<Key, TrackedFile> before = new HashMap<>();
@@ -497,17 +518,7 @@ public final class ClientStateJournal {
 					held = new ClientStateJournal(file, storage.fileCacheFile(), log(file), readForCollection(file));
 					ClientStorageMutation.keep(storage, ClientStateJournal.class, held);
 				}
-				List<Snapshot> snapshots = held.entries();
-				// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
-				Map<String, Long> pinned = new HashMap<>();
-				for (Snapshot snapshot : snapshots) {
-					for (TrackedFile file : snapshot.tree().files()) {
-						Long known = pinned.get(file.sha1());
-						if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
-						retained.optional(file.sha1(), file.size(), "instance timeline");
-						pinned.put(file.sha1(), file.size());
-					}
-				}
+				ClientStateJournal.pin(held.entries(), retained);
 			}
 
 			@Override
@@ -519,6 +530,21 @@ public final class ClientStateJournal {
 				pin(retained);
 			}
 		};
+	}
+
+	/** Every file {@code snapshots} name. Successive snapshots repeat most files, so each hash is pinned once. */
+	static void pin(List<Snapshot> snapshots, ExpectedSizes retained) throws IOException {
+		Map<String, Long> pinned = new HashMap<>();
+		for (Snapshot snapshot : snapshots) {
+			for (TrackedFile file : snapshot.tree().files()) pin(file, pinned, retained);
+			for (TrackedFile file : snapshot.replaced()) pin(file, pinned, retained);
+		}
+	}
+
+	private static void pin(TrackedFile file, Map<String, Long> pinned, ExpectedSizes retained) throws IOException {
+		Long known = pinned.put(file.sha1(), file.size());
+		if (known != null && known.longValue() == file.size()) return;
+		retained.optional(file.sha1(), file.size(), "instance timeline");
 	}
 
 	/** GC's timeline reader: a damaged timeline throws, because a sweep that cannot see every snapshot must refuse to run. */

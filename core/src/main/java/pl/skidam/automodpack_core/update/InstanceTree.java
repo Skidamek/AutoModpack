@@ -322,7 +322,7 @@ public final class InstanceTree {
 				LauncherVersionSwapper.Versions.decode(fields.launcherVersions));
 	}
 
-	private static TrackedFile tracked(ClientStorageJsons.InstanceTreeFields.FileFields row) {
+	static TrackedFile tracked(ClientStorageJsons.InstanceTreeFields.FileFields row) {
 		if (row == null) throw new IllegalArgumentException("Instance tree holds a missing row");
 		return new TrackedFile(root(row.root), row.overlayPackId, present(row.path), row.sha1, row.size);
 	}
@@ -544,16 +544,18 @@ public final class InstanceTree {
 		}
 		fields.tombstones = tombstones;
 		List<ClientStorageJsons.InstanceTreeFields.FileFields> fileFields = new ArrayList<>();
-		for (TrackedFile file : files) {
-			ClientStorageJsons.InstanceTreeFields.FileFields row = new ClientStorageJsons.InstanceTreeFields.FileFields();
-			row.root = file.root().name();
-			row.overlayPackId = file.overlayPackId();
-			row.path = file.path();
-			row.sha1 = file.sha1();
-			row.size = file.size();
-			fileFields.add(row);
-		}
+		for (TrackedFile file : files) fileFields.add(fields(file));
 		fields.files = fileFields;
 		return fields;
+	}
+
+	static ClientStorageJsons.InstanceTreeFields.FileFields fields(TrackedFile file) {
+		ClientStorageJsons.InstanceTreeFields.FileFields row = new ClientStorageJsons.InstanceTreeFields.FileFields();
+		row.root = file.root().name();
+		row.overlayPackId = file.overlayPackId();
+		row.path = file.path();
+		row.sha1 = file.sha1();
+		row.size = file.size();
+		return row;
 	}
 }

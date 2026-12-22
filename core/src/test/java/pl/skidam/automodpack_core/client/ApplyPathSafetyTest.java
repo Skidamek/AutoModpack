@@ -35,7 +35,9 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 
@@ -171,6 +173,22 @@ class ApplyPathSafetyTest {
 		client.apply(client.pack("packaa1", files(F, "a")));
 
 		assertEquals("a", client.read(F));
+	}
+
+	/** The replaced original is the player's, not history: however little of the timeline is kept, a removal still gives it back. */
+	@Test
+	void anOriginalComesBackAfterTheSnapshotsBeforeThePackAreForgotten() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.write(F, "player");
+		SelectedModpackTarget first = client.pack("packaa1", files(F, "a"));
+		client.apply(first);
+		client.apply(client.next(first, files(F, "b")));
+
+		StateHistory.forgetOlderThan(client.storage, ClientStateJournal.open(client.storage).head().seq());
+		assertEquals(1, ClientStateJournal.open(client.storage).entries().size());
+		client.remove();
+
+		assertEquals("player", client.read(F));
 	}
 
 	/** An original whose bytes the store no longer has cannot be given back, so the pack's copy stays rather than leaving nothing. */

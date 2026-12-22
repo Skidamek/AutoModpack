@@ -17,7 +17,6 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
-import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -167,18 +166,17 @@ final class TimelineStore {
 			Kind kind = Kind.parseDeclared(fields.kind);
 			if (kind == null) throw new IllegalArgumentException("Snapshot is missing its kind");
 			instant(fields.createdAt);
-			for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.tree.files) {
-				if (row == null) throw new IllegalArgumentException("Instance tree holds a missing row");
-				new InstanceTree.TrackedFile(root(row.root), row.overlayPackId, present(row.path), row.sha1, row.size);
-				pin(row.sha1, row.size);
-			}
+			fields.tree.files.forEach(this::pin);
+			if (fields.replaced != null) fields.replaced.forEach(this::pin);
 			previousSeq = fields.seq;
 			first = false;
 			return line;
 		}
 
-		private void pin(String sha1, long size) {
-			String hash = HashUtils.normalizeSha1(sha1);
+		private void pin(ClientStorageJsons.InstanceTreeFields.FileFields row) {
+			InstanceTree.TrackedFile file = InstanceTree.tracked(row);
+			String hash = HashUtils.normalizeSha1(file.sha1());
+			long size = file.size();
 			Long previous = pins.get(hash);
 			if (previous == null) {
 				pins.put(hash, size);
@@ -188,19 +186,6 @@ final class TimelineStore {
 				throw new IllegalArgumentException("Conflicting object sizes for " + hash);
 			}
 			if (previous == -1 && size >= 0) pins.put(hash, size);
-		}
-
-		private static Root root(String name) {
-			try {
-				return Root.valueOf(present(name));
-			} catch (IllegalArgumentException e) {
-				throw new IllegalArgumentException("Unknown tree root '" + name + "'", e);
-			}
-		}
-
-		private static String present(String value) {
-			if (value == null) throw new IllegalArgumentException("Instance tree holds a missing value");
-			return value;
 		}
 
 		private static Instant instant(String value) {

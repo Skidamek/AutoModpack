@@ -158,6 +158,8 @@ public class ClientStorageJsons {
 		public InstanceTreeFields tree = null;
 		/** On a delta line, the rows the previous tree had and this one does not. */
 		public List<FileKeyFields> removed = List.of();
+		/** On the first line, the player's files that this snapshot's pack layer replaced in snapshots forgotten since. */
+		public List<InstanceTreeFields.FileFields> replaced = null;
 	}
 
 	public static class FileKeyFields {

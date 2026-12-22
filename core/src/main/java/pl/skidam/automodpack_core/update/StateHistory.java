@@ -578,10 +578,15 @@ public final class StateHistory {
 			ClientStateJournal journal,
 			List<Snapshot> entries,
 			long seq) throws IOException {
-		List<Snapshot> remaining = entries.stream().filter(entry -> entry.seq() >= seq).toList();
+		List<Snapshot> remaining = new ArrayList<>(entries.stream().filter(entry -> entry.seq() >= seq).toList());
 		if (remaining.isEmpty()) throw new IOException("Forgetting that prefix would leave no snapshots");
 		int pruned = entries.size() - remaining.size();
 		if (pruned == 0) return 0;
+		// The player's files the pack replaced are only in the forgotten snapshots, so the new first one carries them.
+		List<TrackedFile> replaced = new ArrayList<>();
+		priorGameDir(storage, entries.subList(0, pruned + 1), path -> true).forEach(
+				(path, file) -> replaced.add(new TrackedFile(Root.GAME_DIR, "", path, file.sha1(), file.size())));
+		remaining.set(0, remaining.get(0).replacing(replaced));
 		Set<String> forgottenPacks = new HashSet<>();
 		for (Snapshot entry : entries) {
 			if (entry.seq() < seq) {
@@ -645,12 +650,19 @@ public final class StateHistory {
 	 * The player's own game-directory bytes under every {@code leaving} path the pack layer holds now: for each path, its row
 	 * in the newest snapshot before the run of snapshots in which the pack layer held it, whichever packs those were, so bytes
 	 * an earlier pack put there are never mistaken for the player's and a pack removed and reinstalled measures from the
-	 * reinstall. Missing path means a pack created it. An older spelling counts as the path when the filesystem resolves both
-	 * to the one file there now, as after a case-only rename on a folding disk. The walk ends once every path is resolved.
+	 * reinstall. Missing path means a pack created it. A path the pack layer held in every snapshot answers from what the
+	 * oldest one remembers of the forgotten ones. An older spelling counts as the path when the filesystem resolves both to
+	 * the one file there now, as after a case-only rename on a folding disk. The walk ends once every path is resolved.
 	 */
 	public static Map<String, TrackedFile> priorGameDir(ClientStorage storage, Predicate<String> leaving)
 			throws IOException {
-		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+		return priorGameDir(storage, ClientStateJournal.open(storage).entries(), leaving);
+	}
+
+	static Map<String, TrackedFile> priorGameDir(
+			ClientStorage storage,
+			List<Snapshot> entries,
+			Predicate<String> leaving) throws IOException {
 		Set<String> held = new TreeSet<>();
 		if (!entries.isEmpty()) {
 			for (TrackedFile file : entries.get(entries.size() - 1).tree().files()) {
@@ -680,8 +692,17 @@ public final class StateHistory {
 				if (prior != null) files.put(path, prior);
 			}
 		}
+		if (!held.isEmpty()) {
+			Map<String, List<TrackedFile>> replaced = new HashMap<>();
+			for (TrackedFile file : entries.get(0).replaced()) {
+				replaced.computeIfAbsent(PathFold.key(file.path()), ignored -> new ArrayList<>()).add(file);
+			}
+			for (String path : held) {
+				TrackedFile prior = spelledAs(storage, path, replaced.get(folded.get(path)));
+				if (prior != null) files.put(path, prior);
+			}
+		}
 		return Map.copyOf(files);
-
 	}
 
 	/** The row for {@code path} under its own spelling, else under one the filesystem resolves to the same file. */
