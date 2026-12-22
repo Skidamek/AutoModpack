@@ -16,6 +16,7 @@ import java.util.function.Function;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
+import pl.skidam.automodpack_core.modpack.boot.BootReport;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
@@ -397,6 +398,7 @@ final class HostPresenter {
 		if (result instanceof ModpackExecutor.PreviewReady ready) {
 			headline("PREVIEW READY", start, "guard token ", ready.state().guardToken(), ReplySink.Tone.GREEN, false);
 			generationDetails(ready.state(), true, false);
+			ready.state().boot().problems().forEach(problem -> bootProblem(problem, false));
 			ready.absence()
 					.ifPresent(
 							absence -> line(
@@ -417,6 +419,7 @@ final class HostPresenter {
 			headline(
 					"PUBLISHED", start, "content token ", published.state().contentToken(), ReplySink.Tone.GREEN, true);
 			generationDetails(published.state(), false, true);
+			bootSummary(published.state().boot());
 			warnings(published.warnings(), true);
 			hostingFailure(published.hostingFailure());
 		} else if (result instanceof ModpackExecutor.NoChanges noChanges) {
@@ -424,6 +427,7 @@ final class HostPresenter {
 					"NO_CHANGES", start, "content token ", noChanges.state().contentToken(), ReplySink.Tone.YELLOW,
 					true);
 			generationDetails(noChanges.state(), false, true);
+			bootSummary(noChanges.state().boot());
 			warnings(noChanges.warnings(), true);
 			hostingFailure(noChanges.hostingFailure());
 		} else if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
@@ -431,6 +435,22 @@ final class HostPresenter {
 		} else if (result instanceof ModpackExecutor.Rejected rejected) {
 			line("FAILED: " + rejected.detail(), ReplySink.Tone.RED, true);
 		}
+	}
+
+	/** A publish spells out only what every default player runs into, and points at the preview for the rest. */
+	private void bootSummary(BootReport report) {
+		report.byDefault().forEach(problem -> bootProblem(problem, true));
+		int others = report.problems().size() - report.byDefault().size();
+		if (others == 0) return;
+		line(
+				"Some group choices have problems with their mods: " + others
+						+ ". Run /automodpack generate preview to see them.",
+				ReplySink.Tone.YELLOW, true);
+	}
+
+	private void bootProblem(BootReport.Problem problem, boolean broadcast) {
+		line(problem.headline(), problem.byDefault() ? ReplySink.Tone.RED : ReplySink.Tone.YELLOW, broadcast);
+		for (String text : problem.lines()) line("  " + text, ReplySink.Tone.WHITE, broadcast);
 	}
 
 	void revertStarting(long targetSeq) {

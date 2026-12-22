@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +43,8 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.loader.VersionRules;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.DnsPinResolver;
@@ -139,6 +142,54 @@ class HostCommandsTest {
 		assertTrue(sink.contains("PUBLISHED"), sink.text());
 		assertTrue(sink.contains("Diff: +1"), sink.text());
 		assertTrue(executor.currentDocument().isPresent());
+	}
+
+	@Test
+	void groupsThatDoNotStartTheGameArePublishedWithAWarning() throws Exception {
+		installGeneratedRole();
+		TestEnvironment.swap(
+				EnvironmentType.SERVER, ModPlatform.FABRIC, "fabric", "1.21.1", "0.16.9", "test",
+				TestEnvironment.outerJar());
+		VersionRules previousRules = LoaderServices.versionRulesOrNull();
+		LoaderServices.installVersionRules((modId, version, range) -> true);
+		try {
+			ServerConfigJsons.GroupDeclaration main = new ServerConfigJsons.GroupDeclaration();
+			main.selection = GroupSelectionMode.REQUIRED;
+			ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
+			config.validateSecrets = false;
+			config.modpack.groups = new TreeMap<>(
+					Map.of("main", main, "extras", new ServerConfigJsons.GroupDeclaration()));
+			ServerConfigStore.install(config);
+			writeFabricMod("main", "broken", "missing_lib");
+			writeFabricMod("extras", "optional", "other_lib");
+
+			assertEquals(1, commands().preview(null));
+			assertTrue(sink.contains("missing_lib"), sink.text());
+			assertTrue(sink.contains("other_lib"), sink.text());
+
+			for (String outcome : List.of("PUBLISHED", "NO_CHANGES")) {
+				sink.clear();
+				assertEquals(1, commands().generate(null, HostCommands.Notice.QUIET));
+				assertTrue(sink.contains(outcome), sink.text());
+				assertTrue(sink.contains("missing_lib"), sink.text());
+				assertFalse(sink.contains("other_lib"), sink.text());
+				assertTrue(sink.contains("problems with their mods: 1"), sink.text());
+			}
+		} finally {
+			LoaderServices.installVersionRules(previousRules);
+		}
+	}
+
+	private void writeFabricMod(String group, String id, String needs) throws IOException {
+		Path jar = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve(group + "/mods/" + id + ".jar");
+		Files.createDirectories(jar.getParent());
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+			zip.putNextEntry(new ZipEntry("fabric.mod.json"));
+			String metadata = "{\"id\": \"" + id + "\", \"version\": \"1.0.0\", \"depends\": {\"" + needs
+					+ "\": \"*\"}}";
+			zip.write(metadata.getBytes(StandardCharsets.UTF_8));
+			zip.closeEntry();
+		}
 	}
 
 	@Test

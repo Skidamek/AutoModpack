@@ -10,6 +10,7 @@ public final class LoaderServices {
 	private static volatile ModpackLoaderService modpackLoader;
 	private static volatile LoadPlan loadPlan;
 	private static volatile LiveModService liveMods;
+	private static volatile VersionRules versionRules;
 	private static final CopyOnWriteArrayList<LiveReloader> LIVE_RELOADERS = new CopyOnWriteArrayList<>();
 	private static volatile PreloadProgress preloadProgress;
 
@@ -32,6 +33,15 @@ public final class LoaderServices {
 	/** The installed loader, or null before the platform installs one: tests run without a loader. */
 	public static ModpackLoaderService modpackLoaderOrNull() {
 		return modpackLoader;
+	}
+
+	public static void installVersionRules(VersionRules rules) {
+		versionRules = rules;
+	}
+
+	/** The running loader's version ranges, or null when no loader runs: a standalone host. */
+	public static VersionRules versionRulesOrNull() {
+		return versionRules;
 	}
 
 	public static void installLiveMods(LiveModService service) {

@@ -40,6 +40,8 @@ import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModEnvironment;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.boot.BootRules;
+import pl.skidam.automodpack_core.modpack.boot.ShippedMods;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateSource;
 import pl.skidam.automodpack_core.modpack.candidate.ExcludedCandidate;
@@ -286,12 +288,37 @@ public final class ModpackCandidateScanner {
 				auditEditableRules(entry.getValue().editable, filesByGroup.get(entry.getKey()), entry.getKey());
 			}
 			GroupManifest manifest = GroupManifestValidator.validateForPublish(fields);
-			return new ModpackCandidate(manifest, new TreeMap<>(objects), exclusions);
+			return new ModpackCandidate(manifest, new TreeMap<>(objects), exclusions, shippedMods(results));
 		} catch (Exception e) {
 			cleanup(results, e);
 			if (e instanceof CandidateBuildException candidateBuildException) throw candidateBuildException;
 			throw new CandidateBuildException("Failed to construct candidate", e);
 		}
+	}
+
+	/** What the group check reads: every mod jar and override file this candidate ships. */
+	private static ShippedMods shippedMods(List<PathResult> results) throws IOException {
+		Map<String, List<JarFacts>> jars = new LinkedHashMap<>();
+		Map<String, Map<String, ShippedMods.OverrideFile>> overrides = new LinkedHashMap<>();
+		for (PathResult result : results) {
+			if (result.selected == null || result.file == null) continue;
+			String group = result.selected.groupId();
+			String path = result.selected.logicalPath();
+			if (result.facts != null && ModpackPathPolicy.isActiveCanonicalMod(path)) {
+				jars.computeIfAbsent(group, ignored -> new ArrayList<>()).add(result.facts);
+			} else if (BootRules.isOverrideFile(path)) {
+				byte[] content = content(result.selected, result.object);
+				overrides.computeIfAbsent(path, ignored -> new LinkedHashMap<>())
+						.put(group, new ShippedMods.OverrideFile(content, result.file.merge()));
+			}
+		}
+		return new ShippedMods(jars, overrides, ModpackCandidateScanner::mergeOverrides);
+	}
+
+	private static byte[] mergeOverrides(String path, List<byte[]> layers) throws IOException {
+		return ConfigMerger
+				.apply(path, null, layers.stream().map(layer -> new ConfigMerger.Layer(layer, false)).toList(), null)
+				.bytes();
 	}
 
 	private PathResult process(SourcePair pair, GroupRules rules, ServerSideModExclusion exclusion, Request request)

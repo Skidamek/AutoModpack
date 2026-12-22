@@ -43,8 +43,8 @@ public final class TestExecutors {
 			Supplier<ServerConfigJsons.ServerConfigFieldsV3> config,
 			PlatformSourceLookup platformSourceLookup) {
 		return new ModpackExecutor.Deps(
-				generationStore, candidateScan, creationExecutor, hostingBinder, config, platformSourceLookup,
-				() -> PackOwnedFiles.NONE,
+				generationStore, candidateScan, creationExecutor, hostingBinder, config, () -> null,
+				platformSourceLookup, () -> PackOwnedFiles.NONE,
 				new SigningKeyStore(generationStore.objectRoot().resolveSibling("signing-key")));
 	}
 }

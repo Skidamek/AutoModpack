@@ -8,12 +8,19 @@ import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
 
+import pl.skidam.automodpack_core.modpack.boot.ShippedMods;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 
 public record ModpackCandidate(
 		GroupManifest manifest,
 		NavigableMap<String, StagedObject> objects,
-		List<ExcludedCandidate> exclusions) implements AutoCloseable {
+		List<ExcludedCandidate> exclusions,
+		ShippedMods shippedMods) implements AutoCloseable {
+	public ModpackCandidate(GroupManifest manifest, NavigableMap<String, StagedObject> objects,
+			List<ExcludedCandidate> exclusions) {
+		this(manifest, objects, exclusions, ShippedMods.NONE);
+	}
+
 	public ModpackCandidate {
 		TreeMap<String, StagedObject> stagedObjects = new TreeMap<>();
 		if (objects != null) {

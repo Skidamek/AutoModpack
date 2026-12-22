@@ -10,6 +10,7 @@ import net.minecraft.server.MinecraftServer;
 import pl.skidam.automodpack_core.AutoModpack;
 import pl.skidam.automodpack_core.Deferred;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.auth.ProvisioningSecretStore;
 import pl.skidam.automodpack_core.client.SessionNotices;
@@ -54,6 +55,7 @@ public class Common {
 
 		ProvisioningSecretStore.ensure();
 
+		LoaderServices.installVersionRules(new RunningLoaderVersions());
 		NettyServer host = new NettyServer(GameDirectory.current());
 		Hosting.installServer(host);
 		EnvironmentType environment = Environment.sideOrNull();

@@ -106,7 +106,7 @@ class ServerTimingBenchTest extends ServerGenerationFixtures {
 				Math.max(1, ManagementFactory.getOperatingSystemMXBean().getAvailableProcessors() * 2));
 		ModpackExecutor.Deps deps = new ModpackExecutor.Deps(
 				store, new ModpackCandidateScanner()::scan, creation, hosting -> {}, ServerConfigStore::installed,
-				PlatformSourceLookup.none(), () -> PackOwnedFiles.NONE,
+				() -> null, PlatformSourceLookup.none(), () -> PackOwnedFiles.NONE,
 				new SigningKeyStore(serverRoot.resolve(StoragePaths.SIGNING_KEY_FILE)));
 		return new ModpackExecutor(
 				serverRoot, serverRoot.resolve(HOST_MODPACK_DIR), serverRoot.resolve(SERVER_DIR), deps);

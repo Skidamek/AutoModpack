@@ -335,7 +335,8 @@ class FallbackDownloadsTest {
 		return new ModpackExecutor(
 				root, root.resolve(StoragePaths.HOST_MODPACK_DIR), generationRoot,
 				new ModpackExecutor.Deps(
-						store, new ModpackCandidateScanner()::scan, pool, binder, () -> serverConfig, lookup,
-						() -> PackOwnedFiles.NONE, new SigningKeyStore(root.resolve(StoragePaths.SIGNING_KEY_FILE))));
+						store, new ModpackCandidateScanner()::scan, pool, binder, () -> serverConfig, () -> null,
+						lookup, () -> PackOwnedFiles.NONE,
+						new SigningKeyStore(root.resolve(StoragePaths.SIGNING_KEY_FILE))));
 	}
 }

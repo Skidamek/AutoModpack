@@ -9,4 +9,5 @@ Hosting pl/skidam/automodpack_core/host/HostCommands.java
 LoaderServices pl/skidam/automodpack_core/Preload.java
 LoaderServices pl/skidam/automodpack_core/auth/Secrets.java
 LoaderServices pl/skidam/automodpack_core/client/PackSession.java
+LoaderServices pl/skidam/automodpack_core/host/ModpackExecutor.java
 LoaderServices pl/skidam/automodpack_core/update/LiveReloaders.java

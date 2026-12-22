@@ -41,12 +41,18 @@ import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.identity.Identity;
+import pl.skidam.automodpack_core.loader.JarFacts;
+import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.loader.VersionRules;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.PackAbsence.Kind;
 import pl.skidam.automodpack_core.modpack.Refusal;
+import pl.skidam.automodpack_core.modpack.boot.BootReport;
+import pl.skidam.automodpack_core.modpack.boot.BootRules;
+import pl.skidam.automodpack_core.modpack.boot.GroupBootCheck;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
 import pl.skidam.automodpack_core.modpack.candidate.ExcludedCandidate;
 import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidate;
@@ -91,9 +97,11 @@ public class ModpackExecutor {
 	private final HostingBinder hostingBinder;
 	private final Supplier<ServerConfigJsons.ServerConfigFieldsV3> config;
 	private final HttpExporter httpExporter;
+	private final Supplier<VersionRules> versionRules;
 	private final PlatformSourceLookup platformSourceLookup;
 	private final OwnedFiles ownedElsewhere;
 	private final AtomicBoolean platformRecheckPending = new AtomicBoolean();
+	private final AtomicBoolean groupCheckSkipLogged = new AtomicBoolean();
 	private volatile PackAbsence packAbsence;
 	/** The content token of the pack this host serves, whole or in part; null while it serves none. */
 	private volatile String boundToken;
@@ -132,7 +140,8 @@ public class ModpackExecutor {
 				hosting -> {
 					NettyServer runningHost = Hosting.serverOrNull();
 					if (runningHost != null) runningHost.replacePaths(hosting);
-				}, ServerConfigStore::installed, platformSourceLookup, ownedElsewhere, signingKeys);
+				}, ServerConfigStore::installed, LoaderServices::versionRulesOrNull, platformSourceLookup,
+				ownedElsewhere, signingKeys);
 	}
 
 	/** How much history the config keeps restorable; null keeps every version, which is also the answer before a config is loaded. */
@@ -153,6 +162,7 @@ public class ModpackExecutor {
 		this.creationExecutor = Objects.requireNonNull(deps.creationExecutor());
 		this.hostingBinder = Objects.requireNonNull(deps.hostingBinder());
 		this.config = Objects.requireNonNull(deps.config());
+		this.versionRules = Objects.requireNonNull(deps.versionRules());
 		this.platformSourceLookup = Objects.requireNonNull(deps.platformSourceLookup());
 		this.httpExporter = new HttpExporter(
 				this.serverRoot, this.platformSourceLookup, Objects.requireNonNull(deps.signingKeys()));
@@ -172,6 +182,7 @@ public class ModpackExecutor {
 			ThreadPoolExecutor creationExecutor,
 			HostingBinder hostingBinder,
 			Supplier<ServerConfigJsons.ServerConfigFieldsV3> config,
+			Supplier<VersionRules> versionRules,
 			PlatformSourceLookup platformSourceLookup,
 			OwnedFiles ownedElsewhere,
 			SigningKeyStore signingKeys) {}
@@ -202,7 +213,9 @@ public class ModpackExecutor {
 				String token = ContentTree.tokenOf(candidate.manifest());
 				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
 				return new PreviewReady(
-						candidateState(current, candidate, token, diff, Optional.of(notes.source())),
+						candidateState(
+								current, candidate, token, diff, checkGroups(candidate, serverConfig),
+								Optional.of(notes.source())),
 						Optional.ofNullable(absence));
 			}
 		}, e -> new Rejected(new Refusal(Throwables.detail(e), e)));
@@ -425,7 +438,9 @@ public class ModpackExecutor {
 				GenerationDiff diff = GenerationDiff
 						.between(current == null ? null : current.manifest(), candidate.manifest());
 				String token = ContentTree.tokenOf(candidate.manifest());
-				CandidateState candidateState = candidateState(current, candidate, token, diff, Optional.empty());
+				CandidateState candidateState = candidateState(
+						current, candidate, token, diff, checkGroups(candidate, serverConfig), Optional.empty());
+				logProblems(candidateState.boot());
 				if (expectedGuardToken != null && !expectedGuardToken.equals(candidateState.guardToken())) {
 					return new Rejected(
 							new Refusal("Fresh candidate content does not match the requested guard", null));
@@ -504,10 +519,11 @@ public class ModpackExecutor {
 			ModpackCandidate candidate,
 			String token,
 			GenerationDiff diff,
+			BootReport boot,
 			Optional<GenerationPatchNotes.Source> source) {
 		return new CandidateState(
 				Optional.ofNullable(current).map(this::currentDocument), token,
-				GenerationStore.policySha1(candidate.manifest()), diff, CandidateSummary.from(candidate), source);
+				GenerationStore.policySha1(candidate.manifest()), diff, CandidateSummary.from(candidate), boot, source);
 	}
 
 	private static boolean present(String value) {
@@ -561,6 +577,46 @@ public class ModpackExecutor {
 		}
 		checkpointIdentity();
 		return candidate;
+	}
+
+	/** Checks which group choices this candidate would let a player make that do not start the game; it only ever warns. */
+	private BootReport checkGroups(ModpackCandidate candidate, ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
+		Environment environment = Environment.current();
+		VersionRules versions = versionRules.get();
+		if (versions == null || !present(environment.loader())) {
+			if (!groupCheckSkipLogged.getAndSet(true)) {
+				LOGGER.info("No mod loader runs here, so the pack is not checked for mods that stop the game");
+			}
+			return BootReport.CLEAN;
+		}
+		try {
+			boolean advertised = serverConfig.advertiseVersionsToSync;
+			Identity identity = Identity.of(dataLayout.root());
+			JarFacts ownJar = environment.thisModJar() == null ? null
+					: identity.mods.inspect(environment.thisModJar(), identity.files);
+			BootRules rules = new BootRules(
+					environment.loader(), versions, advertised ? environment.mcVersion() : null,
+					advertised ? environment.loaderVersion() : null, ownJar);
+			Path overrides = rules.overrideFile() == null ? null : serverRoot.resolve(rules.overrideFile());
+			return GroupBootCheck.run(
+					candidate.manifest(), candidate.shippedMods(), rules,
+					overrides == null || !Files.isRegularFile(overrides) ? null : Files.readAllBytes(overrides));
+		} catch (IOException | RuntimeException e) {
+			LOGGER.error("Could not check the pack for mods that stop the game", e);
+			return new BootReport(
+					List.of(
+							new BootReport.Problem(
+									"Could not check the pack for mods that stop the game:",
+									List.of(Throwables.detail(e)), false)));
+		}
+	}
+
+	private static void logProblems(BootReport report) {
+		for (BootReport.Problem problem : report.problems()) {
+			String text = problem.headline() + "\n  " + String.join("\n  ", problem.lines());
+			if (problem.byDefault()) LOGGER.error(text);
+			else LOGGER.warn(text);
+		}
 	}
 
 	/**
@@ -879,6 +935,7 @@ public class ModpackExecutor {
 			String guardToken,
 			GenerationDiff diff,
 			CandidateSummary summary,
+			BootReport boot,
 			Optional<GenerationPatchNotes.Source> patchNotesSource) {
 		public CandidateState {
 			if (!HashUtils.isCanonicalSha1(contentToken)) {
@@ -890,11 +947,11 @@ public class ModpackExecutor {
 		}
 
 		CandidateState withPatchNotesSource(GenerationPatchNotes.Source source) {
-			return new CandidateState(parent, contentToken, guardToken, diff, summary, Optional.of(source));
+			return new CandidateState(parent, contentToken, guardToken, diff, summary, boot, Optional.of(source));
 		}
 
 		CandidateState withoutPatchNotesSource() {
-			return new CandidateState(parent, contentToken, guardToken, diff, summary, Optional.empty());
+			return new CandidateState(parent, contentToken, guardToken, diff, summary, boot, Optional.empty());
 		}
 	}
 
