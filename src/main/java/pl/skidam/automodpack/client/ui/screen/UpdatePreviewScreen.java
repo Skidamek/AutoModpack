@@ -168,7 +168,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			lines.add(blankLine());
 		}
 		if (mode == UpdatePreview.Mode.ROLLBACK) {
-			lines.add(VersionedText.text("automodpack.update.rollbackDetaches").withStyle(ChatFormatting.YELLOW));
+			lines.addAll(
+					wrapParagraph(
+							this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth,
+							ChatFormatting.YELLOW));
 			lines.add(blankLine());
 		}
 		UpdatePreview.GroupConsequences groups = preview.groupConsequences();
