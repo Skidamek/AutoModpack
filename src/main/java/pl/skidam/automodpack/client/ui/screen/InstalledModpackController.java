@@ -135,7 +135,7 @@ final class InstalledModpackController {
 	}
 
 	void update(InstalledPacks.Pack pack, Consumer<Boolean> completed) {
-		if (!pack.active() || !pack.connectionAvailable()) {
+		if (!pack.active() && !pack.pending() || !pack.connectionAvailable()) {
 			releaseOnClient(() -> completed.accept(false));
 			return;
 		}

@@ -57,6 +57,7 @@ public final class PackLifecycle {
 			state.compactionReceipts.remove(normalizedModpackId);
 			if (!historyKept) state.overlays.remove(normalizedModpackId);
 			state.selections.remove(normalizedModpackId);
+			if (normalizedModpackId.equals(state.pendingInstall)) state.pendingInstall = "";
 			return null;
 		});
 		if (!historyKept) {

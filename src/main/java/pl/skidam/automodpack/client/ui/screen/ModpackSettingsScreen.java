@@ -72,23 +72,25 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		buildHeaderLines();
 
 		// Rows by intent, the same grid for every pack: look around, keep the pack healthy, then the ways out with
-		// Remove last. What only the active pack can do stays in place, disabled.
+		// Remove last. What this pack cannot do yet stays in place, disabled.
 		boolean active = pack.active();
-		Action primary = new Action(
-				active ? "automodpack.management.update" : "automodpack.management.activate", this::primaryAction);
+		boolean installed = !pack.pending();
+		String primaryKey = active ? "automodpack.management.update" : "automodpack.management.activate";
+		if (pack.pending()) primaryKey = "automodpack.management.finishInstall";
+		Action primary = new Action(primaryKey, this::primaryAction);
 		List<Action> browse = List.of(
 				new Action("automodpack.management.packFiles", this::openFiles),
-				new Action("automodpack.management.history", this::openHistory),
-				new Action(GROUPS_KEY, this::openGroups));
+				new Action("automodpack.management.history", this::openHistory, null, installed),
+				new Action(GROUPS_KEY, this::openGroups, null, installed));
 		List<Action> maintain = List.of(
 				primary, new Action("automodpack.management.repair", this::repair, null, active),
 				launchWrites
 						? new Action(
 								"automodpack.management.untrustPack", this::toggleTrust,
-								VersionedText.text("automodpack.management.untrustPackTooltip"), true)
+								VersionedText.text("automodpack.management.untrustPackTooltip"), installed)
 						: new Action(
 								"automodpack.management.trustPack", this::toggleTrust,
-								PackConfirmCopy.launchWritesTooltip(), true));
+								PackConfirmCopy.launchWritesTooltip(), installed));
 		List<Action> leave = List.of(
 				pack.detached()
 						? new Action(
@@ -175,7 +177,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private void primaryAction() {
 		if (isBusy()) return;
 		beginBusy();
-		if (pack.active()) controller.update(pack, this::updateCompleted);
+		if (pack.active() || pack.pending()) controller.update(pack, this::updateCompleted);
 		else controller.activate(pack, this::released);
 	}
 
@@ -270,8 +272,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		for (int index = 0; index < actionButtons.size(); index++) {
 			AbstractWidget button = actionButtons.get(index);
 			boolean primary = button == primaryButton;
-			button.active = !isBusyVisible() && actions.get(index).available()
-					&& (!primary || !pack.active() || pack.connectionAvailable() && (!upToDate || pending));
+			button.active = !isBusyVisible() && actions.get(index).available() && (!primary
+					|| !pack.active() && !pack.pending() || pack.connectionAvailable() && (!upToDate || pending));
 			if (actions.get(index).labelKey().equals(GROUPS_KEY)) button.setMessage(groupsLabel());
 		}
 		if (primaryButton == null || !pack.active()) return;
@@ -299,6 +301,9 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 				statusBadge = VersionedText.text("automodpack.packManager.badgeActive").withStyle(ChatFormatting.GREEN);
 				statusAccent = ListChrome.ACCENT_ACTIVE;
 			}
+		} else if (pack.pending()) {
+			statusBadge = VersionedText.text("automodpack.packManager.badgePending").withStyle(ChatFormatting.YELLOW);
+			statusAccent = ListChrome.ACCENT_PENDING;
 		} else {
 			statusBadge = VersionedText.text("automodpack.packManager.badgeInactive").withStyle(ChatFormatting.GRAY);
 			statusAccent = ListChrome.ACCENT_INACTIVE;

@@ -22,8 +22,9 @@ import pl.skidam.automodpack_core.update.PackMirror;
 
 /**
  * The installed packs this client can see, and why it cannot read them when it cannot. A pack is listed when the
- * generation store says the client installed it and its newest generation still has documents here; a pack awaiting its
- * first sync is not broken storage, so it is skipped quietly while a real read failure is reported once with the list.
+ * generation store says the client installed it, or a bootstrap file asked for an install that has yet to finish, and its
+ * newest generation still has documents here; a pack awaiting its first sync is not broken storage, so it is skipped
+ * quietly while a real read failure is reported once with the list.
  */
 public final class InstalledPacks {
 	private static final Logger LOGGER = LogManager.getLogger(InstalledPacks.class);
@@ -42,6 +43,8 @@ public final class InstalledPacks {
 			boolean active,
 			boolean detached,
 			boolean trusted,
+			/** Asked for by a bootstrap file and not installed yet. */
+			boolean pending,
 			String connectionOrigin,
 			int fileCount,
 			long fileBytes) {
@@ -82,9 +85,13 @@ public final class InstalledPacks {
 			ClientSelectionStore selections = storage.selections();
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
 			ActivePointerView activePointer = activeState == null ? null : activeState.pointer();
-			List<String> packIds = failure[0] != null ? new PackMirror(storage).mirroredPackIds()
-					: generations.installedPackIds(activePointer, selections);
-			List<Pack> pending = new ArrayList<>();
+			List<String> mirrored = new PackMirror(storage).mirroredPackIds();
+			List<String> packIds = new ArrayList<>(
+					failure[0] != null ? mirrored : generations.installedPackIds(activePointer, selections));
+			String pendingId = failure[0] != null ? "" : storage.pendingInstallId();
+			boolean awaitsInstall = !packIds.contains(pendingId) && mirrored.contains(pendingId);
+			if (awaitsInstall) packIds.add(pendingId);
+			List<Pack> packs = new ArrayList<>();
 			for (String modpackId : packIds) {
 				PackDocument record;
 				try {
@@ -100,14 +107,15 @@ public final class InstalledPacks {
 					failure[0] = e;
 					continue;
 				}
-				pending.add(
+				packs.add(
 						pack(
 								record, modpackId.equals(activeId(activeState)), detached(activeState, modpackId),
 								LaunchApplyState.allowsUnverifiedLaunchWrites(storage, modpackId),
-								connection(storage, modpackId, failure), serverNames));
+								awaitsInstall && modpackId.equals(pendingId), connection(storage, modpackId, failure),
+								serverNames));
 			}
-			pending.sort(Comparator.comparing(Pack::name, String.CASE_INSENSITIVE_ORDER));
-			return new Catalogue(List.copyOf(pending), failure[0]);
+			packs.sort(Comparator.comparing(Pack::name, String.CASE_INSENSITIVE_ORDER));
+			return new Catalogue(List.copyOf(packs), failure[0]);
 		} catch (IOException | RuntimeException e) {
 			return new Catalogue(List.of(), e);
 		}
@@ -178,6 +186,7 @@ public final class InstalledPacks {
 			boolean active,
 			boolean detached,
 			boolean trusted,
+			boolean pending,
 			ConnectionJsons.ConnectionInfo connection,
 			ServerNames serverNames) {
 		int fileCount = 0;
@@ -190,7 +199,7 @@ public final class InstalledPacks {
 		}
 		String origin = connection == null ? null : displayOrigin(AddressHelpers.formatAddress(connection.origin));
 		return new Pack(
-				record, displayName(record.manifest(), origin, serverNames), active, detached, trusted, origin,
+				record, displayName(record.manifest(), origin, serverNames), active, detached, trusted, pending, origin,
 				fileCount, byteCount);
 	}
 

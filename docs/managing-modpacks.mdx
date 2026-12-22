@@ -6,7 +6,7 @@ AutoModpack has in-game screens to update, switch, repair, and remove the packs 
 
 Press **Modpacks** at the top of the multiplayer screen, or select AutoModpack in your mod list (Mod Menu on Fabric) and press its config button. The **Modpacks** button hides when the window is very narrow or when `show-modpack-settings-button` is `false` in the [client configuration](configuration/client-config).
 
-The screen lists every pack in this instance with the server it came from. The active pack is green and marked **Active**, and a [detached](players#detached-packs) pack is yellow and marked **Detached**. Selecting a pack opens its Modpack settings without activating it, and the bottom row opens **Timeline & Storage** and **Pinned mods**.
+The screen lists every pack in this instance with the server it came from. The active pack is green and marked **Active**, and a [detached](players#detached-packs) pack is yellow and marked **Detached**. A pack marked **Not installed yet** came from a bootstrap file and still needs files, so open it and press **Finish install**. Selecting a pack opens its Modpack settings without activating it, and the bottom row opens **Timeline & Storage** and **Client settings**.
 
 ## Modpack settings
 
@@ -71,7 +71,7 @@ The bar at the top shows how much space the cache uses and how many snapshots th
 Pin a mod to always use your own copy instead of the pack's, for example a newer version of a performance mod.
 
 1. Put your jar in the instance's `mods` folder.
-2. Open **Modpacks**, then **Pinned mods**.
+2. Open **Modpacks**, then **Client settings**, and press **Manage** next to **Pinned mods**.
 3. Tick the mod in the list, or type its mod id and press **Add**. The id can also be one a mod provides.
 4. Restart the game.
 

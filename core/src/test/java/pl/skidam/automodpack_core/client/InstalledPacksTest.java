@@ -24,6 +24,7 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.PackLifecycle;
 
 class InstalledPacksTest {
 	@TempDir
@@ -77,6 +78,28 @@ class InstalledPacksTest {
 		InstalledPacks.Pack pack = catalogue.byId(manifest.modpackId());
 		assertNotNull(pack, "the pack is still listed, just not active");
 		assertFalse(pack.active());
+	}
+
+	@Test
+	void anUnfinishedInstallIsListedUntilItIsInstalledOrRemoved() throws Exception {
+		ClientStorage storage = storage();
+		GroupManifest manifest = TestPacks.manifest("pack", "config/a.toml", "hello");
+		PackDocument document = TestPacks.document(manifest);
+		TestPacks.stageGeneration(storage, document);
+		String modpackId = manifest.modpackId();
+		assertNull(InstalledPacks.read(storage, modpackId, InstalledPacks.ServerNames.NONE));
+
+		storage.writePendingInstall(modpackId);
+		assertTrue(InstalledPacks.read(storage, modpackId, InstalledPacks.ServerNames.NONE).pending());
+
+		new PackLifecycle(storage).forgetModpack(modpackId);
+		assertNull(InstalledPacks.read(storage, modpackId, InstalledPacks.ServerNames.NONE));
+		assertEquals("", storage.pendingInstallId(), "a removed install is not retried at the next launch");
+
+		TestPacks.stageGeneration(storage, document);
+		storage.writePendingInstall(modpackId);
+		storage.writeActiveState(new ActivePointer(document, null));
+		assertFalse(InstalledPacks.read(storage, modpackId, InstalledPacks.ServerNames.NONE).pending());
 	}
 
 	/** One installed, consented pack with a single five-byte file, active on this client. */
