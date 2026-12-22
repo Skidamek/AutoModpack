@@ -24,7 +24,7 @@ The top card shows the pack's status, Minecraft version, mod loader, size, and s
 | **Resume syncing** | Installs the server's current version and follows the server again. |
 | **Trust modpack** / **Untrust modpack** | Turns [trust](security#mods-not-on-modrinth-or-curseforge) for this pack on or off. |
 | **Deactivate** | Turns the active pack off and puts back the files it replaced, while keeping it installed so you can activate it later. |
-| **Remove** | Deletes the pack and its files from this instance and puts back the files it replaced. Timeline snapshots stay. |
+| **Remove** | Deletes the pack and its files from this instance and puts back the files it replaced. The timeline stays. |
 
 **Deactivate**, **Remove**, updates that change files, and sometimes **Activate** first show a review of what will change, where **Review files** lists every file. The music button next to **Back** plays the pack's waiting music.
 
@@ -56,16 +56,18 @@ Moved and reset files are saved in [Timeline & Storage](#timeline-and-storage), 
 
 ## Timeline and storage
 
-**Timeline & Storage** is a history of the files AutoModpack manages in your instance. It saves a snapshot before and after every install, update, repair, and removal, and whenever it finds those files changed outside AutoModpack. Your worlds, screenshots, and other files AutoModpack never touched are outside it.
+**Timeline & Storage** lets you go back to how your game was at any point. It starts when you install your first modpack. Every install, update, repair, and removal adds a row, and so do mods you add, update, or remove yourself.
 
-Each row says what happened and when, and any snapshot without a badge can be brought back. Going back to a snapshot moves its row to the top. **Current** is the state you are in now, with **Sync off** added while the pack is detached, **Files gone** means the snapshot lost some of its files, and **Update pending** means an unfinished update blocks restoring until it finishes.
+The row marked **You are here** is what you play now, with **Sync off** added while the pack is detached. **Files gone** means some files of that point are no longer on your computer, so you cannot go back to it.
 
-- **Restore** previews what bringing back the selected snapshot would change. Confirm there to put the files back, using only files on your computer, and detach the pack.
-- **Files** shows a snapshot's files. **Restore file** puts one file back when the active pack does not use it or it is editable, and **Save copy** saves it to `automodpack/recovered/`.
+- **See changes** lists the files a row changed. **Restore file** puts one file back when the active pack does not use it or it is editable, and **Save copy** saves it to `automodpack/recovered/`.
+- **Go back to this** shows what will change and asks you to confirm. It puts back the mods and configs from that point, including which modpack was on. Mods you added later are removed from the `mods` folder and stay on the timeline. A pack you go back to is [detached](players#detached-packs), so it stops updating until you press **Resume syncing**.
 
-The bar at the top shows how much space the cache uses and how many snapshots there are. **Clean up** shows how much space it will free and asks you to confirm. It keeps your game as it is now and deletes all older snapshots, along with every pack version except the active and the newest one. You can no longer go back to what it deleted.
+The timeline covers the mods in your `mods` folder and every file a pack touched. Worlds and screenshots stay as they are when you go back.
 
-**Auto-prune** deletes old history after each update on its own. It keeps the newest 10 snapshots, and for each pack the active version and the newest five versions. It also keeps every snapshot and version that was replaced less than 30 days ago, which `auto-prune-days` changes, and every version that a kept snapshot needs.
+The bottom line shows how much space the saved files use. **Clean up** shows how much it will free and asks you to confirm. It keeps your game as it is now and deletes every older point, along with every pack version except the active and the newest one.
+
+Old history is also deleted after each update. The newest 10 points stay, along with everything replaced less than 30 days ago, your last setup without a modpack, and the last one of every installed pack. Each pack keeps its active version, its newest five, and every version a kept point needs. You can change the days or turn this off in **Client settings**.
 
 Your own files that the pack replaced are always kept, so removing the pack puts them back even after a cleanup. AutoModpack shares this cache between your instances when it can, see [the shared cache](files-and-mod-loading#the-shared-cache).
 

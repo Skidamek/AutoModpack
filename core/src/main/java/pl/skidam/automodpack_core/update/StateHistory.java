@@ -181,6 +181,11 @@ public final class StateHistory {
 		return List.copyOf(views);
 	}
 
+	/** What the timeline screen shows, newest first. */
+	public static List<TimelinePoint> timeline(ClientStorage storage) throws IOException {
+		return TimelinePoint.read(storage);
+	}
+
 	/** Every distinct state in {@code views}, newest first by when it was first reached, so going back never moves one. */
 	public static List<TimelineState> states(List<SnapshotView> views) {
 		List<TimelineState> states = new ArrayList<>();

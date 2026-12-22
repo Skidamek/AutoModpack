@@ -58,8 +58,8 @@ class L10nBundleTest {
 			}
 		}
 
-		assertEquals("Cache: %s · %s snapshots", packed.lookup("pt_br", "automodpack.storage.barSummary"));
-		assertEquals("Cache: %s · %s instantâneos", packed.lookup("pt_pt", "automodpack.storage.barSummary"));
+		assertEquals("Linha do tempo", packed.lookup("pt_br", "automodpack.stateHistory.title"));
+		assertEquals("Cronologia", packed.lookup("pt_pt", "automodpack.stateHistory.title"));
 	}
 
 	private static Path repoRoot() {

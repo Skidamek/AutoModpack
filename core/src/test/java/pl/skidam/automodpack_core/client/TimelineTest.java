@@ -1,0 +1,127 @@
+package pl.skidam.automodpack_core.client;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.env.ModPlatform;
+import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
+import pl.skidam.automodpack_core.update.InstanceChanges;
+import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.TimelinePoint;
+
+/** What the timeline screen says about a player's life with packs and their own mods. */
+class TimelineTest {
+	@TempDir
+	Path temporaryDirectory;
+
+	private Environment previousEnvironment;
+
+	@BeforeEach
+	void fabricClient() {
+		previousEnvironment = TestEnvironment
+				.swap(EnvironmentType.CLIENT, ModPlatform.FABRIC, "fabric", "1.21.1", "0.16.10", "test", null);
+	}
+
+	@AfterEach
+	void restoreEnvironment() {
+		TestEnvironment.restore(previousEnvironment);
+	}
+
+	@Test
+	void rowsNameWhatThePlayerAndThePackChanged() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		mod(client, "sodium-1.jar", "sodium", "Sodium", "1");
+		client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a", "resourcepacks/pack.zip", "zip")));
+
+		List<TimelinePoint> points = timeline(client);
+		assertEquals(List.of(Kind.INSTALL, Kind.LIVE), kinds(points));
+		TimelinePoint before = points.get(1);
+		assertTrue(before.start());
+		assertTrue(before.beforeInstall());
+		assertEquals(new InstanceChanges(List.of("Sodium"), List.of(), List.of(), List.of(), List.of()), before.made());
+		assertEquals(
+				new InstanceChanges(
+						List.of(), List.of(), List.of(), List.of("config/pack.txt"), List.of("resourcepacks/pack.zip")),
+				points.get(0).made());
+
+		mod(client, "jade.jar", "jade", "Jade", "1");
+		mod(client, "MouseTweaks.jar", "mousetweaks", "Mouse Tweaks", "1");
+		points = timeline(client);
+		assertEquals(List.of("Jade", "Mouse Tweaks"), points.get(0).made().modsAdded());
+		assertFalse(points.get(0).beforeInstall());
+		assertEquals(StateHistory.Restorability.CURRENT, points.get(0).view().restorability());
+		assertEquals(List.of("Jade", "Mouse Tweaks"), points.get(1).goingBack().modsRemoved());
+
+		client.delete("mods/sodium-1.jar");
+		mod(client, "sodium-2.jar", "sodium", "Sodium", "2");
+		points = timeline(client);
+		assertEquals(4, points.size());
+		assertEquals(
+				new InstanceChanges(List.of(), List.of("Sodium"), List.of(), List.of(), List.of()),
+				points.get(0).made());
+
+		StateHistory.checkout(client.storage, points.get(1).view().snapshot().seq());
+		assertTrue(client.exists("mods/sodium-1.jar"));
+		assertFalse(client.exists("mods/sodium-2.jar"));
+		points = timeline(client);
+		assertEquals(4, points.size());
+		assertEquals(StateHistory.Restorability.CURRENT, points.get(1).view().restorability());
+	}
+
+	/** After Clean up nothing says what came before, so the one row left says what the game holds. */
+	@Test
+	void theOldestRowSaysWhatItHolds() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a")));
+		mod(client, "jade.jar", "jade", "Jade", "1");
+		timeline(client);
+		StateHistory.cleanUp(client.storage);
+
+		List<TimelinePoint> points = timeline(client);
+		assertEquals(1, points.size());
+		assertTrue(points.get(0).start());
+		assertEquals(List.of("Jade"), points.get(0).made().modsAdded());
+		assertEquals(List.of("config/pack.txt"), points.get(0).made().configs());
+	}
+
+	private static List<TimelinePoint> timeline(ClientScenario client) throws Exception {
+		StateHistory.recordNow(client.storage);
+		return StateHistory.timeline(client.storage);
+	}
+
+	private static List<Kind> kinds(List<TimelinePoint> points) {
+		return points.stream().map(point -> point.event().kind()).toList();
+	}
+
+	private static void mod(ClientScenario client, String file, String id, String name, String version)
+			throws Exception {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (ZipOutputStream jar = new ZipOutputStream(bytes)) {
+			jar.putNextEntry(new ZipEntry("fabric.mod.json"));
+			jar.write(
+					("{\"schemaVersion\":1,\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"version\":\"" + version
+							+ "\"}").getBytes(StandardCharsets.UTF_8));
+			jar.closeEntry();
+		}
+		Files.createDirectories(client.storage.modsDirectory());
+		Files.write(client.storage.gamePath("mods/" + file), bytes.toByteArray());
+	}
+}

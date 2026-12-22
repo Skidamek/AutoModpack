@@ -24,7 +24,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** A shared content-keyed mod inspection cache backed by a single binary index file ({@code mod-cache.bin}). */
 public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
-	private static final int FORMAT_VERSION = 6;
+	private static final int FORMAT_VERSION = 7;
 
 	public ModFileCache(Path cacheFile) throws IOException {
 		super(cacheFile, "mod metadata");
@@ -160,6 +160,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static void writeDeclaredMod(DataOutputStream out, DeclaredMod mod) throws IOException {
 		writeString(out, mod.loader());
 		writeString(out, mod.id());
+		writeString(out, mod.name());
 		writeString(out, mod.version());
 		writeStringSet(out, mod.provides());
 		writeString(out, mod.environment().name());
@@ -176,6 +177,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static DeclaredMod readDeclaredMod(DataInputStream in) throws IOException {
 		String loader = readString(in);
 		String id = readString(in);
+		String name = readString(in);
 		String version = readString(in);
 		Set<String> provides = readStringSet(in);
 		ModEnvironment environment = environmentOf(readString(in));
@@ -189,7 +191,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			requirements.add(new ModRequirement(kind, modId, ranges));
 		}
 		if (id == null || environment == null) throw new IOException("Incomplete declared mod");
-		return new DeclaredMod(loader, id, version, provides, environment, nested, requirements);
+		return new DeclaredMod(loader, id, name, version, provides, environment, nested, requirements);
 	}
 
 	private static ModRecord readModRecord(DataInputStream in) throws IOException {

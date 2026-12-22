@@ -94,6 +94,14 @@ public record JarFacts(
 		return id != null;
 	}
 
+	/** What players know this jar's own mod by, or null when it declares none. */
+	public String displayName() {
+		for (DeclaredMod declared : mods) {
+			if (declared.id().equals(id)) return declared.name();
+		}
+		return id;
+	}
+
 	/** Whether this jar is loadable by the named loader. */
 	public boolean isCompatibleWith(String loader) {
 		return loader != null && compatibleLoaders.contains(loader);

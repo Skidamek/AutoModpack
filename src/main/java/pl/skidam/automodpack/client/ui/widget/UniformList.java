@@ -83,11 +83,11 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 	public ComponentPath nextFocusPath(FocusNavigationEvent event) {
 		if (this.rowsHoldControls() || !(event instanceof FocusNavigationEvent.ArrowNavigation arrow) || this.rowCount() == 0) return super.nextFocusPath(event);
 		if (this.isFocused()) {
-			T entry = this.nextEntry(arrow.direction());
+			T entry = this.nextEntry(arrow.direction(), this::takesFocus);
 			return entry == null ? null : ComponentPath.path(this, ComponentPath.leaf(entry));
 		}
 		T entry = this.getSelected();
-		if (entry == null) entry = this.nextEntry(event.getVerticalDirectionForInitialFocus());
+		if (entry == null) entry = this.nextEntry(event.getVerticalDirectionForInitialFocus(), this::takesFocus);
 		return entry == null ? null : ComponentPath.path(this, ComponentPath.leaf(entry));
 	}
 
@@ -99,7 +99,18 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		if (focused == null) this.setSelected(selected);
 	}
 
-	/*?}*/
+	/*?} else {*/
+	/*@Override
+	protected void moveSelection(SelectionDirection direction) {
+		this.moveSelection(direction, this::takesFocus);
+	}
+
+	*//*?}*/
+
+	/** Whether the arrow keys stop at this row; a heading or the rest of a taller row is stepped over. */
+	protected boolean takesFocus(T entry) {
+		return true;
+	}
 
 	/** Whether arrow keys step into the controls inside a row before the list moves to the next row. */
 	protected boolean rowsHoldControls() {
@@ -138,7 +149,7 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return this.children().size();
 	}
 
-	/** What tooling sees in one row: its text, whether it accepts clicks and, for checkbox rows, its checked state. */
+	/** What tooling sees in one row: its text, whether it accepts clicks and, for checkbox rows, its checked state; null for a row that is part of the one above. */
 	public abstract RowView rowView(int index);
 
 	public record RowView(String text, boolean enabled, Boolean checked) {}

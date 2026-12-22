@@ -237,7 +237,9 @@ final class AutoTestUiDriver {
 		// text, enabled and checked state covers the controls inside it. Row collection must not
 		// depend on the list being an AbstractWidget: older Minecraft lists are only GuiEventListeners.
 		for (UniformList<?> viewport : rowViewports) {
-			for (int index = 0; index < viewport.rowCount(); index++) result.add(GuiElement.ofRow(id++, viewport, index));
+			for (int index = 0; index < viewport.rowCount(); index++) {
+				if (viewport.rowView(index) != null) result.add(GuiElement.ofRow(id++, viewport, index));
+			}
 		}
 		return new GuiElements(result);
 	}

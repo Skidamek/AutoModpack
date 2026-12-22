@@ -59,6 +59,7 @@ import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
@@ -366,9 +367,9 @@ public final class PackWorkspace {
 	// ---- instance timeline and storage ----
 
 	/** The timeline, with the instance as it is now as its newest entry. */
-	public List<StateHistory.SnapshotView> stateViews() throws IOException {
+	public List<TimelinePoint> timeline() throws IOException {
 		StateHistory.recordNow(storage());
-		return StateHistory.views(storage());
+		return StateHistory.timeline(storage());
 	}
 
 	public Map<String, StateHistory.FileGate> stateFileGates(Collection<String> paths) throws IOException {

@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -205,23 +206,23 @@ class PackWorkspaceTest {
 	}
 
 	@Test
-	void stateViewsReadTheTimelineAndCleanUpKeepsTheNewest() throws Exception {
+	void theTimelineIsNewestFirstAndCleanUpKeepsTheNewest() throws Exception {
 		snapshot("one");
 		snapshot("two");
 
-		List<StateHistory.SnapshotView> views = workspace.stateViews();
-		assertEquals(2, views.size());
-		assertEquals(StateHistory.Restorability.CURRENT, views.get(1).restorability());
+		List<TimelinePoint> points = workspace.timeline();
+		assertEquals(2, points.size());
+		assertEquals(StateHistory.Restorability.CURRENT, points.get(0).view().restorability());
 		assertEquals(
 				StateHistory.FileGate.AVAILABLE,
 				workspace.stateFileGates(List.of("mods/live.jar")).get("mods/live.jar"));
 
-		long newest = views.get(1).snapshot().seq();
+		long newest = points.get(0).view().snapshot().seq();
 		workspace.cleanUpStorage();
 
-		List<StateHistory.SnapshotView> kept = workspace.stateViews();
+		List<TimelinePoint> kept = workspace.timeline();
 		assertEquals(1, kept.size());
-		assertEquals(newest, kept.get(0).snapshot().seq());
+		assertEquals(newest, kept.get(0).view().snapshot().seq());
 	}
 
 	@Test

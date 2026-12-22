@@ -99,6 +99,15 @@ def _unverified_jar(path: Path, marker: str) -> None:
         zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Atlas: {marker}\n")
 
 
+def _named_mod(path: Path, mod_id: str, name: str) -> None:
+    """An empty mod every loader can name."""
+    toml = f'modLoader = "lowcodefml"\nloaderVersion = "[1,)"\nlicense = "MIT"\n[[mods]]\nmodId = "{mod_id}"\nversion = "1"\ndisplayName = "{name}"\n'
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": mod_id, "version": "1", "name": name}))
+        zf.writestr("META-INF/mods.toml", toml)
+        zf.writestr("META-INF/neoforge.mods.toml", toml)
+
+
 MANAGE_EDITABLE = ["config/main.txt", "config/main-keys.txt"]
 
 
@@ -258,7 +267,12 @@ def _open_timeline(bridge: BridgeClient) -> None:
     _to_installed_modpacks(bridge)
     bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
     bridge.wait_screen("StateHistoryScreen", timeout=30.0)
-    bridge.wait_until(lambda g: any(_row_texts(g)), timeout=20.0, desc="timeline loaded")
+    bridge.wait_until(lambda g: any(_timeline_events(g)), timeout=20.0, desc="timeline loaded")
+
+
+def _timeline_events(gui: dict) -> list[str]:
+    """The timeline's events, newest first, without the day headings."""
+    return [text for text in _row_texts(gui) if " | " in text]
 
 
 def _restore_and_watch(bridge: BridgeClient, row: str) -> list[str]:
@@ -266,7 +280,7 @@ def _restore_and_watch(bridge: BridgeClient, row: str) -> list[str]:
     bridge.click(Selector(role="other", text=row), timeout=15.0)
     bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
     bridge.wait_screen("SnapshotRestoreScreen", timeout=30.0)
-    bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
+    bridge.click(Selector(role="button", key="automodpack.stateHistory.restoreConfirm", enabled=True), timeout=15.0)
     seen: list[str] = []
 
     def settled(state: dict) -> bool:
@@ -290,15 +304,30 @@ def atlas_timeline_restore(case: TestCase) -> None:
             client, bridge, fp = _boot_with_server(case)
             _install(case, bridge, fp)
 
-        with case.step("restore the two states in turn"):
+        with case.step("go back and forth between the two states: only the marker moves"):
+            titles = ["Skyward SMP installed", "Before Skyward SMP"]
             for turn in range(4):
                 _open_timeline(bridge)
-                rows = [text for text in _row_texts(bridge.gui()) if text]
-                assert len(rows) == 2, f"turn {turn}: one row per state, got {rows}"
+                rows = _timeline_events(bridge.gui())
+                here = turn % 2
+                assert [title in row for title, row in zip(titles, rows, strict=True)] == [True, True], f"turn {turn}: {rows}"
+                assert ["You are here" in row for row in rows] == [here == 0, here == 1], f"turn {turn}: {rows}"
                 _shoot_once(bridge, f"timeline-turn-{turn}")
-                seen = _restore_and_watch(bridge, "Before Skyward SMP install" if turn % 2 == 0 else "Skyward SMP installed")
+                seen = _restore_and_watch(bridge, titles[1 - here])
                 assert [name for name in seen if name != "SnapshotRestoreScreen"] == ["DownloadScreen", "Restart"], f"turn {turn}: {seen}"
+
+        with case.step("mods the player adds show up by name, and going back removes them"):
+            for mod_id, name in (("atlasjade", "Atlas Jade"), ("atlastweaks", "Atlas Tweaks")):
+                _named_mod(client.game_dir / "mods" / f"{mod_id}.jar", mod_id, name)
             _open_timeline(bridge)
+            rows = _timeline_events(bridge.gui())
+            assert len(rows) == 3 and "You added 2 mods | Atlas Jade, Atlas Tweaks | You are here" in rows[0], rows
+            _shoot(bridge, "timeline-own-mods")
+            _restore_and_watch(bridge, titles[1])
+            assert not (client.game_dir / "mods" / "atlasjade.jar").exists(), "going back kept a mod added later"
+            _open_timeline(bridge)
+            rows = _timeline_events(bridge.gui())
+            assert len(rows) == 3 and "You are here" in rows[2], rows
             _shoot(bridge, "timeline-after-restores")
     finally:
         if client is not None:
@@ -322,7 +351,7 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "installed-modpacks")
             bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
             bridge.wait_screen("StateHistoryScreen", timeout=30.0)
-            bridge.wait_until(lambda g: len(_row_texts(g)) > 0, timeout=20.0, desc="timeline loaded")
+            bridge.wait_until(lambda g: any(_timeline_events(g)), timeout=20.0, desc="timeline loaded")
             _shoot(bridge, "timeline-and-storage")
             _back_to(bridge, "InstalledModpacksScreen")
             bridge.click(Selector(role="button", key="automodpack.clientSettings.title", enabled=True), timeout=15.0)
@@ -421,10 +450,11 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
             bridge.wait_screen("SnapshotRestoreScreen", timeout=30.0)
             _shoot(bridge, "timeline-restore-preview")
-            bridge.click(Selector(role="button", key="automodpack.browser.reviewFiles", enabled=True), timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _back_to(bridge, "SnapshotRestoreScreen")
-            _back_to(bridge, "StateHistoryScreen")
+            bridge.click(Selector(role="button", key="automodpack.cancel", enabled=True), timeout=15.0)
+            bridge.wait_screen("StateHistoryScreen", timeout=30.0)
             bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             bridge.click(Selector(role="other", text="config/main.txt"), timeout=15.0)

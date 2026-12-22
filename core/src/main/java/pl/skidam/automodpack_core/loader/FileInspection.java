@@ -525,8 +525,8 @@ final class FileInspection {
 			// FML matches dependencies by mod id alone, so a provided id never satisfies one.
 			declared.add(
 					new DeclaredMod(
-							loader, id, tomlVersion(mod, "1", fromJar), Set.of(), ModEnvironment.UNIVERSAL, false,
-							requirements));
+							loader, id, mod.getString("displayName").orElse(null), tomlVersion(mod, "1", fromJar),
+							Set.of(), ModEnvironment.UNIVERSAL, false, requirements));
 		}
 		return declared;
 	}
@@ -620,7 +620,10 @@ final class FileInspection {
 			addJsonRequirements(requirements, ModRequirement.Kind.REQUIRED, depends);
 			addJsonRequirements(requirements, ModRequirement.Kind.INCOMPATIBLE, json.get("breaks"));
 			List<DeclaredMod> mods = id == null || version == null ? List.of()
-					: List.of(new DeclaredMod("fabric", id, version, provides, environment, false, requirements));
+					: List.of(
+							new DeclaredMod(
+									"fabric", id, getJsonString(json, "name"), version, provides, environment, false,
+									requirements));
 			return new ModMetadata(
 					"fabric", id, version, provides,
 					depends != null && depends.isJsonObject() ? new HashSet<>(depends.getAsJsonObject().keySet())

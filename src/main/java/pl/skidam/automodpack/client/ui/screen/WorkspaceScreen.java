@@ -11,6 +11,7 @@ import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack.client.ui.widget.UniformList;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /**
@@ -24,7 +25,7 @@ abstract class WorkspaceScreen extends VersionedScreen {
 
 	private final Screen parent;
 	private final Runnable closed;
-	private RowListWidget list;
+	private UniformList<?> list;
 	private boolean closedRan;
 	private Object armed;
 
@@ -42,17 +43,24 @@ abstract class WorkspaceScreen extends VersionedScreen {
 			List<RowListWidget.Row> rows,
 			IntConsumer picked,
 			int selectedIndex) {
-		double scroll = list == null ? 0 : list.preservedScrollAmount();
 		boolean first = list == null;
-		list = this.addRenderableWidget(
+		RowListWidget built = showList(
 				new RowListWidget(
 						this.minecraft, this.width, this.height, pageWidth(), 0, top, bottom, rowHeight, rows, picked));
-		list.restoreScrollAmount(scroll);
-		if (selectedIndex >= 0 && selectedIndex < list.children().size()) {
-			list.setSelected(list.children().get(selectedIndex));
-			if (first) list.revealRow(selectedIndex);
+		if (selectedIndex >= 0 && selectedIndex < built.children().size()) {
+			built.setSelected(built.children().get(selectedIndex));
+			if (first) built.revealRow(selectedIndex);
 		}
-		return list;
+		return built;
+	}
+
+	/** Adds the page's list with the scroll of the one it replaces. */
+	protected final <L extends UniformList<?>> L showList(L next) {
+		double scroll = list == null ? 0 : list.preservedScrollAmount();
+		this.addRenderableWidget(next);
+		next.restoreScrollAmount(scroll);
+		list = next;
+		return next;
 	}
 
 	/** Where the bottom rail's top edge sits for these action rows. */
