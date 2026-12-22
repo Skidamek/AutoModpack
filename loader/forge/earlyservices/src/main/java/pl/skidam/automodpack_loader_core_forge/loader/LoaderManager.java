@@ -61,6 +61,10 @@ public class LoaderManager implements LoaderManagerService {
 
 	@Override
 	public boolean isDevelopmentEnvironment() {
+		// FMLLoader reports every launch as development until its launch handler is set, which happens after preload.
+		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.IS_DEVELOPMENT != null) {
+			return EarlyLaunchEnvironment.IS_DEVELOPMENT;
+		}
 		return !FMLLoader.isProduction();
 	}
 }

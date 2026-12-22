@@ -17,6 +17,8 @@ public final class EarlyLaunchEnvironment {
 	public static volatile String LOADER_VERSION;
 	/** Client or server, while the loader-native dist is not readable yet. */
 	public static volatile Boolean IS_CLIENT;
+	/** Whether an IDE started the game; ModLauncher loaders only answer this after preload has already run. */
+	public static volatile Boolean IS_DEVELOPMENT;
 
 	private EarlyLaunchEnvironment() {}
 
@@ -28,10 +30,12 @@ public final class EarlyLaunchEnvironment {
 	public static void captureFromArguments(String[] arguments, String loaderVersionArgument) {
 		if (MC_VERSION == null) MC_VERSION = argValue(arguments, "--fml.mcVersion");
 		if (LOADER_VERSION == null) LOADER_VERSION = argValue(arguments, loaderVersionArgument);
-		if (IS_CLIENT == null) {
-			String launchTarget = argValue(arguments, "--launchTarget");
-			if (launchTarget != null) IS_CLIENT = !launchTarget.toLowerCase(Locale.ROOT).contains("server");
-		}
+		String launchTarget = argValue(arguments, "--launchTarget");
+		if (launchTarget == null) return;
+		launchTarget = launchTarget.toLowerCase(Locale.ROOT);
+		if (IS_CLIENT == null) IS_CLIENT = !launchTarget.contains("server");
+		// Every development target of FML ends in "dev" (forgeclientdev, forgeserveruserdev); no production one does.
+		if (IS_DEVELOPMENT == null) IS_DEVELOPMENT = launchTarget.endsWith("dev");
 	}
 
 	private static String argValue(String[] arguments, String name) {
