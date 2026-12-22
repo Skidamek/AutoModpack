@@ -120,14 +120,13 @@ class TimelineTest {
 		}
 	}
 
-	/** After Clean up nothing says what came before, so the one row left says what the game holds. */
+	/** After Forget older nothing says what came before, so the one row left says what the game holds. */
 	@Test
 	void theOldestRowSaysWhatItHolds() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a")));
 		mod(client, "jade.jar", "jade", "Jade", "1");
-		timeline(client);
-		StateHistory.cleanUp(client.storage);
+		StateHistory.forgetOlder(client.storage, timeline(client).get(0).event().seq());
 
 		List<TimelinePoint> points = timeline(client);
 		assertEquals(1, points.size());

@@ -6,12 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,7 +26,8 @@ import pl.skidam.automodpack_core.update.StateHistory;
 /**
  * Forgetting history costs the player only the history. Two instances live the same random life of installs, updates,
  * switches, removals, restores and the player's own edits, and only one of them ever trims: their game files stay the same to the
- * end, every snapshot that stays can still be restored, and Clean up frees exactly what it announced.
+ * end, every snapshot that stays can still be restored, Clean up frees exactly what it announced and takes no snapshot,
+ * and Forget older takes exactly the rows below the picked one and moves none.
  */
 class HistoryTrimPropertyTest {
 	private static final int SEEDS = 16;
@@ -41,6 +43,7 @@ class HistoryTrimPropertyTest {
 	void trimmingNeverChangesWhatTheGameEndsUpWith() throws Exception {
 		int pruned = 0;
 		int restored = 0;
+		int forgotten = 0;
 		for (int seed = 0; seed < SEEDS; seed++) {
 			SplittableRandom random = new SplittableRandom(seed);
 			ClientScenario trimmed = ClientScenario.open(temporaryDirectory.resolve("trimmed-" + seed));
@@ -84,7 +87,11 @@ class HistoryTrimPropertyTest {
 					restored++;
 				}
 				if (random.nextInt(3) == 0 && !ClientStateJournal.open(trimmed.storage).entries().isEmpty()) {
-					pruned += trim(trimmed.storage, random, context);
+					switch (random.nextInt(4)) {
+						case 0 -> cleanUp(trimmed.storage, context);
+						case 1 -> forgotten += forgetOlder(trimmed.storage, random, context);
+						default -> pruned += autoPrune(trimmed.storage, context);
+					}
 				}
 				assertEquals(whole.tree(), trimmed.tree(), context);
 			}
@@ -96,6 +103,7 @@ class HistoryTrimPropertyTest {
 		}
 		assertTrue(pruned > SEEDS, "the schedules have to auto-prune");
 		assertTrue(restored > SEEDS, "the schedules have to go back");
+		assertTrue(forgotten > SEEDS, "the schedules have to forget rows");
 	}
 
 	private static void install(ClientScenario client, String modpackId, Map<String, String> files) throws Exception {
@@ -103,37 +111,70 @@ class HistoryTrimPropertyTest {
 		client.apply(parent == null ? client.pack(modpackId, files) : client.next(parent, files));
 	}
 
-	/** Trims one way or the other and returns how many snapshots an auto-prune forgot. */
-	private static int trim(ClientStorage storage, SplittableRandom random, String context) throws Exception {
+	private static void cleanUp(ClientStorage storage, String context) throws Exception {
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
-		Set<Long> expected = new HashSet<>();
-		int pruned = 0;
-		if (random.nextInt(4) == 0) {
-			long announced = StateHistory.cleanUpBytes(storage);
-			assertEquals(announced, StateHistory.cleanUp(storage).deletedBytes(), context);
-			assertEquals(0, StateHistory.cleanUpBytes(storage), context);
-			expected.add(entries.get(entries.size() - 1).seq());
-		} else {
-			// The last state of each installed pack, and the last one without a pack, stay however old they are.
-			Map<String, Long> newest = new HashMap<>();
-			for (ClientStateJournal.Snapshot entry : entries) {
-				newest.put(entry.tree().identity().activeModpackId(), entry.seq());
-			}
-			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			for (Map.Entry<String, Long> last : newest.entrySet()) {
-				if (last.getKey().isEmpty() || generations.hasLocalState(last.getKey())) expected.add(last.getValue());
-			}
-			pruned = StateHistory.autoPrune(storage, Duration.ZERO, Instant.now().plusSeconds(1)).prunedSnapshots();
+		long announced = StateHistory.cleanUpBytes(storage);
+		assertEquals(announced, StateHistory.cleanUp(storage).deletedBytes(), context);
+		assertEquals(0, StateHistory.cleanUpBytes(storage), context);
+		assertEquals(seqs(entries), assertUntouched(storage, entries, context), context);
+	}
+
+	/** Forgets below a random row and returns how many rows went. */
+	private static int forgetOlder(ClientStorage storage, SplittableRandom random, String context) throws Exception {
+		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
+		List<StateHistory.TimelineState> before = StateHistory.states(StateHistory.views(storage));
+		int picked = random.nextInt(before.size());
+		List<Set<Long>> expected = new ArrayList<>();
+		for (int row = 0; row < before.size(); row++) {
+			StateHistory.TimelineState state = before.get(row);
+			boolean here = state.latest().restorability() == StateHistory.Restorability.CURRENT;
+			boolean newest = state.latest().snapshot().seq() == entries.get(entries.size() - 1).seq();
+			if (row <= picked || here || newest) expected.add(seqs(state));
 		}
-		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
+		StateHistory.forgetOlder(storage, before.get(picked).origin().snapshot().seq());
+		assertUntouched(storage, entries, context);
+		List<StateHistory.TimelineState> after = StateHistory.states(StateHistory.views(storage));
+		assertEquals(expected, after.stream().map(HistoryTrimPropertyTest::seqs).toList(), context);
+		return before.size() - after.size();
+	}
+
+	/** Prunes everything old enough and returns how many snapshots went. */
+	private static int autoPrune(ClientStorage storage, String context) throws Exception {
+		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
+		// The last state of each installed pack, and the last one without a pack, stay however old they are.
+		Map<String, Long> newest = new HashMap<>();
+		for (ClientStateJournal.Snapshot entry : entries) {
+			newest.put(entry.tree().identity().activeModpackId(), entry.seq());
+		}
+		ClientGenerationStore generations = new ClientGenerationStore(storage);
+		for (String modpackId : Set.copyOf(newest.keySet())) {
+			if (!modpackId.isEmpty() && !generations.hasLocalState(modpackId)) newest.remove(modpackId);
+		}
+		int pruned = StateHistory.autoPrune(storage, Duration.ZERO, Instant.now().plusSeconds(1)).prunedSnapshots();
+		assertTrue(assertUntouched(storage, entries, context).containsAll(newest.values()), context);
+		return pruned;
+	}
+
+	/** Every snapshot that stayed holds what it held and can be restored; returns their numbers. */
+	private static Set<Long> assertUntouched(
+			ClientStorage storage,
+			List<ClientStateJournal.Snapshot> before,
+			String context) throws Exception {
 		Map<Long, String> trees = new HashMap<>();
-		for (ClientStateJournal.Snapshot entry : entries) trees.put(entry.seq(), entry.treeSha1());
+		for (ClientStateJournal.Snapshot entry : before) trees.put(entry.seq(), entry.treeSha1());
+		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
 		for (StateHistory.SnapshotView view : views) {
-			expected.remove(view.snapshot().seq());
 			assertEquals(trees.get(view.snapshot().seq()), view.snapshot().treeSha1(), context);
 			assertEquals(0, view.missingObjects(), context);
 		}
-		assertEquals(Set.of(), expected, context);
-		return pruned;
+		return seqs(views.stream().map(StateHistory.SnapshotView::snapshot).toList());
+	}
+
+	private static Set<Long> seqs(StateHistory.TimelineState state) {
+		return seqs(state.views().stream().map(StateHistory.SnapshotView::snapshot).toList());
+	}
+
+	private static Set<Long> seqs(List<ClientStateJournal.Snapshot> snapshots) {
+		return snapshots.stream().map(ClientStateJournal.Snapshot::seq).collect(Collectors.toSet());
 	}
 }

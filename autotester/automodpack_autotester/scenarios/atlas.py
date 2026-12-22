@@ -10,6 +10,7 @@ from .. import atlas
 from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
 from . import rcon_generate, scenario, wait_for_tls_fingerprint
+from .characterize import _object_rel
 from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
 from .offline import _click_first, create_singleplayer_world
 
@@ -29,6 +30,7 @@ GROUPS = {
     },
 }
 GROUP_IDS = ("main", "complementary", "bsl", "minimap", "zoom", "audio")
+_LEFTOVER = "a cached file no timeline point needs\n"
 
 
 def _shoot_scrolled(bridge: BridgeClient, screen: str, over: str) -> None:
@@ -543,20 +545,36 @@ def atlas_manage(case: TestCase) -> None:
             _back_to(bridge, "OfflineRepairScreen")
             _shoot(bridge, "offline-repair-findings-partial")
 
-        with case.step("capture Clean up armed, then with nothing left to free"):
+        with case.step("Clean up frees what no point needs and keeps every row"):
             _back_to(bridge, "ModpackSettingsScreen")
             _back_to(bridge, "InstalledModpacksScreen")
+            client.write_game_file(_object_rel(_LEFTOVER), _LEFTOVER.encode())
             _open_timeline(bridge)
+            before = _timeline_events(bridge.gui())
             _shoot(bridge, "timeline-before-clean-up")
             bridge.click(Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True), timeout=15.0)
             _shoot(bridge, "timeline-clean-up-armed")
             bridge.click(Selector(role="button", text="Free ", enabled=True), timeout=15.0)
             bridge.wait_until(
-                lambda g: select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=False)) and not any("installed" in row for row in _row_texts(g)),
+                lambda g: select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=False)) and _timeline_events(g) == before,
                 timeout=30.0,
-                desc="only the newest snapshot left and nothing to free",
+                desc="nothing left to free and every row kept",
             )
+            assert not client.game_file_exists(_object_rel(_LEFTOVER)), "Clean up kept a file nothing needs"
             _shoot(bridge, "timeline-cleaned-up")
+
+        with case.step("Forget older deletes the rows below the selected one"):
+            assert len(before) > 3, before
+            bridge.click(Selector(role="other", text=before[1]), timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.stateHistory.forgetOlder", enabled=True), timeout=15.0)
+            _shoot(bridge, "timeline-forget-armed")
+            bridge.click(Selector(role="button", text="Forget ", enabled=True), timeout=15.0)
+            bridge.wait_until(
+                lambda g: select_elements(g, Selector(role="button", key="automodpack.stateHistory.forgetOlder", enabled=False)) and [row.split(" | ")[0] for row in _timeline_events(g)] == [row.split(" | ")[0] for row in before[:2]],
+                timeout=30.0,
+                desc="only the selected row and the one above it left",
+            )
+            _shoot(bridge, "timeline-forgot-older")
     finally:
         if client is not None:
             atlas.collect(client.game_dir, case.target.id)

@@ -102,7 +102,7 @@ class StateJournalTest {
 	}
 
 	@Test
-	void dirtySnapshotThenAfterAndCleanUp() throws Exception {
+	void dirtySnapshotThenAfterAndForgetOlder() throws Exception {
 		ClientStorage storage = storage();
 		Files.createDirectories(storage.modsDirectory());
 		byte[] bytes = "player-mod".getBytes(StandardCharsets.UTF_8);
@@ -122,6 +122,8 @@ class StateJournalTest {
 				storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.UPDATE, "abc1234", "after");
 		assertEquals(2, ClientStateJournal.open(storage).entries().size());
 		StateHistory.cleanUp(storage);
+		assertEquals(2, ClientStateJournal.open(storage).entries().size());
+		StateHistory.forgetOlder(storage, 2);
 		assertEquals(1, ClientStateJournal.open(storage).entries().size());
 		assertEquals(Kind.UPDATE, ClientStateJournal.open(storage).entries().get(0).kind());
 	}
@@ -340,6 +342,10 @@ class StateJournalTest {
 		journal.append(removed, Kind.REMOVAL, document.manifest().modpackId(), "remove-again");
 		new PackLifecycle(storage).forgetModpack(document.manifest().modpackId());
 		StateHistory.cleanUp(storage);
+		assertTrue(Files.exists(storage.objectFile(hash)));
+		writeTrackedObject(storage, "own mod");
+		StateHistory.recordModsFolder(storage);
+		StateHistory.forgetOlder(storage, ClientStateJournal.open(storage).head().seq());
 		assertFalse(Files.exists(storage.historyJournalFile(document.manifest().modpackId())));
 		assertFalse(Files.exists(storage.objectFile(hash)));
 		assertFalse(Files.exists(storage.objectFile(document.policySha1())));

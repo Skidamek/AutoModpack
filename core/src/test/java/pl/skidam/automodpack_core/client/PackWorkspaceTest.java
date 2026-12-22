@@ -206,7 +206,7 @@ class PackWorkspaceTest {
 	}
 
 	@Test
-	void theTimelineIsNewestFirstAndCleanUpKeepsTheNewest() throws Exception {
+	void theTimelineIsNewestFirstAndOnlyForgetOlderShortensIt() throws Exception {
 		snapshot("one");
 		snapshot("two");
 
@@ -219,6 +219,8 @@ class PackWorkspaceTest {
 
 		long newest = points.get(0).view().snapshot().seq();
 		workspace.cleanUpStorage();
+		assertEquals(2, workspace.timeline().size());
+		workspace.forgetOlder(newest);
 
 		List<TimelinePoint> kept = workspace.timeline();
 		assertEquals(1, kept.size());

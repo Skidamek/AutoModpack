@@ -331,13 +331,14 @@ class PackVisitTest {
 	}
 
 	@Test
-	void cleaningUpDuringAVisitKeepsTheWayBack() throws Exception {
+	void forgettingTheTimelineDuringAVisitKeepsTheWayBack() throws Exception {
 		client.write(CONFIG, "mine");
 		SelectedModpackTarget old = install(pack(OWN_PACK, "own 1", null, "jade"));
 		for (int version = 2; version < 9; version++) old = pack(OWN_PACK, "own " + version, old, "jade");
 		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
 
 		StateHistory.cleanUp(storage);
+		StateHistory.forgetOlder(storage, StateHistory.timeline(storage).get(0).event().seq());
 		leave();
 
 		assertEquals(OWN_PACK, storage.activeModpackId());

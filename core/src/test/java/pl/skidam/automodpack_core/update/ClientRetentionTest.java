@@ -254,10 +254,10 @@ class ClientRetentionTest {
 	}
 
 	@Test
-	void cleaningUpFreesTheVersionsOnlyOlderSnapshotsNeededEvenWithAutoPruneDisabled() throws Exception {
-		ClientStorage storage = ClientStoreFixtures.storage(temporaryDirectory.resolve("disabled-clean-up"));
+	void withoutAutoPruneCleanUpKeepsWhatSnapshotsNeedAndForgetOlderFreesIt() throws Exception {
+		ClientStorage storage = ClientStoreFixtures.storage(temporaryDirectory.resolve("disabled-forget-older"));
 		disableAutoPrune(storage);
-		List<PackDocument> documents = stageGenerations(storage, FIRST_PACK, 5, "version");
+		List<PackDocument> documents = stageGenerations(storage, FIRST_PACK, 6, "version");
 		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		for (int index = 0; index < 4; index++) {
@@ -270,11 +270,20 @@ class ClientRetentionTest {
 		}
 
 		StateHistory.cleanUp(storage);
+		// The four snapshots stay with the versions they name, and version 5 is the pack's newest.
+		assertEquals(4, ClientStateJournal.open(storage).entries().size());
+		assertKept(storage, documents, Set.of(0, 1, 2, 3, 5));
 
+		StateHistory.forgetOlder(storage, ClientStateJournal.open(storage).entries().get(2).seq());
+		assertEquals(2, ClientStateJournal.open(storage).entries().size());
+		assertKept(storage, documents, Set.of(2, 3, 5));
+	}
+
+	private static void assertKept(ClientStorage storage, List<PackDocument> documents, Set<Integer> expected)
+			throws Exception {
 		for (int index = 0; index < documents.size(); index++) {
 			PackDocument document = documents.get(index);
-			// Snapshot 3 stays with the version it names; version 4 is the pack's newest.
-			boolean kept = index >= 3;
+			boolean kept = expected.contains(index);
 			assertEquals(
 					kept ? ClientGenerationCatalog.LookupStatus.FOUND
 							: ClientGenerationCatalog.LookupStatus.NOT_RETAINED,

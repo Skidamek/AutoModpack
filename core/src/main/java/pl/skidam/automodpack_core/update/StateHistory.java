@@ -111,10 +111,22 @@ public final class StateHistory {
 	}
 
 	/**
-	 * One state the timeline shows, however often the player went back to it: {@code origin} is the snapshot that made it
-	 * and {@code latest} the newest one of it.
+	 * One state the timeline shows, however often the player went back to it, with every snapshot of it, oldest first:
+	 * {@code origin} is the one that made it and {@code latest} the newest one.
 	 */
-	public record TimelineState(SnapshotView latest, SnapshotView origin) {}
+	public record TimelineState(List<SnapshotView> views) {
+		public TimelineState {
+			views = List.copyOf(views);
+		}
+
+		public SnapshotView origin() {
+			return views.get(0);
+		}
+
+		public SnapshotView latest() {
+			return views.get(views.size() - 1);
+		}
+	}
 
 	static Set<String> referencedModpackIdsLocked(ClientStorage storage) throws IOException {
 		Set<String> referenced = new HashSet<>();
@@ -182,21 +194,35 @@ public final class StateHistory {
 
 	/** Every distinct state in {@code views}, newest first by when it was first reached, so going back never moves one. */
 	public static List<TimelineState> states(List<SnapshotView> views) {
-		List<TimelineState> states = new ArrayList<>();
+		List<List<SnapshotView>> states = new ArrayList<>();
 		Map<InstanceTree.StateKey, Integer> known = new HashMap<>();
 		int state = -1;
 		for (SnapshotView view : views) {
 			InstanceTree.StateKey key = view.tree().stateKey();
 			if (!view.unchanged()) state = known.getOrDefault(key, states.size());
-			if (state == states.size()) {
-				states.add(new TimelineState(view, view));
-			} else {
-				states.set(state, new TimelineState(view, states.get(state).origin()));
-			}
+			if (state == states.size()) states.add(new ArrayList<>());
+			states.get(state).add(view);
 			known.putIfAbsent(key, state);
 		}
 		Collections.reverse(states);
-		return List.copyOf(states);
+		return states.stream().map(TimelineState::new).toList();
+	}
+
+	/**
+	 * The states Forget older deletes when the player picks the one {@code seq} made: every state below it in
+	 * {@code states}, but never the one the game is at or the one the newest snapshot recorded.
+	 */
+	public static List<TimelineState> older(List<TimelineState> states, long seq) {
+		int picked = 0;
+		while (picked < states.size() && states.get(picked).origin().snapshot().seq() != seq) picked++;
+		if (picked == states.size()) return List.of();
+		long newest = states.stream().mapToLong(state -> state.latest().snapshot().seq()).max().orElseThrow();
+		return states.subList(picked + 1, states.size())
+				.stream()
+				.filter(
+						state -> state.latest().restorability() != Restorability.CURRENT
+								&& state.latest().snapshot().seq() != newest)
+				.toList();
 	}
 
 	/** Every mods folder jar a snapshot that recorded only those names: the ones a pack touched before 5.0.0-rc.11. */
@@ -568,18 +594,39 @@ public final class StateHistory {
 	/** The bytes {@link #cleanUp} would free now. */
 	public static long cleanUpBytes(ClientStorage storage) throws IOException {
 		ExpectedSizes roots = ClientStorageMutation
-				.run(storage, () -> CasCollector.roots(storage, HistoryTrim.beforeNewest(storage)));
+				.run(storage, () -> CasCollector.roots(storage, HistoryTrim.unneeded(storage)));
 		return CasCollector.freeableBytes(storage, roots);
 	}
 
-	/** Keeps the instance as it is now and forgets the whole history before it. */
+	/** Deletes every pack version and cached file the timeline does not need; each point of it stays. */
 	public static ClientObjectStore.PruneResult cleanUp(ClientStorage storage) throws IOException {
+		return trim(storage, () -> HistoryTrim.unneeded(storage));
+	}
+
+	/** Forgets the states {@link #older} names and every file only they needed. */
+	public static ClientObjectStore.PruneResult forgetOlder(ClientStorage storage, long seq) throws IOException {
+		return trim(storage, () -> {
+			ClientStateJournal.open(storage).require(seq);
+			Set<Long> forgotten = new HashSet<>();
+			for (TimelineState state : older(states(views(storage)), seq)) {
+				for (SnapshotView view : state.views()) forgotten.add(view.snapshot().seq());
+			}
+			return HistoryTrim.without(storage, forgotten);
+		});
+	}
+
+	@FunctionalInterface
+	private interface TrimDecision {
+		HistoryTrim decide() throws IOException;
+	}
+
+	private static ClientObjectStore.PruneResult trim(ClientStorage storage, TrimDecision decision) throws IOException {
 		return storage.apply(() -> {
 			ClientStorageMutation.run(storage, () -> {
 				UpdateCommit.requireNoTransactionPending(
 						storage,
 						"A modpack update is still pending; finish it or restart the game before changing the instance timeline");
-				return HistoryTrim.beforeNewest(storage).apply();
+				return decision.decide().apply();
 			});
 			return ClientObjectStore.pruneUnreachableObjects(storage);
 		});

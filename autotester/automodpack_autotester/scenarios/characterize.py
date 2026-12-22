@@ -414,7 +414,7 @@ def _client_generations(client, generations: int) -> list[int]:
 
 @scenario(
     "retention-prune-rollback",
-    description="With no days to keep, a server deletes the oldest of six generations right after the publish, while a client rolls back to an older one and Clean up keeps only the active and the newest version",
+    description="With no days to keep, a server deletes the oldest of six generations right after the publish, while a client keeps all six until it rolls back to an older one and forgets the points before the newest",
     groups=("characterize",),
 )
 def retention_prune_rollback(case: TestCase) -> None:
@@ -480,14 +480,16 @@ def retention_prune_rollback(case: TestCase) -> None:
         wait_for_update_journal_settled(client, stable_seconds=0.5)
         client.stop(force=False)
 
-    with case.step("clean up keeps the active and the newest generation, and pack history still offers the newest"):
+    with case.step("Forget older keeps the active and the newest generation, and pack history still offers the newest"):
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         _to_installed_modpacks(bridge)
         bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
         bridge.wait_screen("StateHistoryScreen", timeout=30.0)
-        bridge.click(Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True), timeout=30.0)
-        bridge.click(Selector(role="button", text="Free ", enabled=True), timeout=15.0)
+        assert _client_generations(client, generations) == list(range(1, generations + 1)), "a version the timeline needs was deleted"
+        bridge.click(Selector(role="other", text="updated"), timeout=30.0)
+        bridge.click(Selector(role="button", key="automodpack.stateHistory.forgetOlder", enabled=True), timeout=15.0)
+        bridge.click(Selector(role="button", text="Forget ", enabled=True), timeout=15.0)
         bridge.wait_until(lambda g: _client_generations(client, generations) == [4, 6], timeout=60.0, desc="only the active and the newest generation keep their files")
         bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
         bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)

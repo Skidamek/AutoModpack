@@ -36,6 +36,7 @@ import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.StateHistory.FileGate;
 import pl.skidam.automodpack_core.update.StateHistory.Restorability;
+import pl.skidam.automodpack_core.update.StateHistory.TimelineState;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
@@ -45,17 +46,19 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
  */
 public final class StateHistoryScreen extends WorkspaceScreen {
 	private static final int STORAGE_LINE_HEIGHT = 16;
+	private static final int STORAGE_BUTTON_GAP = 4;
 	private static final int CLEAN_UP_WIDTH = 58;
 
 	private enum Step {
-		CLEAN_UP
+		CLEAN_UP, FORGET_OLDER
 	}
 
 	private final InstalledModpackController controller;
 	private List<TimelinePoint> points;
 	private Long selectedSeq;
-	private AbstractWidget restoreButton;
+	private ListControlButton forgetButton;
 	private AbstractWidget filesButton;
+	private AbstractWidget restoreButton;
 	private boolean loading = true;
 	private boolean revealSelection;
 	private PackWorkspace.StorageUse storage;
@@ -80,7 +83,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.FOOTER, backAction(), files, restore)};
 		this.storageLineTop = railTop(rail) - 4 - STORAGE_LINE_HEIGHT;
 		buildTimeline(storageLineTop - 4);
-		addCleanUp();
+		addForgetOlder(addCleanUp());
 		List<AbstractWidget> footer = rail(rail);
 		this.filesButton = footer.get(1);
 		this.restoreButton = footer.get(2);
@@ -106,7 +109,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		revealSelection = false;
 	}
 
-	private void addCleanUp() {
+	/** Returns where the button starts. */
+	private int addCleanUp() {
 		boolean armed = isArmed(Step.CLEAN_UP);
 		Component label = armed
 				? VersionedText.text("automodpack.storage.cleanupArmed", UiFormat.formatSize(storage.freeableBytes()))
@@ -115,14 +119,16 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		ListControlButton button = ListControlButton.label(
 				this.font, pageLeft() + pageWidth() - width, storageLineTop, width, STORAGE_LINE_HEIGHT, label,
 				press -> cleanUpPressed());
-		button.active = !isBusy() && storage != null && storage.freeableBytes() > 0;
-		setTooltip(
-				button,
-				VersionedText.text(
-						storage != null && storage.freeableBytes() == 0 ? "automodpack.storage.cleanupNothing"
-								: "automodpack.storage.cleanupTooltip"));
+		button.active = !isBusy() && !updatePending() && storage != null && storage.freeableBytes() > 0;
+		String tooltip = "automodpack.storage.cleanupTooltip";
+		if (updatePending()) {
+			tooltip = "automodpack.stateHistory.restoreUpdatePending";
+		} else if (storage != null && storage.freeableBytes() == 0) {
+			tooltip = "automodpack.storage.cleanupNothing";
+		}
+		setTooltip(button, VersionedText.text(tooltip));
 		this.addRenderableWidget(button);
-		this.storageTextWidth = Math.max(1, pageWidth() - width - 12);
+		return pageLeft() + pageWidth() - width;
 	}
 
 	private void cleanUpPressed() {
@@ -138,6 +144,47 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		rebuild();
 		task(() -> controller.workspace().cleanUpStorage(), freed -> {
 			result = VersionedText.text("automodpack.storage.cleanedSummary", UiFormat.formatSize(freed));
+			reload();
+		}, this::fail);
+	}
+
+	// ---- forgetting older points ----
+
+	/** The points Forget older would delete now. */
+	private List<TimelineState> older() {
+		if (points == null || selected() == null) return List.of();
+		return StateHistory.older(points.stream().map(TimelinePoint::state).toList(), selectedSeq);
+	}
+
+	private void addForgetOlder(int right) {
+		// As wide as either label, so picking another row while the question shows needs no new layout.
+		int width = 12 + Math.max(
+				this.font.width(VersionedText.text("automodpack.stateHistory.forgetOlder")),
+				this.font.width(VersionedText.text("automodpack.stateHistory.forgetArmed", 99)));
+		int left = right - STORAGE_BUTTON_GAP - width;
+		forgetButton = ListControlButton.label(
+				this.font, left, storageLineTop, width, STORAGE_LINE_HEIGHT, forgetLabel(), press -> forgetPressed());
+		this.addRenderableWidget(forgetButton);
+		this.storageTextWidth = Math.max(1, left - pageLeft() - 12);
+	}
+
+	private MutableComponent forgetLabel() {
+		return isArmed(Step.FORGET_OLDER) ? VersionedText.text("automodpack.stateHistory.forgetArmed", older().size())
+				: VersionedText.text("automodpack.stateHistory.forgetOlder");
+	}
+
+	private void forgetPressed() {
+		if (isBusy() || isScreenClosed() || older().isEmpty()) return;
+		result = null;
+		if (!confirm(Step.FORGET_OLDER)) {
+			rebuild();
+			return;
+		}
+		long seq = selectedSeq;
+		beginBusy();
+		rebuild();
+		task(() -> controller.workspace().forgetOlder(seq), freed -> {
+			result = VersionedText.text("automodpack.stateHistory.forgotSummary", UiFormat.formatSize(freed));
 			reload();
 		}, this::fail);
 	}
@@ -297,7 +344,15 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	}
 
 	private void select(int index) {
-		selectedSeq = seq(points.get(index));
+		long picked = seq(points.get(index));
+		// A rebuild selects the same row again.
+		if (selectedSeq != null && picked == selectedSeq) return;
+		selectedSeq = picked;
+		// The question named the points below the row picked before.
+		if (isArmed(Step.FORGET_OLDER)) {
+			disarm();
+			forgetButton.setMessage(forgetLabel());
+		}
 		updateButtons();
 	}
 
@@ -317,6 +372,11 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		return null;
 	}
 
+	private boolean updatePending() {
+		return points != null
+				&& points.stream().anyMatch(point -> point.view().restorability() == Restorability.UPDATE_PENDING);
+	}
+
 	/** Selection changes update the actions in place: a rebuild would drop the list's scroll. */
 	private void updateButtons() {
 		if (restoreButton == null) return;
@@ -324,6 +384,15 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		Restorability restorability = selected == null ? null : selected.view().restorability();
 		filesButton.active = selected != null && !isBusy();
 		restoreButton.active = restorability == Restorability.READY && !isBusy();
+		boolean forgettable = !older().isEmpty();
+		forgetButton.active = forgettable && !updatePending() && !isBusy();
+		String forgetTooltip = "automodpack.stateHistory.forgetNothing";
+		if (updatePending()) {
+			forgetTooltip = "automodpack.stateHistory.restoreUpdatePending";
+		} else if (forgettable) {
+			forgetTooltip = "automodpack.stateHistory.forgetTooltip";
+		}
+		setTooltip(forgetButton, VersionedText.text(forgetTooltip));
 		String tooltip = "automodpack.stateHistory.restorePickFirst";
 		if (restorability != null) {
 			tooltip = switch (restorability) {
@@ -508,8 +577,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				matrices, this.font,
 				VersionedText.literal(truncateToWidth(this.font, line.getString(), storageTextWidth))
 						.withStyle(line.getStyle()),
-				pageLeft() + 2, storageLineTop + (STORAGE_LINE_HEIGHT - this.font.lineHeight) / 2 + 1,
-				TextColors.WHITE);
+				pageLeft() + 2, storageLineTop + (STORAGE_LINE_HEIGHT - this.font.lineHeight) / 2, TextColors.WHITE);
 		if (points != null && points.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
@@ -518,13 +586,17 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		}
 	}
 
-	/** One line for whatever matters now: running work, the question Clean up asks, the last result, or the space used. */
+	/** One line for whatever matters now: running work, the question a press asks, the last result, or the space used. */
 	private MutableComponent storageLine() {
 		if (isBusyVisible()) {
 			return VersionedText.text("automodpack.stateHistory.working").withStyle(ChatFormatting.YELLOW);
 		}
 		if (isArmed(Step.CLEAN_UP)) {
 			return VersionedText.text("automodpack.storage.cleanupWarning").withStyle(ChatFormatting.YELLOW);
+		}
+		if (isArmed(Step.FORGET_OLDER)) {
+			return UiFormat.plural(older().size(), "automodpack.stateHistory.forgetWarning")
+					.withStyle(ChatFormatting.YELLOW);
 		}
 		if (result != null) return result.copy().withStyle(ChatFormatting.GREEN);
 		if (storage == null) {

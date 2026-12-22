@@ -387,9 +387,14 @@ public final class PackWorkspace {
 		return new StorageUse(ClientObjectStore.measure(storage()), StateHistory.cleanUpBytes(storage()));
 	}
 
-	/** Keeps the instance as it is now, forgets everything older and returns the freed bytes. */
+	/** Deletes every pack version and cached file the timeline does not need and returns the freed bytes. */
 	public long cleanUpStorage() throws IOException {
 		return StateHistory.cleanUp(storage()).deletedBytes();
+	}
+
+	/** Deletes every timeline point older than the one {@code seq} made and returns the freed bytes. */
+	public long forgetOlder(long seq) throws IOException {
+		return StateHistory.forgetOlder(storage(), seq).deletedBytes();
 	}
 
 	/**

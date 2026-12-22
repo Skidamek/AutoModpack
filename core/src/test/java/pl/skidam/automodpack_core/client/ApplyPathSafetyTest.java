@@ -184,7 +184,7 @@ class ApplyPathSafetyTest {
 		client.apply(first);
 		client.apply(client.next(first, files(F, "b")));
 
-		StateHistory.cleanUp(client.storage);
+		StateHistory.forgetOlder(client.storage, ClientStateJournal.open(client.storage).head().seq());
 		assertEquals(1, ClientStateJournal.open(client.storage).entries().size());
 		client.remove();
 

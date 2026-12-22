@@ -22,11 +22,10 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
  * The one decision of how much local history stays: which snapshots, which versions of each pack, and which packs at
- * all. Auto-prune and Clean up differ only in which snapshots they keep, and the Clean up preview
+ * all. Auto-prune, Forget older and Clean up differ only in which snapshots they keep, and the Clean up preview
  * measures the same decision {@link #apply} carries out, so a button frees what it says. Whatever is trimmed, the
  * active version, every version a kept snapshot names, the version a visit returns to and the player's files the pack
- * replaced stay. Deciding and
- * applying both belong under one hold of the mutation lock.
+ * replaced stay. Deciding and applying both belong under one hold of the mutation lock.
  */
 final class HistoryTrim {
 	private final ClientStorage storage;
@@ -92,12 +91,24 @@ final class HistoryTrim {
 				forgotten);
 	}
 
-	/** Keeps only the instance as it is now. */
-	static HistoryTrim beforeNewest(ClientStorage storage) throws IOException {
+	/** Keeps every snapshot, and only the pack versions they name besides each pack's newest one. */
+	static HistoryTrim unneeded(ClientStorage storage) throws IOException {
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+		return requested(storage, entries, identities(entries));
+	}
+
+	/** Forgets the snapshots with these numbers, and every pack version only they name but each pack's newest one. */
+	static HistoryTrim without(ClientStorage storage, Set<Long> forgotten) throws IOException {
+		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+		return requested(
+				storage, entries,
+				identities(entries.stream().filter(entry -> !forgotten.contains(entry.seq())).toList()));
+	}
+
+	private static HistoryTrim requested(ClientStorage storage, List<Snapshot> entries, Set<Snapshot> keep)
+			throws IOException {
 		return new HistoryTrim(
-				storage, entries, identities(entries.subList(Math.max(0, entries.size() - 1), entries.size())),
-				RetentionPolicy.newest(1), new PackMirror(storage).mirroredPackIds());
+				storage, entries, keep, RetentionPolicy.newest(1), new PackMirror(storage).mirroredPackIds());
 	}
 
 	private static Set<Snapshot> identities(Collection<Snapshot> snapshots) {
