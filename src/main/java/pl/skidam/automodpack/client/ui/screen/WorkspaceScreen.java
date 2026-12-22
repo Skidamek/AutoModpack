@@ -17,8 +17,7 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 /**
  * The page frame the pack manager's list screens share: the header band, one pick list that fills the gap
  * above the pinned action rail, that rail, the Back action, and a close callback that runs at most once. Screens keep
- * their rows, labels and actions; this owns the frame, the list scroll, and the single armed slot destructive list
- * actions confirm through.
+ * their rows, labels and actions; this owns the frame and the list scroll.
  */
 abstract class WorkspaceScreen extends VersionedScreen {
 	private static final int RAIL_BOTTOM = 28;
@@ -27,7 +26,6 @@ abstract class WorkspaceScreen extends VersionedScreen {
 	private final Runnable closed;
 	private UniformList<?> list;
 	private boolean closedRan;
-	private Object armed;
 
 	protected WorkspaceScreen(Screen parent, Runnable closed, Component title) {
 		super(title);
@@ -97,28 +95,15 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		if (closed != null) closed.run();
 	}
 
+	/** Enter opens the row the arrow keys moved to. */
+	@Override
+	public boolean onKeyPress(int keyCode, int scanCode, int modifiers) {
+		if (super.onKeyPress(keyCode, scanCode, modifiers)) return true;
+		return isEnterKey(keyCode) && list != null && getFocused() == list && list.pickSelected();
+	}
+
 	@Override
 	public void onClose() {
 		back();
-	}
-
-	protected final boolean isArmed(Object action) {
-		return armed == action;
-	}
-
-	/**
-	 * The shared two-click rule: the first press arms exactly this action and returns false, the second press of the
-	 * same action disarms and returns true. Arming one action always clears the one before it.
-	 */
-	protected final boolean confirm(Object action) {
-		boolean fire = armed == action;
-		armed = null;
-		if (!fire) armed = action;
-		return fire;
-	}
-
-	/** Clears the confirmation; a selection change or leaving the screen calls this. */
-	protected final void disarm() {
-		armed = null;
 	}
 }

@@ -1,7 +1,9 @@
 package pl.skidam.automodpack_core.client;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -25,9 +27,11 @@ import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
+import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.InstanceChanges;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.TimelinePoint;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** What the timeline screen says about a player's life with packs and their own mods. */
 class TimelineTest {
@@ -88,6 +92,41 @@ class TimelineTest {
 		assertEquals(StateHistory.Restorability.CURRENT, points.get(1).view().restorability());
 	}
 
+	/** Playing on from an old point never forks or drops the timeline: the new point goes on top and says where it started. */
+	@Test
+	void playingOnAfterGoingBackKeepsEveryPoint() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		mod(client, "sodium.jar", "sodium", "Sodium", "1");
+		client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a")));
+		mod(client, "jade.jar", "jade", "Jade", "1");
+		List<TimelinePoint> before = timeline(client);
+		assertEquals(List.of(Kind.LIVE, Kind.INSTALL, Kind.LIVE), kinds(before));
+
+		client.restore(before.get(2).view().snapshot().seq());
+		client.apply(client.pack("packbb2", Map.of("config/other.txt", "b")));
+
+		List<TimelinePoint> points = timeline(client);
+		assertEquals(4, points.size());
+		assertEquals(seqs(before), seqs(points.subList(1, 4)));
+		TimelinePoint other = points.get(0);
+		assertEquals("packbb2", other.event().modpackId());
+		assertEquals(StateHistory.Restorability.CURRENT, other.view().restorability());
+		assertEquals(
+				new InstanceChanges(List.of(), List.of(), List.of(), List.of("config/other.txt"), List.of()),
+				other.made());
+		assertEquals(before.get(2).event().seq(), other.wentBackTo().seq());
+		assertNull(points.get(1).wentBackTo());
+
+		mod(client, "zoom.jar", "zoom", "Zoom", "1");
+		assertNull(timeline(client).get(0).wentBackTo(), "it follows the point below it");
+
+		client.restore(before.get(0).view().snapshot().seq());
+		assertEquals("a", client.read("config/pack.txt"));
+		assertTrue(client.exists("mods/jade.jar"));
+		assertFalse(client.exists("config/other.txt"));
+		assertFalse(client.exists("mods/zoom.jar"));
+	}
+
 	/** Windows and most macOS disks resolve both spellings to one file, so the newer name must not be deleted as a second file. */
 	@Test
 	void goingBackKeepsAFileThatOnlyChangedItsLetterCase() throws Exception {
@@ -135,9 +174,38 @@ class TimelineTest {
 		assertEquals(List.of("config/pack.txt"), points.get(0).made().configs());
 	}
 
+	/** The player sees what Clean up deletes, by mod id when nothing else names a jar, and can keep a copy of any of it. */
+	@Test
+	void whatCleanUpDeletesCanBeSavedFirst() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a")));
+		byte[] jar = modJar("sodium", "Sodium", "1");
+		for (byte[] orphan : List.of(jar, "loose".getBytes(StandardCharsets.UTF_8))) {
+			Path object = client.storage.objectFile(HashUtils.sha1(orphan));
+			Files.createDirectories(object.getParent());
+			Files.write(object, orphan);
+		}
+
+		List<FreeableFile> files = StateHistory.cleanUpFiles(client.storage);
+		assertEquals(
+				Set.of("unknown/sodium.jar", "unknown/" + HashUtils.sha1("loose".getBytes(StandardCharsets.UTF_8))),
+				Set.copyOf(files.stream().map(FreeableFile::path).toList()));
+
+		FreeableFile sodium = files.stream().filter(file -> file.path().endsWith(".jar")).findFirst().orElseThrow();
+		Path saved = StateHistory.saveFileCopy(client.storage, sodium);
+		StateHistory.cleanUp(client.storage);
+		assertFalse(Files.exists(client.storage.objectFile(sodium.sha1())));
+		assertTrue(saved.startsWith(client.storage.recoveredDirectory()));
+		assertArrayEquals(jar, Files.readAllBytes(saved));
+	}
+
 	private static List<TimelinePoint> timeline(ClientScenario client) throws Exception {
 		StateHistory.recordNow(client.storage);
 		return StateHistory.timeline(client.storage);
+	}
+
+	private static List<Long> seqs(List<TimelinePoint> points) {
+		return points.stream().map(point -> point.event().seq()).toList();
 	}
 
 	private static List<Kind> kinds(List<TimelinePoint> points) {
@@ -146,6 +214,11 @@ class TimelineTest {
 
 	private static void mod(ClientScenario client, String file, String id, String name, String version)
 			throws Exception {
+		Files.createDirectories(client.storage.modsDirectory());
+		Files.write(client.storage.gamePath("mods/" + file), modJar(id, name, version));
+	}
+
+	private static byte[] modJar(String id, String name, String version) throws Exception {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (ZipOutputStream jar = new ZipOutputStream(bytes)) {
 			jar.putNextEntry(new ZipEntry("fabric.mod.json"));
@@ -154,7 +227,6 @@ class TimelineTest {
 							+ "\"}").getBytes(StandardCharsets.UTF_8));
 			jar.closeEntry();
 		}
-		Files.createDirectories(client.storage.modsDirectory());
-		Files.write(client.storage.gamePath("mods/" + file), bytes.toByteArray());
+		return bytes.toByteArray();
 	}
 }

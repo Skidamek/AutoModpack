@@ -479,7 +479,7 @@ public class VersionedScreen extends Screen {
 		String shown = truncateToWidth(this.font, full, pageWidth());
 		if (cut != null && !shown.equals(full)) cut.add(full);
 		reportHeaderCut(listener, cut);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY), this.width / 2, PAGE_SUBTITLE_Y, TextColors.WHITE);
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY).withStyle(subtitle.getStyle()), this.width / 2, PAGE_SUBTITLE_Y, TextColors.WHITE);
 		int shownWidth = this.font.width(shown);
 		if (!shown.equals(full) && mouseY >= PAGE_SUBTITLE_Y && mouseY < PAGE_SUBTITLE_Y + LINE_HEIGHT && Math.abs(mouseX - this.width / 2) <= shownWidth / 2) {
 			showComponentTooltip(VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);

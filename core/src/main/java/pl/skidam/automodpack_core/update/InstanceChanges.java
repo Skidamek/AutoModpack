@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -43,6 +44,14 @@ public record InstanceChanges(
 
 	public boolean isEmpty() {
 		return mods() == 0 && configs.isEmpty() && otherFiles.isEmpty();
+	}
+
+	/** What the stored jar {@code sha1} says about itself, or null when its bytes are gone. */
+	static JarFacts jarFacts(ClientStorage storage, String sha1) throws IOException {
+		Path object = storage.objectFile(sha1);
+		JarFacts facts = storage.identity().mods.getCachedFactsOrNull(sha1, object);
+		if (facts != null || !Files.isRegularFile(object)) return facts;
+		return storage.identity().mods.inspect(object, sha1, storage.identity().files);
 	}
 
 	/** Names jars from the copies the timeline keeps. One reader serves a whole timeline, so each jar is looked up once. */
@@ -103,11 +112,7 @@ public record InstanceChanges(
 
 		/** A jar without metadata, or whose bytes are gone, goes by its file name. */
 		private Mod read(TrackedFile file) throws IOException {
-			var object = storage.objectFile(file.sha1());
-			JarFacts facts = storage.identity().mods.getCachedFactsOrNull(file.sha1(), object);
-			if (facts == null && Files.isRegularFile(object)) {
-				facts = storage.identity().mods.inspect(object, file.sha1(), storage.identity().files);
-			}
+			JarFacts facts = jarFacts(storage, file.sha1());
 			if (facts == null || !facts.hasMetadata()) {
 				String leaf = file.path().substring(file.path().lastIndexOf('/') + 1);
 				return new Mod(file.path(), leaf);

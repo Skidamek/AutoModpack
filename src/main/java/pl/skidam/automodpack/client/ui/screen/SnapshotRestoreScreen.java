@@ -2,7 +2,6 @@ package pl.skidam.automodpack.client.ui.screen;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.screens.Screen;
@@ -15,25 +14,22 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
-/** Asks before going back to a timeline point: what changes, what happens to the pack, and the files one click away. */
+/** Asks before going back to a timeline point: what changes and what happens to the pack. */
 public final class SnapshotRestoreScreen extends VersionedScreen {
 	private final Screen parent;
 	private final String point;
 	private final String changes;
 	private final String packNote;
-	private final Consumer<Screen> seeChanges;
 	private final Runnable goBack;
 	private int titleTop;
 
 	/** {@code changes} counts what goes back and is empty when no file does; {@code packNote} is null when no pack is affected. */
-	public SnapshotRestoreScreen(Screen parent, String point, String changes, String packNote,
-			Consumer<Screen> seeChanges, Runnable goBack) {
+	public SnapshotRestoreScreen(Screen parent, String point, String changes, String packNote, Runnable goBack) {
 		super(VersionedText.text("automodpack.stateHistory.previewTitle"));
 		this.parent = parent;
 		this.point = point;
 		this.changes = changes;
 		this.packNote = packNote;
-		this.seeChanges = seeChanges;
 		this.goBack = goBack;
 	}
 
@@ -43,7 +39,6 @@ public final class SnapshotRestoreScreen extends VersionedScreen {
 		ActionRow footer = actionRow(
 				ActionAreaLayout.RowKind.FOOTER,
 				secondaryAction(VersionedText.text("automodpack.cancel"), button -> onClose()),
-				optionalAction(VersionedText.text("automodpack.stateHistory.files"), button -> seeChanges.accept(this)),
 				primaryAction(VersionedText.text("automodpack.stateHistory.restoreConfirm"), button -> goBack.run()));
 		List<MutableComponent> body = new ArrayList<>();
 		paragraph(

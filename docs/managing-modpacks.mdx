@@ -60,15 +60,20 @@ Moved and reset files are saved in [Timeline & Storage](#timeline-and-storage), 
 
 The row marked **You are here** is what you play now, with **Sync off** added while the pack is detached. **Files gone** means some files of that point are no longer on your computer, so you cannot go back to it.
 
-- **See changes** lists the files a row changed. **Restore file** puts one file back when the active pack does not use it or it is editable, and **Save copy** saves it to `automodpack/recovered/`.
-- **Go back to this** shows what will change and asks you to confirm. It puts back the mods and configs from that point, including which modpack was on. Mods you added later are removed from the `mods` folder and stay on the timeline. A pack you go back to is [detached](players#detached-packs), so it stops updating until you press **Resume syncing**.
+Select a row and press **Go back to this** to return to it. It shows what will change and asks you to confirm. It puts back the mods and configs from that point, including which modpack was on. Mods you added later are removed from the `mods` folder and stay on the timeline. A pack you go back to is [detached](players#detached-packs), so it stops updating until you press **Resume syncing**.
+
+Click the selected row again to see the files it changed. **Restore file** puts one file back when the active pack does not use it or it is editable, and **Save copy** saves it to `automodpack/recovered/`.
 
 The timeline covers the mods in your `mods` folder and every file a pack touched. Worlds and screenshots stay as they are when you go back.
 
-The bottom line shows how much space the saved files use, next to two buttons that ask you to confirm:
+The timeline is one line, newest first. If you go back and then play on, install another pack, or update, the new row goes on top and says which point it started from. The rows in between stay, so you can still go to any of them.
 
-- **Forget older** deletes every point below the selected one, and the files only those points needed. The point marked **You are here** stays.
-- **Clean up** keeps every point and deletes the pack versions and cached files that none of them needs. Each pack keeps its active and its newest version.
+The line under the title shows how much space the saved files use. **Clean up** frees some of it and says how much before you confirm. **Keep** decides how much of the timeline stays:
+
+- **Every point** deletes the pack versions and cached files that no point needs. Each pack keeps its active and its newest version.
+- **Since** a point also deletes every older point and the files only those needed. The point marked **You are here** stays.
+
+**See files** lists what will be deleted. **Save copy** there saves a file to `automodpack/recovered/` first.
 
 Old history is also deleted after each update. The newest 10 points stay, along with everything replaced less than 30 days ago, your last setup without a modpack, and the last one of every installed pack. Each pack keeps its active version, its newest five, and every version a kept point needs. You can change the days or turn this off in **Client settings**.
 

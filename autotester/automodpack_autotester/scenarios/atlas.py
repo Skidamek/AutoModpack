@@ -1,6 +1,7 @@
 """UI atlas: walk every AutoModpack screen and variant, capturing each at every atlas size (see ../atlas.py)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import zipfile
@@ -10,7 +11,7 @@ from .. import atlas
 from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
 from . import rcon_generate, scenario, wait_for_tls_fingerprint
-from .characterize import _object_rel
+from .characterize import _clean_up, _object_rel, _open_clean_up
 from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
 from .offline import _click_first, create_singleplayer_world
 
@@ -281,7 +282,7 @@ def _timeline_events(gui: dict) -> list[str]:
 
 
 def _restore_and_watch(bridge: BridgeClient, row: str) -> list[str]:
-    """Restores the timeline row titled `row` and returns every screen seen from the confirm to the one after the loading screen."""
+    """Goes back to the timeline row titled `row` and returns every screen seen from the confirm to the one after the loading screen."""
     bridge.click(Selector(role="other", text=row), timeout=15.0)
     bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
     bridge.wait_screen("SnapshotRestoreScreen", timeout=30.0)
@@ -334,6 +335,15 @@ def atlas_timeline_restore(case: TestCase) -> None:
             rows = _timeline_events(bridge.gui())
             assert len(rows) == 3 and "You are here" in rows[2], rows
             _shoot(bridge, "timeline-after-restores")
+
+        with case.step("playing on after going back adds a row on top that says where it started"):
+            _named_mod(client.game_dir / "mods" / "atlaszoom.jar", "atlaszoom", "Atlas Zoom")
+            _open_timeline(bridge)
+            played_on = _timeline_events(bridge.gui())
+            assert len(played_on) == 4 and "You added 1 mod | Atlas Zoom · after going back to " in played_on[0], played_on
+            assert "You are here" in played_on[0], played_on
+            assert [row.split(" | ")[0] for row in played_on[1:]] == [row.split(" | ")[0] for row in rows], played_on
+            _shoot(bridge, "timeline-played-on")
     finally:
         if client is not None:
             atlas.collect(client.game_dir, case.target.id)
@@ -444,23 +454,19 @@ def atlas_manage(case: TestCase) -> None:
                     bridge.key(256)
                     bridge.wait_screen("Restart", timeout=30.0)
 
-        with case.step("capture the timeline, a selected snapshot, its restore preview, and its files"):
-            _to_installed_modpacks(bridge)
-            bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
-            bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+        with case.step("capture the timeline, a point's files, and the question before going back to it"):
+            _open_timeline(bridge)
             bridge.wait_until(lambda g: sum(1 for t in _row_texts(g) if "Skyward SMP" in t) >= 2, timeout=20.0, desc="timeline has the update")
             _shoot(bridge, "timeline")
-            bridge.click(Selector(role="other", text="Skyward SMP installed"), timeout=15.0)
+            point = Selector(role="other", text="Skyward SMP installed")
+            bridge.click(point, timeout=15.0)
             _shoot(bridge, "timeline-selected")
             bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
             bridge.wait_screen("SnapshotRestoreScreen", timeout=30.0)
             _shoot(bridge, "timeline-restore-preview")
-            bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
-            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
-            _back_to(bridge, "SnapshotRestoreScreen")
             bridge.click(Selector(role="button", key="automodpack.cancel", enabled=True), timeout=15.0)
             bridge.wait_screen("StateHistoryScreen", timeout=30.0)
-            bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
+            bridge.click(point, timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             bridge.click(Selector(role="other", text="config/main.txt"), timeout=15.0)
             _shoot(bridge, "timeline-files")
@@ -471,6 +477,10 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.browser.viewFilter", enabled=True), timeout=15.0)
             bridge.click(Selector(role="other", text="All files"), timeout=15.0)
             _shoot(bridge, "timeline-files-all")
+            _back_to(bridge, "StateHistoryScreen")
+            bridge.click(Selector(role="other", text="Before Skyward SMP"), timeout=15.0)
+            bridge.key(257)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _back_to(bridge, "StateHistoryScreen")
 
         with case.step("capture the rollback preview from pack history"):
@@ -555,27 +565,45 @@ def atlas_manage(case: TestCase) -> None:
             _open_timeline(bridge)
             before = _timeline_events(bridge.gui())
             _shoot(bridge, "timeline-before-clean-up")
-            bridge.click(Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True), timeout=15.0)
-            _shoot(bridge, "timeline-clean-up-armed")
-            bridge.click(Selector(role="button", text="Free ", enabled=True), timeout=15.0)
+            _open_clean_up(bridge)
+            _shoot(bridge, "clean-up")
+            bridge.click(Selector(role="button", key="automodpack.storage.seeFiles", enabled=True), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            bridge.click(Selector(role="other", text=hashlib.sha1(_LEFTOVER.encode()).hexdigest()), timeout=15.0)
+            _shoot(bridge, "clean-up-files")
+            recovered = client.game_dir / "automodpack" / "recovered"
+            bridge.click(Selector(role="button", key="automodpack.browser.saveCopy", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda _: any(p.is_file() and p.read_bytes() == _LEFTOVER.encode() for p in recovered.rglob("*")), timeout=20.0, desc="a file about to be deleted is saved")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.browser.saveCopy", enabled=True)), timeout=15.0, desc="save copy finished")
+            _back_to(bridge, "CleanUpScreen")
+            _clean_up(bridge)
             bridge.wait_until(
-                lambda g: select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=False)) and _timeline_events(g) == before,
+                lambda g: (
+                    not client.game_file_exists(_object_rel(_LEFTOVER))
+                    and select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True))
+                    and _timeline_events(g) == before
+                ),
                 timeout=30.0,
-                desc="nothing left to free and every row kept",
+                desc="the leftover file is gone and every row kept",
             )
-            assert not client.game_file_exists(_object_rel(_LEFTOVER)), "Clean up kept a file nothing needs"
             _shoot(bridge, "timeline-cleaned-up")
 
-        with case.step("Forget older deletes the rows below the selected one"):
+        with case.step("Clean up with a cutoff also deletes the rows below it"):
             assert len(before) > 3, before
-            bridge.click(Selector(role="other", text=before[1]), timeout=15.0)
-            bridge.click(Selector(role="button", key="automodpack.stateHistory.forgetOlder", enabled=True), timeout=15.0)
-            _shoot(bridge, "timeline-forget-armed")
-            bridge.click(Selector(role="button", text="Forget ", enabled=True), timeout=15.0)
+            _open_clean_up(bridge)
+            assert not select_elements(bridge.gui(), Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True)), "there is still something to free after a clean up"
+            bridge.click(Selector(text="Keep:"), timeout=15.0)
+            _shoot_once(bridge, "clean-up-keep-menu")
+            bridge.click(Selector(role="other", text="Every point"), timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.cancel", enabled=True), timeout=15.0)
+            bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+            _open_clean_up(bridge, keep=before[1].split(" | ")[0])
+            _shoot(bridge, "clean-up-keep-since")
+            _clean_up(bridge)
             bridge.wait_until(
-                lambda g: select_elements(g, Selector(role="button", key="automodpack.stateHistory.forgetOlder", enabled=False)) and [row.split(" | ")[0] for row in _timeline_events(g)] == [row.split(" | ")[0] for row in before[:2]],
+                lambda g: [row.split(" | ")[0] for row in _timeline_events(g)] == [row.split(" | ")[0] for row in before[:2]],
                 timeout=30.0,
-                desc="only the selected row and the one above it left",
+                desc="only the picked row and the one above it left",
             )
             _shoot(bridge, "timeline-forgot-older")
     finally:

@@ -117,6 +117,11 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return false;
 	}
 
+	/** Does what a click on the selected row does; false when no row is selected. */
+	public final boolean pickSelected() {
+		return this.getSelected() instanceof Row<?> row && row.onRowClicked(true);
+	}
+
 	/** Binds every row to this list, so the shared entry chrome can find the selection. */
 	@Override
 	protected int addEntry(T entry) {

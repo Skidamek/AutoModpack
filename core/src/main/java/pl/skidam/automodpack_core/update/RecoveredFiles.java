@@ -31,20 +31,21 @@ public final class RecoveredFiles {
 	}
 
 	public static Path path(ClientStorage storage, String originalPath, String claimId) {
-		String canonical = LogicalPath.requireCanonical(originalPath);
-		String id = HashUtils.normalizeSha1(claimId);
 		Path root = directory(storage);
-		Path original = LogicalPath.resolve(root, canonical);
-		Path parent = original.getParent();
-		String fileName = original.getFileName().toString();
-		int dot = fileName.lastIndexOf('.');
-		String stem = dot <= 0 ? fileName : fileName.substring(0, dot);
-		String ext = dot <= 0 ? "" : fileName.substring(dot);
-		Path destination = parent.resolve(stem + "-" + id.substring(0, CLAIM_NAME) + ext).normalize();
-		if (!destination.startsWith(root) || !parent.equals(destination.getParent())) {
-			throw new IllegalArgumentException("Recovered copy escaped its original folder: " + canonical);
+		Path destination = LogicalPath.resolve(root, claimed(originalPath, claimId)).normalize();
+		if (!destination.startsWith(root)) {
+			throw new IllegalArgumentException("Recovered copy escaped the recovered folder: " + originalPath);
 		}
 		return destination;
+	}
+
+	/** {@code originalPath} with the claim in its file name, so two versions of one file get a path each. */
+	static String claimed(String originalPath, String claimId) {
+		String canonical = LogicalPath.requireCanonical(originalPath);
+		String claim = "-" + HashUtils.normalizeSha1(claimId).substring(0, CLAIM_NAME);
+		int name = canonical.lastIndexOf('/') + 1;
+		int dot = canonical.lastIndexOf('.');
+		return dot <= name ? canonical + claim : canonical.substring(0, dot) + claim + canonical.substring(dot);
 	}
 
 	public static Path destination(ClientStorage storage, String originalPath, String claimId) throws IOException {

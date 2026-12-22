@@ -10,7 +10,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 
 import org.apache.logging.log4j.LogManager;
@@ -220,8 +219,8 @@ public final class GenerationHistory {
 
 		private boolean kept(SelectedModpackTarget target) throws IOException {
 			observe();
-			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = publishedItems(
-					target.flatTarget());
+			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = ClientGenerationDiff
+					.publishedItems(target.flatTarget());
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> representatives = new LinkedHashMap<>();
 			for (var item : targetItems.values()) {
 				if (item == null || item.sha1 == null) continue;
@@ -255,17 +254,6 @@ public final class GenerationHistory {
 			}
 			representativeHits.put(representativeKey, verified);
 			return verified;
-		}
-
-		private static Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> publishedItems(
-				ModpackJsons.ModpackContentFields manifest) {
-			if (manifest == null || manifest.list == null) return Map.of();
-			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new TreeMap<>();
-			for (var item : manifest.list) {
-				if (item == null || item.file == null || item.sha1 == null) continue;
-				items.put(LogicalPath.normalize(item.file), item);
-			}
-			return Collections.unmodifiableMap(items);
 		}
 
 		private static String normalize(String hash) {

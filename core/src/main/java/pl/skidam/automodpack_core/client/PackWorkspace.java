@@ -52,6 +52,7 @@ import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.GenerationHistory;
 import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -384,12 +385,34 @@ public final class PackWorkspace {
 	public record StorageUse(ClientObjectStore.StorageReport report, long freeableBytes) {}
 
 	public StorageUse inspectStorage() throws IOException {
-		return new StorageUse(ClientObjectStore.measure(storage()), StateHistory.cleanUpBytes(storage()));
+		return new StorageUse(ClientObjectStore.measure(storage()), cleanUpBytes());
+	}
+
+	/** The bytes {@link #cleanUpStorage} would free now. */
+	public long cleanUpBytes() throws IOException {
+		return StateHistory.cleanUpBytes(storage());
+	}
+
+	public List<FreeableFile> cleanUpFiles() throws IOException {
+		return StateHistory.cleanUpFiles(storage());
+	}
+
+	public List<FreeableFile> forgetOlderFiles(long seq) throws IOException {
+		return StateHistory.forgetOlderFiles(storage(), seq);
+	}
+
+	public Path saveFileCopy(FreeableFile file) throws IOException {
+		return StateHistory.saveFileCopy(storage(), file);
 	}
 
 	/** Deletes every pack version and cached file the timeline does not need and returns the freed bytes. */
 	public long cleanUpStorage() throws IOException {
 		return StateHistory.cleanUp(storage()).deletedBytes();
+	}
+
+	/** The bytes {@link #forgetOlder} would free now. */
+	public long forgetOlderBytes(long seq) throws IOException {
+		return StateHistory.forgetOlderBytes(storage(), seq);
 	}
 
 	/** Deletes every timeline point older than the one {@code seq} made and returns the freed bytes. */

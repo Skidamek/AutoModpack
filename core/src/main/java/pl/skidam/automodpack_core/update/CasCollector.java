@@ -148,6 +148,15 @@ public final class CasCollector {
 		});
 	}
 
+	/** The files {@link #collect} would delete if {@code roots} were this instance's roots; changes nothing. */
+	static List<FreeableFile> freeableFiles(ClientStorage storage, ExpectedSizes roots) throws IOException {
+		return FreeableFile.named(
+				storage,
+				SharedObjectOwnership.previewGlobalReferences(
+						storage.dataLocation(), "client", roots.hashes(), globallyReferenced -> ObjectStoreMaintenance
+								.unreachable(storage.objectsDirectory(), globallyReferenced)));
+	}
+
 	/** The bytes {@link #collect} would free if {@code roots} were this instance's roots; changes nothing. */
 	static long freeableBytes(ClientStorage storage, ExpectedSizes roots) throws IOException {
 		return SharedObjectOwnership.previewGlobalReferences(

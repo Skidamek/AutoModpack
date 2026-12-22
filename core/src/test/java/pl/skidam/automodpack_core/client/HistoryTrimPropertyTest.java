@@ -1,8 +1,10 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +23,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.StateHistory;
 
 /**
@@ -114,9 +117,21 @@ class HistoryTrimPropertyTest {
 	private static void cleanUp(ClientStorage storage, String context) throws Exception {
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
 		long announced = StateHistory.cleanUpBytes(storage);
+		List<FreeableFile> files = StateHistory.cleanUpFiles(storage);
 		assertEquals(announced, StateHistory.cleanUp(storage).deletedBytes(), context);
+		assertDeleted(storage, files, announced, context);
 		assertEquals(0, StateHistory.cleanUpBytes(storage), context);
 		assertEquals(seqs(entries), assertUntouched(storage, entries, context), context);
+	}
+
+	/** The list a player sees before confirming is exactly what goes, each file under a path of its own. */
+	private static void assertDeleted(ClientStorage storage, List<FreeableFile> files, long bytes, String context) {
+		assertEquals(bytes, files.stream().mapToLong(FreeableFile::size).sum(), context);
+		assertEquals(files.size(), FreeableFile.byOwnPath(files).size(), context);
+		for (FreeableFile file : files) {
+			assertFalse(Files.exists(storage.objectFile(file.sha1())), context + " kept " + file);
+			assertFalse(file.path().startsWith("unknown/"), context + " could not name " + file);
+		}
 	}
 
 	/** Forgets below a random row and returns how many rows went. */
@@ -131,7 +146,11 @@ class HistoryTrimPropertyTest {
 			boolean newest = state.latest().snapshot().seq() == entries.get(entries.size() - 1).seq();
 			if (row <= picked || here || newest) expected.add(seqs(state));
 		}
-		StateHistory.forgetOlder(storage, before.get(picked).origin().snapshot().seq());
+		long seq = before.get(picked).origin().snapshot().seq();
+		long announced = StateHistory.forgetOlderBytes(storage, seq);
+		List<FreeableFile> files = StateHistory.forgetOlderFiles(storage, seq);
+		assertEquals(announced, StateHistory.forgetOlder(storage, seq).deletedBytes(), context);
+		assertDeleted(storage, files, announced, context);
 		assertUntouched(storage, entries, context);
 		List<StateHistory.TimelineState> after = StateHistory.states(StateHistory.views(storage));
 		assertEquals(expected, after.stream().map(HistoryTrimPropertyTest::seqs).toList(), context);

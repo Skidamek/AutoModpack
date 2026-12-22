@@ -422,16 +422,11 @@ public final class StateHistory {
 			String transactionId,
 			UpdatePlan toward) throws IOException {
 		storage.apply(() -> {
-			FileCache cache = storage.identity().files;
 			InstanceTree live = InstanceTree.observe(storage, extraPaths);
-			Predicate<InstanceTree> alreadyRecorded = head -> live.sameAs(head)
-					|| toward != null && alreadyMovedTowardPlan(live, head, toward);
-			ClientStateJournal observedJournal = ClientStateJournal.open(storage);
-			if (!observedJournal.entries().isEmpty() && alreadyRecorded.test(observedJournal.head().tree())) {
-				return null;
-			}
-			acquireTreeBlobs(storage, live, cache);
-			settleSnapshot(storage, live, alreadyRecorded, kind, modpackId, transactionId);
+			append(
+					storage, live,
+					head -> live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward), kind,
+					modpackId, transactionId);
 			return null;
 		});
 	}
@@ -488,30 +483,27 @@ public final class StateHistory {
 			String modpackId,
 			String transactionId) throws IOException {
 		storage.apply(() -> {
-			FileCache cache = storage.identity().files;
 			InstanceTree live = InstanceTree.observe(storage, planPaths(plan), plan);
-			Predicate<InstanceTree> alreadyRecorded = live::sameAs;
-			ClientStateJournal observedJournal = ClientStateJournal.open(storage);
-			if (!observedJournal.entries().isEmpty() && alreadyRecorded.test(observedJournal.head().tree())) {
-				return null;
-			}
-			acquireTreeBlobs(storage, live, cache);
-			settleSnapshot(storage, live, alreadyRecorded, kind, modpackId, transactionId);
+			append(storage, live, live::sameAs, kind, modpackId, transactionId);
 			return null;
 		});
 	}
 
 	/**
-	 * Records the tree under the mutation lock unless its head already matches, publishing its blobs in this
-	 * instance's durable ownership receipt first: collection keeps them after the planning lease lapses.
+	 * Records the tree unless the newest snapshot already matches, which is checked before its files are stored and again
+	 * under the mutation lock. The files enter this instance's durable ownership receipt first: collection keeps them
+	 * after the planning lease lapses.
 	 */
-	private static void settleSnapshot(
+	private static void append(
 			ClientStorage storage,
 			InstanceTree live,
 			Predicate<InstanceTree> alreadyRecorded,
 			Kind kind,
 			String modpackId,
 			String transactionId) throws IOException {
+		ClientStateJournal observed = ClientStateJournal.open(storage);
+		if (!observed.entries().isEmpty() && alreadyRecorded.test(observed.head().tree())) return;
+		acquireTreeBlobs(storage, live, storage.identity().files);
 		Set<String> hashes = new HashSet<>();
 		for (TrackedFile file : live.instanceFiles()) hashes.add(file.sha1());
 		ClientObjectStore.publishOwnership(storage, hashes);
@@ -593,9 +585,22 @@ public final class StateHistory {
 
 	/** The bytes {@link #cleanUp} would free now. */
 	public static long cleanUpBytes(ClientStorage storage) throws IOException {
-		ExpectedSizes roots = ClientStorageMutation
-				.run(storage, () -> CasCollector.roots(storage, HistoryTrim.unneeded(storage)));
-		return CasCollector.freeableBytes(storage, roots);
+		return CasCollector.freeableBytes(storage, rootsAfter(storage, () -> HistoryTrim.unneeded(storage)));
+	}
+
+	/** The stored files {@link #cleanUp} would delete now. */
+	public static List<FreeableFile> cleanUpFiles(ClientStorage storage) throws IOException {
+		return CasCollector.freeableFiles(storage, rootsAfter(storage, () -> HistoryTrim.unneeded(storage)));
+	}
+
+	/** The stored files {@link #forgetOlder} would delete now. */
+	public static List<FreeableFile> forgetOlderFiles(ClientStorage storage, long seq) throws IOException {
+		return CasCollector.freeableFiles(storage, rootsAfter(storage, () -> withoutOlder(storage, seq)));
+	}
+
+	/** The bytes {@link #forgetOlder} would free now. */
+	public static long forgetOlderBytes(ClientStorage storage, long seq) throws IOException {
+		return CasCollector.freeableBytes(storage, rootsAfter(storage, () -> withoutOlder(storage, seq)));
 	}
 
 	/** Deletes every pack version and cached file the timeline does not need; each point of it stays. */
@@ -605,19 +610,25 @@ public final class StateHistory {
 
 	/** Forgets the states {@link #older} names and every file only they needed. */
 	public static ClientObjectStore.PruneResult forgetOlder(ClientStorage storage, long seq) throws IOException {
-		return trim(storage, () -> {
-			ClientStateJournal.open(storage).require(seq);
-			Set<Long> forgotten = new HashSet<>();
-			for (TimelineState state : older(states(views(storage)), seq)) {
-				for (SnapshotView view : state.views()) forgotten.add(view.snapshot().seq());
-			}
-			return HistoryTrim.without(storage, forgotten);
-		});
+		return trim(storage, () -> withoutOlder(storage, seq));
+	}
+
+	private static HistoryTrim withoutOlder(ClientStorage storage, long seq) throws IOException {
+		ClientStateJournal.open(storage).require(seq);
+		Set<Long> forgotten = new HashSet<>();
+		for (TimelineState state : older(states(views(storage)), seq)) {
+			for (SnapshotView view : state.views()) forgotten.add(view.snapshot().seq());
+		}
+		return HistoryTrim.without(storage, forgotten);
 	}
 
 	@FunctionalInterface
 	private interface TrimDecision {
 		HistoryTrim decide() throws IOException;
+	}
+
+	private static ExpectedSizes rootsAfter(ClientStorage storage, TrimDecision decision) throws IOException {
+		return ClientStorageMutation.run(storage, () -> CasCollector.roots(storage, decision.decide()));
 	}
 
 	private static ClientObjectStore.PruneResult trim(ClientStorage storage, TrimDecision decision) throws IOException {
@@ -688,15 +699,22 @@ public final class StateHistory {
 	}
 
 	public static Path saveFileCopy(ClientStorage storage, long seq, Root root, String path) throws IOException {
-		FileCache cache = storage.identity().files;
 		InstanceTree tree = ClientStateJournal.open(storage).require(seq).tree();
 		TrackedFile file = requireFile(tree, root, path);
-		Path destination = RecoveredFiles.destination(storage, path, file.sha1());
+		return saveCopy(storage, path, file.sha1(), file.size());
+	}
+
+	/** Copies a stored file into the recovered folder, where nothing AutoModpack deletes reaches it. */
+	public static Path saveFileCopy(ClientStorage storage, FreeableFile file) throws IOException {
+		return saveCopy(storage, file.path(), file.sha1(), file.size());
+	}
+
+	private static Path saveCopy(ClientStorage storage, String path, String sha1, long size) throws IOException {
+		Path destination = RecoveredFiles.destination(storage, path, sha1);
 		copyWithoutOverwrite(
-				storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(), cache,
+				storage.gameDirectory(), storage.objectFile(sha1), destination, size, sha1, storage.identity().files,
 				storage.playerRedirects());
 		return destination;
-
 	}
 
 	/**

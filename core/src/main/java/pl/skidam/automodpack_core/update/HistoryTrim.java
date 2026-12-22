@@ -22,8 +22,8 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
  * The one decision of how much local history stays: which snapshots, which versions of each pack, and which packs at
- * all. Auto-prune, Forget older and Clean up differ only in which snapshots they keep, and the Clean up preview
- * measures the same decision {@link #apply} carries out, so a button frees what it says. Whatever is trimmed, the
+ * all. Auto-prune, Forget older and Clean up differ only in which snapshots they keep, and what a question
+ * says it frees is measured on the same decision {@link #apply} carries out. Whatever is trimmed, the
  * active version, every version a kept snapshot names, the version a visit returns to and the player's files the pack
  * replaced stay. Deciding and applying both belong under one hold of the mutation lock.
  */

@@ -56,15 +56,17 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 	}
 
 	private final List<Event> events;
-	private final IntConsumer picked;
+	private final IntConsumer selected;
+	private final IntConsumer opened;
 	/** The event whose upper entry already drew it this frame; the lower one only draws it when the upper is scrolled out. */
 	private int drawn = -1;
 
 	public TimelineList(Minecraft client, int width, int screenHeight, int contentWidth, int top, int bottom,
-			List<Event> events, IntConsumer picked) {
+			List<Event> events, IntConsumer selected, IntConsumer opened) {
 		super(client, width, screenHeight, 0, top, bottom, contentWidth, ENTRY_HEIGHT);
 		this.events = List.copyOf(events);
-		this.picked = Objects.requireNonNull(picked, "event pick");
+		this.selected = Objects.requireNonNull(selected, "event selection");
+		this.opened = Objects.requireNonNull(opened, "event opening");
 		String day = null;
 		for (int index = 0; index < this.events.size(); index++) {
 			if (!this.events.get(index).day().equals(day)) {
@@ -112,7 +114,7 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 		}
 		if (entry.part == Part.HEADING) return;
 		super.setSelected(entry.part == Part.EVENT ? entry : this.children().get(entryOf(entry.event)));
-		picked.accept(entry.event);
+		selected.accept(entry.event);
 	}
 
 	@Override
@@ -153,7 +155,10 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 		@Override
 		protected boolean onRowClicked(boolean primaryButton) {
 			if (part == Part.HEADING) return false;
+			Entry before = TimelineList.this.getSelected();
 			TimelineList.this.setSelected(this);
+			// The first click selects, so the buttons act on it; the next one opens it.
+			if (before != null && before.event == event) opened.accept(event);
 			return true;
 		}
 
