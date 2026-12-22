@@ -269,6 +269,11 @@ class WindowsVmClient:
     def create_junction(self, rel_link: str, rel_target: str) -> None:
         self._agent().call("create_junction", linkPath=self._win_path(rel_link), targetPath=self._win_path(rel_target))
 
+    def link_game_dir(self) -> None:
+        real = rf"{self._guest_case_dir}\linked-game"
+        self._write_win_text(self._agent(), rf"{real}\options.txt", seed_options_text())
+        self._agent().call("create_junction", linkPath=self._guest_game_dir, targetPath=real)
+
     def _guest_env(self) -> dict[str, str]:
         return {
             "APPDATA": self._guest_appdata,

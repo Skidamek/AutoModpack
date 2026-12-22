@@ -268,6 +268,11 @@ class LocalClient:
     def logs(self, tail: int = 120) -> str:
         return self._proc.tailer.tail(tail) if self._proc is not None else (self.log_path.read_text(encoding="utf-8", errors="replace") if self.log_path.is_file() else "")
 
+    def link_game_dir(self) -> None:
+        real = self.client_root / "linked-game"
+        real.mkdir(parents=True)
+        self.game_dir.symlink_to(real, target_is_directory=True)
+
     def game_log(self) -> str:
         latest = self.game_dir / "logs" / "latest.log"
         return latest.read_text(encoding="utf-8", errors="replace") if latest.is_file() else ""

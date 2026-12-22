@@ -121,7 +121,7 @@ def multi_client(case: TestCase) -> None:
     requires_windows_ntfs=True,
 )
 def windows_locked_self_update(case: TestCase) -> None:
-    """Reproduce the boot loop from a helper that failed to delete the still-running AutoModpack jar."""
+    """A helper that never finished leaves the swap owed; the next boot runs the old jar and hands the swap on."""
     current_rel = f"mods/{case.artifact.name}"
     target_rel = "mods/automodpack-next.jar"
     target_bytes = valid_mod_jar_bytes({"modId": "amp_selfupdate_target", "version": "1.0.0", "marker": "target"}, case.target.minecraft)
@@ -134,7 +134,6 @@ def windows_locked_self_update(case: TestCase) -> None:
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         assert bridge.state().get("screenName") == "TitleScreen"
-        client.write_game_file(target_rel, target_bytes)
         client.write_game_file(f"automodpack/objects/{target_sha1[:2]}/{target_sha1[2:]}", target_bytes)
         record = {
             "currentPath": current_rel,
@@ -153,9 +152,10 @@ def windows_locked_self_update(case: TestCase) -> None:
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         assert bridge.state().get("screenName") == "TitleScreen"
         assert client.game_file_exists(current_rel), "the superseded jar must still be present while the game runs"
-        assert client.game_file_exists(record_rel), "the pending record must survive a boot that cannot retire the running jar"
+        assert client.game_file_exists(record_rel), "the pending record must survive a boot that cannot replace the running jar"
+        assert not client.game_file_exists(target_rel), "a second AutoModpack jar beside the running one would end a Forge launch"
         game_log = client.game_log()
-        assert "superseded jar" in game_log and "held open" in game_log, f"the deferred delete must be logged loudly; log tail:\n{game_log[-4000:]}"
+        assert "cannot replace its superseded jar" in game_log, f"the deferred swap must be logged loudly; log tail:\n{game_log[-4000:]}"
 
     with case.step("quit and let the detached helper finish the swap"):
         client.stop(force=False)
@@ -165,7 +165,7 @@ def windows_locked_self_update(case: TestCase) -> None:
                 break
             time.sleep(0.5)
         else:
-            raise TimeoutError("the helper did not retire the superseded AutoModpack jar after the game exited")
+            raise TimeoutError("the helper did not replace the superseded AutoModpack jar after the game exited")
         assert client.game_file_exists(target_rel), "the installed target jar must remain after the swap"
         helper_log = client.read_game_file("automodpack/helper/last-helper-run.log") or ""
         assert "Pending update transaction recovered" in helper_log, f"the helper must report the completed recovery; log tail:\n{helper_log[-4000:]}"
