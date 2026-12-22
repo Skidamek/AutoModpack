@@ -6,7 +6,6 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -43,7 +42,6 @@ public class ServerLoginNetworkAddon {
 	private final MinecraftServer server;
 	private final Collection<Future<?>> synchronizers = new ConcurrentLinkedQueue<>();
 	private final Map<Integer, LoginChannel> channels = new ConcurrentHashMap<>();
-	private final AtomicInteger processingCount = new AtomicInteger(0);
 	private boolean firstTick = true;
 	private int waitingTicks;
 	private boolean timedOut;
@@ -91,7 +89,8 @@ public class ServerLoginNetworkAddon {
 
 		if (this.disconnected) return false;
 
-		boolean waiting = this.processingCount.get() != 0 || !this.channels.isEmpty() || !this.synchronizers.isEmpty();
+		// In this order: an answer queues its work before it leaves the channels.
+		boolean waiting = !this.channels.isEmpty() || !this.synchronizers.isEmpty();
 		if (!waiting) return true;
 
 		if (!this.timedOut && ++this.waitingTicks >= QUERY_TIMEOUT_TICKS) {
@@ -122,21 +121,16 @@ public class ServerLoginNetworkAddon {
 	 */
 	public boolean handle(ServerboundCustomQueryAnswerPacket packet) {
 		if (this.disconnected) return true;
-		this.processingCount.incrementAndGet();
-		try {
-			/*? if <1.20.2 {*/
-			/*return handle(packet.getTransactionId(), packet.getData());
-			*//*?} else {*/
-			return handle(packet.transactionId(), packet.payload() instanceof LoginResponsePayload response ? response.data() : null);
-			/*?}*/
-		} finally {
-			this.processingCount.decrementAndGet();
-		}
+		/*? if <1.20.2 {*/
+		/*return handle(packet.getTransactionId(), packet.getData());
+		*//*?} else {*/
+		return handle(packet.transactionId(), packet.payload() instanceof LoginResponsePayload response ? response.data() : null);
+		/*?}*/
 	}
 
 	private boolean handle(int queryId, @Nullable FriendlyByteBuf originalBuf) {
 
-		LoginChannel channel = this.channels.remove(queryId);
+		LoginChannel channel = this.channels.get(queryId);
 
 		if (channel == null) {
 			// Not an AutoModpack packet.
@@ -163,6 +157,8 @@ public class ServerLoginNetworkAddon {
 		} catch (Throwable e) {
 			LOGGER.error("Encountered exception while handling in channel \"{}\"", channel, e);
 			throw e;
+		} finally {
+			this.channels.remove(queryId);
 		}
 
 		return true;
