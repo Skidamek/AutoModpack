@@ -46,13 +46,14 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * The explicit local retention and rollback authority for pack generations. Durable records live under
  * {@code automodpack/client/generations/<modpackId>/} with the exact policy manifest, cumulative ownership ledger,
  * and content references, so reading or rolling back a generation never depends on the shared CAS policy object or a
- * lossy ledger replay. Pre-C8 mirrors seed their present generations once; later collects keep only what the active
- * {@link RetentionPolicy} selects. {@link PackMirror} remains the byte-exact server artifact replica.
+ * lossy ledger replay. Pre-C8 mirrors seed their present generations once; {@link HistoryTrim} decides which records
+ * stay after that. {@link PackMirror} remains the byte-exact server artifact replica.
  */
 public final class ClientGenerationCatalog {
 	private static final Logger LOGGER = LogManager.getLogger(ClientGenerationCatalog.class);
 	private static final int SCHEMA_VERSION = 1;
 	private static final String INITIALIZED_MARKER = ".initialized";
+	private static final String RECORD_SUFFIX = ".json";
 	private static final SeedProbe NO_SEED_PROBE = generation -> {};
 
 	/** Test seam: runs after each seeded record is ensured, so a test can stop between records like a killed process. */
@@ -113,14 +114,6 @@ public final class ClientGenerationCatalog {
 
 		public PackDocument document(String waitingMusicSha1) {
 			return new PackDocument(manifest, contentToken, policySha1, createdAt, ownershipLedger, waitingMusicSha1);
-		}
-	}
-
-	public record PolicyResult(int retainedGenerations, int droppedGenerations) {
-		public PolicyResult {
-			if (retainedGenerations < 0 || droppedGenerations < 0) {
-				throw new IllegalArgumentException("Retention policy result counts cannot be negative");
-			}
 		}
 	}
 
@@ -248,7 +241,7 @@ public final class ClientGenerationCatalog {
 	List<RetainedGeneration> retainedGenerations(String modpackId) throws IOException {
 		String normalizedPack = ModpackId.requireValid(modpackId);
 		Path directory = storage.generationPackDirectory(normalizedPack);
-		if (!hasMarker(directory) && !hasRecordFiles(directory)) return List.of();
+		if (!hasMarker(directory) && recordNames(directory).isEmpty()) return List.of();
 		return sortedOldestToNewest(normalizedPack, loadRecords(normalizedPack));
 	}
 
@@ -265,26 +258,42 @@ public final class ClientGenerationCatalog {
 	PackClaims retainedClaims(String modpackId) throws IOException {
 		String normalizedPack = ModpackId.requireValid(modpackId);
 		Path directory = storage.generationPackDirectory(normalizedPack);
-		if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-			storage.retainedClaims.remove(normalizedPack);
-			return new PackClaims(List.of(), Set.of(), Set.of());
-		}
+		List<String> names = recordNames(directory);
+		PackClaims memo = storage.retainedClaims.get(normalizedPack);
+		if (memo != null && memo.recordNames().equals(names)) return memo;
+		PackClaims claims = readClaims(normalizedPack, directory, names);
+		storage.retainedClaims.put(normalizedPack, claims);
+		return claims;
+	}
+
+	/** What only the records under {@code policySha1s} would claim, for a decision that has not deleted the others yet. */
+	PackClaims claims(String modpackId, Set<String> policySha1s) throws IOException {
+		String normalizedPack = ModpackId.requireValid(modpackId);
+		return readClaims(normalizedPack, storage.generationPackDirectory(normalizedPack), recordNames(policySha1s));
+	}
+
+	private static List<String> recordNames(Set<String> policySha1s) {
+		return policySha1s.stream().map(policySha1 -> policySha1 + RECORD_SUFFIX).sorted().toList();
+	}
+
+	private static List<String> recordNames(Path directory) throws IOException {
+		if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		FileTrees.requireDirectory(directory, "client generation catalog");
-		List<String> names;
 		try (Stream<Path> paths = Files.list(directory)) {
-			names = paths.map(path -> path.getFileName().toString())
-					.filter(name -> name.endsWith(".json"))
+			return paths.map(path -> path.getFileName().toString())
+					.filter(name -> name.endsWith(RECORD_SUFFIX))
 					.sorted()
 					.toList();
 		}
-		PackClaims memo = storage.retainedClaims.get(normalizedPack);
-		if (memo != null && memo.recordNames().equals(names)) return memo;
+	}
+
+	private static PackClaims readClaims(String modpackId, Path directory, List<String> names) throws IOException {
 		Set<String> policies = new TreeSet<>();
 		Set<ContentRef> refs = new HashSet<>();
 		List<String> read = new ArrayList<>(names.size());
 		for (String name : names) {
 			try {
-				RecordClaims record = readClaims(normalizedPack, directory.resolve(name));
+				RecordClaims record = readClaims(modpackId, directory.resolve(name));
 				policies.add(record.policySha1());
 				refs.addAll(record.contentRefs());
 				read.add(name);
@@ -292,9 +301,7 @@ public final class ClientGenerationCatalog {
 				// A concurrent retention pass removed this record before it was read.
 			}
 		}
-		PackClaims claims = new PackClaims(List.copyOf(read), Set.copyOf(policies), Set.copyOf(refs));
-		storage.retainedClaims.put(normalizedPack, claims);
-		return claims;
+		return new PackClaims(List.copyOf(read), Set.copyOf(policies), Set.copyOf(refs));
 	}
 
 	private record RecordClaims(String policySha1, List<ContentRef> contentRefs) {}
@@ -388,44 +395,46 @@ public final class ClientGenerationCatalog {
 		}
 	}
 
-	/** Applies one retention policy to the durable catalog, dropping records outside the selected window. */
-	public PolicyResult applyPolicy(RetentionPolicy policy) throws IOException {
+	/**
+	 * The policy hashes of the records {@code policy} keeps, per pack: its window, the active generation, and every
+	 * generation {@code namedTokens} still names. A missing record of the active generation is written first.
+	 */
+	Map<String, Set<String>> retained(RetentionPolicy policy, Map<String, Set<String>> namedTokens) throws IOException {
 		Objects.requireNonNull(policy, "policy");
-		return ClientStorageMutation.run(storage, () -> applyPolicyLocked(policy));
-	}
-
-	private PolicyResult applyPolicyLocked(RetentionPolicy policy) throws IOException {
 		requireMutationLock();
 		ActiveState active = storage.activeState();
 		Set<String> packs = new TreeSet<>(allPackIds());
 		packs.addAll(mirror.mirroredPackIds());
 		if (active != null && ModpackId.isValid(active.modpackId())) packs.add(active.modpackId());
-		Map<String, Set<String>> timelineTokens = StateHistory.referencedGenerationTokens(storage);
-		int retainedCount = 0;
-		int droppedCount = 0;
+		Map<String, Set<String>> retained = new TreeMap<>();
 		for (String modpackId : packs) {
 			ensureInitialized(modpackId);
 			ensureActiveRecord(active, modpackId);
 			List<RetainedGeneration> records = sortedOldestToNewest(modpackId, loadRecords(modpackId));
-			if (records.isEmpty()) continue;
-			Set<String> timeline = timelineTokens.getOrDefault(modpackId, Set.of());
+			Set<String> named = namedTokens.getOrDefault(modpackId, Set.of());
 			int firstKept = policy.firstKept(records, RetainedGeneration::contentToken, RetainedGeneration::createdAt);
-			boolean changed = false;
+			Set<String> kept = new TreeSet<>();
 			for (int index = 0; index < records.size(); index++) {
 				RetainedGeneration generation = records.get(index);
-				if (index >= firstKept || generation.isActive(active) || timeline.contains(generation.contentToken())) {
-					retainedCount++;
-					continue;
-				}
-				Path file = storage.generationRecordFile(modpackId, generation.policySha1());
-				if (Files.deleteIfExists(file)) {
-					droppedCount++;
-					changed = true;
+				if (index >= firstKept || generation.isActive(active) || named.contains(generation.contentToken())) {
+					kept.add(generation.policySha1());
 				}
 			}
-			if (changed) forceDirectoryIfPresent(storage.generationPackDirectory(modpackId));
+			retained.put(modpackId, kept);
 		}
-		return new PolicyResult(retainedCount, droppedCount);
+		return retained;
+	}
+
+	/** Deletes every record of one pack that {@link #retained} did not keep. */
+	void retainOnly(String modpackId, Set<String> policySha1s) throws IOException {
+		requireMutationLock();
+		Path directory = storage.generationPackDirectory(ModpackId.requireValid(modpackId));
+		Set<String> kept = new HashSet<>(recordNames(policySha1s));
+		boolean changed = false;
+		for (String name : recordNames(directory)) {
+			if (!kept.contains(name)) changed |= Files.deleteIfExists(directory.resolve(name));
+		}
+		if (changed) forceDirectoryIfPresent(directory);
 	}
 
 	/** Forgets every local generation record of one pack with its mirror. */
@@ -436,14 +445,6 @@ public final class ClientGenerationCatalog {
 			if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.delete(directory);
 			return null;
 		});
-	}
-
-	/** Whether any mirror, catalog directory, or active pointer names a pack the retention policy must consider. */
-	boolean hasAnyPacks() throws IOException {
-		if (!allPackIds().isEmpty()) return true;
-		if (!mirror.mirroredPackIds().isEmpty()) return true;
-		ActivePointerView active = storage.activePointer();
-		return active != null && ModpackId.isValid(active.modpackId());
 	}
 
 	/** Seeds every pre-C8 mirror once under the caller's mutation lock, so later reads never mutate the catalog. */
@@ -596,18 +597,12 @@ public final class ClientGenerationCatalog {
 
 	private List<RetainedGeneration> loadRecords(String modpackId) throws IOException {
 		Path directory = storage.generationPackDirectory(modpackId);
-		if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		FileTrees.requireDirectory(directory, "client generation catalog");
 		List<RetainedGeneration> records = new ArrayList<>();
-		try (Stream<Path> paths = Files.list(directory)) {
-			for (Path file : paths.sorted().toList()) {
-				String name = file.getFileName().toString();
-				if (!name.endsWith(".json")) continue;
-				try {
-					records.add(readRecord(modpackId, file));
-				} catch (NoSuchFileException gone) {
-					// A concurrent retention pass removed this record before it was read.
-				}
+		for (String name : recordNames(directory)) {
+			try {
+				records.add(readRecord(modpackId, directory.resolve(name)));
+			} catch (NoSuchFileException gone) {
+				// A concurrent retention pass removed this record before it was read.
 			}
 		}
 		return records;
@@ -769,14 +764,6 @@ public final class ClientGenerationCatalog {
 		if (Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)) return;
 		FileTrees.createManagedDirectory(directory, "client generation catalog");
 		DurableFiles.writeAtomic(marker, new byte[0]);
-	}
-
-	private static boolean hasRecordFiles(Path directory) throws IOException {
-		if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return false;
-		FileTrees.requireDirectory(directory, "client generation catalog");
-		try (Stream<Path> paths = Files.list(directory)) {
-			return paths.anyMatch(path -> path.getFileName().toString().endsWith(".json"));
-		}
 	}
 
 	private static void forceDirectoryIfPresent(Path directory) {

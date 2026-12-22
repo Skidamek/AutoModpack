@@ -21,7 +21,7 @@ public final class StoragePaths {
 	public static final Path CLIENT_STATE_HISTORY_DIR = CLIENT_DIR.resolve("state-history");
 	public static final Path RECOVERED_DIR = AUTOMODPACK_DIR.resolve("recovered");
 	public static final Path EXPORTS_DIR = AUTOMODPACK_DIR.resolve("exports");
-	/** Durable client instance state: active pack pointer, selections, relay consents, pending install, overlay tombstones, and compaction receipts. */
+	/** Durable client instance state: active pack pointer, selections, relay consents, pending install, and overlay tombstones. */
 	public static final Path CLIENT_STATE_FILE = CLIENT_DIR.resolve("state.json");
 	/** Transient/rebuildable client runtime state: loop guards and the generated-copies index. */
 	public static final Path CLIENT_RUNTIME_FILE = CLIENT_DIR.resolve("runtime.json");

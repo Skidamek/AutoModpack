@@ -506,31 +506,36 @@ public final class PartialResume {
 			throws IOException {
 		long count = 0;
 		long bytes = 0;
-		if (!Files.isDirectory(stagingRoot)) return new DeletionReceipt(0, 0);
-		try (DirectoryStream<Path> children = Files.newDirectoryStream(stagingRoot)) {
-			for (Path child : children) {
-				if (!isSliceDirectory(child)) continue;
-				if (isSliceGuarded(child)) continue;
-				if (protectedHashes != null && protectedHashes.contains(child.getFileName().toString())) continue;
-				long size = directoryBytes(child);
-				FileTrees.delete(child);
-				count++;
-				bytes += size;
-			}
+		for (Path slice : staleSlices(stagingRoot, protectedHashes)) {
+			long size = directoryBytes(slice);
+			FileTrees.delete(slice);
+			count++;
+			bytes += size;
 		}
 		return new DeletionReceipt(count, bytes);
 	}
 
-	public static void keepOnly(Path stagingRoot, Set<String> needed) throws IOException {
-		if (!Files.isDirectory(stagingRoot)) return;
+	/** The bytes {@link #wipeSliceDirectories(Path, Set)} would free. */
+	public static long staleSliceBytes(Path stagingRoot, Set<String> protectedHashes) throws IOException {
+		long bytes = 0;
+		for (Path slice : staleSlices(stagingRoot, protectedHashes)) bytes += directoryBytes(slice);
+		return bytes;
+	}
+
+	private static List<Path> staleSlices(Path stagingRoot, Set<String> protectedHashes) throws IOException {
+		if (!Files.isDirectory(stagingRoot)) return List.of();
+		List<Path> stale = new ArrayList<>();
 		try (DirectoryStream<Path> children = Files.newDirectoryStream(stagingRoot)) {
 			for (Path child : children) {
-				if (!isSliceDirectory(child)) continue;
-				if (isSliceGuarded(child)) continue;
-				if (needed.contains(child.getFileName().toString())) continue;
-				FileTrees.delete(child);
+				if (!isSliceDirectory(child) || isSliceGuarded(child)) continue;
+				if (!protectedHashes.contains(child.getFileName().toString())) stale.add(child);
 			}
 		}
+		return stale;
+	}
+
+	public static void keepOnly(Path stagingRoot, Set<String> needed) throws IOException {
+		for (Path slice : staleSlices(stagingRoot, needed)) FileTrees.delete(slice);
 	}
 
 	private static boolean isSliceDirectory(Path path) {

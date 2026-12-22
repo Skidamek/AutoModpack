@@ -23,7 +23,6 @@ import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
-import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -180,8 +179,7 @@ public final class ClientObjectStore {
 	 * journal-mirror entry, overlay, generated copy, instance timeline tree, pending transaction.
 	 * Measured ~100ms warm for a 200-generation mirror plus a 200-snapshot timeline of a 50-file pack
 	 * (649 hashes; {@code ClientObjectStoreTest.referenceSweepStaysCheapOnATwoHundredEntryJournal}). Callers
-	 * publish at phase transitions, not per file. Timeline pins grow until the player uses Forget older than
-	 * this; there is no automatic prune.
+	 * publish at phase transitions, not per file. Timeline pins grow until {@link HistoryTrim} forgets snapshots.
 	 */
 	public static void publishOwnership(ClientStorage storage) throws IOException {
 		publishOwnership(storage, Set.of());
@@ -266,15 +264,12 @@ public final class ClientObjectStore {
 	}
 
 	/**
-	 * Collects objects unreachable from the active retention policy, the retained generation catalog, the timeline,
-	 * overlays, pending transaction, relay surface, and every other instance's receipt or live lease. A null policy
-	 * keeps every catalog record and sweeps only unreachable objects; a policy trims the durable catalog first so
-	 * hundreds of server publishes stay bounded.
+	 * Collects objects unreachable from the active state, the retained generation catalog, the timeline, overlays,
+	 * pending transaction, relay surface, and every other instance's receipt or live lease. It never decides what
+	 * history stays; {@link HistoryTrim} does.
 	 */
-	public static PruneResult pruneUnreachableObjects(ClientStorage storage, RetentionPolicy policy)
-			throws IOException {
-		Objects.requireNonNull(storage, "storage");
-		return CasCollector.collect(storage, policy);
+	public static PruneResult pruneUnreachableObjects(ClientStorage storage) throws IOException {
+		return CasCollector.collect(Objects.requireNonNull(storage, "storage"));
 	}
 
 	record ObservedReferences(String revision, ExpectedSizes references) {}
@@ -312,7 +307,11 @@ public final class ClientObjectStore {
 			long deletedObjectCount,
 			long deletedObjectBytes,
 			long deletedStagingCount,
-			long deletedStagingBytes) {}
+			long deletedStagingBytes) {
+		public long deletedBytes() {
+			return deletedObjectBytes + deletedStagingBytes;
+		}
+	}
 
 	static PruneResult sweep(ClientStorage storage, Set<String> globallyReferenced) throws IOException {
 		ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance
@@ -321,6 +320,14 @@ public final class ClientObjectStore {
 				.wipeSliceDirectories(storage.stagingDirectory(), globallyReferenced);
 		return new PruneResult(
 				deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
+	}
+
+	/** What {@link #sweep} would delete. */
+	static long sweepableBytes(ClientStorage storage, Set<String> globallyReferenced) throws IOException {
+		long objects = ObjectStoreMaintenance
+				.fileTotals(ObjectStoreMaintenance.unreachable(storage.objectsDirectory(), globallyReferenced))
+				.bytes();
+		return objects + PartialResume.staleSliceBytes(storage.stagingDirectory(), globallyReferenced);
 	}
 
 	static boolean holdsObject(ClientStorage storage, String hash) {

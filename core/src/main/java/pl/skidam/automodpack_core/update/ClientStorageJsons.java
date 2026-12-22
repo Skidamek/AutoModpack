@@ -23,7 +23,6 @@ public class ClientStorageJsons {
 		public Map<String, List<OverlayRowFields>> overlays = new LinkedHashMap<>();
 		/** Per-pack partial-config merge receipts, keyed by modpackId -> logicalPath; null when empty for rc.9 compatibility. */
 		public Map<String, Map<String, MergeReceipt>> merges = null;
-		public Map<String, ClientCompactionReceiptFields> compactionReceipts = new LinkedHashMap<>();
 	}
 
 	/**
@@ -200,16 +199,5 @@ public class ClientStorageJsons {
 	public static class ClientOverlayFields {
 		public String modpackId = "";
 		public List<String> deletedPaths = List.of();
-	}
-
-	/** The informational boundary marker of one pack's last manual history compaction; never a correctness input. */
-	public static class ClientCompactionReceiptFields {
-		public String modpackId = "";
-		/** The mirror's newest generation seq at compaction time; generations it doesn't keep are no longer locally restorable. */
-		public long boundarySeq = -1;
-		public String compactedAt = "";
-		/** The compaction pass's reclaimed objects; the object store is shared, so this is the pass total, not a per-pack attribution. */
-		public long reclaimedObjectCount = 0;
-		public long reclaimedObjectBytes = 0;
 	}
 }

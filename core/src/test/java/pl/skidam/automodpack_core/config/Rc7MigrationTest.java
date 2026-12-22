@@ -29,7 +29,6 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
-import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -165,7 +164,7 @@ class Rc7MigrationTest {
 		assertFalse(Files.exists(overlays.resolve(pack)));
 		ClientOverlaySnapshot before = storage.overlaySnapshot(pack);
 
-		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
+		ClientObjectStore.pruneUnreachableObjects(storage);
 		assertTrue(Files.exists(storage.objectFile(hash)));
 		assertEquals(before, storage.overlaySnapshot(pack));
 		assertEquals(before.digest(), storage.overlayDigest(pack));

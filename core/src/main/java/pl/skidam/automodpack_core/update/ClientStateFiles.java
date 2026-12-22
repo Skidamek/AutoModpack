@@ -43,7 +43,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /**
  * Owns the two durable client documents and the one lock both are written under:
  * {@code automodpack/client/state.json} holds all unique client state (active pack pointer with its generated bundle,
- * group selections, relay consents, pending install, editable overlay rows, and compaction receipts), and
+ * group selections, relay consents, pending install, and editable overlay rows), and
  * {@code automodpack/client/runtime.json} holds rebuildable runtime state (loop guards and the standard-mods
  * fingerprint). Every runtime section is rebuilt or advisory, so a missing or unusable document reads as empty and a
  * guard write may replace it.
@@ -140,10 +140,6 @@ public final class ClientStateFiles {
 
 	Set<String> overlayPackIds() throws IOException {
 		return snapshot().overlays().keySet();
-	}
-
-	Optional<StateCompactionReceipt> compactionReceipt(String modpackId) throws IOException {
-		return Optional.ofNullable(snapshot().compactionReceipts().get(ModpackId.requireValid(modpackId)));
 	}
 
 	/**
@@ -337,7 +333,7 @@ public final class ClientStateFiles {
 	}
 
 	private static StateSnapshot emptySnapshot() {
-		return new StateSnapshot(0L, null, Map.of(), Set.of(), "", Map.of(), Map.of());
+		return new StateSnapshot(0L, null, Map.of(), Set.of(), "", Map.of());
 	}
 
 	private static long revisionOf(FileCache.FileFingerprint fingerprint) {
@@ -363,13 +359,8 @@ public final class ClientStateFiles {
 			for (ClientStorageJsons.OverlayRowFields row : pack.getValue()) rows.add(row(row));
 			overlays.put(pack.getKey(), List.copyOf(rows));
 		}
-		Map<String, StateCompactionReceipt> receipts = new TreeMap<>();
-		for (var entry : fields.compactionReceipts.entrySet()) {
-			receipts.put(entry.getKey(), receipt(entry.getValue()));
-		}
 		ActiveState active = fields.active == null ? null : activeStateFromLegacy(fields.active);
-		return new StateSnapshot(
-				revision, active, selections, relayed, fields.pendingInstall, overlays, fields.merges, receipts);
+		return new StateSnapshot(revision, active, selections, relayed, fields.pendingInstall, overlays, fields.merges);
 	}
 
 	private static MutableClientState mutableFromSnapshot(StateSnapshot snapshot) {
@@ -383,7 +374,6 @@ public final class ClientStateFiles {
 		for (var pack : snapshot.merges().entrySet()) {
 			mutable.merges.put(pack.getKey(), new TreeMap<>(pack.getValue()));
 		}
-		mutable.compactionReceipts = new TreeMap<>(snapshot.compactionReceipts());
 		ActiveState active = snapshot.active();
 		if (active != null) {
 			ActivePointerView pointer = active.pointer();
@@ -434,9 +424,6 @@ public final class ClientStateFiles {
 			fields.overlays.put(pack.getKey(), rows);
 		}
 		fields.merges = state.merges.isEmpty() ? null : state.merges;
-		for (var entry : state.compactionReceipts.entrySet()) {
-			fields.compactionReceipts.put(entry.getKey(), fields(entry.getValue()));
-		}
 		return fields;
 	}
 
@@ -477,16 +464,6 @@ public final class ClientStateFiles {
 			if (!paths.isEmpty()) merges.put(id, paths);
 		}
 		state.merges = merges;
-
-		Map<String, StateCompactionReceipt> receipts = new TreeMap<>();
-		for (var entry : new TreeMap<>(state.compactionReceipts).entrySet()) {
-			String id = ModpackId.requireValid(entry.getKey());
-			if (entry.getValue() == null) {
-				throw new IllegalArgumentException("Compaction receipt for " + id + " is null");
-			}
-			receipts.put(id, entry.getValue());
-		}
-		state.compactionReceipts = receipts;
 
 		if (state.active != null) normalizeActive(state.active);
 	}
@@ -531,7 +508,7 @@ public final class ClientStateFiles {
 	private static boolean isEmptyState(MutableClientState state) {
 		return state.active == null && state.selections.isEmpty() && state.relayedPacks.isEmpty()
 				&& (state.pendingInstall == null || state.pendingInstall.isBlank()) && state.overlays.isEmpty()
-				&& state.merges.isEmpty() && state.compactionReceipts.isEmpty();
+				&& state.merges.isEmpty();
 	}
 
 	static ClientStorageJsons.ClientStateFields validatedState(ClientStorageJsons.ClientStateFields state) {
@@ -565,30 +542,7 @@ public final class ClientStateFiles {
 				}
 			}
 		}
-		if (state.compactionReceipts == null) state.compactionReceipts = new LinkedHashMap<>();
-		for (var entry : state.compactionReceipts.entrySet()) {
-			ModpackId.requireValid(entry.getKey());
-			if (entry.getValue() == null) {
-				throw new IllegalArgumentException("Compaction receipt for " + entry.getKey() + " is null");
-			}
-		}
 		return state;
-	}
-
-	private static StateCompactionReceipt receipt(ClientStorageJsons.ClientCompactionReceiptFields fields) {
-		return new StateCompactionReceipt(
-				fields.modpackId, fields.boundarySeq, fields.compactedAt, fields.reclaimedObjectCount,
-				fields.reclaimedObjectBytes);
-	}
-
-	private static ClientStorageJsons.ClientCompactionReceiptFields fields(StateCompactionReceipt receipt) {
-		ClientStorageJsons.ClientCompactionReceiptFields fields = new ClientStorageJsons.ClientCompactionReceiptFields();
-		fields.modpackId = receipt.modpackId();
-		fields.boundarySeq = receipt.boundarySeq();
-		fields.compactedAt = receipt.compactedAt();
-		fields.reclaimedObjectCount = receipt.reclaimedObjectCount();
-		fields.reclaimedObjectBytes = receipt.reclaimedObjectBytes();
-		return fields;
 	}
 
 	/** The one parse of a stored overlay row; unusable content fails this boot in place so an edit never silently vanishes. */
@@ -669,9 +623,6 @@ public final class ClientStateFiles {
 			fields.overlays.put(pack.getKey(), pack.getValue().stream().map(ClientStateFiles::fields).toList());
 		}
 		fields.merges = snapshot.merges().isEmpty() ? null : snapshot.merges();
-		for (var entry : snapshot.compactionReceipts().entrySet()) {
-			fields.compactionReceipts.put(entry.getKey(), fields(entry.getValue()));
-		}
 		return fields;
 	}
 

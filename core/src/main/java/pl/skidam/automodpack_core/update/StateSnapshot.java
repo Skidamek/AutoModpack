@@ -20,12 +20,10 @@ long revision,
 		Set<String> relayedPacks,
 		String pendingInstall,
 		Map<String, List<ClientOverlaySnapshot.Row>> overlays,
-		Map<String, Map<String, MergeReceipt>> merges,
-		Map<String, StateCompactionReceipt> compactionReceipts) {
+		Map<String, Map<String, MergeReceipt>> merges) {
 	public StateSnapshot(long revision, ActiveState active, Map<String, SelectionIntent> selections,
-			Set<String> relayedPacks, String pendingInstall, Map<String, List<ClientOverlaySnapshot.Row>> overlays,
-			Map<String, StateCompactionReceipt> compactionReceipts) {
-		this(revision, active, selections, relayedPacks, pendingInstall, overlays, Map.of(), compactionReceipts);
+			Set<String> relayedPacks, String pendingInstall, Map<String, List<ClientOverlaySnapshot.Row>> overlays) {
+		this(revision, active, selections, relayedPacks, pendingInstall, overlays, Map.of());
 	}
 
 	public StateSnapshot {
@@ -46,8 +44,6 @@ long revision,
 			}
 		}
 		merges = Collections.unmodifiableMap(normalizedMerges);
-		compactionReceipts = Collections
-				.unmodifiableMap(new TreeMap<>(compactionReceipts == null ? Map.of() : compactionReceipts));
 	}
 
 	public ActivePointerView activePointer() {

@@ -25,7 +25,6 @@ import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
-import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -42,15 +41,22 @@ public final class CasCollector {
 
 	/** Computes all strict-local and forgiving-server roots for the current client state. */
 	public static ExpectedSizes roots(ClientStorage storage) throws IOException {
-		return roots(storage, false);
+		return roots(storage, false, null);
 	}
 
 	/** Receipt roots tolerate an unusable pending transaction and use the parse-light timeline view. */
 	public static ExpectedSizes receiptRoots(ClientStorage storage) throws IOException {
-		return roots(storage, true);
+		return roots(storage, true, null);
 	}
 
-	private static ExpectedSizes roots(ClientStorage storage, boolean receiptOnly) throws IOException {
+	/** What stays reachable once {@code trim} is applied: the strict roots without the history it forgets. */
+	static ExpectedSizes roots(ClientStorage storage, HistoryTrim trim) throws IOException {
+		return roots(storage, false, trim);
+	}
+
+	/** A null {@code trim} keeps the whole history. */
+	private static ExpectedSizes roots(ClientStorage storage, boolean receiptOnly, HistoryTrim trim)
+			throws IOException {
 		ExpectedSizes retained = new ExpectedSizes();
 		ActiveState active = storage.activeState();
 		if (active != null && active.manifest() != null) {
@@ -65,10 +71,11 @@ public final class CasCollector {
 					HashUtils.normalizeSha1(active.bundleSha1()), active.bundleSize(), "active generated bundle");
 		}
 
-		collectRetainedGenerationClaims(storage, active, retained);
+		collectRetainedGenerationClaims(storage, active, trim, retained);
 
-		ClientOverlaySnapshot.root(storage).pin(retained);
-		ClientStateJournal.root(storage).pin(retained, receiptOnly);
+		ClientOverlaySnapshot.root(storage, modpackId -> !drops(trim, modpackId)).pin(retained);
+		if (trim == null) ClientStateJournal.root(storage).pin(retained, receiptOnly);
+		else ClientStateJournal.pin(trim.keptSnapshots(), retained);
 		ClientStateJournal.evidenceRoot(storage).pin(retained);
 		try {
 			UpdateJournal.root(storage).pin(retained, receiptOnly);
@@ -77,13 +84,18 @@ public final class CasCollector {
 			LOGGER.warn(
 					"Leaving every object unpinned by the unusable pending update transaction until recovery sets it aside");
 		}
-		collectRelayClaims(storage, active, retained);
+		collectRelayClaims(storage, active, trim, retained);
 		return retained;
+	}
+
+	private static boolean drops(HistoryTrim trim, String modpackId) {
+		return trim != null && trim.drops(modpackId);
 	}
 
 	private static void collectRetainedGenerationClaims(
 			ClientStorage storage,
 			ActiveState active,
+			HistoryTrim trim,
 			ExpectedSizes retained) throws IOException {
 		ClientGenerationCatalog catalog = new ClientGenerationCatalog(storage);
 		Set<String> packs = new TreeSet<>(catalog.allPackIds());
@@ -93,17 +105,23 @@ public final class CasCollector {
 		}
 		ServerClaims claims = new ServerClaims(storage);
 		for (String modpackId : packs) {
-			ClientGenerationCatalog.PackClaims pack = catalog.retainedClaims(modpackId);
+			if (drops(trim, modpackId)) continue;
+			ClientGenerationCatalog.PackClaims pack = trim == null ? catalog.retainedClaims(modpackId)
+					: catalog.claims(modpackId, trim.keptVersions(modpackId));
 			for (String policySha1 : pack.policySha1s()) claims.add(policySha1, -1);
 			for (ContentRef ref : pack.contentRefs()) claims.add(ref.sha1(), ref.size());
 		}
 		ClientObjectStore.mergeHistoryClaims(retained, claims.finish());
 	}
 
-	private static void collectRelayClaims(ClientStorage storage, ActiveState active, ExpectedSizes retained)
-			throws IOException {
+	private static void collectRelayClaims(
+			ClientStorage storage,
+			ActiveState active,
+			HistoryTrim trim,
+			ExpectedSizes retained) throws IOException {
 		PackMirror mirror = new PackMirror(storage);
 		for (String modpackId : mirror.mirroredPackIds()) {
+			if (drops(trim, modpackId)) continue;
 			GenerationJsons.HeadDocumentFields head = mirror.headDocumentForCollection(modpackId);
 			if (head == null || !HashUtils.isSha1(head.waitingMusicSha1)) continue;
 			retained.optional(head.waitingMusicSha1, -1, "waiting music");
@@ -118,21 +136,8 @@ public final class CasCollector {
 		}
 	}
 
-	/**
-	 * Applies the policy to the durable catalog when one is given, then collects every object outside the resulting
-	 * explicit roots. A null policy keeps every catalog record and sweeps only unreachable objects.
-	 */
-	public static ClientObjectStore.PruneResult collect(ClientStorage storage, RetentionPolicy policy)
-			throws IOException {
-		if (policy != null) {
-			ClientGenerationCatalog catalog = new ClientGenerationCatalog(storage);
-			if (catalog.hasAnyPacks()) catalog.applyPolicy(policy);
-		}
-		return collectPrepared(storage);
-	}
-
-	/** Collects against verified roots computed under the shared ownership lock. */
-	public static ClientObjectStore.PruneResult collectPrepared(ClientStorage storage) throws IOException {
+	/** Deletes every object outside the roots, which are verified under the shared ownership lock. */
+	static ClientObjectStore.PruneResult collect(ClientStorage storage) throws IOException {
 		ClientObjectStore.ObservedReferences[] observed = new ClientObjectStore.ObservedReferences[1];
 		return SharedObjectOwnership.withVerifiedReferences(storage.dataLocation(), "client", () -> {
 			observed[0] = ClientObjectStore.observeConsistentReferences(storage, false);
@@ -141,6 +146,13 @@ public final class CasCollector {
 			ClientObjectStore.warnReferencedValidity(storage, observed[0].references());
 			return ClientObjectStore.sweep(storage, globallyReferenced);
 		});
+	}
+
+	/** The bytes {@link #collect} would free if {@code roots} were this instance's roots; changes nothing. */
+	static long freeableBytes(ClientStorage storage, ExpectedSizes roots) throws IOException {
+		return SharedObjectOwnership.previewGlobalReferences(
+				storage.dataLocation(), "client", roots.hashes(),
+				globallyReferenced -> ClientObjectStore.sweepableBytes(storage, globallyReferenced));
 	}
 
 	/** Whether a pack generation record belongs to the current catalog fingerprint, so collection retries on change. */

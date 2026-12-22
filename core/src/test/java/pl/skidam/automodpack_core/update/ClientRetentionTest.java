@@ -66,8 +66,7 @@ class ClientRetentionTest {
 		try {
 			assertTrue(Files.exists(fetcher.objectFile(policySha1)), "the fetched policy enters the CAS");
 			new PackMirror(fetcher).replaceHeadFrom(fetched);
-			ClientObjectStore.PruneResult racing = ClientObjectStore
-					.pruneUnreachableObjects(collector, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
+			ClientObjectStore.PruneResult racing = ClientObjectStore.pruneUnreachableObjects(collector);
 			assertEquals(0, racing.deletedObjectCount(), "another instance's live lease keeps the fetched head bytes");
 			assertTrue(
 					Files.exists(fetcher.objectFile(policySha1)),
@@ -77,7 +76,7 @@ class ClientRetentionTest {
 			pin.close();
 		}
 
-		ClientObjectStore.pruneUnreachableObjects(collector, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
+		ClientObjectStore.pruneUnreachableObjects(collector);
 		assertTrue(
 				Files.exists(fetcher.objectFile(policySha1)),
 				"the published receipt keeps the policy after the lease closes");
@@ -100,8 +99,7 @@ class ClientRetentionTest {
 		Files.write(PartialResume.dataFile(staleSlice), "stale".getBytes(StandardCharsets.UTF_8));
 
 		try (PartialResume.SliceGuard guard = PartialResume.acquireSlice(activeSlice)) {
-			ClientObjectStore.PruneResult result = ClientObjectStore
-					.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
+			ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 			assertEquals(1, result.deletedStagingCount(), "only the stale slice directory is wiped");
 			assertTrue(Files.isDirectory(activeSlice), "the active download slice stays in place");
 			assertArrayEquals(
@@ -109,12 +107,12 @@ class ClientRetentionTest {
 					Files.readAllBytes(PartialResume.dataFile(activeSlice)));
 			assertFalse(Files.exists(staleSlice), "the stale slice directory is gone");
 		}
-		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
+		ClientObjectStore.pruneUnreachableObjects(storage);
 		assertFalse(Files.exists(activeSlice), "after the acquisition guard closes the slice is collectable");
 	}
 
 	@Test
-	void autoPruneAndCompactRouteThroughRetentionPolicyAndKeepExactGenerations() throws Exception {
+	void autoPruneAndCleanUpKeepExactlyTheirGenerations() throws Exception {
 		ClientStorage storage = ClientStoreFixtures.storage(temporaryDirectory.resolve("retention"));
 		List<PackDocument> documents = new ArrayList<>();
 		PackDocument parent = null;
@@ -195,7 +193,7 @@ class ClientRetentionTest {
 		assertArrayEquals(journalBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(2 * unretainedAutomatic.size(), automatic.collection().deletedObjectCount());
 
-		PackLifecycle.CompactionResult compact = new PackLifecycle(storage).compact();
+		ClientObjectStore.PruneResult cleaned = StateHistory.cleanUp(storage);
 		for (int index = 0; index < documents.size(); index++) {
 			PackDocument document = documents.get(index);
 			boolean retained = index == 0 || index == 11;
@@ -204,14 +202,14 @@ class ClientRetentionTest {
 			assertEquals(
 					retained ? ClientGenerationCatalog.LookupStatus.FOUND
 							: ClientGenerationCatalog.LookupStatus.NOT_RETAINED,
-					lookup.status(), "compacted generation " + index);
+					lookup.status(), "cleaned up generation " + index);
 			if (retained) {
 				assertEquals(document.manifest(), lookup.generation().manifest());
 				assertEquals(document.ownershipLedger(), lookup.generation().ownershipLedger());
 			}
 		}
-		assertEquals(2 * (keptAutomatic - 1), compact.collection().deletedObjectCount());
-		assertTrue(Files.exists(storage.objectFile(snapshotHash)), "manual compaction keeps timeline objects");
+		assertEquals(2 * (keptAutomatic - 1), cleaned.deletedObjectCount());
+		assertTrue(Files.exists(storage.objectFile(snapshotHash)), "Clean up keeps what the newest snapshot names");
 		assertTrue(Files.exists(storage.objectFile(documents.get(0).policySha1())));
 		assertTrue(Files.exists(storage.objectFile(documents.get(11).policySha1())));
 		assertArrayEquals(headBefore, Files.readAllBytes(storage.historyHeadFile(FIRST_PACK)));
@@ -256,28 +254,35 @@ class ClientRetentionTest {
 	}
 
 	@Test
-	void forgettingOlderSnapshotsWithAutoPruneDisabledKeepsPackGenerations() throws Exception {
+	void forgettingOlderSnapshotsFreesTheVersionsOnlyTheyNeededEvenWithAutoPruneDisabled() throws Exception {
 		ClientStorage storage = ClientStoreFixtures.storage(temporaryDirectory.resolve("disabled-forget-older"));
 		disableAutoPrune(storage);
-		List<PackDocument> documents = stageGenerations(storage, FIRST_PACK, 7, "kept");
+		List<PackDocument> documents = stageGenerations(storage, FIRST_PACK, 5, "version");
+		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
-		journal.append(
-				InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of()), ClientStateJournal.Kind.LIVE, "", "one");
-		long newest = journal.head().seq() + 1;
-		journal.append(
-				InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of()), ClientStateJournal.Kind.UPDATE, "",
-				"two");
+		for (int index = 0; index < 4; index++) {
+			journal.append(
+					InstanceTree.of(
+							new InstanceTree.LiveIdentity(
+									FIRST_PACK, documents.get(index).contentToken(), false, null, List.of()),
+							List.of()),
+					ClientStateJournal.Kind.UPDATE, FIRST_PACK, "update-" + index);
+		}
 
-		StateHistory.forgetOlderThan(storage, newest);
+		StateHistory.forgetOlderThan(storage, journal.entries().get(2).seq());
 
-		for (PackDocument document : documents) {
+		for (int index = 0; index < documents.size(); index++) {
+			PackDocument document = documents.get(index);
+			// Snapshots 2 and 3 stay with the versions they name; version 4 is the pack's newest.
+			boolean kept = index >= 2;
 			assertEquals(
-					ClientGenerationCatalog.LookupStatus.FOUND,
+					kept ? ClientGenerationCatalog.LookupStatus.FOUND
+							: ClientGenerationCatalog.LookupStatus.NOT_RETAINED,
 					new ClientGenerationCatalog(storage)
 							.lookupPolicy(FIRST_PACK, document.contentToken(), document.policySha1())
 							.status(),
-					"auto-prune disabled forget-older must not trim pack generations");
-			assertTrue(Files.exists(storage.objectFile(document.policySha1())));
+					"version " + index);
+			assertEquals(kept, Files.exists(storage.objectFile(document.policySha1())), "version " + index);
 		}
 	}
 

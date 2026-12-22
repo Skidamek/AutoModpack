@@ -78,7 +78,7 @@ public final class BootRecovery {
 	/**
 	 * The pointer is fine but its generation content is gone (data root deleted, moved, or not mounted), so the pack
 	 * cannot load this boot. Clear only the active pointer from the shared state document and save that pointer alone
-	 * as evidence next to it, so selections, relay consents, pending installs, overlays, and compaction receipts stay
+	 * as evidence next to it, so selections, relay consents, pending installs, and overlays stay
 	 * untouched. Continue without the modpack; joining the server again reinstalls it, and the planner repairs the
 	 * stale instance files as drifted live state.
 	 */

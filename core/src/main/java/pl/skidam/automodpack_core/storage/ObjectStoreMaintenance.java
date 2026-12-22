@@ -146,6 +146,13 @@ public final class ObjectStoreMaintenance {
 		return Collections.unmodifiableNavigableSet(result);
 	}
 
+	/** Every object outside the reachable set. */
+	public static List<Path> unreachable(Path objectsDirectory, Set<String> reachableHashes) throws IOException {
+		return objectFiles(objectsDirectory).stream()
+				.filter(object -> !reachableHashes.contains(DataRootResolver.objectHash(objectsDirectory, object)))
+				.toList();
+	}
+
 	/**
 	 * Deletes every object outside the reachable set, deciding by reachability alone: the store is closed under
 	 * verified promotion, and content verification of existing reachable objects is the explicit fsck/integrity
@@ -155,13 +162,10 @@ public final class ObjectStoreMaintenance {
 	 */
 	public static DeletionReceipt deleteUnreachable(Path objectsDirectory, Set<String> reachableHashes)
 			throws IOException {
-		List<Path> objects = objectFiles(objectsDirectory);
 		long deletedCount = 0;
 		long deletedBytes = 0;
 		IOException failed = null;
-		for (Path object : objects) {
-			String hash = DataRootResolver.objectHash(objectsDirectory, object);
-			if (hash == null || reachableHashes.contains(hash)) continue;
+		for (Path object : unreachable(objectsDirectory, reachableHashes)) {
 			long size;
 			try {
 				size = Files.size(object);

@@ -16,13 +16,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
-import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
-import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -59,10 +57,7 @@ class ObjectBatchLeaseTest {
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
 			assertEquals(
-					0,
-					ClientObjectStore
-							.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
-							.deletedObjectCount(),
+					0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
 					"a same-instance prune must keep the batch's leased object");
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
@@ -89,19 +84,16 @@ class ObjectBatchLeaseTest {
 					Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS),
 					"forgetOlderThan must keep the batch's leased object");
 
-			PackLifecycle.CompactionResult compacted = new PackLifecycle(storage).compact();
 			assertEquals(
-					0, compacted.collection().deletedObjectCount(), "compaction must keep the batch's leased object");
+					0, StateHistory.cleanUp(storage).deletedObjectCount(),
+					"Clean up must keep the batch's leased object");
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 		} finally {
 			batch.close();
 		}
 
 		assertEquals(
-				1,
-				ClientObjectStore
-						.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS))
-						.deletedObjectCount(),
+				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
 				"closing the batch releases its lease and the unreferenced object");
 		assertFalse(Files.exists(object, LinkOption.NOFOLLOW_LINKS));
 	}

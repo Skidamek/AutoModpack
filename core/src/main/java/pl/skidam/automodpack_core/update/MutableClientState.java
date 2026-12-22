@@ -21,7 +21,6 @@ public final class MutableClientState {
 	public String pendingInstall = "";
 	public Map<String, List<ClientOverlaySnapshot.Row>> overlays = new TreeMap<>();
 	public Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
-	public Map<String, StateCompactionReceipt> compactionReceipts = new TreeMap<>();
 	public Active active = null;
 
 	/** Active pointer and its manifest and ownership ledger. */

@@ -40,7 +40,6 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 
@@ -665,7 +664,7 @@ class ClientGenerationStoreTest {
 	}
 
 	@Test
-	void compactionReclaimsNeverConsentedFetchesWhole() throws Exception {
+	void cleanUpReclaimsNeverConsentedFetchesWhole() throws Exception {
 		ClientStorage storage = storage();
 		String keptHash = store(storage, "kept-object");
 		String fetchedHash = store(storage, "fetched-object");
@@ -676,13 +675,13 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, fetched);
 		storage.writeActiveState(new ActivePointer(kept, null));
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		PackLifecycle.CompactionResult result = new PackLifecycle(storage).compact();
+		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage);
 		assertEquals(List.of(FIRST_PACK), generations.installedPackIds());
 		assertFalse(Files.exists(storage.historyPackDirectory(SECOND_PACK)));
 		assertTrue(Files.exists(storage.objectFile(keptHash)));
 		assertFalse(Files.exists(storage.objectFile(fetchedHash)));
 		assertFalse(Files.exists(storage.objectFile(fetched.policySha1())));
-		assertEquals(2, result.collection().deletedObjectCount());
+		assertEquals(2, result.deletedObjectCount());
 	}
 
 	@Test
@@ -733,7 +732,7 @@ class ClientGenerationStoreTest {
 	}
 
 	@Test
-	void compactionKeepsActiveNewestAndPoliciesAndTrimsOnlyOlderGenerations() throws Exception {
+	void cleanUpKeepsActiveNewestAndPoliciesAndTrimsOnlyOlderGenerations() throws Exception {
 		ClientStorage storage = storage();
 		String firstHash = store(storage, "first-object");
 		String secondHash = store(storage, "second-object");
@@ -756,7 +755,6 @@ class ClientGenerationStoreTest {
 		OverlayRows.putLegacy(
 				storage, FIRST_PACK, "config/options.txt", overlayHash,
 				"overlay-object".getBytes(StandardCharsets.UTF_8).length);
-		PackLifecycle lifecycle = new PackLifecycle(storage);
 		PackMirror mirror = new PackMirror(storage);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
@@ -764,7 +762,7 @@ class ClientGenerationStoreTest {
 		long deletedBytes = Files.size(storage.objectFile(secondHash)) + Files.size(storage.objectFile(orphanHash))
 				+ Files.size(storage.objectFile(second.policySha1()));
 		for (JournalEntry entry : entries) assertTrue(generations.rollbackKept(FIRST_PACK, entry));
-		PackLifecycle.CompactionResult result = lifecycle.compact();
+		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage);
 		assertTrue(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(thirdHash)));
 		assertTrue(
@@ -774,8 +772,8 @@ class ClientGenerationStoreTest {
 		assertTrue(Files.exists(storage.objectFile(overlayHash)));
 		assertFalse(Files.exists(storage.objectFile(secondHash)));
 		assertFalse(Files.exists(storage.objectFile(orphanHash)));
-		assertEquals(3, result.collection().deletedObjectCount());
-		assertEquals(deletedBytes, result.collection().deletedObjectBytes());
+		assertEquals(3, result.deletedObjectCount());
+		assertEquals(deletedBytes, result.deletedObjectBytes());
 		assertArrayEquals(mirrorBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(first.contentToken(), storage.readActiveState().contentToken);
 		assertEquals(overlayHash, OverlayRows.edits(storage, FIRST_PACK).get("config/options.txt").sha1());
@@ -787,15 +785,10 @@ class ClientGenerationStoreTest {
 		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
 		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(1)));
 		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(2)));
-		PackLifecycle.CompactionReceipt receipt = lifecycle.compactionReceipt(FIRST_PACK).orElseThrow();
-		assertEquals(FIRST_PACK, receipt.modpackId());
-		assertEquals(entries.get(2).seq(), receipt.boundarySeq());
-		assertEquals(3, receipt.reclaimedObjectCount());
-		assertEquals(result.collection().deletedObjectBytes(), receipt.reclaimedObjectBytes());
 	}
 
 	@Test
-	void compactionDoesNotReportNeverFetchedPoliciesAsMissing() throws Exception {
+	void cleanUpDoesNotReportNeverFetchedPoliciesAsMissing() throws Exception {
 		ClientStorage storage = storage();
 		String firstHash = store(storage, "first-object");
 		String secondHash = store(storage, "second-object");
@@ -808,14 +801,14 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(first.policySha1())));
-		new PackLifecycle(storage).compact();
+		StateHistory.cleanUp(storage);
 		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(second.policySha1())));
 		assertFalse(Files.exists(storage.objectFile(first.policySha1())));
 	}
 
 	@Test
-	void compactionRefusesWhileAnUpdateTransactionIsActive() throws Exception {
+	void cleanUpRefusesWhileAnUpdateTransactionIsActive() throws Exception {
 		ClientStorage storage = storage();
 		String hash = store(storage, "first-object");
 		PackDocument first = document(FIRST_PACK, hash, Files.size(storage.objectFile(hash)), TestPacks.CREATED);
@@ -827,39 +820,12 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
-		assertThrows(IOException.class, () -> new PackLifecycle(storage).compact());
+		assertThrows(IOException.class, () -> StateHistory.cleanUp(storage));
 		assertTrue(Files.exists(storage.objectFile(hash)));
-		assertTrue(new PackLifecycle(storage).compactionReceipt(FIRST_PACK).isEmpty());
 	}
 
 	@Test
-	void compactionReceiptSurvivesUntilOverwrittenAndLeavesWithThePack() throws Exception {
-		ClientStorage storage = storage();
-		String firstHash = store(storage, "first-object");
-		String secondHash = store(storage, "second-object");
-		PackDocument first = document(
-				FIRST_PACK, firstHash, Files.size(storage.objectFile(firstHash)), TestPacks.CREATED);
-		PackDocument second = document(
-				FIRST_PACK, secondHash, Files.size(storage.objectFile(secondHash)), TestPacks.CREATED.plusSeconds(1),
-				first);
-		TestPacks.stageGeneration(storage, first);
-		TestPacks.stageGeneration(storage, second);
-		storage.writeActiveState(new ActivePointer(second, null));
-		PackLifecycle lifecycle = new PackLifecycle(storage);
-		PackLifecycle.CompactionReceipt receipt = lifecycle.compact().receipts().get(0);
-		assertEquals(2, receipt.reclaimedObjectCount());
-		assertEquals(receipt, lifecycle.compactionReceipt(FIRST_PACK).orElseThrow());
-		PackLifecycle.CompactionReceipt overwritten = lifecycle.compact().receipts().get(0);
-		assertEquals(0, overwritten.reclaimedObjectCount());
-		assertEquals(receipt.boundarySeq(), overwritten.boundarySeq());
-		assertEquals(overwritten, lifecycle.compactionReceipt(FIRST_PACK).orElseThrow());
-		storage.clearActiveState();
-		lifecycle.forgetModpack(FIRST_PACK);
-		assertTrue(lifecycle.compactionReceipt(FIRST_PACK).isEmpty());
-	}
-
-	@Test
-	void activePointerSurvivesMirrorLineageReplacementAcrossReadsCollectionAndCompaction() throws Exception {
+	void activePointerSurvivesMirrorLineageReplacementAcrossReadsCollectionAndCleanUp() throws Exception {
 		ClientStorage storage = storage();
 		String installedHash = store(storage, "installed-object");
 		PackDocument installed = document(
@@ -884,10 +850,10 @@ class ClientGenerationStoreTest {
 		assertEquals(installed.policySha1(), target.document().policySha1());
 		IOException refused = assertThrows(IOException.class, () -> RelayHosting.of(storage, FIRST_PACK));
 		assertTrue(refused.getMessage().contains("different generation"));
-		ClientObjectStore.pruneUnreachableObjects(storage, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
+		ClientObjectStore.pruneUnreachableObjects(storage);
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(installedHash)));
-		new PackLifecycle(storage).compact();
+		StateHistory.cleanUp(storage);
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(installedHash)));
 		assertTrue(Files.exists(storage.objectFile(newLineageHash)));

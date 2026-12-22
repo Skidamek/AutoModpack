@@ -189,7 +189,6 @@ class StateFilesTest {
 		assertEquals(new TreeSet<>(Set.of("abc1234", "def5678")), state.relayedPacks);
 		assertEquals("def5678", storage.pendingInstallId());
 		assertEquals(List.of("config/a.txt", "config/b.txt"), List.copyOf(OverlayRows.removals(storage, "abc1234")));
-		assertEquals(4, state.compactionReceipts.get("abc1234").boundarySeq);
 		for (Path legacy : List.of(
 				game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE),
 				game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE),

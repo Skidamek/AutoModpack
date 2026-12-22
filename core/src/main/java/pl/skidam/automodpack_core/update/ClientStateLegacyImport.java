@@ -168,25 +168,6 @@ final class ClientStateLegacyImport {
 				}
 			}
 		}
-		List<LegacyCompaction> compactionReceipts = new ArrayList<>();
-		for (Path compaction : compactionFiles) {
-			String packId = compaction.getParent().getFileName().toString();
-			if (!ModpackId.isValid(packId)) continue;
-			ClientStorageJsons.ClientCompactionReceiptFields receipt = Durable
-					.rebuildable(
-							compaction, ClientStorageJsons.ClientCompactionReceiptFields.class, "Compaction receipt")
-					.readUnlocked()
-					.orElse(null);
-			if (receipt != null) {
-				String receiptPack = ModpackId.isValid(receipt.modpackId) ? receipt.modpackId : packId;
-				compactionReceipts.add(
-						new LegacyCompaction(
-								packId,
-								new StateCompactionReceipt(
-										receiptPack, receipt.boundarySeq, receipt.compactedAt,
-										receipt.reclaimedObjectCount, receipt.reclaimedObjectBytes)));
-			}
-		}
 		List<Path> importedOverlayTrees = new ArrayList<>();
 		for (Path overlayTree : overlayTrees) {
 			String packId = overlayTree.getFileName().toString();
@@ -231,12 +212,6 @@ final class ClientStateLegacyImport {
 			for (LegacyOverlayRow entry : overlayRows) {
 				changed[0] |= putLegacyRow(state, entry.packId, entry.row);
 			}
-			for (LegacyCompaction entry : compactionReceipts) {
-				if (!state.compactionReceipts.containsKey(entry.packId)) {
-					state.compactionReceipts.put(entry.packId, entry.receipt);
-					changed[0] = true;
-				}
-			}
 			return null;
 		});
 
@@ -260,8 +235,6 @@ final class ClientStateLegacyImport {
 	}
 
 	private record LegacyOverlayRow(String packId, ClientOverlaySnapshot.Row row) {}
-
-	private record LegacyCompaction(String packId, StateCompactionReceipt receipt) {}
 
 	/**
 	 * rc.7 recorded no version an edit was made against, so its rows land as legacy rows; an existing row for the path
@@ -390,6 +363,7 @@ final class ClientStateLegacyImport {
 		return List.copyOf(directories);
 	}
 
+	/** The marker an old Clean up left per pack; nothing reads it, so it is only deleted. */
 	private static List<Path> legacyCompactionFiles(Path historyDir) throws IOException {
 		if (!Files.isDirectory(historyDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		List<Path> files = new ArrayList<>();

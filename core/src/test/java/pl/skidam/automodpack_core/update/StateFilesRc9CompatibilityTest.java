@@ -26,9 +26,8 @@ import pl.skidam.automodpack_core.storage.TestDataRoot;
 
 /** Pins reading and writing the schema-1 state.json that shipped in v5.0.0-rc.9, using bytes produced by that release. */
 class StateFilesRc9CompatibilityTest {
-	private static final Set<String> RC9_STATE_FIELDS = Set.of(
-			"schemaVersion", "active", "selections", "relayedPacks", "pendingInstall", "overlays",
-			"compactionReceipts");
+	private static final Set<String> RC9_STATE_FIELDS = Set
+			.of("schemaVersion", "active", "selections", "relayedPacks", "pendingInstall", "overlays");
 
 	@TempDir
 	Path temporaryDirectory;
@@ -68,7 +67,6 @@ class StateFilesRc9CompatibilityTest {
 		assertEquals(2, snapshot.overlays().get("abc1234").size());
 		assertEquals("config/example.txt", snapshot.overlays().get("abc1234").get(0).path());
 		assertTrue(snapshot.overlays().get("abc1234").get(1).removal());
-		assertEquals(7, snapshot.compactionReceipts().get("abc1234").boundarySeq());
 		assertSame(snapshot, storage.stateSnapshot(), "the immutable snapshot is cached by state file fingerprint");
 		assertSame(storage.activePointer(), storage.activePointer());
 		ClientStorageJsons.ClientGenerationStateFields bootGate = ClientStateFiles.readActiveForBootGate(game);
@@ -92,13 +90,13 @@ class StateFilesRc9CompatibilityTest {
 		assertEquals(snapshot.active().ownershipLedger(), updated.active().ownershipLedger());
 		assertEquals(snapshot.selections(), updated.selections());
 		assertEquals(snapshot.overlays(), updated.overlays());
-		assertEquals(snapshot.compactionReceipts(), updated.compactionReceipts());
 
 		String writtenJson = Files.readString(stateFile, StandardCharsets.UTF_8);
 		JsonObject written = JsonParser.parseString(writtenJson).getAsJsonObject();
 		JsonObject expected = JsonParser.parseString(new String(fixture, StandardCharsets.UTF_8)).getAsJsonObject();
 		assertEquals(1, written.get("schemaVersion").getAsInt());
 		assertEquals(RC9_STATE_FIELDS, written.keySet());
+		expected.remove("compactionReceipts");
 		assertSameFieldNames(expected, written);
 		assertEquals(List.of(), ConfigTools.unknownKeys(writtenJson, ClientStorageJsons.ClientStateFields.class));
 		ClientStorageJsons.ClientStateFields parsed = ConfigTools

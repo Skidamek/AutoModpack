@@ -397,18 +397,22 @@ public final class PackWorkspace {
 		StateHistory.forgetOlderThan(storage(), seq);
 	}
 
-	public ClientObjectStore.StorageReport inspectStorage() throws IOException {
-		return ClientObjectStore.measure(storage());
+	/** What the cache holds, and what Clean up would free. */
+	public record StorageUse(ClientObjectStore.StorageReport report, long freeableBytes) {}
+
+	public StorageUse inspectStorage() throws IOException {
+		return new StorageUse(ClientObjectStore.measure(storage()), StateHistory.cleanUpBytes(storage()));
 	}
 
-	public PackLifecycle.CompactionResult compactStorage() throws IOException {
-		return new PackLifecycle(storage()).compact();
+	/** Keeps the instance as it is now, forgets everything older and returns the freed bytes. */
+	public long cleanUpStorage() throws IOException {
+		return StateHistory.cleanUp(storage()).deletedBytes();
 	}
 
 	/**
 	 * Builds the history projection from the pack's journal mirror, the client's replica of the server journal. The
-	 * locally active generation is the current one, and only its older generations at or after the last compaction
-	 * boundary whose rollback target is kept on this computer offer a restore - the cleanup retired everything older.
+	 * locally active generation is the current one, and every other generation whose rollback target is kept on this
+	 * computer offers a restore.
 	 */
 	public HistoryView history(String modpackId) throws IOException {
 		Objects.requireNonNull(modpackId, "modpack id");
@@ -417,14 +421,9 @@ public final class PackWorkspace {
 		}
 		ActivePointerView active = storage().activePointer();
 		boolean activePack = active != null && active.modpackId().equals(modpackId);
-		long boundarySeq = activePack
-				? new PackLifecycle(storage()).compactionReceipt(modpackId)
-						.map(PackLifecycle.CompactionReceipt::boundarySeq)
-						.orElse(0L)
-				: 0L;
 		GenerationHistory history = GenerationHistory.load(storage(), modpackId);
 		GenerationHistory.HistoryView view = history
-				.view(activePack ? active.modpackId() : null, activePack ? active.contentToken() : null, boundarySeq);
+				.view(activePack ? active.modpackId() : null, activePack ? active.contentToken() : null);
 		return new HistoryView(view.journal(), view.currentSeq(), view.restorableSeqs(), activePack);
 	}
 

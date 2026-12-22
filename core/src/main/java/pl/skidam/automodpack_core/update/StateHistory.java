@@ -36,7 +36,6 @@ import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
-import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
@@ -130,19 +129,6 @@ public final class StateHistory {
 		for (Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
 			String modpackId = snapshot.tree().identity().activeModpackId();
 			if (!modpackId.isEmpty()) referenced.add(modpackId);
-		}
-		return referenced;
-	}
-
-	/** Every generation content token a kept timeline snapshot still names, per pack; read strictly under the mutation lock. */
-	static Map<String, Set<String>> referencedGenerationTokens(ClientStorage storage) throws IOException {
-		ClientStateJournal.root(storage).pin(new ExpectedSizes(), false);
-		Map<String, Set<String>> referenced = new HashMap<>();
-		for (Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
-			String modpackId = snapshot.tree().identity().activeModpackId();
-			String contentToken = snapshot.tree().identity().contentToken();
-			if (modpackId.isEmpty() || contentToken.isEmpty()) continue;
-			referenced.computeIfAbsent(modpackId, ignored -> new HashSet<>()).add(contentToken);
 		}
 		return referenced;
 	}
@@ -521,34 +507,46 @@ public final class StateHistory {
 
 	}
 
-	public static void forgetOlderThan(ClientStorage storage, long seq) throws IOException {
-		storage.apply(() -> {
+	/**
+	 * Forgets every snapshot older than {@code seq} and every pack version only those needed, whatever auto-prune would
+	 * keep: the player asked for exactly this.
+	 */
+	public static ClientObjectStore.PruneResult forgetOlderThan(ClientStorage storage, long seq) throws IOException {
+		return trim(storage, () -> HistoryTrim.before(storage, seq));
+	}
+
+	/** Keeps the instance as it is now and forgets the whole history before it. */
+	public static ClientObjectStore.PruneResult cleanUp(ClientStorage storage) throws IOException {
+		return trim(storage, () -> HistoryTrim.beforeNewest(storage));
+	}
+
+	/** The bytes {@link #cleanUp} would free now. */
+	public static long cleanUpBytes(ClientStorage storage) throws IOException {
+		ExpectedSizes roots = ClientStorageMutation
+				.run(storage, () -> CasCollector.roots(storage, HistoryTrim.beforeNewest(storage)));
+		return CasCollector.freeableBytes(storage, roots);
+	}
+
+	private static ClientObjectStore.PruneResult trim(
+			ClientStorage storage,
+			ClientStorageMutation.Operation<HistoryTrim> decision) throws IOException {
+		return storage.apply(() -> {
 			ClientStorageMutation.run(storage, () -> {
 				UpdateCommit.requireNoTransactionPending(
 						storage,
 						"A modpack update is still pending; finish it or restart the game before changing the instance timeline");
-				ClientStateJournal journal = ClientStateJournal.open(storage);
-				forgetOlderThanLocked(storage, journal, journal.entries(), seq);
-				return null;
+				return decision.run().apply();
 			});
-			ClientObjectStore.pruneUnreachableObjects(storage, retentionPolicy(storage));
-			return null;
+			return ClientObjectStore.pruneUnreachableObjects(storage);
 		});
 	}
 
-	static RetentionPolicy retentionPolicy(ClientStorage storage) {
-		var config = storage.clientConfig().current();
-		if (config != null && !config.autoPruneStorage) return null;
-		return RetentionPolicy.newestOrRecent(RetentionPolicy.PACK_VERSIONS, maxAge(config), Instant.now());
-	}
-
-	/** Opt-out automatic maintenance: expires snapshots beyond both count and age retention, then reclaims unreachable cached objects and stale staging. */
+	/** Opt-out automatic maintenance: expires snapshots and pack versions beyond both count and age retention, then reclaims unreachable cached objects and stale staging. */
 	public static AutoPruneResult autoPrune(ClientStorage storage) throws IOException {
-		return autoPrune(storage, maxAge(storage.clientConfig().current()), Instant.now());
-	}
-
-	private static Duration maxAge(ClientConfigFieldsV3 config) {
-		return config == null ? AUTO_PRUNE_MAX_AGE : Duration.ofDays(Math.max(0, config.autoPruneDays));
+		ClientConfigFieldsV3 config = storage.clientConfig().current();
+		return autoPrune(
+				storage, config == null ? AUTO_PRUNE_MAX_AGE : Duration.ofDays(Math.max(0, config.autoPruneDays)),
+				Instant.now());
 	}
 
 	public static AutoPruneResult autoPrune(ClientStorage storage, Instant now) throws IOException {
@@ -556,47 +554,11 @@ public final class StateHistory {
 	}
 
 	public static AutoPruneResult autoPrune(ClientStorage storage, Duration maxAge, Instant now) throws IOException {
-		Objects.requireNonNull(maxAge, "maxAge");
-		Objects.requireNonNull(now, "now");
 		return storage.apply(() -> {
 			if (UpdateCommit.transactionPending(storage)) return new AutoPruneResult(0, null);
-			int pruned = ClientStorageMutation.run(storage, () -> {
-				ClientStateJournal journal = ClientStateJournal.open(storage);
-				List<Snapshot> entries = journal.entries();
-				int cutoff = RetentionPolicy.newestOrRecent(AUTO_PRUNE_KEEP_SNAPSHOTS, maxAge, now)
-						.firstKept(entries, entry -> entry.tree().stateKey(), Snapshot::createdAt);
-				return cutoff == 0 ? 0 : forgetOlderThanLocked(storage, journal, entries, entries.get(cutoff).seq());
-			});
-			ClientObjectStore.PruneResult collection = ClientObjectStore.pruneUnreachableObjects(
-					storage, RetentionPolicy.newestOrRecent(RetentionPolicy.PACK_VERSIONS, maxAge, now));
-			return new AutoPruneResult(pruned, collection);
+			int pruned = ClientStorageMutation.run(storage, () -> HistoryTrim.expired(storage, maxAge, now).apply());
+			return new AutoPruneResult(pruned, ClientObjectStore.pruneUnreachableObjects(storage));
 		});
-	}
-
-	private static int forgetOlderThanLocked(
-			ClientStorage storage,
-			ClientStateJournal journal,
-			List<Snapshot> entries,
-			long seq) throws IOException {
-		List<Snapshot> remaining = new ArrayList<>(entries.stream().filter(entry -> entry.seq() >= seq).toList());
-		if (remaining.isEmpty()) throw new IOException("Forgetting that prefix would leave no snapshots");
-		int pruned = entries.size() - remaining.size();
-		if (pruned == 0) return 0;
-		// The player's files the pack replaced are only in the forgotten snapshots, so the new first one carries them.
-		List<TrackedFile> replaced = new ArrayList<>();
-		priorGameDir(storage, entries.subList(0, pruned + 1), path -> true).forEach(
-				(path, file) -> replaced.add(new TrackedFile(Root.GAME_DIR, "", path, file.sha1(), file.size())));
-		remaining.set(0, remaining.get(0).replacing(replaced));
-		Set<String> forgottenPacks = new HashSet<>();
-		for (Snapshot entry : entries) {
-			if (entry.seq() < seq) {
-				String modpackId = entry.tree().identity().activeModpackId();
-				if (!modpackId.isEmpty()) forgottenPacks.add(modpackId);
-			}
-		}
-		journal.replaceAll(remaining);
-		new PackLifecycle(storage).pruneUnreferencedMirrorsLocked(forgottenPacks);
-		return pruned;
 	}
 
 	public static Path restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {

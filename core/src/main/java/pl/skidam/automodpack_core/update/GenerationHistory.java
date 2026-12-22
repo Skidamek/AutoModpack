@@ -82,7 +82,7 @@ public final class GenerationHistory {
 				storage, modpackId, activeState == null ? null : ClientStateFiles.activeStateFromLegacy(activeState));
 	}
 
-	public HistoryView view(String activeModpackId, String activeContentToken, long boundarySeq) throws IOException {
+	public HistoryView view(String activeModpackId, String activeContentToken) throws IOException {
 		List<JournalEntry> journal = entries();
 		boolean activePack = activeModpackId != null && activeModpackId.equals(modpackId);
 		long currentSeq = -1;
@@ -91,7 +91,7 @@ public final class GenerationHistory {
 			for (JournalEntry entry : journal) {
 				if (entry.contentToken().equals(activeContentToken)) {
 					currentSeq = entry.seq();
-				} else if (entry.seq() >= boundarySeq && rollbackKept(entry)) {
+				} else if (rollbackKept(entry)) {
 					restorable.add(entry.seq());
 				}
 			}

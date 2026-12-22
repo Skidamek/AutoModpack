@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -109,10 +110,12 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 	}
 
 	/** The root of every overlay row's bytes; unreadable state refuses collection instead of dropping overlay bytes. */
-	static GcRoot root(ClientStorage storage) {
+	/** The player's edits to every pack in {@code packs}. */
+	static GcRoot root(ClientStorage storage, Predicate<String> packs) {
 		return retained -> {
-			for (List<Row> pack : storage.stateSnapshot().overlays().values()) {
-				for (Row row : pack) {
+			for (var pack : storage.stateSnapshot().overlays().entrySet()) {
+				if (!packs.test(pack.getKey())) continue;
+				for (Row row : pack.getValue()) {
 					UpdatePlan.FileState state = row.state();
 					if (state.regularFile()) retained.optional(state.sha1(), state.size(), "client overlay");
 				}

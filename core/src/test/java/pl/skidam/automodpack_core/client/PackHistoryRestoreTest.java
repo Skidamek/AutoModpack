@@ -46,7 +46,6 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.GenerationHistory;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
-import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -168,7 +167,7 @@ class PackHistoryRestoreTest {
 		assertEquals(2, entries.size());
 		assertEquals(entries.get(0).contentToken(), entries.get(1).contentToken());
 		GenerationHistory.HistoryView duplicateView = GenerationHistory.load(client.storage, PACK)
-				.view(PACK, duplicate.contentToken(), 0);
+				.view(PACK, duplicate.contentToken());
 		assertEquals(entries.get(1).seq(), duplicateView.currentSeq());
 		assertTrue(duplicateView.restorableSeqs().isEmpty());
 
@@ -180,7 +179,7 @@ class PackHistoryRestoreTest {
 		List<JournalEntry> countedEntries = new PackMirror(counted.storage).journalEntries(PACK);
 		ClientStorageJsons.ClientGenerationStateFields active = counted.storage.readActiveState();
 		GenerationHistory.HistoryView countedView = GenerationHistory.load(counted.storage, PACK)
-				.view(active.modpackId, active.contentToken, 0);
+				.view(active.modpackId, active.contentToken);
 		assertEquals(countedEntries.get(countedEntries.size() - 1).seq(), countedView.currentSeq());
 		assertEquals(countedEntries.size() - 1, countedView.restorableSeqs().size());
 		assertHistoryViewMatchesPerEntry(counted.storage);
@@ -191,13 +190,13 @@ class PackHistoryRestoreTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory.resolve("history-lazy"));
 		SelectedModpackTarget target = client.apply(stableGeneration(client.storage, null, 0));
 		GenerationHistory.HistoryView view = GenerationHistory.load(client.storage, PACK)
-				.view(PACK, target.document().contentToken(), 0);
+				.view(PACK, target.document().contentToken());
 		assertEquals(1, view.journal().size());
 		assertEquals(1, view.currentSeq());
 		assertTrue(view.restorableSeqs().isEmpty());
 
 		GenerationHistory.HistoryView inactive = GenerationHistory.load(client.storage, PACK)
-				.view("other12", target.document().contentToken(), 0);
+				.view("other12", target.document().contentToken());
 		assertFalse(inactive.restorableSeqs().iterator().hasNext());
 		assertEquals(-1, inactive.currentSeq());
 	}
@@ -250,7 +249,7 @@ class PackHistoryRestoreTest {
 		ClientStorageJsons.ClientGenerationStateFields active = unreadable.storage.readActiveState();
 		IOException viewFailure = assertThrows(
 				IOException.class,
-				() -> GenerationHistory.load(unreadable.storage, PACK).view(active.modpackId, active.contentToken, 0));
+				() -> GenerationHistory.load(unreadable.storage, PACK).view(active.modpackId, active.contentToken));
 		assertEquals(entryFailure.getMessage(), viewFailure.getMessage());
 	}
 
@@ -258,13 +257,8 @@ class PackHistoryRestoreTest {
 		List<JournalEntry> entries = new PackMirror(storage).journalEntries(PACK);
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		boolean activePack = active != null && PACK.equals(active.modpackId);
-		long boundarySeq = activePack
-				? new PackLifecycle(storage).compactionReceipt(PACK)
-						.map(PackLifecycle.CompactionReceipt::boundarySeq)
-						.orElse(0L)
-				: 0L;
 		GenerationHistory.HistoryView view = GenerationHistory.load(storage, PACK)
-				.view(activePack ? active.modpackId : null, activePack ? active.contentToken : null, boundarySeq);
+				.view(activePack ? active.modpackId : null, activePack ? active.contentToken : null);
 		assertEquals(entries, view.journal());
 		long currentSeq = -1;
 		Set<Long> expectedRestorable = new TreeSet<>();
@@ -273,7 +267,7 @@ class PackHistoryRestoreTest {
 			for (JournalEntry entry : entries) {
 				if (entry.contentToken().equals(active.contentToken)) {
 					currentSeq = entry.seq();
-				} else if (entry.seq() >= boundarySeq && generations.rollbackKept(PACK, entry)) {
+				} else if (generations.rollbackKept(PACK, entry)) {
 					expectedRestorable.add(entry.seq());
 				}
 			}

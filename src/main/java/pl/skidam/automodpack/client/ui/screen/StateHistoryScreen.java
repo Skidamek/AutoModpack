@@ -32,7 +32,6 @@ import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
-import pl.skidam.automodpack_core.update.ClientObjectStore.StorageReport;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
@@ -54,7 +53,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	/** The destructive actions this screen puts behind the shared two-click confirmation. */
 	private enum Step {
-		FORGET, COMPACT
+		FORGET, CLEAN_UP
 	}
 
 	/** One visible row: a state, and the change the snapshot that made it came before. */
@@ -78,7 +77,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private boolean loading = true;
 	private boolean autoPrune;
 	private int autoPruneDays;
-	private StorageReport storageReport;
+	private PackWorkspace.StorageUse storage;
 	private String storageFeedback;
 	private int detailsTop;
 	private String resultKey;
@@ -101,15 +100,19 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		int panelLeft = pageLeft();
 		int width = pageWidth();
 
-		// Compact storage controls on the right side of the storage header card.
+		// Storage controls on the right side of the storage header card.
 		int controlY = STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - 16) / 2;
 		int rightX = panelLeft + width - 6;
 		rightX = addStorageControl(
 				rightX, controlY, 58,
+				isArmed(Step.CLEAN_UP)
+						? VersionedText
+								.text("automodpack.storage.cleanupArmed", UiFormat.formatSize(storage.freeableBytes()))
+						: VersionedText.text("automodpack.storage.cleanupShort"),
+				!isBusy() && !loading && storage.freeableBytes() > 0, this::cleanUpPressed,
 				VersionedText.text(
-						isArmed(Step.COMPACT) ? "automodpack.storage.confirmArmedShort"
-								: "automodpack.storage.cleanupShort"),
-				!isBusy() && !loading, this::compactPressed, VersionedText.text("automodpack.storage.removes"));
+						storage != null && storage.freeableBytes() == 0 ? "automodpack.storage.cleanupNothing"
+								: "automodpack.storage.cleanupTooltip"));
 		addStorageControl(
 				rightX, controlY, 82,
 				VersionedText.text(autoPrune ? "automodpack.storage.autoPruneOn" : "automodpack.storage.autoPruneOff"),
@@ -169,35 +172,16 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		super.rebuild();
 	}
 
-	private void compactPressed() {
+	private void cleanUpPressed() {
 		if (isBusy() || isScreenClosed()) return;
-		if (!confirm(Step.COMPACT)) {
+		if (!confirm(Step.CLEAN_UP)) {
 			rebuild();
 			return;
 		}
-		runStorageWork(
-				() -> Map.entry(controller.workspace().compactStorage(), controller.workspace().inspectStorage()),
-				compacted -> {
-					long freed = compacted.getKey().collection().deletedObjectBytes()
-							+ compacted.getKey().collection().deletedStagingBytes();
-					storageReport = compacted.getValue();
-					storageFeedback = VersionedText
-							.str("automodpack.storage.cleanedSummary", UiFormat.formatSize(freed));
-					loading = true;
-					load = task(this::loadEntries, this::loaded, this::fail);
-				});
-	}
-
-	private <T> void runStorageWork(Callable<T> work, Consumer<T> done) {
-		if (isBusy() || isScreenClosed()) return;
-		beginBusy();
-		disarm();
-		storageFeedback = null;
-		super.rebuild();
-		task(work, result -> {
-			endBusy();
-			done.accept(result);
-			super.rebuild();
+		beginWork();
+		task(() -> controller.workspace().cleanUpStorage(), freed -> {
+			storageFeedback = VersionedText.str("automodpack.storage.cleanedSummary", UiFormat.formatSize(freed));
+			refreshAfterMutation();
 		}, this::fail);
 	}
 
@@ -317,20 +301,20 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private Entries loadEntries() throws Exception {
 		List<StateHistory.SnapshotView> loaded = controller.workspace().stateViews();
 		PackWorkspace.Preferences preferences = controller.workspace().preferences();
-		StorageReport report = storageReport == null ? controller.workspace().inspectStorage() : storageReport;
 		Map<String, String> names = new HashMap<>();
 		for (StateHistory.SnapshotView view : loaded) {
 			String modpackId = view.snapshot().modpackId();
 			if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.workspace().packName(modpackId));
 		}
 		return new Entries(
-				loaded, buildRows(loaded), names, report, preferences.autoPruneStorage(), preferences.autoPruneDays());
+				loaded, buildRows(loaded), names, controller.workspace().inspectStorage(),
+				preferences.autoPruneStorage(), preferences.autoPruneDays());
 	}
 
 	private void loaded(Entries entries) {
 		views = entries.views();
 		packNames = entries.names();
-		storageReport = entries.report();
+		storage = entries.storage();
 		autoPrune = entries.autoPrune();
 		autoPruneDays = entries.autoPruneDays();
 		loading = false;
@@ -346,7 +330,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			List<StateHistory.SnapshotView> views,
 			List<TimelineRow> rows,
 			Map<String, String> names,
-			StorageReport report,
+			PackWorkspace.StorageUse storage,
 			boolean autoPrune,
 			int autoPruneDays) {}
 
@@ -399,6 +383,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		beginBusy();
 		disarm();
 		resultKey = null;
+		storageFeedback = null;
 		super.rebuild();
 	}
 
@@ -650,12 +635,15 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		if (isBusyVisible()) {
 			barText = VersionedText.str("automodpack.stateHistory.working");
 			barColor = ChatFormatting.YELLOW;
+		} else if (isArmed(Step.CLEAN_UP)) {
+			barText = VersionedText.str("automodpack.storage.cleanupWarning");
+			barColor = ChatFormatting.YELLOW;
 		} else if (storageFeedback != null) {
 			barText = storageFeedback;
 			barColor = ChatFormatting.GREEN;
-		} else if (storageReport != null) {
+		} else if (storage != null) {
 			barText = VersionedText.str(
-					"automodpack.storage.barSummary", UiFormat.formatSize(storageReport.objectBytes()), rows.size());
+					"automodpack.storage.barSummary", UiFormat.formatSize(storage.report().objectBytes()), rows.size());
 		} else {
 			barText = VersionedText.str("automodpack.stateHistory.loading");
 			barColor = ChatFormatting.GRAY;
