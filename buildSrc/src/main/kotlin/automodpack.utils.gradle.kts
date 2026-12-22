@@ -17,6 +17,8 @@ tasks.named<ProcessResources>("processResources") {
 			putIfNotEmpty("description", prop("mod.description"))
 		}
 
+	// Without this Gradle keeps, or restores from its build cache, metadata that carries another build's version.
+	inputs.properties(props)
 	filesMatching(listOf("fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml")) {
 		expand(props)
 	}
