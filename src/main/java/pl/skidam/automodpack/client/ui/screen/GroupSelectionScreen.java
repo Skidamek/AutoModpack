@@ -21,6 +21,7 @@ import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
 import pl.skidam.automodpack_core.change.ChangeSet;
@@ -50,7 +51,6 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private static final int LIST_TOP = PAGE_TOP + ActionAreaLayout.BUTTON_HEIGHT + 6;
 	private static final int LIST_FOOTER_GAP = 12;
 	private static final int ACCENT_SELECTED = 0xFF55FF55;
-	private static final int ACCENT_DEFAULT = 0xFF55FFFF;
 	private static final int ACCENT_ERROR = 0xFFFF5555;
 
 	interface Session {
@@ -135,7 +135,6 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private final String origin;
 	private final Session session;
 	private final SelectionIntent initialSelection;
-	private final Set<String> initialSelectedGroups;
 	private final ClientPlatform detectedPlatform;
 
 	private SelectionIntent draft;
@@ -209,17 +208,13 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (initial == null) initial = SelectionIntent.DEFAULTS;
 		this.initialSelection = initial;
 		this.draft = initial;
-		Set<String> initialResolved = null;
 		try {
-			GroupSelection resolved = SelectedModpackTarget.resolve(manifest, draft, effectivePlatform());
-			useSelection(resolved);
-			initialResolved = resolved.selectedGroups();
+			useSelection(SelectedModpackTarget.resolve(manifest, draft, effectivePlatform()));
 		} catch (SelectionResolutionException e) {
 			useSelection(
 					Objects.requireNonNull(e.selection(), "Invalid selection did not include a partial resolution"));
 			this.resolutionError = VersionedText.str("automodpack.selection.savedInvalid");
 		}
-		this.initialSelectedGroups = initialResolved;
 	}
 
 	@Override
@@ -246,7 +241,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		this.groupList = this.addRenderableWidget(
 				new GroupSelectionList(
 						this.minecraft, this.width, this.height, pageWidth(), LIST_TOP, listBottom, listItems(),
-						this::onListToggle, this::onListInspect));
+						this::onListToggle, this::onListInspect, this::onCategoryReset));
 		if (this.scrollAmount > 0) this.groupList.restoreScrollAmount(this.scrollAmount);
 
 		this.platformDropdown = null;
@@ -314,7 +309,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 						GroupSelectionList.Item.header(
 								"", VersionedText.text("automodpack.selection.otherCategory")
 										.withStyle(ChatFormatting.BOLD),
-								VersionedText.literal(""), ""));
+								VersionedText.literal("")));
 			}
 			for (String groupId : uncategorized) items.add(groupItem(groupId, false));
 		}
@@ -329,10 +324,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (!included.isEmpty()) {
 			items.add(
 					GroupSelectionList.Item.header(
-							"",
-							VersionedText.text("automodpack.selection.includedAutomatically")
+							"", VersionedText.text("automodpack.selection.includedAutomatically")
 									.withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE),
-							VersionedText.literal(""), ""));
+							VersionedText.literal("")));
 			for (String groupId : included) items.add(includedGroupItem(groupId));
 		}
 		return List.copyOf(items);
@@ -354,14 +348,19 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat) {
-		String actionLabel = "";
+		CheckboxWidget.State bulk = null;
 		if (!cat.pick().isExclusive()) {
 			List<String> toggleable = SelectedModpackTarget
 					.bulkToggleTargets(manifest, resolution, catId, effectivePlatform());
 			if (toggleable.size() >= 2) {
-				boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
-				actionLabel = VersionedText
-						.str(allSelected ? "automodpack.selection.clearCategory" : "automodpack.selection.selectAll");
+				long selected = toggleable.stream().filter(resolution.selectedGroups()::contains).count();
+				if (selected == 0) {
+					bulk = CheckboxWidget.State.UNCHECKED;
+				} else if (selected == toggleable.size()) {
+					bulk = CheckboxWidget.State.CHECKED;
+				} else {
+					bulk = CheckboxWidget.State.PARTIAL;
+				}
 			}
 		}
 		MutableComponent title = VersionedText.literal(manifest.categoryDisplayName(catId))
@@ -369,7 +368,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		String subtitleText = headerSubtitle(cat);
 		return GroupSelectionList.Item.header(
 				catId, title, subtitleText.isBlank() ? VersionedText.literal("") : VersionedText.literal(subtitleText),
-				actionLabel);
+				bulk, SelectedModpackTarget.categoryModified(manifest, draft, catId));
 	}
 
 	private static String headerSubtitle(GroupManifest.Category cat) {
@@ -436,14 +435,17 @@ public class GroupSelectionScreen extends VersionedScreen {
 			return VersionedText.literal(text).withStyle(ChatFormatting.RED);
 		}
 		if (resolution.requiredGroups().contains(groupId)) {
-			return VersionedText.text("automodpack.selection.alwaysIncluded").withStyle(ChatFormatting.AQUA);
+			return VersionedText.text("automodpack.selection.alwaysIncluded").withStyle(ChatFormatting.GRAY);
 		}
 		if (resolution.dependencyGroups().contains(groupId) && explanation != null
 				&& !explanation.relatedGroups().isEmpty()) {
 			return VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups()))
-					.withStyle(ChatFormatting.AQUA);
+					.withStyle(ChatFormatting.GRAY);
 		}
 		if (!group.description().isBlank()) return VersionedText.literal(group.description());
+		if (explanation != null && explanation.reasons().contains(GroupSelection.Reason.RECOMMENDED)) {
+			return VersionedText.text("automodpack.selection.recommended").withStyle(ChatFormatting.GRAY);
+		}
 		return VersionedText.literal("");
 	}
 
@@ -490,7 +492,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (isUnavailableOrConflicting(explanation)) return new RowStyle(ChatFormatting.RED, ACCENT_ERROR);
 		if (!selected) return new RowStyle(ChatFormatting.WHITE, 0);
 		return draft.enabled().contains(groupId) ? new RowStyle(ChatFormatting.GREEN, ACCENT_SELECTED)
-				: new RowStyle(ChatFormatting.AQUA, ACCENT_DEFAULT);
+				: new RowStyle(ChatFormatting.WHITE, ACCENT_SELECTED);
 	}
 
 	private static boolean isUnavailableOrConflicting(GroupSelection.Explanation explanation) {
@@ -562,6 +564,11 @@ public class GroupSelectionScreen extends VersionedScreen {
 			this.resolutionError = String.join("; ", e.errors());
 			rebuild();
 		}
+	}
+
+	private void onCategoryReset(GroupSelectionList.Item item) {
+		if (submitting || item.kind() != GroupSelectionList.Kind.HEADER) return;
+		applyUpdate(SelectedModpackTarget.resetCategory(manifest, draft, item.categoryId(), effectivePlatform()));
 	}
 
 	private void onListInspect(GroupSelectionList.Item item) {
@@ -658,10 +665,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private boolean canSave() {
 		boolean platformChanged = !Objects.equals(ClientPlatform.effective(initialSelection), effectivePlatform());
-		boolean selectionChanged = initialSelectedGroups == null
-				|| !initialSelectedGroups.equals(resolution.selectedGroups());
 		return !submitting && resolutionError.isEmpty()
-				&& (session.allowSubmitUnchanged() || selectionChanged || platformChanged);
+				&& (session.allowSubmitUnchanged() || !draft.equals(initialSelection) || platformChanged);
 	}
 
 	private static long groupBytes(GroupManifest.Group group) {
@@ -748,16 +753,18 @@ public class GroupSelectionScreen extends VersionedScreen {
 		}
 	}
 
-	/** One left-aligned line beside the platform dropdown; a cut line shows in full on hover. */
+	/** One line centered under the title, moved aside only to clear the platform dropdown; a cut line shows in full on hover. */
 	private void drawStatusLine(VersionedMatrices matrices, MutableComponent text, int y, int mouseX, int mouseY) {
 		int width = pageWidth() - (platformDropdown != null ? platformDropdown.getWidth() + ActionAreaLayout.GAP : 0);
 		String full = text.getString();
 		String shown = truncateToWidth(this.font, full, width);
+		int shownWidth = this.font.width(shown);
+		int left = pageLeft() + Math.min((pageWidth() - shownWidth) / 2, width - shownWidth);
 		drawTextWithShadow(
-				matrices, this.font, VersionedText.literal(shown).withStyle(text.getStyle()), pageLeft(), y,
+				matrices, this.font, VersionedText.literal(shown).withStyle(text.getStyle()), left, y,
 				TextColors.WHITE);
-		if (!shown.equals(full) && mouseY >= y && mouseY < y + LINE_HEIGHT && mouseX >= pageLeft()
-				&& mouseX < pageLeft() + this.font.width(shown)) {
+		if (!shown.equals(full) && mouseY >= y && mouseY < y + LINE_HEIGHT && mouseX >= left
+				&& mouseX < left + shownWidth) {
 			showComponentTooltip(
 					VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);
 		}

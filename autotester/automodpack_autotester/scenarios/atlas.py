@@ -59,6 +59,16 @@ def _check_hash_follows_selection(bridge: BridgeClient) -> None:
     _shoot_once(bridge, "browser-filtered")
 
 
+def _check_save_follows_changes(bridge: BridgeClient) -> None:
+    """Save only offers itself while the choice differs from the installed one."""
+    save = Selector(role="button", key="automodpack.selection.save", enabled=True)
+    assert not select_elements(bridge.gui(), save), "nothing changed, so there is nothing to save"
+    bridge.click(Selector(role="other", text="Ambient Sounds"), timeout=15.0)
+    bridge.wait_until(lambda g: select_elements(g, save), timeout=5.0, desc="a changed choice can be saved")
+    bridge.click(Selector(role="button", key="automodpack.selection.resetCategory", enabled=True), timeout=15.0)
+    bridge.wait_until(lambda g: not select_elements(g, save), timeout=5.0, desc="the reset choice has nothing to save")
+
+
 def _shoot_once(bridge: BridgeClient, screen: str) -> None:
     time.sleep(0.25)
     bridge.screenshot(f"{screen}__{atlas.DEFAULT_SIZE[0]}x{atlas.DEFAULT_SIZE[1]}")
@@ -331,6 +341,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.management.groups", enabled=True), timeout=15.0)
             bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
             _shoot(bridge, "group-selection-settings")
+            _check_save_follows_changes(bridge)
             _back_to(bridge, "ModpackSettingsScreen")
             bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True), timeout=15.0)
             bridge.wait_screen("ContentHistoryScreen", timeout=30.0)

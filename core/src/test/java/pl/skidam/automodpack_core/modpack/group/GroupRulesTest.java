@@ -706,6 +706,27 @@ class GroupRulesTest {
 	}
 
 	@Test
+	void resettingACategoryDropsOnlyItsOwnOverrides() {
+		GroupManifest manifest = manifest(
+				Map.of("extras", new GroupManifest.Category("Extras", "", CategoryPickMode.ANY)),
+				Map.of(
+						"main", group(GroupSelectionMode.REQUIRED, Set.of()), "zoom",
+						categorized(GroupSelectionMode.OPTIONAL, "extras"), "minimap",
+						categorized(GroupSelectionMode.RECOMMENDED, "extras"), "audio",
+						group(GroupSelectionMode.OPTIONAL, Set.of())));
+		SelectionIntent current = new SelectionIntent(Set.of("zoom", "audio"), Set.of("minimap"), ClientPlatform.LINUX);
+		assertTrue(GroupSelectionResolver.categoryModified(manifest, current, "extras"));
+
+		GroupSelectionResolver.SelectionUpdate reset = GroupSelectionResolver
+				.resetCategory(manifest, current, "extras", ClientPlatform.LINUX);
+		assertTrue(reset.ok(), reset.error());
+		assertEquals(SelectionIntent.ofEnabled(Set.of("audio")), reset.intent());
+		assertEquals(ClientPlatform.LINUX, reset.intent().platform());
+		assertEquals(Set.of("main", "minimap", "audio"), reset.resolution().selectedGroups());
+		assertFalse(GroupSelectionResolver.categoryModified(manifest, reset.intent(), "extras"));
+	}
+
+	@Test
 	void setCategoryAllSelectsOrClearsOnlyCompatibleMembersAndSkipsBlockedDependencies() {
 		GroupManifest.Group dependency = new GroupManifest.Group(
 				"Dependency", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS),

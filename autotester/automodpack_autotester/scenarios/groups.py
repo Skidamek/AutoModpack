@@ -176,6 +176,24 @@ def groups_ui(case: TestCase) -> None:
             time.sleep(0.25)
             bridge.screenshot("group_selection_bottom")
 
+    with case.step("drive a category from its header icons"):
+        extras = {"Xaero's Minimap": True, "Zoomify": False, "Shared Waypoints": False}
+        select_all = Selector(role="button", key="automodpack.selection.selectAll", enabled=True)
+        clear = Selector(role="button", key="automodpack.selection.clearCategory", enabled=True)
+        reset = Selector(role="button", key="automodpack.selection.resetCategory", enabled=True)
+        bridge.scroll(1000.0, x=int(bridge.gui()["screenWidth"]) // 2, y=int(bridge.gui()["screenHeight"]) // 2)
+        _scroll_row_into_view(bridge, "Visual & QoL Extras")
+        bridge.click(select_all, timeout=10.0)
+        bridge.wait_until(lambda g: all(_row_checked(g, title) for title in extras), timeout=10.0, desc="every extra selected")
+        bridge.click(clear, timeout=10.0)
+        bridge.wait_until(lambda g: not any(_row_checked(g, title) for title in extras), timeout=10.0, desc="every extra cleared")
+        bridge.click(reset, timeout=10.0)
+        bridge.wait_until(
+            lambda g: {title: _row_checked(g, title) for title in extras} == extras and not select_elements(g, reset),
+            timeout=10.0,
+            desc="the category back on its defaults with nothing left to reset",
+        )
+
     with case.step("reload with platform-restricted group and verify OS dropdown + unavailability"):
         bridge.disconnect()
         bridge.wait_screen("TitleScreen", timeout=20.0)

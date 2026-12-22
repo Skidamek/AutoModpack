@@ -203,6 +203,11 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return true;
 	}
 
+	/** A menu's rows sit in the menu's own panel, so they only light up under the pointer instead of drawing a card each. */
+	protected boolean menuRows() {
+		return false;
+	}
+
 	/** Prose lists override this to true so text breathes directly on the blurred screen background without a box or bevel bars. */
 	protected boolean transparentBackdrop() {
 		return false;
@@ -409,6 +414,10 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		/** Draws the shared row card under the row's own content; read-only lists stay completely quiet on hover. */
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
 			if (!owner.rowChrome() || !owner.interactiveRows()) return;
+			if (owner.menuRows()) {
+				if (hovered) ListChrome.drawMenuHighlight(matrices, x, y, width, owner.rowHeight());
+				return;
+			}
 			ListChrome.drawRow(
 					matrices, x, y + ListChrome.CARD_MARGIN, width, ListChrome.cardHeight(owner.rowHeight()),
 					ListChrome.Look.of(true, hovered, isSelected()));

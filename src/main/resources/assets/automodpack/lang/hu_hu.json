@@ -238,6 +238,8 @@
   "automodpack.selection.otherCategory": "Választható",
   "automodpack.selection.selectAll": "Összes kijelölése",
   "automodpack.selection.clearCategory": "Törlés",
+  "automodpack.selection.recommended": "Recommended",
+  "automodpack.selection.resetCategory": "Reset category to defaults",
   "automodpack.selection.pickOne": "Válassz egyet",
   "automodpack.selection.pickAtMostOne": "Legfeljebb egyet válassz",
   "automodpack.selection.noneOption": "Egyik sem",

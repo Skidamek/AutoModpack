@@ -19,9 +19,10 @@ public final class ListChrome {
 	public static final int ROW_BORDER_HOVER = 0x99FFFFFF;
 	public static final int ROW_BORDER_SELECTED = 0xEEFFFFFF;
 	public static final int ROW_BORDER_DISABLED = 0x1EFFFFFF;
-	/** 8% white over the wash, Material 3's hover state layer: the row under the pointer lifts without a frame. */
-	private static final int ROW_TINT_HOVER = 0x14FFFFFF;
-	/** Selection lifts further and owns the only row frame, so hover never reads as a second selection. */
+	/** White over the wash: every row the player can press stands out from the backdrop, and the one under the pointer lifts further. */
+	private static final int ROW_TINT_IDLE = 0x12FFFFFF;
+	private static final int ROW_TINT_HOVER = 0x26FFFFFF;
+	/** Selection lifts most and owns the only solid frame, so hover never reads as a second selection. */
 	private static final int ROW_TINT_SELECTED = 0x30FFFFFF;
 	private static final int ROW_TINT_SELECTED_HOVER = 0x3CFFFFFF;
 	private static final int ROW_FRAME_SELECTED = 0xFFFFFFFF;
@@ -117,9 +118,8 @@ public final class ListChrome {
 	}
 
 	/**
-	 * A list row card: a resting row is only a wash, so a long list stays quiet; hover lifts it, and the selected row
-	 * lifts more inside a bright frame. Controls keep their resting frame through {@link #drawSurface} so they read as
-	 * buttons.
+	 * A list row card the player can press: a lifted fill in a thin frame, both brighter under the pointer, and a solid
+	 * white frame once selected. Rows that only inform use {@link #drawReadOnlyRow}.
 	 */
 	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, Look look) {
 		if (look == Look.DISABLED) {
@@ -131,18 +131,21 @@ public final class ListChrome {
 			case HOVER -> ROW_TINT_HOVER;
 			case SELECTED -> ROW_TINT_SELECTED;
 			case SELECTED_HOVER -> ROW_TINT_SELECTED_HOVER;
-			default -> 0;
+			default -> ROW_TINT_IDLE;
 		};
-		if (tint != 0) matrices.fill(x, y, x + width, y + height, tint);
-		if (look == Look.SELECTED || look == Look.SELECTED_HOVER) {
-			drawOutline(matrices, x, y, width, height, ROW_FRAME_SELECTED);
-		}
+		matrices.fill(x, y, x + width, y + height, tint);
+		boolean selected = look == Look.SELECTED || look == Look.SELECTED_HOVER;
+		drawOutline(matrices, x, y, width, height, selected ? ROW_FRAME_SELECTED : look.border);
 	}
 
-	/** A read-only row: recessed wash in a hairline frame. */
+	/** The menu row under the pointer. */
+	public static void drawMenuHighlight(VersionedMatrices matrices, int x, int y, int width, int height) {
+		matrices.fill(x, y, x + width, y + height, ROW_TINT_HOVER);
+	}
+
+	/** A read-only row: a recessed wash without a frame, so nothing about it asks for a click. */
 	public static void drawReadOnlyRow(VersionedMatrices matrices, int x, int y, int width, int height) {
 		matrices.fill(x, y, x + width, y + height, ROW_FILL_READONLY);
-		drawOutline(matrices, x, y, width, height, ROW_BORDER_DISABLED);
 	}
 
 	/** The shared status accents: live, detached, waiting, failed, and inactive. */

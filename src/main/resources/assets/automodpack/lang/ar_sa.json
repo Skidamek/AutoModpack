@@ -238,6 +238,8 @@
   "automodpack.selection.otherCategory": "اختياري",
   "automodpack.selection.selectAll": "تحديد الكل",
   "automodpack.selection.clearCategory": "مسح",
+  "automodpack.selection.recommended": "Recommended",
+  "automodpack.selection.resetCategory": "Reset category to defaults",
   "automodpack.selection.pickOne": "اختر واحدًا",
   "automodpack.selection.pickAtMostOne": "اختر واحدًا على الأكثر",
   "automodpack.selection.noneOption": "لا شيء",

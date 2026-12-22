@@ -252,6 +252,8 @@
   "automodpack.selection.otherCategory": "Ôpcjonalne",
   "automodpack.selection.selectAll": "Zaznacz wszyjske",
   "automodpack.selection.clearCategory": "Wyczyść",
+  "automodpack.selection.recommended": "Recommended",
+  "automodpack.selection.resetCategory": "Reset category to defaults",
   "automodpack.selection.pickOne": "Wybier jednã",
   "automodpack.selection.pickAtMostOne": "Wybier nojwyżyj jednã",
   "automodpack.selection.noneOption": "Niy ma",

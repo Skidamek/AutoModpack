@@ -252,6 +252,8 @@
   "automodpack.selection.otherCategory": "Необов'язкові",
   "automodpack.selection.selectAll": "Вибрати всі",
   "automodpack.selection.clearCategory": "Очистити",
+  "automodpack.selection.recommended": "Recommended",
+  "automodpack.selection.resetCategory": "Reset category to defaults",
   "automodpack.selection.pickOne": "Вибрати одну",
   "automodpack.selection.pickAtMostOne": "Вибрати щонайбільше одну",
   "automodpack.selection.noneOption": "Немає",

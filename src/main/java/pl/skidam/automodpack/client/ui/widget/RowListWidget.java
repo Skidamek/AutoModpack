@@ -16,7 +16,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
 /** One scrollable vanilla list of pre-styled text rows; screens own the content, this owns scrolling, hit-testing and row picks. */
-public final class RowListWidget extends UniformList<RowListWidget.RowEntry> {
+public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 	public static final int LINE_STEP = 10;
 	private static final int TEXT_MARGIN = 6;
 	/** Left-side space a checkbox row reserves for the box, so screen-side pre-wrapping clears it. */

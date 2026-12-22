@@ -252,6 +252,8 @@
   "automodpack.selection.otherCategory": "Opcjonalne",
   "automodpack.selection.selectAll": "Zaznacz wszystkie",
   "automodpack.selection.clearCategory": "Wyczyść",
+  "automodpack.selection.recommended": "Recommended",
+  "automodpack.selection.resetCategory": "Reset category to defaults",
   "automodpack.selection.pickOne": "Wybierz jedną",
   "automodpack.selection.pickAtMostOne": "Wybierz najwyżej jedną",
   "automodpack.selection.noneOption": "Brak",

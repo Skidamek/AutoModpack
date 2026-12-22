@@ -9,6 +9,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 
+import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedPanels;
@@ -96,7 +97,12 @@ public final class DropdownWidget extends VersionedControl {
 				index -> {
 					closeMenu();
 					onPick.accept(index);
-				});
+				}) {
+			@Override
+			protected boolean menuRows() {
+				return true;
+			}
+		};
 		panelTop = top;
 		panelBottom = top + visibleRows * MENU_ROW_HEIGHT;
 	}
@@ -141,8 +147,24 @@ public final class DropdownWidget extends VersionedControl {
 
 	@Override
 	protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		// Button leaves its look to subclasses on the newest versions, so the vanilla sprite and label are drawn here on all of them.
-		drawDefaultSprite(matrices, mouseX, mouseY, delta);
-		drawDefaultLabel(matrices);
+		int left = controlX();
+		int top = controlY();
+		int width = getWidth();
+		int height = getHeight();
+		boolean hovered = isControlHovered(mouseX, mouseY);
+		ListChrome.drawRow(
+				matrices, left, top, width, height,
+				ListChrome.Look.of(this.active, hovered || isFocused(), menu != null));
+		String chevron = menu != null ? "▴" : "▾";
+		int chevronWidth = font.width(chevron);
+		int textRight = left + width - 6 - chevronWidth - 4;
+		int maxLabelWidth = Math.max(1, textRight - (left + 6));
+		String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), maxLabelWidth);
+		int textY = top + (height - font.lineHeight + 1) / 2;
+		int labelColor = this.active ? TextColors.WHITE : ListChrome.TEXT_MUTED;
+		VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + 6, textY, labelColor);
+		VersionedScreen.drawTextWithShadow(
+				matrices, font, VersionedText.literal(chevron), left + width - 6 - chevronWidth, textY,
+				this.active ? TextColors.LIGHT_GRAY : ListChrome.TEXT_MUTED);
 	}
 }

@@ -1,5 +1,6 @@
 package pl.skidam.automodpack.client.ui.widget;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -28,10 +29,12 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	private static final int ROW_HEIGHT = 34;
 	private static final int CARD_HEIGHT = 32;
 	private static final int RADIO_SIZE = 13;
-	private static final int ACTION_BUTTON_HEIGHT = 16;
 	private static final int ICON_SIZE = 16;
+	private static final int HEADER_ICON_SIZE = 16;
 	/** Text column shared by every card, past the checkbox, radio and padlock. */
 	private static final int CARD_TEXT_INSET = 26;
+	private static final int CHECKBOX_INSET = 4;
+	private static final int CHECKBOX_HIGHLIGHT = 0x26FFFFFF;
 	private static final int PADLOCK_HEIGHT = 10;
 	/** The folder button nests inside the card's right end, square at the card's inset height. */
 	private static final int FILES_BUTTON_SIZE = ListChrome.insetSize(CARD_HEIGHT);
@@ -56,11 +59,14 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	}
 
 	public GroupSelectionList(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
-			List<Item> items, Consumer<Item> onToggle, Consumer<Item> onInspect) {
+			List<Item> items, Consumer<Item> onToggle, Consumer<Item> onInspect, Consumer<Item> onCategoryReset) {
 		super(client, width, height, 0, top, bottom, contentWidth, ROW_HEIGHT);
 		Consumer<Item> toggle = Objects.requireNonNull(onToggle, "onToggle");
 		Consumer<Item> inspect = Objects.requireNonNull(onInspect, "onInspect");
-		for (Item item : Objects.requireNonNull(items, "items")) this.addEntry(new Entry(item, toggle, inspect));
+		Consumer<Item> reset = Objects.requireNonNull(onCategoryReset, "onCategoryReset");
+		for (Item item : Objects.requireNonNull(items, "items")) {
+			this.addEntry(new Entry(item, toggle, inspect, reset));
+		}
 		this.syncLayout();
 	}
 
@@ -84,7 +90,11 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		if (!badge.isBlank()) text.append(' ').append(badge);
 		String subtitle = item.subtitle().getString();
 		if (!subtitle.isBlank()) text.append(" | ").append(subtitle);
-		if (item.kind() == Kind.HEADER) return new RowView(text.toString(), !item.actionLabel().isBlank(), null);
+		if (item.kind() == Kind.HEADER) {
+			return new RowView(
+					text.toString(), item.bulk() != null || item.resettable(),
+					item.bulk() == null ? null : item.bulk() == CheckboxWidget.State.CHECKED);
+		}
 		if (item.kind() == Kind.INCLUDED_GROUP) return new RowView(text.toString(), false, null);
 		return new RowView(text.toString(), item.canToggle(), item.selected());
 	}
@@ -104,8 +114,10 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			Component tooltip,
 			boolean selected,
 			boolean canToggle,
-			String actionLabel,
-			int accentColor) {
+			int accentColor,
+			/** How many of a category's groups are on, for the header's select-all checkbox; null without one. */
+			CheckboxWidget.State bulk,
+			boolean resettable) {
 		public Item {
 			Objects.requireNonNull(kind, "kind");
 			id = id == null ? "" : id;
@@ -113,14 +125,21 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			title = Objects.requireNonNull(title, "title");
 			subtitle = subtitle == null ? VersionedText.literal("") : subtitle;
 			badge = badge == null ? VersionedText.literal("") : badge;
-			actionLabel = actionLabel == null ? "" : actionLabel;
 		}
 
-		public static Item header(String categoryId, Component title, Component subtitle, String actionLabel) {
-			String label = actionLabel == null ? "" : actionLabel;
+		public static Item header(String categoryId, Component title, Component subtitle) {
+			return header(categoryId, title, subtitle, null, false);
+		}
+
+		public static Item header(
+				String categoryId,
+				Component title,
+				Component subtitle,
+				CheckboxWidget.State bulk,
+				boolean resettable) {
 			return new Item(
-					Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false,
-					!label.isBlank(), label, 0);
+					Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false, false,
+					0, bulk, resettable);
 		}
 
 		public static Item checkable(
@@ -134,8 +153,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				boolean canToggle,
 				int accentColor) {
 			return new Item(
-					Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "",
-					accentColor);
+					Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle,
+					accentColor, null, false);
 		}
 
 		/** The None option names no group, so it is the one radio row without a files control. */
@@ -151,8 +170,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				int accentColor) {
 			String rowId = id == null ? "" : id;
 			return new Item(
-					Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "",
-					accentColor);
+					Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle,
+					accentColor, null, false);
 		}
 
 		public static Item included(
@@ -162,7 +181,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				Component subtitle,
 				Component badge,
 				Component tooltip) {
-			return new Item(Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, "", 0);
+			return new Item(
+					Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, 0, null, false);
 		}
 	}
 
@@ -173,28 +193,24 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	public final class Entry extends Row<Entry> {
 		private final Item item;
 		private final AbstractWidget primaryControl;
-		private final AbstractWidget actionButton;
+		private final AbstractWidget bulkCheckbox;
+		private final AbstractWidget resetButton;
 		private final AbstractWidget filesButton;
 		private final List<AbstractWidget> children;
 
-		private Entry(Item item, Consumer<Item> onToggle, Consumer<Item> onInspect) {
+		private Entry(Item item, Consumer<Item> onToggle, Consumer<Item> onInspect, Consumer<Item> onCategoryReset) {
 			this.item = item;
 			int rowWidth = GroupSelectionList.this.getRowWidth();
 			if (item.kind() == Kind.HEADER) {
 				this.primaryControl = null;
 				this.filesButton = null;
-				if (!item.actionLabel().isBlank()) {
-					int buttonWidth = Math.max(48, minecraft.font.width(item.actionLabel()) + 18);
-					Button action = new GroupActionButton(
-							minecraft.font, 0, 0, buttonWidth, ACTION_BUTTON_HEIGHT,
-							VersionedText.literal(item.actionLabel()), button -> onToggle.accept(item));
-					if (item.tooltip() != null) VersionedScreen.setTooltip(action, item.tooltip());
-					this.actionButton = action;
-					this.children = List.of(action);
-				} else {
-					this.actionButton = null;
-					this.children = List.of();
-				}
+				this.bulkCheckbox = item.bulk() == null ? null
+						: new BulkCheckbox(item.bulk(), () -> onToggle.accept(item));
+				this.resetButton = item.resettable() ? new ResetButton(() -> onCategoryReset.accept(item)) : null;
+				List<AbstractWidget> headerControls = new ArrayList<>(2);
+				if (bulkCheckbox != null) headerControls.add(bulkCheckbox);
+				if (resetButton != null) headerControls.add(resetButton);
+				this.children = List.copyOf(headerControls);
 				return;
 			}
 
@@ -204,7 +220,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			card.active = item.canToggle();
 			if (item.tooltip() != null) VersionedScreen.setTooltip(card, item.tooltip());
 			this.primaryControl = card;
-			this.actionButton = null;
+			this.bulkCheckbox = null;
+			this.resetButton = null;
 			if (item.kind() != Kind.RADIO_GROUP || !item.id().isEmpty()) {
 				Button files = new GroupFilesButton(
 						0, 0, FILES_BUTTON_SIZE, FILES_BUTTON_SIZE, filesLabel(), button -> onInspect.accept(item));
@@ -255,14 +272,15 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 
 		private void renderHeader(VersionedMatrices matrices, int x, int y, int width) {
-			int rightReserve = actionButton == null ? 0 : actionButton.getWidth() + ActionAreaLayout.SEAM;
-			int maxTextWidth = Math.max(1, width - rightReserve - 4);
+			int textX = x + (bulkCheckbox == null ? 2 : CARD_TEXT_INSET);
+			int textRight = x + width - (resetButton == null ? 2 : HEADER_ICON_SIZE + ActionAreaLayout.GAP);
+			int maxTextWidth = Math.max(1, textRight - textX);
 			boolean hasSubtitle = !item.subtitle().getString().isBlank();
 			int titleY = hasSubtitle ? y + 6 : y + ROW_HEIGHT - minecraft.font.lineHeight - 7;
-			drawStyled(matrices, minecraft.font, item.title(), x + 2, titleY, maxTextWidth, TextColors.WHITE);
+			drawStyled(matrices, minecraft.font, item.title(), textX, titleY, maxTextWidth, TextColors.WHITE);
 			if (hasSubtitle) {
 				drawStyled(
-						matrices, minecraft.font, item.subtitle(), x + 2, y + 18, maxTextWidth, TextColors.LIGHT_GRAY);
+						matrices, minecraft.font, item.subtitle(), textX, y + 18, maxTextWidth, TextColors.LIGHT_GRAY);
 			}
 			matrices.fill(x, y + ROW_HEIGHT - 2, x + width, y + ROW_HEIGHT - 1, HEADER_DIVIDER);
 		}
@@ -270,10 +288,14 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		/** Places the row and its controls at the given origin; also used at reveal time so a just-scrolled row is clickable before the next render. */
 		private void layoutRow(int x, int y, int width) {
 			setBounds(x, y, width, ROW_HEIGHT);
-			if (actionButton != null) {
+			if (bulkCheckbox != null) {
 				VersionedScreen.positionWidget(
-						actionButton, x + width - actionButton.getWidth(),
-						y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
+						bulkCheckbox, x + CHECKBOX_INSET, y + (ROW_HEIGHT - bulkCheckbox.getHeight()) / 2);
+			}
+			if (resetButton != null) {
+				VersionedScreen.positionWidget(
+						resetButton, x + width - resetButton.getWidth(),
+						y + (ROW_HEIGHT - resetButton.getHeight()) / 2);
 			}
 			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x, y);
 			if (filesButton != null) {
@@ -283,13 +305,36 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 	}
 
-	/** Compact {@code Select all} / {@code Clear} control. */
-	private static final class GroupActionButton extends ListControlButton {
-		private final Font font;
+	/** The category's select-all box, in the same column as its groups' boxes; pressing a part-ticked one ticks them all. */
+	private static final class BulkCheckbox extends VersionedControl {
+		private final CheckboxWidget.State state;
 
-		private GroupActionButton(Font font, int x, int y, int width, int height, Component message, OnPress onPress) {
-			super(x, y, width, height, message, onPress);
-			this.font = font;
+		private BulkCheckbox(CheckboxWidget.State state, Runnable onPress) {
+			super(0, 0, CheckboxWidget.BOX_SIZE, CheckboxWidget.BOX_SIZE,
+					VersionedText.text(
+							state == CheckboxWidget.State.CHECKED ? "automodpack.selection.clearCategory"
+									: "automodpack.selection.selectAll"));
+			this.state = state;
+			setPressAction(button -> onPress.run());
+			VersionedScreen.setTooltip(this, getMessage());
+		}
+
+		@Override
+		protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+			CheckboxWidget.drawBox(matrices, controlX(), controlY(), state);
+			if (isControlHighlighted(mouseX, mouseY)) {
+				matrices.fill(
+						controlX(), controlY(), controlX() + getWidth(), controlY() + getHeight(), CHECKBOX_HIGHLIGHT);
+			}
+		}
+	}
+
+	/** Puts one category back to the pack's defaults. */
+	private static final class ResetButton extends ListControlButton {
+		private ResetButton(Runnable onPress) {
+			super(0, 0, HEADER_ICON_SIZE, HEADER_ICON_SIZE, VersionedText.text("automodpack.selection.resetCategory"),
+					button -> onPress.run());
+			VersionedScreen.setTooltip(this, getMessage());
 		}
 
 		@Override
@@ -300,18 +345,9 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				int width,
 				int height,
 				boolean highlighted) {
-			String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), Math.max(1, width - 6));
-			int color;
-			if (highlighted) {
-				color = TextColors.WHITE;
-			} else if (active) {
-				color = TextColors.LIGHT_GRAY;
-			} else {
-				color = ListChrome.TEXT_MUTED;
-			}
-			VersionedScreen.drawTextWithShadow(
-					matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2,
-					top + (height - font.lineHeight + 1) / 2, color);
+			VersionedScreen.drawTexture(
+					VersionedIconButton.spriteTexture("reset"), matrices, left + (width - ICON_SIZE) / 2,
+					top + (height - ICON_SIZE) / 2, 0, 0, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE);
 		}
 	}
 
@@ -381,7 +417,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 						matrices, left + 6, top + (height - RADIO_SIZE) / 2, item.selected(), this.active, hovered);
 			} else {
 				CheckboxWidget.drawBox(
-						matrices, left + 4, top + (height - CheckboxWidget.BOX_SIZE) / 2,
+						matrices, left + CHECKBOX_INSET, top + (height - CheckboxWidget.BOX_SIZE) / 2,
 						item.selected() ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED);
 			}
 
@@ -389,7 +425,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 					matrices, left, top, width, height, TextColors.WHITE, TextColors.LIGHT_GRAY, TextColors.LIGHT_GRAY);
 		}
 
-		/** A locked group: framed row with a padlock and muted text. */
+		/** A locked group: quiet row with a padlock and muted text. */
 		private void renderReadOnlyCard(VersionedMatrices matrices, int left, int top, int width, int height) {
 			ListChrome.drawReadOnlyRow(matrices, left, top, width, height);
 			ListChrome.drawPadlock(
@@ -411,17 +447,15 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				int subtitleColor) {
 			int textLeft = left + CARD_TEXT_INSET;
 			int textRight = left + width - FILES_RESERVE - 6;
-			String badgeText = item.badge().getString();
-			int badgeWidth = badgeText.isBlank() ? 0 : font.width(badgeText);
+			int badgeWidth = font.width(item.badge());
 			int titleMaxWidth = Math.max(1, textRight - textLeft - (badgeWidth > 0 ? badgeWidth + 6 : 0));
 			String subtitleText = item.subtitle().getString();
 			boolean hasSubtitle = !subtitleText.isBlank();
 			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
 			drawStyled(matrices, font, item.title(), textLeft, titleY, titleMaxWidth, titleColor);
 			if (badgeWidth > 0) {
-				VersionedScreen.drawTextWithShadow(
-						matrices, font, styledCopy(item.badge(), badgeText), textRight - badgeWidth, titleY,
-						badgeColor);
+				VersionedScreen
+						.drawTextWithShadow(matrices, font, item.badge(), textRight - badgeWidth, titleY, badgeColor);
 			}
 			if (hasSubtitle) {
 				drawStyled(

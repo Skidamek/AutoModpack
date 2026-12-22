@@ -650,6 +650,34 @@ public final class GroupSelectionResolver {
 		return settleTransition(manifest, current, previous, nextIntent, suppressed, platform, clearedConflicts);
 	}
 
+	/** Whether the player overrode any of this category's groups. */
+	public static boolean categoryModified(GroupManifest manifest, SelectionIntent intent, String categoryId) {
+		for (String id : manifest.groupsOf(categoryId)) {
+			if (intent.enabled().contains(id) || intent.disabled().contains(id)) return true;
+		}
+		return false;
+	}
+
+	/** Drops the player's overrides in one category, so its groups go back to server defaults. */
+	public static SelectionUpdate resetCategory(
+			GroupManifest manifest,
+			SelectionIntent current,
+			String categoryId,
+			ClientPlatform platform) {
+		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(current, "current");
+		ResolvedSelection previous = safeResolve(manifest, current, platform);
+		if (previous == null) return failure(current, null, "Current selection is invalid");
+
+		List<String> members = manifest.groupsOf(categoryId);
+		Set<String> enabled = new TreeSet<>(current.enabled());
+		Set<String> disabled = new TreeSet<>(current.disabled());
+		members.forEach(enabled::remove);
+		members.forEach(disabled::remove);
+		SelectionIntent nextIntent = new SelectionIntent(enabled, disabled, current.platform());
+		return settleTransition(manifest, current, previous, nextIntent, new HashSet<>(members), platform, false);
+	}
+
 	public static SelectionUpdate withPlatform(
 			GroupManifest manifest,
 			SelectionIntent current,

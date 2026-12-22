@@ -238,6 +238,8 @@
   "automodpack.selection.otherCategory": "可选",
   "automodpack.selection.selectAll": "全选",
   "automodpack.selection.clearCategory": "清除",
+  "automodpack.selection.recommended": "Recommended",
+  "automodpack.selection.resetCategory": "Reset category to defaults",
   "automodpack.selection.pickOne": "选择一个",
   "automodpack.selection.pickAtMostOne": "最多选择一个",
   "automodpack.selection.noneOption": "无",

@@ -166,6 +166,18 @@ public record SelectedModpackTarget(
 		return view(GroupSelectionResolver.setCategoryAll(manifest, current, categoryId, selectAll, platform));
 	}
 
+	public static SelectionUpdate resetCategory(
+			GroupManifest manifest,
+			SelectionIntent current,
+			String categoryId,
+			ClientPlatform platform) {
+		return view(GroupSelectionResolver.resetCategory(manifest, current, categoryId, platform));
+	}
+
+	public static boolean categoryModified(GroupManifest manifest, SelectionIntent intent, String categoryId) {
+		return GroupSelectionResolver.categoryModified(manifest, intent, categoryId);
+	}
+
 	public static SelectionUpdate withPlatform(
 			GroupManifest manifest,
 			SelectionIntent current,

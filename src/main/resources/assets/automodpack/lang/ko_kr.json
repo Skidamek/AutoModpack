@@ -238,6 +238,8 @@
   "automodpack.selection.otherCategory": "선택 사항",
   "automodpack.selection.selectAll": "모두 선택",
   "automodpack.selection.clearCategory": "지우기",
+  "automodpack.selection.recommended": "Recommended",
+  "automodpack.selection.resetCategory": "Reset category to defaults",
   "automodpack.selection.pickOne": "하나 선택",
   "automodpack.selection.pickAtMostOne": "최대 하나 선택",
   "automodpack.selection.noneOption": "없음",
