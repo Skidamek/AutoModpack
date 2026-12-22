@@ -14,7 +14,9 @@ With `generate-modpack-on-start` on, which is the default, the server also publi
 
 ## Check before you publish
 
-`/automodpack generate preview` shows what a publish would do, file by file, and which files are left out and why, without publishing anything. To make sure nothing changes between the preview and the publish, copy the guard token it prints and run:
+`/automodpack generate preview` shows what a publish would do, file by file, and which files are left out and why, without publishing anything. It also lists the group choices that would stop a player's game from starting because a mod is missing or does not fit another one, with a [suggested fix](groups#check-that-every-choice-starts). A publish still goes through with such a problem: it answers with the ones players get by default and a count of the others, and the server log has all of them.
+
+To make sure nothing changes between the preview and the publish, copy the guard token it prints and run:
 
 ```
 /automodpack generate if-content <guard-token>

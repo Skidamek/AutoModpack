@@ -78,6 +78,20 @@ compatible-platforms = ["windows"]
 
 AutoModpack detects `windows`, `linux`, and `macos` on its own. You can also use your own names, like `steamdeck`, which players pick by hand from the **OS** list on the group screen. That list only shows when at least one group sets platforms.
 
+## Check that every choice starts
+
+Each time you run `/automodpack generate preview` or publish, AutoModpack reads the mods in every group and looks for choices the mod loader would refuse to start with. For example, a mod needs a library that only another group has, or two groups have mods that do not work together:
+
+```
+Players who pick 'Distant Horizons' cannot start the game:
+  distanthorizons 2.3.0 needs fabric-api >=0.110.0, and no group they get has it.
+  Group 'libs' has it. Set in [groups.horizons]: requires = ["libs"]
+```
+
+These are warnings, and you decide what to change. The check covers what mods declare about each other, Minecraft, and the loader, so also start the game with your most important choices yourself. Minecraft and loader versions are left out when [`advertise-versions-to-sync`](configuration/server-config#general) is off.
+
+If a mod's own rule is too strict, ship the loader's override file in the group that has the mod: `config/fabric_loader_dependencies.json` on Fabric, or `config/fml.toml` with `[dependencyOverrides]` on NeoForge. The check then follows it for the players who get that group.
+
 ## The same file in two groups
 
 Two groups can have a file at the same path only when no player can get both, because they are in the same `AT_MOST_ONE` or `EXACTLY_ONE` category, one `conflicts` with the other, or their platforms do not overlap. The same file with the same content and `editable` setting is always fine. In every other case the publish fails and names the path and both groups.
