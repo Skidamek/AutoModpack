@@ -32,7 +32,8 @@ public final class ClientConnections {
 		minecraft.clearClientLevel(new GenericMessageScreen(VersionedText.translatable("multiplayer.disconnect.generic")));
 		ScreenImpl.setScreen(next);
 		/*?} else if >=1.21.1 {*/
-		/*minecraft.disconnect(next);
+		/*minecraft.level.disconnect();
+		minecraft.disconnect(next);
 		*//*?} else {*/
 		/*minecraft.level.disconnect();
 		minecraft.clearLevel(next);
