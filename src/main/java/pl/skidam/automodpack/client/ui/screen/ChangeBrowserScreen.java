@@ -633,6 +633,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		}
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		if (hashLink != null) VersionedControl.setVisible(hashLink, selected != null);
+		for (TextLink link : pageLinks) VersionedControl.setVisible(link, selected != null);
 		if (selected == null) {
 			String hint = VersionedText.str("automodpack.browser.selectHint");
 			String line = summaryText == null || summaryText.isEmpty() ? hint : summaryText + " · " + hint;

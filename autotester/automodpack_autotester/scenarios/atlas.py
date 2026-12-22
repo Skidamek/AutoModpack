@@ -52,8 +52,11 @@ def _check_hash_follows_selection(bridge: BridgeClient) -> None:
     """The selected file's hash leaves the screen under an open menu and once a filter hides the file."""
     sha1 = Selector(role="button", text="sha1 ")
     assert select_elements(bridge.gui(), sha1), "a selected file must show its hash"
+    # Every row with a page has a tag of the same name, so only their number tells whether the details pane links it too.
+    store = Selector(role="button", text="CurseForge")
+    links = len(select_elements(bridge.gui(), store))
     bridge.click(Selector(role="button", key="automodpack.browser.contentFilter", enabled=True), timeout=15.0)
-    bridge.wait_until(lambda g: not select_elements(g, sha1), timeout=5.0, desc="an open menu hides the hash")
+    bridge.wait_until(lambda g: not select_elements(g, sha1) and len(select_elements(g, store)) == links - 1, timeout=5.0, desc="an open menu hides the file's links")
     _shoot_once(bridge, "browser-menu-open")
     bridge.click(Selector(role="other", text="Config"), timeout=15.0)
     bridge.wait_until(lambda g: not select_elements(g, Selector(role="other", text="mods/sodium")), timeout=5.0, desc="the filter hides the selected mod")
