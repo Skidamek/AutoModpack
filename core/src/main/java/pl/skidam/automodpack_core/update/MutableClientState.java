@@ -22,6 +22,7 @@ public final class MutableClientState {
 	public Map<String, List<ClientOverlaySnapshot.Row>> overlays = new TreeMap<>();
 	public Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
 	public Active active = null;
+	public PackVisit visit = null;
 
 	/** Active pointer and its manifest and ownership ledger. */
 	public static final class Active {
@@ -68,6 +69,7 @@ public final class MutableClientState {
 		next.manifest = document.manifest();
 		next.ownershipLedger = document.ownershipLedger();
 		active = next;
+		if (visit != null && !visit.modpackId().equals(modpackId)) visit = null;
 	}
 
 	/** Sets one active pointer whose manifest and ledger already came from a legacy document. */
@@ -100,6 +102,7 @@ public final class MutableClientState {
 
 	public void clearActive() {
 		active = null;
+		visit = null;
 	}
 
 	public void attachBundle(String modpackId, String contentToken, String bundleSha1, long bundleSize) {

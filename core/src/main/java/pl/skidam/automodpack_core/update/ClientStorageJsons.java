@@ -23,6 +23,16 @@ public class ClientStorageJsons {
 		public Map<String, List<OverlayRowFields>> overlays = new LinkedHashMap<>();
 		/** Per-pack partial-config merge receipts, keyed by modpackId -> logicalPath; null when empty for rc.9 compatibility. */
 		public Map<String, Map<String, MergeReceipt>> merges = null;
+		/** The visit of the active pack; null when it is no visit. */
+		public VisitFields visit = null;
+	}
+
+	/** {@link PackVisit} as stored. */
+	public static class VisitFields {
+		public String modpackId = "";
+		public String previousModpackId = "";
+		public String previousContentToken = "";
+		public boolean previousDetached = false;
 	}
 
 	/**

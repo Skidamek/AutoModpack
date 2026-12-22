@@ -116,7 +116,8 @@ public final class JoinSession {
 			Secrets.Secret secret,
 			boolean requireAutoModpack,
 			Supplier<Boolean> versionSync) {
-		return reconcile(connectionInfo, secret, requireAutoModpack, false, prompts, versionSync);
+		return PackVisits
+				.join(() -> reconcile(connectionInfo, secret, requireAutoModpack, false, prompts, versionSync));
 	}
 
 	/** Join-time fallback for AutoModpack server queries a proxy swallowed: the client self-checks against its stored connection to this origin. */
@@ -125,6 +126,7 @@ public final class JoinSession {
 			String expectedFingerprint,
 			String expectedSigningFingerprint) {
 		JoinPrompts quiet = prompts.silentUntilWork();
+		PackVisits.awaitLeave();
 		try {
 			ConnectionStore.OriginConnection originConnection = ConnectionStore.connectionForOrigin(storage, origin);
 			if (originConnection == null) return CompletableFuture.completedFuture(JoinOutcome.CONTINUE);
@@ -142,10 +144,14 @@ public final class JoinSession {
 			LOGGER.info(
 					"AutoModpack server queries did not arrive this join; self-checking modpack {} against the stored connection",
 					modpackId);
-			return reconcile(connectionInfo, secret, false, true, quiet, null).whenComplete((outcome, error) -> {
-				if (error != null) LOGGER.warn("AutoModpack self-check for modpack {} failed", modpackId, error);
-				else LOGGER.info("AutoModpack self-check for modpack {} finished: {}", modpackId, outcome);
-			});
+			return PackVisits.join(() -> reconcile(connectionInfo, secret, false, true, quiet, null))
+					.whenComplete((outcome, error) -> {
+						if (error != null) {
+							LOGGER.warn("AutoModpack self-check for modpack {} failed", modpackId, error);
+						} else {
+							LOGGER.info("AutoModpack self-check for modpack {} finished: {}", modpackId, outcome);
+						}
+					});
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("AutoModpack self-check skipped; cannot read the stored connection state", e);
 			return CompletableFuture.completedFuture(JoinOutcome.CONTINUE);

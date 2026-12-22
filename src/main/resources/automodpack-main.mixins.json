@@ -26,6 +26,7 @@
   ],
   "client": [
     "core.DisconnectedScreenMixin",
+    "core.ClientConnectionMixin",
     "core.ClientPlayJoinMixin",
     "core.ClientLoginNetworkHandlerAccessor",
     "core.ClientLoginNetworkHandlerMixin",

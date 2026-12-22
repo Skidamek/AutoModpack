@@ -534,6 +534,44 @@ class StateFilesTest {
 		new ProjectionOwnership(storage).declareDetached(document.manifest().modpackId());
 		storage.writeActiveState(next);
 		assertTrue(storage.readActiveState().detached);
+		PackDocument other = otherPack();
+		TestPacks.stageGeneration(storage, other);
+		storage.writeActiveState(ActivePointer.committed(other, selection, List.of()));
+		assertFalse(storage.readActiveState().detached);
+	}
+
+	@Test
+	void aVisitAndItsWayBackSurviveARestartOfTheGame() throws Exception {
+		ClientStorage storage = storage();
+		PackDocument home = TestPacks.document(TestPacks.manifest("home", "config/home.txt", "home-file"));
+		PackDocument visited = otherPack();
+		TestPacks.stageGeneration(storage, home);
+		TestPacks.stageGeneration(storage, visited);
+		storage.writeActiveState(new ActivePointer(home, null));
+		new ProjectionOwnership(storage).declareDetached(home.manifest().modpackId());
+		storage.noteVisit(visited.manifest().modpackId());
+		storage.writeActiveState(new ActivePointer(visited, null));
+
+		PackVisit afterRestart = new ClientStateFiles(
+				storage.stateFile(), storage.gameDirectory().resolve(StoragePaths.CLIENT_RUNTIME_FILE),
+				storage.gameDirectory().resolve(StoragePaths.CLIENT_MUTATION_LOCK_FILE)).openVisit();
+
+		assertEquals(
+				new PackVisit(visited.manifest().modpackId(), home.manifest().modpackId(), home.contentToken(), true),
+				afterRestart);
+		assertNull(
+				ClientStateFiles.readActiveForBootGate(storage.gameDirectory()),
+				"The boot ends the visit, so its gates must not see the visited pack as active");
+	}
+
+	// ---- helpers ----
+
+	private ClientStorage storage() throws Exception {
+		return TestDataRoot
+				.open(Files.createDirectories(temporaryDirectory.resolve("game")), temporaryDirectory.resolve("data"));
+	}
+
+	private static PackDocument otherPack() {
 		ModpackJsons.CompleteModpackContentFields otherFields = new ModpackJsons.CompleteModpackContentFields();
 		otherFields.modpackId = "def5678";
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields otherGroup = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
@@ -542,17 +580,7 @@ class StateFilesTest {
 				"config/pack.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
 						"9", false, HashUtils.sha1("pack-file".getBytes(StandardCharsets.UTF_8)), null));
 		otherFields.groups = Map.of("main", otherGroup);
-		PackDocument other = TestPacks.document(GroupManifestValidator.validate(otherFields));
-		TestPacks.stageGeneration(storage, other);
-		storage.writeActiveState(ActivePointer.committed(other, selection, List.of()));
-		assertFalse(storage.readActiveState().detached);
-	}
-
-	// ---- helpers ----
-
-	private ClientStorage storage() throws Exception {
-		return TestDataRoot
-				.open(Files.createDirectories(temporaryDirectory.resolve("game")), temporaryDirectory.resolve("data"));
+		return TestPacks.document(GroupManifestValidator.validate(otherFields));
 	}
 
 	private static List<Path> evidence(Path file) throws IOException {

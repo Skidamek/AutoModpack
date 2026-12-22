@@ -357,6 +357,8 @@ class ConfigMigrationGoldenTest {
 
 			# fetch and apply the pack during launch
 			update-selected-modpack-on-launch = false
+			# experimental: load a pack when joining its server and unload it when leaving, with a mod that can load mods while the game runs, such as Hotwire
+			load-packs-only-on-their-server = false
 			self-updater = true
 			sync-automodpack-version = false
 			sync-versions = false
@@ -436,6 +438,8 @@ class ConfigMigrationGoldenTest {
 
 			# fetch and apply the pack during launch
 			update-selected-modpack-on-launch = false
+			# experimental: load a pack when joining its server and unload it when leaving, with a mod that can load mods while the game runs, such as Hotwire
+			load-packs-only-on-their-server = false
 			self-updater = true
 			sync-automodpack-version = false
 			sync-versions = false

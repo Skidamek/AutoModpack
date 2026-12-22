@@ -19,6 +19,17 @@ AutoModpack writes every modpack file itself, and Hotwire switches the mods the 
 
 A restart is still needed when Hotwire refuses a change, for example a downgrade, when an unreloadable config or other file changed too, when your own mods in `mods` change with it, or when AutoModpack itself or the game version changes. AutoModpack reloads `options.txt`, active resource packs, Iris or Oculus shaders, and Forge or NeoForge TOML mod configs into the running game, so they do not need a restart. The summary screen names the reason.
 
+### Packs only on their server
+
+Turn on **Load packs only while on their server** in **Modpacks**, then **Client settings**. A pack then loads when you join its server and unloads when you leave, and your game goes back to how it was before you joined, including a pack that was active then. Mods you add while you play stay.
+
+This is experimental. It relies on another mod that can load mods while the game runs, such as Hotwire, and AutoModpack cannot guarantee it always works:
+
+- When a pack cannot load into the running game, you get the usual restart, and the pack stays active.
+- When a pack cannot unload, which is common for packs that add blocks or items, it stays loaded until you next start the game.
+
+The first join and every update show the usual review. Joining again with the same version skips it. A pack with mods that are not on Modrinth or CurseForge asks each time until you tick **Trust this modpack from now on**.
+
 To keep Hotwire installed but stop AutoModpack from using it, add `-Dautomodpack.hotwire=false` to the game's JVM arguments.
 
 ## Known problems

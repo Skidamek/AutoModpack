@@ -296,14 +296,57 @@ public final class ClientStateFiles {
 		});
 	}
 
-	/** Reads the active pack pointer directly for pre-preload loader gates, falling back to legacy active-state.json before first migration. */
+	/** The note of the active pack's visit, or null when the active pack is no visit or none is active. */
+	PackVisit openVisit() throws IOException {
+		StateSnapshot current = snapshot();
+		PackVisit visit = current.visit();
+		return visit != null && current.activeMatches(visit.modpackId()) ? visit : null;
+	}
+
+	/**
+	 * Notes that the commit about to run activates {@code modpackId} for a visit. A visit that is still open passes on
+	 * what it would have returned to; joining that very pack is no visit, it is the way back.
+	 */
+	boolean noteVisit(String modpackId) throws IOException {
+		PackVisit open = openVisit();
+		ActivePointerView active = activePointer();
+		PackVisit next;
+		if (open != null) {
+			if (open.previousModpackId().equals(modpackId)) return false;
+			next = new PackVisit(
+					modpackId, open.previousModpackId(), open.previousContentToken(), open.previousDetached());
+		} else {
+			next = PackVisit.from(active, modpackId);
+		}
+		mutate(state -> {
+			state.visit = next;
+			return null;
+		});
+		return true;
+	}
+
+	/** Forgets the visit note; the pack that is active stays. */
+	void forgetVisit() throws IOException {
+		if (snapshot().visit() == null) return;
+		mutate(state -> {
+			state.visit = null;
+			return null;
+		});
+	}
+
+	/**
+	 * Reads the active pack pointer directly for pre-preload loader gates, falling back to legacy active-state.json before
+	 * first migration. A visited pack reads as none: the boot ends its visit before the game loads.
+	 */
 	static ClientStorageJsons.ClientGenerationStateFields readActiveForBootGate(Path gameDirectory) throws IOException {
 		Path stateFile = gameDirectory.resolve(StoragePaths.CLIENT_STATE_FILE).normalize();
 		if (Files.exists(stateFile, LinkOption.NOFOLLOW_LINKS)) {
 			ClientStorageJsons.ClientStateFields state = stateDocument(stateFile, Durable.Options.defaults())
 					.readUnlocked()
 					.orElse(null);
-			return state == null ? null : state.active;
+			if (state == null || state.active == null) return null;
+			boolean visited = state.visit != null && state.active.modpackId.equals(state.visit.modpackId);
+			return visited ? null : state.active;
 		}
 		Path legacy = gameDirectory.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE).normalize();
 		return Durable
@@ -360,7 +403,9 @@ public final class ClientStateFiles {
 			overlays.put(pack.getKey(), List.copyOf(rows));
 		}
 		ActiveState active = fields.active == null ? null : activeStateFromLegacy(fields.active);
-		return new StateSnapshot(revision, active, selections, relayed, fields.pendingInstall, overlays, fields.merges);
+		return new StateSnapshot(
+				revision, active, selections, relayed, fields.pendingInstall, overlays, fields.merges,
+				visit(fields.visit));
 	}
 
 	private static MutableClientState mutableFromSnapshot(StateSnapshot snapshot) {
@@ -374,6 +419,7 @@ public final class ClientStateFiles {
 		for (var pack : snapshot.merges().entrySet()) {
 			mutable.merges.put(pack.getKey(), new TreeMap<>(pack.getValue()));
 		}
+		mutable.visit = snapshot.visit();
 		ActiveState active = snapshot.active();
 		if (active != null) {
 			ActivePointerView pointer = active.pointer();
@@ -424,6 +470,7 @@ public final class ClientStateFiles {
 			fields.overlays.put(pack.getKey(), rows);
 		}
 		fields.merges = state.merges.isEmpty() ? null : state.merges;
+		fields.visit = fields(state.visit);
 		return fields;
 	}
 
@@ -508,7 +555,7 @@ public final class ClientStateFiles {
 	private static boolean isEmptyState(MutableClientState state) {
 		return state.active == null && state.selections.isEmpty() && state.relayedPacks.isEmpty()
 				&& (state.pendingInstall == null || state.pendingInstall.isBlank()) && state.overlays.isEmpty()
-				&& state.merges.isEmpty();
+				&& state.merges.isEmpty() && state.visit == null;
 	}
 
 	static ClientStorageJsons.ClientStateFields validatedState(ClientStorageJsons.ClientStateFields state) {
@@ -542,7 +589,25 @@ public final class ClientStateFiles {
 				}
 			}
 		}
+		visit(state.visit);
 		return state;
+	}
+
+	private static PackVisit visit(ClientStorageJsons.VisitFields fields) {
+		return fields == null ? null
+				: new PackVisit(
+						fields.modpackId, fields.previousModpackId, fields.previousContentToken,
+						fields.previousDetached);
+	}
+
+	private static ClientStorageJsons.VisitFields fields(PackVisit visit) {
+		if (visit == null) return null;
+		ClientStorageJsons.VisitFields fields = new ClientStorageJsons.VisitFields();
+		fields.modpackId = visit.modpackId();
+		fields.previousModpackId = visit.previousModpackId();
+		fields.previousContentToken = visit.previousContentToken();
+		fields.previousDetached = visit.previousDetached();
+		return fields;
 	}
 
 	/** The one parse of a stored overlay row; unusable content fails this boot in place so an edit never silently vanishes. */
@@ -623,6 +688,7 @@ public final class ClientStateFiles {
 			fields.overlays.put(pack.getKey(), pack.getValue().stream().map(ClientStateFiles::fields).toList());
 		}
 		fields.merges = snapshot.merges().isEmpty() ? null : snapshot.merges();
+		fields.visit = fields(snapshot.visit());
 		return fields;
 	}
 

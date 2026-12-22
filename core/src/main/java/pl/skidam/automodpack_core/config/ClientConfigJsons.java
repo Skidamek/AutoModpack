@@ -12,6 +12,8 @@ public class ClientConfigJsons {
 	public static class ClientConfigFieldsV3 {
 		@SerializedName("update-selected-modpack-on-launch")
 		public boolean updateSelectedModpackOnLaunch = true;
+		@SerializedName("load-packs-only-on-their-server")
+		public boolean loadPacksOnlyOnTheirServer = false;
 		@SerializedName("self-updater")
 		public boolean selfUpdater = false;
 		@SerializedName("sync-automodpack-version")
@@ -33,6 +35,7 @@ public class ClientConfigJsons {
 
 		public ClientConfigFieldsV3(ClientConfigFieldsV3 source) {
 			this.updateSelectedModpackOnLaunch = source.updateSelectedModpackOnLaunch;
+			this.loadPacksOnlyOnTheirServer = source.loadPacksOnlyOnTheirServer;
 			this.selfUpdater = source.selfUpdater;
 			this.syncAutoModpackVersion = source.syncAutoModpackVersion;
 			this.syncVersions = source.syncVersions;

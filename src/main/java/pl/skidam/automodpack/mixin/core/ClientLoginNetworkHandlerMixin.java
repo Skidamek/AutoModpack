@@ -37,6 +37,7 @@ import pl.skidam.automodpack.client.ClientOptionsReload;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack.networking.client.ClientLoginNetworkAddon;
 import pl.skidam.automodpack.networking.client.JoinListener;
+import pl.skidam.automodpack.networking.client.JoinedConnection;
 import pl.skidam.automodpack.networking.packet.CrossVersionProbe;
 import pl.skidam.automodpack.networking.packet.JoinAdapter;
 
@@ -58,6 +59,7 @@ public class ClientLoginNetworkHandlerMixin implements JoinListener {
 	@Inject(method = "<init>", at = @At("RETURN"))
 	private void initAddon(CallbackInfo ci) {
 		ClientOptionsReload.loginStarted();
+		((JoinedConnection) this.connection).automodpack$joining();
 		this.autoModpack$addon = new ClientLoginNetworkAddon((ClientHandshakePacketListenerImpl) (Object) this, this.minecraft);
 	}
 

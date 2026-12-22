@@ -18,6 +18,7 @@ import net.minecraft.client.Minecraft;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen;
 import pl.skidam.automodpack.client.ui.screen.DownloadScreen;
+import pl.skidam.automodpack.client.ui.screen.LeavingScreen;
 import pl.skidam.automodpack.client.ui.screen.ManualDownloadScreen;
 import pl.skidam.automodpack.client.ui.screen.WorldModpackWarningScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -169,6 +170,9 @@ final class AutoTestScreens {
 		f.put(
 				"download.progress",
 				() -> ScreenImpl.setScreen(new DownloadScreen(new FakeDownload(), "Skyward SMP", () -> {})));
+		f.put(
+				"leaving",
+				() -> ScreenImpl.setScreen(new LeavingScreen(ScreenImpl.currentScreen(), "Skyward SMP", () -> true)));
 		f.put("download.waiting", ScreenManager::waiting);
 		f.put("manualDownload", () -> manualDownload(new FakeManualDownload(3, 1, true)));
 		f.put("manualDownload.many", () -> manualDownload(new FakeManualDownload(24, 5, true)));

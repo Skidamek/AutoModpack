@@ -83,12 +83,19 @@ public final class ClientSettingsScreen extends WorkspaceScreen {
 	}
 
 	private List<SettingRow> buildRows() {
-		List<SettingRow> rows = new ArrayList<>(9);
+		List<SettingRow> rows = new ArrayList<>(10);
 		rows.add(
 				toggleRow(
 						"updateOnLaunch", () -> config.updateSelectedModpackOnLaunch,
 						DEFAULTS.updateSelectedModpackOnLaunch, value -> update(c -> {
 							c.updateSelectedModpackOnLaunch = value;
+							return c;
+						}), null));
+		rows.add(
+				toggleRow(
+						"loadPacksOnlyOnTheirServer", () -> config.loadPacksOnlyOnTheirServer,
+						DEFAULTS.loadPacksOnlyOnTheirServer, value -> update(c -> {
+							c.loadPacksOnlyOnTheirServer = value;
 							return c;
 						}), null));
 		rows.add(toggleRow("syncVersions", () -> config.syncVersions, DEFAULTS.syncVersions, value -> update(c -> {

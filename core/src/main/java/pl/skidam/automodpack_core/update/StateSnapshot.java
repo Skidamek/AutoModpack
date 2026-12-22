@@ -20,10 +20,11 @@ long revision,
 		Set<String> relayedPacks,
 		String pendingInstall,
 		Map<String, List<ClientOverlaySnapshot.Row>> overlays,
-		Map<String, Map<String, MergeReceipt>> merges) {
+		Map<String, Map<String, MergeReceipt>> merges,
+		PackVisit visit) {
 	public StateSnapshot(long revision, ActiveState active, Map<String, SelectionIntent> selections,
 			Set<String> relayedPacks, String pendingInstall, Map<String, List<ClientOverlaySnapshot.Row>> overlays) {
-		this(revision, active, selections, relayedPacks, pendingInstall, overlays, Map.of());
+		this(revision, active, selections, relayedPacks, pendingInstall, overlays, Map.of(), null);
 	}
 
 	public StateSnapshot {

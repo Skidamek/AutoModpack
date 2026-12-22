@@ -24,7 +24,8 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
  * The one decision of how much local history stays: which snapshots, which versions of each pack, and which packs at
  * all. Auto-prune and Clean up differ only in which snapshots they keep, and the Clean up preview
  * measures the same decision {@link #apply} carries out, so a button frees what it says. Whatever is trimmed, the
- * active version, every version a kept snapshot names and the player's files the pack replaced stay. Deciding and
+ * active version, every version a kept snapshot names, the version a visit returns to and the player's files the pack
+ * replaced stay. Deciding and
  * applying both belong under one hold of the mutation lock.
  */
 final class HistoryTrim {
@@ -44,6 +45,11 @@ final class HistoryTrim {
 			InstanceTree.LiveIdentity identity = snapshot.tree().identity();
 			if (identity.activeModpackId().isEmpty()) continue;
 			named.computeIfAbsent(identity.activeModpackId(), ignored -> new HashSet<>()).add(identity.contentToken());
+		}
+		PackVisit visit = storage.openVisit();
+		if (visit != null && visit.hasPrevious()) {
+			named.computeIfAbsent(visit.previousModpackId(), ignored -> new HashSet<>())
+					.add(visit.previousContentToken());
 		}
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		Set<String> dropped = new HashSet<>();

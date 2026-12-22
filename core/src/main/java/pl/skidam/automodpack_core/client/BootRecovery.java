@@ -36,7 +36,7 @@ import pl.skidam.automodpack_core.update.UpdateTransaction;
 
 /**
  * The client boot ordering: load the config, settle the last session's in-game writes, recover the pending update
- * transaction, and import a bootstrap install, in that order, once, before any update work runs. Preload is its thin
+ * transaction, end a visit the last session left open, and import a bootstrap install, in that order, once, before any update work runs. Preload is its thin
  * loader adapter; the deferred-transaction policy itself lives in {@link UpdateRecovery}.
  */
 public final class BootRecovery {
@@ -67,6 +67,7 @@ public final class BootRecovery {
 		// Before the replay and its rebuild reconcile: a stale launched copy the game wrote back must not read as an edit.
 		InGameSession.settle(storage);
 		recoverPendingTransaction();
+		if (!bootAsIs) PackVisits.endAtLaunch(storage, modpackLoader);
 		relaunchIfScannedProjectionMoved();
 		recordOwnMods();
 		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {

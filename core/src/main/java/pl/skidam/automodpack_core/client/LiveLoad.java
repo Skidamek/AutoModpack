@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
  * One mod change carried into the running game by a {@link LiveModService}. It is planned before the commit, while the
@@ -44,12 +45,14 @@ import pl.skidam.automodpack_core.update.UpdatePlan;
 final class LiveLoad {
 	private static final Logger LOGGER = LogManager.getLogger(LiveLoad.class);
 	/** Not part of this change: no service, or the plan changes no pack mod without a relaunch. */
-	static final LiveLoad NONE = new LiveLoad(null, List.of(), List.of(), Set.of(), false, false, "");
+	static final LiveLoad NONE = new LiveLoad(null, List.of(), List.of(), Set.of(), false, false, false, "");
 
 	private final LiveModService.Plan plan;
 	private final List<RunningMods.Jar> after;
 	private final List<RunningMods.Jar> turnedOff;
 	private final Set<String> handledPaths;
+	/** Whether mods go in, not only out; the wait screen says which. */
+	private final boolean arriving;
 	private final boolean alreadyLoaded;
 	private final boolean promptDeclined;
 	/** Why the service did not take the change, in Hotwire's own words; empty for our own refusals, which only log. */
@@ -59,18 +62,20 @@ final class LiveLoad {
 	private boolean attempted;
 
 	private LiveLoad(LiveModService.Plan plan, List<RunningMods.Jar> after, List<RunningMods.Jar> turnedOff,
-			Set<String> handledPaths, boolean alreadyLoaded, boolean promptDeclined, String hotwireSays) {
+			Set<String> handledPaths, boolean arriving, boolean alreadyLoaded, boolean promptDeclined,
+			String hotwireSays) {
 		this.plan = plan;
 		this.after = List.copyOf(after);
 		this.turnedOff = List.copyOf(turnedOff);
 		this.handledPaths = Set.copyOf(handledPaths);
+		this.arriving = arriving;
 		this.alreadyLoaded = alreadyLoaded;
 		this.promptDeclined = promptDeclined;
 		this.hotwireSays = hotwireSays == null ? "" : hotwireSays;
 	}
 
 	private static LiveLoad refused(boolean promptDeclined, String hotwireSays) {
-		LiveLoad load = new LiveLoad(null, List.of(), List.of(), Set.of(), false, promptDeclined, hotwireSays);
+		LiveLoad load = new LiveLoad(null, List.of(), List.of(), Set.of(), false, false, promptDeclined, hotwireSays);
 		load.refused = true;
 		return load;
 	}
@@ -101,7 +106,9 @@ final class LiveLoad {
 		if (plan == null || attempted) return false;
 		attempted = true;
 		try {
+			WorkStatus.phase(arriving ? WorkStatus.Phase.LOADING_MODS : WorkStatus.Phase.UNLOADING_MODS);
 			LiveModService.Result result = plan.accept();
+			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			LOGGER.info(
 					"Hotwire {} the modpack's mods: {}", result.loaded() ? "loaded" : "did not load all of",
 					result.message());
@@ -199,7 +206,7 @@ final class LiveLoad {
 		}
 		if (change.empty()) {
 			LOGGER.info("The game already runs the mods this change leaves on disk");
-			return new LiveLoad(null, change.after(), List.of(), change.handledPaths(), true, false, "");
+			return new LiveLoad(null, change.after(), List.of(), change.handledPaths(), false, true, false, "");
 		}
 		LOGGER.info(
 				"Planning the live load of {} jars, turning off {} and back on {}", change.jars().size(), change.off(),
@@ -220,7 +227,9 @@ final class LiveLoad {
 				LOGGER.info("Hotwire cannot load this change live: {}", made.refusal());
 				return refused(false, made.refusal());
 			}
-			return new LiveLoad(made, change.after(), change.leaving(), change.handledPaths(), false, false, "");
+			return new LiveLoad(
+					made, change.after(), change.leaving(), change.handledPaths(),
+					!change.jars().isEmpty() || !change.on().isEmpty(), false, false, "");
 		} catch (RuntimeException | LinkageError e) {
 			LOGGER.warn("Hotwire could not plan the live load", e);
 			return refused(false, "");

@@ -554,6 +554,21 @@ public final class ClientStorage {
 		return stateFiles.activePointer();
 	}
 
+	/** The note of the active pack's visit, or null when the active pack is no visit. */
+	public PackVisit openVisit() throws IOException {
+		return stateFiles.openVisit();
+	}
+
+	/** Notes the visit the next commit starts; false when {@code modpackId} is where the open visit returns to anyway. */
+	public boolean noteVisit(String modpackId) throws IOException {
+		return stateFiles.noteVisit(modpackId);
+	}
+
+	/** Forgets the visit note, so the active pack stays however the player leaves its server. */
+	public void forgetVisit() throws IOException {
+		stateFiles.forgetVisit();
+	}
+
 	public ActiveState activeState() throws IOException {
 		return stateFiles.activeState();
 	}

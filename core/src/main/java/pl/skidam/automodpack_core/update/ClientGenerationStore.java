@@ -368,6 +368,12 @@ public final class ClientGenerationStore {
 		return GenerationHistory.load(storage, modpackId).document(entry);
 	}
 
+	/** The document of exactly this version when this computer still has it. */
+	public Optional<PackDocument> keptDocument(String modpackId, String contentToken) throws IOException {
+		Optional<JournalEntry> entry = mirror.findMirrorEntry(ModpackId.requireValid(modpackId), contentToken);
+		return entry.isEmpty() ? Optional.empty() : Optional.of(document(modpackId, entry.get()));
+	}
+
 	/**
 	 * What restoring one older generation applies: that generation under the selection the player keeps for the pack,
 	 * so groups the player never picked are neither restored nor needed on this computer.

@@ -91,6 +91,7 @@ public class ModpackUpdater extends PackSession {
 		executor().execute(() -> {
 			ModpackUpdater updater = null;
 			try {
+				PackVisits.awaitLeave();
 				updater = new ModpackUpdater(storage, modpackLoader, target.get(), source);
 				flow.run(updater);
 			} catch (Exception e) {

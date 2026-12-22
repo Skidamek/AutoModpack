@@ -15,9 +15,11 @@ import dev.moon.hotwire.api.ChangePlan;
 import dev.moon.hotwire.api.ChangeRequest;
 import dev.moon.hotwire.api.HotwireApi;
 import dev.moon.hotwire.api.Reason;
+import dev.moon.hotwire.api.SwitchProgress;
 import dev.moon.hotwire.api.SwitchResult;
 
 import pl.skidam.automodpack_core.loader.LiveModService;
+import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
  * {@link LiveModService} over Hotwire's public API. Only {@link HotwireLookup} loads this class, after it found the API,
@@ -30,6 +32,7 @@ public final class HotwireApiService implements LiveModService {
 	// Tripwire, not a measurement: Hotwire's futures always complete, so only a stuck Hotwire reaches this; a plan reads
 	// and copies every jar it is given, and a switch waits on the game thread between frames.
 	private static final long ANSWER_MINUTES = 10;
+	private static final long PROGRESS_MILLIS = 50;
 
 	private final HotwireApi api;
 	private final BooleanSupplier onGameThread;
@@ -102,7 +105,7 @@ public final class HotwireApiService implements LiveModService {
 
 			@Override
 			public Result accept() {
-				SwitchResult result = await(plan.accept());
+				SwitchResult result = awaitCounting(plan.accept(), jars.size());
 				boolean loaded = result.kind() == SwitchResult.Kind.DONE && result.reason() == Reason.NONE
 						&& result.atNextStart().isEmpty();
 				return new Result(loaded, result.message());
@@ -134,6 +137,33 @@ public final class HotwireApiService implements LiveModService {
 		return joined.toString();
 	}
 
+	/** Waits for a change and counts the arriving jars for the wait screen: Hotwire names each one while it loads it. */
+	private SwitchResult awaitCounting(CompletableFuture<SwitchResult> change, int jars) {
+		if (jars == 0) return await(change);
+		int started = 0;
+		String last = "";
+		WorkStatus.progress(0, jars);
+		long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(ANSWER_MINUTES);
+		while (!change.isDone()) {
+			if (System.nanoTime() - deadline > 0) throw unanswered(null);
+			SwitchProgress now = api.getProgress();
+			String subject = now == null || now.subject() == null ? "" : now.subject();
+			if (!subject.isEmpty() && !subject.equals(last)) {
+				last = subject;
+				started = Math.min(started + 1, jars);
+				WorkStatus.progress(started - 1, jars);
+			}
+			try {
+				change.get(PROGRESS_MILLIS, TimeUnit.MILLISECONDS);
+			} catch (TimeoutException running) {
+				continue;
+			} catch (InterruptedException | ExecutionException ended) {
+				break;
+			}
+		}
+		return await(change);
+	}
+
 	private static <T> T await(CompletableFuture<T> future) {
 		try {
 			return future.get(ANSWER_MINUTES, TimeUnit.MINUTES);
@@ -143,7 +173,11 @@ public final class HotwireApiService implements LiveModService {
 		} catch (ExecutionException e) {
 			throw new IllegalStateException("Hotwire failed", e.getCause());
 		} catch (TimeoutException e) {
-			throw new IllegalStateException("Hotwire did not answer within " + ANSWER_MINUTES + " minutes", e);
+			throw unanswered(e);
 		}
+	}
+
+	private static IllegalStateException unanswered(TimeoutException e) {
+		return new IllegalStateException("Hotwire did not answer within " + ANSWER_MINUTES + " minutes", e);
 	}
 }

@@ -1,0 +1,541 @@
+package pl.skidam.automodpack_core.client;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.loader.LiveModService;
+import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.screen.Changelogs;
+import pl.skidam.automodpack_core.screen.LiveLoadStatus;
+import pl.skidam.automodpack_core.screen.PreviewPayload;
+import pl.skidam.automodpack_core.screen.Prompt;
+import pl.skidam.automodpack_core.screen.ReviewPayload;
+import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.ScreenService;
+import pl.skidam.automodpack_core.screen.UpdateType;
+import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.ProjectionAvailability;
+import pl.skidam.automodpack_core.update.ProjectionOwnership;
+import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.utils.HashUtils;
+
+/** A pack loaded only while the player is on its server, through the real join, commit, leave and boot. */
+class PackVisitTest {
+	private static final String SERVER_PACK = "visited";
+	private static final String OTHER_PACK = "another";
+	private static final String OWN_PACK = "ownpack";
+	private static final String CONFIG = "config/shared.toml";
+
+	@TempDir
+	Path temporaryDirectory;
+
+	private Environment previousEnvironment;
+	private ClientScenario client;
+	private ClientStorage storage;
+	private Screens screens;
+	private LiveMods live;
+
+	@BeforeEach
+	void setUp() throws Exception {
+		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
+		if (LoaderServices.modpackLoaderOrNull() == null) {
+			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		}
+		client = ClientScenario.open(temporaryDirectory.resolve("world"));
+		storage = client.storage;
+		loadPacksOnlyOnTheirServer(true);
+		screens = new Screens();
+		ScreenManager.install(screens);
+		live = new LiveMods();
+		LoaderServices.installLiveMods(live);
+		LoaderServices.setLiveReloaders(List.of());
+		SessionUpdateState.reset();
+		SessionNotices.reset();
+		RunningMods.reset();
+		RunningMods.booted(List.of());
+		PackVisits.reset();
+	}
+
+	@AfterEach
+	void tearDown() throws Exception {
+		ClientScenario.awaitSessions();
+		ScreenManager.install(new ScreenService() {
+		});
+		LoaderServices.installLiveMods(null);
+		RunningMods.reset();
+		PackVisits.reset();
+		SessionNotices.reset();
+		TestEnvironment.restore(previousEnvironment);
+	}
+
+	@Test
+	void theGameIsAsItWasOnceThePlayerLeaves() throws Exception {
+		client.write(CONFIG, "mine").write("options.txt", "fov:1.0\n");
+		Map<String, String> before = client.tree();
+
+		assertEquals(JoinOutcome.CONTINUE, join(pack(SERVER_PACK, "theirs", null, "zoomify")));
+
+		assertEquals("theirs", client.read(CONFIG));
+		assertEquals(1, live.jars.size());
+		assertFalse(screens.restart, "the player goes straight into the world");
+		assertFalse(SessionUpdateState.hasAppliedContentNotLoaded());
+		client.write("screenshots/base.txt", "taken there");
+		client.write("config/added.toml", "added there");
+
+		leave();
+
+		Map<String, String> after = new TreeMap<>(before);
+		after.put("screenshots/base.txt", "taken there");
+		after.put("config/added.toml", "added there");
+		assertEquals(after, client.tree());
+		assertEquals(List.of("zoomify"), live.off);
+		assertNull(storage.activePointer());
+		assertNull(storage.openVisit());
+		assertFalse(screens.restart || screens.completed, "leaving takes no screen");
+	}
+
+	@Test
+	void theExactVersionThatWasActiveBeforeComesBack() throws Exception {
+		SelectedModpackTarget old = install(pack(OWN_PACK, "own 1", null, "jade"));
+		pack(OWN_PACK, "own 2", old, "jade");
+		assertEquals(JoinOutcome.CONTINUE, join(pack(SERVER_PACK, "theirs", null, "zoomify")));
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+
+		leave();
+
+		assertEquals(OWN_PACK, storage.activeModpackId());
+		assertEquals(old.document().contentToken(), storage.activePointer().contentToken());
+		assertEquals("own 1", client.read(CONFIG));
+		assertFalse(storage.isDetached(OWN_PACK));
+	}
+
+	@Test
+	void aPackThatDidNotFollowItsServerComesBackThatWay() throws Exception {
+		install(pack(OWN_PACK, "own", null, "jade"));
+		new ProjectionOwnership(storage).declareDetached(OWN_PACK);
+
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+		assertFalse(storage.isDetached(SERVER_PACK));
+		leave();
+
+		assertTrue(storage.isDetached(OWN_PACK));
+	}
+
+	@Test
+	void comingBackAsksOnlyWhenThePackChanged() throws Exception {
+		SelectedModpackTarget first = pack(SERVER_PACK, "theirs", null, "zoomify");
+		join(first);
+		leave();
+		screens.reviews = 0;
+		// The first join acknowledged the test's unlisted jars; this is the stored form of that answer.
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, SERVER_PACK, true);
+
+		assertEquals(JoinOutcome.CONTINUE, join(first));
+		assertEquals(0, screens.reviews, "the same version needs no second review");
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+		leave();
+		assertNull(storage.activePointer());
+
+		assertEquals(JoinOutcome.CONTINUE, join(pack(SERVER_PACK, "theirs, newer", first, "zoomify")));
+		assertEquals(1, screens.reviews);
+	}
+
+	@Test
+	void comingBackFromAnotherPackIsJustAsQuiet() throws Exception {
+		install(pack(OWN_PACK, "own", null, "jade"));
+		SelectedModpackTarget theirs = pack(SERVER_PACK, "theirs", null, "zoomify");
+		join(theirs);
+		leave();
+		screens.reviews = 0;
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, SERVER_PACK, true);
+
+		assertEquals(JoinOutcome.CONTINUE, join(theirs));
+		assertEquals(0, screens.reviews);
+		leave();
+		assertEquals(OWN_PACK, storage.activeModpackId());
+	}
+
+	@Test
+	void anUntrustedJarIsAskedAboutAgain() throws Exception {
+		SelectedModpackTarget theirs = pack(SERVER_PACK, "theirs", null, "zoomify");
+		join(theirs);
+		leave();
+		screens.reviews = 0;
+
+		join(theirs);
+
+		assertEquals(1, screens.reviews);
+	}
+
+	@Test
+	void aRefusedLoadIsTodaysRestartAndNoVisit() throws Exception {
+		live.refusal = "Zoomify adds blocks.";
+
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, join(pack(SERVER_PACK, "theirs", null, "zoomify")));
+
+		assertTrue(screens.restart);
+		assertNull(storage.openVisit());
+		leave();
+		assertEquals(SERVER_PACK, storage.activeModpackId(), "the restart starts into the pack");
+	}
+
+	@Test
+	void aLoadThatFailsHalfWayIsNoVisit() throws Exception {
+		live.breaks = true;
+
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, join(pack(SERVER_PACK, "theirs", null, "zoomify")));
+
+		assertTrue(screens.restart);
+		assertNull(storage.openVisit());
+	}
+
+	@Test
+	void aPackTheGameCannotUnloadStaysWholeUntilTheNextLaunch() throws Exception {
+		client.write(CONFIG, "mine");
+		Map<String, String> before = client.tree();
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+		Map<String, String> during = client.tree();
+		live.refusal = "Zoomify adds blocks.";
+
+		leave();
+
+		assertEquals(during, client.tree(), "all or nothing");
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+		assertEquals("automodpack.visit.stays.title", SessionNotices.take().get(0).title());
+
+		assertNull(
+				ProjectionAvailability.loadableModsDirectory(storage.gameDirectory(), "1.20.1", "fabric"),
+				"a loader that scans before preload is not handed the pack that is about to go");
+		launch();
+		assertEquals(before, client.tree());
+		assertNull(storage.activePointer());
+		assertNull(storage.openVisit());
+	}
+
+	@Test
+	void theNextLaunchBringsBackThePackThatWasActive() throws Exception {
+		install(pack(OWN_PACK, "own", null, "jade"));
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+
+		launch();
+
+		assertEquals(OWN_PACK, storage.activeModpackId());
+		assertEquals("own", client.read(CONFIG));
+		assertTrue(Files.isRegularFile(storage.activePath("mods/jade.jar")));
+	}
+
+	@Test
+	void aVisitToAnotherServerStillLeadsHome() throws Exception {
+		install(pack(OWN_PACK, "own", null, "jade"));
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+		live.refusal = "Zoomify adds blocks.";
+		leave();
+		live.refusal = "";
+
+		join(pack(OTHER_PACK, "others", null, "sodium"));
+		assertEquals(OTHER_PACK, storage.activeModpackId());
+		leave();
+
+		assertEquals(OWN_PACK, storage.activeModpackId());
+	}
+
+	@Test
+	void aJoinCutShortKeepsThePackForTheNextTry() throws Exception {
+		CompletableFuture<JoinOutcome> stillJoining = new CompletableFuture<>();
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+		PackVisits.join(() -> stillJoining);
+
+		leave();
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+
+		stillJoining.complete(JoinOutcome.CONTINUE);
+		leave();
+		assertNull(storage.activePointer());
+	}
+
+	@Test
+	void switchingPacksByHandEndsTheVisit() throws Exception {
+		SelectedModpackTarget own = install(pack(OWN_PACK, "own", null, "jade"));
+		SelectedModpackTarget theirs = pack(SERVER_PACK, "theirs", null, "zoomify");
+		join(theirs);
+
+		install(own);
+		leave();
+		assertEquals(OWN_PACK, storage.activeModpackId());
+
+		install(theirs);
+		leave();
+		assertEquals(SERVER_PACK, storage.activeModpackId(), "the player chose it, so it stays");
+	}
+
+	@Test
+	void turningTheSettingOffKeepsThePack() throws Exception {
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+		loadPacksOnlyOnTheirServer(false);
+
+		leave();
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+		loadPacksOnlyOnTheirServer(true);
+		leave();
+		assertEquals(SERVER_PACK, storage.activeModpackId(), "the pack is the player's active one now");
+	}
+
+	@Test
+	void withoutTheSettingAJoinIsAsBefore() throws Exception {
+		loadPacksOnlyOnTheirServer(false);
+
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+		leave();
+
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+	}
+
+	@Test
+	void cleaningUpDuringAVisitKeepsTheWayBack() throws Exception {
+		client.write(CONFIG, "mine");
+		SelectedModpackTarget old = install(pack(OWN_PACK, "own 1", null, "jade"));
+		for (int version = 2; version < 9; version++) old = pack(OWN_PACK, "own " + version, old, "jade");
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+
+		StateHistory.cleanUp(storage);
+		leave();
+
+		assertEquals(OWN_PACK, storage.activeModpackId());
+		assertEquals("own 1", client.read(CONFIG));
+		client.deactivate();
+		assertEquals("mine", client.read(CONFIG));
+	}
+
+	@Test
+	void aPreviousPackThePlayerRemovedMeanwhileLeavesNone() throws Exception {
+		client.write(CONFIG, "mine");
+		install(pack(OWN_PACK, "own", null, "jade"));
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+		storage.selections().remove(OWN_PACK);
+
+		leave();
+
+		assertNull(storage.activePointer());
+		assertEquals("mine", client.read(CONFIG));
+	}
+
+	/** Joins the pack's server as the login does, saying yes to whatever the player is asked. */
+	private JoinOutcome join(SelectedModpackTarget target) throws Exception {
+		screens.clear();
+		AtomicBoolean disconnected = new AtomicBoolean();
+		SelectionIntent prior = storage.selections().get(target.manifest().modpackId()).orElse(null);
+		SelectedModpackTarget resolved = SelectedModpackTarget
+				.prepare(target.document(), prior, target.selection().intent(), ClientPlatform.current());
+		CompletableFuture<JoinOutcome> join = PackVisits.join(
+				() -> new ModpackUpdater(
+						storage, client.loader, resolved, PackSession.Source.live(connection(), offline()))
+						.processJoinUpdate(() -> disconnected.set(true)));
+		JoinOutcome outcome = join.get(30, TimeUnit.SECONDS);
+		ClientScenario.awaitSessions();
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertEquals(outcome != JoinOutcome.CONTINUE, disconnected.get());
+		return outcome;
+	}
+
+	/** Closes the connection and waits for whatever that starts. */
+	private void leave() throws Exception {
+		screens.clear();
+		live.off = List.of();
+		PackVisits.left(CompletableFuture.completedFuture(null), () -> storage, client.loader, () -> {});
+		PackVisits.awaitLeave();
+		ClientScenario.awaitSessions();
+		assertNull(screens.failure, String.valueOf(screens.failure));
+	}
+
+	private void launch() throws Exception {
+		RunningMods.reset();
+		new BootRecovery(storage, client.loader).recover();
+	}
+
+	private SelectedModpackTarget install(SelectedModpackTarget target) throws Exception {
+		try (ModpackApply apply = ModpackApply.open(target, storage, null, null, null, false, client.loader)) {
+			apply.apply(
+					apply.consent(
+							apply.planUpdate(null, ExistingMods.NONE, false, false), ModpackApply.Consent.APPROVE));
+		}
+		return target;
+	}
+
+	private void loadPacksOnlyOnTheirServer(boolean on) {
+		if (storage.clientConfig().current() == null) storage.clientConfig().adopt(new ClientConfigFieldsV3());
+		storage.clientConfig().commit(current -> {
+			ClientConfigFieldsV3 next = new ClientConfigFieldsV3(current);
+			next.loadPacksOnlyOnTheirServer = on;
+			return next;
+		});
+	}
+
+	/** One version of a pack with one config and one mod. */
+	private SelectedModpackTarget pack(String modpackId, String config, SelectedModpackTarget parent, String modId)
+			throws Exception {
+		Map<String, byte[]> contents = new LinkedHashMap<>();
+		contents.put(CONFIG, config.getBytes(StandardCharsets.UTF_8));
+		contents.put("mods/" + modId + ".jar", modJar(modId));
+		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		group.selection = GroupSelectionMode.REQUIRED;
+		group.files = new LinkedHashMap<>();
+		for (Map.Entry<String, byte[]> file : contents.entrySet()) {
+			String sha1 = HashUtils.sha1(file.getValue());
+			ClientObjectStore.storeObject(storage, sha1, file.getValue());
+			group.files.put(
+					file.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(file.getValue().length), false, sha1, "0"));
+		}
+		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
+		fields.modpackId = modpackId;
+		fields.modpackName = modpackId;
+		fields.loader = "fabric";
+		fields.loaderVersion = "0.16.0";
+		fields.mcVersion = "1.20.1";
+		fields.groups = Map.of("main", group);
+		GroupManifest manifest = GroupManifestValidator.validate(fields);
+		PackDocument document = parent == null ? TestPacks.document(manifest)
+				: TestPacks.document(
+						manifest, parent.document().ownershipLedger(), parent.document().createdAt().plusSeconds(1));
+		TestPacks.stageGeneration(storage, document);
+		return SelectedModpackTarget.prepare(document, null, SelectionIntent.DEFAULTS, ClientPlatform.current());
+	}
+
+	private static byte[] modJar(String modId) throws Exception {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (JarOutputStream jar = new JarOutputStream(bytes)) {
+			JarEntry entry = new JarEntry("fabric.mod.json");
+			entry.setTime(0);
+			jar.putNextEntry(entry);
+			jar.write(
+					("{\"schemaVersion\":1,\"id\":\"" + modId + "\",\"version\":\"1.0.0\"}")
+							.getBytes(StandardCharsets.UTF_8));
+			jar.closeEntry();
+		}
+		return bytes.toByteArray();
+	}
+
+	private static ConnectionJsons.ConnectionInfo connection() {
+		return new ConnectionJsons.ConnectionInfo(
+				InetSocketAddress.createUnresolved("127.0.0.1", 25565),
+				InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null);
+	}
+
+	/** Every object is in the local store already, so nothing is ever asked over the wire. */
+	private static PackTransport offline() {
+		return (PackTransport) Proxy.newProxyInstance(
+				PackTransport.class.getClassLoader(), new Class<?>[]{PackTransport.class}, (proxy, method, args) -> {
+					if (method.getName().equals("close")) return null;
+					throw new AssertionError("Unexpected transfer: " + method.getName());
+				});
+	}
+
+	/** A live mod service that switches what it is asked to, unless told to refuse or to break. */
+	private static final class LiveMods implements LiveModService {
+		volatile List<String> off = List.of();
+		volatile List<Path> jars = List.of();
+		volatile String refusal = "";
+		volatile boolean breaks;
+
+		@Override
+		public Plan plan(List<String> off, List<String> on, List<Path> jars) {
+			String refused = refusal;
+			return new Plan() {
+				@Override
+				public String refusal() {
+					return refused;
+				}
+
+				@Override
+				public Result accept() {
+					LiveMods.this.off = off;
+					LiveMods.this.jars = jars;
+					return new Result(!breaks, breaks ? "Zoomify threw." : "All done.");
+				}
+			};
+		}
+	}
+
+	/** A player who says yes: the review and the welcome go on by themselves. */
+	private static final class Screens implements ScreenService {
+		volatile int reviews;
+		volatile boolean restart;
+		volatile boolean completed;
+		volatile Throwable failure;
+
+		void clear() {
+			restart = false;
+			completed = false;
+			failure = null;
+		}
+
+		@Override
+		public void welcome(ReviewPayload payload) {
+			reviews++;
+			payload.actions().startConfirmedUpdate().run();
+		}
+
+		@Override
+		public boolean preview(PreviewPayload payload) {
+			reviews++;
+			payload.continueAction().run();
+			return true;
+		}
+
+		@Override
+		public CompletableFuture<String> show(Prompt prompt) {
+			failure = new IllegalStateException("Unexpected prompt " + prompt);
+			return CompletableFuture.completedFuture(prompt.closeAnswer());
+		}
+
+		@Override
+		public void completeWithoutRestart() {
+			completed = true;
+		}
+
+		@Override
+		public void restart(UpdateType type, Changelogs changelogs, LiveLoadStatus status, Runnable onContinue) {
+			restart = true;
+		}
+	}
+}

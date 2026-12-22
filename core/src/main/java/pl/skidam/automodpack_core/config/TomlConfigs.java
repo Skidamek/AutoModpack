@@ -223,6 +223,10 @@ public final class TomlConfigs {
 					"fetch and apply the pack during launch", (c, v) -> c.updateSelectedModpackOnLaunch = v,
 					c -> c.updateSelectedModpackOnLaunch),
 			boolField(
+					CLIENT_DEFAULTS, null, "load-packs-only-on-their-server", NO_LEGACY,
+					"experimental: load a pack when joining its server and unload it when leaving, with a mod that can load mods while the game runs, such as Hotwire",
+					(c, v) -> c.loadPacksOnlyOnTheirServer = v, c -> c.loadPacksOnlyOnTheirServer),
+			boolField(
 					CLIENT_DEFAULTS, null, "self-updater", camel("selfUpdater"), null, (c, v) -> c.selfUpdater = v,
 					c -> c.selfUpdater),
 			boolField(

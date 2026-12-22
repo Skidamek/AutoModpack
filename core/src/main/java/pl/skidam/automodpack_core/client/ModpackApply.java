@@ -177,6 +177,7 @@ public final class ModpackApply implements AutoCloseable {
 	private final ApplyPlan plans;
 	private final String storedModpackId;
 	private final boolean storedMayAskUser;
+	private final boolean fromServer;
 	private final String waitingMusicSha1;
 	private final PlatformCache platformCache;
 	private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -202,6 +203,7 @@ public final class ModpackApply implements AutoCloseable {
 			ModpackLoaderService modpackLoader) {
 		this.selectedTarget = selectedTarget;
 		this.connectionInfo = connectionInfo;
+		this.fromServer = connectionInfo != null;
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.transport = transport;
 		this.storedModpackId = storedModpackId;
@@ -254,6 +256,11 @@ public final class ModpackApply implements AutoCloseable {
 	String modpackName() {
 		SelectedModpackTarget target = selectedTarget;
 		return target == null ? "" : target.flatTarget().modpackName;
+	}
+
+	/** Whether a server this client is joining, or is on, asked for this session; the player's own switch never counts. */
+	boolean fromServer() {
+		return fromServer;
 	}
 
 	String joinOrigin() {
@@ -443,6 +450,15 @@ public final class ModpackApply implements AutoCloseable {
 						prepare(
 								target, ExistingMods.NONE, true, true, true, UpdatePreview.Mode.UPDATE, true,
 								InstallKind.INSTALLED, target.flatTarget().modpackName)));
+	}
+
+	/** Plans the way back to a pack that was active before; its files are on this computer, so nothing is asked or shown. */
+	Prepared planReturn() throws Exception {
+		SelectedModpackTarget target = requireTarget();
+		return track(
+				prepare(
+						target, ExistingMods.NONE, false, true, true, UpdatePreview.Mode.UPDATE, true,
+						InstallKind.INSTALLED, target.flatTarget().modpackName));
 	}
 
 	/**

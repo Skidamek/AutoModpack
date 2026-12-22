@@ -12,9 +12,13 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -25,9 +29,11 @@ import dev.moon.hotwire.api.ChangeRequest;
 import dev.moon.hotwire.api.HotwireApi;
 import dev.moon.hotwire.api.OpeningPrompt;
 import dev.moon.hotwire.api.Reason;
+import dev.moon.hotwire.api.SwitchProgress;
 import dev.moon.hotwire.api.SwitchResult;
 
 import pl.skidam.automodpack_core.loader.LiveModService;
+import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
  * The service against Hotwire's real API types, with fakes of its interfaces and no loader or Minecraft. A fake answers
@@ -63,6 +69,30 @@ class HotwireApiServiceTest {
 		assertTrue(hotwire.asked.callerOwnsFiles(), "AutoModpack keeps the files: Hotwire is told it owns none");
 		assertTrue(result.loaded());
 		assertEquals("All done.", result.message());
+	}
+
+	@Test
+	void aLoadCountsTheJarsHotwireNames() throws Exception {
+		CompletableFuture<SwitchResult> loading = new CompletableFuture<>();
+		CountDownLatch thirdNamed = new CountDownLatch(1);
+		Iterator<String> subjects = List.of("sodium", "sodium", "", "lithium", "iris").iterator();
+		hotwire.plan = plan(true, Reason.NONE, List.of());
+		hotwire.loading = loading;
+		hotwire.subject = () -> {
+			if (subjects.hasNext()) return subjects.next();
+			thirdNamed.countDown();
+			return "iris";
+		};
+		LiveModService.Plan made = service()
+				.plan(List.of(), List.of(), List.of(Path.of("a.jar"), Path.of("b.jar"), Path.of("c.jar")));
+
+		CompletableFuture<LiveModService.Result> result = CompletableFuture.supplyAsync(made::accept);
+		assertTrue(thirdNamed.await(10, TimeUnit.SECONDS));
+
+		assertEquals(3, WorkStatus.total());
+		assertEquals(2, WorkStatus.completed(), "Two jars are in and the third is loading");
+		loading.complete(done("All done.", List.of()));
+		assertTrue(result.get(10, TimeUnit.SECONDS).loaded());
 	}
 
 	@Test
@@ -244,7 +274,7 @@ class HotwireApiServiceTest {
 		}
 
 		public CompletableFuture<SwitchResult> accept() {
-			return CompletableFuture.completedFuture(hotwire.result);
+			return hotwire.loading != null ? hotwire.loading : CompletableFuture.completedFuture(hotwire.result);
 		}
 	}
 
@@ -269,6 +299,8 @@ class HotwireApiServiceTest {
 		OpeningPrompt openingPrompt;
 		ChangePlan plan;
 		SwitchResult result;
+		CompletableFuture<SwitchResult> loading;
+		Supplier<String> subject = () -> "";
 		ChangeRequest asked;
 		final AtomicBoolean accepted = new AtomicBoolean();
 
@@ -278,6 +310,10 @@ class HotwireApiServiceTest {
 
 		public ApiStatus getStatus() {
 			return new ApiStatus(status, 0, statusMessage);
+		}
+
+		public SwitchProgress getProgress() {
+			return new SwitchProgress(true, 0, "", 0, 0, subject.get());
 		}
 
 		public CompletableFuture<Void> awaitIdle() {

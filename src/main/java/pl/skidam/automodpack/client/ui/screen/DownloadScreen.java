@@ -10,7 +10,6 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.resources.Identifier;
 
 import pl.skidam.automodpack.client.audio.AudioManager;
 import pl.skidam.automodpack.client.ui.TextColors;
@@ -19,7 +18,6 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedIconButton;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.client.WaitingMusic;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.DownloadView;
@@ -28,14 +26,6 @@ import pl.skidam.automodpack_core.utils.WorkStatus;
 
 public class DownloadScreen extends VersionedScreen {
 	private static final Logger LOGGER = LogManager.getLogger(DownloadScreen.class);
-
-	private static final Identifier PROGRESS_BAR_EMPTY_TEXTURE = Common
-			.id("textures/gui/sprites/progress_background.png");
-	private static final Identifier PROGRESS_BAR_FULL_TEXTURE = Common.id("textures/gui/sprites/green_progress.png");
-	/** Centered over Cancel and reaching the music button's far edge on both sides: 200 + 2 * (4 + 20) = 248, the width of the textures. */
-	private static final int PROGRESS_BAR_WIDTH = ActionAreaLayout.LONE_BUTTON
-			+ 2 * (ActionAreaLayout.SEAM + ActionAreaLayout.BUTTON_HEIGHT);
-	private static final int PROGRESS_BAR_HEIGHT = 5;
 
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private DownloadView download;
@@ -203,15 +193,7 @@ public class DownloadScreen extends VersionedScreen {
 			}
 
 			// The same bar as the work status below, so the screen keeps one bar size through every phase.
-			int barFilledWidth = (int) (PROGRESS_BAR_WIDTH * Math.max(0.0, Math.min(100.0, cachedPercentage)) * 0.01);
-			int barX = this.width / 2 - PROGRESS_BAR_WIDTH / 2;
-			int barY = top + 104;
-			drawTexture(
-					PROGRESS_BAR_EMPTY_TEXTURE, matrices, barX, barY, 0, 0, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT,
-					PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
-			drawTexture(
-					PROGRESS_BAR_FULL_TEXTURE, matrices, barX, barY, 0, 0, Math.min(barFilledWidth, PROGRESS_BAR_WIDTH),
-					PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
+			ProgressBar.draw(matrices, this.width / 2, top + 104, cachedPercentage * 0.01);
 
 			if (!complete) {
 				drawCenteredTextWithShadow(
@@ -260,31 +242,15 @@ public class DownloadScreen extends VersionedScreen {
 				center, titleY + 27, TextColors.WHITE);
 		long total = WorkStatus.total();
 		long completed = WorkStatus.completed();
-		int barX = center - PROGRESS_BAR_WIDTH / 2;
-		int barY = titleY + 54;
-		drawTexture(
-				PROGRESS_BAR_EMPTY_TEXTURE, matrices, barX, barY, 0, 0, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT,
-				PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
 		if (total > 0) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.progress.count", Math.min(completed, total), total)
 							.withStyle(ChatFormatting.GRAY),
 					center, titleY + 40, TextColors.WHITE);
-			int filled = (int) Math.min(PROGRESS_BAR_WIDTH, Math.max(0, PROGRESS_BAR_WIDTH * completed / total));
-			drawTexture(
-					PROGRESS_BAR_FULL_TEXTURE, matrices, barX, barY, 0, 0, filled, PROGRESS_BAR_HEIGHT,
-					PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
+			ProgressBar.draw(matrices, center, titleY + 54, (double) completed / total);
 		} else {
-			// Indeterminate work gets a slow moving segment, never a made-up percentage.
-			int segment = 46;
-			int travel = Math.max(0, PROGRESS_BAR_WIDTH - segment);
-			long cycle = Math.max(1, travel * 2L);
-			long position = (System.currentTimeMillis() / 8) % cycle;
-			int segmentX = barX + (int) (position <= travel ? position : cycle - position);
-			drawTexture(
-					PROGRESS_BAR_FULL_TEXTURE, matrices, segmentX, barY, 0, 0, segment, PROGRESS_BAR_HEIGHT,
-					PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
+			ProgressBar.drawMoving(matrices, center, titleY + 54);
 		}
 	}
 
@@ -310,7 +276,10 @@ public class DownloadScreen extends VersionedScreen {
 	}
 
 	private static boolean commits(WorkStatus.Phase phase) {
-		return phase == WorkStatus.Phase.APPLYING || phase == WorkStatus.Phase.FINISHING;
+		return switch (phase) {
+			case READING, CHECKING, DOWNLOADING, PREPARING -> false;
+			case APPLYING, LOADING_MODS, UNLOADING_MODS, FINISHING -> true;
+		};
 	}
 
 	/** The icon shows the action, so a download that autoplayed music rests on the red X and one that did not rests on the note. */

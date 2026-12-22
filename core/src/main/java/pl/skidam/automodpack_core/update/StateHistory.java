@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -432,6 +433,16 @@ public final class StateHistory {
 		}
 		if (head.modsFolder() && recorded.equals(Set.copyOf(InstanceTree.observeModsFolder(storage)))) return;
 		recordNow(storage);
+	}
+
+	/** The version of {@code modpackId} this instance ran last, or empty when no kept snapshot ran the pack. */
+	public static Optional<String> lastContentToken(ClientStorage storage, String modpackId) throws IOException {
+		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+		for (int index = entries.size() - 1; index >= 0; index--) {
+			InstanceTree.LiveIdentity identity = entries.get(index).tree().identity();
+			if (identity.activeModpackId().equals(modpackId)) return Optional.of(identity.contentToken());
+		}
+		return Optional.empty();
 	}
 
 	private static String activeModpackId(ClientStorage storage) throws IOException {
