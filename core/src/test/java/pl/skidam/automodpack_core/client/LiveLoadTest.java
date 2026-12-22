@@ -196,6 +196,44 @@ class LiveLoadTest {
 		assertEquals("", change.refusal());
 	}
 
+	@Test
+	void aModFollowsTheLibraryItNeedsWhateverTheFileNames() throws IOException {
+		// AmbientSounds 1.21.11 depends on creativecore, whose file name sorts after it.
+		library(ZOOMIFY, "ambientsounds", Set.of("creativecore", "minecraft"));
+		library(NEW_SODIUM, "creativecore", Set.of("minecraft"));
+
+		LiveLoad.ModChange change = change(
+				new FileEdit(Root.PROJECTION, "mods/AmbientSounds.jar", null, content(ZOOMIFY)),
+				new FileEdit(Root.PROJECTION, "mods/CreativeCore.jar", null, content(NEW_SODIUM)));
+
+		assertEquals(List.of(objects.resolve(NEW_SODIUM), objects.resolve(ZOOMIFY)), change.jars());
+	}
+
+	@Test
+	void aModFollowsTheJarThatNestsTheLibraryItNeeds() throws IOException {
+		library(ZOOMIFY, "addon", Set.of("shared-lib"));
+		library(NEW_SODIUM, "main", Set.of(), nested("shared-lib"));
+
+		LiveLoad.ModChange change = change(
+				new FileEdit(Root.PROJECTION, "mods/addon.jar", null, content(ZOOMIFY)),
+				new FileEdit(Root.PROJECTION, "mods/main.jar", null, content(NEW_SODIUM)));
+
+		assertEquals(List.of(objects.resolve(NEW_SODIUM), objects.resolve(ZOOMIFY)), change.jars());
+	}
+
+	@Test
+	void modsThatNeedEachOtherAllStillArrive() throws IOException {
+		library(ZOOMIFY, "a", Set.of("b"));
+		library(NEW_SODIUM, "b", Set.of("a"));
+
+		LiveLoad.ModChange change = change(
+				new FileEdit(Root.PROJECTION, "mods/a.jar", null, content(ZOOMIFY)),
+				new FileEdit(Root.PROJECTION, "mods/b.jar", null, content(NEW_SODIUM)));
+
+		assertEquals(Set.of(objects.resolve(ZOOMIFY), objects.resolve(NEW_SODIUM)), Set.copyOf(change.jars()));
+		assertEquals(2, change.jars().size());
+	}
+
 	private LiveLoad.ModChange change(FileEdit... edits) {
 		return change(null, edits);
 	}
@@ -220,6 +258,19 @@ class LiveLoadTest {
 
 	private static RunningMods.Jar running(String path, String sha1, String id) {
 		return new RunningMods.Jar(path, sha1, id, Set.of(id));
+	}
+
+	private void library(String sha1, String id, Set<String> deps, JarFacts... nested) throws IOException {
+		Files.writeString(objects.resolve(sha1), id);
+		facts.put(
+				sha1,
+				new JarFacts(
+						true, Set.of(id), sha1, "1.0", objects.resolve(sha1), deps, Set.of(nested), id, null, null,
+						Set.of(), Set.of(), List.of()));
+	}
+
+	private static JarFacts nested(String id, JarFacts... deeper) {
+		return new JarFacts(Set.of(id), null, "1.0", null, Set.of(), Set.of(deeper));
 	}
 
 	private void mod(String sha1, String id, Set<String> services) throws IOException {

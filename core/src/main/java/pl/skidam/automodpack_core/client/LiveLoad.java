@@ -5,12 +5,14 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
@@ -294,7 +296,7 @@ final class LiveLoad {
 			if (jar.id() != null) leaving.add(jar.id());
 		}
 		Set<String> arriving = new LinkedHashSet<>();
-		List<Path> jars = new ArrayList<>();
+		List<Arrival> arrivals = new ArrayList<>();
 		for (Map.Entry<String, String> jar : next.entrySet()) {
 			String path = jar.getKey();
 			String sha1 = jar.getValue();
@@ -308,10 +310,56 @@ final class LiveLoad {
 			after.add(new RunningMods.Jar(path, sha1, read.id(), read.ids()));
 			if (read.id() == null) continue;
 			arriving.add(read.id());
-			jars.add(incoming);
+			arrivals.add(new Arrival(incoming, read));
 		}
 		leaving.removeAll(arriving);
-		return new ModChange(List.copyOf(leaving), jars, "", after, written);
+		return new ModChange(List.copyOf(leaving), librariesFirst(arrivals), "", after, written);
+	}
+
+	private record Arrival(Path file, JarFacts facts) {}
+
+	/**
+	 * The jars in the order they can go in one by one, which is how the service judges and loads them: a jar follows
+	 * every jar it needs.
+	 */
+	private static List<Path> librariesFirst(List<Arrival> arrivals) {
+		Map<String, Arrival> owners = new HashMap<>();
+		for (Arrival arrival : arrivals) {
+			for (String id : arrival.facts().ids()) owners.putIfAbsent(id, arrival);
+		}
+		// A library no jar of its own brings comes from the jars that nest it.
+		for (Arrival arrival : arrivals) {
+			for (String id : nestedIds(arrival.facts(), new LinkedHashSet<>())) owners.putIfAbsent(id, arrival);
+		}
+		Set<Path> ordered = new LinkedHashSet<>();
+		Set<Arrival> visited = new HashSet<>();
+		for (Arrival arrival : arrivals) visit(arrival, owners, visited, ordered);
+		return List.copyOf(ordered);
+	}
+
+	/** Two mods that need each other keep their given order: the second visit returns at once. */
+	private static void visit(Arrival arrival, Map<String, Arrival> owners, Set<Arrival> visited, Set<Path> ordered) {
+		if (!visited.add(arrival)) return;
+		Set<String> first = new TreeSet<>();
+		addNeeds(arrival.facts(), first);
+		for (String id : first) {
+			Arrival owner = owners.get(id);
+			if (owner != null) visit(owner, owners, visited, ordered);
+		}
+		ordered.add(arrival.file());
+	}
+
+	private static Set<String> nestedIds(JarFacts jar, Set<String> into) {
+		for (JarFacts nested : jar.nestedMods()) {
+			into.addAll(nested.ids());
+			nestedIds(nested, into);
+		}
+		return into;
+	}
+
+	private static void addNeeds(JarFacts jar, Set<String> into) {
+		into.addAll(jar.deps());
+		for (JarFacts nested : jar.nestedMods()) addNeeds(nested, into);
 	}
 
 	/**

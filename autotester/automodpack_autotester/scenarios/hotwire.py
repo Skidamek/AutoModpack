@@ -361,12 +361,12 @@ def hotwire_live_update(case: TestCase) -> None:
         _expect_live(bridge, client, "hotwire_current" if render else None)
         assert (client.read_game_file("hotwire/logs/latest.log") or "").count("asked to plan") == asked, "Hotwire was asked about mods the game already runs"
 
-    with case.step("update to v4: a mod nesting a library, a mod needing that library, and a changed config"):
+    with case.step("update to v4: a mod named before the jar nesting the library it needs, and a changed config"):
         case.stage_server_mod("amp-extra-1.0.0.jar", {
             "modId": "amp_extra", "version": "1.0.0", "marker": "extra",
             "nested": [{"modId": "amp_extra_lib", "version": "1.0.0", "marker": "lib"}],
         })
-        case.stage_server_mod("amp-user-1.0.0.jar", {"modId": "amp_user", "version": "1.0.0", "marker": "user", "depends": ["amp_extra_lib"]})
+        case.stage_server_mod("amp-a-user-1.0.0.jar", {"modId": "amp_user", "version": "1.0.0", "marker": "user", "depends": ["amp_extra_lib"]})
         case.stage_server_file(marker_rel, "v4\n")
         _publish(case)
         _run_from_settings(case, bridge, "automodpack.management.update", fp)
