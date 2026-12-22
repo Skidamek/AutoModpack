@@ -150,8 +150,7 @@ public final class GroupBootCheck {
 
 	/** For each rule about a needed mod in the picked groups, forced picks that do not happen to satisfy it. */
 	private List<Set<String>> picksWithoutNeededMods(PlatformChoices choices, Set<String> picks) {
-		Set<String> installed = new LinkedHashSet<>(choices.always());
-		for (String pick : picks) installed.addAll(manifest.activationClosure(pick));
+		Set<String> installed = installed(choices, picks);
 		List<Set<String>> tries = new ArrayList<>();
 		for (String group : installed) {
 			for (DeclaredMod owner : modsOf(group)) {
@@ -160,8 +159,9 @@ public final class GroupBootCheck {
 					// Another copy of the mod that has the rule can be one without it.
 					tries.add(
 							withForcedPicks(
-									choices, picks, mod -> mod.id().equals(owner.id()) || satisfies(mod, requirement)));
-					tries.add(withForcedPicks(choices, picks, mod -> satisfies(mod, requirement)));
+									choices, picks, installed,
+									mod -> mod.id().equals(owner.id()) || satisfies(mod, requirement)));
+					tries.add(withForcedPicks(choices, picks, installed, mod -> satisfies(mod, requirement)));
 				}
 			}
 		}
@@ -173,8 +173,19 @@ public final class GroupBootCheck {
 				&& rules.satisfies(requirement.modId(), mod.version(), requirement.ranges());
 	}
 
+	/** The groups a player with these picks gets whatever else they are forced to pick. */
+	private Set<String> installed(PlatformChoices choices, Set<String> picks) {
+		Set<String> installed = new LinkedHashSet<>(choices.always());
+		for (String pick : picks) installed.addAll(manifest.activationClosure(pick));
+		return installed;
+	}
+
 	/** Adds a pick for every category that forces one, where possible one that brings no mod that would hide the cause. */
-	private Set<String> withForcedPicks(PlatformChoices choices, Set<String> picks, Predicate<DeclaredMod> hides) {
+	private Set<String> withForcedPicks(
+			PlatformChoices choices,
+			Set<String> picks,
+			Set<String> installed,
+			Predicate<DeclaredMod> hides) {
 		Set<String> all = new LinkedHashSet<>(picks);
 		for (List<String> members : choices.forcedPicks()) {
 			if (members.stream().anyMatch(picks::contains)) continue;
@@ -182,6 +193,7 @@ public final class GroupBootCheck {
 					.filter(
 							member -> manifest.activationClosure(member)
 									.stream()
+									.filter(id -> !installed.contains(id))
 									.flatMap(id -> modsOf(id).stream())
 									.noneMatch(hides))
 					.filter(member -> {
@@ -224,13 +236,15 @@ public final class GroupBootCheck {
 				if (choices.with(picks).isEmpty()) continue;
 				tries.add(picks);
 				if (choices.forcedPicks().isEmpty()) continue;
+				Set<String> installed = installed(choices, picks);
 				for (DeclaredMod mod : modsOf(first)) {
 					for (DeclaredMod other : modsOf(second)) {
 						if (!clash(mod, other)) continue;
 						// Another copy of either side can be one that does not clash.
 						tries.add(
 								withForcedPicks(
-										choices, picks, copy -> copy.id().equals(mod.id()) && !clash(copy, other)
+										choices, picks, installed,
+										copy -> copy.id().equals(mod.id()) && !clash(copy, other)
 												|| copy.id().equals(other.id()) && !clash(mod, copy)));
 					}
 				}
