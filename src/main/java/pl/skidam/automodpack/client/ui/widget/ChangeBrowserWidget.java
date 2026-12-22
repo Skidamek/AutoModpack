@@ -27,7 +27,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
 
 /**
  * The files of a change projection, one plain line each, under a header line per folder that folds away. Rows line up in
@@ -52,7 +52,6 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	private final Set<String> broughtBack;
 	private final Set<String> merged;
 	private final Set<String> collapsedFolders;
-	private final int tagColumns;
 	private final int linksWidth;
 	private int sizeWidth;
 
@@ -75,9 +74,9 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			this.addEntry(entry);
 			this.sizeWidth = Math.max(sizeWidth, client.font.width(entry.size()));
 		}
-		List<PlatformLinks> links = this.children().stream().map(entry -> entry.links).toList();
-		this.tagColumns = PlatformLinks.columns(links);
-		this.linksWidth = links.isEmpty() ? 0 : links.get(0).reserve(tagColumns);
+		this.linksWidth = this.children().stream().anyMatch(entry -> entry.links.shown())
+				? PlatformLinks.reserve(client.font)
+				: 0;
 	}
 
 	/** The rows are one plain list, so they draw their own highlight instead of a card each. */
@@ -210,7 +209,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 							.withStyle(gone ? ChatFormatting.GRAY : ChatFormatting.WHITE),
 					nameLeft, textY);
 
-			links.render(matrices, tagColumns, x + width, y, mouseX, mouseY, tickDelta);
+			links.render(matrices, x + width, y, mouseX, mouseY, tickDelta);
 			if (hovered) {
 				Component linksTooltip = links.hoveredTooltip(mouseX, mouseY);
 				VersionedScreen.showComponentTooltip(linksTooltip == null ? tooltip() : linksTooltip, mouseX, mouseY);
@@ -252,21 +251,14 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 					.withStyle(file.kind() == ChangeSet.Kind.UNSAFE ? ChatFormatting.RED : ChatFormatting.GRAY);
 		}
 
-		/** The row's storefront links from the file's first Modrinth and first CurseForge reference; a mod jar with neither gets the not-found badge once references are resolved. */
+		/** The row's project page links; a mod or pack without any is marked once the platforms were asked. */
 		private PlatformLinks links(ChangeBrowserProjection.Row row) {
-			String modrinth = null;
-			String curseforge = null;
-			if (row instanceof ChangeBrowserProjection.FileRow file) {
-				for (ChangeSet.Occurrence occurrence : file.occurrences()) {
-					for (String reference : occurrence.references()) {
-						String platform = platform(reference);
-						if (platform.equals("modrinth") && modrinth == null) modrinth = reference;
-						if (platform.equals("curseforge") && curseforge == null) curseforge = reference;
-					}
-				}
+			if (!(row instanceof ChangeBrowserProjection.FileRow file)) {
+				return new PlatformLinks(minecraft.font, ROW_HEIGHT, null, null, false);
 			}
-			boolean mod = row instanceof ChangeBrowserProjection.FileRow && JarUtils.hasJarExtension(row.path());
-			return new PlatformLinks(minecraft.font, ROW_HEIGHT, modrinth, curseforge, referencesResolved && mod);
+			return new PlatformLinks(
+					minecraft.font, ROW_HEIGHT, projectPage(file, "modrinth"), projectPage(file, "curseforge"),
+					referencesResolved && ModpackContentType.isPublishable(file.path()));
 		}
 
 		private Component tooltip() {
@@ -438,17 +430,22 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		}
 	}
 
-	/** "slug (Modrinth), slug (CurseForge)" from the file's storefront references, once as "slug (Modrinth, CurseForge)" when both agree, else "" when no slug is known. */
-	private static String projectIdentity(ChangeBrowserProjection.FileRow file) {
-		String modrinth = null;
-		String curseforge = null;
+	/** The file's page on {@code platform}, or null when none is known. */
+	public static String projectPage(ChangeBrowserProjection.FileRow file, String platform) {
 		for (ChangeSet.Occurrence occurrence : file.occurrences()) {
 			for (String reference : occurrence.references()) {
-				String platform = platform(reference);
-				if (platform.equals("modrinth") && modrinth == null) modrinth = slug(reference);
-				if (platform.equals("curseforge") && curseforge == null) curseforge = slug(reference);
+				if (platform(reference).equals(platform)) return reference;
 			}
 		}
+		return null;
+	}
+
+	/** "slug (Modrinth), slug (CurseForge)" from the file's storefront references, once as "slug (Modrinth, CurseForge)" when both agree, else "" when no slug is known. */
+	private static String projectIdentity(ChangeBrowserProjection.FileRow file) {
+		String modrinthPage = projectPage(file, "modrinth");
+		String curseforgePage = projectPage(file, "curseforge");
+		String modrinth = modrinthPage == null ? null : slug(modrinthPage);
+		String curseforge = curseforgePage == null ? null : slug(curseforgePage);
 		if (modrinth == null && curseforge == null) return "";
 		if (modrinth != null && modrinth.equals(curseforge)) {
 			return modrinth + " (" + platformName("modrinth") + ", " + platformName("curseforge") + ")";

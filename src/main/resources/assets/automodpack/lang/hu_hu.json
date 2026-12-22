@@ -370,6 +370,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "Válassz egy fájlt a részleteihez.",
   "automodpack.browser.source.none": "Nincs forrás",
+  "automodpack.browser.source.noPage": "Nincs fent sem a Modrinthen, sem a CurseForge-on",
   "automodpack.browser.source.published": "Közzétett",
   "automodpack.browser.sourceFilter": "Forrás: %s",
   "automodpack.browser.sourceTooltip": "Modokat, erőforráscsomagokat és shadercsomagokat ellenőriz.\nKözzétett: fent van a Modrinthen vagy a CurseForge-on\nNincs forrás: egyiken sincs fent",

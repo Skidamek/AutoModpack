@@ -44,6 +44,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.screen.Changelogs;
@@ -532,6 +533,24 @@ public final class PackWorkspace {
 		if (changes == null) return null;
 		try (PlatformCache platform = new PlatformCache(storage().platformCacheFile())) {
 			return PlatformReferences.withCachedReferences(changes, platform);
+		}
+	}
+
+	/** {@link PlatformReferences#lookUpMissingPages} for this instance; CurseForge is only asked about files it still holds. */
+	public boolean lookUpMissingPages(Collection<ChangeSet> changes) throws IOException, InterruptedException {
+		ClientStorage client = storage();
+		try (PlatformCache platform = new PlatformCache(client.platformCacheFile());
+				FileCache files = new FileCache(client.fileCacheFile())) {
+			return PlatformReferences.lookUpMissingPages(changes, platform, sha1 -> {
+				Path object = client.objectFile(sha1);
+				if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) return null;
+				try {
+					return files.getOrComputeMurmur(object);
+				} catch (IOException e) {
+					LOGGER.warn("Could not fingerprint {} for CurseForge", object, e);
+					return null;
+				}
+			}, FetchManager.Lookups.production());
 		}
 	}
 

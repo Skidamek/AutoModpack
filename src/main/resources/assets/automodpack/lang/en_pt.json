@@ -370,6 +370,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "Pick a file to see its details.",
   "automodpack.browser.source.none": "Nowhere",
+  "automodpack.browser.source.noPage": "Not on Modrinth nor CurseForge, arr",
   "automodpack.browser.source.published": "Publish'd",
   "automodpack.browser.sourceFilter": "Where from: %s",
   "automodpack.browser.sourceTooltip": "Checks mods, resource packs an' shader packs.\nPublish'd: on Modrinth or CurseForge\nNowhere: on neither",

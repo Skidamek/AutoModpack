@@ -370,6 +370,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "حدّد ملفًا لعرض تفاصيله.",
   "automodpack.browser.source.none": "بلا مصدر",
+  "automodpack.browser.source.noPage": "غير موجود على Modrinth أو CurseForge",
   "automodpack.browser.source.published": "منشور",
   "automodpack.browser.sourceFilter": "المصدر: %s",
   "automodpack.browser.sourceTooltip": "يفحص التعديلات وحزم الموارد وحزم المظللات.\nمنشور: على Modrinth أو CurseForge\nبلا مصدر: ليس على أي منهما",

@@ -1,8 +1,10 @@
 package pl.skidam.automodpack_core.change;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -17,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.platforms.CurseForgeAPI;
+import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 
@@ -234,6 +237,34 @@ class ChangeTextTest {
 			ChangeSet referenced = PlatformReferences.withCachedReferences(catalogue(), cache);
 			assertEquals(List.of(MODRINTH_PAGE), occurrences(referenced).get(0).references());
 			assertNull(cache.getAll(List.of(NEW_HASH)).get(NEW_HASH).curseforge().projectPageUrl());
+		}
+	}
+
+	@Test
+	void asksThePlatformsOnlyAboutPublishableFilesWithoutAPage() throws Exception {
+		ChangeSet changes = ChangeSet.of(
+				List.of(
+						change("mods/new.jar", ChangeSet.Kind.ADDED, "mod", null, NEW_HASH, List.of()),
+						change("mods/known.jar", ChangeSet.Kind.ADDED, "mod", null, OLD_HASH, List.of(MODRINTH_PAGE)),
+						change("config/a.json", ChangeSet.Kind.ADDED, "config", null, "c".repeat(40), List.of())));
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
+			FetchManager.Lookups down = new FetchManager.Lookups(sha1s -> null, ids -> Map.of(), murmurs -> List.of());
+			assertFalse(PlatformReferences.lookUpMissingPages(List.of(changes), cache, sha1 -> "1", down));
+			assertTrue(PlatformReferences.missingPages(List.of(changes)));
+
+			FetchManager.Lookups listed = new FetchManager.Lookups(sha1s -> {
+				assertEquals(List.of(NEW_HASH), sha1s);
+				return List.of(
+						new ModrinthAPI("id", "https://cdn.modrinth.com/data/id/new.jar", "1", "new.jar", 1, NEW_HASH));
+			}, ids -> Map.of("id", "new"), murmurs -> List.of());
+			assertTrue(PlatformReferences.lookUpMissingPages(List.of(changes), cache, sha1 -> "1", listed));
+			ChangeSet resolved = PlatformReferences.withCachedReferences(changes, cache);
+			assertFalse(PlatformReferences.missingPages(List.of(resolved)));
+			assertTrue(
+					resolved.changes()
+							.stream()
+							.flatMap(change -> change.occurrences().stream())
+							.anyMatch(o -> o.references().equals(List.of("https://modrinth.com/mod/new"))));
 		}
 	}
 

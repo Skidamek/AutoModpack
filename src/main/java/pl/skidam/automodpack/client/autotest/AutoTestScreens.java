@@ -209,7 +209,8 @@ final class AutoTestScreens {
 						"https://www.curseforge.com/minecraft/mc-mods/quark-delight"),
 				change(
 						"resourcepacks/FreshAnimations.zip", ChangeSet.Kind.ADDED, 9_806_441L, "extras",
-						"https://modrinth.com/resourcepack/fresh-animations"));
+						"https://modrinth.com/resourcepack/fresh-animations"),
+				change("resourcepacks/SkywardIcons.zip", ChangeSet.Kind.ADDED, 512_004L, "main"));
 		Map<String, String> groups = Map
 				.of("main", "main", "complementary", "Complementary Reimagined", "extras", "Extras");
 		ChangeBrowserScreen browser = new ChangeBrowserScreen(

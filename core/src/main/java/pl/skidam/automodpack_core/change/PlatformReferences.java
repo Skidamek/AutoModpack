@@ -9,9 +9,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 import pl.skidam.automodpack_core.platforms.CurseForgeAPI;
+import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
 
 /**
  * Resolves Modrinth and CurseForge project pages for file digests from the shared platform cache.
@@ -53,6 +56,49 @@ public final class PlatformReferences {
 		}
 		if (referencesByPath.isEmpty()) return changes;
 		return changes.withReferences((location, path) -> referencesByPath.getOrDefault(path, List.of()));
+	}
+
+	/** Whether a mod or pack file has no project page yet; its platforms may only not have been asked about it. */
+	public static boolean missingPages(Collection<ChangeSet> changes) {
+		return !filesWithoutPage(changes).isEmpty();
+	}
+
+	/**
+	 * Asks Modrinth and CurseForge about every mod and pack file without a page and caches what they answer, for
+	 * {@link #withCachedReferences}. {@code murmurs} gives CurseForge's fingerprint of a sha1, or null without the bytes.
+	 *
+	 * @return whether both answered, so a file still without a page really has none
+	 */
+	public static boolean lookUpMissingPages(
+			Collection<ChangeSet> changes,
+			PlatformCache cache,
+			UnaryOperator<String> murmurs,
+			FetchManager.Lookups lookups) throws InterruptedException {
+		List<FetchManager.FetchData> wanted = new ArrayList<>();
+		filesWithoutPage(changes).forEach(
+				(sha1, path) -> wanted.add(
+						new FetchManager.FetchData(
+								path, sha1, murmurs.apply(sha1), ModpackContentType.platformProjectKind(path))));
+		if (wanted.isEmpty()) return true;
+		FetchManager manager = new FetchManager(wanted, cache, lookups);
+		manager.fetch();
+		return manager.unreachableProviders().isEmpty();
+	}
+
+	/** The path of each publishable file without a page, by the hash its row writes, or removes. */
+	private static Map<String, String> filesWithoutPage(Collection<ChangeSet> changes) {
+		Map<String, String> files = new LinkedHashMap<>();
+		for (ChangeSet set : changes) {
+			for (ChangeSet.Change change : set.changes()) {
+				if (!ModpackContentType.isPublishable(change.logicalPath())) continue;
+				if (change.occurrences().stream().anyMatch(occurrence -> !occurrence.references().isEmpty())) continue;
+				for (ChangeSet.Occurrence occurrence : change.occurrences()) {
+					String sha1 = occurrence.afterHash() != null ? occurrence.afterHash() : occurrence.beforeHash();
+					if (sha1 != null) files.putIfAbsent(sha1, change.logicalPath());
+				}
+			}
+		}
+		return files;
 	}
 
 	private static Map<String, List<String>> cachedPagesBySha1(PlatformCache cache, Collection<String> sha1s) {

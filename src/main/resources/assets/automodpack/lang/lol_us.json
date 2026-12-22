@@ -370,6 +370,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "pik a file 2 c its detailz.",
   "automodpack.browser.source.none": "no sorz",
+  "automodpack.browser.source.noPage": "not on Modrinth or CurseForge",
   "automodpack.browser.source.published": "publishd",
   "automodpack.browser.sourceFilter": "sorz: %s",
   "automodpack.browser.sourceTooltip": "cheks mods, resors paks an shadr paks.\npublishd: on Modrinth or CurseForge\nno sorz: on nun of dem",

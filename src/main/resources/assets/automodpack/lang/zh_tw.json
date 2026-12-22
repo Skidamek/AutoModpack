@@ -370,6 +370,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "選擇一個檔案以查看其詳情。",
   "automodpack.browser.source.none": "無來源",
+  "automodpack.browser.source.noPage": "Modrinth 和 CurseForge 上都沒有",
   "automodpack.browser.source.published": "已發布",
   "automodpack.browser.sourceFilter": "來源：%s",
   "automodpack.browser.sourceTooltip": "檢查模組、資源包和光影包。\n已發布：在 Modrinth 或 CurseForge 上\n無來源：兩者都沒有",

@@ -406,6 +406,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "Виберіть файл, щоб побачити подробиці.",
   "automodpack.browser.source.none": "Без джерела",
+  "automodpack.browser.source.noPage": "Немає ні на Modrinth, ні на CurseForge",
   "automodpack.browser.source.published": "Опублікований",
   "automodpack.browser.sourceFilter": "Джерело: %s",
   "automodpack.browser.sourceTooltip": "Перевіряє моди, набори ресурсів і шейдери.\nОпублікований: є на Modrinth або CurseForge\nБез джерела: немає ні там, ні там",

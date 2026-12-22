@@ -406,6 +406,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "Wybier zbiōr, coby zobaczyć jego szczegōły.",
   "automodpack.browser.source.none": "Bez zdrzōdła",
+  "automodpack.browser.source.noPage": "Niy ma go na Modrinth ani CurseForge",
   "automodpack.browser.source.published": "Ôpublikowany",
   "automodpack.browser.sourceFilter": "Zdrzōdło: %s",
   "automodpack.browser.sourceTooltip": "Tyczy sie modōw, paczek zasobōw i shaderōw.\nÔpublikowany: na Modrinth abo CurseForge\nBez zdrzōdła: na żodnym z nich",

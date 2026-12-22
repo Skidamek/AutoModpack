@@ -36,7 +36,7 @@ public class FetchManager {
 			Function<List<String>, List<ModrinthAPI>> modrinthBySha1s,
 			Function<Collection<String>, Map<String, String>> slugsByProjectIds,
 			Function<Map<String, String>, List<CurseForgeAPI>> curseForgeByMurmurs) {
-		static Lookups production() {
+		public static Lookups production() {
 			return new Lookups(
 					ModrinthAPI::getModsInfosFromListOfSHA1, ModrinthAPI::getProjectSlugs,
 					CurseForgeAPI::getModInfosFromFingerPrints);

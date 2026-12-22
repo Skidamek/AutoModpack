@@ -370,6 +370,7 @@
   "automodpack.browser.modrinth": "Modrinth",
   "automodpack.browser.selectHint": "파일을 선택하면 세부 정보가 표시됩니다.",
   "automodpack.browser.source.none": "출처 없음",
+  "automodpack.browser.source.noPage": "Modrinth와 CurseForge에 없음",
   "automodpack.browser.source.published": "게시됨",
   "automodpack.browser.sourceFilter": "출처: %s",
   "automodpack.browser.sourceTooltip": "모드, 리소스팩, 셰이더팩을 확인합니다.\n게시됨: Modrinth 또는 CurseForge에 있음\n출처 없음: 둘 다 없음",
