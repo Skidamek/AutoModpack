@@ -74,7 +74,7 @@ def wait_for_agent(port: int, vm: subprocess.Popen, timeout: float, log: Path) -
 
 
 def run_powershell(agent: AgentRpcClient, proc_id: str, script: str, timeout: float) -> str:
-    spawned = agent.call("spawn", id=proc_id, argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script], cwd="C:\\")
+    spawned = agent.call("spawn", id=proc_id, argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script], cwd=r"C:\amp\work")
     deadline = time.monotonic() + timeout
     while True:
         status = agent.call("proc_status", id=proc_id)
