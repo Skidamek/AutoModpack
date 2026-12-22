@@ -68,7 +68,7 @@ public abstract class VersionedControl extends Button {
 		return mouseX >= controlX() && mouseX < controlX() + getWidth() && mouseY >= controlY() && mouseY < controlY() + getHeight() && ownsPoint(mouseX, mouseY);
 	}
 
-	/** The hover or focus highlight every neutral-glass control shares; an inactive control never lights up. */
+	/** The hover or focus highlight every in-row control shares; an inactive control never lights up. */
 	protected final boolean isControlHighlighted(int mouseX, int mouseY) {
 		return this.active && (isControlHovered(mouseX, mouseY) || isFocused());
 	}

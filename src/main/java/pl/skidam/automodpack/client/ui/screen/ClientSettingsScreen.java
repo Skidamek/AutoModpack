@@ -37,7 +37,7 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
  * write lane with no side effects (for example, live waiting music is toggled only from the download screen).
  */
 public final class ClientSettingsScreen extends WorkspaceScreen {
-	private static final int ROW_HEIGHT = 30;
+	private static final int ROW_HEIGHT = 28;
 	private static final int CONTROL_WIDTH = 64;
 	private static final int RESET_SIZE = 20;
 	private static final int CONTROL_GAP = 4;
@@ -326,6 +326,12 @@ public final class ClientSettingsScreen extends WorkspaceScreen {
 			return true;
 		}
 
+		/** Only the control in a row can be pressed, so the row itself draws nothing. */
+		@Override
+		protected boolean rowChrome() {
+			return false;
+		}
+
 		@Override
 		protected void pinEntry(SettingRow entry, int index) {
 			entry.layoutRow(this.getRowLeft(), this.getRowTop(index), this.getRowWidth());
@@ -406,8 +412,8 @@ public final class ClientSettingsScreen extends WorkspaceScreen {
 			MutableComponent drawnDescription = VersionedText
 					.literal(truncateToWidth(font, description.getString(), maxTextWidth))
 					.withStyle(ChatFormatting.GRAY);
-			drawTextWithShadow(matrices, font, drawnTitle, x + LEFT_PAD, y + 5, TextColors.WHITE);
-			drawTextWithShadow(matrices, font, drawnDescription, x + LEFT_PAD, y + 16, TextColors.WHITE);
+			drawTextWithShadow(matrices, font, drawnTitle, x + LEFT_PAD, y + 4, TextColors.WHITE);
+			drawTextWithShadow(matrices, font, drawnDescription, x + LEFT_PAD, y + 15, TextColors.WHITE);
 
 			VersionedControl.renderChild(control, matrices, mouseX, mouseY, tickDelta);
 			if (showReset()) VersionedControl.renderChild(reset, matrices, mouseX, mouseY, tickDelta);

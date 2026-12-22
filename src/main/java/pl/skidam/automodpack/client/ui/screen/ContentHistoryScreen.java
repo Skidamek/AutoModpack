@@ -30,7 +30,7 @@ import pl.skidam.automodpack_core.screen.HistoryViewRequest;
  * history and patch notes are one screen; opening an entry reveals its recorded content diff.
  */
 public final class ContentHistoryScreen extends WorkspaceScreen {
-	private static final int ROW_HEIGHT = 56;
+	private static final int ROW_HEIGHT = 60;
 	// Rows carry the notes' first lines; the entry detail carries every line.
 	private static final int ROW_NOTES_LINES = 3;
 

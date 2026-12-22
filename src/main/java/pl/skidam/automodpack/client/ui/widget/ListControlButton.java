@@ -8,14 +8,14 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 
-/** A compact control in the same neutral glass and the same idle and hover looks as {@link ListChrome} rows. */
+/** A compact control for rows and quiet lines, in the looks {@link ListChrome} gives one. */
 public abstract class ListControlButton extends VersionedControl {
 	protected ListControlButton(int x, int y, int width, int height, Component message, OnPress onPress) {
 		super(x, y, width, height, message);
 		setPressAction(onPress);
 	}
 
-	/** Creates a compact neutral-glass pill button with centered label text. */
+	/** Creates a compact button with centered label text. */
 	public static ListControlButton label(
 			Font font,
 			int x,
@@ -48,7 +48,7 @@ public abstract class ListControlButton extends VersionedControl {
 		};
 	}
 
-	/** Draws the control's content over the glass. */
+	/** Draws the control's content over its fill. */
 	protected abstract void drawContent(
 			VersionedMatrices matrices,
 			int left,
@@ -64,7 +64,7 @@ public abstract class ListControlButton extends VersionedControl {
 		int width = getWidth();
 		int height = getHeight();
 		boolean highlighted = isControlHighlighted(mouseX, mouseY);
-		ListChrome.drawSurface(matrices, left, top, width, height, ListChrome.Look.of(this.active, highlighted, false));
+		ListChrome.drawControl(matrices, left, top, width, height, ListChrome.Look.of(this.active, highlighted, false));
 		drawContent(matrices, left, top, width, height, highlighted);
 	}
 }

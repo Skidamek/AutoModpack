@@ -95,7 +95,10 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 				boolean hovered,
 				float tickDelta) {
 			boolean checkboxRow = row.state() != null;
-			if (row.accentColor() != 0) matrices.fill(x + 1, y + 2, x + 3, y + rowHeight() - 2, row.accentColor());
+			if (row.accentColor() != 0) {
+				int top = y + ListChrome.CARD_MARGIN;
+				matrices.fill(x, top, x + 2, top + ListChrome.cardHeight(rowHeight()), row.accentColor());
+			}
 			int badgeWidth = row.badge() == null ? 0 : minecraft.font.width(row.badge()) + 10;
 			int leftPad;
 			if (checkboxRow) {
@@ -128,6 +131,11 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 						matrices, minecraft.font, row.badge().copy(), badgeX, badgeY, TextColors.GRAY);
 			}
 			if (hovered && row.tooltip() != null) VersionedScreen.showComponentTooltip(row.tooltip(), mouseX, mouseY);
+		}
+
+		@Override
+		protected boolean ticks() {
+			return row.state() != null;
 		}
 
 		@Override

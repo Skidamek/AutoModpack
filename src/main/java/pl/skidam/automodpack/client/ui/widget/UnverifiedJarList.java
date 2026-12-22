@@ -38,7 +38,7 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 	}
 
 	@Override
-	protected boolean framedCard() {
+	protected boolean panelBackdrop() {
 		return true;
 	}
 

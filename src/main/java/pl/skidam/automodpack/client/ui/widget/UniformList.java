@@ -229,19 +229,19 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return false;
 	}
 
-	/** Bounded card lists override this to true to draw a clean framed panel around their rows instead of a full-width dark band and bevel bars. */
-	protected boolean framedCard() {
+	/** Bounded card lists override this to true to draw one panel behind their rows instead of a full-width dark band and bevel bars. */
+	protected boolean panelBackdrop() {
 		return false;
 	}
 
-	/** Optional 2px left accent color for {@link #framedCard()} panels (0 for none). */
+	/** Optional 2px left accent color for {@link #panelBackdrop()} panels (0 for none). */
 	protected int panelAccentColor() {
 		return 0;
 	}
 
 	private void drawListSurface(VersionedMatrices matrices, int x0, int y0, int x1, int y1) {
 		if (transparentBackdrop()) return;
-		if (framedCard()) {
+		if (panelBackdrop()) {
 			int pad = 8;
 			int px0 = Math.max(x0, this.getRowLeft() - pad);
 			int px1 = Math.min(x1, this.getRowLeft() + this.getRowWidth() + pad);
@@ -252,7 +252,7 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 	}
 
 	private void drawListBorders(VersionedMatrices matrices, int x0, int y0, int x1, int y1) {
-		if (!transparentBackdrop() && !framedCard()) ListChrome.drawSeparators(matrices, x0, y0, x1, y1);
+		if (!transparentBackdrop() && !panelBackdrop()) ListChrome.drawSeparators(matrices, x0, y0, x1, y1);
 	}
 
 	/*? if <1.21.4 {*/
@@ -427,6 +427,11 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 			return owner.getSelected() == this;
 		}
 
+		/** Whether a press ticks this row instead of picking it; a ticked list has no picked row to frame. */
+		protected boolean ticks() {
+			return false;
+		}
+
 		/** Draws the shared row card under the row's own content; read-only lists stay completely quiet on hover. */
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
 			if (!owner.rowChrome() || !owner.interactiveRows()) return;
@@ -434,9 +439,10 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 				if (hovered) ListChrome.drawMenuHighlight(matrices, x, y, width, owner.rowHeight());
 				return;
 			}
-			ListChrome.drawRow(
-					matrices, x, y + ListChrome.CARD_MARGIN, width, ListChrome.cardHeight(owner.rowHeight()),
-					ListChrome.Look.of(true, hovered, isSelected()));
+			int top = y + ListChrome.CARD_MARGIN;
+			int height = ListChrome.cardHeight(owner.rowHeight());
+			ListChrome.drawRow(matrices, x, top, width, height, ListChrome.Look.of(true, hovered, isSelected()));
+			if (isSelected() && !ticks()) ListChrome.drawSelectionFrame(matrices, x, top, width, height);
 		}
 
 		/** Draws the row's content inside its raw rectangle [x, y, x + width, y + rowHeight]; absolute gui pixels. */

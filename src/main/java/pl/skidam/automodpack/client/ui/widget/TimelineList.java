@@ -188,11 +188,12 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 					&& mouseY >= viewportTop() && mouseY < viewportBottom();
 			Entry selected = TimelineList.this.getSelected();
 			boolean picked = selected != null && selected.event == event;
+			int top = y + ListChrome.CARD_MARGIN;
+			int height = ListChrome.cardHeight(EVENT_HEIGHT);
 			if (hovered || picked) {
-				ListChrome.drawRow(
-						matrices, x, y + ListChrome.CARD_MARGIN, width, ListChrome.cardHeight(EVENT_HEIGHT),
-						ListChrome.Look.of(true, hovered, picked));
+				ListChrome.drawRow(matrices, x, top, width, height, ListChrome.Look.of(true, hovered, picked));
 			}
+			if (picked) ListChrome.drawSelectionFrame(matrices, x, top, width, height);
 			int middle = y + DOT_Y + DOT_SIZE / 2;
 			int lineTop = event == 0 ? middle : y;
 			int lineBottom = event == events.size() - 1 ? middle : y + EVENT_HEIGHT;

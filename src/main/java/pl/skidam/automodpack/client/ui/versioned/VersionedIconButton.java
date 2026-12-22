@@ -43,7 +43,7 @@ public final class VersionedIconButton extends VersionedControl {
 		if (this.active) {
 			drawDefaultSprite(matrices, mouseX, mouseY, delta);
 		} else {
-			ListChrome.drawSurface(matrices, controlX(), controlY(), this.width, this.height, ListChrome.Look.DISABLED);
+			ListChrome.drawControl(matrices, controlX(), controlY(), this.width, this.height, ListChrome.Look.DISABLED);
 		}
 		VersionedScreen.drawTexture(
 				texture(), matrices, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);

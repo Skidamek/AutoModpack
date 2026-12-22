@@ -152,7 +152,7 @@ public final class DropdownWidget extends VersionedControl {
 		int width = getWidth();
 		int height = getHeight();
 		boolean hovered = isControlHovered(mouseX, mouseY);
-		ListChrome.drawRow(
+		ListChrome.drawControl(
 				matrices, left, top, width, height,
 				ListChrome.Look.of(this.active, hovered || isFocused(), menu != null));
 		int arrowLeft = left + width - 6 - ListChrome.ARROW_SIZE;
