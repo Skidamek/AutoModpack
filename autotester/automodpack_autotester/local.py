@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 from .bridge import BridgeClient, BRIDGE_STATE_REL
 from .config import Target
@@ -295,6 +296,24 @@ class LocalClient:
 
     def game_file_exists(self, rel_path: str) -> bool:
         return (self.game_dir / rel_path).is_file()
+
+    def arm_kill(self, rel_path: str, wanted: str, too_late: str, timeout: float = 120.0) -> Callable[[], None]:
+        path = self.game_dir / rel_path
+        deadline = time.monotonic() + timeout
+
+        def kill() -> None:
+            while time.monotonic() < deadline:
+                if path.is_file():
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                    if too_late in text:
+                        raise AssertionError(f"{rel_path} reached {too_late} before the client could be killed")
+                    if wanted in text:
+                        self.stop(force=True)
+                        return
+                time.sleep(0.002)
+            raise TimeoutError(f"{rel_path} never reached {wanted}")
+
+        return kill
 
 
 class LocalProvider:

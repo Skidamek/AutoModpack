@@ -112,6 +112,11 @@ def _object_rel(content: str) -> str:
     return f"automodpack/objects/{sha1[:2]}/{sha1[2:]}"
 
 
+def _server_object(case: TestCase, content: str) -> Path:
+    sha1 = hashlib.sha1(content.encode("utf-8")).hexdigest()
+    return case.server.server_dir / "automodpack/server/data/objects" / sha1[:2] / sha1[2:]
+
+
 def _to_installed_modpacks(bridge: BridgeClient) -> None:
     bridge.click(Selector(role="button", key="menu.multiplayer", enabled=True), timeout=15.0)
     bridge.wait_screen("JoinMultiplayerScreen", timeout=30.0)
@@ -366,6 +371,7 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
         rcon_generate(case)
 
     with case.step("start the v2 apply and SIGKILL once the apply journal is live"):
+        kill_mid_apply = client.arm_kill(UPDATE_JOURNAL_REL, "PREPARING", too_late="COMMITTED")
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
 
         def drive_apply() -> None:
@@ -376,26 +382,14 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
 
         driver = threading.Thread(target=drive_apply, daemon=True)
         driver.start()
-        transaction = client.game_dir / UPDATE_JOURNAL_REL
-        deadline = time.monotonic() + 120.0
-        while time.monotonic() < deadline:
-            if transaction.is_file():
-                journal = transaction.read_text(encoding="utf-8", errors="replace")
-                if "COMMITTED" in journal:
-                    raise AssertionError("the update apply finished before it could be killed")
-                if "PREPARING" in journal:
-                    break
-            time.sleep(0.002)
-        else:
-            raise TimeoutError("the update apply journal never reached PREPARING")
-        client.stop(force=True)
+        kill_mid_apply()
 
     with case.step("relaunch and verify a complete old or complete new generation"):
         bridge, completed_logs = start_through_restart(case, client)
         wait_for_update_journal_settled(client, stable_seconds=0.5)
         boot_log = "\n".join([*completed_logs, client.game_log()])
         assert "Recovering pending update transaction" in boot_log, "the interrupted apply was not recovered at boot"
-        assert not (client.game_dir / UPDATE_JOURNAL_REL).exists(), "the recovered update transaction was left behind"
+        assert not client.game_file_exists(UPDATE_JOURNAL_REL), "the recovered update transaction was left behind"
 
         marker = client.read_game_file(marker_rel)
         assert marker in ("v1\n", "v2\n"), f"marker is neither complete generation: {marker!r}"
@@ -415,7 +409,7 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
 
 @scenario(
     "retention-prune-rollback",
-    description="Publishing six generations keeps all six until the timeline forgets older snapshots, then the retention window prunes the oldest while a retained rollback applies",
+    description="With no days to keep, a server deletes the oldest of six generations right after the publish, and a client once its timeline forgets older snapshots, while a retained rollback applies",
     groups=("characterize",),
 )
 def retention_prune_rollback(case: TestCase) -> None:
@@ -428,8 +422,13 @@ def retention_prune_rollback(case: TestCase) -> None:
         case.configure_server(
             connection_mode="HOLEPUNCH",
             # Only the marker: Forge rewrites its own configs at every launch, and each rewrite is a timeline row.
-            overrides={"modpack": {"editable": []}, "groups": {"main": {"editable": [], "from-server": [marker_rel]}}},
+            overrides={
+                "auto-prune-days": 0,
+                "modpack": {"editable": []},
+                "groups": {"main": {"editable": [], "from-server": [marker_rel]}},
+            },
         )
+        client.write_game_file("automodpack/client.toml", b"auto-prune-days = 0\n")
         case.stage_server_file(marker_rel, "gen-1\n")
         case.stage_server_file("automodpack/host-modpack/patch-notes.md", "gen-1\n")
         case.server.start()
@@ -454,6 +453,10 @@ def retention_prune_rollback(case: TestCase) -> None:
             wait_for_update_journal_settled(client, stable_seconds=0.5)
             if generation < generations:
                 client.stop(force=False)
+
+    with case.step("the server keeps the files of the newest five generations"):
+        kept = [generation for generation in range(1, generations + 1) if _server_object(case, f"gen-{generation}\n").is_file()]
+        assert kept == list(range(2, generations + 1)), f"the server kept the files of generations {kept}"
 
     with case.step("forget older timeline snapshots so the retention window prunes generation 1"):
         assert bridge.state().get("screenName") == "TitleScreen"

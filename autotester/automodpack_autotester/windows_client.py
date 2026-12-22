@@ -7,7 +7,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .bridge import BridgeClient, BRIDGE_STATE_REL
 from .config import Target
@@ -227,6 +227,42 @@ class WindowsVmClient:
     def kill_reader(self, hold_id: str) -> None:
         self._agent().call("kill", id=hold_id)
 
+    def arm_kill(self, rel_path: str, wanted: str, too_late: str, timeout: float = 120.0) -> Callable[[], None]:
+        """The watch runs inside the guest: a round trip per look would miss a state that lasts milliseconds."""
+        agent = self._agent()
+        watch_id = f"{self._proc_id}-kill-{secrets.token_hex(2)}"
+        path = self._win_path(rel_path).replace("'", "''")
+        script = (
+            "Write-Output armed; "
+            f"$end = (Get-Date).AddSeconds({timeout:.0f}); "
+            "while ((Get-Date) -lt $end) { "
+            # Sharing deletes too, so the watch never keeps the client from replacing the file.
+            f"try {{ $in = [System.IO.File]::Open('{path}', 'Open', 'Read', 'ReadWrite, Delete') }} catch {{ Start-Sleep -Milliseconds 1; continue }}; "
+            "$text = (New-Object System.IO.StreamReader $in).ReadToEnd(); $in.Dispose(); "
+            f"if ($text.Contains('{too_late}')) {{ Write-Output late; exit }}; "
+            f"if ($text.Contains('{wanted}')) {{ Get-Process java, javaw -ErrorAction SilentlyContinue | Stop-Process -Force; Write-Output killed; exit }} }}; "
+            "Write-Output never"
+        )
+        log_path = agent.call("spawn", id=watch_id, argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script], cwd=self._guest_case_dir)["logPath"]
+        armed_by = time.monotonic() + 60.0
+        while "armed" not in self._read_guest_log(log_path):
+            if time.monotonic() > armed_by:
+                raise TimeoutError(f"the watch on {rel_path} did not start")
+            time.sleep(0.2)
+        deadline = time.monotonic() + timeout + 30.0
+
+        def kill() -> None:
+            while time.monotonic() < deadline and agent.call("proc_status", id=watch_id).get("alive"):
+                time.sleep(0.2)
+            seen = self._read_guest_log(log_path)
+            if "late" in seen:
+                raise AssertionError(f"{rel_path} reached {too_late} before the client could be killed")
+            if "killed" not in seen:
+                raise TimeoutError(f"{rel_path} never reached {wanted}: {seen}")
+            self.stop(force=True)
+
+        return kill
+
     def release_file_lock(self, lock_id: str) -> None:
         self._agent().call("release_file_lock", lockId=lock_id)
 
@@ -283,7 +319,8 @@ class WindowsVmClient:
         agent = self._agent()
         self._write_guest_hmc_config(agent)
         self._ensure_guest_profile(agent)
-        self._write_win_text(agent, rf"{self._guest_game_dir}\options.txt", seed_options_text())
+        if not self.game_file_exists("options.txt"):
+            self._write_win_text(agent, rf"{self._guest_game_dir}\options.txt", seed_options_text())
         fml_toml = seed_fml_toml_text(self.target)
         if fml_toml is not None:
             self._write_win_text(agent, rf"{self._guest_game_dir}\config\fml.toml", fml_toml)

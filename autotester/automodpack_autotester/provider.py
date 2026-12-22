@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 from .bridge import BridgeClient
 from .config import Target
@@ -52,6 +52,9 @@ class ClientProcess(Protocol):
     def write_game_file(self, rel_path: str, content: bytes) -> None: ...
     def remove_game_file(self, rel_path: str) -> None: ...
     def game_file_exists(self, rel_path: str) -> bool: ...
+    def arm_kill(self, rel_path: str, wanted: str, too_late: str, timeout: float = 120.0) -> Callable[[], None]:
+        """Watches a game file from now on; the returned call waits until it held `wanted` and the client was killed there."""
+        ...
 
 
 class Provider(Protocol):
