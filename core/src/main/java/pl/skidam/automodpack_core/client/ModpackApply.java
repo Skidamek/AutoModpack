@@ -160,6 +160,12 @@ public final class ModpackApply implements AutoCloseable {
 			return update != null ? update.installed() : removal.installed();
 		}
 
+		/** The pending transaction this plan was made on top of, or null. */
+		String supersedes() {
+			if (restore != null) return null;
+			return (update != null ? update.plannedAgainst() : removal.plannedAgainst()).supersedes();
+		}
+
 		SelectedModpackTarget target() {
 			return target;
 		}
@@ -445,20 +451,21 @@ public final class ModpackApply implements AutoCloseable {
 		SelectedModpackTarget target = requireTarget();
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		startSourceFetch();
-		return Optional.of(
-				track(
-						prepare(
-								target, ExistingMods.NONE, true, true, true, UpdatePreview.Mode.UPDATE, true,
-								InstallKind.INSTALLED, target.flatTarget().modpackName)));
+		return Optional.of(planInstalled(target, UpdatePreview.Mode.UPDATE, true));
 	}
 
 	/** Plans the way back to a pack that was active before; its files are on this computer, so nothing is asked or shown. */
 	Prepared planReturn() throws Exception {
-		SelectedModpackTarget target = requireTarget();
+		return planInstalled(requireTarget(), UpdatePreview.Mode.UPDATE, false);
+	}
+
+	/** Plans a move to a version of an installed pack, with every object it needs at hand. */
+	private Prepared planInstalled(SelectedModpackTarget target, UpdatePreview.Mode mode, boolean playerFacing)
+			throws Exception {
 		return track(
 				prepare(
-						target, ExistingMods.NONE, false, true, true, UpdatePreview.Mode.UPDATE, true,
-						InstallKind.INSTALLED, target.flatTarget().modpackName));
+						target, ExistingMods.NONE, playerFacing, true, true, mode, true, InstallKind.INSTALLED,
+						target.flatTarget().modpackName));
 	}
 
 	/**
@@ -472,11 +479,7 @@ public final class ModpackApply implements AutoCloseable {
 			throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
 		}
 		startSourceFetch();
-		return Optional.of(
-				track(
-						prepare(
-								target, ExistingMods.NONE, true, true, true, UpdatePreview.Mode.ROLLBACK, true,
-								InstallKind.INSTALLED, target.flatTarget().modpackName)));
+		return Optional.of(planInstalled(target, UpdatePreview.Mode.ROLLBACK, true));
 	}
 
 	Prepared planRemoval(RemovalKind kind, String modpackName) throws Exception {
@@ -535,18 +538,80 @@ public final class ModpackApply implements AutoCloseable {
 		return apply(plan, () -> {});
 	}
 
-	/** {@code beforeProjection} runs once the pack's files outside the projection are written, before any jar changes. */
+	/**
+	 * The one way an instance moves, whether it takes an update, switches or rolls back, drops its pack, or goes back on
+	 * the timeline: the moves differ only in how their transaction is built and rebuilt. {@code beforeProjection} runs
+	 * once the pack's files outside the projection are written, before any jar changes.
+	 */
 	Applied apply(Prepared plan, Runnable beforeProjection) throws Exception {
-		if (plan.restore != null) return applyRestore(plan, beforeProjection);
-		return plan.removal != null ? applyRemoval(plan, beforeProjection) : applyUpdate(plan, beforeProjection);
+		if (plan.mode == UpdatePreview.Mode.ROLLBACK) {
+			new ProjectionOwnership(storage).declareDetached(plan.target.manifest().modpackId());
+		}
+		recordChangelogs(plan);
+		Set<String> newGroups = plan.mode == UpdatePreview.Mode.UPDATE ? newlyAddedChoosableGroups(plan.target)
+				: Set.of();
+		if (plan.update != null) {
+			storage.selections().put(plan.target.manifest().modpackId(), plan.target.selection().intent());
+		} else if (plan.mode == UpdatePreview.Mode.REMOVAL) {
+			storage.selections().remove(plan.removal.installed().modpackId);
+		}
+		if (Environment.isPrelaunching()) preloadProgress.stage("Applying updates...");
+		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
+				.run(new UpdateCommit.Fresh(() -> build(plan), plan.supersedes(), cause -> rebuild(plan, cause)))
+				.requireApplied();
+		// The transaction is committed and its journal retired, so these are bookkeeping tails: a failure must warn,
+		// not invert a durable commit into a reported failure.
+		if (plan.update != null) recordConnection(plan.target.manifest().modpackId());
+		// Going back stores nothing new, so there is nothing to make room for.
+		if (plan.restore == null) prune();
+		if (plan.update != null) recordUpdate(plan, newGroups);
+		LaunchApplyState.recordStandardModsFingerprint(storage);
+		return new Applied(
+				plan.changelogs, plan.installKind, applied.transaction().plan().restartReasons(),
+				plan.touchedStandardEarlyServiceMod, applied.handledPaths(), newGroups);
 	}
 
-	private void prune(String failureMessage) {
+	private UpdateCommit.Built build(Prepared plan) throws IOException {
+		if (plan.restore != null) return UpdateCommit.Built.of(plan.restore);
+		if (plan.update != null) return commitPlanObjects(plan, plan.update);
+		return UpdateCommit.Built.of(
+				plans.transactionOf(
+						plan.removal, plan.mode == UpdatePreview.Mode.REMOVAL,
+						storage.overlayDigest(plan.removal.installed().modpackId)));
+	}
+
+	/** Builds the move again from what is on disk now; one the player reviewed must come out the same. */
+	private UpdateCommit.Built rebuild(Prepared plan, UpdateCommit.Cause cause) throws IOException {
+		if (plan.restore != null) {
+			UpdateTransaction rebuilt = StateHistory.buildRestoreTransaction(storage, plan.restore.restoreSeq);
+			plan.changelogs.replaceWith(rebuilt.plan().consequences());
+			return UpdateCommit.Built.of(rebuilt);
+		}
+		try {
+			if (plan.removal != null) {
+				return plans.replanRemoval(
+						plan.plan(), plan.mode == UpdatePreview.Mode.REMOVAL, cause.blockedPath(),
+						"Mutable input changed the reviewed removal consequences");
+			}
+			ApplyPlan.PreparedPlan observed = plans.replanUpdate(
+					plan.target, plan.localMods, plan.plan(), cause.blockedPath(),
+					"Mutable input changed the reviewed update consequences", PrismMeta::isVersionResolvable);
+			recordUpdateChangelogs(plan, observed);
+			return commitPlanObjects(plan, observed);
+		} catch (UpdateReplanRequiredException e) {
+			LOGGER.error(
+					"The rebuilt plan no longer matches the reviewed outcome; the first apply failed with: {}",
+					cause.message());
+			throw e;
+		}
+	}
+
+	private void prune() {
 		if (!storage.clientConfig().current().autoPruneStorage) return;
 		try {
 			StateHistory.autoPrune(storage);
 		} catch (IOException e) {
-			LOGGER.warn(failureMessage, e);
+			LOGGER.warn("The modpack change is committed, but automatic storage pruning failed", e);
 		}
 	}
 
@@ -554,23 +619,7 @@ public final class ModpackApply implements AutoCloseable {
 		this.preloadProgress = preloadProgress == null ? PreloadProgress.NOOP : preloadProgress;
 	}
 
-	private Applied applyUpdate(Prepared plan, Runnable beforeProjection) throws Exception {
-		SelectedModpackTarget target = plan.target;
-		String modpackId = target.manifest().modpackId();
-		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ProjectionOwnership(storage).declareDetached(modpackId);
-		recordChangelogs(plan, plan.update);
-		Set<String> newGroups = plan.mode == UpdatePreview.Mode.UPDATE ? newlyAddedChoosableGroups(target) : Set.of();
-		storage.selections().put(modpackId, target.selection().intent());
-		if (Environment.isPrelaunching()) preloadProgress.stage("Applying updates...");
-		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
-				.run(
-						new UpdateCommit.Fresh(
-								() -> commitPlanObjects(plan, plan.update), plan.update.plannedAgainst().supersedes(),
-								cause -> commitPlanObjects(plan, replan(plan, cause))))
-				.requireApplied();
-		UpdatePlan committed = applied.transaction().plan();
-		// The transaction is committed and its journal retired, so these are bookkeeping tails: a failure must warn,
-		// not invert a durable commit into a reported failure.
+	private void recordConnection(String modpackId) {
 		if (connectionInfo != null && connectionInfo.isComplete()) {
 			try {
 				ConnectionStore.saveConnection(storage, modpackId, connectionInfo);
@@ -589,57 +638,16 @@ public final class ModpackApply implements AutoCloseable {
 						e);
 			}
 		}
-		prune("Modpack generation committed, but automatic storage pruning failed");
+	}
+
+	private void recordUpdate(Prepared plan, Set<String> newGroups) {
+		String modpackId = plan.target.manifest().modpackId();
 		Boolean allowed = plan.launchWritesUnverified;
 		plan.launchWritesUnverified = null;
 		if (allowed != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId, allowed);
 		LaunchApplyState.renewTrustLease(storage, modpackId);
 		if (!newGroups.isEmpty()) LaunchApplyState.recordNewGroups(storage, modpackId, newGroups);
-		LaunchApplyState.recordStandardModsFingerprint(storage);
 		reconcileStaging();
-		return new Applied(
-				plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod,
-				applied.handledPaths(), newGroups);
-	}
-
-	private Applied applyRemoval(Prepared plan, Runnable beforeProjection) throws Exception {
-		boolean remove = plan.mode == UpdatePreview.Mode.REMOVAL;
-		String modpackId = plan.removal.installed().modpackId;
-		if (remove) storage.selections().remove(modpackId);
-		UpdatePreview appliedPreview = removalPreview(plan);
-		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
-				.run(
-						new UpdateCommit.Fresh(
-								() -> UpdateCommit.Built.of(
-										plans.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
-								plan.removal.plannedAgainst().supersedes(),
-								cause -> rebuildRemoval(plan, remove, cause)))
-				.requireApplied();
-		prune("The modpack was " + (remove ? "removed" : "deactivated") + ", but automatic storage pruning failed");
-		plan.changelogs.replaceWith(appliedPreview);
-		LaunchApplyState.recordStandardModsFingerprint(storage);
-		return new Applied(
-				plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false,
-				applied.handledPaths(), Set.of());
-	}
-
-	private Applied applyRestore(Prepared plan, Runnable beforeProjection) throws IOException {
-		long seq = plan.restore.restoreSeq;
-		plan.changelogs.replaceWith(plan.plan().consequences());
-		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
-				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(plan.restore), cause -> {
-					UpdateTransaction rebuilt = StateHistory.buildRestoreTransaction(storage, seq);
-					plan.changelogs.replaceWith(rebuilt.plan().consequences());
-					return UpdateCommit.Built.of(rebuilt);
-				}))
-				.requireApplied();
-		LaunchApplyState.recordStandardModsFingerprint(storage);
-		LOGGER.info(
-				"Went back to timeline snapshot {} ({} changed paths)", seq,
-				plan.changelogs.changedOrRemovedPaths().size());
-		return new Applied(
-				plan.changelogs, InstallKind.INSTALLED, applied.transaction().plan().restartReasons(), false,
-				applied.handledPaths(), Set.of());
 	}
 
 	UpdatePreview preview(Prepared plan) throws IOException {
@@ -687,7 +695,17 @@ public final class ModpackApply implements AutoCloseable {
 		return added;
 	}
 
-	private void recordChangelogs(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
+	private void recordChangelogs(Prepared plan) throws IOException {
+		if (plan.update != null) {
+			recordUpdateChangelogs(plan, plan.update);
+		} else if (plan.removal != null) {
+			plan.changelogs.replaceWith(removalPreview(plan));
+		} else {
+			plan.changelogs.replaceWith(plan.plan().consequences());
+		}
+	}
+
+	private void recordUpdateChangelogs(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
 		UpdatePreview applied = previewFor(plan, false).withReferences(resolveMainPageReferences(update));
 		plan.changelogs.replaceWith(applied);
 		if (update.plan().restartReasons().contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH)) {
@@ -707,35 +725,6 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		plan.touchedStandardEarlyServiceMod = plans.touchesStandardEarlyServiceMod(update.plan());
 		return plans.transaction(update, plan.target, plan.mode == UpdatePreview.Mode.ROLLBACK ? "ROLLBACK" : "");
-	}
-
-	private ApplyPlan.PreparedPlan replan(Prepared plan, UpdateCommit.Cause cause) throws IOException {
-		try {
-			ApplyPlan.PreparedPlan observed = plans.replanUpdate(
-					plan.target, plan.localMods, plan.plan(), cause.blockedPath(),
-					"Mutable input changed the reviewed update consequences", PrismMeta::isVersionResolvable);
-			recordChangelogs(plan, observed);
-			return observed;
-		} catch (UpdateReplanRequiredException e) {
-			LOGGER.error(
-					"The rebuilt update plan no longer matches the reviewed outcome; the first apply failed with: {}",
-					cause.message());
-			throw e;
-		}
-	}
-
-	private UpdateCommit.Built rebuildRemoval(Prepared plan, boolean remove, UpdateCommit.Cause cause)
-			throws IOException {
-		try {
-			return plans.replanRemoval(
-					plan.removal.plan(), remove, cause.blockedPath(),
-					"Mutable input changed the reviewed removal consequences");
-		} catch (UpdateReplanRequiredException e) {
-			LOGGER.error(
-					"The rebuilt removal plan no longer matches the reviewed outcome; the first apply failed with: {}",
-					cause.message());
-			throw e;
-		}
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {

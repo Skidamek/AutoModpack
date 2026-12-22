@@ -279,8 +279,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				return new InPlay(false, false, changes);
 			}
 			Outcome outcome = runCommit(
-					hook -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE), hook), UpdateType.UPDATE,
-					e -> true, Commit.inPlay(live));
+					apply.consent(prepared, ModpackApply.Consent.APPROVE), UpdateType.UPDATE, e -> true,
+					Commit.inPlay(live));
 			if (outcome.applied() != null) announceNewGroups(outcome.applied());
 			boolean applied = outcome.result() == Result.NO_RESTART || outcome.result() == Result.RESTART_ASKED
 					|| outcome.result() == Result.DEFERRED;
@@ -462,7 +462,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			long start = System.currentTimeMillis();
 			Outcome outcome = commitApproved(prepared, UpdateType.UPDATE, this::abortedByPlayer);
 			if (outcome.result() == Result.NO_RESTART) {
-				goOn(outcome.applied());
+				goOn();
 			} else {
 				finishJoin(JoinOutcome.UPDATE_REQUIRED, true);
 			}
@@ -477,9 +477,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	/** Nothing waits for a restart: a held join goes on into the world, any other flow returns to its screen. */
-	private void goOn(ModpackApply.Applied applied) {
+	private void goOn() {
 		if (joinContinuation == null) {
-			completeWithoutRestart(applied);
+			ScreenManager.completeWithoutRestart();
 			return;
 		}
 		ScreenManager.restore();
@@ -529,8 +529,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				}
 			}
 			Outcome outcome = runCommit(
-					hook -> apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE), hook), UpdateType.UPDATE,
-					e -> false, Commit.SILENT_CORRECTION);
+					apply.consent(prepared, ModpackApply.Consent.APPROVE), UpdateType.UPDATE, e -> false,
+					Commit.SILENT_CORRECTION);
 			if (outcome.result() != Result.NO_RESTART) return SilentOutcome.UPDATING;
 			announceNewGroups(outcome.applied());
 			LOGGER.info("Committed the modpack without an update screen");
@@ -871,7 +871,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			closeAndRelease(released);
 			return;
 		}
-		if (outcome.result() == Result.NO_RESTART) goOn(outcome.applied());
+		if (outcome.result() == Result.NO_RESTART) goOn();
 		close();
 	}
 
@@ -944,8 +944,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			ModpackApply.Prepared prepared = planLeave();
 			LiveLoad live = LiveLoad.plan(storage, prepared.plan(), LoaderServices.liveModsOrNull());
 			if (!goesLive(prepared, live)) return false;
-			Outcome outcome = runCommit(
-					hook -> apply.apply(prepared, hook), UpdateType.UPDATE, e -> false, Commit.visit(live));
+			Outcome outcome = runCommit(prepared, UpdateType.UPDATE, e -> false, Commit.visit(live));
 			if (outcome.applied() != null) detachAgain(visit);
 			return true;
 		} finally {
@@ -997,9 +996,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		LiveLoad live = LiveLoad.plan(storage, approved.plan(), LoaderServices.liveModsOrNull());
 		boolean visit = joinsOtherPack(approved.target()) && goesLive(approved, live);
 		if (visit) storage.noteVisit(approved.target().manifest().modpackId());
-		return runCommit(
-				hook -> apply.apply(approved, hook), deferredRestart, quiet,
-				visit ? Commit.visit(live) : Commit.reviewed(live));
+		return runCommit(approved, deferredRestart, quiet, visit ? Commit.visit(live) : Commit.reviewed(live));
 	}
 
 	/**
@@ -1022,19 +1019,19 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 	}
 
-	@FunctionalInterface
-	private interface CommitCall {
-		ModpackApply.Applied run(Runnable beforeProjection) throws Exception;
-	}
-
-	private Outcome runCommit(CommitCall call, UpdateType deferredRestart, Predicate<Throwable> quiet, Commit commit) {
+	/** The one commit every in-game move goes through, whatever it moves to. */
+	private Outcome runCommit(
+			ModpackApply.Prepared approved,
+			UpdateType deferredRestart,
+			Predicate<Throwable> quiet,
+			Commit commit) {
 		Set<String> handled = new LinkedHashSet<>();
 		try {
 			ModpackApply.Applied applied;
 			try {
 				// Between the commit's two stages: arriving mods start with the pack's configs on disk, and the leaving
 				// jars are turned off before the commit replaces them.
-				applied = call.run(commit.live()::apply);
+				applied = apply.apply(approved, commit.live()::apply);
 			} catch (Exception | Error e) {
 				if (commit.live().loaded() && !(e instanceof UpdateDeferredException)) RunningMods.lose();
 				throw e;
@@ -1418,10 +1415,6 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				FailureRequest.of(
 						e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN,
 						null));
-	}
-
-	static void completeWithoutRestart(ModpackApply.Applied applied) {
-		ScreenManager.completeWithoutRestart();
 	}
 
 	private static void markNotLoaded(ModpackApply.Applied applied) {

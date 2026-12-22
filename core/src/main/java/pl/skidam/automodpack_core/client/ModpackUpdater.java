@@ -49,14 +49,13 @@ public class ModpackUpdater extends PackSession {
 			String modpackName,
 			Runnable released,
 			ModpackLoaderService modpackLoader) {
-		background(() -> {
-			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			SelectionIntent expectedPrior = generations.appliedSelection(targetDocument.manifest().modpackId())
+		rollBack(storage, () -> {
+			SelectionIntent expectedPrior = new ClientGenerationStore(storage)
+					.appliedSelection(targetDocument.manifest().modpackId())
 					.orElse(null);
 			return SelectedModpackTarget
 					.prepare(targetDocument, expectedPrior, targetSelection, ClientPlatform.effective(targetSelection));
-		}, storage, modpackLoader, Source.offline(),
-				updater -> updater.select(updater.apply::planRollback, modpackName, released, true), released);
+		}, modpackName, released, modpackLoader);
 	}
 
 	public static void rollbackInstalled(
@@ -66,10 +65,21 @@ public class ModpackUpdater extends PackSession {
 			String modpackName,
 			Runnable released,
 			ModpackLoaderService modpackLoader) {
+		rollBack(
+				storage, () -> new ClientGenerationStore(storage).rollbackTarget(modpackId, entry), modpackName,
+				released, modpackLoader);
+	}
+
+	/** Goes to a version kept on this computer, always behind a preview, and leaves the pack detached. */
+	private static void rollBack(
+			ClientStorage storage,
+			TargetSource target,
+			String modpackName,
+			Runnable released,
+			ModpackLoaderService modpackLoader) {
 		background(
-				() -> new ClientGenerationStore(storage).rollbackTarget(modpackId, entry), storage, modpackLoader,
-				Source.offline(), updater -> updater.select(updater.apply::planRollback, modpackName, released, true),
-				released);
+				target, storage, modpackLoader, Source.offline(),
+				updater -> updater.select(updater.apply::planRollback, modpackName, released, true), released);
 	}
 
 	private interface TargetSource {
