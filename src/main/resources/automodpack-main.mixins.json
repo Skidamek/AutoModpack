@@ -45,6 +45,7 @@
     "core.TitleScreenMixin",
     "core.IntegratedServerMixin",
     "core.WorldOpenMixin",
+    "dev.ConnectionMixin",
     "dev.MinecraftMixin",
     "dev.ResourceLoadStateTrackerMixin",
     "dev.GameRendererMixin"
