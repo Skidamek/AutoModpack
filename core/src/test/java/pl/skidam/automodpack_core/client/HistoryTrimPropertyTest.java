@@ -80,7 +80,7 @@ class HistoryTrimPropertyTest {
 				} else if (!ClientStateJournal.open(trimmed.storage).entries().isEmpty()) {
 					List<ClientStateJournal.Snapshot> kept = ClientStateJournal.open(trimmed.storage).entries();
 					long seq = kept.get(random.nextInt(kept.size())).seq();
-					for (ClientScenario client : List.of(trimmed, whole)) StateHistory.checkout(client.storage, seq);
+					for (ClientScenario client : List.of(trimmed, whole)) client.restore(seq);
 					restored++;
 				}
 				if (random.nextInt(3) == 0 && !ClientStateJournal.open(trimmed.storage).entries().isEmpty()) {

@@ -66,7 +66,7 @@ class TimelineSnapshotOwnershipTest {
 						"snapshot " + snapshot.seq() + " references a missing object " + file.sha1());
 			}
 		}
-		StateHistory.checkout(b, 1);
+		UpdateTestFixtures.restore(b, 1);
 		assertEquals(
 				TimelineSnapshotChild.SNAPSHOT_CONTENT,
 				Files.readString(gameB.resolve(TimelineSnapshotChild.SNAPSHOT_PATH), StandardCharsets.UTF_8));

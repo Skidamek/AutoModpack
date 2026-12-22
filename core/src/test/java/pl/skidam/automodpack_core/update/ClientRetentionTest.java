@@ -316,7 +316,7 @@ class ClientRetentionTest {
 						.lookupPolicy(FIRST_PACK, first.document().contentToken(), first.document().policySha1())
 						.status(),
 				"a generation named by a kept timeline snapshot is never trimmed");
-		StateHistory.checkout(storage, 1);
+		UpdateTestFixtures.restore(storage, 1);
 		assertEquals(
 				first.document().contentToken(), storage.activeState().contentToken(),
 				"restoring the kept snapshot must keep its pack active");

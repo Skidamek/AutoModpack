@@ -159,7 +159,7 @@ class StateJournalTest {
 		StateHistory.snapshotIfDirty(storage, extra, Kind.INSTALL, "abc1234", "txn-1");
 		for (int round = 0; round < StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS; round++) {
 			boolean toBefore = round % 2 == 0;
-			StateHistory.checkout(storage, toBefore ? 2 : 3);
+			UpdateTestFixtures.restore(storage, toBefore ? 2 : 3);
 			List<StateHistory.TimelineState> states = StateHistory.states(StateHistory.views(storage));
 			assertEquals(
 					List.of(Kind.INSTALL, Kind.LIVE, Kind.UPDATE),
@@ -197,16 +197,16 @@ class StateJournalTest {
 		assertEquals(List.of(2L, 1L), states.stream().map(state -> state.origin().snapshot().seq()).toList());
 		assertEquals(StateHistory.Restorability.CURRENT, states.get(1).latest().restorability());
 
-		StateHistory.checkout(storage, 1);
+		UpdateTestFixtures.restore(storage, 1);
 		assertEquals("own", Files.readString(own, StandardCharsets.UTF_8));
 
 		Files.writeString(storage.gamePath("mods/added.jar"), "added", StandardCharsets.UTF_8);
 		StateHistory.recordModsFolder(storage);
 		long added = ClientStateJournal.open(storage).head().seq();
 		assertEquals(3, StateHistory.states(StateHistory.views(storage)).size());
-		StateHistory.checkout(storage, 6);
+		UpdateTestFixtures.restore(storage, 6);
 		assertFalse(Files.exists(storage.gamePath("mods/added.jar")));
-		StateHistory.checkout(storage, added);
+		UpdateTestFixtures.restore(storage, added);
 		assertEquals("added", Files.readString(storage.gamePath("mods/added.jar"), StandardCharsets.UTF_8));
 	}
 
@@ -293,7 +293,7 @@ class StateJournalTest {
 		Files.createDirectories(live.getParent());
 		Files.writeString(live, "current", StandardCharsets.UTF_8);
 		assertEquals(StateHistory.Restorability.READY, StateHistory.views(storage).get(0).restorability());
-		StateHistory.checkout(storage, 1);
+		UpdateTestFixtures.restore(storage, 1);
 		assertEquals("restored", Files.readString(live, StandardCharsets.UTF_8));
 		assertNull(storage.readActiveState());
 	}
@@ -330,7 +330,7 @@ class StateJournalTest {
 		assertTrue(Files.exists(storage.objectFile(document.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(hash)));
 		assertEquals(StateHistory.Restorability.READY, StateHistory.views(storage).get(0).restorability());
-		StateHistory.checkout(storage, 1);
+		UpdateTestFixtures.restore(storage, 1);
 		assertEquals("restored pack file", Files.readString(projected, StandardCharsets.UTF_8));
 		assertNull(storage.readActiveState());
 		storage.clearActiveState();
@@ -363,12 +363,12 @@ class StateJournalTest {
 				new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(target, Kind.INSTALL, "abc1234", "install");
-		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
+		UpdatePlan restored = UpdateTestFixtures.restore(storage, 1).transaction().plan();
 		assertEquals("", storage.activeModpackId());
 		assertNull(storage.readActiveState());
 		assertEquals("mod", Files.readString(storage.activePath("mods/test.jar"), StandardCharsets.UTF_8));
-		assertEquals(RestartDemand.REQUIRED, result.restartDemand());
-		assertEquals(1, result.changes().changes().size());
+		assertEquals(RestartDemand.REQUIRED, RestartPolicy.inGame(restored.restartReasons(), restored.changedPaths()));
+		assertEquals(1, restored.consequences().changes().size());
 		assertEquals(Kind.RESTORE, ClientStateJournal.open(storage).head().kind());
 	}
 
@@ -398,12 +398,12 @@ class StateJournalTest {
 				new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", currentHash, currentBytes.length)));
 		journal.append(installed, Kind.INSTALL, "abc1234", "install");
-		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
+		UpdatePlan restored = UpdateTestFixtures.restore(storage, 1).transaction().plan();
 		assertEquals("", storage.activeModpackId());
 		assertNull(storage.readActiveState());
 		assertEquals(selection, storage.selections().get("abc1234").orElseThrow());
 		assertFalse(Files.exists(projected));
-		assertEquals(RestartDemand.REQUIRED, result.restartDemand());
+		assertEquals(RestartDemand.REQUIRED, RestartPolicy.inGame(restored.restartReasons(), restored.changedPaths()));
 		assertEquals(Kind.RESTORE, ClientStateJournal.open(storage).head().kind());
 		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
 		assertEquals(StateHistory.Restorability.READY, views.get(0).restorability());
@@ -440,7 +440,7 @@ class StateJournalTest {
 		Files.setPosixFilePermissions(policy, Set.of());
 		try {
 			Assumptions.assumeFalse(Files.isReadable(policy), "the test user can read a file without permissions");
-			StateHistory.checkout(storage, 1);
+			UpdateTestFixtures.restore(storage, 1);
 			assertEquals(document.contentToken(), storage.readActiveState().contentToken);
 		} finally {
 			Files.setPosixFilePermissions(policy, permissions);
@@ -474,7 +474,7 @@ class StateJournalTest {
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(installed, Kind.INSTALL, "abc1234", "install");
 		assertTrue(ImmutableFiles.isProtected(object));
-		StateHistory.checkout(storage, 1);
+		UpdateTestFixtures.restore(storage, 1);
 		assertTrue(storage.readActiveState().detached);
 		assertTrue(ImmutableFiles.isProtected(object));
 		assertFalse(ImmutableFiles.isProtected(projected));
@@ -514,7 +514,7 @@ class StateJournalTest {
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(bTree, Kind.INSTALL, "def5678", "install-b");
 		journal.append(aTree, Kind.INSTALL, "abc1234", "install-a");
-		StateHistory.checkout(storage, 2);
+		UpdateTestFixtures.restore(storage, 2);
 		assertEquals("abc1234", storage.readActiveState().modpackId);
 		assertEquals(aDocument.contentToken(), storage.readActiveState().contentToken);
 		assertTrue(storage.readActiveState().detached);
@@ -559,7 +559,7 @@ class StateJournalTest {
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(v1Tree, Kind.INSTALL, "abc1234", "install");
 		journal.append(v2Tree, Kind.UPDATE, "abc1234", "update");
-		StateHistory.checkout(storage, 1);
+		UpdateTestFixtures.restore(storage, 1);
 		assertEquals("abc1234", storage.readActiveState().modpackId);
 		assertEquals(v1.contentToken(), storage.readActiveState().contentToken);
 		assertTrue(storage.readActiveState().detached);
@@ -572,12 +572,12 @@ class StateJournalTest {
 		InstanceTree target = InstanceTree.of(LiveIdentity.empty(), List.of());
 		ClientStateJournal.open(storage).append(target, Kind.DEACTIVATION, "abc1234", "deactivate");
 		storage.writePendingInstall("abc1234");
-		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
+		UpdatePlan restored = UpdateTestFixtures.restore(storage, 1).transaction().plan();
 		assertEquals("", storage.activeModpackId());
 		assertEquals("", storage.pendingInstallId());
 		assertNull(storage.readActiveState());
-		assertEquals(RestartDemand.NONE, result.restartDemand());
-		assertTrue(result.changes().changes().isEmpty());
+		assertEquals(RestartDemand.NONE, RestartPolicy.inGame(restored.restartReasons(), restored.changedPaths()));
+		assertTrue(restored.consequences().changes().isEmpty());
 		assertEquals(Kind.DEACTIVATION, ClientStateJournal.open(storage).head().kind());
 	}
 
@@ -666,7 +666,7 @@ class StateJournalTest {
 						.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(), List.of()), target));
 		byte[] journalBefore = Files.readAllBytes(storage.transactionFile());
 		assertEquals(StateHistory.Restorability.UPDATE_PENDING, StateHistory.views(storage).get(0).restorability());
-		IOException error = assertThrows(IOException.class, () -> StateHistory.checkout(storage, 1));
+		IOException error = assertThrows(IOException.class, () -> UpdateTestFixtures.restore(storage, 1));
 		assertTrue(error.getMessage().contains("pending"));
 		assertArrayEquals(journalBefore, Files.readAllBytes(storage.transactionFile()));
 		error = assertThrows(IOException.class, () -> StateHistory.cleanUp(storage));

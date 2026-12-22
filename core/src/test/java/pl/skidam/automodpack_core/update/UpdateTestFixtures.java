@@ -83,6 +83,15 @@ final class UpdateTestFixtures {
 						() -> new UpdateCommit.Built(createTransaction(storage, plan, target), target), null));
 	}
 
+	/** Goes back to timeline snapshot {@code seq} and returns what the commit did. */
+	static UpdateCommit.Applied restore(ClientStorage storage, long seq) throws IOException {
+		return commits(storage)
+				.run(
+						new UpdateCommit.Fresh(
+								() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq)), null))
+				.requireApplied();
+	}
+
 	static UpdatePlan plan(
 			SelectedModpackTarget target,
 			List<? extends UpdatePlan.FileEdit> operations,

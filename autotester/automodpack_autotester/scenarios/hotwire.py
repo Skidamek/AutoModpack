@@ -21,6 +21,7 @@ from . import (
     wait_for_client_file,
     wait_for_tls_fingerprint,
 )
+from .atlas import _open_timeline, _restore_and_watch, _timeline_events
 
 # Hotwire hard-depends on Fabric API.
 _CDN = "https://cdn.modrinth.com/data/P7dR8mSH/versions/"
@@ -325,7 +326,7 @@ def _rollback_to_first(case: TestCase, bridge) -> None:
 
 @scenario(
     "hotwire-live-update",
-    description="Hotwire installed: manager updates, a deactivation and an activation in the same game load live, with the clean AutoModpack screen only when a restart is needed",
+    description="Hotwire installed: manager updates, a deactivation, an activation and timeline steps in the same game load live, with the clean AutoModpack screen only when a restart is needed",
     groups=("hotwire",),
     loaders=("fabric",),
     min_minecraft=(1, 21, 1),
@@ -405,6 +406,30 @@ def hotwire_live_update(case: TestCase) -> None:
         assert planned, f"AutoModpack did not ask for the mods back: {came_back[-2000:]}"
         assert planned[1] == "0" and "amp_live" in planned[2] and "amp_user" in planned[2], f"Not every mod came back on: {planned[0]}"
         assert "Hotwire loaded the modpack's mods" in came_back, "Hotwire did not bring the mods back"
+
+    with case.step("go back on the timeline to before the pack: its mods turn off live"):
+        _open_timeline(bridge)
+        with_pack = _timeline_events(bridge.gui())[0].split(" | ")[0]
+        log_before = len(client.game_log())
+        _restore_and_watch(bridge, "Before Live Pack")
+        _expect_live(bridge, client, "hotwire_timeline_back" if render else None)
+        went_back = client.game_log()[log_before:]
+        planned = re.search(r"Planning the live load of (\d+) jars, turning off \[([^]]*)\] and back on \[\]", went_back)
+        assert planned and planned[1] == "0", f"Going back did not only turn mods off: {went_back[-2000:]}"
+        for mod in ("amp_live", "amp_extra", "amp_user", "amp_carrier", "amp_shared"):
+            assert mod in planned[2], f"Going back left {mod} running: {planned[0]}"
+        assert client.read_game_file(marker_rel) is None, "The pack's config is still there before the pack"
+
+    with case.step("go forward again to the newest point with the pack: its mods come back on live"):
+        _open_timeline(bridge)
+        assert "You are here" not in _timeline_events(bridge.gui())[0], "The marker did not move back"
+        log_before = len(client.game_log())
+        _restore_and_watch(bridge, with_pack)
+        _expect_live(bridge, client, None)
+        came_back = client.game_log()[log_before:]
+        planned = re.search(r"Planning the live load of (\d+) jars, turning off \[\] and back on \[([^]]*)\]", came_back)
+        assert planned and planned[1] == "0" and "amp_live" in planned[2] and "amp_user" in planned[2], f"Not every mod came back on: {came_back[-2000:]}"
+        assert client.read_game_file(marker_rel) == "v5\n", "The pack's config did not come back"
 
     with case.step("deactivate it once more, so the next start is the player's own game"):
         _run_from_settings(case, bridge, "automodpack.management.deactivate", fp, confirm_key="automodpack.update.deactivate")

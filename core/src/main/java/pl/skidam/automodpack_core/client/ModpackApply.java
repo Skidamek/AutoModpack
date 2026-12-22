@@ -69,16 +69,17 @@ import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
+import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
  * The client apply engine: acquire, plan, one decision, preview, consent, commit, and the restart plan for an update,
- * switch, rollback, or removal. It owns no screen and no process; every flow turns its data into a screen, a relaunch,
- * or an exit. One prepared plan carries the consent it was approved under, so a review can never apply another plan's
- * work. It also owns acquisition: the platform source lookup, the verified local copies, and the missing-object
- * downloads, so no second object wires the same callbacks.
+ * switch, rollback, removal, or timeline restore. It owns no screen and no process; every flow turns its data into a
+ * screen, a relaunch, or an exit. One prepared plan carries the consent it was approved under, so a review can never
+ * apply another plan's work. It also owns acquisition: the platform source lookup, the verified local copies, and the
+ * missing-object downloads, so no second object wires the same callbacks.
  */
 public final class ModpackApply implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(ModpackApply.class);
@@ -105,6 +106,7 @@ public final class ModpackApply implements AutoCloseable {
 		private final SelectedModpackTarget target;
 		private final ApplyPlan.PreparedPlan update;
 		private final ApplyPlan.Removal removal;
+		private final UpdateTransaction restore;
 		private final boolean objectsPrepared;
 		private final boolean acquired;
 		private final UpdatePreview.Mode mode;
@@ -119,9 +121,22 @@ public final class ModpackApply implements AutoCloseable {
 		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal,
 				boolean objectsPrepared, boolean acquired, UpdatePreview.Mode mode, boolean mirrorHeadFallback,
 				InstallKind installKind, ExistingMods localMods, String modpackName) {
+			this(target, update, removal, null, objectsPrepared, acquired, mode, mirrorHeadFallback, installKind,
+					localMods, modpackName);
+		}
+
+		/** A timeline restore: no preview mode, because the timeline's own screen already asked the player. */
+		private Prepared(UpdateTransaction restore) {
+			this(null, null, null, restore, true, true, null, false, InstallKind.INSTALLED, ExistingMods.NONE, "");
+		}
+
+		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal,
+				UpdateTransaction restore, boolean objectsPrepared, boolean acquired, UpdatePreview.Mode mode,
+				boolean mirrorHeadFallback, InstallKind installKind, ExistingMods localMods, String modpackName) {
 			this.target = target;
 			this.update = update;
 			this.removal = removal;
+			this.restore = restore;
 			this.objectsPrepared = objectsPrepared;
 			this.acquired = acquired;
 			this.mode = mode;
@@ -132,6 +147,7 @@ public final class ModpackApply implements AutoCloseable {
 		}
 
 		UpdatePlan plan() {
+			if (restore != null) return restore.plan();
 			return update != null ? update.plan() : removal.plan();
 		}
 
@@ -140,6 +156,7 @@ public final class ModpackApply implements AutoCloseable {
 		}
 
 		ModpackJsons.ModpackContentFields installed() {
+			if (restore != null) return null;
 			return update != null ? update.installed() : removal.installed();
 		}
 
@@ -456,6 +473,11 @@ public final class ModpackApply implements AutoCloseable {
 						modpackName));
 	}
 
+	/** Plans going back to one timeline snapshot, whichever pack, or none, the instance had then. */
+	Prepared planRestore(long seq) throws IOException {
+		return track(new Prepared(StateHistory.buildRestoreTransaction(storage, seq)));
+	}
+
 	private boolean switchAlreadyApplied(SelectedModpackTarget target) throws IOException {
 		ActivePointerView active = storage.activePointer();
 		boolean projectionPresent = active != null
@@ -499,6 +521,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	/** {@code beforeProjection} runs once the pack's files outside the projection are written, before any jar changes. */
 	Applied apply(Prepared plan, Runnable beforeProjection) throws Exception {
+		if (plan.restore != null) return applyRestore(plan, beforeProjection);
 		return plan.removal != null ? applyRemoval(plan, beforeProjection) : applyUpdate(plan, beforeProjection);
 	}
 
@@ -581,6 +604,25 @@ public final class ModpackApply implements AutoCloseable {
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		return new Applied(
 				plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false,
+				applied.handledPaths(), Set.of());
+	}
+
+	private Applied applyRestore(Prepared plan, Runnable beforeProjection) throws IOException {
+		long seq = plan.restore.restoreSeq;
+		plan.changelogs.replaceWith(plan.plan().consequences());
+		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(plan.restore), cause -> {
+					UpdateTransaction rebuilt = StateHistory.buildRestoreTransaction(storage, seq);
+					plan.changelogs.replaceWith(rebuilt.plan().consequences());
+					return UpdateCommit.Built.of(rebuilt);
+				}))
+				.requireApplied();
+		LaunchApplyState.recordStandardModsFingerprint(storage);
+		LOGGER.info(
+				"Went back to timeline snapshot {} ({} changed paths)", seq,
+				plan.changelogs.changedOrRemovedPaths().size());
+		return new Applied(
+				plan.changelogs, InstallKind.INSTALLED, applied.transaction().plan().restartReasons(), false,
 				applied.handledPaths(), Set.of());
 	}
 

@@ -43,6 +43,7 @@ import pl.skidam.automodpack_core.update.InstanceTree.Key;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -113,14 +114,6 @@ public final class StateHistory {
 	 * and {@code latest} the newest one of it.
 	 */
 	public record TimelineState(SnapshotView latest, SnapshotView origin) {}
-
-	public record CheckoutResult(ChangeSet changes, RestartDemand restartDemand, Set<String> handledPaths) {
-		public CheckoutResult {
-			Objects.requireNonNull(changes, "checkout changes");
-			Objects.requireNonNull(restartDemand, "restart demand");
-			handledPaths = handledPaths == null ? Set.of() : Set.copyOf(handledPaths);
-		}
-	}
 
 	static Set<String> referencedModpackIdsLocked(ClientStorage storage) throws IOException {
 		Set<String> referenced = new HashSet<>();
@@ -493,22 +486,7 @@ public final class StateHistory {
 		});
 	}
 
-	public static CheckoutResult checkout(ClientStorage storage, long seq) throws IOException {
-		UpdateCommit.Applied applied = new UpdateCommit(storage)
-				.run(
-						new UpdateCommit.Fresh(
-								() -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq)),
-								cause -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq))))
-				.requireApplied();
-		UpdatePlan committed = applied.transaction().plan();
-		Set<String> changedPaths = new HashSet<>();
-		for (ChangeSet.Change change : committed.consequences().changes()) changedPaths.add(change.logicalPath());
-		changedPaths.removeAll(applied.handledPaths());
-		return new CheckoutResult(
-				committed.consequences(), RestartPolicy.inGame(committed.restartReasons(), changedPaths),
-				applied.handledPaths());
-	}
-
+	/** The transaction that puts the whole instance back to snapshot {@code seq}, planned against the files as they are now. */
 	public static UpdateTransaction buildRestoreTransaction(ClientStorage storage, long seq) throws IOException {
 		FileCache cache = storage.identity().files;
 		ClientStateJournal journal = ClientStateJournal.open(storage);
@@ -537,7 +515,6 @@ public final class StateHistory {
 			restoredByFold.computeIfAbsent(file.foldedKey(), ignored -> new ArrayList<>()).add(file);
 		}
 		for (TrackedFile file : live.instanceFiles()) {
-			if (file.root() == Root.PROJECTION) continue;
 			// A restored file under another spelling is this same file on a disk that ignores case, so it does not leave.
 			List<TrackedFile> spellings = restoredByFold.get(file.foldedKey());
 			if (InstanceTree.spelledAs(storage.root(file.root()), file.path(), spellings) != null) continue;
@@ -552,8 +529,15 @@ public final class StateHistory {
 		files.sort(
 				Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
 						.thenComparing(FileEdit::relativePath));
-		UpdatePlan plan = UpdatePlan.forTimelineRestore(
-				target.identity().activeModpackId(), files, Set.of(), changesBetween(live, restored));
+		Set<RestartReason> restartReasons = EnumSet.noneOf(RestartReason.class);
+		for (FileEdit file : files) {
+			if (!file.hasWork()) continue;
+			UpdatePlanner.standardModsMutation(file.key(), file.after() == null).ifPresent(restartReasons::add);
+		}
+		UpdatePlan plan = UpdatePlan
+				.forTimelineRestore(
+						target.identity().activeModpackId(), files, Set.of(), changesBetween(live, restored))
+				.withRestartReasons(restartReasons);
 		LauncherVersionSwapper.Versions targetVersions = target.identity().launcherVersions();
 		if (targetVersions != null && targetVersions.loader() != null && targetVersions.loaderVersion() != null
 				&& targetVersions.mcVersion() != null) {

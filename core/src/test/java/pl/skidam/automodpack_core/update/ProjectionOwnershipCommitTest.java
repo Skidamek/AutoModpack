@@ -72,7 +72,7 @@ class ProjectionOwnershipCommitTest {
 		Files.delete(storage.activePath("mods/one.jar"));
 		Files.writeString(storage.activePath("config/two.toml"), "player edit", StandardCharsets.UTF_8);
 
-		assertInstanceOf(StateHistory.CheckoutResult.class, StateHistory.checkout(storage, detachedSeq));
+		UpdateTestFixtures.restore(storage, detachedSeq);
 
 		assertTrue(storage.readActiveState().detached);
 		for (var row : files.entrySet()) assertPrivateProjectionRow(storage, row.getKey(), row.getValue());

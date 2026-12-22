@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -83,9 +84,11 @@ import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.RestartDemand;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -1025,6 +1028,117 @@ class LaunchSyncTest {
 		assertNull(live.off, "the game still runs zoomify 1.0.0, which is what the files say again");
 		assertTrue(screens.restart);
 		assertEquals(LiveLoadStatus.Kind.LOADED, screens.liveLoad.kind());
+	}
+
+	@Test
+	void goingBackToBeforeThePackAndForwardAgainSwitchesItsModsLive() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("timeline-game"), temporaryDirectory.resolve("timeline-data"));
+		byte[] jar = modJar("zoomify", "1.0.0");
+		installTarget(storage, "v1", Map.of("mods/zoomify-1.jar", jar));
+		long installed = ClientStateJournal.open(storage).head().seq();
+		RunningMods.booted(List.of(new RunningMods.Jar("mods/zoomify-1.jar", sha1(jar), "zoomify", Set.of("zoomify"))));
+		AskedLiveMods live = new AskedLiveMods();
+
+		goTo(storage, installed - 1, live);
+		assertEquals(List.of("zoomify"), live.off);
+		// The pack's config leaves too, so a restart stays optional.
+		assertTrue(live.on.isEmpty() && live.jars.isEmpty());
+		assertEquals(LiveLoadStatus.Kind.LOADED_WITH_OTHER_CHANGES, screens.liveLoad.kind());
+		assertFalse(Files.exists(storage.activePath("mods/zoomify-1.jar")));
+		assertNull(storage.activePointer(), "no pack is active, as before the install");
+
+		goTo(storage, installed, live);
+		assertEquals(List.of("zoomify"), live.on, "the game still holds the mod it turned off");
+		assertTrue(live.off.isEmpty() && live.jars.isEmpty());
+		assertEquals(LiveLoadStatus.Kind.LOADED_WITH_OTHER_CHANGES, screens.liveLoad.kind());
+		assertTrue(Files.isRegularFile(storage.activePath("mods/zoomify-1.jar")));
+		assertEquals(PACK, storage.activePointer().modpackId());
+	}
+
+	@Test
+	void goingBackOverThePlayersOwnModsWaitsForARestart() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("own-game"), temporaryDirectory.resolve("own-data"));
+		installTarget(storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		long installed = ClientStateJournal.open(storage).head().seq();
+		Path own = storage.gamePath("mods/jade.jar");
+		Files.write(own, modJar("jade", "1.0.0"));
+		StateHistory.recordNow(storage);
+		AskedLiveMods live = new AskedLiveMods();
+
+		goTo(storage, installed - 1, live);
+
+		assertNull(live.off, "the game loaded jade from the mods folder itself, so nothing is switched half way");
+		assertEquals(LiveLoadStatus.UNAVAILABLE, screens.liveLoad);
+		assertFalse(Files.exists(own));
+		assertTrue(SessionUpdateState.hasAppliedContentNotLoaded());
+	}
+
+	@Test
+	void goingBackToFilesTheGameReloadsReturnsToTheTimeline() throws Exception {
+		World world = world();
+		SelectedModpackTarget first = target(world, null, files("options.txt", "version:1\n"), "1.20.1");
+		install(world, first);
+		long before = ClientStateJournal.open(world.storage()).head().seq();
+		install(world, target(world, first, files("options.txt", "version:2\n"), "1.20.1"));
+		LoaderServices.setLiveReloaders(List.of(new LiveReloader() {
+			@Override
+			public Phase phase() {
+				return Phase.OPTIONS_AND_RESOURCES;
+			}
+
+			@Override
+			public Set<String> claim(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return changes.keySet();
+			}
+
+			@Override
+			public Set<String> reload(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return changes.keySet();
+			}
+		}));
+
+		assertTrue(goTo(world.storage(), before, null), "nothing is left for a restart");
+		assertEquals("version:1\n", Files.readString(world.storage().gamePath("options.txt")));
+	}
+
+	/** Goes back to one timeline snapshot; true when it ended on the timeline instead of the restart screen. */
+	private boolean goTo(ClientStorage storage, long seq, LiveModService live) throws Exception {
+		screens.restart = false;
+		AtomicBoolean returned = new AtomicBoolean();
+		LoaderServices.installLiveMods(live);
+		new ModpackUpdater(storage, TestEnvironment.noopLoader(), null, ModpackUpdater.Source.offline())
+				.restoreState(seq, () -> returned.set(true));
+		await(() -> screens.restart || returned.get() || screens.failure != null);
+		ClientScenario.awaitSessions();
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		return returned.get();
+	}
+
+	/** A live mod service that switches everything and keeps what it was last asked for. */
+	private static final class AskedLiveMods implements LiveModService {
+		volatile List<String> off;
+		volatile List<String> on;
+		volatile List<Path> jars;
+
+		@Override
+		public Plan plan(List<String> off, List<String> on, List<Path> jars) {
+			this.off = off;
+			this.on = on;
+			this.jars = jars;
+			return new Plan() {
+				@Override
+				public String refusal() {
+					return "";
+				}
+
+				@Override
+				public Result accept() {
+					return new Result(true, "All done.");
+				}
+			};
+		}
 	}
 
 	@Test

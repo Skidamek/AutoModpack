@@ -786,8 +786,13 @@ public final class UpdatePlanner {
 	}
 
 	private static void noteStandardModsMutation(FileKey key, boolean deleted, PlanningSession session) {
-		if (key.root() != Root.GAME_DIR || !ModpackPathPolicy.isModPath(key.relativePath())) return;
-		session.restart(deleted ? RestartReason.REMOVED_STANDARD_MODS : RestartReason.CORRECTED_FILE_LOCATIONS);
+		standardModsMutation(key, deleted).ifPresent(session::restart);
+	}
+
+	/** Why writing or deleting this file needs a relaunch: the running game loaded the standard mods folder itself. */
+	static Optional<RestartReason> standardModsMutation(FileKey key, boolean deleted) {
+		if (key.root() != Root.GAME_DIR || !ModpackPathPolicy.isModPath(key.relativePath())) return Optional.empty();
+		return Optional.of(deleted ? RestartReason.REMOVED_STANDARD_MODS : RestartReason.CORRECTED_FILE_LOCATIONS);
 	}
 
 	public static Optional<FileKey> managedCleanupKey(String logicalPath) {

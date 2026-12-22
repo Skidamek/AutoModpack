@@ -4,7 +4,7 @@ AutoModpack ships whole files, so it works with almost every mod, resource pack,
 
 ## Hotwire
 
-[Hotwire](https://modrinth.com/mod/irenehotwire) loads mods into a running game. With Hotwire 0.9.8.2-beta.2 or newer installed, AutoModpack loads changed mods live after an update, switch, rollback, deactivation, or removal, so you skip the restart.
+[Hotwire](https://modrinth.com/mod/irenehotwire) loads mods into a running game. With Hotwire 0.9.8.2-beta.2 or newer installed, AutoModpack loads changed mods live after an update, switch, rollback, deactivation, or removal, and when you go back on the [timeline](../managing-modpacks#timeline-and-storage), so you skip the restart.
 
 ### Set up Hotwire
 
@@ -17,7 +17,7 @@ AutoModpack ships whole files, so it works with almost every mod, resource pack,
 
 AutoModpack writes every modpack file itself, and Hotwire switches the mods the running game uses. When every change loads live, the summary screen says so and **Continue** takes you into the world. When the server publishes while you play, see [updates while playing](../commands#updates-while-playing).
 
-A restart is still needed when Hotwire refuses a change, for example a downgrade, when an unreloadable config or other file changed too, or when AutoModpack itself or the game version changes. AutoModpack reloads `options.txt`, active resource packs, Iris or Oculus shaders, and Forge or NeoForge TOML mod configs into the running game, so they do not need a restart. The summary screen names the reason.
+A restart is still needed when Hotwire refuses a change, for example a downgrade, when an unreloadable config or other file changed too, when your own mods in `mods` change with it, or when AutoModpack itself or the game version changes. AutoModpack reloads `options.txt`, active resource packs, Iris or Oculus shaders, and Forge or NeoForge TOML mod configs into the running game, so they do not need a restart. The summary screen names the reason.
 
 To keep Hotwire installed but stop AutoModpack from using it, add `-Dautomodpack.hotwire=false` to the game's JVM arguments.
 

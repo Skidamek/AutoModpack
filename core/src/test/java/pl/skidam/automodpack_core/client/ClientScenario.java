@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -86,6 +87,14 @@ final class ClientScenario {
 
 	ClientScenario deactivate() throws Exception {
 		removeOrDeactivate(false);
+		return this;
+	}
+
+	/** Goes back to timeline snapshot {@code seq}. */
+	ClientScenario restore(long seq) throws Exception {
+		commit(
+				new UpdateCommit.Fresh(
+						() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq)), null));
 		return this;
 	}
 

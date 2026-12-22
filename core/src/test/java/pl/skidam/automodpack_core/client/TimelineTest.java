@@ -80,7 +80,7 @@ class TimelineTest {
 				new InstanceChanges(List.of(), List.of("Sodium"), List.of(), List.of(), List.of()),
 				points.get(0).made());
 
-		StateHistory.checkout(client.storage, points.get(1).view().snapshot().seq());
+		client.restore(points.get(1).view().snapshot().seq());
 		assertTrue(client.exists("mods/sodium-1.jar"));
 		assertFalse(client.exists("mods/sodium-2.jar"));
 		points = timeline(client);
@@ -99,12 +99,12 @@ class TimelineTest {
 		Files.move(client.storage.gamePath("mods/Jade.jar"), client.storage.gamePath("mods/jade.jar"));
 		long after = timeline(client).get(0).view().snapshot().seq();
 
-		StateHistory.checkout(client.storage, before);
+		client.restore(before);
 		assertEquals("a", client.read("config/Pack.txt"));
 		assertEquals("jar a", Files.readString(client.storage.activePath("mods/Pack.jar")));
 		assertTrue(client.exists("mods/Jade.jar"));
 
-		StateHistory.checkout(client.storage, after);
+		client.restore(after);
 		assertEquals("b", client.read("config/pack.txt"));
 		assertEquals("jar b", Files.readString(client.storage.activePath("mods/pack.jar")));
 		assertTrue(client.exists("mods/jade.jar"));

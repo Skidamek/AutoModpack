@@ -770,6 +770,19 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 						modpackName, released, removed));
 	}
 
+	/** Goes back to one timeline snapshot; the timeline screen already showed what changes and asked the player. */
+	public void restoreState(long seq, Runnable restoredLive) {
+		inGame(null, () -> {
+			Review review = review(apply.planRestore(seq));
+			// The snapshot's files were all in this instance before, so no jar needs a new acknowledgement.
+			Outcome outcome = commit(
+					review, null, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT_UNVERIFIED,
+					approved -> commitApproved(approved, UpdateType.UPDATE, e -> false));
+			close();
+			if (outcome != null && outcome.result() == Result.NO_RESTART) ScreenManager.clientThread(restoredLive);
+		});
+	}
+
 	@Override
 	public void close() {
 		synchronized (this) {

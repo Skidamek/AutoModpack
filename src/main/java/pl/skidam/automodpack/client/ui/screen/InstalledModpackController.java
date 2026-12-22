@@ -25,26 +25,20 @@ import pl.skidam.automodpack_core.client.ModpackApply;
 import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.PackWorkspace;
-import pl.skidam.automodpack_core.client.ReLauncher;
-import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
-import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
-import pl.skidam.automodpack_core.update.RestartDemand;
-import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
@@ -342,21 +336,11 @@ final class InstalledModpackController {
 		ScreenManager.waiting();
 		// The player already confirmed and the work is local, so Cancel stays off from the first frame.
 		WorkStatus.phase(WorkStatus.Phase.APPLYING);
-		VersionedScreen.backgroundTask(() -> {
-			try {
-				PackWorkspace.RestoredState restored = workspace.restoreState(snapshot.seq());
-				LOGGER.info(
-						"Restored instance timeline snapshot {} ({} changed paths; restart demand {})", snapshot.seq(),
-						restored.result().changes().changes().size(), restored.result().restartDemand());
-				if (restored.result().restartDemand() == RestartDemand.NONE) releaseOnClient(restoredLive);
-				else ScreenManager.restart(UpdateType.UPDATE, restored.changelogs());
-			} catch (UpdateDeferredException e) {
-				UpdateRecovery.handoffToHelper(e);
-				new ReLauncher(UpdateType.UPDATE, new Changelogs()).restart(false);
-			} catch (Exception e) {
-				failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
-			}
-		});
+		storageFlow(
+				"automodpack.error.storage", FailureCategory.STORAGE, () -> {},
+				() -> new ModpackUpdater(
+						storage(), LoaderServices.modpackLoader(), null, ModpackUpdater.Source.offline())
+						.restoreState(snapshot.seq(), restoredLive));
 	}
 
 	void deactivate(InstalledPacks.Pack pack, Runnable released, Runnable completed) {

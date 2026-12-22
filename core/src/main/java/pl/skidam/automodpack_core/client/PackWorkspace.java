@@ -47,7 +47,6 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
-import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -114,9 +113,6 @@ public final class PackWorkspace {
 			long currentSeq,
 			Set<Long> restorableSeqs,
 			boolean activePack) {}
-
-	/** One restored timeline snapshot with the changelog the restart screen shows. */
-	public record RestoredState(StateHistory.CheckoutResult result, Changelogs changelogs) {}
 
 	/** The latest read failure that hid part of the catalogue, or null; the list screens report it once. */
 	public Throwable discoveryFailure() {
@@ -382,18 +378,6 @@ public final class PackWorkspace {
 
 	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String path) throws IOException {
 		return StateHistory.saveFileCopy(storage(), seq, root, path);
-	}
-
-	/** Checkouts one snapshot and builds the changelog the restart screen shows; the UI owns the screen decision. */
-	public RestoredState restoreState(long seq) throws IOException {
-		StateHistory.CheckoutResult result = StateHistory.checkout(storage(), seq);
-		Changelogs changelogs = new Changelogs();
-		changelogs.replaceWith(result.changes());
-		Set<String> notLoaded = new HashSet<>();
-		for (ChangeSet.Change change : result.changes().changes()) notLoaded.add(change.logicalPath());
-		notLoaded.removeAll(result.handledPaths());
-		SessionUpdateState.markNotLoaded(notLoaded);
-		return new RestoredState(result, changelogs);
 	}
 
 	/** What the cache holds, and what Clean up would free. */
