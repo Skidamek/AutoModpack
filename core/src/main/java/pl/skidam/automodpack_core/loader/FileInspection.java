@@ -14,9 +14,11 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,6 +58,8 @@ final class FileInspection {
 	private static final Set<String> LOADER_ARTIFACT_TYPES = Set.of("GAMELIBRARY", "LIBRARY", "LANGPROVIDER");
 	private static final String MANIFEST_PATH = "META-INF/MANIFEST.MF";
 	private static final String JARJAR_PREFIX = "META-INF/jarjar/";
+	/** Where a jar tells FML which jars inside it to load; they can lie anywhere in it. */
+	private static final String JARJAR_METADATA = JARJAR_PREFIX + "metadata.json";
 
 	private FileInspection() {}
 
@@ -77,16 +81,23 @@ final class FileInspection {
 	}
 
 	private record ModMetadata(
+			String loader,
 			String modId,
 			String version,
 			Set<String> provides,
 			Set<String> deps,
 			ModEnvironment environment,
 			Set<String> declaredJars,
-			DisplayTest displayTest) {
+			DisplayTest displayTest,
+			List<DeclaredMod> mods) {
 		ModMetadata {
 			declaredJars = declaredJars == null ? Set.of() : Set.copyOf(declaredJars);
 		}
+	}
+
+	/** What a nested jar holds: its own facts, or null when it declares no mod, and every mod in it either way. */
+	private record NestedJar(JarFacts facts, List<DeclaredMod> mods) {
+		private static final NestedJar UNREADABLE = new NestedJar(null, List.of());
 	}
 
 	private record LoaderMetadata(String loader, String path) {}
@@ -135,8 +146,7 @@ final class FileInspection {
 	}
 
 	/**
-	 * One open answers every fact about the file. When the jar describes itself, the JarJar probe stops at the first
-	 * nested mod instead of parsing the whole nested tree (P1-22); only a metadata-free wrapper walks every nested jar.
+	 * One open answers every fact about the file, and reads each nested jar once.
 	 */
 	private static JarFacts facts(Path file, String hash) {
 		if (isJarInvalid(file)) return JarFacts.absent();
@@ -145,24 +155,36 @@ final class FileInspection {
 			ModMetadata meta = getModMetadata(zip);
 			Set<String> services = getServices(zip, LoaderServicePaths.ALL_SERVICES);
 			boolean loaderArtifact = isLoaderArtifact(zip);
-			JarFacts described = meta == null ? null : completeMod(zip, meta, hash, file);
+			Map<String, NestedJar> jarJar = new LinkedHashMap<>();
+			for (ZipEntry entry : jarJarEntries(zip)) jarJar.put(entry.getName(), readNested(zip, entry));
+			List<JarFacts> nested = jarJar.values().stream().map(NestedJar::facts).filter(Objects::nonNull).toList();
+			List<NestedJar> declared = meta == null ? List.of()
+					: List.copyOf(declaredJars(zip, meta.declaredJars()).values());
+			Map<String, NestedJar> loaded = declaredJars(zip, jarJarPaths(zip, jarJar.keySet()));
+			loaded.putAll(jarJar);
+			List<DeclaredMod> mods = modsOf(meta, declared, loaded.values());
+			JarFacts described = meta == null ? null : completeMod(zip, meta, declared, hash, file);
 			if (described != null) {
 				return described.withIncomingFacts(
-						services, compatibleLoaders(zip, !services.isEmpty(), loaderArtifact, hasJarJarMod(zip)));
+						services, compatibleLoaders(zip, !services.isEmpty(), loaderArtifact, !nested.isEmpty()), mods);
 			}
 
-			List<JarFacts> nested = scanJarJarMods(zip);
 			JarFacts single = singleCompleteJarJarMod(nested, hash, file);
 			Set<String> loaders = compatibleLoaders(zip, !services.isEmpty(), loaderArtifact, !nested.isEmpty());
-			if (single != null) return single.withIncomingFacts(services, loaders);
-			return JarFacts.absent(!services.isEmpty() || loaderArtifact || !nested.isEmpty(), services, loaders);
+			if (single != null) return single.withIncomingFacts(services, loaders, mods);
+			return JarFacts.absent(!services.isEmpty() || loaderArtifact || !nested.isEmpty(), services, loaders, mods);
 		} catch (IOException e) {
 			LOGGER.debug("Failed to inspect mod file: {}", file);
 			return JarFacts.absent();
 		}
 	}
 
-	private static JarFacts completeMod(ZipFile zip, ModMetadata meta, String hash, Path file) {
+	private static JarFacts completeMod(
+			ZipFile zip,
+			ModMetadata meta,
+			List<NestedJar> declared,
+			String hash,
+			Path file) {
 		if (meta.modId() == null) return null;
 		if (meta.version() == null) {
 			LOGGER.error("Incomplete mod info for file: {} (ID: {}, Ver: {})", file, meta.modId(), meta.version());
@@ -174,8 +196,10 @@ final class FileInspection {
 		boolean nested = meta.displayTest() != null && meta.displayTest().permitsClientAbsence()
 				&& !jarJarEntries(zip).isEmpty();
 		return new JarFacts(
-				true, ids, hash, meta.version(), file, meta.deps(), scanForNestedMods(zip, meta.declaredJars()),
-				meta.modId(), meta.environment(), clientPresence(meta.displayTest(), nested), Set.of(), Set.of());
+				true, ids, hash, meta.version(), file, meta.deps(),
+				declared.stream().map(NestedJar::facts).filter(Objects::nonNull).collect(Collectors.toSet()),
+				meta.modId(), meta.environment(), clientPresence(meta.displayTest(), nested), Set.of(), Set.of(),
+				List.of());
 	}
 
 	/** The direct {@code META-INF/jarjar} jar entries, as the zipfs directory stream used to list them. */
@@ -188,31 +212,22 @@ final class FileInspection {
 				.toList();
 	}
 
-	/** Reads one nested entry, logging and skipping an unreadable jar; {@code null} is not a mod. */
-	private static JarFacts readNested(ZipFile zip, ZipEntry entry) {
+	/** Reads one nested entry, logging and skipping an unreadable jar. */
+	private static NestedJar readNested(ZipFile zip, ZipEntry entry) {
 		try (InputStream is = zip.getInputStream(entry)) {
 			return readModFromStream(Path.of(entry.getName()), is);
 		} catch (IOException e) {
 			LOGGER.debug("Skipping unreadable JarJar nested jar: {}", entry.getName(), e);
-			return null;
+			return NestedJar.UNREADABLE;
 		}
 	}
 
 	/** The existence probe that stops at the first nested mod, never parsing the whole nested tree when the root describes itself. */
 	private static boolean hasJarJarMod(ZipFile zip) {
 		for (ZipEntry nested : jarJarEntries(zip)) {
-			if (readNested(zip, nested) != null) return true;
+			if (readNested(zip, nested).facts() != null) return true;
 		}
 		return false;
-	}
-
-	private static List<JarFacts> scanJarJarMods(ZipFile zip) {
-		List<JarFacts> mods = new ArrayList<>();
-		for (ZipEntry entry : jarJarEntries(zip)) {
-			JarFacts nested = readNested(zip, entry);
-			if (nested != null) mods.add(nested);
-		}
-		return mods;
 	}
 
 	private static JarFacts singleCompleteJarJarMod(List<JarFacts> jarJarMods, String hash, Path file) {
@@ -225,7 +240,7 @@ final class FileInspection {
 		if (complete == null) return null;
 		return new JarFacts(
 				true, complete.ids(), hash, complete.version(), file, complete.deps(), complete.nestedMods(),
-				complete.id(), complete.environment(), complete.clientPresence(), Set.of(), Set.of());
+				complete.id(), complete.environment(), complete.clientPresence(), Set.of(), Set.of(), List.of());
 	}
 
 	/**
@@ -280,43 +295,81 @@ final class FileInspection {
 	}
 
 	/** Scans the declared nested JAR entries directly by path instead of walking every entry in the archive. */
-	private static Set<JarFacts> scanForNestedMods(ZipFile zip, Set<String> declaredJars) {
-		if (declaredJars == null || declaredJars.isEmpty()) return Set.of();
-		return declaredJars.stream()
-				.filter(declared -> declared != null && !declared.isBlank())
-				.map(declared -> zip.getEntry(entryName(declared)))
-				.filter(entry -> entry != null && !entry.isDirectory() && JarUtils.hasJarExtension(entry.getName()))
-				.map(entry -> readNested(zip, entry))
-				.filter(Objects::nonNull)
-				.collect(Collectors.toSet());
+	private static Map<String, NestedJar> declaredJars(ZipFile zip, Set<String> declaredJars) {
+		Map<String, NestedJar> jars = new LinkedHashMap<>();
+		for (String declared : declaredJars) {
+			ZipEntry entry = declared == null || declared.isBlank() ? null : zip.getEntry(entryName(declared));
+			if (entry == null || entry.isDirectory() || !JarUtils.hasJarExtension(entry.getName())) continue;
+			jars.put(entry.getName(), readNested(zip, entry));
+		}
+		return jars;
+	}
+
+	/** The jars FML's bundling metadata names, without the ones already read. */
+	private static Set<String> jarJarPaths(ZipFile zip, Set<String> alreadyRead) throws IOException {
+		ZipEntry entry = zip.getEntry(JARJAR_METADATA);
+		if (entry == null) return Set.of();
+		try (InputStream input = zip.getInputStream(entry)) {
+			Set<String> paths = jarJarPaths(input.readAllBytes());
+			paths.removeAll(alreadyRead);
+			return paths;
+		}
+	}
+
+	private static Set<String> jarJarPaths(byte[] metadata) {
+		Set<String> paths = new LinkedHashSet<>();
+		try {
+			JsonObject json = ConfigTools.COMPACT
+					.fromJson(new String(metadata, StandardCharsets.UTF_8), JsonObject.class);
+			for (JsonElement jar : json.getAsJsonArray("jars")) {
+				paths.add(entryName(jar.getAsJsonObject().get("path").getAsString()));
+			}
+		} catch (RuntimeException e) {
+			LOGGER.debug("Skipping unreadable {}: {}", JARJAR_METADATA, e.getMessage());
+		}
+		return paths;
+	}
+
+	/** Fabric loads the jars its metadata declares, FML the ones that are JarJar'ed. */
+	private static List<DeclaredMod> modsOf(
+			ModMetadata metadata,
+			Collection<NestedJar> declared,
+			Collection<NestedJar> jarJar) {
+		List<DeclaredMod> mods = new ArrayList<>(metadata == null ? List.of() : metadata.mods());
+		boolean fabric = metadata != null && metadata.loader().equals("fabric");
+		for (NestedJar jar : fabric ? declared : jarJar) jar.mods().forEach(mod -> mods.add(mod.asNested()));
+		return mods;
 	}
 
 	/** Reads a JAR from an InputStream (recursively) without mounting it as a FileSystem. */
-	private static JarFacts readModFromStream(Path virtualPath, InputStream is) {
+	private static NestedJar readModFromStream(Path virtualPath, InputStream is) {
 
 		// ZipInputStream must NOT close the underlying stream if it's a child stream
 		ZipInputStream zis = new ZipInputStream(is);
 		byte[] metadataBytes = null;
 		String metadataName = null;
 		String manifestVersion = null;
-		Map<String, JarFacts> nestedChildren = new HashMap<>();
+		Map<String, NestedJar> nestedChildren = new LinkedHashMap<>();
+		Set<String> jarJarPaths = Set.of();
 
 		try {
 			for (ZipEntry entry; (entry = zis.getNextEntry()) != null;) {
 				String name = entry.getName();
-				if (isMetadataFilename(name)) {
+				if (isMetadataFilename(name) && preferredMetadata(name, metadataName)) {
 					metadataName = name;
 					metadataBytes = zis.readAllBytes();
 				} else if (MANIFEST_PATH.equals(name)) {
 					manifestVersion = new Manifest(new ByteArrayInputStream(zis.readAllBytes())).getMainAttributes()
 							.getValue("Implementation-Version");
+				} else if (JARJAR_METADATA.equals(name)) {
+					jarJarPaths = jarJarPaths(zis.readAllBytes());
 				} else if (JarUtils.hasJarExtension(name)) {
 					// Wrap ZIS to protect current stream position
-					JarFacts child = readModFromStream(virtualPath.resolve(name), new FilterInputStream(zis) {
+					NestedJar child = readModFromStream(virtualPath.resolve(name), new FilterInputStream(zis) {
 						@Override
 						public void close() {}
 					});
-					if (child != null) nestedChildren.put(name, child);
+					nestedChildren.put(name, child);
 				}
 			}
 		} catch (IOException e) {
@@ -330,19 +383,30 @@ final class FileInspection {
 			metadata = parseJsonMetadata(
 					new BufferedReader(new StringReader(new String(metadataBytes, StandardCharsets.UTF_8))));
 		}
-		if (metadata == null || metadata.modId() == null) return null;
+		Set<String> declaredJars = metadata == null ? Set.of() : metadata.declaredJars();
+		List<NestedJar> declared = new ArrayList<>();
+		List<NestedJar> jarJar = new ArrayList<>();
+		for (var child : nestedChildren.entrySet()) {
+			if (declaredJars.contains(child.getKey())) declared.add(child.getValue());
+			if (jarJarPaths.contains(child.getKey()) || child.getKey().startsWith(JARJAR_PREFIX)) {
+				jarJar.add(child.getValue());
+			}
+		}
+		List<DeclaredMod> mods = modsOf(metadata, declared, jarJar);
+		if (metadata == null || metadata.modId() == null) return new NestedJar(null, mods);
 
 		Set<String> ids = new HashSet<>(metadata.provides());
 		ids.add(metadata.modId());
-		Set<String> declaredJars = metadata.declaredJars();
 		Set<JarFacts> nestedMods = nestedChildren.entrySet()
 				.stream()
 				.filter(child -> declaredJars.contains(child.getKey()))
-				.map(Map.Entry::getValue)
+				.map(child -> child.getValue().facts())
+				.filter(Objects::nonNull)
 				.collect(Collectors.toSet());
-		return new JarFacts(
+		JarFacts facts = new JarFacts(
 				true, ids, null, metadata.version(), virtualPath, metadata.deps(), nestedMods, metadata.modId(),
-				metadata.environment(), clientPresence(metadata.displayTest(), false), Set.of(), Set.of());
+				metadata.environment(), clientPresence(metadata.displayTest(), false), Set.of(), Set.of(), List.of());
+		return new NestedJar(facts, mods);
 	}
 
 	/** The same probe from an already-open archive, so a caller that reads services does not mount the jar again. */
@@ -354,7 +418,7 @@ final class FileInspection {
 		rootIds.add(metadata.modId());
 		return zip.stream()
 				.filter(entry -> !entry.isDirectory() && JarUtils.hasJarExtension(entry.getName()))
-				.map(entry -> readNested(zip, entry))
+				.map(entry -> readNested(zip, entry).facts())
 				.anyMatch(nested -> nested != null && !Collections.disjoint(rootIds, nested.ids()));
 	}
 
@@ -425,11 +489,56 @@ final class FileInspection {
 			// [[dependencies.<modId>]] is keyed by the mod's own id. side on a minecraft/forge/neoforge row is which
 			// physical side that dependency is checked on, not whether this jar loads on the client.
 			Set<String> deps = modId == null ? Set.of() : tomlDeps(root, modId, neoforgeSemantics);
-			return new ModMetadata(modId, version, provides, deps, ModEnvironment.UNIVERSAL, Set.of(), displayTest);
+			return new ModMetadata(
+					neoforgeSemantics ? "neoforge" : "forge", modId, version, provides, deps, ModEnvironment.UNIVERSAL,
+					Set.of(), displayTest, tomlMods(root, mods, neoforgeSemantics, jarVersion));
 		} catch (Exception e) {
 			LOGGER.error("TOML Parse Error: {}", e.getMessage());
 			return null;
 		}
+	}
+
+	/** FML gives a jar without an {@code Implementation-Version} this version, and lets it pass every range. */
+	private static final String NO_JAR_VERSION = "0.0NONE";
+
+	private static List<DeclaredMod> tomlMods(
+			Value.Obj root,
+			List<Value.Obj> mods,
+			boolean neoforgeSemantics,
+			String jarVersion) {
+		String loader = neoforgeSemantics ? "neoforge" : "forge";
+		String fromJar = jarVersion == null || jarVersion.isBlank() ? NO_JAR_VERSION : jarVersion;
+		List<DeclaredMod> declared = new ArrayList<>();
+		for (Value.Obj mod : mods) {
+			String id = mod.getString("modId").orElse(null);
+			if (id == null) continue;
+			List<ModRequirement> requirements = new ArrayList<>();
+			Value.Obj dependencies = root.getObject("dependencies").orElse(null);
+			for (Value.Obj dep : dependencies == null ? List.<Value.Obj>of() : tomlTables(dependencies, id)) {
+				String depId = dep.getString("modId").orElse(null);
+				ModRequirement.Kind kind = tomlKind(dep, neoforgeSemantics);
+				if (depId == null || kind == null) continue;
+				if ("SERVER".equalsIgnoreCase(dep.getString("side").orElse(null))) continue;
+				String range = dep.getString("versionRange").orElse("");
+				requirements.add(new ModRequirement(kind, depId, range.isBlank() ? List.of() : List.of(range)));
+			}
+			// FML matches dependencies by mod id alone, so a provided id never satisfies one.
+			declared.add(
+					new DeclaredMod(
+							loader, id, tomlVersion(mod, "1", fromJar), Set.of(), ModEnvironment.UNIVERSAL, false,
+							requirements));
+		}
+		return declared;
+	}
+
+	private static ModRequirement.Kind tomlKind(Value.Obj dep, boolean neoforgeSemantics) {
+		if (dependencyRequired(dep, neoforgeSemantics)) return ModRequirement.Kind.REQUIRED;
+		String type = dep.getString("type").orElse("optional").toLowerCase(Locale.ROOT);
+		return switch (type) {
+			case "optional" -> ModRequirement.Kind.OPTIONAL;
+			case "incompatible" -> ModRequirement.Kind.INCOMPATIBLE;
+			default -> null;
+		};
 	}
 
 	private static String tomlVersion(Value.Obj mod, String fallback, String jarVersion) {
@@ -501,16 +610,43 @@ final class FileInspection {
 		try {
 			JsonObject json = ConfigTools.COMPACT.fromJson(reader, JsonObject.class);
 			JsonElement depends = json.get("depends");
+			String id = getJsonString(json, "id");
+			String version = getJsonString(json, "version");
+			Set<String> provides = jsonArrayIds(json.get("provides"));
+			ModEnvironment environment = json.has("environment")
+					? ModEnvironment.of(json.get("environment").getAsString())
+					: ModEnvironment.UNIVERSAL;
+			List<ModRequirement> requirements = new ArrayList<>();
+			addJsonRequirements(requirements, ModRequirement.Kind.REQUIRED, depends);
+			addJsonRequirements(requirements, ModRequirement.Kind.INCOMPATIBLE, json.get("breaks"));
+			List<DeclaredMod> mods = id == null || version == null ? List.of()
+					: List.of(new DeclaredMod("fabric", id, version, provides, environment, false, requirements));
 			return new ModMetadata(
-					getJsonString(json, "id"), getJsonString(json, "version"), jsonArrayIds(json.get("provides")),
+					"fabric", id, version, provides,
 					depends != null && depends.isJsonObject() ? new HashSet<>(depends.getAsJsonObject().keySet())
 							: jsonArrayIds(depends),
-					json.has("environment") ? ModEnvironment.of(json.get("environment").getAsString())
-							: ModEnvironment.UNIVERSAL,
-					jsonJars(json), null);
+					environment, jsonJars(json), null, mods);
 		} catch (Exception e) {
 			LOGGER.error("JSON Parse Error: {}", e.getMessage());
 			return null;
+		}
+	}
+
+	private static void addJsonRequirements(
+			List<ModRequirement> requirements,
+			ModRequirement.Kind kind,
+			JsonElement declared) {
+		if (declared == null || !declared.isJsonObject()) return;
+		for (var entry : declared.getAsJsonObject().entrySet()) {
+			List<String> ranges = new ArrayList<>();
+			if (entry.getValue().isJsonArray()) {
+				for (JsonElement range : entry.getValue().getAsJsonArray()) {
+					if (range.isJsonPrimitive()) ranges.add(range.getAsString());
+				}
+			} else if (entry.getValue().isJsonPrimitive()) {
+				ranges.add(entry.getValue().getAsString());
+			}
+			requirements.add(new ModRequirement(kind, entry.getKey(), ranges));
 		}
 	}
 
@@ -562,6 +698,20 @@ final class FileInspection {
 	/** Zip entry names never carry a leading slash; a caller's service path may. */
 	static String entryName(String path) {
 		return path.startsWith("/") ? path.substring(1) : path;
+	}
+
+	/** Whether a metadata file replaces the one found so far, by the order {@link #getMetadataPath} opens them in. */
+	private static boolean preferredMetadata(String name, String current) {
+		return current == null || metadataRank(name) < metadataRank(current);
+	}
+
+	private static int metadataRank(String name) {
+		String loader = getLoader();
+		for (int index = 0; index < METADATA_LOCATIONS.size(); index++) {
+			LoaderMetadata location = METADATA_LOCATIONS.get(index);
+			if (location.path().equals(entryName(name))) return location.loader().equals(loader) ? -1 : index;
+		}
+		return METADATA_LOCATIONS.size();
 	}
 
 	private static boolean isMetadataFilename(String name) {

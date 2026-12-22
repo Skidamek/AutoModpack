@@ -5,7 +5,9 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -22,7 +24,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** A shared content-keyed mod inspection cache backed by a single binary index file ({@code mod-cache.bin}). */
 public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
-	private static final int FORMAT_VERSION = 5;
+	private static final int FORMAT_VERSION = 6;
 
 	public ModFileCache(Path cacheFile) throws IOException {
 		super(cacheFile, "mod metadata");
@@ -151,6 +153,43 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		writeString(out, record.environment);
 		writeString(out, record.clientPresence);
 		out.writeBoolean(record.environmentFromJarKnown);
+		out.writeInt(record.mods.size());
+		for (DeclaredMod mod : record.mods) writeDeclaredMod(out, mod);
+	}
+
+	private static void writeDeclaredMod(DataOutputStream out, DeclaredMod mod) throws IOException {
+		writeString(out, mod.loader());
+		writeString(out, mod.id());
+		writeString(out, mod.version());
+		writeStringSet(out, mod.provides());
+		writeString(out, mod.environment().name());
+		out.writeBoolean(mod.nested());
+		out.writeInt(mod.requirements().size());
+		for (ModRequirement requirement : mod.requirements()) {
+			writeString(out, requirement.kind().name());
+			writeString(out, requirement.modId());
+			out.writeInt(requirement.ranges().size());
+			for (String range : requirement.ranges()) writeString(out, range);
+		}
+	}
+
+	private static DeclaredMod readDeclaredMod(DataInputStream in) throws IOException {
+		String loader = readString(in);
+		String id = readString(in);
+		String version = readString(in);
+		Set<String> provides = readStringSet(in);
+		ModEnvironment environment = environmentOf(readString(in));
+		boolean nested = in.readBoolean();
+		List<ModRequirement> requirements = new ArrayList<>();
+		for (int left = readCount(in); left > 0; left--) {
+			ModRequirement.Kind kind = kindOf(readString(in));
+			String modId = readString(in);
+			List<String> ranges = new ArrayList<>();
+			for (int count = readCount(in); count > 0; count--) ranges.add(readString(in));
+			requirements.add(new ModRequirement(kind, modId, ranges));
+		}
+		if (id == null || environment == null) throw new IOException("Incomplete declared mod");
+		return new DeclaredMod(loader, id, version, provides, environment, nested, requirements);
 	}
 
 	private static ModRecord readModRecord(DataInputStream in) throws IOException {
@@ -174,6 +213,9 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		record.environment = readString(in);
 		record.clientPresence = readString(in);
 		record.environmentFromJarKnown = in.readBoolean();
+		List<DeclaredMod> mods = new ArrayList<>();
+		for (int left = readCount(in); left > 0; left--) mods.add(readDeclaredMod(in));
+		record.mods = mods;
 		return record;
 	}
 
@@ -193,6 +235,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		private String clientPresence;
 		/** Written by every record, so one that inferred environment from a loader dependency side is rebuilt. */
 		private boolean environmentFromJarKnown;
+		private List<DeclaredMod> mods = List.of();
 
 		private ModRecord() {}
 
@@ -213,6 +256,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			compatibleLoaders = facts.compatibleLoaders();
 			environmentFromJarKnown = true;
 			clientPresence = facts.clientPresence().name();
+			mods = facts.mods();
 			id = facts.id();
 			if (id == null) return;
 			ids = facts.ids();
@@ -231,7 +275,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		private JarFacts at(Path path) {
 			Set<String> shipped = services == null ? Set.of() : services;
 			Set<String> loaders = compatibleLoaders == null ? Set.of() : compatibleLoaders;
-			if (id == null) return JarFacts.absent(isMod, shipped, loaders);
+			if (id == null) return JarFacts.absent(isMod, shipped, loaders, mods);
 			Set<String> modIds = ids == null ? Set.of() : ids;
 			Set<String> modDeps = deps == null ? Set.of() : deps;
 			Set<JarFacts> nested = Set.of();
@@ -242,7 +286,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			}
 			return new JarFacts(
 					true, modIds, hash, version, path, modDeps, nested, id, environmentOf(environment),
-					clientPresenceOf(clientPresence), shipped, loaders);
+					clientPresenceOf(clientPresence), shipped, loaders, mods);
 		}
 	}
 
@@ -251,6 +295,13 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			if (environment.name().equals(name)) return environment;
 		}
 		return null;
+	}
+
+	private static ModRequirement.Kind kindOf(String name) throws IOException {
+		for (ModRequirement.Kind kind : ModRequirement.Kind.values()) {
+			if (kind.name().equals(name)) return kind;
+		}
+		throw new IOException("Unknown requirement kind: " + name);
 	}
 
 	private static ClientPresence clientPresenceOf(String name) {

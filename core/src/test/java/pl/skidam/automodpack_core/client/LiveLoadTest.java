@@ -228,7 +228,7 @@ class LiveLoadTest {
 				sha1,
 				new JarFacts(
 						true, Set.of(id), sha1, "1.0", objects.resolve(sha1), Set.of(), Set.of(), id, null, null,
-						services, Set.of()));
+						services, Set.of(), List.of()));
 	}
 
 	private static Content content(String sha1) {

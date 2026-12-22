@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.loader;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.zip.ZipFile;
 
@@ -11,7 +12,8 @@ import pl.skidam.automodpack_core.fs.FileCache;
  * client presence its own or nested metadata declares, the loader-service files it actually ships, and which loaders
  * may take it. A service-only jar is a mod whose metadata is absent; {@code services} is that jar's identity. A
  * NeoForge JarJar GAMELIBRARY wrapper is a mod whose metadata may live in the nested jar. Incomplete metadata with no
- * services, no loader artifact type, and no JarJar nested mod is not a mod.
+ * services, no loader artifact type, and no JarJar nested mod is not a mod. {@code mods} lists every mod the jar
+ * brings with the rules it declares, nested jars included.
  *
  * <p>
  * Immutable: the nested tree is a set of the same value, so a caller can hand the facts around without reopening the
@@ -30,7 +32,8 @@ public record JarFacts(
 		ModEnvironment environment,
 		ClientPresence clientPresence,
 		Set<String> services,
-		Set<String> compatibleLoaders) {
+		Set<String> compatibleLoaders,
+		List<DeclaredMod> mods) {
 
 	public JarFacts {
 		ids = ids == null || ids.isEmpty() ? Set.of() : Set.copyOf(ids);
@@ -41,23 +44,24 @@ public record JarFacts(
 		services = services == null || services.isEmpty() ? Set.of() : Set.copyOf(services);
 		compatibleLoaders = compatibleLoaders == null || compatibleLoaders.isEmpty() ? Set.of()
 				: Set.copyOf(compatibleLoaders);
+		mods = mods == null ? List.of() : List.copyOf(mods);
 	}
 
 	/** A declared jar without the outer jar's incoming facts; used for nested trees and synthetic values. */
 	public JarFacts(Set<String> ids, String hash, String version, Path path, Set<String> deps,
 			Set<JarFacts> nestedMods) {
-		this(true, ids, hash, version, path, deps, nestedMods, null, null, null, Set.of(), Set.of());
+		this(true, ids, hash, version, path, deps, nestedMods, null, null, null, Set.of(), Set.of(), List.of());
 	}
 
 	/** A jar with no readable metadata: a mod when its services, artifact type or nested jar say so, never described. */
-	static JarFacts absent(boolean mod, Set<String> services, Set<String> compatibleLoaders) {
+	static JarFacts absent(boolean mod, Set<String> services, Set<String> compatibleLoaders, List<DeclaredMod> mods) {
 		return new JarFacts(
 				mod, Set.of(), null, null, null, Set.of(), Set.of(), null, ModEnvironment.UNKNOWN,
-				ClientPresence.OPTIONAL, services, compatibleLoaders);
+				ClientPresence.OPTIONAL, services, compatibleLoaders, mods);
 	}
 
 	static JarFacts absent() {
-		return absent(false, Set.of(), Set.of());
+		return absent(false, Set.of(), Set.of(), List.of());
 	}
 
 	/** The content-hashed facts of a file, reusing a caller-verified SHA-1 so CAS objects are never re-hashed. */
@@ -109,10 +113,10 @@ public record JarFacts(
 		return clientPresence != ClientPresence.REQUIRED;
 	}
 
-	/** The same jar with the incoming facts only the outer mount can answer: the services it ships and its loaders. */
-	JarFacts withIncomingFacts(Set<String> services, Set<String> compatibleLoaders) {
+	/** The same jar with the facts only the outer mount can answer: the services it ships, its loaders and every mod in it. */
+	JarFacts withIncomingFacts(Set<String> services, Set<String> compatibleLoaders, List<DeclaredMod> mods) {
 		return new JarFacts(
 				mod, ids, hash, version, path, deps, nestedMods, id, environment, clientPresence, services,
-				compatibleLoaders);
+				compatibleLoaders, mods);
 	}
 }
