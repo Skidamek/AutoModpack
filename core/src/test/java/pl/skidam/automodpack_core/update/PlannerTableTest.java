@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -499,7 +500,51 @@ class PlannerTableTest {
 															&& O.equals(op.expectedExistingHash())));
 						}),
 				new Case(
-						"a byte-identical live copy is deleted without conflict or vault",
+						"the player's own copy of the pack's jar stays under any name, with what it needs",
+						() -> UpdatePlanner.plan(
+								UpdatePlanner.Input.builder(
+										null,
+										with(
+												"mods/server.jar", item("mods/server.jar", T, 9, false),
+												present("mods/server.jar", T, 9), "mods/library-2.jar",
+												item("mods/library-2.jar", X, 7, false),
+												present("mods/library-2.jar", X, 7)),
+										files(
+												Map.of(
+														new FileKey(Root.PROJECTION, "mods/server.jar"), state(T, 9),
+														new FileKey(Root.PROJECTION, "mods/library-2.jar"), state(X, 7),
+														new FileKey(Root.GAME_DIR, "mods/renamed.jar"), state(T, 9),
+														new FileKey(Root.GAME_DIR, "mods/library-1.jar"), state(O, 8))))
+										.targetMods(
+												List.of(
+														mod("mods/server.jar", T, "sodium"),
+														mod("mods/library-2.jar", X, "library")))
+										.standardMods(
+												List.of(
+														new UpdatePlan.ModInfo(
+																"mods/renamed.jar", T, 9, "1.0.0", Set.of("sodium"),
+																Set.of("library")),
+														mod("mods/library-1.jar", O, "library")))
+										.planInputs(config())
+										.build()),
+						plan -> {
+							assertTrue(
+									plan.operations()
+											.stream()
+											.noneMatch(op -> op.relativePath().equals("mods/renamed.jar")));
+							// The jar that stays loads before the pack, so the pack's library takes the old one's place beside it.
+							assertEquals(
+									Map.of(
+											"mods/library-1.jar", OperationType.DELETE, "mods/library-2.jar",
+											OperationType.INSTALL_OBJECT),
+									plan.operations()
+											.stream()
+											.filter(op -> op.root() == Root.GAME_DIR)
+											.collect(Collectors.toMap(FileEdit::relativePath, FileEdit::operation)));
+							assertEquals(1, plan.conflicts().size());
+						}),
+				new Case(
+						"a byte-identical live copy needs no work and no restart",
 						() -> UpdatePlanner.plan(
 								UpdatePlanner.Input.builder(
 										null,
@@ -516,17 +561,10 @@ class PlannerTableTest {
 										.build()),
 						plan -> {
 							assertTrue(plan.conflicts().isEmpty());
-							assertTrue(PlanRows.preservations(plan).isEmpty());
-							assertTrue(plan.restartReasons().contains(RestartReason.REMOVED_DUPLICATE_MODS));
-							FileEdit delete = plan.operations()
-									.stream()
-									.filter(op -> op.root() == Root.GAME_DIR)
-									.findFirst()
-									.orElseThrow();
-							assertEquals(OperationType.DELETE, delete.operation());
-							assertEquals(T, delete.expectedExistingHash());
+							assertTrue(plan.operations().stream().noneMatch(op -> op.root() == Root.GAME_DIR));
+							assertFalse(plan.restartReasons().contains(RestartReason.REMOVED_DUPLICATE_MODS));
 						}),
-				// The rule pinned by this row: byte-identical at the same path exempts the duplicate only when no dependency keeps it.
+				// The bytes on disk decide, not the scan: a jar replaced since then is a different version.
 				new Case(
 						"a kept byte-identical duplicate still raises its conflict when the target does not match",
 						() -> UpdatePlanner.plan(

@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.client;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -1073,6 +1074,42 @@ class LaunchSyncTest {
 		assertEquals(LiveLoadStatus.UNAVAILABLE, screens.liveLoad);
 		assertFalse(Files.exists(own));
 		assertTrue(SessionUpdateState.hasAppliedContentNotLoaded());
+	}
+
+	@Test
+	void aModThePlayerAlsoHasStaysThroughInstallAndRemovalWithoutARestart() throws Exception {
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("shared-game"), temporaryDirectory.resolve("shared-data"));
+		byte[] shared = modJar("fabric-api", "1.0.0");
+		Path own = storage.gamePath("mods/fabric-api.jar");
+		Files.createDirectories(own.getParent());
+		Files.write(own, shared);
+		SelectedModpackTarget installed = installTarget(
+				storage, "v1", Map.of("mods/fabric-api.jar", shared, "mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		assertArrayEquals(shared, Files.readAllBytes(own));
+		RunningMods.booted(
+				List.of(
+						new RunningMods.Jar(
+								"mods/zoomify-1.jar", sha1(modJar("zoomify", "1.0.0")), "zoomify", Set.of("zoomify"))));
+		AskedLiveMods live = new AskedLiveMods();
+
+		SelectedModpackTarget next = target(
+				storage, installed.document(), "v1", 1,
+				Map.of("mods/fabric-api.jar", shared, "mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		switchTo(storage, next, live);
+		assertEquals(LiveLoadStatus.Kind.LOADED, screens.liveLoad.kind());
+		assertEquals(1, live.jars.size(), "only zoomify goes in: the game runs the player's own fabric-api");
+
+		screens.preview = null;
+		new ModpackUpdater(storage, TestEnvironment.noopLoader(), null, ModpackUpdater.Source.offline())
+				.removeOrDeactivate(true, "Flow", () -> {}, () -> {});
+		await(() -> screens.preview != null || screens.failure != null);
+		screens.preview.continueAction().run();
+		await(() -> live.off != null && !live.off.isEmpty() || screens.failure != null);
+		ClientScenario.awaitSessions();
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertEquals(List.of("zoomify"), live.off);
+		assertArrayEquals(shared, Files.readAllBytes(own));
 	}
 
 	@Test

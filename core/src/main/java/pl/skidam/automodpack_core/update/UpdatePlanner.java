@@ -867,7 +867,10 @@ public final class UpdatePlanner {
 		return state != null && state.regularFile() && hashesEqual(state.sha1(), collider.sha1());
 	}
 
-	/** Whether the challenger beats the incumbent on version, with a lexicographically smaller path breaking ties. */
+	/**
+	 * Settles every mod the player's folder and the pack share. A jar with the pack's own bytes stays: the loaders already
+	 * leave the pack's copy out for it, so nothing the game runs changes. Any other version gives way to the pack's.
+	 */
 	private static void planDuplicates(
 			String modpackId,
 			List<ModInfo> targetMods,
@@ -905,7 +908,10 @@ public final class UpdatePlanner {
 											second.version(), second.relativePath(), first.version(),
 											first.relativePath()) ? second : first)
 					.orElse(null);
-			if (winner != null) duplicates.put(standard, winner);
+			if (winner == null) continue;
+			FileState live = session
+					.projected(new FileKey(Root.GAME_DIR, LogicalPath.normalize(standard.relativePath())));
+			if (live == null || !hashesEqual(live.sha1(), winner.sha1())) duplicates.put(standard, winner);
 		}
 		Set<ModInfo> keep = new HashSet<>();
 		for (ModInfo standard : sortedStandard) {
@@ -924,13 +930,7 @@ public final class UpdatePlanner {
 			boolean keepStandard = target.ids().stream().anyMatch(idsToKeep::contains);
 			FileKey targetKey = new FileKey(Root.GAME_DIR, targetPath);
 			boolean targetAlreadyMatches = matches(session.projected(targetKey), target.sha1(), target.size());
-			// The live copy is byte-identical to the pack's own mod: the projection serves the same bytes, so the
-			// redundant copy just goes - nothing of the player's to preserve and no conflict to ask about.
-			boolean identicalRedundant = !keepStandard && oldKey.equals(targetKey)
-					&& standard.sha1().equalsIgnoreCase(target.sha1());
-			if (!identicalRedundant && (!oldKey.equals(targetKey) || !keepStandard || !targetAlreadyMatches)) {
-				session.conflicts().add(conflict(modpackId, targetPath, target, standardPath, standard));
-			}
+			session.conflicts().add(conflict(modpackId, targetPath, target, standardPath, standard));
 			if (!keepStandard) {
 				session.delete(oldKey, standard.sha1());
 				session.restart(RestartReason.REMOVED_DUPLICATE_MODS);

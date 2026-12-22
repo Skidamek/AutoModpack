@@ -42,7 +42,7 @@ The cache also holds the server pins you saved (`known-hosts.json` and `known-si
 
 ## How pack mods load
 
-Pack mods load from `automodpack/client/active/mods/`, so they never mix with the player's own `mods` folder. On Forge and NeoForge, AutoModpack tells the loader about its folder before the loader looks for mods, so pack mods and the player's own mods load together. Fabric can only read one mods folder, so AutoModpack adds pack mods in a second step after Fabric has read `mods`.
+Pack mods load from `automodpack/client/active/mods/`, so they never mix with the player's own `mods` folder. When both hold the exact same jar, the player's copy loads and stays there after the pack is gone. On Forge and NeoForge, AutoModpack tells the loader about its folder before the loader looks for mods, so pack mods and the player's own mods load together. Fabric can only read one mods folder, so AutoModpack adds pack mods in a second step after Fabric has read `mods`.
 
 ## What can appear in mods
 

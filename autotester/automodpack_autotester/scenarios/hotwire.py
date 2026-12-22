@@ -249,6 +249,7 @@ def _install(case: TestCase, *, accepted: bool) -> tuple[object, list[str], str,
         client.write_game_file(f"mods/{hotwire.name}", hotwire.read_bytes())
         fabric_api = resolve_mod(_FABRIC_API, target_id=case.target.id)
         client.write_game_file(f"mods/{fabric_api.name}", fabric_api.read_bytes())
+        case.stage_server_file(f"mods/{fabric_api.name}", fabric_api.read_bytes())
         settings = {"sessionsUnused": 0, **({"promptAcceptedFor": _major_version(hotwire)} if accepted else {})}
         client.write_game_file("config/hotwire/settings.json", json.dumps(settings).encode("utf-8"))
 
@@ -440,6 +441,7 @@ def hotwire_live_update(case: TestCase) -> None:
         _boot(case, client, hotwire_args)
         log = client.game_log()
         assert re.search(r"- hotwire \d", log), "Hotwire is gone after the deactivation"
+        assert len(re.findall(r"- fabric-api \d", log)) == 1, "The player's Fabric API, which the pack ships too, is gone after the deactivation"
         for mod in ("amp_live", "amp_extra", "amp_user", "amp_carrier", "amp_shared"):
             assert mod not in log, f"A deactivated pack mod still loads: {mod}"
         client.stop(force=False)
