@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -45,10 +46,10 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.RetentionPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Publication, restore, collection, recovery, and shared-root behaviour of the server generation store. */
@@ -92,7 +93,7 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		Files.createDirectories(objects.resolve("ff"));
 		Path orphan = objects.resolve("ff").resolve(sha1("orphan").substring(2));
 		Files.write(orphan, "orphan".getBytes(StandardCharsets.UTF_8));
-		GenerationStore.CollectionSummary collection = store.collectUnreachable();
+		GenerationStore.CollectionSummary collection = store.collect(RetentionPolicy.newest(1));
 		assertEquals(2, collection.deletedObjects());
 		assertFalse(Files.exists(orphan));
 		assertFalse(Files.exists(DataRootResolver.objectFile(objects, sha1("content-two"))));
@@ -316,9 +317,9 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		store.publish(candidate("two", "content-two"), "Second", null);
 		store.publishRestore(1, "Back to first");
 		store.publish(candidate("two", "content-two"), "Second again", null);
-		store.collectUnreachable();
-		IOException failure = assertThrows(IOException.class, () -> store.publishRestore(1, "No bytes left"));
-		assertTrue(failure.getMessage().contains("no longer stored"));
+		store.collect(RetentionPolicy.newest(1));
+		assertThrows(
+				GenerationStore.MissingVersionFilesException.class, () -> store.publishRestore(1, "No bytes left"));
 		store.publish(candidate(Map.of("config/a.txt", "A", "config/b.txt", "B")), "First", null);
 		store.publish(candidate(Map.of("config/a.txt", "A2")), "Second", null);
 		Files.delete(state.resolve("current-projection.json"));
@@ -378,7 +379,7 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		Files.createDirectories(objects.resolve("ff"));
 		Path orphan = objects.resolve("ff").resolve(sha1("orphan").substring(2));
 		Files.write(orphan, "orphan".getBytes(StandardCharsets.UTF_8));
-		store.collectUnreachable();
+		store.collect(RetentionPolicy.newest(1));
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("new-track-bytes"))));
 		assertFalse(Files.exists(orphan));
 	}
@@ -480,8 +481,8 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		GenerationStore b = new GenerationStore(instanceB, objects, location(shared, "instB"), null);
 		b.publish(sharedCandidate(instanceB, "aaaaaa1", "bytes-of-B"), "B root", null);
 		a.publish(sharedCandidate(instanceA, "bbbbbb2", "bytes-of-A"), "A root", null);
-		b.collectUnreachable();
-		a.collectUnreachable();
+		b.collect(RetentionPolicy.newest(1));
+		a.collect(RetentionPolicy.newest(1));
 		try (var receipts = Files.list(shared.resolve("object-owners"))) {
 			assertEquals(2, receipts.filter(path -> path.getFileName().toString().endsWith(".server.json")).count());
 		}
@@ -495,16 +496,61 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		GenerationStore.Publication publication = host
 				.publish(sharedCandidate(hostState, "ccccccc", "hosted-bytes"), "root", null);
 		ClientStorage other = TestDataRoot.open(tempDir.resolve("otherInst"), shared);
-		ClientObjectStore.pruneUnreachableObjects(other, RetentionPolicy.automatic());
+		ClientObjectStore.pruneUnreachableObjects(other, RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))));
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, publication.entry().policySha1())));
 		host.publish(sharedCandidate(hostState, "ccccccc", "second-bytes"), "second", null);
 		new GenerationStore(hostState, objects, location(shared, "hostInst"), null).publishRestore(1, "back");
 		ClientObjectStore.pruneUnreachableObjects(
-				TestDataRoot.open(tempDir.resolve("otherInst2"), shared), RetentionPolicy.automatic());
+				TestDataRoot.open(tempDir.resolve("otherInst2"), shared),
+				RetentionPolicy.newest(RetentionPolicy.PACK_VERSIONS));
 		assertTrue(
 				Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))),
 				"a restored generation is pinned before it becomes the head");
+	}
+
+	@Test
+	void anotherInstanceNeverDeletesAVersionThisHostCanStillRevertTo() throws Exception {
+		Path shared = tempDir.resolve("shared-data");
+		Path objects = shared.resolve("objects");
+		Path state = tempDir.resolve("host/automodpack/server");
+		GenerationStore host = new GenerationStore(state, objects, location(shared, "host"), null);
+		host.publish(sharedCandidate(state, "ccccccc", "first-bytes"), "first", null);
+		host.publish(sharedCandidate(state, "ccccccc", "second-bytes"), "second", null);
+
+		ClientObjectStore.pruneUnreachableObjects(
+				TestDataRoot.open(tempDir.resolve("client"), shared), RetentionPolicy.newest(1));
+
+		assertEquals(Set.of(1L, 2L), host.restorableVersions());
+		host.publishRestore(1, "back");
+		assertEquals(sha1("first-bytes"), host.loadCurrent().orElseThrow().tree().objectHashes().iterator().next());
+	}
+
+	@Test
+	void pruneKeepsTheRetainedVersionsAndHistoryNamesTheOnesThatLostTheirFiles() throws Exception {
+		Path objects = tempDir.resolve("objects");
+		AtomicReference<RetentionPolicy> retention = new AtomicReference<>();
+		GenerationStore store = new GenerationStore(
+				tempDir.resolve("state"), objects, location(objects), null, retention::get);
+		for (String version : List.of("one", "two", "three", "four")) {
+			store.publish(candidate(version, "content-" + version), version, null);
+		}
+		assertEquals(0, store.prune().deletedObjects(), "without a policy every version stays");
+
+		GenerationStore.CollectionSummary preview = store.previewCollect(RetentionPolicy.newest(2));
+		assertEquals(Set.of(1L, 2L, 3L, 4L), store.restorableVersions(), "a preview deletes nothing");
+		retention.set(RetentionPolicy.newest(2));
+		assertEquals(preview, store.prune());
+		assertEquals(2, preview.lostVersions());
+		assertEquals(2, preview.deletedObjects());
+
+		assertEquals(Set.of(3L, 4L), store.restorableVersions());
+		assertEquals(4, store.history(10).size());
+		assertThrows(GenerationStore.MissingVersionFilesException.class, () -> store.revertPreview(1));
+		assertEquals(3, store.revertPreview(3).target().seq());
+
+		store.publish(candidate("one", "content-one"), "one again", null);
+		assertEquals(Set.of(1L, 3L, 4L, 5L), store.restorableVersions(), "the same files make the version whole again");
 	}
 
 	@Test
@@ -613,7 +659,7 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		Path objects = ownRoot.resolve("objects");
 		Path state = instance.resolve("automodpack/server");
 		new GenerationStore(state, objects).publish(sharedCandidate(state, "ddddddd", "legacy-bytes"), "root", null);
-		new GenerationStore(state, objects).collectUnreachable();
+		new GenerationStore(state, objects).collect(RetentionPolicy.newest(1));
 		assertEquals(List.of(legacyReceipt(objects)), receipts(ownRoot));
 		DataRootResolver.Location own = new DataRootResolver.Location(ownRoot, HashUtils.sha1("server"), instance);
 		new GenerationStore(state, objects, own, null).loadPinned();
@@ -623,7 +669,7 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		Path clientState = tempDir.resolve("client/automodpack/server");
 		new GenerationStore(clientState, sharedObjects)
 				.publish(sharedCandidate(clientState, "eeeeeee", "client-bytes"), "root", null);
-		new GenerationStore(clientState, sharedObjects).collectUnreachable();
+		new GenerationStore(clientState, sharedObjects).collect(RetentionPolicy.newest(1));
 		new GenerationStore(clientState, sharedObjects, location(shared, "client"), null).loadPinned();
 		assertTrue(
 				receipts(shared).contains(legacyReceipt(sharedObjects)),

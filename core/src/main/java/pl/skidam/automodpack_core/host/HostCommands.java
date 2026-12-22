@@ -19,6 +19,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.net.AddressHelpers;
@@ -463,6 +464,9 @@ public final class HostCommands {
 		try {
 			presenter.revertTarget(Hosting.executor().revertPreview(targetSeq));
 			return true;
+		} catch (GenerationStore.MissingVersionFilesException e) {
+			presenter.failure(e.getMessage(), true);
+			return false;
 		} catch (IOException e) {
 			presenter.failure("could not read the modpack journal: " + e.getMessage(), true);
 			return false;
@@ -522,7 +526,8 @@ public final class HostCommands {
 	public int history() {
 		async("Generation history", () -> {
 			try {
-				presenter.history(Hosting.executor().technicalHistory(HISTORY_TAIL_LIMIT));
+				ModpackExecutor executor = Hosting.executor();
+				presenter.history(executor.technicalHistory(HISTORY_TAIL_LIMIT), executor.restorableVersions());
 			} catch (IOException e) {
 				presenter.error("Failed to read the modpack journal: " + e.getMessage());
 			}
@@ -591,10 +596,22 @@ public final class HostCommands {
 		return SUCCESS;
 	}
 
-	public int storageCollect() {
+	/** Deletes the files of every version older than the newest {@code keep}; without {@code confirm} it only shows what would go. */
+	public int storageCollect(String keepArgument, boolean confirm) {
+		int keep;
+		try {
+			keep = Integer.parseInt(keepArgument);
+		} catch (NumberFormatException e) {
+			keep = 0;
+		}
+		if (keep < 1) {
+			presenter.line("Not a number of versions to keep: " + keepArgument, ReplySink.Tone.RED, false);
+			return FAILURE;
+		}
+		int newest = keep;
 		async("Modpack storage collection", () -> {
 			try {
-				presenter.storageCollected(Hosting.executor().collectUnreachableObjects());
+				presenter.storageCollected(Hosting.executor().collectOldVersions(newest, !confirm), newest, confirm);
 			} catch (IOException e) {
 				presenter.error("Failed to collect modpack objects: " + e.getMessage());
 			}

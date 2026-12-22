@@ -13,6 +13,8 @@ After an edit, run `/automodpack config reload`. Most settings apply right away,
 | `require-automodpack` | `true` | Players need a compatible version of AutoModpack to join, and AutoModpack installs or updates the server's pack before they get in. A player with a [detached](../players#detached-packs) pack joins with their own files. With `false`, players without AutoModpack can join, and players with it are asked whether they want the pack. While the server has no pack to give, players on the server's mod loader can join. |
 | `self-updater` | `false` | Updates AutoModpack on the server from Modrinth when a newer stable release exists. |
 | `advertise-versions-to-sync` | `true` | Tells players which Minecraft version, mod loader, and loader version the pack needs, so [supported launchers](../compatibility/launchers) can switch the instance for them. While it is on and the pack is required, the server accepts only its own mod loader. With `false`, the server sends only the files, and players on any loader can sync. |
+| `auto-prune-storage` | `true` | Deletes the files of old pack versions after each publish. The newest five versions always keep theirs. With `false`, every version does. See [going back to an older version](../publishing#go-back-to-an-older-version). |
+| `auto-prune-days` | `30` | How many days a pack version keeps its files after a newer one replaced it, in addition to the newest five versions. |
 
 To make players reconnect when they install an update while playing, add `force-update-by-rejoin = true` at the top of the file. Use it when the pack misbehaves after an update that keeps players connected.
 

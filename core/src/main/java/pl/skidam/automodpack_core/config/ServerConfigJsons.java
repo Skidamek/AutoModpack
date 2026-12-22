@@ -37,6 +37,9 @@ public class ServerConfigJsons {
 		public boolean exportHttpIncludeAll = false;
 		public boolean selfUpdater = false;
 		public boolean advertiseVersionsToSync = true;
+		/** Keep in sync with the client's keys of the same name: both sides prune history by one rule. */
+		public boolean autoPruneStorage = true;
+		public int autoPruneDays = 30;
 		/** Hidden: a forced update rejoins instead of using the configuration phase; documented, never written by default. */
 		public boolean forceUpdateByRejoin = false;
 	}

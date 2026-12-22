@@ -54,7 +54,12 @@ public class Commands {
 		var generateStorageNode = literal("storage")
 				.executes(context -> host(context).storage())
 				.then(literal("collect")
-						.then(literal("confirm").executes(context -> host(context).storageCollect())));
+						.executes(context -> host(context).storageCollect("1", false))
+						.then(literal("confirm").executes(context -> host(context).storageCollect("1", true)))
+						.then(argument("keep", StringArgument.word())
+								.executes(context -> host(context).storageCollect(arg(context, "keep"), false))
+								.then(literal("confirm")
+										.executes(context -> host(context).storageCollect(arg(context, "keep"), true)))));
 		var generateNode = publishTail(literal("generate").requires(OPERATOR), (context, notes, notice) -> host(context)
 				.generate(notes, notice))
 				.then(literal("preview")

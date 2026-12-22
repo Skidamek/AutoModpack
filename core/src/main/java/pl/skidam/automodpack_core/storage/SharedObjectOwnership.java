@@ -176,6 +176,27 @@ public final class SharedObjectOwnership {
 	}
 
 	/**
+	 * The same decision without publishing anything: {@code referencedHashes} stands in for this owner's durable
+	 * receipt, so a preview sees what a collection with these references would.
+	 */
+	public static <T> T previewGlobalReferences(
+			DataRootResolver.Location location,
+			String component,
+			Set<String> referencedHashes,
+			ReferencedOperation<T> operation) throws IOException {
+		Set<String> canonical = canonical(referencedHashes);
+		return withLock(location, () -> {
+			Set<String> referenced = new TreeSet<>(readAllOwners(location.layout(), receiptName(location, component)));
+			referenced.addAll(canonical);
+			return operation.run(Collections.unmodifiableSet(referenced));
+		});
+	}
+
+	private static String receiptName(DataRootResolver.Location location, String component) throws IOException {
+		return location.ownerId() + "." + requireComponent(component) + ".json";
+	}
+
+	/**
 	 * Acquires the ownership lock first and only then asks for the owner's complete reference set, so a caller can
 	 * verify its lock-free state snapshot did not advance while the lock was pending and re-snapshot once before
 	 * publishing the receipt.
@@ -204,7 +225,7 @@ public final class SharedObjectOwnership {
 		fields.component = canonicalComponent;
 		fields.ownerPath = location.ownerPath().toString();
 		fields.objectHashes = List.copyOf(hashes);
-		Path target = owners.resolve(location.ownerId() + "." + canonicalComponent + ".json");
+		Path target = owners.resolve(receiptName(location, canonicalComponent));
 		byte[] serialized = ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8);
 		if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == serialized.length
 				&& Arrays.equals(Files.readAllBytes(target), serialized)) {
@@ -215,6 +236,10 @@ public final class SharedObjectOwnership {
 
 	/** Collects every trusted pin from durable receipts and live leases. An unreadable receipt is set aside and blocks deletion until its owner republishes a valid receipt. */
 	private static Set<String> readAllOwners(DataRootResolver.Layout layout) throws IOException {
+		return readAllOwners(layout, null);
+	}
+
+	private static Set<String> readAllOwners(DataRootResolver.Layout layout, String skippedReceipt) throws IOException {
 		Path owners = layout.objectOwnersDirectory();
 		if (!Files.exists(owners, LinkOption.NOFOLLOW_LINKS)) return Set.of();
 		if (FileTrees.isRedirectingLink(owners) || !Files.isDirectory(owners, LinkOption.NOFOLLOW_LINKS)) {
@@ -240,6 +265,7 @@ public final class SharedObjectOwnership {
 					continue;
 				}
 				if (path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)) continue;
+				if (path.getFileName().toString().equals(skippedReceipt)) continue;
 				if (path.getFileName().toString().endsWith(LEASE_SUFFIX)) {
 					readLease(path, result);
 					continue;

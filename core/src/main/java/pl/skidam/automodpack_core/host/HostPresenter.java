@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.env.EnvironmentType;
@@ -175,7 +176,7 @@ final class HostPresenter {
 				"/automodpack generate if-content <guard-token> [notes <text...>]",
 				"/automodpack generate revert <seq> confirm [notes <text...>]",
 				"/automodpack generate replace-notes [text...]",
-				"/automodpack generate history/storage [collect confirm]/export-http [all] <dir>/export-packs [all]",
+				"/automodpack generate history/storage [collect [keep] confirm]/export-http [all] <dir>/export-packs [all]",
 				"/automodpack host start/stop/restart/activity", "/automodpack host fingerprint [dns <hostname>]",
 				"/automodpack host bootstrap pin|install <address> [name <name>]",
 				"/automodpack invite <minecraft-address>", "/automodpack config reload",
@@ -470,13 +471,16 @@ final class HostPresenter {
 				ReplySink.Tone.YELLOW, false);
 	}
 
-	void history(List<JournalEntry> history) {
+	void history(List<JournalEntry> history, Set<Long> restorable) {
 		if (history.isEmpty()) {
 			line("No published modpack content.", ReplySink.Tone.YELLOW, false);
 			return;
 		}
 		for (JournalEntry entry : history) {
 			line("ENTRY " + entry.seq() + " " + entry.createdAt(), ReplySink.Tone.WHITE, false);
+			if (!restorable.contains(entry.seq())) {
+				line("Its files were deleted, so you cannot revert to it.", ReplySink.Tone.GRAY, false);
+			}
 			copyable(
 					"Content token", ReplySink.Tone.WHITE, shortToken(entry.contentToken()),
 					shortToken(entry.contentToken()), ReplySink.Tone.YELLOW, false);
@@ -615,20 +619,25 @@ final class HostPresenter {
 				ReplySink.Tone.YELLOW, false);
 	}
 
-	void storageCollected(GenerationStore.CollectionSummary result) {
-		line("Modpack objects collected", ReplySink.Tone.GREEN, false);
-		detail(
-				"Objects", ReplySink.Tone.WHITE,
-				result.objectsBefore() + " -> " + (result.objectsBefore() - result.deletedObjects()),
-				ReplySink.Tone.YELLOW, false);
-		detail(
-				"Bytes", ReplySink.Tone.WHITE,
-				result.bytesBefore() + " -> " + (result.bytesBefore() - result.deletedBytes()), ReplySink.Tone.YELLOW,
-				false);
-		detail(
-				"Deleted", ReplySink.Tone.WHITE,
-				result.deletedObjects() + " objects, " + result.deletedBytes() + " bytes", ReplySink.Tone.YELLOW,
-				false);
+	void storageCollected(GenerationStore.CollectionSummary result, int keep, boolean confirmed) {
+		String kept = keep == 1 ? "only the current version" : "the newest " + keep + " versions";
+		if (result.deletedObjects() == 0) {
+			line("Nothing to delete when you keep " + kept + ".", ReplySink.Tone.GREEN, false);
+			return;
+		}
+		String files = result.deletedObjects() + " files, " + ByteFormat.formatSize(result.deletedBytes());
+		line(
+				(confirmed ? "Deleted " : "This deletes ") + files + ", and keeps " + kept + ".",
+				confirmed ? ReplySink.Tone.GREEN : ReplySink.Tone.YELLOW, false);
+		if (result.lostVersions() > 0) {
+			line("Older versions you can no longer revert to: " + result.lostVersions(), ReplySink.Tone.YELLOW, false);
+		}
+		if (!confirmed) {
+			line(
+					"Confirmation required: /automodpack generate storage collect " + (keep == 1 ? "" : keep + " ")
+							+ "confirm",
+					ReplySink.Tone.YELLOW, false);
+		}
 	}
 
 	// ------------------------------------------------------------------ shared wording

@@ -3,8 +3,13 @@ package pl.skidam.automodpack_core.modpack.generation;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -117,6 +122,47 @@ public final class Journal {
 		log.rewrite(lines);
 		entries = List.copyOf(rewritten);
 		return updated;
+	}
+
+	/** One served file: groups that exclude each other may serve different bytes at one path, so the path alone names no file. */
+	private record Served(String path, String sha1) {}
+
+	/**
+	 * Every object the versions from the entry at {@code first} to the head serve. It folds changes without proving the
+	 * replay, so a damaged old entry can only name too much, never fail a publish.
+	 */
+	Set<String> objectsFrom(int first) {
+		Set<Served> served = new HashSet<>();
+		Set<String> objects = new HashSet<>();
+		for (int index = 0; index < entries.size(); index++) {
+			for (JournalEntry.Change change : entries.get(index).changes()) {
+				if (index <= first && change.fromSha1() != null) {
+					served.remove(new Served(change.path(), change.fromSha1()));
+				}
+				if (change.toSha1() == null) continue;
+				if (index <= first) served.add(new Served(change.path(), change.toSha1()));
+				else objects.add(change.toSha1());
+			}
+		}
+		for (Served file : served) objects.add(file.sha1());
+		return objects;
+	}
+
+	/** The sequence of every version whose whole file set is stored, in one pass over the changes. */
+	Set<Long> versionsStored(Predicate<String> stored) {
+		Map<String, Boolean> known = new HashMap<>();
+		Set<Served> missing = new HashSet<>();
+		Set<Long> complete = new HashSet<>();
+		for (JournalEntry entry : entries) {
+			for (JournalEntry.Change change : entry.changes()) {
+				if (change.fromSha1() != null) missing.remove(new Served(change.path(), change.fromSha1()));
+				if (change.toSha1() != null && !known.computeIfAbsent(change.toSha1(), stored::test)) {
+					missing.add(new Served(change.path(), change.toSha1()));
+				}
+			}
+			if (missing.isEmpty()) complete.add(entry.seq());
+		}
+		return complete;
 	}
 
 	/** Rebuilds the served file set as of the given entry by folding the changes of every entry up to it. */

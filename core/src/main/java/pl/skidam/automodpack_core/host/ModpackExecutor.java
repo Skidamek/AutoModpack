@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -65,6 +67,8 @@ import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.signing.SigningKeyStore;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
+import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.Throwables;
@@ -119,7 +123,8 @@ public class ModpackExecutor {
 		return new Deps(
 				new GenerationStore(
 						generationRoot, layout.objectsDirectory(), location,
-						serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE)),
+						serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE),
+						() -> retention(ServerConfigStore.installed())),
 				new ModpackCandidateScanner(new PlatformSideVerdicts(identity.platforms))::scan,
 				(ThreadPoolExecutor) Executors.newFixedThreadPool(
 						Math.max(1, Runtime.getRuntime().availableProcessors() * 2),
@@ -128,6 +133,13 @@ public class ModpackExecutor {
 					NettyServer runningHost = Hosting.serverOrNull();
 					if (runningHost != null) runningHost.replacePaths(hosting);
 				}, ServerConfigStore::installed, platformSourceLookup, ownedElsewhere, signingKeys);
+	}
+
+	/** How much history the config keeps restorable; null keeps every version, which is also the answer before a config is loaded. */
+	static RetentionPolicy retention(ServerConfigJsons.ServerConfigFieldsV3 config) {
+		if (config == null || !config.autoPruneStorage) return null;
+		return RetentionPolicy.newestOrRecent(
+				RetentionPolicy.PACK_VERSIONS, Duration.ofDays(Math.max(0, config.autoPruneDays)), Instant.now());
 	}
 
 	public ModpackExecutor(Path serverRoot, Path groupRoot, Path generationRoot, Deps deps) {
@@ -218,7 +230,7 @@ public class ModpackExecutor {
 		}
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
-			return bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig);
+			return pruned(bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig));
 		} catch (IllegalArgumentException e) {
 			return new Rejected(new Refusal(e.getMessage() == null ? "Invalid rollback target" : e.getMessage(), e));
 		} catch (OperationLocks.BusyException busy) {
@@ -251,6 +263,11 @@ public class ModpackExecutor {
 
 	public List<JournalEntry> technicalHistory(int limit) throws IOException {
 		return generationStore.history(limit);
+	}
+
+	/** The versions a revert can still restore. */
+	public Set<Long> restorableVersions() throws IOException {
+		return generationStore.restorableVersions();
 	}
 
 	/** The revert preview: the target entry and exactly the changes a revert would publish. */
@@ -322,12 +339,30 @@ public class ModpackExecutor {
 		return generationStore.measureStorage();
 	}
 
-	public GenerationStore.CollectionSummary collectUnreachableObjects() throws IOException {
+	/** Deletes the files only versions older than the newest {@code keep} serve, or measures what that would delete. */
+	public GenerationStore.CollectionSummary collectOldVersions(int keep, boolean preview) throws IOException {
+		RetentionPolicy policy = RetentionPolicy.newest(keep);
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
-			return generationStore.collectUnreachable();
+			return preview ? generationStore.previewCollect(policy) : generationStore.collect(policy);
 		} catch (OperationLocks.BusyException busy) {
 			throw new IOException(OperationLocks.BUSY, busy);
 		}
+	}
+
+	/** Prunes old versions behind a commit, still inside its lease; a failure costs disk space, never the commit. */
+	private <R> R pruned(R result) {
+		if (!(result instanceof CommittedOutcome)) return result;
+		try {
+			GenerationStore.CollectionSummary summary = generationStore.prune();
+			if (summary.deletedObjects() > 0) {
+				LOGGER.info(
+						"Deleted the files of {} old pack versions and freed {}; auto-prune-storage and auto-prune-days in server.toml control this",
+						summary.lostVersions(), ByteFormat.formatSize(summary.deletedBytes()));
+			}
+		} catch (IOException e) {
+			LOGGER.warn("Could not delete the files of old pack versions; the next publish tries again", e);
+		}
+		return result;
 	}
 
 	private PublishResult publishInternal(String expectedGuardToken, String inlineNotes) {
@@ -336,7 +371,8 @@ public class ModpackExecutor {
 		for (int attempt = 1; attempt <= SOURCE_CHANGE_ATTEMPTS; attempt++) {
 			result = under(
 					OperationLocks.Operation.PUBLICATION, "Failed to publish modpack generation",
-					lease -> bindHosting(publishLocked(serverConfig, expectedGuardToken, inlineNotes), serverConfig),
+					lease -> pruned(
+							bindHosting(publishLocked(serverConfig, expectedGuardToken, inlineNotes), serverConfig)),
 					e -> new Rejected(new Refusal(Throwables.detail(e), e)));
 			// Mods write their configs while the server starts; a file caught mid-write settles quickly.
 			SourceChangedException changed = result instanceof Rejected rejected ? sourceChange(rejected.cause())

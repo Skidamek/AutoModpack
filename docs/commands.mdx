@@ -11,12 +11,13 @@ All commands start with `/automodpack`, and the short form `/amp` does the same 
 | `/automodpack generate [quiet\|force] [notes <text>]` | Publishes the pack, optionally with patch notes (`/amp gen` works as a shortcut). Online players with AutoModpack get the update in game, see [updates while playing](#updates-while-playing). Offline players get it on their next start or join. |
 | `/automodpack generate preview [notes <text>]` | Shows what a publish would change, file by file, without publishing. |
 | `/automodpack generate if-content <guard-token> [quiet\|force] [notes <text>]` | Publishes only if the pack still matches the guard token a preview printed. |
-| `/automodpack generate history` | Lists the newest 100 versions with their number, date, changes, and the first line of their notes. |
+| `/automodpack generate history` | Lists the newest 100 versions with their number, date, changes, and the first line of their notes, and marks the versions you can no longer revert to. |
 | `/automodpack generate revert <number>` | Shows what going back to that version would change. |
 | `/automodpack generate revert <number> confirm [quiet\|force] [notes <text>]` | Publishes that version's content as a new version, which players get like any update. |
 | `/automodpack generate replace-notes [<text>]` | Replaces the notes of the current version. Without text, it uses `automodpack/host-modpack/patch-notes.md`. |
 | `/automodpack generate storage` | Shows how much disk space the published versions use. |
-| `/automodpack generate storage collect confirm` | Deletes files that only older versions use. Those versions stay in the history, but you can no longer revert to them. |
+| `/automodpack generate storage collect [number]` | Shows what deleting the files of old versions would free. The number is how many of the newest versions keep their files, and it is 1 when you leave it out. |
+| `/automodpack generate storage collect [number] confirm` | Deletes those files. The old versions stay in the history, but you can no longer revert to them. |
 | `/automodpack generate export-http [all] <folder>` | Copies the pack to a folder a web server can serve, see [static hosting](hosting#static-hosting). `all` also copies the files players get from Modrinth and CurseForge. It runs only while `[secrets] validate` is `false`. |
 | `/automodpack generate export-packs [all]` | Saves the published pack as files other launchers can import, see [exporting for launchers](publishing#export-for-launchers). `all` puts every file inside them. |
 

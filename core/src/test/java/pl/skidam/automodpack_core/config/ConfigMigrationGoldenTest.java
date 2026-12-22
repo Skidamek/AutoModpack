@@ -305,6 +305,10 @@ class ConfigMigrationGoldenTest {
 			self-updater = true
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = false
+			# delete the files of old pack versions after a publish
+			auto-prune-storage = true
+			# days to keep a pack version after a newer one replaced it (always keeps at least 5)
+			auto-prune-days = 30
 
 			# host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.
 			[modpack]
@@ -358,9 +362,9 @@ class ConfigMigrationGoldenTest {
 			sync-versions = false
 			play-music = false
 			show-modpack-settings-button = false
-			# automatically prune old timeline snapshots and unreachable cached files
+			# automatically prune old timeline snapshots, old pack versions and unreachable cached files
 			auto-prune-storage = true
-			# days to keep timeline snapshots before auto-pruning (always keeps at least 10)
+			# days to keep a snapshot or pack version after a newer one replaced it (always keeps at least 10 snapshots and 5 versions)
 			auto-prune-days = 30
 			# mod ids that keep loading from this instance's own mods folder
 			pinned-mod-ids = ["sodium", "iris"]
@@ -375,6 +379,10 @@ class ConfigMigrationGoldenTest {
 			self-updater = true
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = false
+			# delete the files of old pack versions after a publish
+			auto-prune-storage = true
+			# days to keep a pack version after a newer one replaced it (always keeps at least 5)
+			auto-prune-days = 30
 
 			# host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.
 			[modpack]
@@ -433,9 +441,9 @@ class ConfigMigrationGoldenTest {
 			sync-versions = false
 			play-music = false
 			show-modpack-settings-button = false
-			# automatically prune old timeline snapshots and unreachable cached files
+			# automatically prune old timeline snapshots, old pack versions and unreachable cached files
 			auto-prune-storage = true
-			# days to keep timeline snapshots before auto-pruning (always keeps at least 10)
+			# days to keep a snapshot or pack version after a newer one replaced it (always keeps at least 10 snapshots and 5 versions)
 			auto-prune-days = 30
 			# mod ids that keep loading from this instance's own mods folder
 			pinned-mod-ids = ["sodium", "iris"]
@@ -450,6 +458,10 @@ class ConfigMigrationGoldenTest {
 			self-updater = false
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = true
+			# delete the files of old pack versions after a publish
+			auto-prune-storage = true
+			# days to keep a pack version after a newer one replaced it (always keeps at least 5)
+			auto-prune-days = 30
 
 			# host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.
 			[modpack]

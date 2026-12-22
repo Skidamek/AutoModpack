@@ -11,6 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -18,6 +20,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -37,6 +40,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
+import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -61,6 +65,8 @@ public final class GenerationStore {
 	private final Path waitingMusicSource;
 	private final DataRootResolver.Location dataLocation;
 	private final Path clockAnchor;
+	/** How much history stays restorable; a null policy keeps every version. */
+	private final Supplier<RetentionPolicy> retention;
 
 	private Journal journal;
 	private Current current;
@@ -79,9 +85,16 @@ public final class GenerationStore {
 				null);
 	}
 
-	/** The production shape: {@code dataLocation} names this instance as the owner of the objects its generations pin. */
+	/** A store that keeps every version until an explicit collect. */
 	public GenerationStore(Path root, Path objectsDirectory, DataRootResolver.Location dataLocation,
 			Path waitingMusicSource) {
+		this(root, objectsDirectory, dataLocation, waitingMusicSource, () -> null);
+	}
+
+	/** The production shape: {@code dataLocation} names this instance as the owner of the objects its generations pin. */
+	public GenerationStore(Path root, Path objectsDirectory, DataRootResolver.Location dataLocation,
+			Path waitingMusicSource, Supplier<RetentionPolicy> retention) {
+		this.retention = Objects.requireNonNull(retention, "retention");
 		this.root = root.toAbsolutePath().normalize();
 		this.journalFile = this.root.resolve(SERVER_JOURNAL_FILE.getFileName().toString());
 		this.projectionFile = this.root.resolve(SERVER_PROJECTION_FILE.getFileName().toString());
@@ -107,11 +120,11 @@ public final class GenerationStore {
 		return reading(this::peek);
 	}
 
-	/** {@link #loadCurrent} that also pins the head's objects, for a host that serves a generation it did not publish this run. */
+	/** {@link #loadCurrent} that also pins the objects of every retained version, for a host that serves a generation it did not publish this run. */
 	public Optional<Current> loadPinned() throws IOException {
 		return locked(() -> {
 			Optional<Current> head = head();
-			if (head.isPresent()) publishReceipt(reachable(head.get()));
+			if (head.isPresent()) publishReceipt(reachable(head.get(), retention.get()));
 			return head;
 		});
 	}
@@ -283,7 +296,7 @@ public final class GenerationStore {
 
 		// Promotion runs before the no-change check: a corrupted object the fresh snapshot repaired
 		// must be replaced even when the candidate ends up matching the current generation.
-		TreeSet<String> pinned = reachable(current);
+		TreeSet<String> pinned = reachable(current, retention.get());
 		pinned.add(policySha1);
 		pinned.addAll(tree.objectHashes());
 		if (waitingMusicSource != null && Files.isRegularFile(waitingMusicSource)) {
@@ -341,7 +354,8 @@ public final class GenerationStore {
 	/**
 	 * The revert preview: the journal entry a revert would restore, the tree it served, and exactly the content diff
 	 * publishing it would record. This is the one diff reducer of a revert - the operator confirms the same list the
-	 * publication commits - and it holds the store lock, so the current head cannot move under it.
+	 * publication commits - and it holds the store lock, so the current head cannot move under it. A version whose files
+	 * were deleted is refused here, before the operator is asked to confirm anything.
 	 */
 	public RevertPreview revertPreview(long targetSeq) throws IOException {
 		return locked(() -> {
@@ -349,7 +363,9 @@ public final class GenerationStore {
 			if (current.seq() == targetSeq) {
 				throw new IllegalArgumentException("Generation " + targetSeq + " is already the current generation");
 			}
-			return preview(current, targetSeq);
+			RevertPreview preview = preview(current, targetSeq);
+			requireStoredObjects(preview.tree());
+			return preview;
 		});
 	}
 
@@ -374,7 +390,7 @@ public final class GenerationStore {
 		JournalEntry entry = new JournalEntry(
 				current.seq() + 1, target.contentToken(), target.policySha1(), Instant.now(), notes, targetSeq,
 				preview.changes());
-		TreeSet<String> pinned = reachable(current);
+		TreeSet<String> pinned = reachable(current, retention.get());
 		pinned.addAll(preview.tree().objectHashes());
 		publishReceipt(pinned);
 		journal.append(entry);
@@ -398,10 +414,18 @@ public final class GenerationStore {
 		});
 	}
 
+	/** The versions whose files are all still stored; only these can be reverted to. */
+	public Set<Long> restorableVersions() throws IOException {
+		return reading(() -> {
+			peek();
+			return journal.versionsStored(this::isStored);
+		});
+	}
+
 	/**
 	 * The hosting map: the head document under the reserved head key, the journal file under the reserved journal
 	 * key, exactly the objects the head generation serves, and the waiting track when the head advertises one that
-	 * is still stored. Everything else stays on disk until an explicit collect.
+	 * is still stored. Everything else stays on disk until retention or an explicit collect deletes it.
 	 */
 	public GenerationHosting hosting() throws IOException {
 		return reading(() -> hosting(peek().orElseThrow(() -> new IOException("No modpack generation is published"))));
@@ -414,28 +438,58 @@ public final class GenerationStore {
 				new GenerationHosting.HostedCatalogue(current.manifest(), current.contentToken()));
 	}
 
-	/**
-	 * Deletes content objects the current head generation no longer serves; collected objects make their generations
-	 * unrestorable. Policy documents are never collected: they are the journal's metadata shadow, and the ledger
-	 * replay plus any generation's manifest folding stay possible for the whole history. The pass publishes this
-	 * store's ownership receipt and deletes only against every owner's pins on the shared data root, so instances
-	 * reusing the same object store never collect each other's pinned bytes.
-	 */
-	public CollectionSummary collectUnreachable() throws IOException {
-		return locked(this::collectUnreachableLocked);
+	/** Deletes the files only versions outside the configured retention serve; does nothing when every version is kept. */
+	public CollectionSummary prune() throws IOException {
+		RetentionPolicy policy = retention.get();
+		return policy == null ? CollectionSummary.NOTHING : collect(policy);
 	}
 
-	private CollectionSummary collectUnreachableLocked() throws IOException {
-		Current current = head().orElse(null);
-		return SharedObjectOwnership
-				.withGlobalReferences(dataLocation, OWNERSHIP_COMPONENT, reachable(current), globallyReferenced -> {
-					ObjectStoreMaintenance.FileTotals before = ObjectStoreMaintenance
-							.fileTotals(ObjectStoreMaintenance.objectFiles(objectsDirectory));
-					ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance
-							.deleteUnreachable(objectsDirectory, globallyReferenced);
-					return new CollectionSummary(
-							before.count(), before.bytes(), deletion.deletedCount(), deletion.deletedBytes());
-				});
+	/**
+	 * Deletes content objects no version this policy keeps still serves; a version that loses a file stays in the
+	 * history but cannot be restored. Policy documents are never collected: they are the journal's metadata shadow, and
+	 * the ledger replay plus any generation's manifest folding stay possible for the whole history. The pass publishes
+	 * this store's ownership receipt and deletes only against every owner's pins on the shared data root, so instances
+	 * reusing the same object store never collect each other's pinned bytes.
+	 */
+	public CollectionSummary collect(RetentionPolicy policy) throws IOException {
+		return locked(() -> {
+			Set<String> reachable = reachable(head().orElse(null), policy);
+			return SharedObjectOwnership
+					.withGlobalReferences(dataLocation, OWNERSHIP_COMPONENT, reachable, referenced -> {
+						CollectionSummary expected = summarize(referenced);
+						ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance
+								.deleteUnreachable(objectsDirectory, referenced);
+						return new CollectionSummary(
+								expected.lostVersions(), expected.objectsBefore(), expected.bytesBefore(),
+								deletion.deletedCount(), deletion.deletedBytes());
+					});
+		});
+	}
+
+	/** What {@link #collect} would delete with this policy, without deleting or publishing anything. */
+	public CollectionSummary previewCollect(RetentionPolicy policy) throws IOException {
+		return locked(
+				() -> SharedObjectOwnership.previewGlobalReferences(
+						dataLocation, OWNERSHIP_COMPONENT, reachable(head().orElse(null), policy), this::summarize));
+	}
+
+	private CollectionSummary summarize(Set<String> referenced) throws IOException {
+		List<Path> objects = ObjectStoreMaintenance.objectFiles(objectsDirectory);
+		Set<String> stored = new HashSet<>();
+		List<Path> unreferenced = new ArrayList<>();
+		for (Path object : objects) {
+			String sha1 = DataRootResolver.objectHash(objectsDirectory, object);
+			stored.add(sha1);
+			if (!referenced.contains(sha1)) unreferenced.add(object);
+		}
+		Set<Long> lost = new HashSet<>();
+		if (journal != null) {
+			lost.addAll(journal.versionsStored(stored::contains));
+			lost.removeAll(journal.versionsStored(sha1 -> stored.contains(sha1) && referenced.contains(sha1)));
+		}
+		ObjectStoreMaintenance.FileTotals before = ObjectStoreMaintenance.fileTotals(objects);
+		ObjectStoreMaintenance.FileTotals deleted = ObjectStoreMaintenance.fileTotals(unreferenced);
+		return new CollectionSummary(lost.size(), before.count(), before.bytes(), deleted.count(), deleted.bytes());
 	}
 
 	/**
@@ -510,11 +564,19 @@ public final class GenerationStore {
 		}
 	}
 
-	/** Every policy document in the journal plus the objects the head serves: what collection keeps and what the receipt pins. */
-	private TreeSet<String> reachable(Current head) throws IOException {
+	/**
+	 * Every policy document in the journal plus the objects of every version the policy keeps: what collection keeps and
+	 * what the receipt pins, so another owner on a shared data root never deletes a version this one can still restore.
+	 */
+	private TreeSet<String> reachable(Current head, RetentionPolicy policy) {
 		TreeSet<String> reachable = new TreeSet<>();
-		if (journal != null) {
-			for (JournalEntry entry : journal.entries()) reachable.add(entry.policySha1());
+		if (journal != null && !journal.isEmpty()) {
+			List<JournalEntry> entries = journal.entries();
+			for (JournalEntry entry : entries) reachable.add(entry.policySha1());
+			reachable.addAll(
+					journal.objectsFrom(
+							policy == null ? 0
+									: policy.firstKept(entries, JournalEntry::contentToken, JournalEntry::createdAt)));
 		}
 		if (head != null) {
 			reachable.addAll(head.tree().objectHashes());
@@ -542,7 +604,15 @@ public final class GenerationStore {
 		return HashUtils.sha1("generation-store:" + objectsDirectory.toAbsolutePath().normalize());
 	}
 
-	public record CollectionSummary(long objectsBefore, long bytesBefore, long deletedObjects, long deletedBytes) {}
+	/** One collection: {@code lostVersions} could be restored before it and cannot be after. */
+	public record CollectionSummary(
+			int lostVersions,
+			long objectsBefore,
+			long bytesBefore,
+			long deletedObjects,
+			long deletedBytes) {
+		static final CollectionSummary NOTHING = new CollectionSummary(0, 0, 0, 0, 0);
+	}
 
 	private static FileCache.FileFingerprint regularFingerprintOrNull(Path file) {
 		try {
@@ -624,15 +694,23 @@ public final class GenerationStore {
 
 	public record StorageReport(long journalEntries, long journalBytes, long objectCount, long objectBytes) {}
 
-	/** Fails loudly before a restore commits when the target generation's bytes were already collected from disk. */
-	private void requireStoredObjects(ContentTree tree) throws IOException {
+	/** Fails loudly before a restore is offered or commits when the target's files were already deleted from disk. */
+	private void requireStoredObjects(ContentTree tree) throws MissingVersionFilesException {
 		for (String sha1 : tree.objectHashes()) {
-			Path object = DataRootResolver.objectFile(objectsDirectory, sha1);
-			if (!Files.isRegularFile(object)) {
-				throw new IOException(
-						"Generation object " + sha1
-								+ " is no longer stored; a collect removed it, so this generation cannot be restored");
+			if (!isStored(sha1)) {
+				throw new MissingVersionFilesException(
+						"AutoModpack deleted the files of this version to save space, so it cannot be restored");
 			}
+		}
+	}
+
+	private boolean isStored(String sha1) {
+		return Files.isRegularFile(DataRootResolver.objectFile(objectsDirectory, sha1));
+	}
+
+	public static final class MissingVersionFilesException extends IOException {
+		private MissingVersionFilesException(String message) {
+			super(message);
 		}
 	}
 

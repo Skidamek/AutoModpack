@@ -1,6 +1,6 @@
 # Publishing updates
 
-Players only get your changes after you publish them. Publishing takes a snapshot of the pack as it is on disk and makes it the new version players download, and every version stays in a history, so you can go back later.
+Players only get your changes after you publish them. Publishing takes a snapshot of the pack as it is on disk and makes it the new version players download, and earlier versions stay in a history, so you can go back later.
 
 ## Publish a change
 
@@ -40,7 +40,9 @@ Players hear music while the pack downloads, and without your own file they hear
 
 A revert publishes a new version with the old content, which players get like any update, and you can undo it the same way. Your files on disk stay as they are, so the next publish, or a restart with `generate-modpack-on-start` on, brings the disk version back. Fix the files on disk too.
 
-Every version keeps its files, so the history grows over time. `/automodpack generate storage` shows how much space it uses, and `/automodpack generate storage collect confirm` deletes files that only older versions use. Those versions stay in the history list, but you can no longer revert to them.
+You can always revert to the newest five versions, and to any version that was replaced less than 30 days ago. After each publish, AutoModpack deletes the files that only older versions use. Those versions stay in the history list with a note that their files are gone. [`auto-prune-days`](configuration/server-config#general) changes the 30 days, and `auto-prune-storage = false` keeps every version.
+
+`/automodpack generate storage` shows how much space the history uses. To free space sooner, run `/automodpack generate storage collect 5` to see what deleting everything but the newest five versions would free, then add `confirm` to do it. Without a number, only the current version keeps its files.
 
 ## Export for launchers
 

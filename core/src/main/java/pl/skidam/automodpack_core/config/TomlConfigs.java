@@ -108,6 +108,16 @@ public final class TomlConfigs {
 					SERVER_DEFAULTS, null, "advertise-versions-to-sync", camel("advertiseVersionsToSync"),
 					"tell clients the pack Minecraft and loader versions", (c, v) -> c.advertiseVersionsToSync = v,
 					c -> c.advertiseVersionsToSync),
+			boolField(
+					SERVER_DEFAULTS, null, "auto-prune-storage", NO_LEGACY,
+					"delete the files of old pack versions after a publish", (c, v) -> c.autoPruneStorage = v,
+					c -> c.autoPruneStorage),
+			new Row<>(
+					null, "auto-prune-days", Value.integer(SERVER_DEFAULTS.autoPruneDays),
+					"days to keep a pack version after a newer one replaced it (always keeps at least 5)", NO_LEGACY,
+					(c, r) -> c.autoPruneDays = r.intVal("auto-prune-days", c.autoPruneDays),
+					(c, existing) -> Value.integer(Math.max(0, c.autoPruneDays)), null,
+					c -> c.autoPruneDays = Math.max(0, c.autoPruneDays)),
 			new Row<>(
 					"modpack", null, null,
 					"host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.",
@@ -230,12 +240,12 @@ public final class TomlConfigs {
 					(c, v) -> c.showModpackSettingsButton = v, c -> c.showModpackSettingsButton),
 			boolField(
 					CLIENT_DEFAULTS, null, "auto-prune-storage", NO_LEGACY,
-					"automatically prune old timeline snapshots and unreachable cached files",
+					"automatically prune old timeline snapshots, old pack versions and unreachable cached files",
 					(c, v) -> c.autoPruneStorage = v, c -> c.autoPruneStorage),
 			new Row<>(
 					null, "auto-prune-days", Value.integer(CLIENT_DEFAULTS.autoPruneDays),
-					"days to keep timeline snapshots before auto-pruning (always keeps at least 10)", NO_LEGACY,
-					(c, r) -> c.autoPruneDays = r.intVal("auto-prune-days", c.autoPruneDays),
+					"days to keep a snapshot or pack version after a newer one replaced it (always keeps at least 10 snapshots and 5 versions)",
+					NO_LEGACY, (c, r) -> c.autoPruneDays = r.intVal("auto-prune-days", c.autoPruneDays),
 					(c, existing) -> Value.integer(Math.max(0, c.autoPruneDays)), null,
 					c -> c.autoPruneDays = Math.max(0, c.autoPruneDays)),
 			listField(
