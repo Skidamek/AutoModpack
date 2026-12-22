@@ -38,7 +38,6 @@ import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.StateHistory.FileGate;
 import pl.skidam.automodpack_core.update.StateHistory.Restorability;
-import pl.skidam.automodpack_core.update.StateHistory.TimelineState;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
@@ -101,19 +100,13 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	// ---- freeing space ----
 
 	private void askToCleanUp() {
-		if (isBusy()) return;
-		List<TimelineState> states = points.stream().map(TimelinePoint::state).toList();
-		List<Cutoff> cutoffs = new ArrayList<>();
-		cutoffs.add(new Cutoff(null, 0, VersionedText.text("automodpack.storage.cleanupKeepAll")));
-		for (TimelinePoint point : points) {
-			int older = StateHistory.older(states, seq(point)).size();
-			if (older == 0) continue;
-			cutoffs.add(
-					new Cutoff(
-							seq(point), older, VersionedText.text(
-									"automodpack.storage.cleanupKeepSince", when(point), title(point).getString())));
-		}
-		ScreenImpl.setScreen(new CleanUpScreen(this, controller.workspace(), cutoffs, storage.freeableBytes()));
+		TimelinePoint point = selected();
+		if (point == null || isBusy()) return;
+		int older = StateHistory.older(points.stream().map(TimelinePoint::state).toList(), seq(point)).size();
+		ScreenImpl.setScreen(
+				new CleanUpScreen(
+						this, controller.workspace(), new Cutoff(seq(point), describe(point), older),
+						storage.freeableBytes()));
 	}
 
 	/** Shows the files a clean up deletes, where a copy of any of them can be saved first. */

@@ -588,22 +588,19 @@ def atlas_manage(case: TestCase) -> None:
             )
             _shoot(bridge, "timeline-cleaned-up")
 
-        with case.step("Clean up with a cutoff also deletes the rows below it"):
+        with case.step("Clean up can also delete the rows below the selected one"):
             assert len(before) > 3, before
             _open_clean_up(bridge)
             assert not select_elements(bridge.gui(), Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True)), "there is still something to free after a clean up"
-            bridge.click(Selector(text="Keep:"), timeout=15.0)
-            _shoot_once(bridge, "clean-up-keep-menu")
-            bridge.click(Selector(role="other", text="Every point"), timeout=15.0)
             bridge.click(Selector(role="button", key="automodpack.cancel", enabled=True), timeout=15.0)
             bridge.wait_screen("StateHistoryScreen", timeout=30.0)
-            _open_clean_up(bridge, keep=before[1].split(" | ")[0])
-            _shoot(bridge, "clean-up-keep-since")
+            _open_clean_up(bridge, older_than=before[1].split(" | ")[0])
+            _shoot(bridge, "clean-up-older")
             _clean_up(bridge)
             bridge.wait_until(
                 lambda g: [row.split(" | ")[0] for row in _timeline_events(g)] == [row.split(" | ")[0] for row in before[:2]],
                 timeout=30.0,
-                desc="only the picked row and the one above it left",
+                desc="only the selected row and the one above it left",
             )
             _shoot(bridge, "timeline-forgot-older")
     finally:

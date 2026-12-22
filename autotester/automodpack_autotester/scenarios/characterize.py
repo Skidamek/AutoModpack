@@ -117,19 +117,20 @@ def _server_object(case: TestCase, content: str) -> Path:
     return case.server.server_dir / "automodpack/server/data/objects" / sha1[:2] / sha1[2:]
 
 
-def _open_clean_up(bridge: BridgeClient, keep: str | None = None) -> None:
-    """Opens the Clean up question from the timeline and picks the first cutoff whose label holds `keep`."""
+def _open_clean_up(bridge: BridgeClient, older_than: str | None = None) -> None:
+    """Opens the Clean up question, with `older_than` for the timeline row it names and the box that deletes the older ones ticked."""
+    if older_than is not None:
+        bridge.click(Selector(role="other", text=older_than), timeout=30.0)
     bridge.click(Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True), timeout=15.0)
     bridge.wait_screen("CleanUpScreen", timeout=30.0)
-    if keep is None:
+    if older_than is None:
         return
-    bridge.click(Selector(text="Keep:"), timeout=15.0)
-    bridge.click(Selector(role="other", text=keep), timeout=15.0)
-    # Deleting stays off until the pick is measured.
+    bridge.click(Selector(text="Also delete points older than"), timeout=15.0)
+    # Deleting stays off until the choice is measured.
     bridge.wait_until(
-        lambda g: select_elements(g, Selector(text="Keep: Since")) and select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True)),
+        lambda g: select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True)),
         timeout=20.0,
-        desc="the picked cutoff is measured",
+        desc="what goes is measured",
     )
 
 
@@ -501,14 +502,14 @@ def retention_prune_rollback(case: TestCase) -> None:
         wait_for_update_journal_settled(client, stable_seconds=0.5)
         client.stop(force=False)
 
-    with case.step("Clean up with the newest cutoff keeps the active and the newest generation, and pack history still offers the newest"):
+    with case.step("Clean up of everything older than the newest update keeps the active and the newest generation, and pack history still offers the newest"):
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         _to_installed_modpacks(bridge)
         bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
         bridge.wait_screen("StateHistoryScreen", timeout=30.0)
         assert _client_generations(client, generations) == list(range(1, generations + 1)), "a version the timeline needs was deleted"
-        _open_clean_up(bridge, keep="updated")
+        _open_clean_up(bridge, older_than="updated")
         _clean_up(bridge)
         bridge.wait_until(lambda g: _client_generations(client, generations) == [4, 6], timeout=60.0, desc="only the active and the newest generation keep their files")
         bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
