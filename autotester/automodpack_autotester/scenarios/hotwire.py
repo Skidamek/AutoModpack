@@ -325,7 +325,7 @@ def _rollback_to_first(case: TestCase, bridge) -> None:
 
 @scenario(
     "hotwire-live-update",
-    description="Hotwire installed: manager updates and a deactivation load live, with the clean AutoModpack screen only when a restart is needed",
+    description="Hotwire installed: manager updates, a deactivation and an activation in the same game load live, with the clean AutoModpack screen only when a restart is needed",
     groups=("hotwire",),
     loaders=("fabric",),
     min_minecraft=(1, 21, 1),
@@ -395,6 +395,20 @@ def hotwire_live_update(case: TestCase) -> None:
         _expect_live(bridge, client, None)
         hotwire_log = client.read_game_file("hotwire/logs/latest.log") or ""
         assert re.search(r"turning off \[[^]]*amp_live", hotwire_log), "Hotwire did not turn amp_live off"
+
+    with case.step("activate it again in the same game: the mods come back on live"):
+        log_before = len(client.game_log())
+        _run_from_settings(case, bridge, "automodpack.management.activate", fp)
+        _expect_live(bridge, client, None)
+        came_back = client.game_log()[log_before:]
+        planned = re.search(r"Planning the live load of (\d+) jars, turning off \[\] and back on \[([^]]*)\]", came_back)
+        assert planned, f"AutoModpack did not ask for the mods back: {came_back[-2000:]}"
+        assert planned[1] == "0" and "amp_live" in planned[2] and "amp_user" in planned[2], f"Not every mod came back on: {planned[0]}"
+        assert "Hotwire loaded the modpack's mods" in came_back, "Hotwire did not bring the mods back"
+
+    with case.step("deactivate it once more, so the next start is the player's own game"):
+        _run_from_settings(case, bridge, "automodpack.management.deactivate", fp, confirm_key="automodpack.update.deactivate")
+        _expect_live(bridge, client, None)
         client.stop(force=False)
 
     with case.step("the next start loads none of the pack's mods and still has Hotwire"):

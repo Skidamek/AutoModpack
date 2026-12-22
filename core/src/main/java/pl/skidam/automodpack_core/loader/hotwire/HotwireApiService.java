@@ -77,7 +77,7 @@ public final class HotwireApiService implements LiveModService {
 	}
 
 	@Override
-	public Plan plan(List<String> off, List<Path> jars) {
+	public Plan plan(List<String> off, List<String> on, List<Path> jars) {
 		if (onGameThread.getAsBoolean()) {
 			throw new IllegalStateException(
 					"Hotwire's answers complete on the game thread, so it is never asked from it");
@@ -86,6 +86,7 @@ public final class HotwireApiService implements LiveModService {
 		if (!refusal.isEmpty()) return refused(refusal);
 		ChangeRequest change = new ChangeRequest();
 		if (!off.isEmpty()) change = change.off(off);
+		if (!on.isEmpty()) change = change.on(on);
 		for (Path jar : jars) change = change.jar(jar);
 		ChangePlan plan = await(api.planChange(change.ownFiles()));
 		String blockers = joined(plan.getBlockers());

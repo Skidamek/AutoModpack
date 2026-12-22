@@ -1,6 +1,8 @@
 package pl.skidam.automodpack_core.client;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -18,6 +20,8 @@ final class RunningMods {
 	}
 
 	private static volatile List<Jar> jars;
+	/** Jars this game ran and a live load turned off, by main id; the process still has their code. */
+	private static volatile Map<String, Jar> turnedOff = Map.of();
 	private static volatile boolean lost;
 
 	private RunningMods() {}
@@ -25,12 +29,25 @@ final class RunningMods {
 	/** The boot loaded these projection jars. */
 	static void booted(List<Jar> loaded) {
 		jars = List.copyOf(loaded);
+		turnedOff = Map.of();
 		lost = false;
 	}
 
-	/** A live load put the game on exactly these jars. */
-	static void loaded(List<Jar> now) {
+	/** A live load put the game on exactly these jars and turned {@code off} off. */
+	static void loaded(List<Jar> now, List<Jar> off) {
+		Map<String, Jar> parked = new HashMap<>(turnedOff);
+		for (Jar jar : off) parked.put(jar.id(), jar);
+		for (Jar jar : now) {
+			if (jar.id() != null) parked.remove(jar.id());
+		}
+		turnedOff = Map.copyOf(parked);
 		jars = List.copyOf(now);
+	}
+
+	/** Whether this game turned off exactly this jar, so it is turned back on instead of added again. */
+	static boolean isTurnedOff(String id, String sha1) {
+		Jar jar = turnedOff.get(id);
+		return jar != null && jar.sha1().equals(sha1);
 	}
 
 	/** A live load went part way: what runs is unknown until the next start. */
@@ -50,6 +67,7 @@ final class RunningMods {
 	/** Test seam: one unit test stands in for several boots of the same process. */
 	static void reset() {
 		jars = null;
+		turnedOff = Map.of();
 		lost = false;
 	}
 }

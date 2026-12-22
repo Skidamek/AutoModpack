@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,6 +34,11 @@ class LiveLoadTest {
 
 	@TempDir
 	Path objects;
+
+	@AfterEach
+	void forgetTheGame() {
+		RunningMods.reset();
+	}
 
 	private final Map<String, JarFacts> facts = new HashMap<>();
 	private final Set<String> shadowedIds = new HashSet<>();
@@ -249,6 +255,31 @@ class LiveLoadTest {
 
 		assertEquals(Set.of(objects.resolve(ZOOMIFY), objects.resolve(NEW_SODIUM)), Set.copyOf(change.jars()));
 		assertEquals(2, change.jars().size());
+	}
+
+	@Test
+	void aModThisGameTurnedOffComesBackOnInsteadOfBeingAddedAgain() throws IOException {
+		mod(ZOOMIFY, "zoomify", Set.of());
+		mod(OLD_SODIUM, "sodium", Set.of());
+		RunningMods.loaded(
+				List.of(),
+				List.of(
+						running("mods/zoomify.jar", ZOOMIFY, "zoomify"),
+						running("mods/sodium.jar", OLD_SODIUM, "sodium")));
+
+		mod(NEW_SODIUM, "sodium", Set.of());
+		LiveLoad.ModChange rejoin = change(
+				List.of(), new FileEdit(Root.PROJECTION, "mods/zoomify.jar", null, content(ZOOMIFY)),
+				new FileEdit(Root.PROJECTION, "mods/sodium.jar", null, content(NEW_SODIUM)));
+
+		assertEquals(List.of("zoomify"), rejoin.on());
+		assertEquals(List.of(objects.resolve(NEW_SODIUM)), rejoin.jars(), "sodium changed since, so its jar goes in");
+		assertFalse(rejoin.empty());
+
+		RunningMods.loaded(rejoin.after(), rejoin.leaving());
+		LiveLoad.ModChange next = change(
+				List.of(), new FileEdit(Root.PROJECTION, "mods/zoomify.jar", null, content(ZOOMIFY)));
+		assertEquals(List.of(), next.on(), "zoomify runs again, so the game no longer holds it as turned off");
 	}
 
 	private LiveLoad.ModChange change(FileEdit... edits) {

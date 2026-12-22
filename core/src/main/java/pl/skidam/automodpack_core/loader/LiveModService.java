@@ -9,10 +9,12 @@ import java.util.List;
  */
 public interface LiveModService {
 	/**
-	 * Plans turning {@code off} off and adding or updating to {@code jars}. Called off the game thread before the
-	 * commit, while the running jars are still in place; it blocks until the plan is made.
+	 * Plans turning {@code off} off, turning {@code on} back on, and adding or updating to {@code jars}, which go in
+	 * one by one in the given order. {@code on} names mods an accepted plan turned off earlier in this game and whose
+	 * jar has not changed since. Called off the game thread before the commit, while the running jars are still in
+	 * place; it blocks until the plan is made.
 	 */
-	Plan plan(List<String> off, List<Path> jars);
+	Plan plan(List<String> off, List<String> on, List<Path> jars);
 
 	/**
 	 * Why live loading cannot be attempted right now, else empty. Runs before any opening prompt so a not-ready service

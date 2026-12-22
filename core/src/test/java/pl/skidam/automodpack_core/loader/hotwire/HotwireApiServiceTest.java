@@ -53,11 +53,12 @@ class HotwireApiServiceTest {
 		hotwire.plan = plan(true, Reason.NONE, List.of());
 		hotwire.result = done("All done.", List.of());
 
-		LiveModService.Plan made = service().plan(List.of("zoomify"), List.of(Path.of("sodium.jar")));
+		LiveModService.Plan made = service().plan(List.of("zoomify"), List.of("jade"), List.of(Path.of("sodium.jar")));
 		LiveModService.Result result = made.accept();
 
 		assertEquals("", made.refusal());
 		assertEquals(List.of("zoomify"), hotwire.asked.off());
+		assertEquals(List.of("jade"), hotwire.asked.on());
 		assertEquals(List.of(Path.of("sodium.jar")), hotwire.asked.jars());
 		assertTrue(hotwire.asked.callerOwnsFiles(), "AutoModpack keeps the files: Hotwire is told it owns none");
 		assertTrue(result.loaded());
@@ -68,7 +69,7 @@ class HotwireApiServiceTest {
 	void aBlockedPlanSaysOnlyWhatStandsInTheWay() {
 		hotwire.plan = plan(true, Reason.NEEDS_RESTART, List.of("Sodium can't be turned off!", " "));
 
-		LiveModService.Plan made = service().plan(List.of("sodium"), List.of());
+		LiveModService.Plan made = service().plan(List.of("sodium"), List.of(), List.of());
 
 		assertEquals("Sodium can't be turned off!", made.refusal());
 		assertThrows(IllegalStateException.class, made::accept);
@@ -78,14 +79,14 @@ class HotwireApiServiceTest {
 	void aPlanWithNoBlockerLinesNamesItsReason() {
 		hotwire.plan = plan(false, Reason.REFUSED, List.of());
 
-		assertEquals("REFUSED", service().plan(List.of("a"), List.of()).refusal());
+		assertEquals("REFUSED", service().plan(List.of("a"), List.of(), List.of()).refusal());
 	}
 
 	@Test
 	void nonEmptyBlockersNeverCountAsCleanEvenWhenCanApply() {
 		hotwire.plan = plan(true, Reason.NONE, List.of("Sodium needs a restart."));
 
-		assertEquals("Sodium needs a restart.", service().plan(List.of("sodium"), List.of()).refusal());
+		assertEquals("Sodium needs a restart.", service().plan(List.of("sodium"), List.of(), List.of()).refusal());
 	}
 
 	@Test
@@ -93,14 +94,16 @@ class HotwireApiServiceTest {
 		hotwire.plan = plan(true, Reason.NONE, List.of());
 		hotwire.result = done("Later.", List.of("sodium"));
 
-		assertFalse(service().plan(List.of(), List.of(Path.of("sodium.jar"))).accept().loaded());
+		assertFalse(service().plan(List.of(), List.of(), List.of(Path.of("sodium.jar"))).accept().loaded());
 	}
 
 	@Test
 	void anOlderApiIsRefusedWithoutAnOpeningPrompt() {
 		hotwire.revision = 5;
 
-		assertEquals("Hotwire API revision 6 or newer is required", service().plan(List.of("a"), List.of()).refusal());
+		assertEquals(
+				"Hotwire API revision 6 or newer is required",
+				service().plan(List.of("a"), List.of(), List.of()).refusal());
 		assertNull(service().openingPrompt());
 	}
 
@@ -132,7 +135,7 @@ class HotwireApiServiceTest {
 	void theGameThreadNeverWaitsOnHotwire() {
 		HotwireApiService onGameThread = new HotwireApiService(fake(HotwireApi.class, hotwire), () -> true);
 
-		assertThrows(IllegalStateException.class, () -> onGameThread.plan(List.of(), List.of()));
+		assertThrows(IllegalStateException.class, () -> onGameThread.plan(List.of(), List.of(), List.of()));
 	}
 
 	@Test
@@ -143,7 +146,7 @@ class HotwireApiServiceTest {
 			throw new AssertionError("unavailable Hotwire must not ask for acceptance");
 		}));
 
-		LiveModService.Plan made = service().plan(List.of(), List.of());
+		LiveModService.Plan made = service().plan(List.of(), List.of(), List.of());
 
 		assertEquals("Hotwire cannot switch mods on this Java.", made.refusal());
 		assertTrue(hotwire.asked == null, "unavailable Hotwire is never asked to plan");
@@ -156,7 +159,7 @@ class HotwireApiServiceTest {
 		hotwire.plan = plan(true, Reason.NONE, List.of());
 		hotwire.result = done("All done.", List.of());
 
-		LiveModService.Plan made = service().plan(List.of("zoomify"), List.of());
+		LiveModService.Plan made = service().plan(List.of("zoomify"), List.of(), List.of());
 
 		assertEquals("", made.refusal());
 		assertEquals(1, hotwire.idleWaits);
@@ -168,7 +171,7 @@ class HotwireApiServiceTest {
 		hotwire.plan = plan(true, Reason.NONE, List.of());
 		hotwire.result = done("All done.", List.of());
 
-		LiveModService.Plan made = service().plan(List.of("cloth-config"), List.of());
+		LiveModService.Plan made = service().plan(List.of("cloth-config"), List.of(), List.of());
 
 		assertEquals("", made.refusal());
 		assertEquals(List.of("cloth-config"), hotwire.asked.off());

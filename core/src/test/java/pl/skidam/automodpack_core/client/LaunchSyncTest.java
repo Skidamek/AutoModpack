@@ -934,7 +934,7 @@ class LaunchSyncTest {
 				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
 		SelectedModpackTarget second = target(
 				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
-		LiveModService halfway = (off, jars) -> new LiveModService.Plan() {
+		LiveModService halfway = (off, on, jars) -> new LiveModService.Plan() {
 			@Override
 			public String refusal() {
 				return "";
@@ -1003,7 +1003,7 @@ class LaunchSyncTest {
 				.booted(List.of(new RunningMods.Jar("mods/zoomify-1.jar", sha1(first), "zoomify", Set.of("zoomify"))));
 		SelectedModpackTarget second = target(
 				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
-		LiveModService refusing = (off, jars) -> new LiveModService.Plan() {
+		LiveModService refusing = (off, on, jars) -> new LiveModService.Plan() {
 			@Override
 			public String refusal() {
 				return "Zoomify 2.0.0 adds a mixin config.";
@@ -1049,9 +1049,9 @@ class LaunchSyncTest {
 			}
 
 			@Override
-			public Plan plan(List<String> off, List<Path> jars) {
+			public Plan plan(List<String> off, List<String> on, List<Path> jars) {
 				if (!accepted[0]) throw new IllegalStateException("Hotwire planned before its prompt was accepted");
-				return delegate.plan(off, jars);
+				return delegate.plan(off, on, jars);
 			}
 		};
 		screens.promptAnswer = prompt -> Prompts.HOTWIRE_ACCEPT;
@@ -1095,7 +1095,7 @@ class LaunchSyncTest {
 			}
 
 			@Override
-			public Plan plan(List<String> off, List<Path> jars) {
+			public Plan plan(List<String> off, List<String> on, List<Path> jars) {
 				planned[0] = true;
 				throw new AssertionError("plan was asked after the prompt was dismissed");
 			}
@@ -1139,7 +1139,7 @@ class LaunchSyncTest {
 			}
 
 			@Override
-			public Plan plan(List<String> off, List<Path> jars) {
+			public Plan plan(List<String> off, List<String> on, List<Path> jars) {
 				throw new AssertionError("an unavailable Hotwire must not be asked to plan");
 			}
 		};
@@ -1188,7 +1188,7 @@ class LaunchSyncTest {
 		}
 
 		@Override
-		public Plan plan(List<String> off, List<Path> jars) {
+		public Plan plan(List<String> off, List<String> on, List<Path> jars) {
 			this.off = off;
 			this.jars = jars;
 			plannedOnOldFiles = Files.isRegularFile(storage.activePath("mods/zoomify-1.jar"));

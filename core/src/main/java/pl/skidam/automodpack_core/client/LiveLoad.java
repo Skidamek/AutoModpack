@@ -44,10 +44,11 @@ import pl.skidam.automodpack_core.update.UpdatePlan;
 final class LiveLoad {
 	private static final Logger LOGGER = LogManager.getLogger(LiveLoad.class);
 	/** Not part of this change: no service, or the plan changes no pack mod without a relaunch. */
-	static final LiveLoad NONE = new LiveLoad(null, List.of(), Set.of(), false, false, "");
+	static final LiveLoad NONE = new LiveLoad(null, List.of(), List.of(), Set.of(), false, false, "");
 
 	private final LiveModService.Plan plan;
 	private final List<RunningMods.Jar> after;
+	private final List<RunningMods.Jar> turnedOff;
 	private final Set<String> handledPaths;
 	private final boolean alreadyLoaded;
 	private final boolean promptDeclined;
@@ -57,10 +58,11 @@ final class LiveLoad {
 	private boolean loaded;
 	private boolean attempted;
 
-	private LiveLoad(LiveModService.Plan plan, List<RunningMods.Jar> after, Set<String> handledPaths,
-			boolean alreadyLoaded, boolean promptDeclined, String hotwireSays) {
+	private LiveLoad(LiveModService.Plan plan, List<RunningMods.Jar> after, List<RunningMods.Jar> turnedOff,
+			Set<String> handledPaths, boolean alreadyLoaded, boolean promptDeclined, String hotwireSays) {
 		this.plan = plan;
 		this.after = List.copyOf(after);
+		this.turnedOff = List.copyOf(turnedOff);
 		this.handledPaths = Set.copyOf(handledPaths);
 		this.alreadyLoaded = alreadyLoaded;
 		this.promptDeclined = promptDeclined;
@@ -68,7 +70,7 @@ final class LiveLoad {
 	}
 
 	private static LiveLoad refused(boolean promptDeclined, String hotwireSays) {
-		LiveLoad load = new LiveLoad(null, List.of(), Set.of(), false, promptDeclined, hotwireSays);
+		LiveLoad load = new LiveLoad(null, List.of(), List.of(), Set.of(), false, promptDeclined, hotwireSays);
 		load.refused = true;
 		return load;
 	}
@@ -104,7 +106,7 @@ final class LiveLoad {
 					"Hotwire {} the modpack's mods: {}", result.loaded() ? "loaded" : "did not load all of",
 					result.message());
 			if (result.loaded()) {
-				RunningMods.loaded(after);
+				RunningMods.loaded(after, turnedOff);
 				loaded = true;
 			} else {
 				RunningMods.lose();
@@ -129,29 +131,35 @@ final class LiveLoad {
 	}
 
 	/**
-	 * The mods leaving and the jars arriving, why Hotwire cannot be asked, the pack jars the game runs once the change
-	 * is in, and the projection mod paths the update writes.
+	 * The jars leaving, the mods this game turned off that come back, the jars arriving, why Hotwire cannot be asked,
+	 * the pack jars the game runs once the change is in, and the projection mod paths the update writes.
 	 */
 	record ModChange(
-			List<String> off,
+			List<RunningMods.Jar> leaving,
+			List<String> on,
 			List<Path> jars,
 			String refusal,
 			List<RunningMods.Jar> after,
 			Set<String> handledPaths) {
 		ModChange {
-			off = List.copyOf(off);
+			leaving = List.copyOf(leaving);
+			on = List.copyOf(on);
 			jars = List.copyOf(jars);
 			refusal = refusal == null ? "" : refusal;
 			after = List.copyOf(after);
 			handledPaths = Set.copyOf(handledPaths);
 		}
 
+		List<String> off() {
+			return leaving.stream().map(RunningMods.Jar::id).distinct().toList();
+		}
+
 		boolean empty() {
-			return off.isEmpty() && jars.isEmpty() && refusal.isEmpty();
+			return leaving.isEmpty() && on.isEmpty() && jars.isEmpty() && refusal.isEmpty();
 		}
 
 		static ModChange refuse(String why, Set<String> written) {
-			return new ModChange(List.of(), List.of(), why, List.of(), written);
+			return new ModChange(List.of(), List.of(), List.of(), why, List.of(), written);
 		}
 	}
 
@@ -191,9 +199,11 @@ final class LiveLoad {
 		}
 		if (change.empty()) {
 			LOGGER.info("The game already runs the mods this change leaves on disk");
-			return new LiveLoad(null, change.after(), change.handledPaths(), true, false, "");
+			return new LiveLoad(null, change.after(), List.of(), change.handledPaths(), true, false, "");
 		}
-		LOGGER.info("Planning the live load of {} jars, turning off {}", change.jars().size(), change.off());
+		LOGGER.info(
+				"Planning the live load of {} jars, turning off {} and back on {}", change.jars().size(), change.off(),
+				change.on());
 		try {
 			String unavailable = service.refusal();
 			if (!unavailable.isEmpty()) {
@@ -205,12 +215,12 @@ final class LiveLoad {
 				LOGGER.info("Hotwire's opening prompt was not accepted; asking for a restart");
 				return refused(true, "");
 			}
-			LiveModService.Plan made = service.plan(change.off(), change.jars());
+			LiveModService.Plan made = service.plan(change.off(), change.on(), change.jars());
 			if (!made.refusal().isEmpty()) {
 				LOGGER.info("Hotwire cannot load this change live: {}", made.refusal());
 				return refused(false, made.refusal());
 			}
-			return new LiveLoad(made, change.after(), change.handledPaths(), false, false, "");
+			return new LiveLoad(made, change.after(), change.leaving(), change.handledPaths(), false, false, "");
 		} catch (RuntimeException | LinkageError e) {
 			LOGGER.warn("Hotwire could not plan the live load", e);
 			return refused(false, "");
@@ -285,7 +295,7 @@ final class LiveLoad {
 		Set<String> nextBytes = new HashSet<>(next.values());
 		Set<String> runningBytes = new HashSet<>();
 		List<RunningMods.Jar> after = new ArrayList<>();
-		Set<String> leaving = new LinkedHashSet<>();
+		List<RunningMods.Jar> leaving = new ArrayList<>();
 		for (RunningMods.Jar jar : base) {
 			runningBytes.add(jar.sha1());
 			if (nextBytes.contains(jar.sha1())) {
@@ -293,9 +303,10 @@ final class LiveLoad {
 				continue;
 			}
 			if (unreadable.contains(jar.sha1())) return ModChange.refuse(jar.logicalPath(), written);
-			if (jar.id() != null) leaving.add(jar.id());
+			if (jar.id() != null) leaving.add(jar);
 		}
 		Set<String> arriving = new LinkedHashSet<>();
+		List<String> on = new ArrayList<>();
 		List<Arrival> arrivals = new ArrayList<>();
 		for (Map.Entry<String, String> jar : next.entrySet()) {
 			String path = jar.getKey();
@@ -310,10 +321,14 @@ final class LiveLoad {
 			after.add(new RunningMods.Jar(path, sha1, read.id(), read.ids()));
 			if (read.id() == null) continue;
 			arriving.add(read.id());
-			arrivals.add(new Arrival(incoming, read));
+			if (RunningMods.isTurnedOff(read.id(), sha1)) {
+				on.add(read.id());
+			} else {
+				arrivals.add(new Arrival(incoming, read));
+			}
 		}
-		leaving.removeAll(arriving);
-		return new ModChange(List.copyOf(leaving), librariesFirst(arrivals), "", after, written);
+		leaving.removeIf(jar -> arriving.contains(jar.id()));
+		return new ModChange(leaving, on, librariesFirst(arrivals), "", after, written);
 	}
 
 	private record Arrival(Path file, JarFacts facts) {}
