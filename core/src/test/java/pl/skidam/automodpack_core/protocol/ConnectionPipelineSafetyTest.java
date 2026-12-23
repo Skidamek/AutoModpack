@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.protocol;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +61,58 @@ class ConnectionPipelineSafetyTest {
 				assertEquals(destination, future.get(5, TimeUnit.SECONDS), "a zero-length body must not spin forever");
 				assertEquals(0, Files.size(destination));
 			}
+		}
+	}
+
+	@Test
+	void codingsNamedOnSeparateLinesAreRefusedAsAChain(@TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer(
+				request -> new TlsPeer.Response(
+						"200 OK", new byte[]{1, 2, 3}, false, false, 0,
+						"Content-Encoding: gzip\r\nContent-Encoding: identity"));
+				Connection connection = peer.rawConnection("test-secret", () -> {})) {
+			CompletableFuture<Path> future = connection.sendDownloadFile(
+					HashUtils.sha1(new byte[]{1, 2, 3}).getBytes(StandardCharsets.UTF_8),
+					Connection.ObjectTake.wholeObject(directory.resolve("object"), null, -1L));
+			ExecutionException thrown = assertThrows(
+					ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			assertTrue(TlsPeer.rootCause(thrown).getMessage().contains("Content-Encoding chain"), thrown.toString());
+		}
+	}
+
+	@Test
+	void aDeclaredLengthOfACodedBodyIsNotTheObjectsSize(@TempDir Path directory) throws Exception {
+		byte[] object = "a repeated line a proxy compresses\n".repeat(500).getBytes(StandardCharsets.UTF_8);
+		ByteArrayOutputStream wire = new ByteArrayOutputStream();
+		try (GZIPOutputStream gzip = new GZIPOutputStream(wire)) {
+			gzip.write(object);
+		}
+		byte[] sha1 = HashUtils.sha1(object).getBytes(StandardCharsets.UTF_8);
+		try (TlsPeer peer = new TlsPeer(
+				request -> new TlsPeer.Response(
+						"200 OK", wire.toByteArray(), false, false, 0, "Content-Encoding: gzip"));
+				Connection connection = peer.rawConnection("test-secret", () -> {})) {
+			ByteArrayOutputStream decoded = new ByteArrayOutputStream();
+			connection.sendDownloadFile(sha1, Connection.ObjectTake.openEnded(decoded, null, 0, object.length))
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			assertArrayEquals(object, decoded.toByteArray());
+
+			Path whole = directory.resolve("whole");
+			connection
+					.sendDownloadFile(
+							sha1, Connection.ObjectTake.rangedSlice(whole, null, 0, object.length - 1, object.length))
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			assertArrayEquals(object, Files.readAllBytes(whole));
+
+			ExecutionException ignored = assertThrows(
+					ExecutionException.class,
+					() -> connection
+							.sendDownloadFile(
+									sha1,
+									Connection.ObjectTake
+											.rangedSlice(directory.resolve("part"), null, 0, 99, object.length))
+							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			assertInstanceOf(RangeIgnoredException.class, ignored.getCause());
 		}
 	}
 

@@ -42,6 +42,15 @@ class HttpHeadTest {
 	}
 
 	@Test
+	void aListHeaderSplitOverLinesKeepsEveryValue() throws Exception {
+		String wire = "HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: gzip\r\nConnection: TE\r\n"
+				+ "Transfer-Encoding: chunked\r\n\r\n";
+		HttpHead head = HttpHead.read(new ByteArrayInputStream(wire.getBytes(StandardCharsets.UTF_8)));
+		assertEquals("close, TE", head.listValue("connection"));
+		assertEquals("gzip, chunked", head.listValue("transfer-encoding"));
+	}
+
+	@Test
 	void aProtocolUpgradeFailsLoudly() {
 		assertThrows(
 				IOException.class,

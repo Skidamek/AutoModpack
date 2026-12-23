@@ -20,6 +20,15 @@ record HttpHead(int status, boolean http10, List<Header> headers) {
 		return value;
 	}
 
+	/** The values of a header that is a list by its definition, which a sender may split over several lines (RFC 9110 5.3). */
+	String listValue(String lowerName) {
+		String value = null;
+		for (Header header : headers) {
+			if (header.name().equals(lowerName)) value = value == null ? header.value() : value + ", " + header.value();
+		}
+		return value;
+	}
+
 	static HttpHead read(InputStream in) throws IOException {
 		int budget = MAX_LINES;
 		while (true) {

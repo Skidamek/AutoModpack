@@ -517,6 +517,9 @@ class Connection implements AutoCloseable {
 			return;
 		}
 		long sliceBytes = take.endInclusive() >= 0 ? take.endInclusive() - take.offset() + 1 : -1;
+		// A declared length counts wire bytes, so it judges the object's size only when the body is not coded.
+		boolean identity = (head.contentEncoding() == null || head.contentEncoding().isBlank())
+				&& head.transferCoding() == null;
 		if (head.status() == 206) {
 			// A 206 must resume exactly at the requested offset; a chunked encoded body has no length by design.
 			if (head.contentLength() == null && !head.chunked()) {
@@ -538,18 +541,24 @@ class Connection implements AutoCloseable {
 				unhealthy = true;
 				throw new RangeIgnoredException(request.originPath);
 			}
-			if (head.contentLength() < sliceBytes) {
+			boolean wholeObject = take.offset() == 0 && sliceBytes == take.expectedSize();
+			if (!identity && !wholeObject) {
+				discardBody(head);
+				request.future.completeExceptionally(new RangeIgnoredException(request.originPath));
+				return;
+			}
+			if (identity && head.contentLength() < sliceBytes) {
 				throw new IOException(
 						"Declared Content-Length " + head.contentLength() + " is shorter than the " + sliceBytes
 								+ " byte slice for " + request.originPath);
 			}
-			if (head.contentLength() > sliceBytes) {
+			if (identity && head.contentLength() > sliceBytes) {
 				discardBody(head);
 				request.future.completeExceptionally(new RangeIgnoredException(request.originPath));
 				return;
 			}
 		} else
-			if (head.contentRange() == null && take.expectedSize() >= 0 && head.contentLength() != null
+			if (identity && head.contentRange() == null && take.expectedSize() >= 0 && head.contentLength() != null
 					&& head.contentLength() != take.expectedSize()) {
 						discardBody(head);
 						request.future.completeExceptionally(
@@ -570,8 +579,6 @@ class Connection implements AutoCloseable {
 						: take.expectedSize();
 			}
 		}
-		boolean identity = (head.contentEncoding() == null || head.contentEncoding().isBlank())
-				&& head.transferCoding() == null;
 		if (head.status() == 206 && !take.offerEncoding() && !identity) {
 			throw new IOException(
 					"HTTP 206 for " + request.originPath + " is coded although only identity was accepted");
@@ -685,12 +692,12 @@ class Connection implements AutoCloseable {
 		HttpHead head = HttpHead.read(in);
 		String contentLengthValue = head.headerValue("content-length");
 		Long contentLength = contentLengthValue == null ? null : parseContentLength(contentLengthValue);
-		String connection = head.headerValue("connection");
+		String connection = head.listValue("connection");
 		long retryAfterMillis = NetworkTimings.parseRetryAfterMillis(head.headerValue("retry-after"));
 		boolean http10 = head.http10();
-		Framing framing = framing(head.headerValue("transfer-encoding"), http10);
+		Framing framing = framing(head.listValue("transfer-encoding"), http10);
 		return new ResponseHead(
-				head.status(), contentLength, head.headerValue("content-range"), head.headerValue("content-encoding"),
+				head.status(), contentLength, head.headerValue("content-range"), head.listValue("content-encoding"),
 				head.headerValue("location"), head.headerValue("etag"), retryAfterMillis,
 				http10 || hasConnectionToken(connection, "close"), framing.chunked(), framing.coding());
 	}
