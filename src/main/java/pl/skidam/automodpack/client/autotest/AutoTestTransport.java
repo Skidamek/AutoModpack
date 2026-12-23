@@ -171,6 +171,8 @@ final class AutoTestTransport {
 			case "screenshot" -> AutoTestCapture.screenshot(req);
 			case "connect" -> onMain(() -> AutoTestUiDriver.connect(req));
 			case "pause" -> onMain(AutoTestUiDriver::pause);
+			case "clipboard" -> onMain(AutoTestUiDriver::clipboard);
+			case "allowOfflineLan" -> onMain(AutoTestUiDriver::allowOfflineLan);
 			case "openChat" -> onMain(() -> AutoTestUiDriver.openChat(req));
 			case "disconnect" -> onMain(AutoTestUiDriver::disconnect);
 			case "quit" -> onMain(AutoTestUiDriver::quit);

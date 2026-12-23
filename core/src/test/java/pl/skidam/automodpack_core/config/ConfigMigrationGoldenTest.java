@@ -364,6 +364,8 @@ class ConfigMigrationGoldenTest {
 			sync-versions = false
 			play-music = false
 			show-modpack-settings-button = false
+			# share the pack made from this instance with players who join your worlds, while no modpack is active
+			share-generated-modpack = true
 			# automatically prune old timeline snapshots, old pack versions and unreachable cached files
 			auto-prune-storage = true
 			# days to keep a snapshot or pack version after a newer one replaced it (always keeps at least 10 snapshots and 5 versions)
@@ -445,6 +447,8 @@ class ConfigMigrationGoldenTest {
 			sync-versions = false
 			play-music = false
 			show-modpack-settings-button = false
+			# share the pack made from this instance with players who join your worlds, while no modpack is active
+			share-generated-modpack = true
 			# automatically prune old timeline snapshots, old pack versions and unreachable cached files
 			auto-prune-storage = true
 			# days to keep a snapshot or pack version after a newer one replaced it (always keeps at least 10 snapshots and 5 versions)

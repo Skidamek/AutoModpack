@@ -24,6 +24,8 @@ public class ClientConfigJsons {
 		public boolean playMusic = true;
 		@SerializedName("show-modpack-settings-button")
 		public boolean showModpackSettingsButton = true;
+		@SerializedName("share-generated-modpack")
+		public boolean shareGeneratedModpack = true;
 		@SerializedName("auto-prune-storage")
 		public boolean autoPruneStorage = true;
 		@SerializedName("auto-prune-days")
@@ -41,6 +43,7 @@ public class ClientConfigJsons {
 			this.syncVersions = source.syncVersions;
 			this.playMusic = source.playMusic;
 			this.showModpackSettingsButton = source.showModpackSettingsButton;
+			this.shareGeneratedModpack = source.shareGeneratedModpack;
 			this.autoPruneStorage = source.autoPruneStorage;
 			this.autoPruneDays = source.autoPruneDays;
 			this.pinnedModIds = new ArrayList<>(PinnedMods.normalize(source.pinnedModIds));
@@ -55,6 +58,12 @@ public class ClientConfigJsons {
 		public ClientConfigFieldsV3 withPlayMusic(boolean playMusic) {
 			ClientConfigFieldsV3 copy = new ClientConfigFieldsV3(this);
 			copy.playMusic = playMusic;
+			return copy;
+		}
+
+		public ClientConfigFieldsV3 withShareGeneratedModpack(boolean shareGeneratedModpack) {
+			ClientConfigFieldsV3 copy = new ClientConfigFieldsV3(this);
+			copy.shareGeneratedModpack = shareGeneratedModpack;
 			return copy;
 		}
 

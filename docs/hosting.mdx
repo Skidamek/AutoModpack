@@ -81,9 +81,9 @@ By default the export leaves out files listed on Modrinth and CurseForge, includ
 
 AutoModpack can share a pack from a single-player world that you open to LAN, or share through e4mc or World Host. Essential's world sharing does not work, because its relay gives AutoModpack no way to connect.
 
-Open the world, then the **Open to LAN** screen (**World Options** since Minecraft 26.3), and press **Modpack sharing**. With no installed modpack, the world shares a pack made from your instance, and **Generate** publishes it while **Preview** shows it first. With an installed modpack, the world shares that pack once you turn on **LAN sharing**, which is off by default and applies right away.
+Open the world, then the **Open to LAN** screen (**World Options** since Minecraft 26.3), and press **Modpack sharing**. Before Minecraft 26.2, the button moves to the corner of the pause screen once the world is open. **LAN sharing** turns sharing on or off right away. With no active modpack, the world shares a pack made from your instance, and it starts on; **Generate** updates that pack. With an active modpack, the world shares that pack, and it starts off.
 
-**Copy pin** copies `#amp2=<fingerprint>` for friends to add to the end of the world address you give them, so their game trusts your world without asking. The pin names your world's signing key, `automodpack/credentials/signing-key` inside your instance, so back that file up. If hosting cannot start, **AutoModpack hosting failed** appears and the world opens without it.
+**Copy invite** copies the world address with `#amp2=<fingerprint>` at the end. Friends who join with it trust your world without a prompt. The box fills in your LAN address once the world is open to LAN; for e4mc or World Host, paste the address they gave you. The fingerprint names your world's signing key, `automodpack/credentials/signing-key` inside your instance, so back that file up. If hosting cannot start, **AutoModpack hosting failed** appears and the world opens without it.
 
 ## Bootstrap files
 

@@ -447,12 +447,11 @@ class HostCommandsTest {
 
 		HostCommands.Overview before = HostCommands.readOverview(gameDirectory);
 		assertNull(before.signingFingerprint());
-		assertNull(before.pinSuffix());
 		assertFalse(Files.exists(key));
 
 		String signing = server.signingFingerprint();
 		Hosting.clear();
-		assertEquals("#amp2=" + signing, HostCommands.readOverview(gameDirectory).pinSuffix());
+		assertEquals(signing, HostCommands.readOverview(gameDirectory).signingFingerprint());
 	}
 
 	@Test

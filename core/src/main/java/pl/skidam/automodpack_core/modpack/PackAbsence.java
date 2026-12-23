@@ -21,6 +21,8 @@ public record PackAbsence(Kind kind, String detail) {
 		NEVER_PUBLISHED,
 		/** This instance runs an installed modpack its player has not chosen to share with players joining their world. */
 		NOT_SHARED,
+		/** This instance runs no installed modpack and its player turned off sharing the pack made from it. */
+		GENERATED_NOT_SHARED,
 		/** The process could not settle what it hosts this session. */
 		HOST_UNAVAILABLE
 	}

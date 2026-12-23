@@ -243,6 +243,10 @@ public final class TomlConfigs {
 					CLIENT_DEFAULTS, null, "show-modpack-settings-button", camel("showModpackSettingsButton"), null,
 					(c, v) -> c.showModpackSettingsButton = v, c -> c.showModpackSettingsButton),
 			boolField(
+					CLIENT_DEFAULTS, null, "share-generated-modpack", NO_LEGACY,
+					"share the pack made from this instance with players who join your worlds, while no modpack is active",
+					(c, v) -> c.shareGeneratedModpack = v, c -> c.shareGeneratedModpack),
+			boolField(
 					CLIENT_DEFAULTS, null, "auto-prune-storage", NO_LEGACY,
 					"automatically prune old timeline snapshots, old pack versions and unreachable cached files",
 					(c, v) -> c.autoPruneStorage = v, c -> c.autoPruneStorage),

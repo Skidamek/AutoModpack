@@ -134,6 +134,20 @@ final class AutoTestUiDriver {
 		return AutoTestTransport.ok();
 	}
 
+	static String clipboard() {
+		JsonObject answer = AutoTestTransport.base();
+		answer.addProperty("text", Minecraft.getInstance().keyboardHandler.getClipboard());
+		return answer.toString();
+	}
+
+	/** Autotest accounts are offline, and a world opened to LAN otherwise asks Mojang about every joiner. */
+	static String allowOfflineLan() {
+		var world = Minecraft.getInstance().getSingleplayerServer();
+		if (world == null) return AutoTestTransport.err("not in a singleplayer world");
+		world.setUsesAuthentication(false);
+		return AutoTestTransport.ok();
+	}
+
 	/** Opens the chat input in a world, optionally prefilled with {@code text}. */
 	static String openChat(JsonObject req) {
 		Minecraft minecraft = Minecraft.getInstance();

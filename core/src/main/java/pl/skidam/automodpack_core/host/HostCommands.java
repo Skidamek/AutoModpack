@@ -82,12 +82,7 @@ public final class HostCommands {
 			HostSource source,
 			Optional<Generated> generated,
 			List<JournalEntry> history,
-			String signingFingerprint) {
-		/** The suffix a player appends to the world address to pin this host's Server fingerprint; null before one exists. */
-		public String pinSuffix() {
-			return signingFingerprint == null ? null : "#amp2=" + signingFingerprint;
-		}
-	}
+			String signingFingerprint) {}
 
 	public enum OutcomeKind {
 		PUBLISHED, NO_CHANGES, PREVIEW, NOTHING, REFUSED

@@ -181,6 +181,12 @@ class BridgeClient:
     def pause(self) -> None:
         self.call("pause")
 
+    def clipboard(self) -> str:
+        return str(self.call("clipboard").get("text") or "")
+
+    def allow_offline_lan(self) -> None:
+        self.call("allowOfflineLan")
+
     def open_chat(self, text: str = "") -> None:
         self.call("openChat", text=text)
 
@@ -254,7 +260,7 @@ class BridgeClient:
             if val:
                 return val
             time.sleep(poll)
-        raise TimeoutError(f"Timed out after {timeout}s waiting for {desc}; last screen={last_snapshot.get('screenName')!r}")
+        raise TimeoutError(f"Timed out after {timeout}s waiting for {desc}; last screen={last_snapshot.get('screenName')!r}, buttons={[b.get('text') for b in last_snapshot.get('buttons') or ()]}")
 
     def wait_screen(self, name: str, *, timeout: float = 30.0) -> dict[str, Any]:
         return self.wait_until(

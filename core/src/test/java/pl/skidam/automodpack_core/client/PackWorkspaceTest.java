@@ -25,7 +25,9 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.export.LauncherPacks;
+import pl.skidam.automodpack_core.host.HostRole;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -187,13 +189,25 @@ class PackWorkspaceTest {
 	}
 
 	@Test
+	void withoutAnActivePackSharingIsTheGeneratedPacksSwitch() throws Exception {
+		assertEquals(new PackWorkspace.SharingState("", "", true), workspace.sharingState());
+
+		workspace.setShared("", false);
+
+		assertEquals(new PackWorkspace.SharingState("", "", false), workspace.sharingState());
+		assertEquals(
+				PackAbsence.Kind.GENERATED_NOT_SHARED,
+				HostRole.open(EnvironmentType.CLIENT, storage.gameDirectory(), null).absence().kind());
+	}
+
+	@Test
 	void relayConsentIsReadAndWrittenForTheActivePack() throws Exception {
 		install("relay01", true);
-		assertEquals(new PackWorkspace.RelayState("relay01", "relay01", false), workspace.relayState());
+		assertEquals(new PackWorkspace.SharingState("relay01", "relay01", false), workspace.sharingState());
 
-		workspace.setRelayed("relay01", true);
+		workspace.setShared("relay01", true);
 
-		assertEquals(new PackWorkspace.RelayState("relay01", "relay01", true), workspace.relayState());
+		assertEquals(new PackWorkspace.SharingState("relay01", "relay01", true), workspace.sharingState());
 	}
 
 	@Test

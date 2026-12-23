@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -49,10 +50,16 @@ public final class RelayHosting {
 		GenerationHosting hosting = GenerationHosting.of(
 				head, journal, headFields.policySha1, ContentTree.fromManifest(manifest), headFields.waitingMusicSha1,
 				storage::objectFile, new GenerationHosting.HostedCatalogue(manifest, headFields.contentToken));
-		for (Path path : hosting.asMap().values()) {
-			if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-				throw new IOException("The active modpack is missing a hosted object: " + path);
-			}
+		List<Path> missing = hosting.asMap()
+				.values()
+				.stream()
+				.filter(path -> !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+				.toList();
+		if (!missing.isEmpty()) {
+			LOGGER.warn("Cannot share {}, these objects are not in local storage: {}", state.modpackId(), missing);
+			throw new IOException(
+					"This computer does not have every file of the modpack, including its optional groups. Missing files: "
+							+ missing.size());
 		}
 		try {
 			ClientObjectStore.publishOwnership(storage);

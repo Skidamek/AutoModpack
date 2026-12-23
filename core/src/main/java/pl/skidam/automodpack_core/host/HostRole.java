@@ -42,26 +42,35 @@ public final class HostRole {
 	public static HostRole open(EnvironmentType environment, Path gameDirectory, ModpackExecutor executor)
 			throws IOException {
 		if (environment != EnvironmentType.CLIENT) {
-			return new HostRole(select(environment, null, false), executor, null, false);
+			return new HostRole(select(environment, null, true), executor, null, false);
 		}
 		ClientStorage storage = ClientStorage.open(gameDirectory);
 		var activeState = storage.activePointer();
 		String active = activeState != null && activeState.modpackId() != null && !activeState.modpackId().isBlank()
 				? activeState.modpackId()
 				: null;
-		boolean shared = active != null && RelayConsent.isRelayed(storage, active);
+		var config = storage.clientConfig().current();
+		boolean shared = active != null ? RelayConsent.isRelayed(storage, active)
+				: config == null || config.shareGeneratedModpack;
 		return new HostRole(select(environment, active, shared), executor, storage, true);
 	}
 
 	/**
 	 * The one decision of what a process hosts. A server always serves its own generation. A client that runs an
 	 * installed pack serves it only after its player shared it, and otherwise serves nothing: generating from a tree
-	 * another pack manages would publish that pack's files as someone else's. A client without one generates.
+	 * another pack manages would publish that pack's files as someone else's. A client without one generates, unless
+	 * its player turned that off.
 	 */
-	public static HostSource select(EnvironmentType environment, String activeModpackId, boolean activePackShared) {
+	public static HostSource select(EnvironmentType environment, String activeModpackId, boolean shared) {
 		if (environment != EnvironmentType.CLIENT) return new HostSource.Generated();
-		if (activeModpackId == null || activeModpackId.isBlank()) return new HostSource.Generated();
-		if (activePackShared) return new HostSource.Relay(activeModpackId);
+		if (activeModpackId == null || activeModpackId.isBlank()) {
+			if (shared) return new HostSource.Generated();
+			return new HostSource.None(
+					new PackAbsence(
+							PackAbsence.Kind.GENERATED_NOT_SHARED,
+							"The modpack made from this instance is not shared. Turn on LAN sharing to host it."));
+		}
+		if (shared) return new HostSource.Relay(activeModpackId);
 		return new HostSource.None(
 				new PackAbsence(
 						PackAbsence.Kind.NOT_SHARED,

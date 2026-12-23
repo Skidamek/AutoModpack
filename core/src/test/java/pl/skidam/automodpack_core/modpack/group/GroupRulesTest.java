@@ -1241,8 +1241,12 @@ class GroupRulesTest {
 		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.SERVER, "pack111", true));
 		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.UNIVERSAL, "pack111", false));
 		assertEquals(new HostSource.Generated(), HostRole.select(null, "pack111", false));
-		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.CLIENT, null, false));
+		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.CLIENT, null, true));
 		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.CLIENT, " ", true));
+		assertEquals(
+				PackAbsence.Kind.GENERATED_NOT_SHARED,
+				assertInstanceOf(HostSource.None.class, HostRole.select(EnvironmentType.CLIENT, null, false)).absence()
+						.kind());
 		assertEquals(new HostSource.Relay("pack111"), HostRole.select(EnvironmentType.CLIENT, "pack111", true));
 		PackAbsence absence = assertInstanceOf(
 				HostSource.None.class, HostRole.select(EnvironmentType.CLIENT, "pack111", false)).absence();

@@ -106,8 +106,8 @@ public final class PackWorkspace {
 			String origin,
 			Set<String> newGroups) {}
 
-	/** The active pack and its relay consent for the hosting screen; the name falls back to the id. */
-	public record RelayState(String modpackId, String name, boolean relayed) {}
+	/** What the player shares with joiners: the active pack, or with an empty id the pack made from this instance. */
+	public record SharingState(String modpackId, String name, boolean shared) {}
 
 	/** The journal projection one pack history screen renders, already narrowed to the restorable generations. */
 	public record HistoryView(
@@ -320,17 +320,23 @@ public final class PackWorkspace {
 		new PackLifecycle(storage()).forgetModpack(modpackId);
 	}
 
-	public RelayState relayState() throws IOException {
+	public SharingState sharingState() throws IOException {
 		ActivePointerView active = storage().activePointer();
 		String modpackId = active == null || active.modpackId() == null ? "" : active.modpackId();
-		boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage(), modpackId);
-		PackDocument record = modpackId.isEmpty() ? null : activeRecord(modpackId);
+		if (modpackId.isEmpty()) {
+			var config = storage().clientConfig().current();
+			return new SharingState("", "", config == null || config.shareGeneratedModpack);
+		}
+		boolean shared = RelayConsent.isRelayed(storage(), modpackId);
+		PackDocument record = activeRecord(modpackId);
 		String name = record == null ? "" : record.manifest().modpackName();
-		return new RelayState(modpackId, name == null || name.isBlank() ? modpackId : name, relaying);
+		return new SharingState(modpackId, name == null || name.isBlank() ? modpackId : name, shared);
 	}
 
-	public void setRelayed(String modpackId, boolean relayed) throws IOException {
-		RelayConsent.setRelayed(storage(), modpackId, relayed);
+	/** Shares or stops sharing what {@link #sharingState} named; an empty id is the pack made from this instance. */
+	public void setShared(String modpackId, boolean shared) throws IOException {
+		if (modpackId.isEmpty()) storage().clientConfig().commit(config -> config.withShareGeneratedModpack(shared));
+		else RelayConsent.setRelayed(storage(), modpackId, shared);
 	}
 
 	// ---- export ----
