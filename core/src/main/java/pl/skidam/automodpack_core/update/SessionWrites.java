@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.PathFold;
@@ -16,21 +17,23 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * The game-directory files in-game commits wrote while the game kept running on what it loaded at launch. Until the
  * next boot, whatever that game writes over them is an edit against the version it launched with, never against the
  * new one: the boot puts the written bytes back and keeps the game's bytes as an edit of the launched version. The
- * first in-game commit of a session saves the editable versions the game launched with, so a later commit still knows
- * them after an earlier one moved the active pack, and {@code merges}, what packs had merged into its config files. Lives in {@code runtime.json}: losing it only means a stale write is
- * taken for an edit, as it was before this record existed.
+ * first commit that moves the active pack saves the editable versions the game launched with and {@code merges}, what
+ * packs had merged into its config files. From then on each file is on its own: it stays behind the active pack until the
+ * game reads it again or starts on it, and only then is the active version the one the game has ({@link #caughtUp}).
+ * Lives in {@code runtime.json}: losing it only means a stale write is taken for an edit, as it was before this record
+ * existed.
  */
 public record SessionWrites(
 		boolean started,
-		String pack,
 		Map<String, Base> launched,
 		Map<String, Map<String, MergeReceipt>> merges,
 		Map<String, Entry> entries) {
-	public static final SessionWrites NONE = new SessionWrites(false, "", Map.of(), Map.of(), Map.of());
+	public static final SessionWrites NONE = new SessionWrites(false, Map.of(), Map.of(), Map.of());
 
-	/** One editable version the launched game shipped. */
-	public record Base(String path, String sha1, long size) {
+	/** One editable version the game has, and the pack that shipped it. */
+	public record Base(String pack, String path, String sha1, long size) {
 		public Base {
+			pack = ModpackId.requireValid(pack);
 			path = LogicalPath.requireCanonical(path);
 			if (!HashUtils.isSha1(sha1) || size < 0) {
 				throw new IllegalArgumentException("Launched base is invalid: " + path);
@@ -83,7 +86,6 @@ public record SessionWrites(
 	}
 
 	public SessionWrites {
-		pack = pack == null || pack.isEmpty() ? "" : ModpackId.requireValid(pack);
 		merges = Map.copyOf(MergeReceipt.requireComplete(merges));
 		Map<String, Base> byKey = new TreeMap<>();
 		for (Base base : launched.values()) byKey.put(PathFold.key(base.path()), base);
@@ -91,19 +93,16 @@ public record SessionWrites(
 		Map<String, Entry> entriesByKey = new TreeMap<>();
 		for (Entry entry : entries.values()) entriesByKey.put(PathFold.key(entry.path()), entry);
 		entries = Map.copyOf(entriesByKey);
-		if (!started && (!pack.isEmpty() || !launched.isEmpty() || !entries.isEmpty())) {
+		if (!started && (!launched.isEmpty() || !entries.isEmpty())) {
 			throw new IllegalArgumentException("Session writes need the launched versions first");
 		}
 	}
 
-	/** The record the first in-game commit starts: what the game launched with, and nothing written yet. */
-	public static SessionWrites launched(
-			String pack,
-			Collection<Base> bases,
-			Map<String, Map<String, MergeReceipt>> merges) {
+	/** A record of what the game has, with nothing written over it yet. */
+	public static SessionWrites launched(Collection<Base> bases, Map<String, Map<String, MergeReceipt>> merges) {
 		Map<String, Base> byPath = new TreeMap<>();
 		for (Base base : bases) byPath.put(base.path(), base);
-		return new SessionWrites(true, pack, byPath, merges, Map.of());
+		return new SessionWrites(true, byPath, merges, Map.of());
 	}
 
 	/** Whether the launched game shipped an editable version at {@code path}. */
@@ -116,15 +115,31 @@ public record SessionWrites(
 		return launched.get(PathFold.key(LogicalPath.normalize(path)));
 	}
 
-	/** Keeps the launched versions and only the entries whose folded path is in {@code foldedKeys}. */
-	public SessionWrites retainEntries(Set<String> foldedKeys) {
-		if (!started) return NONE;
-		Map<String, Entry> retained = new TreeMap<>();
-		for (Entry entry : entries.values()) {
-			String key = PathFold.key(entry.path());
-			if (foldedKeys.contains(key)) retained.put(key, entry);
-		}
-		return new SessionWrites(true, pack, launched, merges, retained);
+	/**
+	 * The game has the {@code active} version of every file but the ones whose folded path is {@code behind}: nothing it
+	 * writes over those others is stale anymore, and it is an edit of that version.
+	 */
+	public SessionWrites caughtUp(Predicate<String> behind, SessionWrites active) {
+		Map<String, Base> bases = new TreeMap<>(active.launched);
+		bases.keySet().removeIf(behind);
+		launched.forEach((key, base) -> { if (behind.test(key)) bases.put(key, base); });
+		Map<String, Map<String, MergeReceipt>> merged = new TreeMap<>();
+		addMerges(merged, active.merges, behind.negate());
+		addMerges(merged, merges, behind);
+		Map<String, Entry> written = new TreeMap<>(entries);
+		written.keySet().removeIf(behind.negate());
+		return new SessionWrites(true, bases, merged, written);
+	}
+
+	private static void addMerges(
+			Map<String, Map<String, MergeReceipt>> into,
+			Map<String, Map<String, MergeReceipt>> from,
+			Predicate<String> keys) {
+		from.forEach((pack, receipts) -> receipts.forEach((path, receipt) -> {
+			if (keys.test(PathFold.key(path))) {
+				into.computeIfAbsent(pack, ignored -> new TreeMap<>()).put(path, receipt);
+			}
+		}));
 	}
 
 	public Entry get(String path) {
@@ -152,8 +167,8 @@ public record SessionWrites(
 			boolean merged = mergedKeys.contains(key) || earlier != null && earlier.merged();
 			written.put(
 					key, base == null ? new Entry(path, "", "", -1, write.getValue(), merged)
-							: new Entry(path, pack, base.sha1(), base.size(), write.getValue(), merged));
+							: new Entry(path, base.pack(), base.sha1(), base.size(), write.getValue(), merged));
 		}
-		return new SessionWrites(true, pack, launched, merges, written);
+		return new SessionWrites(true, launched, merges, written);
 	}
 }

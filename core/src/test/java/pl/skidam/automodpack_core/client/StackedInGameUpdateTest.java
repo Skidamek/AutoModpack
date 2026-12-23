@@ -47,6 +47,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.HeldFiles;
+import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
@@ -139,6 +140,22 @@ class StackedInGameUpdateTest {
 						.stream()
 						.map(ClientStateJournal.Snapshot::kind)
 						.toList());
+	}
+
+	/** The game v5.0.0-rc.10 updated from "a1" to "a2" while it ran saves what it launched with when it exits. */
+	@Test
+	void anEditSavedOverAnUpdateRc10MadeInGameIsKept() throws Exception {
+		ClientScenario client = rc10("rc.10-in-game-update", "saved");
+		client.write("config/editable.toml", "a1 saved on exit").restart();
+		assertEquals("a2", client.read("config/editable.toml"));
+		assertEquals(
+				HashUtils.sha1("a1 saved on exit".getBytes(StandardCharsets.UTF_8)),
+				OverlayRows
+						.row(
+								client.storage, "packaa1", "config/editable.toml",
+								HashUtils.sha1("a1".getBytes(StandardCharsets.UTF_8)), 2)
+						.state()
+						.sha1());
 	}
 
 	private ClientScenario rc10(String fixture, String name) throws Exception {

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -400,6 +402,25 @@ class MergedFileLifecycleTest {
 		ConfigMergeEndToEndTest.commitRemoval(storage, true);
 		write(OPTIONS, OWN_OPTIONS.replace("guiScale:3", "guiScale:1"));
 		InGameSession.settle(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1"), read(OPTIONS));
+	}
+
+	/** The game read the first update's settings, so its save holds them, and they are still the pack's and not the player's. */
+	@Test
+	void settingsReloadedInGameStayThePacksAfterALaterUpdate() throws Exception {
+		LoaderServices.setLiveReloaders(List.of(ConfigMergeEndToEndTest.optionsOnlyReloader(new AtomicInteger())));
+		try {
+			ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, FOV), true);
+		} finally {
+			LoaderServices.setLiveReloaders(List.of());
+		}
+		String reloaded = read(OPTIONS);
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, new Merge(OPTIONS, "fov:0.9\n", true)), true);
+		write(OPTIONS, reloaded.replace("guiScale:3", "guiScale:1"));
+
+		InGameSession.settle(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1").replace("fov:0.5", "fov:0.9"), read(OPTIONS));
+		ConfigMergeEndToEndTest.commitRemoval(storage);
 		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1"), read(OPTIONS));
 	}
 

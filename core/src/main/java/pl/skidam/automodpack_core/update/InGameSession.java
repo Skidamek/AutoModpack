@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,9 +43,9 @@ public final class InGameSession {
 
 	private InGameSession() {}
 
-	/** Saves the editable versions the game launched with, before the session's first commit moves the active generation. */
+	/** Saves the editable versions the game directory holds, before a commit moves the active generation past them. */
 	static void start(ClientStorage storage) throws IOException {
-		if (!storage.sessionWrites().started()) storage.writeSessionWrites(launchedSession(storage));
+		if (!storage.sessionWrites().started()) storage.writeSessionWrites(activeVersions(storage));
 	}
 
 	/**
@@ -87,8 +88,8 @@ public final class InGameSession {
 	}
 
 	/**
-	 * Drops paths that a live reloader loaded into the running game's memory, so subsequent player edits on top of the
-	 * reloaded state are not treated as stale launched-copy overwrites on the next boot.
+	 * The running game read these files again, so what it writes over them is no launched copy but an edit of what it
+	 * read. Everything else it still has as it launched.
 	 */
 	static void clearReloaded(ClientStorage storage, Set<String> reloadedPaths) throws IOException {
 		if (reloadedPaths == null || reloadedPaths.isEmpty()) return;
@@ -98,13 +99,8 @@ public final class InGameSession {
 		for (String path : reloadedPaths) {
 			if (path != null && !path.isBlank()) reloadedKeys.add(PathFold.key(LogicalPath.normalize(path)));
 		}
-		Set<String> kept = new HashSet<>();
-		for (SessionWrites.Entry entry : session.entries().values()) {
-			String key = PathFold.key(entry.path());
-			if (!reloadedKeys.contains(key)) kept.add(key);
-		}
-		if (kept.size() == session.entries().size()) return;
-		storage.writeSessionWrites(kept.isEmpty() ? SessionWrites.NONE : session.retainEntries(kept));
+		if (Collections.disjoint(reloadedKeys, session.entries().keySet())) return;
+		storage.writeSessionWrites(session.caughtUp(key -> !reloadedKeys.contains(key), activeVersions(storage)));
 	}
 
 	private static void addMergeRemovalPaths(Set<String> tracked, Map<String, Set<String>> removals) {
@@ -117,17 +113,32 @@ public final class InGameSession {
 		}
 	}
 
-	private static SessionWrites launchedSession(ClientStorage storage) throws IOException {
-		ModpackJsons.ModpackContentFields active = activeTarget(storage);
+	/** What a game that starts on the active pack has. */
+	private static SessionWrites activeVersions(ClientStorage storage) throws IOException {
 		Map<String, Map<String, MergeReceipt>> merges = storage.mergeReceipts();
-		if (active == null || active.list == null) return SessionWrites.launched("", List.of(), merges);
+		ModpackJsons.ModpackContentFields active;
+		try {
+			active = activeTarget(storage);
+		} catch (MissingGenerationContentException gone) {
+			LOGGER.warn("The active modpack's records are gone; edits of its files cannot be told apart", gone);
+			return SessionWrites.launched(List.of(), merges);
+		}
+		if (active == null || active.list == null) return SessionWrites.launched(List.of(), merges);
 		List<SessionWrites.Base> bases = new ArrayList<>();
 		for (var item : active.list) {
 			if (item != null && item.editable && !item.merge && item.file != null && item.sha1 != null) {
-				bases.add(new SessionWrites.Base(LogicalPath.normalize(item.file), item.sha1, item.size));
+				bases.add(
+						new SessionWrites.Base(
+								active.modpackId, LogicalPath.normalize(item.file), item.sha1, item.size));
 			}
 		}
-		return SessionWrites.launched(active.modpackId, bases, merges);
+		return SessionWrites.launched(bases, merges);
+	}
+
+	/** What the record says once the game stopped: the next one starts on everything that is not {@code behind}. */
+	private static SessionWrites forNextGame(ClientStorage storage, SessionWrites session, Set<String> behind)
+			throws IOException {
+		return behind.isEmpty() ? SessionWrites.NONE : session.caughtUp(behind::contains, activeVersions(storage));
 	}
 
 	private static ModpackJsons.ModpackContentFields activeTarget(ClientStorage storage) throws IOException {
@@ -204,7 +215,7 @@ public final class InGameSession {
 							storage, keys, ClientStateJournal.Kind.SYNC_BACK, modpackId, "session-settle-" + restored);
 				}
 			}
-			storage.writeSessionWrites(retained.isEmpty() ? SessionWrites.NONE : current.retainEntries(retained));
+			storage.writeSessionWrites(forNextGame(storage, current, retained));
 			return null;
 		});
 	}
@@ -307,9 +318,10 @@ public final class InGameSession {
 
 	/**
 	 * A commit wrote the final bytes of {@code landed} while the game is stopped, so no session write over them is owed
-	 * anymore and a later boot must not put one back. What the commit already wrote in game is still to be settled.
+	 * anymore and a later boot must not put one back. What the commit already wrote in game is still to be settled, and
+	 * the next game starts on the old version of a file that is still {@code owed}.
 	 */
-	static void supersede(ClientStorage storage, List<FileEdit> landed) throws IOException {
+	static void supersede(ClientStorage storage, List<FileEdit> landed, OwedFiles owed) throws IOException {
 		SessionWrites session = storage.sessionWrites();
 		if (!session.started()) return;
 		Set<String> written = new HashSet<>();
@@ -318,16 +330,12 @@ public final class InGameSession {
 				written.add(PathFold.key(LogicalPath.normalize(file.relativePath())));
 			}
 		}
-		Set<String> kept = new HashSet<>();
-		for (SessionWrites.Entry entry : session.entries().values()) {
-			String key = PathFold.key(entry.path());
-			if (!written.contains(key)) kept.add(key);
+		Set<String> behind = new HashSet<>(session.entries().keySet());
+		behind.removeAll(written);
+		for (FileEdit row : owed.rows()) {
+			if (row.root() == Root.GAME_DIR) behind.add(PathFold.key(LogicalPath.normalize(row.relativePath())));
 		}
-		if (kept.isEmpty()) {
-			storage.writeSessionWrites(SessionWrites.NONE);
-		} else if (kept.size() < session.entries().size()) {
-			storage.writeSessionWrites(session.retainEntries(kept));
-		}
+		storage.writeSessionWrites(forNextGame(storage, session, behind));
 	}
 
 	/**
@@ -338,7 +346,7 @@ public final class InGameSession {
 	static void captureOwed(ClientStorage storage, OwedFiles owed) throws IOException {
 		if (owed.isEmpty()) return;
 		SessionWrites session = storage.sessionWrites();
-		if (!session.started() || session.pack().isEmpty()) return;
+		if (!session.started()) return;
 		OverlayCapture captures = new OverlayCapture(storage);
 		for (FileEdit row : owed.rows()) {
 			if (row.root() != Root.GAME_DIR) continue;
@@ -346,7 +354,7 @@ public final class InGameSession {
 			if (base == null || !owed.drifted(row)) continue;
 			FileState live = observeLive(storage.gamePath(row.relativePath()), storage.identity().files);
 			captures.record(
-					session.pack(), LogicalPath.normalize(row.relativePath()), base.sha1(), base.size(),
+					base.pack(), LogicalPath.normalize(row.relativePath()), base.sha1(), base.size(),
 					live == null ? ClientOverlaySnapshot.REMOVED : live, false);
 		}
 		captures.persist();

@@ -790,8 +790,10 @@ public final class ClientStateFiles {
 		if (fields == null) return SessionWrites.NONE;
 		try {
 			List<SessionWrites.Base> launched = new ArrayList<>();
-			for (ClientStorageJsons.ClientPathRefFields row : fields.launched) {
-				launched.add(new SessionWrites.Base(row.path, row.sha1, row.size));
+			for (ClientStorageJsons.LaunchedFileFields row : fields.launched) {
+				String modpackId = row.modpackId == null || row.modpackId.isEmpty() ? fields.launchedModpackId
+						: row.modpackId;
+				launched.add(new SessionWrites.Base(modpackId, row.path, row.sha1, row.size));
 			}
 			Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
 			Set<String> merged = new HashSet<>();
@@ -801,8 +803,7 @@ public final class ClientStateFiles {
 								: new UpdatePlan.FileState(row.sha1, row.size, true));
 				if (row.merged) merged.add(PathFold.key(row.path));
 			}
-			return SessionWrites
-					.launched(fields.launchedModpackId, launched, fields.merges == null ? Map.of() : fields.merges)
+			return SessionWrites.launched(launched, fields.merges == null ? Map.of() : fields.merges)
 					.plus(writes, merged);
 		} catch (RuntimeException unusable) {
 			LOGGER.warn("Ignoring an unusable record of files written in game in {}", runtimeFile, unusable);
@@ -816,10 +817,10 @@ public final class ClientStateFiles {
 			return;
 		}
 		ClientStorageJsons.SessionFields fields = new ClientStorageJsons.SessionFields();
-		fields.launchedModpackId = session.pack();
-		List<ClientStorageJsons.ClientPathRefFields> launched = new ArrayList<>();
+		List<ClientStorageJsons.LaunchedFileFields> launched = new ArrayList<>();
 		for (SessionWrites.Base base : new TreeMap<>(session.launched()).values()) {
-			ClientStorageJsons.ClientPathRefFields row = new ClientStorageJsons.ClientPathRefFields();
+			ClientStorageJsons.LaunchedFileFields row = new ClientStorageJsons.LaunchedFileFields();
+			row.modpackId = base.pack();
 			row.path = base.path();
 			row.sha1 = base.sha1();
 			row.size = base.size();

@@ -36,10 +36,12 @@ import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.update.SessionWrites;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
@@ -53,6 +55,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class InGameEditableWritesTest {
 	private static final String PACK = "packaa1";
 	private static final String OTHER = "packbb1";
+	private static final String RELOADED = "config/reloaded.txt";
 	private static Environment previousEnvironment;
 
 	@TempDir
@@ -407,9 +410,122 @@ class InGameEditableWritesTest {
 	}
 
 	@Test
+	void aReloadedFileDoesNotForgetWhatTheGameLaunchedAnotherWith() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", RELOADED, "r1"), E, RELOADED));
+		client.playing(path -> path.equals(client.storage.gamePath(E)));
+		reloading(() -> client.apply(client.next(first, files(E, "a2", RELOADED, "r2"), E, RELOADED)));
+
+		client.write(E, "a1 saved on exit").restart();
+		assertEquals("a2", client.read(E));
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+	}
+
+	@Test
+	void aReloadedFileDoesNotForgetWhichPackTheGameLaunched() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.apply(client.pack(PACK, files(E, "a1", RELOADED, "r1"), E, RELOADED));
+		client.playing(path -> false);
+		SelectedModpackTarget other = client.pack(OTHER, files(E, "a1", RELOADED, "r2"), E, RELOADED);
+		reloading(() -> client.apply(other));
+		client.apply(client.next(other, files(E, "b2", RELOADED, "r2"), E, RELOADED));
+
+		client.write(E, "a1 saved on exit").restart();
+		assertEquals("b2", client.read(E));
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+		assertTrue(client.storage.readOverlayRows(OTHER).isEmpty(), "the other pack never ran in this game");
+	}
+
+	/** After a reload the game holds that version, so what it saves over a later one is an edit of the reloaded version. */
+	@Test
+	void whatTheGameSavesAfterAReloadIsAnEditOfTheReloadedVersion() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.apply(client.pack(PACK, files(E, "a1", RELOADED, "r1"), E, RELOADED));
+		client.playing(path -> false);
+		SelectedModpackTarget other = client.pack(OTHER, files(E, "a2", RELOADED, "r2"), E, RELOADED);
+		reloading(() -> client.apply(other));
+		client.apply(client.next(other, files(E, "a2", RELOADED, "r3"), E, RELOADED));
+
+		client.write(RELOADED, "r2 saved on exit").restart();
+		assertEquals("r3", client.read(RELOADED));
+		assertEquals(
+				sha1("r2 saved on exit"),
+				OverlayRows.row(client.storage, OTHER, RELOADED, sha1("r2"), 2).state().sha1());
+	}
+
+	/** Another program can keep a file after the game exits, so the next game starts on the old version of that one only. */
+	@Test
+	void theNextGameStartsOnTheOldVersionOfAFileThatStillWaits() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", RELOADED, "r1"), E, RELOADED));
+		client.playing(path -> true);
+		SelectedModpackTarget second = client.apply(client.next(first, files(E, "a2", RELOADED, "r2"), E, RELOADED));
+		InGameSession.settle(client.storage);
+		HeldFiles.inGame(client.storage, path -> path.equals(client.storage.gamePath(E)))
+				.gameRunning(false)
+				.run(new UpdateCommit.Recover());
+		InGameSession.settle(client.storage);
+		assertEquals("a1", client.read(E));
+		assertEquals("r2", client.read(RELOADED));
+
+		client.playing(path -> path.equals(client.storage.gamePath(E)));
+		client.apply(client.next(second, files(E, "a3", RELOADED, "r3"), E, RELOADED));
+		client.write(E, "a1 saved on exit").write(RELOADED, "r2 saved on exit").restart();
+		assertEquals("a3", client.read(E));
+		assertEquals("r3", client.read(RELOADED));
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+		assertEquals(
+				sha1("r2 saved on exit"),
+				OverlayRows.row(client.storage, PACK, RELOADED, sha1("r2"), 2).state().sha1());
+	}
+
+	/** A boot can find a file in use too, and that game starts on the old version of it just the same. */
+	@Test
+	void anEditOfAFileAnUpdateAtBootCouldNotWriteIsKept() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1"), E));
+		client.playing(path -> path.equals(client.storage.gamePath(E))).gameRunning(false);
+		client.apply(client.next(first, files(E, "a2"), E));
+		assertEquals("a1", client.read(E));
+
+		client.write(E, "a1 edited").restart();
+		assertEquals("a2", client.read(E));
+		assertEquals(sha1("a1 edited"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+	}
+
+	private interface Change {
+		void make() throws Exception;
+	}
+
+	/** Makes a change in a game that reads {@link #RELOADED} again right after the change wrote it. */
+	private static void reloading(Change change) throws Exception {
+		LoaderServices.setLiveReloaders(List.of(new LiveReloader() {
+			@Override
+			public Phase phase() {
+				return Phase.CONFIGS;
+			}
+
+			@Override
+			public Set<String> claim(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return changes.containsKey(RELOADED) ? Set.of(RELOADED) : Set.of();
+			}
+
+			@Override
+			public Set<String> reload(Path gameDirectory, Map<String, ChangeKind> changes) {
+				return claim(gameDirectory, changes);
+			}
+		}));
+		try {
+			change.make();
+		} finally {
+			LoaderServices.setLiveReloaders(List.of());
+		}
+	}
+
+	@Test
 	void respelledSessionWritesFoldToOneEntry() {
 		SessionWrites session = SessionWrites
-				.launched(PACK, List.of(new SessionWrites.Base("config/Mod.cfg", sha1("a1"), 2)), Map.of())
+				.launched(List.of(new SessionWrites.Base(PACK, "config/Mod.cfg", sha1("a1"), 2)), Map.of())
 				.plus(Map.of("config/Mod.cfg", new UpdatePlan.FileState(sha1("a2"), 2, true)), Set.of())
 				.plus(Map.of("config/mod.cfg", new UpdatePlan.FileState(sha1("a3"), 2, true)), Set.of());
 		assertEquals(1, session.entries().size());

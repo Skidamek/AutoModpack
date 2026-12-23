@@ -89,14 +89,16 @@ public class ClientStorageJsons {
 	}
 
 	public static class SessionFields {
+		/** Written up to rc.10, when every launched file was one pack's; rows without a pack of their own mean this one. */
 		public String launchedModpackId = "";
-		public List<ClientPathRefFields> launched = List.of();
+		public List<LaunchedFileFields> launched = List.of();
 		public List<SessionWriteFields> writes = List.of();
 		/** What packs had merged into config files at launch, per pack and path; null when nothing. */
 		public Map<String, Map<String, MergeReceipt>> merges = null;
 	}
 
-	public static class ClientPathRefFields {
+	public static class LaunchedFileFields {
+		public String modpackId = "";
 		public String path = "";
 		public String sha1 = "";
 		public long size = -1;

@@ -328,8 +328,8 @@ public final class UpdateCommit {
 				StateHistory.snapshotIfDirty(
 						storage, StateHistory.planPaths(transaction.plan()), ClientStateJournal.Kind.LIVE,
 						transaction.plan().modpackId(), transaction.transactionId, transaction.plan());
-				// The active pack is still the one the game launched with; once the state is committed it no longer is.
-				if (gameRunning.getAsBoolean()) InGameSession.start(storage);
+				// The files are still the active pack's; once the state is committed the ones that wait no longer are.
+				InGameSession.start(storage);
 			} catch (UpdateReplanRequiredException moved) {
 				return new ReplanRequired(moved.changedPath(), moved.getMessage());
 			} catch (IOException e) {
@@ -631,7 +631,11 @@ public final class UpdateCommit {
 	private void completeLive(UpdateTransaction transaction, List<FileEdit> landed) throws IOException {
 		transaction.complete(landed);
 		if (gameRunning.getAsBoolean()) InGameSession.recordWrites(storage, transaction, landed);
-		else InGameSession.supersede(storage, landed);
+		else {
+			InGameSession.supersede(
+					storage, landed,
+					OwedFiles.of(storage, new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.LANDING)));
+		}
 	}
 
 	/** The files a landing that failed partway did write; one that cannot be read, like the one it failed on, is none. */
