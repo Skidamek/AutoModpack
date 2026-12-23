@@ -7,6 +7,7 @@ import java.nio.file.FileSystemException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
@@ -131,6 +132,9 @@ public final class FileTrees {
 		if (PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS) {
 			try {
 				return FileCache.statSnapshot(path).isRedirectingLink();
+			} catch (NoSuchFileException missing) {
+				// Another thread may create the path right after this, so asking again whether it exists would call that a link.
+				return false;
 			} catch (IOException e) {
 				if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return true;
 			}

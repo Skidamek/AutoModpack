@@ -13,7 +13,13 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.DosFileAttributeView;
+import java.util.Collections;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -221,6 +227,27 @@ class FileTreesTest {
 		assertTrue(
 				Files.exists(kept),
 				"deleting the managed tree must remove the junction entry, not its target's contents");
+	}
+
+	/** The scanner's workers all ask for the staging directory at once, and none of them may take the others' for a link. */
+	@Test
+	void threadsCreatingOneManagedDirectoryAllGetIt() throws Exception {
+		int threads = 8;
+		ExecutorService workers = Executors.newFixedThreadPool(threads);
+		try {
+			CyclicBarrier together = new CyclicBarrier(threads);
+			for (int round = 0; round < 200; round++) {
+				Path directory = temporaryDirectory.resolve("staging-" + round);
+				Callable<Void> create = () -> {
+					together.await();
+					FileTrees.createManagedDirectory(directory, "staging directory");
+					return null;
+				};
+				for (Future<Void> created : workers.invokeAll(Collections.nCopies(threads, create))) created.get();
+			}
+		} finally {
+			workers.shutdownNow();
+		}
 	}
 
 	@Test
