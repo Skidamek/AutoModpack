@@ -289,7 +289,7 @@ public final class OfflineRepair {
 			Path live = storage.gamePath(edit.getKey()).toAbsolutePath().normalize();
 			Observation observation = current.observations().observe(live, storage.gameDirectory());
 			if (observation != null && observation.unsupported()) continue;
-			ClientObjectStore.storeObject(storage, edit.getValue().sha1(), edit.getValue().content());
+			ClientObjectStore.storeForPlan(storage, edit.getValue().sha1(), edit.getValue().content());
 			boolean reset = editableResetPaths.contains(edit.getKey());
 			rows.add(
 					new UpdatePlan.FileEdit(

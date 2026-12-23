@@ -384,8 +384,9 @@ class ClientObjectStoreTest {
 	@Test
 	void aPlanningLeasePinsAPlannedObjectUntilTheNextReceiptNamesIt() throws Exception {
 		ClientStorage storage = storage();
-		String planned = store(storage, "planned-object");
-		ClientObjectStore.leaseForPlan(storage, Set.of(planned));
+		byte[] bytes = "planned-object".getBytes(StandardCharsets.UTF_8);
+		String planned = HashUtils.sha1(bytes);
+		ClientObjectStore.storeForPlan(storage, planned, bytes);
 
 		assertEquals(
 				0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),

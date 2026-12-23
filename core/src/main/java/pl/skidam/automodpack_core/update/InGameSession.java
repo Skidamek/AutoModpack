@@ -297,7 +297,7 @@ public final class InGameSession {
 							entry.getKey());
 					continue;
 				}
-				ClientObjectStore.storeObject(storage, edit.sha1(), edit.content());
+				ClientObjectStore.storeForPlan(storage, edit.sha1(), edit.content());
 				wanted = new FileState(edit.sha1(), edit.size(), true);
 			}
 			if (restoreWritten(storage, cache, entry.getKey(), wanted)) changed++;

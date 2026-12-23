@@ -174,8 +174,7 @@ public final class ClientMergeResolver {
 			if (edit.getValue().content() == null) {
 				throw new IOException("The pack's settings for " + edit.getKey() + " are not downloaded yet");
 			}
-			ClientObjectStore.leaseForPlan(storage, Set.of(edit.getValue().sha1()));
-			ClientObjectStore.storeObject(storage, edit.getValue().sha1(), edit.getValue().content());
+			ClientObjectStore.storeForPlan(storage, edit.getValue().sha1(), edit.getValue().content());
 		}
 	}
 

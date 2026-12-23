@@ -227,6 +227,12 @@ public final class ClientObjectStore {
 		}
 	}
 
+	/** Stores bytes a plan made up itself, pinned first, so no other instance's cleanup can take them before the commit. */
+	static void storeForPlan(ClientStorage storage, String sha1, byte[] bytes) throws IOException {
+		leaseForPlan(storage, Set.of(sha1));
+		storeObject(storage, sha1, bytes);
+	}
+
 	private static void releasePlanLeases(ClientStorage storage) {
 		PlanLease held = PLAN_LEASES.get(leaseKey(storage));
 		if (held == null) return;
