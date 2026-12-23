@@ -69,7 +69,7 @@ For list values (such as `resourcePacks` in `options.txt`, or arrays in JSON and
 - **Merged and `editable`:** Your keys and list entries work as presets. Players can change them or turn them off, and their change stays until you change that same key on the server.
 - **Merged and not `editable`:** AutoModpack puts your keys and list entries back on every sync.
 
-The rest of the player's file keeps its content, comments, and formatting. A player without the file gets your partial file as it is. If the player's file is broken and cannot be read, your file replaces it and the old one stays in **Timeline & Storage**, unless everything you merge into it is editable, in which case AutoModpack leaves it alone.
+The rest of the player's file keeps its content, comments, and formatting. A player without the file gets your partial file as it is. If the player's file is broken and cannot be read, AutoModpack leaves it as it is until it can be read again.
 
 When a player switches packs, disables the group, or removes the pack, AutoModpack restores their previous values for untouched keys and removes only the list entries it added.
 

@@ -70,8 +70,8 @@ public final class ConfigMerger {
 
 	/**
 	 * Merges {@code layers}, in order, into {@code live}. Without a file to merge into, the merge file itself is
-	 * installed as it is. So it is over a file that cannot be read, unless every layer is editable, which leaves the
-	 * player's file alone.
+	 * installed as it is. A file that cannot be read is left alone, because a part of a config never stands in for all of
+	 * it.
 	 *
 	 * @param live the player's file, or null
 	 * @param prior the receipt of the last merge into this file, or null
@@ -83,15 +83,10 @@ public final class ConfigMerger {
 			try {
 				return merge(path, live, patches, prior);
 			} catch (IOException | EditException e) {
-				if (layers.stream().allMatch(Layer::editable)) {
-					LOGGER.warn(
-							"Leaving {} as it is, because the pack's settings cannot be merged into it: {}", path,
-							e.getMessage());
-					return new Merged(live, prior);
-				}
 				LOGGER.warn(
-						"Replacing {} with the pack's version, because it cannot be merged into: {}", path,
+						"Leaving {} as it is, because the pack's settings cannot be merged into it: {}", path,
 						e.getMessage());
+				return new Merged(live, prior);
 			}
 		}
 		if (patches.isEmpty()) {

@@ -291,11 +291,25 @@ class ConfigMergerTest {
 	}
 
 	@Test
-	void aBrokenFileIsReplacedOnlyWhenSomethingIsEnforcedAndNeverBlocksRemoval() throws Exception {
-		String broken = "{\"fov\": 70,, <<<<<<< HEAD";
-		PlayerFile file = new PlayerFile("config/mod.json", broken);
-		assertEquals(broken, file.sync(EDITABLE, "{\"fov\": 90}"));
-		assertEquals("{\"fov\": 90}", file.sync(ENFORCED, "{\"fov\": 90}"));
+	void aFileThatCannotBeReadIsNeverReplacedByAPartOfOne() throws Exception {
+		for (String[] own : new String[][]{{"config/mod.json", "{\"fov\": 70,, <<<<<<< HEAD", "{\"enabled\": false}"},
+				{"config/mod.yml", "enabled: true\nworlds:\n  overworld:\n    height: 5\n", "enabled: false\n"}}) {
+			for (boolean editable : new boolean[]{EDITABLE, ENFORCED}) {
+				PlayerFile file = new PlayerFile(own[0], own[1]);
+				assertEquals(own[1], file.sync(editable, own[2]), own[0]);
+			}
+		}
+
+		PlayerFile file = new PlayerFile("config/mod.json", "{\"fov\": 70}");
+		file.sync(ENFORCED, "{\"fov\": 90}");
+		file.edit("90", "90,,");
+		String broken = file.text;
+		assertEquals(broken, file.sync(ENFORCED, "{\"fov\": 90}"));
+		file.edit("90,,", "90");
+		file.sync(ENFORCED, "{\"fov\": 90}");
+		assertEquals("{\"fov\": 70}", file.removePack(), "a repaired file still knows the player's own value");
+
+		file.sync(ENFORCED, "{\"fov\": 90}");
 		file.text = broken;
 		assertEquals(broken, file.removePack());
 	}
