@@ -801,16 +801,14 @@ public final class ManifestFetcher {
 		CompletableFuture<Boolean> result = new CompletableFuture<>();
 		Runnable trustAction = () -> {
 			LOGGER.info("Certificate trust accepted by the player for {}", originHost);
-			if (storage == null) {
-				OriginTrustStore.saveVerified(connectionInfo.origin, verify);
-			} else {
-				try {
-					OriginTrustStore.saveVerified(storage, connectionInfo.origin, verify);
-				} catch (IOException e) {
-					throw new ConfigTools.ConfigException("Failed to save certificate trust", e);
-				}
+			// The prompt drops whatever this throws, so a failed save has to reach the waiting join through the result.
+			try {
+				if (storage == null) OriginTrustStore.saveVerified(connectionInfo.origin, verify);
+				else OriginTrustStore.saveVerified(storage, connectionInfo.origin, verify);
+				result.complete(true);
+			} catch (IOException | RuntimeException e) {
+				result.completeExceptionally(new IOException("Failed to save certificate trust", e));
 			}
-			result.complete(true);
 		};
 		Runnable cancelAction = () -> {
 			LOGGER.info("Certificate trust cancelled by the player for {}", originHost);

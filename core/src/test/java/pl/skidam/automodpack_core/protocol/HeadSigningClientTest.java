@@ -120,6 +120,38 @@ class HeadSigningClientTest {
 	}
 
 	@Test
+	void anAcceptedCertificateThatCannotBeSavedFailsTheFetchInsteadOfLeavingItWaiting() throws Exception {
+		peer = new TlsPeer();
+		serve(peer, pack("unsaved trust", "one"), null);
+		ClientStorage storage = storage();
+		AtomicInteger prompts = new AtomicInteger();
+		ScreenManager.install(new ScreenService() {
+			@Override
+			public CompletableFuture<String> show(Prompt prompt) {
+				prompts.incrementAndGet();
+				try {
+					Files.deleteIfExists(storage.knownHostsLockFile());
+					Files.createDirectories(storage.knownHostsLockFile());
+				} catch (IOException e) {
+					return CompletableFuture.failedFuture(e);
+				}
+				return CompletableFuture.completedFuture(Prompts.VERIFY);
+			}
+
+			@Override
+			public Optional<String> getScreenKind() {
+				return Optional.of("PlayerScreen");
+			}
+		});
+
+		var result = fetch(storage, peer.connectionInfo(), secret(peer), true);
+
+		assertEquals(1, prompts.get());
+		assertFalse(result.successful());
+		assertInstanceOf(IOException.class, result.failure());
+	}
+
+	@Test
 	void aPinnedOriginServingNoSignedHeadIsRefusedBeforeAnyContent() throws Exception {
 		peer = new TlsPeer();
 		Pack pack = pack("pinned 404", "one");
