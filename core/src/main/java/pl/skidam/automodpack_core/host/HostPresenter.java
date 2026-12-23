@@ -250,9 +250,13 @@ final class HostPresenter {
 	}
 
 	private static List<ReplySink.Segment> activitySegments(ActivityTracker.Snapshot snapshot) {
+		List<ActivityTracker.PlayerStats> players = snapshot.players()
+				.stream()
+				.filter(player -> player.name() != null)
+				.toList();
 		String summary = "Activity since " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.startedMillis()))
 				+ ": " + snapshot.totalRequests() + " requests · " + ByteFormat.formatSize(snapshot.totalBytes())
-				+ " from " + snapshot.players().size() + " players";
+				+ " from " + players.size() + " players";
 		if (snapshot.writeThroughput() > 0) {
 			summary += " · " + ByteFormat.formatSpeed(snapshot.writeThroughput()) + " out";
 		}
@@ -260,7 +264,7 @@ final class HostPresenter {
 				: " (last " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.lastUnauthorizedMillis())) + ")");
 		summary += " · unchanged checks: " + snapshot.unchangedChecks();
 		List<String> playerLines = new ArrayList<>();
-		for (ActivityTracker.PlayerStats player : snapshot.players()) {
+		for (ActivityTracker.PlayerStats player : players) {
 			playerLines.add(
 					player.name() + ": " + player.requests() + " requests · " + ByteFormat.formatSize(player.bytes())
 							+ " · last " + ACTIVITY_PRECISE_CLOCK.format(Instant.ofEpochMilli(player.lastMillis())));

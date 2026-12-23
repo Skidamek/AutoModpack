@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -210,7 +211,7 @@ public final class ServerScreenHost {
 				};
 			}
 		};
-		if (SHOWS_STATE.contains(request.action)) reply.state = state(owner);
+		if (SHOWS_STATE.contains(request.action)) reply.state = state(owner, request.range);
 		return reply;
 	}
 
@@ -226,7 +227,7 @@ public final class ServerScreenHost {
 
 	// ------------------------------------------------------------------ state
 
-	private ServerScreenJsons.State state(boolean owner) throws IOException {
+	private ServerScreenJsons.State state(boolean owner, ActivityTracker.Range range) throws IOException {
 		ServerScreenJsons.State state = new ServerScreenJsons.State();
 		HostRole role = Hosting.roleOrNull();
 		NettyServer server = Hosting.serverOrNull();
@@ -241,17 +242,21 @@ public final class ServerScreenHost {
 			state.running = server.isRunning();
 			state.external = server.endpointOwner() == NettyServer.EndpointOwner.EXTERNAL;
 			if (absence == null) state.fingerprint = server.signingKeys().existingFingerprint();
-			ActivityTracker.Snapshot activity = server.activitySnapshot();
-			state.requests = activity.totalRequests();
-			state.sentBytes = activity.totalBytes();
-			state.refusedRequests = activity.unauthorized();
-			state.downloads = downloads(activity);
 		}
 		if (role != null) {
 			Optional<PackDocument> document = role.currentDocument();
-			if (document.isPresent()) describe(state, document.get());
+			if (document.isPresent()) {
+				describe(state, document.get());
+				// An installed pack was published elsewhere, by another clock.
+				if (role.source() instanceof HostSource.Generated) {
+					state.publishedMillis = document.get().createdAt().toEpochMilli();
+				}
+			}
 			state.leftOut = role.leftOutGroups();
 			state.busy = role.source() instanceof HostSource.Generated && Hosting.executor().isGenerating();
+		}
+		if (server != null) {
+			describe(state, server.activitySnapshot(), range == null ? ActivityTracker.Range.HALF_HOUR : range);
 		}
 		if (owner) state.sharing = sharing.current().orElse(null);
 		state.allowed = allowed(role, absence == null && !state.external, state.running);
@@ -290,39 +295,49 @@ public final class ServerScreenHost {
 		}
 	}
 
-	/** Who is downloading now, then who downloaded last. An address says where a player lives, so it never leaves here. */
-	private static List<ServerScreenJsons.Download> downloads(ActivityTracker.Snapshot activity) {
-		Map<String, ServerScreenJsons.Download> known = new HashMap<>();
-		for (ActivityTracker.PlayerStats player : activity.players()) {
-			ServerScreenJsons.Download download = new ServerScreenJsons.Download();
-			download.player = player.name();
-			download.bytes = player.bytes();
-			download.lastMillis = player.lastMillis();
-			known.put(player.name(), download);
+	private static void describe(
+			ServerScreenJsons.State state,
+			ActivityTracker.Snapshot activity,
+			ActivityTracker.Range range) {
+		state.requests = activity.totalRequests();
+		state.sentBytes = activity.totalBytes();
+		state.refusedRequests = activity.unauthorized();
+		state.now = activity.nowMillis();
+		state.rangeMillis = range.millis();
+		state.speeds = activity.speeds().get(range);
+		state.speed = activity.speed();
+		state.downloads = activity.players()
+				.stream()
+				.map(player -> download(player, state))
+				.sorted(
+						Comparator.comparing((ServerScreenJsons.Download download) -> download.file == null)
+								.thenComparing(download -> !download.behind)
+								.thenComparing(download -> -download.lastMillis))
+				.limit(MAX_DOWNLOADS)
+				.toList();
+	}
+
+	/** One player's downloads. An address says where a player lives, so it never leaves here. */
+	private static ServerScreenJsons.Download download(
+			ActivityTracker.PlayerStats player,
+			ServerScreenJsons.State state) {
+		ServerScreenJsons.Download download = new ServerScreenJsons.Download();
+		download.player = player.name();
+		download.bytes = player.bytes();
+		download.lastMillis = player.lastMillis();
+		download.checkedMillis = player.checkedMillis();
+		String path = player.file();
+		download.file = path == null ? null : path.substring(path.lastIndexOf('/') + 1);
+		download.behind = player.checkedMillis() > 0 && player.checkedMillis() < state.publishedMillis;
+		for (ActivityTracker.Transfer transfer : player.transfers()) {
+			if (transfer.endMillis() < state.now - state.rangeMillis) continue;
+			ServerScreenJsons.Transfer shown = new ServerScreenJsons.Transfer();
+			shown.start = transfer.startMillis();
+			shown.end = transfer.endMillis();
+			shown.bytes = transfer.bytes();
+			download.transfers.add(shown);
 		}
-		List<ServerScreenJsons.Download> downloads = new ArrayList<>();
-		// A client opens several connections, so an unknown player is one address here, not one transfer.
-		Map<String, ServerScreenJsons.Download> unknown = new HashMap<>();
-		for (ActivityTracker.Entry entry : activity.inFlight()) {
-			ServerScreenJsons.Download download = entry.actor() == null
-					? unknown.computeIfAbsent(entry.address(), address -> new ServerScreenJsons.Download())
-					: known.computeIfAbsent(entry.actor(), name -> {
-						ServerScreenJsons.Download first = new ServerScreenJsons.Download();
-						first.player = name;
-						return first;
-					});
-			String path = entry.displayName();
-			download.file = path.substring(path.lastIndexOf('/') + 1);
-			download.bytes += entry.bytes();
-			download.lastMillis = System.currentTimeMillis();
-		}
-		downloads.addAll(known.values());
-		downloads.addAll(unknown.values());
-		downloads.sort((first, second) -> {
-			if ((first.file == null) != (second.file == null)) return first.file == null ? 1 : -1;
-			return Long.compare(second.lastMillis, first.lastMillis);
-		});
-		return new ArrayList<>(downloads.subList(0, Math.min(MAX_DOWNLOADS, downloads.size())));
+		return download;
 	}
 
 	private Reply share(Request request) throws IOException {

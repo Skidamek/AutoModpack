@@ -16,6 +16,7 @@ import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
 
 /** What the Server screen and the server say to each other, as JSON on one play channel. */
 public final class ServerScreenJsons {
@@ -79,6 +80,8 @@ public final class ServerScreenJsons {
 		public String group;
 		public String packId;
 		public boolean share;
+		/** How far back the activity in the answered state reaches; half an hour when absent. */
+		public ActivityTracker.Range range;
 	}
 
 	public static final class Reply {
@@ -181,12 +184,25 @@ public final class ServerScreenJsons {
 		public long requests;
 		public long sentBytes;
 		public long refusedRequests;
+		/** The server's clock, which every time in the activity is measured against. */
+		public long now;
+		public long rangeMillis;
+		/** When the current version was published, or 0 when this server did not publish it. */
+		public long publishedMillis;
+		/** Bytes per second right now. */
+		public long speed;
+		/** Bytes per second over the range, oldest first. */
+		public long[] speeds = {};
 		public List<Download> downloads = new ArrayList<>();
 
 		private void validate() {
 			allowed.remove(null);
 			leftOut = List.copyOf(leftOut);
 			downloads = List.copyOf(downloads);
+			for (Download download : downloads) download.transfers = List.copyOf(download.transfers);
+			if (!downloads.isEmpty() && (rangeMillis <= 0 || speeds.length == 0)) {
+				throw new IllegalArgumentException("downloads without a time range");
+			}
 			if (packName != null) Instant.parse(createdAt);
 			if (fingerprint != null) NetUtils.normalizeFingerprint(fingerprint);
 			if (sharing != null) {
@@ -209,6 +225,18 @@ public final class ServerScreenJsons {
 		public String file;
 		public long bytes;
 		public long lastMillis;
+		/** When the player last asked for the pack's current version, or 0. */
+		public long checkedMillis;
+		/** Whether the player has not asked since the current version was published. */
+		public boolean behind;
+		/** The downloads in the range, oldest first. */
+		public List<Transfer> transfers = new ArrayList<>();
+	}
+
+	public static final class Transfer {
+		public long start;
+		public long end;
+		public long bytes;
 	}
 
 	public static final class Preview {

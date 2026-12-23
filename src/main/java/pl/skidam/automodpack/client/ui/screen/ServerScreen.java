@@ -31,11 +31,10 @@ import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack.client.ui.widget.RowListWidget;
-import pl.skidam.automodpack.client.ui.widget.TextLink;
+import pl.skidam.automodpack.client.ui.widget.ActivityTimeline;
+import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.networking.client.ServerScreenClient;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
-import pl.skidam.automodpack_core.host.ServerScreenJsons.Download;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
@@ -46,6 +45,7 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.DnsPinResolver;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
+import pl.skidam.automodpack_core.protocol.netty.ActivityTracker.Range;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /**
@@ -68,7 +68,6 @@ public final class ServerScreen extends WorkspaceScreen {
 	private static final InetSocketAddress ROUTE_PROBE = new InetSocketAddress("192.0.2.1", 9);
 	/** Often enough to watch a download move, and one small request at a time. */
 	private static final long REFRESH_MILLIS = 1000;
-	private static final int ROW_HEIGHT = 28;
 
 	private State state;
 	private boolean denied;
@@ -81,9 +80,9 @@ public final class ServerScreen extends WorkspaceScreen {
 	private String lanAddress = "";
 	private int lanPort = -1;
 	private EditBox addressField;
-	private RowListWidget downloads;
-	private int outcomeY;
-	private int activityY;
+	private ActivityTimeline timeline;
+	private Range range = Range.HALF_HOUR;
+	private int graphTop;
 	private int listTop;
 	private int listBottom;
 
@@ -105,6 +104,7 @@ public final class ServerScreen extends WorkspaceScreen {
 		if (isBusy()) return;
 		beginBusy();
 		outcome = null;
+		request.range = range;
 		ServerScreenClient.request(request, reply -> {
 			endBusy();
 			outcome = describe(reply, done);
@@ -165,20 +165,24 @@ public final class ServerScreen extends WorkspaceScreen {
 		tickBusy(null);
 		if (asking || denied || System.currentTimeMillis() - answeredAt < REFRESH_MILLIS) return;
 		asking = true;
-		ServerScreenClient.request(request(Action.STATE), reply -> {
+		Request request = request(Action.STATE);
+		request.range = range;
+		ServerScreenClient.request(request, reply -> {
 			asking = false;
 			answered(reply);
+			// The player switched the range while this answer was on its way.
+			if (request.range != range) answeredAt = 0;
 			refresh(false);
 		});
 	}
 
-	/** Rebuilds the page when something other than the download list changed, so typing an address is not disturbed. */
+	/** Rebuilds the page when something other than the activity changed, so typing an address is not disturbed. */
 	private void refresh(boolean always) {
 		if (ScreenImpl.currentScreen() != this) return;
 		if (always || !shape().equals(shown)) rebuild();
-		else if (downloads != null) {
-			this.removeWidget(downloads);
-			showDownloads();
+		else if (timeline != null) {
+			this.removeWidget(timeline);
+			showTimeline();
 		}
 	}
 
@@ -189,7 +193,7 @@ public final class ServerScreen extends WorkspaceScreen {
 		return Arrays.asList(
 				state.allowed, state.absence, state.absenceDetail, state.running, state.external, state.packName,
 				state.createdAt, state.files, state.bytes, state.leftOut, state.fingerprint,
-				sharing == null ? null : sharing.packName, sharing != null && sharing.shared, state.requests > 0,
+				sharing == null ? null : sharing.packName, sharing != null && sharing.shared, showsActivity(),
 				worldAddress(), ownWorldClosed());
 	}
 
@@ -204,41 +208,38 @@ public final class ServerScreen extends WorkspaceScreen {
 		List<MutableComponent> lines = lines();
 		int linesBottom = y + lines.size() * LINE_HEIGHT;
 		addCenteredBody(y, linesBottom, lines);
-		if (invites()) {
-			addFingerprint(linesBottom);
-			linesBottom += LINE_HEIGHT;
-		}
-		// One line stays free for the outcome, so the page never jumps when it appears.
-		outcomeY = linesBottom + ActionAreaLayout.SEAM;
-		y = outcomeY + LINE_HEIGHT + ActionAreaLayout.SEAM;
+		y = lines.isEmpty() ? y : linesBottom + ActionAreaLayout.SEAM;
 		addressField = null;
 		if (invites()) {
 			addInviteRow(y);
 			y += ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.GAP;
 		}
-		downloads = null;
-		activityY = y;
-		if (state != null && state.requests > 0) y += LINE_HEIGHT + ActionAreaLayout.GAP;
+		timeline = null;
+		graphTop = y;
+		if (showsActivity()) {
+			this.addRenderableWidget(rangeButton(y + ActivityTimeline.GRAPH_HEIGHT));
+			y += ActivityTimeline.GRAPH_HEIGHT + ActivityTimeline.AXIS_HEIGHT + ActionAreaLayout.SEAM;
+		}
 		listTop = y;
-		listBottom = Math.max(y + ROW_HEIGHT, railTop(rail) - 6);
-		if (state != null && state.packName != null) showDownloads();
+		listBottom = Math.max(y + LINE_HEIGHT, railTop(rail) - 6);
+		if (showsActivity()) showTimeline();
 		rail(rail);
 	}
 
-	/** Clicking the short fingerprint copies the whole one. */
-	private void addFingerprint(int y) {
-		TextLink link = new TextLink(
-				this.font,
-				truncateToWidth(
-						this.font,
-						VersionedText.str(
-								"automodpack.server.fingerprint",
-								NetUtils.shortenFingerprint(state.fingerprint, SHORT_FINGERPRINT)),
-						pageWidth()),
-				TextColors.LIGHT_GRAY, false, press -> copy(state.fingerprint, "automodpack.server.fingerprintCopied"));
-		setTooltip(link, VersionedText.text("automodpack.server.copyFingerprint"));
-		positionWidget(link, (this.width - link.getWidth()) / 2, y - 1);
-		this.addRenderableWidget(link);
+	/** Refused and stray requests alone are nobody to show; another web server's downloads never pass here. */
+	private boolean showsActivity() {
+		return state != null && state.packName != null && !state.external && !state.downloads.isEmpty();
+	}
+
+	private ListControlButton rangeButton(int y) {
+		boolean day = range == Range.DAY;
+		return ListControlButton.label(
+				this.font, pageLeft(), y, ActivityTimeline.NAME_WIDTH - ActionAreaLayout.GAP, ActivityTimeline.AXIS_HEIGHT,
+				VersionedText.text(day ? "automodpack.server.lastDay" : "automodpack.server.lastHalfHour"), press -> {
+					range = day ? Range.HALF_HOUR : Range.DAY;
+					answeredAt = 0;
+					rebuild();
+				});
 	}
 
 	private void copy(String text, String doneKey) {
@@ -248,11 +249,11 @@ public final class ServerScreen extends WorkspaceScreen {
 
 	private void addInviteRow(int y) {
 		if (ownWorldClosed()) {
-			this.addRenderableWidget(
-					buttonWidget(
-							(this.width - ActionAreaLayout.LONE_BUTTON) / 2, y, ActionAreaLayout.LONE_BUTTON,
-							ActionAreaLayout.BUTTON_HEIGHT, VersionedText.translatable(OPEN_TO_LAN),
-							press -> openToLan()));
+			Button open = buttonWidget(
+					(this.width - ActionAreaLayout.LONE_BUTTON) / 2, y, ActionAreaLayout.LONE_BUTTON,
+					ActionAreaLayout.BUTTON_HEIGHT, VersionedText.translatable(OPEN_TO_LAN), press -> openToLan());
+			setTooltip(open, VersionedText.text("automodpack.server.openToLan"));
+			this.addRenderableWidget(open);
 			return;
 		}
 		if (address.isBlank()) address = worldAddress();
@@ -273,10 +274,15 @@ public final class ServerScreen extends WorkspaceScreen {
 			addressField.setSuggestion(value.isEmpty() ? hint : "");
 		});
 		setTooltip(addressField, VersionedText.text("automodpack.server.addressTooltip"));
-		this.addRenderableWidget(
-				buttonWidget(
-						left + fieldWidth + ActionAreaLayout.SEAM, y, buttonWidth, ActionAreaLayout.BUTTON_HEIGHT,
-						VersionedText.text("automodpack.server.copyInvite"), press -> copyInvite()));
+		Button invite = buttonWidget(
+				left + fieldWidth + ActionAreaLayout.SEAM, y, buttonWidth, ActionAreaLayout.BUTTON_HEIGHT,
+				VersionedText.text("automodpack.server.copyInvite"), press -> copyInvite());
+		setTooltip(
+				invite,
+				VersionedText.text(
+						"automodpack.server.fingerprint",
+						NetUtils.shortenFingerprint(state.fingerprint, SHORT_FINGERPRINT)));
+		this.addRenderableWidget(invite);
 		if (!dns) return;
 		Button record = buttonWidget(
 				left + rail - buttonWidth, y, buttonWidth, ActionAreaLayout.BUTTON_HEIGHT,
@@ -351,6 +357,17 @@ public final class ServerScreen extends WorkspaceScreen {
 
 	// ------------------------------------------------------------------ content
 
+	/** A pack nobody would get anything from stays published, but the reason is what the host needs to see. */
+	private boolean served() {
+		return state != null && state.packName != null && state.absence == null;
+	}
+
+	/** What joining players get, as the header's one line; a problem is wrapped under the header instead. */
+	private MutableComponent headline() {
+		if (!served() || !state.running && !state.external) return null;
+		return VersionedText.literal(status()).withStyle(ChatFormatting.WHITE);
+	}
+
 	private List<MutableComponent> lines() {
 		if (denied) {
 			return wrapParagraph(
@@ -359,13 +376,11 @@ public final class ServerScreen extends WorkspaceScreen {
 		if (state == null) {
 			return List.of(VersionedText.text("automodpack.server.loading").withStyle(ChatFormatting.GRAY));
 		}
-		// A pack nobody would get anything from stays published, but the reason is what the host needs to see.
-		boolean served = state.packName != null && state.absence == null;
-		boolean up = served && (state.running || state.external);
-		List<MutableComponent> lines = new ArrayList<>(
-				wrapParagraph(
-						this.font, status(served), pageWidth(), up ? ChatFormatting.WHITE : ChatFormatting.YELLOW));
-		if (served) {
+		List<MutableComponent> lines = new ArrayList<>();
+		if (headline() == null) {
+			lines.addAll(wrapParagraph(this.font, status(), pageWidth(), ChatFormatting.YELLOW));
+		}
+		if (served()) {
 			lines.add(
 					fitted(
 							UiFormat.plural(
@@ -383,11 +398,6 @@ public final class ServerScreen extends WorkspaceScreen {
 							VersionedText.text("automodpack.server.leftOut", String.join(", ", state.leftOut)),
 							ChatFormatting.YELLOW));
 		}
-		if (invites()) {
-			if (ownWorldClosed()) {
-				lines.add(fitted(VersionedText.text("automodpack.server.openToLan"), ChatFormatting.YELLOW));
-			}
-		}
 		return lines;
 	}
 
@@ -395,8 +405,8 @@ public final class ServerScreen extends WorkspaceScreen {
 		return VersionedText.literal(truncateToWidth(this.font, line.getString(), pageWidth())).withStyle(color);
 	}
 
-	private String status(boolean served) {
-		if (served) {
+	private String status() {
+		if (served()) {
 			if (state.external) return VersionedText.str("automodpack.server.external", state.packName);
 			if (state.running && state.unnamed) return VersionedText.str("automodpack.server.joinersGetUnnamed");
 			return VersionedText
@@ -412,32 +422,10 @@ public final class ServerScreen extends WorkspaceScreen {
 				.str("automodpack.server.joinersGetNothing", state.absenceDetail == null ? "" : state.absenceDetail);
 	}
 
-	private void showDownloads() {
-		int width = RowListWidget.plainTextWidth(pageWidth());
-		List<RowListWidget.Row> rows = new ArrayList<>();
-		for (Download download : state.downloads) {
-			String name = download.player == null ? VersionedText.str("automodpack.server.unknownPlayer")
-					: download.player;
-			rows.add(
-					new RowListWidget.Row(
-							List.of(
-									VersionedText.literal(truncateToWidth(this.font, name, width))
-											.withStyle(ChatFormatting.WHITE),
-									progress(download))));
-		}
-		downloads = buildList(ROW_HEIGHT, listTop, listBottom, rows, index -> {}, -1);
-	}
-
-	private static MutableComponent progress(Download download) {
-		String size = UiFormat.formatSize(download.bytes);
-		if (download.file != null) {
-			return VersionedText.text("automodpack.server.downloading", size, download.file)
-					.withStyle(ChatFormatting.GREEN);
-		}
-		String time = UiFormat.formatTime(Instant.ofEpochMilli(download.lastMillis));
-		MutableComponent done = download.bytes == 0 ? VersionedText.text("automodpack.server.checked", time)
-				: VersionedText.text("automodpack.server.downloaded", size, time);
-		return done.withStyle(ChatFormatting.GRAY);
+	private void showTimeline() {
+		timeline = showList(
+				new ActivityTimeline(
+						this.minecraft, this.width, this.height, pageWidth(), listTop, listBottom, state));
 	}
 
 	// ------------------------------------------------------------------ invite
@@ -533,28 +521,14 @@ public final class ServerScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawPageHeader(matrices, this.title, VersionedText.text("automodpack.server.description"), 0, mouseX, mouseY);
-		if (isBusyVisible()) {
-			drawBusyStatus(matrices, outcomeY);
-		} else if (outcome != null) {
-			drawOutcome(matrices, outcome, outcomeY, mouseX, mouseY);
-		} else if (state != null && state.busy) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.text("automodpack.error.packUpdating").withStyle(ChatFormatting.YELLOW),
-					this.width / 2, outcomeY, TextColors.WHITE);
+		MutableComponent news = outcome;
+		if (news == null && state != null && state.busy) {
+			news = VersionedText.text("automodpack.error.packUpdating").withStyle(ChatFormatting.YELLOW);
 		}
-		if (downloads != null && state != null && state.requests > 0) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					fitted(
-							VersionedText.text(
-									"automodpack.server.activity", UiFormat.formatSize(state.sentBytes), state.requests,
-									state.refusedRequests),
-							ChatFormatting.GRAY),
-					this.width / 2, activityY, TextColors.WHITE);
-		}
-		if (downloads != null && state != null && state.downloads.isEmpty()) {
+		drawStatusHeader(matrices, headline(), news, mouseX, mouseY);
+		if (timeline != null) {
+			timeline.drawGraph(matrices, graphTop, mouseX, mouseY);
+		} else if (served() && !state.external) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.server.noDownloads").withStyle(ChatFormatting.GRAY), this.width / 2,

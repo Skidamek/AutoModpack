@@ -311,18 +311,31 @@ public class NettyServer {
 
 	/** The activity command's read model, with object hashes resolved against the current generation's pack paths. */
 	public ActivityTracker.Snapshot activitySnapshot() {
-		Map<String, String> names = new HashMap<>();
-		getPath(GenerationHosting.HEAD_DOCUMENT_KEY).ifPresent(head -> {
-			GenerationJsons.HeadDocumentFields document = ModpackContentTools.readHeadDocument(head);
-			if (document != null && document.policy.groups != null) {
-				document.policy.groups
-						.forEach((group, fields) -> fields.files.forEach((path, file) -> names.put(file.sha1, path)));
-			}
-		});
 		long throughput = trafficHandler == null ? -1 : trafficHandler.trafficCounter().lastWriteThroughput();
 		if (throughput >= 0) activityTracker.writeThroughput(throughput);
-		return activityTracker.snapshot(names);
+		return activityTracker.snapshot(packPaths());
 	}
+
+	/** The hosted pack's paths by object hash, read once per head document: an open Server screen asks every second. */
+	private Map<String, String> packPaths() {
+		CachedDocument head = document(GenerationHosting.HEAD_DOCUMENT_KEY);
+		PackPaths known = packPaths;
+		if (known != null && known.head() == head) return known.byHash();
+		Map<String, String> names = new HashMap<>();
+		getPath(GenerationHosting.HEAD_DOCUMENT_KEY).ifPresent(file -> {
+			GenerationJsons.HeadDocumentFields document = ModpackContentTools.readHeadDocument(file);
+			if (document != null && document.policy.groups != null) {
+				document.policy.groups
+						.forEach((group, fields) -> fields.files.forEach((path, entry) -> names.put(entry.sha1, path)));
+			}
+		});
+		packPaths = new PackPaths(head, names);
+		return names;
+	}
+
+	private record PackPaths(CachedDocument head, Map<String, String> byHash) {}
+
+	private volatile PackPaths packPaths;
 
 	/** Who serves the endpoint the login handshake advertises; anything reasoning about it asks here. */
 	public enum EndpointOwner {

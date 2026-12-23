@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
@@ -26,12 +27,15 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
+import pl.skidam.automodpack_core.host.ServerScreenJsons.Download;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Group;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.State;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
@@ -202,6 +206,56 @@ class ServerScreenHostTest extends HostHarness {
 	}
 
 	@Test
+	void namesWhoHasNotAskedSinceTheLastPublishAndNeverAnAddress() throws Exception {
+		publishTwoVersions();
+		server.start();
+		check("Early");
+		Thread.sleep(5);
+		write("three");
+		executor.publish("Third");
+		Thread.sleep(5);
+		check("Late");
+		ActivityTracker.Span running = server.activityTracker().start("/10.0.0.7:1");
+		running.routeKey = "a".repeat(40);
+		server.activityTracker().progress(running, 10);
+
+		State state = ask(Action.STATE, request -> request.range = ActivityTracker.Range.DAY).state;
+		assertEquals(ActivityTracker.Range.DAY.millis(), state.rangeMillis);
+		assertEquals(Arrays.asList(null, "Early", "Late"), state.downloads.stream().map(d -> d.player).toList());
+		assertEquals(List.of(false, true, false), state.downloads.stream().map(d -> d.behind).toList());
+		assertEquals(10, state.downloads.get(0).transfers.get(0).bytes);
+		assertFalse(ConfigTools.COMPACT.toJson(state).contains("10.0.0.7"));
+	}
+
+	@Test
+	void newNotesLeaveNobodyBehindButGoingBackDoes() throws Exception {
+		publishTwoVersions();
+		server.start();
+		Thread.sleep(5);
+		check("Alex");
+		String guard = ask(Action.HISTORY, request -> {}).history.guard;
+		assertFalse(ask(Action.NOTES, request -> {
+			request.guard = guard;
+			request.notes = "Better";
+		}).state.downloads.get(0).behind);
+		Thread.sleep(5);
+		String revert = ask(Action.PREVIEW, request -> request.seq = 1).preview.guard;
+		Reply reverted = ask(Action.REVERT, request -> {
+			request.seq = 1;
+			request.guard = revert;
+		});
+		assertEquals(Result.OK, reverted.result);
+		assertTrue(reverted.state.downloads.get(0).behind);
+	}
+
+	private void check(String name) {
+		ActivityTracker.Span span = server.activityTracker().start("/10.0.0.8:1");
+		span.actor = name;
+		span.routeKey = GenerationHosting.HEAD_DOCUMENT_KEY;
+		server.activityTracker().complete(span, 304, 0);
+	}
+
+	@Test
 	void aReplyWithNothingLeftToCutSaysSo() {
 		Reply reply = new Reply();
 		reply.id = 9;
@@ -364,6 +418,12 @@ class ServerScreenHostTest extends HostHarness {
 		noName.result = Result.OK;
 		noName.groups = List.of(new Group());
 		assertThrows(NullPointerException.class, noName::validated);
+
+		Reply noRange = new Reply();
+		noRange.result = Result.OK;
+		noRange.state = new State();
+		noRange.state.downloads = List.of(new Download());
+		assertThrows(IllegalArgumentException.class, noRange::validated);
 
 		assertThrows(NullPointerException.class, () -> new Reply().validated());
 	}

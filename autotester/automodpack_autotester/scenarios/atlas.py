@@ -3,7 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
+import ssl
+import threading
 import time
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -980,6 +985,86 @@ def atlas_server(case: TestCase) -> None:
             bridge.wait_until(lambda g: select_elements(g, Selector(text="You can no longer manage this server.")) or None, timeout=30.0, desc="the refusal")
             _shoot(bridge, "server-denied")
             assert host_content_token(server_dir) == first, "a player without operator rights published a version"
+    finally:
+        if client is not None:
+            atlas.collect(client.game_dir, case.target.id)
+            client.stop(force=True)
+
+
+def _download_as(case: TestCase, name: str, objects: list[str], *, pace: float = 0.0) -> None:
+    """Downloads like the player {name} would, with a host secret of their own; {pace} waits between the chunks."""
+    secrets = case.server.server_dir / "automodpack" / "credentials" / "secrets.json"
+    issued = json.loads(secrets.read_text(encoding="utf-8"))
+    secret = f"atlas-{name}"
+    key = hashlib.sha256(secret.encode()).hexdigest()
+    if key not in issued["secrets"]:
+        issued["secrets"][key] = {"playerId": offline_identity(name)[1], "timestamp": int(time.time()), "name": name}
+        secrets.write_text(json.dumps(issued), encoding="utf-8")
+    # The host's certificate signs itself, and this stand-in has nothing to protect.
+    trusting = ssl._create_unverified_context()
+
+    def fetch(target: str) -> None:
+        request = urllib.request.Request(f"https://{case.server.host}:{case.server.endpoint_port}/{target}", headers={"Authorization": f"Bearer {secret}"})
+        with urllib.request.urlopen(request, timeout=30, context=trusting) as response:
+            while response.read(1 << 20):
+                time.sleep(pace)
+
+    # The host reads new secrets about once a second.
+    deadline = time.monotonic() + 15.0
+    while True:
+        try:
+            fetch("head")
+            break
+        except urllib.error.HTTPError as refused:
+            if refused.code != 401 or time.monotonic() > deadline:
+                raise
+            time.sleep(0.5)
+    for sha1 in objects:
+        fetch(f"objects/{sha1}")
+
+
+@scenario("server-activity", description="Several players download from a server while its operator watches the hosting screen", groups=("atlas",))
+def server_activity(case: TestCase) -> None:
+    case.configure_server(connection_mode="HTTP", overrides=_overrides())
+    _stage_group_file(case.server.server_dir, "main", "main-content\n")
+    case.stage_server_file("automodpack/host-modpack/main/config/big.bin", random.Random(1).randbytes(48 << 20))
+    client = None
+    try:
+        with case.step("install the pack and open the screen as an operator"):
+            client, bridge, fp = _boot_with_server(case)
+            _install(case, bridge, fp)
+            client.stop(force=False)
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            _join(case, bridge, fp)
+            wait_until_in_world(bridge)
+            assert case.server.rcon(f"op {offline_identity(client.name)[0]}").returncode == 0
+            open_server_screen(bridge)
+
+        content = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "config" / "big.bin"
+        objects = [hashlib.sha1(content.read_bytes()).hexdigest()]
+        with case.step("a player who only checked is behind after the next version"):
+            _download_as(case, "okapi", [])
+            _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
+            rcon_generate(case)
+            bridge.wait_until(lambda g: any(row.startswith("okapi | Not updated yet") for row in _row_texts(g)) or None, timeout=15.0, desc="the player who has not come back")
+
+        with case.step("players who download are on the page while it happens and after"):
+            _download_as(case, "mira", objects)
+            running = threading.Thread(target=_download_as, args=(case, "Fenn", objects), kwargs={"pace": 0.5}, daemon=True)
+            running.start()
+            bridge.wait_until(lambda g: any(row.startswith("Fenn | Downloading") and "big.bin" in row for row in _row_texts(g)) or None, timeout=30.0, desc="the running download")
+            _shoot(bridge, "server-activity-running")
+            running.join(timeout=90.0)
+            assert not running.is_alive(), "the paced download never ended"
+            bridge.wait_until(lambda g: not any("Downloading" in row for row in _row_texts(g)) or None, timeout=15.0, desc="no download left")
+            rows = _row_texts(bridge.gui())
+            assert sum("Downloaded 48.0 MiB" in row and row.startswith(("mira", "Fenn")) for row in rows) == 2, rows
+
+        with case.step("the last day reaches further back"):
+            bridge.click(Selector(role="button", key="automodpack.server.lastHalfHour", enabled=True))
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.lastDay", enabled=True)) or None, desc="the last day")
+            _shoot(bridge, "server-activity-day")
     finally:
         if client is not None:
             atlas.collect(client.game_dir, case.target.id)
