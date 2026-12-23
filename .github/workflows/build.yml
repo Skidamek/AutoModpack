@@ -45,10 +45,19 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           add-job-summary: never
+          # The one Linux job that saves, so what the others need from Maven Central has to be downloaded here too.
           cache-read-only: ${{ inputs.gradle_cache_read_only }}
-      - name: Build targets
+          gradle-home-cache-excludes: |
+            caches/fabric-loom
+            caches/neoformruntime
+      # After setup-gradle, which restores nothing into a Gradle home that already has files.
+      - name: Restore the prepared Minecraft versions
+        uses: ./.github/actions/minecraft-cache
+        with:
+          read-only: ${{ inputs.gradle_cache_read_only }}
+      - name: Build targets and check formatting
         # -x test: the core suite runs in CI on every push; a release only ships artifacts.
-        run: ./gradlew build -x test writeReleaseMatrix --continue
+        run: ./gradlew build formatCheck -x test writeReleaseMatrix --continue
       - name: Verify artifacts
         id: matrix
         run: |

@@ -21,6 +21,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           add-job-summary: never
-          cache-disabled: 'true'
       - name: Run tests
-        run: ./gradlew core:test
+        # Some tests read files Gradle does not track for them, so a cached pass proves nothing here.
+        run: ./gradlew core:test --rerun

@@ -60,6 +60,11 @@ jobs:
         with:
           add-job-summary: never
           cache-read-only: true
+      # After setup-gradle, which restores nothing into a Gradle home that already has files.
+      - name: Restore the prepared Minecraft versions
+        uses: ./.github/actions/minecraft-cache
+        with:
+          read-only: true
       - name: Build instrumented one jar and fixtures
         run: ./gradlew build -Pautomodpack.autotest
       - name: Upload jars

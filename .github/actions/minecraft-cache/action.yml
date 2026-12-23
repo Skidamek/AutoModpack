@@ -1,0 +1,38 @@
+name: Minecraft cache
+description: >-
+  Keeps the prepared Minecraft versions, about 5 GB, in one cache entry that only changes with a Minecraft, loader or
+  toolchain version. setup-gradle saves its own entry on every push; with these files in it, two entries pass GitHub's
+  10 GB for the repository, the downloaded libraries get evicted, and Maven Central answers 429 to fetching them all again.
+
+inputs:
+  read-only:
+    description: Whether to only restore the entry, never save it
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Name the versions
+      id: versions
+      shell: bash
+      # No restore-keys below: starting from an older entry would keep it, and every version in it, alive.
+      run: |
+        set -euo pipefail
+        hash=$({ grep -E '^plugin(Loom|ModDev)Version' gradle.properties; cat stonecutter.properties.toml src/main/resources/META-INF/accesstransformer.cfg; } | sha256sum | cut -c1-40)
+        echo "key=minecraft-$RUNNER_OS-$hash" >> "$GITHUB_OUTPUT"
+    - name: Restore and save
+      if: inputs.read-only != 'true'
+      uses: actions/cache@v6
+      with:
+        key: ${{ steps.versions.outputs.key }}
+        path: |
+          ~/.gradle/caches/fabric-loom
+          ~/.gradle/caches/neoformruntime
+    - name: Restore
+      if: inputs.read-only == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        key: ${{ steps.versions.outputs.key }}
+        path: |
+          ~/.gradle/caches/fabric-loom
+          ~/.gradle/caches/neoformruntime
