@@ -250,6 +250,11 @@ def hmc_env(mc_cache: Path, java_home: Path, config_root: Path) -> dict[str, str
         env["XDG_CACHE_HOME"] = str(config_root / ".cache")
         env["LANG"] = "C.UTF-8"
         env["LC_ALL"] = "C.UTF-8"
+        # A client must never reach the user's desktop or clipboard: xvfb-run sets its own DISPLAY, and SDL (26.3+)
+        # would still pick the real Wayland session over it.
+        env.pop("DISPLAY", None)
+        env.pop("WAYLAND_DISPLAY", None)
+        env["SDL_VIDEO_DRIVER"] = "x11"
         env["PATH"] = f"{java_home / 'bin'}:{env.get('PATH', '')}"
     return env
 
