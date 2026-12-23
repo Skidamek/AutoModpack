@@ -21,20 +21,31 @@ jobs:
   natives:
     name: Windows native
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Ubuntu's mirror once took 9.5 minutes to hand out the compiler.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - name: Verify the committed native matches its receipt
+        run: sha256sum --check --strict core/src/main/c/natives-receipt.txt
+      # The same sources keep building, so the compiler is only downloaded for ones this job has not built yet.
+      - name: Look up whether these sources were built before
+        id: built
+        uses: actions/cache@v6
+        with:
+          key: natives-built-${{ hashFiles('core/src/main/c/**') }}
+          path: build/natives-built
       - name: Set up JDK 25
+        if: steps.built.outputs.cache-hit != 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 25
       - name: Install mingw-w64
+        if: steps.built.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
-      - name: Verify the committed native matches its receipt
-        run: sha256sum --check --strict core/src/main/c/natives-receipt.txt
       - name: Compile the native sources to prove they build
-        run: core/src/main/c/rebuild-windows-natives.sh
+        if: steps.built.outputs.cache-hit != 'true'
+        run: core/src/main/c/rebuild-windows-natives.sh && mkdir -p build && touch build/natives-built
 
   autotester-tests:
     name: Autotester tests
