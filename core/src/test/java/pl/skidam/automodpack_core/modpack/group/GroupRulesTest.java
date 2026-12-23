@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
+import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.SelectedTreeComposer;
@@ -58,6 +59,38 @@ class GroupRulesTest {
 
 	@TempDir
 	Path temporaryDirectory;
+
+	@Test
+	void mergedFilesArePublishedWhereOlderClientsCannotTakeThemForWholeFiles() {
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "Pack", "5.0.0", "fabric", "0.16.0", "1.21.1", Map.of(),
+				Map.of(
+						"main",
+						new GroupManifest.Group(
+								"Main", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(),
+								new TreeMap<>(
+										Map.of(
+												"config/whole.toml",
+												new GroupManifest.GroupFile(3, false, HASH_A, null), "options.txt",
+												new GroupManifest.GroupFile(5, true, true, HASH_B, null))))));
+		ModpackJsons.CompleteModpackContentFields fields = ConfigTools.COMPACT.fromJson(
+				ConfigTools.COMPACT.toJson(manifest.toFields()), ModpackJsons.CompleteModpackContentFields.class);
+		assertEquals(manifest, GroupManifestValidator.validate(fields));
+
+		// 5.0.0-rc.10 reads only "files" and compares the content token of what it read with the published one
+		var group = fields.groups.get("main");
+		var merges = group.merges;
+		group.merges = null;
+		assertEquals(Set.of("config/whole.toml"), group.files.keySet());
+		assertNotEquals(
+				ContentTree.fromManifest(manifest).token(),
+				ContentTree.fromManifest(GroupManifestValidator.validate(fields)).token());
+		assertFalse(ConfigTools.COMPACT.toJson(fields).contains("merges"), "a pack without them stays as it was");
+
+		group.merges = merges;
+		group.files.putAll(merges);
+		assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validate(fields));
+	}
 
 	record Rejection(String name, Consumer<ModpackJsons.CompleteModpackContentFields> mutate, String message) {}
 

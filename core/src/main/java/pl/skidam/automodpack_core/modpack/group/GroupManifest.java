@@ -151,11 +151,7 @@ public record GroupManifest(
 					.stream()
 					.map(ClientPlatform::id)
 					.collect(LinkedHashSet::new, LinkedHashSet::add, LinkedHashSet::addAll);
-			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-			for (var fileEntry : group.files().entrySet()) {
-				files.put(fileEntry.getKey(), publishedFile(fileEntry.getKey(), fileEntry.getValue()));
-			}
-			serialized.files = files;
+			writeFiles(serialized, group.files());
 			serializedGroups.put(entry.getKey(), serialized);
 		}
 		fields.groups = serializedGroups;
@@ -163,9 +159,18 @@ public record GroupManifest(
 		return fields;
 	}
 
-	public static ModpackJsons.CompleteModpackContentFields.GroupFileFields publishedFile(String path, GroupFile file) {
-		return new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
-				String.valueOf(file.size()), file.editable(), file.merge(), file.sha1(), file.murmur());
+	public static void writeFiles(
+			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group,
+			Map<String, GroupFile> files) {
+		group.files = new LinkedHashMap<>();
+		group.merges = null;
+		for (var entry : files.entrySet()) {
+			GroupFile file = entry.getValue();
+			if (file.merge() && group.merges == null) group.merges = new LinkedHashMap<>();
+			(file.merge() ? group.merges : group.files).put(
+					entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(file.size()), file.editable(), file.sha1(), file.murmur()));
+		}
 	}
 
 	private static <T> Map<String, T> immutableMap(Map<String, T> input) {

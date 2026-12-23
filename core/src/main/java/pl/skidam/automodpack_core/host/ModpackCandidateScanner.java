@@ -238,7 +238,7 @@ public final class ModpackCandidateScanner {
 				Comparator.comparing(result -> result.selected == null ? result.sourceForOrdering() : result.selected));
 		applyPlatformSideVerdicts(results);
 
-		Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> filesByGroup = new TreeMap<>();
+		Map<String, Map<String, GroupManifest.GroupFile>> filesByGroup = new TreeMap<>();
 		for (String groupId : modpack.groups.keySet()) filesByGroup.put(groupId, new TreeMap<>());
 		Map<String, StagedObject> objects = new TreeMap<>();
 		List<ExcludedCandidate> exclusions = new ArrayList<>(ruleExclusions);
@@ -248,10 +248,7 @@ public final class ModpackCandidateScanner {
 				exclusions.addAll(result.exclusions);
 				if (result.selected == null || result.file == null) continue;
 				GroupManifest.GroupFile file = result.file;
-				filesByGroup.get(result.selected.groupId())
-						.put(
-								result.selected.logicalPath(),
-								GroupManifest.publishedFile(result.selected.logicalPath(), file));
+				filesByGroup.get(result.selected.groupId()).put(result.selected.logicalPath(), file);
 				if (result.object != null) {
 					StagedObject redundant = objects.putIfAbsent(file.sha1().toLowerCase(Locale.ROOT), result.object);
 					if (redundant != null) result.object.delete();
@@ -277,11 +274,11 @@ public final class ModpackCandidateScanner {
 				group.requires = sortedSet(declaration.requires);
 				group.conflicts = sortedSet(declaration.conflicts);
 				group.compatiblePlatforms = sortedSet(declaration.compatiblePlatforms);
-				group.files = filesByGroup.get(entry.getKey());
+				GroupManifest.writeFiles(group, filesByGroup.get(entry.getKey()));
 				groupFields.put(entry.getKey(), group);
 			}
 			fields.groups = groupFields;
-			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> allPackFiles = new TreeMap<>();
+			Map<String, GroupManifest.GroupFile> allPackFiles = new TreeMap<>();
 			for (var groupFiles : filesByGroup.values()) allPackFiles.putAll(groupFiles);
 			auditEditableRules(modpack.editable, allPackFiles, null);
 			for (var entry : modpack.groups.entrySet()) {
@@ -507,7 +504,7 @@ public final class ModpackCandidateScanner {
 	/** Warns about editable rules that match no pack files, and about rules matching active mods, which load from the standard mods folder instead of the projection. */
 	private static void auditEditableRules(
 			Iterable<String> rules,
-			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files,
+			Map<String, GroupManifest.GroupFile> files,
 			String groupId) {
 		if (rules == null) return;
 		String prefix = groupId == null ? "pack-wide " : "";

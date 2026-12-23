@@ -122,7 +122,10 @@ public final class GroupManifestValidator {
 				Set<String> requires = validateIds("Group '" + id + "' requires", group.requires, errors);
 				Set<String> conflicts = validateIds("Group '" + id + "' conflicts with", group.conflicts, errors);
 				Set<ClientPlatform> platforms = validatePlatforms(id, group.compatiblePlatforms, errors);
-				Map<String, GroupManifest.GroupFile> files = validateFiles(id, group.files, errors);
+				Map<String, GroupManifest.GroupFile> files = new LinkedHashMap<>();
+				if (group.files == null) errors.add("Group '" + id + "' files are missing");
+				else validateFiles(id, group.files, false, files, errors);
+				if (group.merges != null) validateFiles(id, group.merges, true, files, errors);
 				groups.put(
 						id, new GroupManifest.Group(
 								name, description, category, group.selection, requires, platforms, files, conflicts));
@@ -158,15 +161,12 @@ public final class GroupManifestValidator {
 		return manifest;
 	}
 
-	private static Map<String, GroupManifest.GroupFile> validateFiles(
+	private static void validateFiles(
 			String groupId,
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> input,
+			boolean merge,
+			Map<String, GroupManifest.GroupFile> files,
 			List<String> errors) {
-		Map<String, GroupManifest.GroupFile> files = new LinkedHashMap<>();
-		if (input == null) {
-			errors.add("Group '" + groupId + "' files are missing");
-			return files;
-		}
 		for (var entry : input.entrySet()) {
 			String path = entry.getKey();
 			if (!isCanonicalPublishedPath(path, groupId, errors)) continue;
@@ -188,13 +188,13 @@ public final class GroupManifestValidator {
 			if (!HashUtils.isSha1(file.sha1)) {
 				errors.add("Group '" + groupId + "' file '" + path + "' has invalid SHA-1");
 			}
-			files.put(
-					path,
-					new GroupManifest.GroupFile(
-							size, file.editable, file.isMerge(), value(file.sha1).toLowerCase(Locale.ROOT),
-							file.murmur));
+			GroupManifest.GroupFile twice = files.put(
+					path, new GroupManifest.GroupFile(
+							size, file.editable, merge, value(file.sha1).toLowerCase(Locale.ROOT), file.murmur));
+			if (twice != null) {
+				errors.add("Group '" + groupId + "' file '" + path + "' cannot be both a whole file and a merged one");
+			}
 		}
-		return files;
 	}
 
 	private static boolean isCanonicalPublishedPath(String path, String groupId, List<String> errors) {

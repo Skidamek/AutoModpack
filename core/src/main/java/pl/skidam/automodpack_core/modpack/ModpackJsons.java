@@ -34,31 +34,27 @@ public class ModpackJsons {
 			public Set<String> conflicts = Set.of();
 			public Set<String> compatiblePlatforms = Set.of();
 			public Map<String, GroupFileFields> files = Map.of();
+			/**
+			 * Files to merge into the player's own, or null when there are none. They stay out of {@link #files} because
+			 * 5.0.0-rc.10 and older install everything in there whole. Those versions refuse a pack that has some, since the
+			 * content token covers both maps.
+			 */
+			public Map<String, GroupFileFields> merges = null;
 		}
 
 		public static class GroupFileFields {
 			public String size = "";
 			public boolean editable;
-			public Boolean merge;
 			public String sha1 = "";
 			public String murmur;
 
 			public GroupFileFields() {}
 
 			public GroupFileFields(String size, boolean editable, String sha1, String murmur) {
-				this(size, editable, false, sha1, murmur);
-			}
-
-			public GroupFileFields(String size, boolean editable, boolean merge, String sha1, String murmur) {
 				this.size = size;
 				this.editable = editable;
-				this.merge = merge ? Boolean.TRUE : null;
 				this.sha1 = sha1;
 				this.murmur = murmur;
-			}
-
-			public boolean isMerge() {
-				return Boolean.TRUE.equals(merge);
 			}
 		}
 	}
