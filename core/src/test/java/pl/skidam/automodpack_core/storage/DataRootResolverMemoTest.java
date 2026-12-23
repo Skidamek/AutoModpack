@@ -2,10 +2,13 @@ package pl.skidam.automodpack_core.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,20 +27,39 @@ class DataRootResolverMemoTest {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("game"));
 		Path data = Files.createDirectory(temporaryDirectory.resolve("data"));
 		TestDataRoot.with(data, () -> {
-			long probesBefore = DataRootResolver.probeCount();
+			// Every probe creates and deletes a file in the root, which moves the folder's own modification time.
+			FileTime untouched = FileTime.from(Instant.parse("2020-01-01T00:00:00Z"));
+			Files.setLastModifiedTime(data, untouched);
 			DataRootResolver.Location first = DataRootResolver.resolve(game, false);
 			assertEquals(data.toAbsolutePath().normalize(), first.root());
-			long probesAfterFirst = DataRootResolver.probeCount();
-			assertEquals(probesBefore + 1, probesAfterFirst, "the first resolve probes the configured root");
+			assertNotEquals(untouched, Files.getLastModifiedTime(data), "the first resolve probes the configured root");
 
+			Files.setLastModifiedTime(data, untouched);
 			for (int round = 0; round < 25; round++) assertEquals(first, DataRootResolver.resolve(game, false));
 			assertEquals(
-					probesAfterFirst, DataRootResolver.probeCount(),
+					untouched, Files.getLastModifiedTime(data),
 					"a memoized answer must not write-probe the data root again");
 			try (var entries = Files.list(data)) {
 				assertTrue(
 						entries.noneMatch(entry -> entry.getFileName().toString().contains(PROBE_FILE_MARKER)),
 						"no probe file may survive a resolve");
+			}
+			return null;
+		});
+	}
+
+	@Test
+	void anAnswerThatFillsTheMemoIsStillReused() throws Exception {
+		Path data = Files.createDirectory(temporaryDirectory.resolve("data"));
+		FileTime untouched = FileTime.from(Instant.parse("2020-01-01T00:00:00Z"));
+		TestDataRoot.with(data, () -> {
+			// Other tests in this process already put an unknown number of answers there, so one of these fills it.
+			for (int game = 0; game < DataRootResolver.MAX_MEMO_ENTRIES; game++) {
+				Path directory = Files.createDirectory(temporaryDirectory.resolve("game" + game));
+				DataRootResolver.Location first = DataRootResolver.resolve(directory, false);
+				Files.setLastModifiedTime(data, untouched);
+				assertEquals(first, DataRootResolver.resolve(directory, false));
+				assertEquals(untouched, Files.getLastModifiedTime(data), "game " + game + " was probed again");
 			}
 			return null;
 		});

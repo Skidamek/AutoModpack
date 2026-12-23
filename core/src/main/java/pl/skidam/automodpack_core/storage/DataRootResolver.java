@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.logging.log4j.LogManager;
@@ -33,14 +32,8 @@ public final class DataRootResolver {
 	 * resolves one root, and a hand-edited config can add another, so 64 is far past healthy operation; passing it
 	 * only forgets earlier answers.
 	 */
-	private static final int MAX_MEMO_ENTRIES = 64;
+	static final int MAX_MEMO_ENTRIES = 64;
 	private static final Map<CacheKey, Location> RESOLVED = new ConcurrentHashMap<>();
-	private static final AtomicLong PROBE_COUNT = new AtomicLong();
-
-	/** Number of write probes attempted so far; lets tests assert a memoized resolve probes nothing. */
-	static long probeCount() {
-		return PROBE_COUNT.get();
-	}
 
 	public record Layout(Path root) {
 		public Layout {
@@ -159,7 +152,7 @@ public final class DataRootResolver {
 		CacheKey key = new CacheKey(
 				requestedRoot, server, System.getProperty(StoragePaths.DATA_ROOT_PROPERTY),
 				System.getenv(StoragePaths.DATA_ROOT_ENV), platformDataRoot());
-		if (RESOLVED.size() >= MAX_MEMO_ENTRIES) RESOLVED.clear();
+		if (RESOLVED.size() >= MAX_MEMO_ENTRIES && !RESOLVED.containsKey(key)) RESOLVED.clear();
 		return RESOLVED.compute(
 				key, (ignored, cached) -> cached != null && stillValid(cached) ? cached
 						: resolveUncached(requestedRoot, server));
@@ -320,7 +313,6 @@ public final class DataRootResolver {
 
 	/** Returns null when the root is usable, otherwise a one-line reason it is not. */
 	private static String probe(Path root) {
-		PROBE_COUNT.incrementAndGet();
 		Path normalized = root.toAbsolutePath().normalize();
 		if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(normalized)) {
 			return "symbolic link";
