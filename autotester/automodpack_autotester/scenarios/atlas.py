@@ -567,8 +567,14 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "pack-confirm-update-unverified")
             _back_to(bridge, "ModpackSettingsScreen")
             bridge.click(Selector(role="button", key="automodpack.management.trustPack", enabled=True), timeout=15.0)
-            _shoot(bridge, "modpack-settings-trust-confirm")
-            bridge.click(Selector(role="button", key="automodpack.management.trustConfirm", enabled=True), timeout=15.0)
+            confirm = Selector(role="button", key="automodpack.management.trustConfirm", enabled=True)
+            bridge.wait_until(lambda g: select_elements(g, confirm) or None, timeout=3.0, desc="the button asks for a second click")
+            # The question runs out after a few seconds, so one size is all it gets.
+            atlas.resize(bridge, *atlas.DEFAULT_SIZE)
+            bridge.screenshot("modpack-settings-trust-confirm__640x360")
+            bridge.click(Selector(role="button", key="automodpack.management.trustPack", enabled=True), timeout=10.0)
+            time.sleep(0.7)
+            bridge.click(confirm, timeout=2.0)
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.management.untrustPack")) or None, timeout=15.0, desc="pack trusted")
             _shoot(bridge, "modpack-settings-trusted")
             bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
@@ -738,6 +744,28 @@ def atlas_launch_update(case: TestCase) -> None:
             shown = [key for key in ("finishInstall", "packFiles", "remove", "history", "groups", "trustPack", "repair", "stopSyncing", "deactivate") if select_elements(bridge.gui(), Selector(role="button", key=f"automodpack.management.{key}"))]
             assert shown == ["finishInstall", "packFiles", "remove"], shown
             _shoot(bridge, "modpack-settings-waiting")
+
+        with case.step("remove the server's pin with a second click"):
+            _back_to(bridge, "InstalledModpacksScreen")
+            bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+            bridge.wait_screen("JoinMultiplayerScreen", timeout=15.0)
+            _shoot(bridge, "multiplayer", clean=False)
+            edit = Selector(role="button", text="Edit", enabled=True)
+            # The bridge sees no rows in Minecraft's own list, so Tab and Down select the only server.
+            for key in (258, 264) * 10:
+                bridge.key(key)
+                time.sleep(0.1)
+                if select_elements(bridge.gui(), edit):
+                    break
+            bridge.click(edit, timeout=5.0)
+            pinned = Selector(role="button", key="automodpack.pin.active", enabled=True)
+            confirm = Selector(role="button", key="automodpack.pin.removeConfirm", enabled=True)
+            bridge.click(pinned, timeout=15.0)
+            bridge.wait_until(lambda g: select_elements(g, confirm) or None, timeout=3.0, desc="the button asks for a second click")
+            bridge.click(pinned, timeout=10.0)
+            time.sleep(0.7)
+            bridge.click(confirm, timeout=2.0)
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.pin.removed")) or None, timeout=3.0, desc="pin removed")
             client.stop(force=False)
     finally:
         if client is not None:

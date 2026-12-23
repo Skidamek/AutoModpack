@@ -167,14 +167,25 @@ final class AutoTestUiDriver {
 		if (AutoTestTransport.has(req, "screenRevision") && screenRevision(s) != AutoTestTransport.optLong(req, "screenRevision", -1)) return AutoTestTransport.err("stale_screen", "GUI screen changed before key input");
 		int keyCode = AutoTestTransport.optInt(req, "keyCode", -1);
 		if (keyCode < 0) return AutoTestTransport.err("keyCode is required");
+		int scanCode = AutoTestTransport.optInt(req, "scanCode", 0);
 		if (keyCode == 256) {
 			keyCode = InputConstants.KEY_ESCAPE;
 		} else if (keyCode == 257) {
 			keyCode = InputConstants.KEY_RETURN;
+		} else if (keyCode == 258) {
+			keyCode = InputConstants.KEY_TAB;
+			/*? if >=26.4 {*/
+			// 26.4 navigates by the second value.
+			scanCode = InputConstants.KEYCODE_TAB;
+			/*?}*/
+		} else if (keyCode == 264) {
+			keyCode = InputConstants.KEY_DOWN;
+			/*? if >=26.4 {*/
+			scanCode = InputConstants.KEYCODE_DOWN;
+			/*?}*/
 		} else if (keyCode == 335) {
 			keyCode = InputConstants.KEY_NUMPADENTER;
 		}
-		int scanCode = AutoTestTransport.optInt(req, "scanCode", 0);
 		int modifiers = AutoTestTransport.optInt(req, "modifiers", 0);
 		/*? if >= 1.21.9 {*/
 		s.keyPressed(VersionedControl.keyEvent(keyCode, scanCode, modifiers));

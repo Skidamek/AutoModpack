@@ -19,6 +19,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedIconButton;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.client.ui.widget.ConfirmClick;
 import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.PackWorkspace;
@@ -53,7 +54,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private VersionedIconButton musicButton;
 	private final WaitingMusicPlayer music;
 	private boolean launchWrites;
-	private boolean trustArmed;
+	private final ConfirmClick trustClick = new ConfirmClick(
+			TRUST_KEY, "automodpack.management.trustConfirm", this::updateActions);
 
 	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack,
 			PackWorkspace.PackFacts facts) {
@@ -153,7 +155,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			MutableComponent message = VersionedText.text(action.labelKey());
 			Button.OnPress press = button -> {
 				// Any other button takes the half-given trust back.
-				if (!action.labelKey().equals(TRUST_KEY)) trustArmed = false;
+				if (!action.labelKey().equals(TRUST_KEY)) trustClick.cancel();
 				updateActions();
 				action.action().run();
 			};
@@ -165,12 +167,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	/** Trusting skips later warnings, so it takes a second click; taking trust back does not. */
 	private void toggleTrust() {
 		if (isBusy()) return;
-		if (!launchWrites && !trustArmed) {
-			trustArmed = true;
-			updateActions();
-			return;
-		}
-		trustArmed = false;
+		if (!launchWrites && !trustClick.click()) return;
 		launchWrites = !launchWrites;
 		facts = new PackWorkspace.PackFacts(
 				launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin(), facts.newGroups(),
@@ -298,17 +295,12 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			button.active = !isBusyVisible() && actions.get(index).available() && (!primary
 					|| !pack.active() && !pack.pending() || pack.connectionAvailable() && (!upToDate || pending));
 			if (actions.get(index).labelKey().equals(GROUPS_KEY)) button.setMessage(groupsLabel());
-			if (actions.get(index).labelKey().equals(TRUST_KEY)) button.setMessage(trustLabel());
+			if (actions.get(index).labelKey().equals(TRUST_KEY)) button.setMessage(trustClick.label());
 		}
 		if (primaryButton == null || !pack.active()) return;
 		primaryButton.setMessage(
 				VersionedText.text(
 						upToDate && !pending ? "automodpack.management.upToDate" : "automodpack.management.update"));
-	}
-
-	private MutableComponent trustLabel() {
-		if (!trustArmed) return VersionedText.text(TRUST_KEY);
-		return VersionedText.text("automodpack.management.trustConfirm").withStyle(ChatFormatting.YELLOW);
 	}
 
 	/** The groups button carries the mark until the player has looked at every new group. */

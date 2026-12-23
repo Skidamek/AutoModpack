@@ -20,6 +20,7 @@ import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.client.ui.widget.ConfirmClick;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.net.AddressHelpers;
@@ -48,7 +49,11 @@ public abstract class EditServerScreenMixin extends Screen {
 	private EditBox ipEdit;
 
 	@Unique
-	private boolean pinRemoveArmed;
+	private Button automodpack$pinButton;
+
+	@Unique
+	private final ConfirmClick automodpack$pinRemoval = new ConfirmClick(
+			"automodpack.pin.active", "automodpack.pin.removeConfirm", this::automodpack$labelPinButton);
 
 	protected EditServerScreenMixin(Component title) {
 		super(title);
@@ -60,20 +65,21 @@ public abstract class EditServerScreenMixin extends Screen {
 		var origin = toOrigin(serverData.ip);
 		var trust = OriginTrustStore.get(origin);
 		if (trust == null && OriginTrustStore.getSigningFingerprint(origin) == null) return;
-		pinRemoveArmed = false;
 
-		Button button = VersionedScreen.buttonWidget(width / 2 - 100, height / 2 + 105, 200, 20,
-				VersionedText.text("automodpack.pin.active"), pressed -> {
-					if (!pinRemoveArmed) {
-						pinRemoveArmed = true;
-						pressed.setMessage(VersionedText.text("automodpack.pin.removeConfirm"));
-						return;
-					}
+		automodpack$pinButton = VersionedScreen.buttonWidget(width / 2 - 100, height / 2 + 105, 200, 20,
+				automodpack$pinRemoval.label(), pressed -> {
+					if (!automodpack$pinRemoval.click()) return;
 					OriginTrustStore.remove(origin);
 					pressed.setMessage(VersionedText.text("automodpack.pin.removed"));
 					pressed.active = false;
 				});
-		addRenderableWidget(button);
+		addRenderableWidget(automodpack$pinButton);
+	}
+
+	/** Once the pin is gone the button says so for good. */
+	@Unique
+	private void automodpack$labelPinButton() {
+		if (automodpack$pinButton.active) automodpack$pinButton.setMessage(automodpack$pinRemoval.label());
 	}
 
 	@WrapMethod(method = "onAdd")
