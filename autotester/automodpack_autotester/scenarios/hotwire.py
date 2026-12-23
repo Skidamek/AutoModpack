@@ -764,22 +764,70 @@ def _stop_xvfb_recording(rec: _Recording | None) -> None:
     rec.raw.unlink()
 
 
-_VERIFIED_MODS_1_21_11 = {
+_VERIFIED_MODS = {
     "appleskin": {
-        "url": "https://cdn.modrinth.com/data/EsAfCjCV/versions/59ti1rvg/appleskin-fabric-mc1.21.11-3.0.8.jar",
-        "sha512": "d32206cb8d6fac7f0b579f7269203135777283e1639ccb68f8605e9f5469b5b54305fd36ba82c64b48b89ae4f1a38501bfb5827284520c3ec622d95edcfa34de",
+        "url": {
+            "1.21.11-fabric": "https://cdn.modrinth.com/data/EsAfCjCV/versions/59ti1rvg/appleskin-fabric-mc1.21.11-3.0.8.jar",
+            "26.1-fabric": "https://cdn.modrinth.com/data/EsAfCjCV/versions/zLlqqiTA/appleskin-fabric-mc26.1.2-3.0.10.jar",
+            "26.2-fabric": "https://cdn.modrinth.com/data/EsAfCjCV/versions/uo5bAN1Y/appleskin-fabric-mc26.2-3.0.10.jar",
+            "26.3-fabric": "https://cdn.modrinth.com/data/EsAfCjCV/versions/PHjDtQay/appleskin-fabric-mc26.3-3.0.10.jar",
+            "26.4-fabric": "https://cdn.modrinth.com/data/EsAfCjCV/versions/isur8gjV/appleskin-fabric-mc26.4-3.0.10.jar",
+        },
+        "sha512": {
+            "1.21.11-fabric": "d32206cb8d6fac7f0b579f7269203135777283e1639ccb68f8605e9f5469b5b54305fd36ba82c64b48b89ae4f1a38501bfb5827284520c3ec622d95edcfa34de",
+            "26.1-fabric": "eacb134cc9e03a4fd870c3e75fedd3fba6ef9bf1611dcff5b89f0d35b22bda5709f085436ac071c018cf7d3e5a54c9783477c4f091d4ded74deb5292f25f5644",
+            "26.2-fabric": "ddf31d8fe239f66760632606221a9ea55d31907a9f7f8667331929cad348457ec2199cb90d410ee1a06e36bafc01a3bf152a06fd3c9b9e46f50841240875832b",
+            "26.3-fabric": "17d257af419b7530aa8617c2e8c0e4bbfabcf888f26655790e0188e7957e0bcd931f85f9a4c69fd27e889dee5082cf7b2b8741a14a6ed4425e9ef4bfe13a8b8c",
+            "26.4-fabric": "385a0142faf58f37a8c821ce3166a524ec21e6b86fc59cda02a142cab9b7f54206dddc59082f9524329727d56f5374f7b2c96eedd14099e642b525a53cec8212",
+        },
     },
     "entityculling": {
-        "url": "https://cdn.modrinth.com/data/NNAgCjsB/versions/TEVSrwME/entityculling-fabric-1.12.3-mc1.21.11.jar",
-        "sha512": "9a69ae25c533997be328954819393c58ec33682f9d3d0eae5fe006753542e1708e8146298a800170a27c128444d434479e5d97963be66fee30131ed47e04dbdf",
+        "url": {
+            "1.21.11-fabric": "https://cdn.modrinth.com/data/NNAgCjsB/versions/TEVSrwME/entityculling-fabric-1.12.3-mc1.21.11.jar",
+            "26.1-fabric": "https://cdn.modrinth.com/data/NNAgCjsB/versions/kqX6zOWX/entityculling-fabric-1.12.3-mc26.1.jar",
+            "26.2-fabric": "https://cdn.modrinth.com/data/NNAgCjsB/versions/Ninn8CgH/entityculling-fabric-1.12.3-mc26.2.jar",
+            "26.3-fabric": "https://cdn.modrinth.com/data/NNAgCjsB/versions/GhNW7PQ9/entityculling-fabric-1.12.3-mc26.3.jar",
+            "26.4-fabric": "https://cdn.modrinth.com/data/NNAgCjsB/versions/kPeEL9g4/entityculling-fabric-1.12.3-mc26.4.jar",
+        },
+        "sha512": {
+            "1.21.11-fabric": "9a69ae25c533997be328954819393c58ec33682f9d3d0eae5fe006753542e1708e8146298a800170a27c128444d434479e5d97963be66fee30131ed47e04dbdf",
+            "26.1-fabric": "540236483cd7d7aaaad6abb92ff036790f6cffbea6b1a30582c656bd7524b3f1c78ecaaa8b632dde026a45e5e15beab386a361169650b3d4d9940465252707f2",
+            "26.2-fabric": "38c8648762062722f510ff7c61cba6e5c03dbaa601566d9752611eb699964a21637de6ffb910337cc173cf35cb28f8ecf6be34394e27b6722a00175b77335f44",
+            "26.3-fabric": "a24630490778a954c48965e5ded3fe9f095389cd5617b839bb95365cd6fdb2b0cf371df693cd9f71d1e9027fefcbd6161f748d959981ebdd4e6b66b3eeeb41e4",
+            "26.4-fabric": "5daf2bded02d9c6648bea87febe9d2d5a870b66c36057543126bfb16efe10201ade14fd86a0627c4216f080c2f1cee405217205595d0cba51ef593e5de39d44f",
+        },
     },
     "modmenu": {
-        "url": "https://cdn.modrinth.com/data/mOgUt4GM/versions/fgxpDAZu/modmenu-17.1.0-beta.2.jar",
-        "sha512": "fe97d4856d27497866da6e5dae9ac426e5b9922426f9e2d8f3e41b651e1fdd932d28c72fcb53b326ce0975e185f31e0912019d8326976f42337cb26f6b23a856",
+        "url": {
+            "1.21.11-fabric": "https://cdn.modrinth.com/data/mOgUt4GM/versions/fgxpDAZu/modmenu-17.1.0-beta.2.jar",
+            "26.1-fabric": "https://cdn.modrinth.com/data/mOgUt4GM/versions/CKhti9T9/modmenu-18.1.0-beta.2.jar",
+            "26.2-fabric": "https://cdn.modrinth.com/data/mOgUt4GM/versions/tYTaNv6M/modmenu-20.0.5.jar",
+            "26.3-fabric": "https://cdn.modrinth.com/data/mOgUt4GM/versions/l3vdx2pJ/modmenu-21.0.3.jar",
+            "26.4-fabric": "https://cdn.modrinth.com/data/mOgUt4GM/versions/YGfRZrvk/modmenu-22.0.0-rc.3.jar",
+        },
+        "sha512": {
+            "1.21.11-fabric": "fe97d4856d27497866da6e5dae9ac426e5b9922426f9e2d8f3e41b651e1fdd932d28c72fcb53b326ce0975e185f31e0912019d8326976f42337cb26f6b23a856",
+            "26.1-fabric": "219b649bcbaf99ff126244bb7af83be647132ed23b30d56bc48e74d659eb4d556978a168ac1b3ecaf4c00bd497964e98cea4028410f5d659ce5d3344e2c467d4",
+            "26.2-fabric": "2b33d7977575428211a9ed9c9a26da68e862475d2e3ba6439758557cd9579c48672549a721b4978e953b5ab420cc1fc9de84642f71ef5e4bbd2d97b56fa72a5f",
+            "26.3-fabric": "571e6426c5b1c1ef948a7d98d42a57c24db115ac95ee9da9cab6a48cd153687fd51d248565ab501b6b042a6fbb436ee362b647a1adac887313f0c36492b6005b",
+            "26.4-fabric": "98e752119c77a9bc2ff455edfff0c011ca7de94f3fc3121fb9cd397addb920d5d5196b64cd2d37f9ee87df4fa59a515b80ae58b7aa1a97e63554ce49b36e9db3",
+        },
     },
     "ferritecore": {
-        "url": "https://cdn.modrinth.com/data/uXXizFIs/versions/Ii0gP3D8/ferritecore-8.2.0-fabric.jar",
-        "sha512": "3210926a82eb32efd9bcebabe2f6c053daf5c4337eebc6d5bacba96d283510afbde646e7e195751de795ec70a2ea44fef77cb54bf22c8e57bb832d6217418869",
+        "url": {
+            "1.21.11-fabric": "https://cdn.modrinth.com/data/uXXizFIs/versions/Ii0gP3D8/ferritecore-8.2.0-fabric.jar",
+            "26.1-fabric": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+            "26.2-fabric": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+            "26.3-fabric": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+            "26.4-fabric": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+        },
+        "sha512": {
+            "1.21.11-fabric": "3210926a82eb32efd9bcebabe2f6c053daf5c4337eebc6d5bacba96d283510afbde646e7e195751de795ec70a2ea44fef77cb54bf22c8e57bb832d6217418869",
+            "26.1-fabric": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584",
+            "26.2-fabric": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584",
+            "26.3-fabric": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584",
+            "26.4-fabric": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584",
+        },
     },
 }
 
@@ -840,10 +888,10 @@ def hotwire_live_sync(case: TestCase) -> None:
     client = case.client("default")
     hotwire_args = [f"-Dhotwire.cacheFolder={(client.client_root / 'hotwire-cache').as_posix()}"]
 
-    appleskin = resolve_mod(_VERIFIED_MODS_1_21_11["appleskin"], target_id=case.target.id)
-    entityculling = resolve_mod(_VERIFIED_MODS_1_21_11["entityculling"], target_id=case.target.id)
-    modmenu = resolve_mod(_VERIFIED_MODS_1_21_11["modmenu"], target_id=case.target.id)
-    ferritecore = resolve_mod(_VERIFIED_MODS_1_21_11["ferritecore"], target_id=case.target.id)
+    appleskin = resolve_mod(_VERIFIED_MODS["appleskin"], target_id=case.target.id)
+    entityculling = resolve_mod(_VERIFIED_MODS["entityculling"], target_id=case.target.id)
+    modmenu = resolve_mod(_VERIFIED_MODS["modmenu"], target_id=case.target.id)
+    ferritecore = resolve_mod(_VERIFIED_MODS["ferritecore"], target_id=case.target.id)
 
     with case.step("stage v1 with verified Modrinth mod (AppleSkin) and install it with Hotwire kept"):
         case.configure_server(connection_mode="HOLEPUNCH", overrides={"modpack": {"name": "Live Pack"}})
