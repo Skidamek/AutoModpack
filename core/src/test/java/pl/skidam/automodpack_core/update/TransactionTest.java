@@ -25,7 +25,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -117,23 +116,19 @@ class TransactionTest {
 		}
 		assertTrue(crashed, "the probe must stop this apply at " + step);
 		UpdateTransaction.Phase expected = switch (step) {
-			case JOURNALED -> UpdateTransaction.Phase.PLANNED;
-			case LIVE_APPLIED -> UpdateTransaction.Phase.PREPARING;
-			case PROJECTION_CONVERGED, FINALIZED -> UpdateTransaction.Phase.LIVE_APPLIED;
-			case COMMITTED -> UpdateTransaction.Phase.COMMITTED;
+			case JOURNALED -> UpdateTransaction.Phase.PREPARING;
+			case COMMITTED, LIVE_APPLIED, PROJECTION_CONVERGED, FINALIZED -> UpdateTransaction.Phase.LANDING;
 		};
 		Path journal = installed.storage().transactionFile();
 		assertEquals(expected, new UpdateJournal(installed.storage()).read().phase());
 		assertFalse(document(journal).has("phase"));
 		assertEquals(switch (step) {
-			case JOURNALED -> 0;
-			case LIVE_APPLIED -> 1;
-			case PROJECTION_CONVERGED, FINALIZED -> 2;
-			case COMMITTED -> 3;
+			case JOURNALED -> 1;
+			case COMMITTED, LIVE_APPLIED, PROJECTION_CONVERGED, FINALIZED -> 2;
 		}, recordCount(journal));
 		assertInstanceOf(
 				UpdateCommit.Applied.class,
-				UpdateTestFixtures.commits(installed.storage()).run(new UpdateCommit.Recover(null)));
+				UpdateTestFixtures.commits(installed.storage()).run(new UpdateCommit.Recover()));
 		assertArrayEquals(SEALED_BYTES, Files.readAllBytes(installed.storage().activePath(SEALED_MOD)));
 		assertFalse(Files.exists(journal));
 	}
@@ -147,7 +142,7 @@ class TransactionTest {
 		} catch (Crash expected) {
 			// the tail has not run
 		}
-		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(installed.storage()).read().phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, new UpdateJournal(installed.storage()).read().phase());
 		assertInstanceOf(
 				UpdateCommit.Applied.class, UpdateTestFixtures.commits(installed.storage())
 						.run(new UpdateCommit.Fresh(() -> built(installed), null)));
@@ -155,43 +150,10 @@ class TransactionTest {
 	}
 
 	@Test
-	void quarantiningAStartedJournalCarriesItsRecordsWithIt() throws Exception {
-		Installed installed = install();
-		try {
-			new UpdateCommit(installed.storage(), crashAt(UpdateCommit.Step.LIVE_APPLIED))
-					.run(new UpdateCommit.Fresh(() -> built(installed), null));
-		} catch (Crash expected) {
-			// a started journal, quarantined by the next review
-		}
-		Path quarantined = PublicationSweep.retireJournal(installed.storage());
-		assertNotNull(quarantined);
-		assertFalse(Files.exists(installed.storage().transactionFile()));
-		assertEquals(UpdateTransaction.Phase.PREPARING, new UpdateJournal(quarantined).read().phase());
-	}
-
-	@Test
-	void aReplanRequiredOutcomeAfterAPreparingRecordCannotRetireTheJournal() throws Exception {
-		Installed installed = install();
-		try {
-			new UpdateCommit(installed.storage(), crashAt(UpdateCommit.Step.LIVE_APPLIED))
-					.run(new UpdateCommit.Fresh(() -> built(installed), null));
-		} catch (Crash expected) {
-			// the started journal is what this test recovers
-		}
-		UpdateTransaction pending = new UpdateJournal(installed.storage()).read().transaction();
-		UpdateCommit.ReplanRequired replan = new UpdateCommit.ReplanRequired(pending, null, null, "an input moved");
-		assertThrows(
-				IllegalStateException.class,
-				() -> UpdateRecovery.blockedRecovery(installed.storage(), pending, replan, () -> replan));
-		assertTrue(Files.exists(installed.storage().transactionFile()));
-		assertEquals(UpdateTransaction.Phase.PREPARING, new UpdateJournal(installed.storage()).read().phase());
-	}
-
-	@Test
 	void aTornPartialRecordIsIgnored() throws Exception {
 		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.LIVE_APPLIED);
 		fixture.appendRaw("{\"schemaVersion\":1,\"transac");
-		assertEquals(UpdateTransaction.Phase.PREPARING, fixture.cursor().phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, fixture.cursor().phase());
 		assertStillRecovers(fixture);
 	}
 
@@ -202,17 +164,17 @@ class TransactionTest {
 				+ "\",\"phase\":\"LIVE_APPLIED\",\"pad\":\"").getBytes(StandardCharsets.UTF_8);
 		byte[] truncatedEuro = {(byte) 0xE2, (byte) 0x82};
 		fixture.appendBytes(fragment, truncatedEuro);
-		assertEquals(UpdateTransaction.Phase.PREPARING, fixture.cursor().phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, fixture.cursor().phase());
 		assertStillRecovers(fixture);
 	}
 
 	@Test
 	void aCompleteRecordWithoutItsTrailingNewlineIsReadAndItsNewlineRestored() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.LIVE_APPLIED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.JOURNALED);
 		fixture.appendRaw(
 				"\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId()
-						+ "\",\"phase\":\"LIVE_APPLIED\"}");
-		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, fixture.cursor().phase());
+						+ "\",\"phase\":\"PREPARING\",\"committed\":true}");
+		assertEquals(UpdateTransaction.Phase.LANDING, fixture.cursor().phase());
 		assertTrue(Files.readString(fixture.journal(), StandardCharsets.UTF_8).endsWith("\n"));
 		assertStillRecovers(fixture);
 	}
@@ -254,15 +216,19 @@ class TransactionTest {
 	}
 
 	@Test
-	void aDocumentWithoutRecordsReadsAsThePlannedPhase() throws Exception {
+	void aJournalAnOlderBuildNeverStartedIsDroppedWithoutWritingAnything() throws Exception {
 		Installed installed = install();
-		new UpdateJournal(installed.storage())
-				.write(UpdateTestFixtures.createTransaction(installed.storage(), installed.plan(), installed.target()));
+		new UpdateJournal(installed.storage()).write(
+				UpdateTestFixtures.createTransaction(installed.storage(), installed.plan(), installed.target()),
+				UpdateTransaction.Phase.PLANNED);
 		UpdateJournal.Cursor cursor = new UpdateJournal(installed.storage()).read();
 		assertNotNull(cursor);
-		assertEquals(UpdateTransaction.Phase.PLANNED, cursor.phase());
 		assertFalse(cursor.started());
-		assertFalse(cursor.published());
+		assertInstanceOf(
+				UpdateCommit.Idle.class,
+				UpdateTestFixtures.commits(installed.storage()).run(new UpdateCommit.Recover()));
+		assertFalse(Files.exists(installed.storage().transactionFile()));
+		assertFalse(Files.exists(installed.storage().activePath(SEALED_MOD)));
 	}
 
 	@Test
@@ -271,7 +237,7 @@ class TransactionTest {
 		UpdateTransaction transaction = UpdateTestFixtures
 				.createTransaction(installed.storage(), installed.plan(), installed.target());
 		transaction.schemaVersion = 1;
-		new UpdateJournal(installed.storage()).write(transaction);
+		new UpdateJournal(installed.storage()).write(transaction, UpdateTransaction.Phase.PREPARING);
 		assertNull(new UpdateJournal(installed.storage()).read());
 		assertSetAside(installed.storage().transactionFile());
 		assertInstanceOf(
@@ -306,7 +272,7 @@ class TransactionTest {
 	@Test
 	void anObserverReadsTheSamePhasesButNeverSetsACorruptJournalAside() throws Exception {
 		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.COMMITTED);
-		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(fixture.storage()).observe().phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, new UpdateJournal(fixture.storage()).observe().phase());
 		Files.writeString(fixture.journal(), "{not json", StandardCharsets.UTF_8);
 		assertThrows(IOException.class, () -> new UpdateJournal(fixture.storage()).observe());
 		assertTrue(Files.exists(fixture.journal()));
@@ -443,7 +409,7 @@ class TransactionTest {
 	private void assertStillRecovers(Fixture fixture) throws Exception {
 		assertInstanceOf(
 				UpdateCommit.Applied.class,
-				UpdateTestFixtures.commits(fixture.storage()).run(new UpdateCommit.Recover(null)));
+				UpdateTestFixtures.commits(fixture.storage()).run(new UpdateCommit.Recover()));
 		assertFalse(Files.exists(fixture.journal()));
 	}
 
@@ -475,8 +441,9 @@ class TransactionTest {
 	@Test
 	void aCurrentSchemaJournalWithAWrongDigestIsSetAside() throws Exception {
 		SealFixture fixture = sealFixture();
-		new UpdateJournal(fixture.storage)
-				.write(UpdateTestFixtures.createTransaction(fixture.storage, fixture.plan, fixture.target));
+		new UpdateJournal(fixture.storage).write(
+				UpdateTestFixtures.createTransaction(fixture.storage, fixture.plan, fixture.target),
+				UpdateTransaction.Phase.PREPARING);
 		Path journal = fixture.storage.transactionFile();
 		String text = Files.readString(journal, StandardCharsets.UTF_8);
 		String wrong = text
@@ -583,8 +550,8 @@ class TransactionTest {
 		transaction.plan = UpdateTestFixtures.plan(
 				plan.modpackId(), plan.packTarget(), plan.operations(), plan.files(), plan.restartReasons(), List.of(),
 				List.of(), List.of(), plan.generatedCopies(), plan.consequences());
-		new UpdateJournal(fixture.storage).write(transaction);
-		UpdateCommit.Outcome outcome = UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null));
+		new UpdateJournal(fixture.storage).write(transaction, UpdateTransaction.Phase.PREPARING);
+		UpdateCommit.Outcome outcome = UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover());
 		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 		assertEquals(fixture.modContent, Files.readString(fixture.storage.activePath(MOD), StandardCharsets.UTF_8));
 		assertEquals(
@@ -594,19 +561,19 @@ class TransactionTest {
 	}
 
 	@Test
-	void anOperationPathThatEscapesConfinementIsStillRefused() throws Exception {
+	void aJournalWhoseOperationPathEscapesConfinementIsSetAside() throws Exception {
 		MutationFixture fixture = mutationFixture();
 		UpdatePlan mutated = fixture.planWithOperation(
 				PlanRows.operation(
 						Root.PROJECTION, "../escape.jar", OperationType.INSTALL_OBJECT, fixture.modHash,
 						fixture.modContent.length(), null));
-		new UpdateJournal(fixture.storage)
-				.write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
-		assertThrows(
-				IOException.class,
-				() -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
+		new UpdateJournal(fixture.storage).write(
+				UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target),
+				UpdateTransaction.Phase.PREPARING);
+		assertInstanceOf(
+				UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover()));
 		assertFalse(Files.exists(fixture.storage.gameDirectory().getParent().resolve("escape.jar")));
-		assertTrue(Files.exists(fixture.storage.transactionFile()));
+		assertSetAside(fixture.storage.transactionFile());
 	}
 
 	@Test
@@ -615,11 +582,11 @@ class TransactionTest {
 		UpdatePlan mutated = fixture.planWithOperation(
 				PlanRows.operation(
 						Root.PROJECTION, "mods/missing.jar", OperationType.INSTALL_OBJECT, "0".repeat(40), 1, null));
-		new UpdateJournal(fixture.storage)
-				.write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
+		new UpdateJournal(fixture.storage).write(
+				UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target),
+				UpdateTransaction.Phase.PREPARING);
 		IOException refused = assertThrows(
-				IOException.class,
-				() -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
+				IOException.class, () -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover()));
 		assertTrue(
 				refused.getMessage().contains("CAS object")
 						|| refused.getMessage().contains("Invalid update transaction"),
@@ -641,11 +608,11 @@ class TransactionTest {
 				List.of(PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.DELETE, null, -1, null)), withoutConfig,
 				plan.restartReasons(), PlanRows.preservations(plan), PlanRows.baselineCaptures(plan), plan.conflicts(),
 				plan.generatedCopies(), plan.consequences());
-		new UpdateJournal(fixture.storage)
-				.write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
+		new UpdateJournal(fixture.storage).write(
+				UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target),
+				UpdateTransaction.Phase.PREPARING);
 		IOException refused = assertThrows(
-				IOException.class,
-				() -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
+				IOException.class, () -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover()));
 		assertTrue(refused.getMessage().contains("Delete operation has no baseline"), refused.getMessage());
 		assertTrue(Files.exists(fixture.storage.transactionFile()));
 	}
@@ -720,8 +687,7 @@ class TransactionTest {
 		void validate() throws IOException {
 			try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 				UpdateTransactionValidator validator = new UpdateTransactionValidator(storage);
-				UpdateJournal.Cursor cursor = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
-				validator.validate(transaction, validator.mutableInputDrift(transaction, cursor, cache), cache, null);
+				validator.validate(transaction, validator.mutableInputDrift(transaction), cache, null);
 			}
 		}
 	}

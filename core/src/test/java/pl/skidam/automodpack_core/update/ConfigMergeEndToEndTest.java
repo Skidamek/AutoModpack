@@ -370,7 +370,7 @@ class ConfigMergeEndToEndTest {
 				new PlannedAgainst(
 						observed.planInputs(),
 						observed.installed() == null ? null : observed.installed().ownershipLedger,
-						observed.pending().transactionId()));
+						observed.owed().transactionId()));
 		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
 		commits.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(tx, target), null)).requireApplied();
 	}
@@ -389,8 +389,8 @@ class ConfigMergeEndToEndTest {
 		ModpackJsons.ModpackContentFields installed = observed.installed();
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
 		UpdateTransaction tx = UpdateTransaction.createRemoval(
-				plan, ClientPlatform.LINUX, prior, storage.overlayDigest(installed.modpackId), new PlannedAgainst(
-						observed.planInputs(), installed.ownershipLedger, observed.pending().transactionId()));
+				plan, ClientPlatform.LINUX, prior, storage.overlayDigest(installed.modpackId),
+				new PlannedAgainst(observed.planInputs(), installed.ownershipLedger, observed.owed().transactionId()));
 		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
 		new UpdateCommit(storage).gameRunning(gameRunning)
 				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(tx), null))

@@ -63,7 +63,8 @@ class PriorGameDirTest {
 
 	private void snapshot(Kind kind, String transactionId, TrackedFile... files) {
 		InstanceTree tree = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(files));
-		timeline.add(new Snapshot(timeline.size() + 1, kind, "", transactionId, Instant.EPOCH, tree));
+		timeline.add(
+				new Snapshot(timeline.size() + 1, kind, "", transactionId, Instant.EPOCH, tree, false, null, Map.of()));
 	}
 
 	private static TrackedFile game(String sha1) {

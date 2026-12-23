@@ -67,35 +67,30 @@ public final class ProjectionOwnership {
 	 * because the restored tree is not the head the next join would sync to.
 	 */
 	boolean reconcileActiveClaim(InstanceTree target) throws IOException {
-		return reconcileActiveClaim(target, false);
-	}
-
-	boolean reconcileActiveClaim(InstanceTree target, boolean clearPending) throws IOException {
 		InstanceTree.LiveIdentity identity = target.identity();
 		ActiveState current = storage.activeState();
 		String modpackId = identity.activeModpackId();
-		if (modpackId.isEmpty()) return clearActivePointer(current, clearPending);
+		if (modpackId.isEmpty()) return clearActivePointer(current);
 		if (!generations.hasLocalState(modpackId)) {
 			LOGGER.info(
 					"Timeline restore names {} but this client no longer claims it; clearing the active pointer",
 					modpackId);
-			return clearActivePointer(current, clearPending);
+			return clearActivePointer(current);
 		}
 		PackDocument document = snapshotDocument(modpackId, identity.contentToken());
 		if (document == null) {
 			LOGGER.warn(
 					"Timeline restore cannot rebuild the {} generation {}; clearing the active pointer so it cannot describe another tree",
 					modpackId, identity.contentToken());
-			return clearActivePointer(current, clearPending);
+			return clearActivePointer(current);
 		}
 		SelectionIntent applied = appliedSelection(identity, modpackId);
 		if (current != null && modpackId.equals(current.modpackId())
 				&& document.contentToken().equals(current.contentToken()) && current.detached()
 				&& current.selection() != null && current.selection().equals(applied)) {
-			if (clearPending) storage.clearPendingInstall();
+			storage.clearPendingInstall();
 			return false;
 		}
-		unprotectProjection();
 		InstanceTree.TrackedFile bundle = target
 				.file(UpdatePlan.Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath());
 		ActivePointer pointer = new ActivePointer(
@@ -105,18 +100,16 @@ public final class ProjectionOwnership {
 								ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
 				ActivePointer.Detachment.DETACHED);
 		new ClientGenerationCatalog(storage).record(document);
-		if (clearPending) storage.writeActiveStateClearingPending(pointer);
-		else storage.writeActiveState(pointer);
+		storage.writeActiveStateClearingPending(pointer);
 		return true;
 	}
 
-	private boolean clearActivePointer(ActiveState current, boolean clearPending) throws IOException {
+	private boolean clearActivePointer(ActiveState current) throws IOException {
 		if (current == null) {
-			if (clearPending) storage.clearPendingInstall();
+			storage.clearPendingInstall();
 			return false;
 		}
-		if (clearPending) storage.clearActiveStateClearingPending();
-		else storage.clearActiveState();
+		storage.clearActiveStateClearingPending();
 		return true;
 	}
 
@@ -163,7 +156,8 @@ public final class ProjectionOwnership {
 
 	private void declareDetachedLocked(String modpackId) throws IOException {
 		boolean wasDetached = storage.isDetached(modpackId);
-		unprotectProjection();
+		// Landing the owed files ends with reconcile, which frees the finished projection instead of the one about to go.
+		if (!UpdateCommit.transactionPending(storage)) unprotectProjection();
 		storage.setDetached(modpackId, true);
 		if (!wasDetached) {
 			LOGGER.info(

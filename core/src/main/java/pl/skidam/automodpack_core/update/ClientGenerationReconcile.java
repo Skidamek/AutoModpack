@@ -50,7 +50,14 @@ public final class ClientGenerationReconcile {
 		Objects.requireNonNull(observed, "observed");
 		FileCache cache = storage.identity().files;
 		ModpackJsons.ModpackContentFields installed = observed.installed();
-		if (installed == null || installed.list == null) return observed;
+		// The quick sync verdict observes no overlay and captures nothing; every plan captures before it reads rows.
+		boolean capture = observed.installedOverlay() != null;
+		if (capture) InGameSession.captureOwed(storage, observed.owed());
+		if (installed == null || installed.list == null) {
+			if (observed.target() == null || !capture) return observed;
+			ClientOverlaySnapshot overlay = storage.overlaySnapshot(observed.target().modpackId);
+			return observed.toBuilder().overlays(overlay, overlay).build();
+		}
 
 		Map<FileKey, FileState> files = new LinkedHashMap<>(observed.files());
 		boolean samePackTarget = observed.target() != null && observed.target().modpackId.equals(installed.modpackId);
@@ -59,8 +66,6 @@ public final class ClientGenerationReconcile {
 				: Map.of();
 		boolean[] snapshotted = {false};
 		int repairs = 0;
-		// The quick sync verdict observes no overlay and captures nothing; every plan captures before it reads rows.
-		boolean capture = observed.installedOverlay() != null;
 		if (capture) OverlayCapture.settleLegacyBases(storage);
 		SessionWrites session = capture ? storage.sessionWrites() : SessionWrites.NONE;
 		OverlayCapture captures = new OverlayCapture(storage);
@@ -73,7 +78,7 @@ public final class ClientGenerationReconcile {
 			FileState live = files.get(liveKey);
 			if (!item.editable) {
 				if (resetDriftedServerFile(
-						storage, cache, observed.pending(), installed, targetItems, item, live, snapshotted)) {
+						storage, cache, observed.owed(), installed, targetItems, item, live, snapshotted)) {
 					files.put(liveKey, new FileState(item.sha1, item.size, true));
 					repairs++;
 				}
@@ -83,11 +88,9 @@ public final class ClientGenerationReconcile {
 			captured.add(PathFold.key(relative));
 			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED
 					: new FileState(live.sha1(), live.size(), true);
-			if (observed.pending().isOwedGamePath(relative)
-					|| observed.pending().matchesPendingGameState(relative, state)) {
-				continue;
-			}
-			SessionWrites.Entry written = session.get(relative);
+			// Whatever the game wrote over an owed file is captured already; its final state is what the owed change made it.
+			SessionWrites.Entry written = observed.owed().row(Root.GAME_DIR, relative) == null ? session.get(relative)
+					: null;
 			if (written != null && !written.holds(state)) {
 				if (written.hasBase()) {
 					captures.record(written.pack(), relative, written.baseSha1(), written.baseSize(), state, false);
@@ -98,7 +101,10 @@ public final class ClientGenerationReconcile {
 		}
 		// A session write the installed generation no longer ships as editable still came from the launched game.
 		for (SessionWrites.Entry written : session.entries().values()) {
-			if (!written.hasBase() || captured.contains(PathFold.key(written.path()))) continue;
+			if (!written.hasBase() || captured.contains(PathFold.key(written.path()))
+					|| observed.owed().row(Root.GAME_DIR, written.path()) != null) {
+				continue;
+			}
 			FileState live = files.get(new FileKey(Root.GAME_DIR, written.path()));
 			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED : live;
 			if (!written.holds(state)) {
@@ -131,7 +137,7 @@ public final class ClientGenerationReconcile {
 	private static boolean resetDriftedServerFile(
 			ClientStorage storage,
 			FileCache cache,
-			PendingUpdateView pending,
+			OwedFiles owed,
 			ModpackJsons.ModpackContentFields activeTarget,
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems,
 			ModpackJsons.ModpackContentFields.ModpackContentItem item,
@@ -147,7 +153,7 @@ public final class ClientGenerationReconcile {
 		if (live == null || !live.regularFile() || !HashUtils.isSha1(live.sha1())) return false;
 		long size = live.size();
 		if (size == item.size && item.sha1.equalsIgnoreCase(live.sha1())) return false;
-		if (pending.matchesPendingGameState(relative, live)) return false;
+		if (owed.row(Root.GAME_DIR, relative) != null) return false;
 		Path object = storage.objectFile(item.sha1);
 		if (!FileIntegrity.matchesNamed(object, item.size, item.sha1, cache)) {
 			LOGGER.warn("Pack version is unavailable locally; keeping the drifted file in place: {}", item.file);

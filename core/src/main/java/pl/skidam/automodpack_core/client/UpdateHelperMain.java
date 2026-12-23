@@ -25,7 +25,6 @@ import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
 import pl.skidam.automodpack_core.update.UpdateCommit;
-import pl.skidam.automodpack_core.update.UpdateTransaction;
 
 public final class UpdateHelperMain {
 	private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -142,13 +141,13 @@ public final class UpdateHelperMain {
 		long backoff = UpdateRecovery.INITIAL_BACKOFF_MILLIS;
 		for (int attempt = 1;; attempt++) {
 			boolean selfUpdateRecovered = recoverSelfUpdate(gameDirectory, dataLocation);
-			UpdateCommit.Outcome outcome = commits.run(new UpdateCommit.Recover(null));
+			UpdateCommit.Outcome outcome = commits.run(new UpdateCommit.Recover());
 			boolean done = outcome.settled();
 			if (done && selfUpdateRecovered) {
 				log("Pending update transaction recovered on attempt " + attempt);
 				return false;
 			}
-			if (!done && outcome instanceof UpdateCommit.Blocked blocked) {
+			if (!done && outcome instanceof UpdateCommit.Deferred blocked) {
 				log(
 						"Update recovery attempt " + attempt + " failed: status " + outcome.status() + ", operation "
 								+ blocked.operation() + ", blocked path " + blocked.blockedPath() + ", message "
@@ -158,8 +157,7 @@ public final class UpdateHelperMain {
 						"Update transaction recovered on attempt " + attempt
 								+ ", but the self-update swap is still pending");
 			}
-			if (outcome.status() == UpdateTransaction.Status.REPLAN_REQUIRED
-					|| attempt >= UpdateRecovery.MAX_ATTEMPTS) {
+			if (attempt >= UpdateRecovery.MAX_ATTEMPTS) {
 				log("Update helper gave up; the transaction stays pending and the next game launch will retry it");
 				return true;
 			}

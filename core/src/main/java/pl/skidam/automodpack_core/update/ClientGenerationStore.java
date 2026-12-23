@@ -140,9 +140,9 @@ public final class ClientGenerationStore {
 	}
 
 	/**
-	 * Every game-directory path of its own generation an update not yet committed plans to hold: the active state still
-	 * names the generation before it, and a deferred journal keeps only the operations still owed, so its whole final
-	 * state is what says which files it may already have put here. The journal is read without setting anything aside,
+	 * Every game-directory path of its own generation the pending update holds, whose state an older version may not have
+	 * committed yet, and every one it still has to write: until then the disk holds what an earlier pack left there. The
+	 * journal is read without setting anything aside,
 	 * since recovery owns it; one that cannot be read leaves out, with a warning, every path any mirrored pack ships.
 	 */
 	private void addPendingPaths(PackOwnedFiles.Builder owned, ActiveState activeState) throws IOException {
@@ -155,7 +155,8 @@ public final class ClientGenerationStore {
 					: shippedPaths(OwnershipLedger.fromFields(pending.ownershipLedger));
 			for (UpdatePlan.FileEdit row : pending.plan().files()) {
 				String path = LogicalPath.normalize(row.relativePath());
-				if (row.root() == UpdatePlan.Root.GAME_DIR && row.after() != null && ships.contains(path)) {
+				if (row.root() == UpdatePlan.Root.GAME_DIR
+						&& (row.after() != null && ships.contains(path) || row.hasWork() && !row.landed())) {
 					planned.add(path);
 				}
 			}

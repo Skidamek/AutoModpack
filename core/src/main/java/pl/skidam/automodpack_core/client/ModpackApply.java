@@ -62,6 +62,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.OwedFiles;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.StateHistory;
@@ -99,6 +100,7 @@ public final class ModpackApply implements AutoCloseable {
 			InstallKind installKind,
 			Set<UpdatePlan.RestartReason> restartReasons,
 			boolean touchedStandardEarlyServiceMod,
+			Set<String> changedPaths,
 			Set<String> handledPaths,
 			Set<String> newGroups) {}
 
@@ -158,12 +160,6 @@ public final class ModpackApply implements AutoCloseable {
 		ModpackJsons.ModpackContentFields installed() {
 			if (restore != null) return null;
 			return update != null ? update.installed() : removal.installed();
-		}
-
-		/** The pending transaction this plan was made on top of, or null. */
-		String supersedes() {
-			if (restore != null) return null;
-			return (update != null ? update.plannedAgainst() : removal.plannedAgainst()).supersedes();
 		}
 
 		SelectedModpackTarget target() {
@@ -554,19 +550,25 @@ public final class ModpackApply implements AutoCloseable {
 			storage.selections().remove(plan.removal.installed().modpackId);
 		}
 		if (Environment.isPrelaunching()) preloadProgress.stage("Applying updates...");
-		UpdateCommit.Applied applied = new UpdateCommit(storage).beforeProjection(beforeProjection)
-				.run(new UpdateCommit.Fresh(() -> build(plan), plan.supersedes(), cause -> rebuild(plan, cause)))
-				.requireApplied();
-		// The transaction is committed and its journal retired, so these are bookkeeping tails: a failure must warn,
-		// not invert a durable commit into a reported failure.
+		// What an unfinished earlier change wrote is not in the running game either, so it still counts for the restart.
+		Set<String> changedPaths = new LinkedHashSet<>(OwedFiles.observe(storage).changedPaths());
+		UpdateCommit.Outcome outcome = new UpdateCommit(storage).beforeProjection(beforeProjection)
+				.run(new UpdateCommit.Fresh(() -> build(plan), cause -> rebuild(plan, cause)));
+		UpdateCommit.Deferred deferred = outcome instanceof UpdateCommit.Deferred waiting ? waiting : null;
+		UpdateCommit.Applied applied = deferred == null ? outcome.requireApplied() : null;
+		// The change counts as done, even while files of it wait for a restart, so these are bookkeeping tails: a failure
+		// must warn, not invert a durable commit into a reported failure.
 		if (plan.update != null) recordConnection(plan.target.manifest().modpackId());
 		// Going back stores nothing new, so there is nothing to make room for.
 		if (plan.restore == null) prune();
 		if (plan.update != null) recordUpdate(plan, newGroups);
 		LaunchApplyState.recordStandardModsFingerprint(storage);
+		if (deferred != null) throw deferred.exception();
+		UpdatePlan landed = applied.transaction().plan();
+		changedPaths.addAll(landed.changedPaths());
 		return new Applied(
-				plan.changelogs, plan.installKind, applied.transaction().plan().restartReasons(),
-				plan.touchedStandardEarlyServiceMod, applied.handledPaths(), newGroups);
+				plan.changelogs, plan.installKind, landed.restartReasons(), plan.touchedStandardEarlyServiceMod,
+				changedPaths, applied.handledPaths(), newGroups);
 	}
 
 	private UpdateCommit.Built build(Prepared plan) throws IOException {

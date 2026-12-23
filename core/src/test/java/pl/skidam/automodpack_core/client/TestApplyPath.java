@@ -61,7 +61,7 @@ final class TestApplyPath {
 			FileCache cache,
 			ModFileCache modCache) throws Exception {
 		ApplyPlan.PreparedPlan prepared = plan(storage, target, mods, loader, loaderType, cache, modCache, false);
-		return UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
+		return new ApplyPlan(storage, loader, loaderType, null).transaction(prepared, target, null).transaction();
 	}
 
 	static UpdateTransaction removalTransaction(

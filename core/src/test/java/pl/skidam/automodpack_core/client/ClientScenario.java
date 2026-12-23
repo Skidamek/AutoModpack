@@ -1,8 +1,10 @@
 package pl.skidam.automodpack_core.client;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,19 +14,22 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
-import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.HeldFiles;
+import pl.skidam.automodpack_core.update.InGameSession;
+import pl.skidam.automodpack_core.update.OfflineRepair;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
@@ -41,6 +46,7 @@ final class ClientScenario {
 	final ModpackLoaderService loader;
 	private final Map<String, SelectedModpackTarget> targets = new LinkedHashMap<>();
 	private boolean gameRunning;
+	private Predicate<Path> held;
 
 	private ClientScenario(Path root, ClientStorage storage, ModpackLoaderService loader) {
 		this.root = root;
@@ -92,32 +98,53 @@ final class ClientScenario {
 
 	/** Goes back to timeline snapshot {@code seq}. */
 	ClientScenario restore(long seq) throws Exception {
-		commit(
-				new UpdateCommit.Fresh(
-						() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq)), null));
+		commit(new UpdateCommit.Fresh(() -> restoring(seq), cause -> restoring(seq)));
 		return this;
+	}
+
+	private UpdateCommit.Built restoring(long seq) throws IOException {
+		return UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq));
 	}
 
 	private void removeOrDeactivate(boolean remove) throws Exception {
 		UpdateTransaction transaction;
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			ApplyPlan.Removal prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
-			String modpackId = prepared.installed().modpackId;
+			String modpackId = storage.activePointer().modpackId();
+			transaction = TestApplyPath.removalTransaction(storage, loader, "fabric", cache, remove);
 			if (remove) storage.selections().remove(modpackId);
-			transaction = remove
-					? UpdateTransaction.createRemoval(
-							prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
-							storage.overlayDigest(modpackId), prepared.plannedAgainst())
-					: UpdateTransaction.createDeactivation(
-							prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
-							storage.overlayDigest(modpackId), prepared.plannedAgainst());
 		}
 		commit(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 	}
 
 	private void commit(UpdateCommit.Fresh work) throws Exception {
-		UpdateCommit.Outcome outcome = new UpdateCommit(storage).gameRunning(gameRunning).run(work);
+		UpdateCommit engine = held == null ? new UpdateCommit(storage) : HeldFiles.inGame(storage, held);
+		UpdateCommit.Outcome outcome = engine.gameRunning(gameRunning).run(work);
+		if (held != null && outcome instanceof UpdateCommit.Deferred) return;
 		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
+	}
+
+	/** Starts a game that keeps every file {@code held} accepts open until {@link #restart}, so changes to those wait. */
+	ClientScenario playing(Predicate<Path> held) {
+		this.held = held;
+		return gameRunning(true);
+	}
+
+	/** Closes the game and starts it again up to where the mods load, which finishes every waiting change. */
+	ClientScenario restart() throws Exception {
+		held = null;
+		gameRunning(false);
+		InGameSession.settle(storage);
+		new UpdateCommit(storage).run(new UpdateCommit.Recover());
+		assertFalse(Files.exists(storage.transactionFile()), "a restart finishes every waiting change");
+		InGameSession.settle(storage);
+		StateHistory.recordModsFolder(storage);
+		return this;
+	}
+
+	OfflineRepair.Receipt repair() throws Exception {
+		SelectedModpackTarget active = new ClientGenerationStore(storage).readActiveTarget().orElseThrow();
+		OfflineRepair repair = HeldFiles.repair(storage, held == null ? path -> false : held);
+		return repair.apply(repair.inspect(new OfflineRepair.Request(active, Set.of(), null, Set.of())));
 	}
 
 	/** Whether the next commits run in a game process that keeps what it loaded at launch. */
@@ -136,6 +163,12 @@ final class ClientScenario {
 	ClientScenario delete(String path) throws Exception {
 		Files.delete(storage.gamePath(path));
 		return this;
+	}
+
+	/** The logical path of a file, the same in the game directory and in the active pack. */
+	String logical(Path file) {
+		Path root = file.startsWith(storage.activeDirectory()) ? storage.activeDirectory() : storage.gameDirectory();
+		return root.relativize(file).toString().replace('\\', '/');
 	}
 
 	String read(String path) throws Exception {

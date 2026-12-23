@@ -266,7 +266,7 @@ class LaunchSyncTest {
 			if (expectedType != null) {
 				ModpackApply.Applied applied = new ModpackApply.Applied(
 						new Changelogs(), decision.prepared().installKind(),
-						decision.prepared().plan().restartReasons(), false, Set.of(), Set.of());
+						decision.prepared().plan().restartReasons(), false, Set.of(), Set.of(), Set.of());
 				assertEquals(expectedType, updater.launchRestartPlan(applied).type(), "restart type");
 			}
 		}
@@ -282,7 +282,7 @@ class LaunchSyncTest {
 				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
 			ModpackApply.Applied applied = new ModpackApply.Applied(
 					new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION),
-					false, Set.of(), Set.of());
+					false, Set.of(), Set.of(), Set.of());
 			ApplyPolicy.RestartPlan restart = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, restart.demand());
 			assertEquals(ApplyPolicy.RestartGuard.FAILED, restart.guard());

@@ -455,7 +455,7 @@ public final class ModpackSync {
 		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE
 				&& observed.projectionChanged();
 		boolean needsWork = projectionChanged || identityChanged;
-		boolean silent = ApplyPolicy.silentCorrection(needsWork, filesChanged, observed.pending().pending() != null);
+		boolean silent = ApplyPolicy.silentCorrection(needsWork, filesChanged, observed.owed().transactionId() != null);
 		return new Verdict(needsWork, false, false, silent);
 	}
 }

@@ -7,10 +7,10 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
@@ -55,8 +55,9 @@ public record ExistingMods(boolean keepExisting, Set<String> archived) {
 	/** Direct regular files currently visible in the loader's standard mods directory, excluding this jar, pinned mods, and files an installed pack owns. */
 	public static Set<String> scan(ClientStorage storage) throws IOException {
 		Path modsDirectory = storage.modsDirectory();
-		if (Files.notExists(modsDirectory, LinkOption.NOFOLLOW_LINKS)) return Set.of();
-		FileTrees.requirePlayerDirectory(modsDirectory, "Loader-visible mods directory");
+		if (Files.exists(modsDirectory, LinkOption.NOFOLLOW_LINKS)) {
+			FileTrees.requirePlayerDirectory(modsDirectory, "Loader-visible mods directory");
+		}
 		Environment environment = Environment.installed();
 		Path thisModJar = environment == null ? null : environment.thisModJar();
 		Path loadedMod = thisModJar == null ? null : thisModJar.toAbsolutePath().normalize();
@@ -67,21 +68,17 @@ public record ExistingMods(boolean keepExisting, Set<String> archived) {
 		Set<String> listedPins = PinnedMods.index(currentConfig == null ? List.of() : currentConfig.pinnedModIds);
 		FileCache cache = storage.identity().files;
 		ModFileCache modCache = storage.identity().mods;
-		try (Stream<Path> stream = Files.list(modsDirectory)) {
-			for (Path path : stream.toList()) {
-				if (FileTrees.isRedirectingLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-					continue;
-				}
-				Path normalized = path.toAbsolutePath().normalize();
-				if (loadedMod != null && normalized.equals(loadedMod)) continue;
-				if (!listedPins.isEmpty()) {
-					JarFacts inspected = modCache.getModOrNull(normalized, cache);
-					if (inspected != null && PinnedMods.matches(listedPins, inspected.ids())) continue;
-				}
-				String relative = LogicalPath.normalize(storage.gameDirectory().relativize(normalized).toString());
-				if (ownedBy(installedLedger, relative, normalized, cache)) continue;
-				observed.add(relative);
+		for (Map.Entry<String, Path> child : OwedFiles.observe(storage).modsFolder().entrySet()) {
+			Path path = child.getValue();
+			if (FileTrees.isRedirectingLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+			Path normalized = path.toAbsolutePath().normalize();
+			if (loadedMod != null && normalized.equals(loadedMod)) continue;
+			if (!listedPins.isEmpty()) {
+				JarFacts inspected = modCache.getModOrNull(normalized, cache);
+				if (inspected != null && PinnedMods.matches(listedPins, inspected.ids())) continue;
 			}
+			if (ownedBy(installedLedger, child.getKey(), normalized, cache)) continue;
+			observed.add(child.getKey());
 		}
 		return Collections.unmodifiableSortedSet(observed);
 	}

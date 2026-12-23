@@ -18,6 +18,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,7 +26,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -54,7 +54,6 @@ public final class InstanceTree {
 	static final Comparator<TrackedFile> FILE_ORDER = Comparator.comparing((TrackedFile file) -> file.root().ordinal())
 			.thenComparing(TrackedFile::overlayPackId)
 			.thenComparing(TrackedFile::path);
-	private static final String MODS_FOLDER = ModpackPathPolicy.MODS_ROOT + "/";
 	private static final Comparator<Tombstone> TOMBSTONE_ORDER = Comparator.comparing(Tombstone::modpackId);
 
 	/**
@@ -354,116 +353,104 @@ public final class InstanceTree {
 
 	/** A jar straight in the mods folder, which is what every loader runs next to the pack's own. */
 	static boolean inModsFolder(TrackedFile file) {
-		return file.root() == Root.GAME_DIR && file.path().startsWith(MODS_FOLDER)
-				&& file.path().indexOf('/', MODS_FOLDER.length()) < 0 && JarUtils.hasJarExtension(file.path());
+		return file.root() == Root.GAME_DIR && OwedFiles.inModsFolder(file.path())
+				&& JarUtils.hasJarExtension(file.path());
 	}
 
-	/** Every mod in the mods folder as it is now, but AutoModpack: it updates itself and no snapshot may bring an old one back. */
+	/** Every mod in the mods folder once the owed files are written, but AutoModpack: it updates itself and no snapshot may bring an old one back. */
 	static List<TrackedFile> observeModsFolder(ClientStorage storage) throws IOException {
+		return observeModsFolder(storage, OwedFiles.observe(storage));
+	}
+
+	private static List<TrackedFile> observeModsFolder(ClientStorage storage, OwedFiles owed) throws IOException {
 		FileCache cache = storage.identity().files;
 		ModFileCache mods = storage.identity().mods;
 		List<TrackedFile> files = new ArrayList<>();
-		FileCache.listRegularFiles(storage.modsDirectory(), (path, snapshot) -> {
-			if (!JarUtils.hasJarExtension(path) || isRunningModJar(path)) return;
-			// A backslash is a legal Linux name character no logical path can hold.
-			if (path.getFileName().toString().indexOf('\\') >= 0) return;
-			String hash = cache.getOrComputeHashEditable(path, snapshot);
-			if (ModpackPathPolicy.isSelfMod(mods.inspect(path, hash, cache).ids())) return;
-			String logical = MODS_FOLDER + path.getFileName();
-			files.add(new TrackedFile(Root.GAME_DIR, "", logical, HashUtils.normalizeSha1(hash), snapshot.size()));
-		});
+		for (Map.Entry<String, Path> child : owed.modsFolder().entrySet()) {
+			String path = child.getKey();
+			if (!JarUtils.hasJarExtension(path) || isRunningModJar(storage.gamePath(path))) continue;
+			TrackedFile file = observeFile(storage, owed, new Key(Root.GAME_DIR, "", path), false);
+			if (file == null) continue;
+			if (!ModpackPathPolicy.isSelfMod(mods.inspect(child.getValue(), file.sha1(), cache).ids())) files.add(file);
+		}
 		return files;
 	}
 
 	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths) throws IOException {
-		return observe(storage, extraPaths, null);
+		return observe(storage, extraPaths, false);
 	}
 
-	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths, UpdatePlan published) throws IOException {
+	/**
+	 * The instance once the owed files are written. With {@code asDrifted}, an owed file somebody wrote to since it was
+	 * planned is recorded as it is on the disk instead, so the timeline keeps bytes the landing writes over.
+	 */
+	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths, boolean asDrifted) throws IOException {
 		FileCache cache = storage.identity().files;
-		LiveIdentity identity = observeIdentity(storage);
+		OwedFiles owed = OwedFiles.observe(storage);
+		LiveIdentity identity = observeIdentity(storage, owed);
 		Set<Key> paths = new TreeSet<>(Key.ORDER);
 		paths.addAll(extraPaths);
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		Set<Key> recorded = journal.entries().isEmpty() ? Set.of() : journal.head().tree().keys();
 		paths.addAll(recorded);
-		Map<String, UpdatePlan.FileEdit> publishedProjection = new HashMap<>();
-		Map<Key, UpdatePlan.FileEdit> publishedLiveInstalls = new HashMap<>();
-		if (published != null) {
-			for (UpdatePlan.FileEdit file : published.files()) {
-				if (file.root() == Root.PROJECTION) {
-					publishedProjection.put(LogicalPath.normalize(file.relativePath()), file);
-				} else if (file.hasWork() && file.after() != null) {
-					publishedLiveInstalls
-							.put(new Key(file.root(), "", LogicalPath.normalize(file.relativePath())), file);
-				}
-			}
+		Set<Key> written = new HashSet<>();
+		for (UpdatePlan.FileEdit row : owed.rows()) {
+			Key key = new Key(row.root(), "", LogicalPath.normalize(row.relativePath()));
+			paths.add(key);
+			if (row.after() != null) written.add(key);
 		}
-		// Bulk-walk active/ once when observing live projection rows so Windows avoids per-file CreateFileW opens.
-		Map<String, FileCache.StatSnapshot> activeSnapshots = null;
-		boolean needsLiveProjection = published == null
-				&& paths.stream().anyMatch(key -> key.root() == Root.PROJECTION);
-		if (needsLiveProjection) {
-			activeSnapshots = new HashMap<>();
-			Path activeDir = storage.activeDirectory();
-			if (Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
-				Map<String, FileCache.StatSnapshot> targetSnapshots = activeSnapshots;
-				FileCache.walkRegularFiles(
-						activeDir, (path, snapshot) -> targetSnapshots
-								.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
-			}
+		// Bulk-walk active/ once so Windows avoids per-file CreateFileW opens.
+		Map<String, FileCache.StatSnapshot> activeSnapshots = new HashMap<>();
+		Path activeDir = storage.activeDirectory();
+		if (paths.stream().anyMatch(key -> key.root() == Root.PROJECTION)
+				&& Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
+			FileCache.walkRegularFiles(
+					activeDir, (path, snapshot) -> activeSnapshots
+							.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
 		}
 		Map<String, Object> objectKeys = new HashMap<>();
-		List<TrackedFile> files = new ArrayList<>(observeModsFolder(storage));
-		for (TrackedFile mod : files) paths.remove(mod.key());
+		List<TrackedFile> files = new ArrayList<>();
+		for (TrackedFile mod : observeModsFolder(storage, owed)) {
+			UpdatePlan.FileEdit row = asDrifted ? owed.row(Root.GAME_DIR, mod.path()) : null;
+			if (row != null && owed.drifted(row)) continue;
+			files.add(mod);
+			paths.remove(mod.key());
+		}
 		for (Key key : paths) {
-			if (key.root() == Root.PROJECTION) {
-				UpdatePlan.FileEdit projected = publishedProjection.get(key.path());
-				if (projected != null) {
-					if (projected.after() != null) {
-						files.add(
-								new TrackedFile(
-										Root.PROJECTION, "", key.path(), projected.expectedHash(),
-										projected.expectedSize()));
-					}
-					continue;
-				}
-				if (activeSnapshots != null) {
-					FileCache.StatSnapshot snapshot = activeSnapshots.get(key.path());
-					if (snapshot == null) continue;
-					Path disk = storage.activePath(key.path());
-					if (isRunningModJar(disk)) continue;
-					String hash = cachedProjectionHash(storage, cache, disk, snapshot, objectKeys);
-					if (hash == null) hash = projectionHash(storage, cache, disk);
-					files.add(
-							new TrackedFile(
-									Root.PROJECTION, "", key.path(), HashUtils.normalizeSha1(hash), snapshot.size()));
-					continue;
-				}
-			}
-			Path disk = storage.rootedPath(key.root(), key.path());
-			if (!Files.isRegularFile(disk, LinkOption.NOFOLLOW_LINKS) || isRunningModJar(disk)) continue;
-			long size = Files.size(disk);
-			UpdatePlan.FileEdit installed = publishedLiveInstalls.get(key);
-			if (installed != null && size == installed.expectedSize()) {
+			FileCache.StatSnapshot snapshot = activeSnapshots.get(key.path());
+			if (key.root() == Root.PROJECTION && owed.row(Root.PROJECTION, key.path()) == null) {
+				if (snapshot == null) continue;
+				Path disk = storage.activePath(key.path());
+				if (isRunningModJar(disk)) continue;
+				String hash = cachedProjectionHash(storage, cache, disk, snapshot, objectKeys);
+				if (hash == null) hash = projectionHash(storage, cache, disk);
 				files.add(
 						new TrackedFile(
-								key.root(), key.overlayPackId(), key.path(),
-								HashUtils.normalizeSha1(installed.expectedHash()), size));
+								Root.PROJECTION, "", key.path(), HashUtils.normalizeSha1(hash), snapshot.size()));
 				continue;
 			}
-			String hash = key.root() == Root.PROJECTION ? projectionHash(storage, cache, disk)
-					: cache.getOrComputeHashEditable(disk);
-			files.add(
-					new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(hash), size));
+			TrackedFile file = observeFile(storage, owed, key, asDrifted);
+			if (file != null) files.add(file);
 		}
-		Set<Key> written = published == null ? Set.of()
-				: published.files()
-						.stream()
-						.filter(file -> file.after() != null)
-						.map(file -> new Key(file.root(), "", LogicalPath.normalize(file.relativePath())))
-						.collect(Collectors.toSet());
 		return of(identity, oneNamePerFile(storage, files, List.of(written, extraPaths, recorded)));
+	}
+
+	private static TrackedFile observeFile(ClientStorage storage, OwedFiles owed, Key key, boolean asDrifted)
+			throws IOException {
+		UpdatePlan.FileEdit row = owed.row(key.root(), key.path());
+		if (row != null && !(asDrifted && owed.drifted(row))) {
+			return row.after() == null ? null
+					: new TrackedFile(
+							key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(row.after().sha1()),
+							row.after().size());
+		}
+		FileCache cache = storage.identity().files;
+		Path disk = storage.rootedPath(key.root(), key.path());
+		if (!Files.isRegularFile(disk, LinkOption.NOFOLLOW_LINKS) || isRunningModJar(disk)) return null;
+		String hash = key.root() == Root.PROJECTION ? projectionHash(storage, cache, disk)
+				: cache.getOrComputeHashEditable(disk);
+		return new TrackedFile(
+				key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(hash), Files.size(disk));
 	}
 
 	/**
@@ -550,10 +537,9 @@ public final class InstanceTree {
 		return absoluteFile.toAbsolutePath().normalize().equals(environment.thisModJar().toAbsolutePath().normalize());
 	}
 
-	static LiveIdentity observeIdentity(ClientStorage storage) throws IOException {
+	private static LiveIdentity observeIdentity(ClientStorage storage, OwedFiles owed) throws IOException {
 		ActivePointerView active = storage.activePointer();
-		LauncherVersionSwapper.Versions launcherVersions = LauncherVersionSwapper
-				.currentVersions(storage.gameDirectory());
+		LauncherVersionSwapper.Versions launcherVersions = owed.launcherVersions();
 		// Overlay tombstones are the player's intent, kept in state.json; only trees from older versions carry them.
 		if (active == null) return new LiveIdentity("", "", false, null, List.of(), launcherVersions);
 		SelectionIntent selection = new ClientGenerationStore(storage).appliedSelection(active.modpackId())

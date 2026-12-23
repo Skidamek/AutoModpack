@@ -133,11 +133,30 @@ public final class TestPacks {
 			SelectedModpackTarget parent,
 			Instant created,
 			String description) throws Exception {
+		return generation(
+				storage, modpackId, loader, loaderVersion, mcVersion, files, editable, Set.of(), parent, created,
+				description);
+	}
+
+	/** As above, with the files the pack merges into the player's own instead of shipping them whole. */
+	public static SelectedModpackTarget generation(
+			ClientStorage storage,
+			String modpackId,
+			String loader,
+			String loaderVersion,
+			String mcVersion,
+			Map<String, String> files,
+			Set<String> editable,
+			Set<String> merged,
+			SelectedModpackTarget parent,
+			Instant created,
+			String description) throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
+		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> merges = new LinkedHashMap<>();
 		for (var entry : files.entrySet()) {
 			byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
 			ClientObjectStore.storeObject(storage, HashUtils.sha1(content), content);
-			groupFiles.put(
+			(merged.contains(entry.getKey()) ? merges : groupFiles).put(
 					entry.getKey(),
 					new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
 							String.valueOf(content.length), editable.contains(entry.getKey()), HashUtils.sha1(content),
@@ -152,6 +171,7 @@ public final class TestPacks {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.files = groupFiles;
+		if (!merges.isEmpty()) group.merges = merges;
 		if (description != null) group.description = description;
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);

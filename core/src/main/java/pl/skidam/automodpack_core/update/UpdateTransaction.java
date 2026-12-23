@@ -29,6 +29,7 @@ import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The single write-ahead record: the reviewed plan, the context it was planned against, and the execution result. */
@@ -56,6 +57,8 @@ public final class UpdateTransaction {
 	public String resultMessage;
 	public Map<String, Map<String, MergeReceipt>> mergeReceiptPuts;
 	public Map<String, Set<String>> mergeReceiptRemovals;
+	/** The pending transaction this one was planned on top of, or null when nothing was pending; {@link UpdateCommit} takes over its owed files. */
+	transient String supersedes;
 	public UpdateTransaction() {}
 
 	public void setMergeReceiptChanges(Map<String, Map<String, MergeReceipt>> puts, Map<String, Set<String>> removals) {
@@ -77,9 +80,9 @@ public final class UpdateTransaction {
 		}
 		UpdatePlan current = transaction.plan.withoutLegacyOverlayRows();
 		if (current != transaction.plan) {
-			transaction.plan = current;
-			transaction.planDigest = planDigest(current);
+			transaction.replacePlan(current);
 		}
+		for (UpdatePlan.FileEdit file : transaction.plan.files()) LogicalPath.requireCanonical(file.relativePath());
 		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
 			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null
 					|| transaction.restoreSeq < 1) {
@@ -193,6 +196,7 @@ public final class UpdateTransaction {
 		transaction.overlayDigest = overlayDigest == null ? "" : overlayDigest;
 		transaction.planInputs = plannedAgainst.planInputs();
 		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
+		transaction.supersedes = plannedAgainst.supersedes();
 		transaction.plan = plan;
 		transaction.planDigest = planDigest(plan);
 		return transaction;
@@ -269,6 +273,23 @@ public final class UpdateTransaction {
 		return plan;
 	}
 
+	/** Replaces the plan together with the seal that must match it. */
+	void replacePlan(UpdatePlan replacement) {
+		plan = Objects.requireNonNull(replacement, "plan");
+		planDigest = planDigest(replacement);
+	}
+
+	/** Marks exactly {@code rows} landed, so a replay writes only what is still owed. */
+	void complete(List<UpdatePlan.FileEdit> rows) {
+		replacePlan(plan.withCompletedRows(rows));
+	}
+
+	/** Names the pending transaction this one was planned on top of. */
+	public UpdateTransaction supersedes(String pendingTransactionId) {
+		supersedes = pendingTransactionId;
+		return this;
+	}
+
 	public ClientPlatform platform() {
 		return targetSelection == null || targetSelection.platform == null ? null
 				: ClientPlatform.parse(targetSelection.platform);
@@ -302,10 +323,18 @@ public final class UpdateTransaction {
 	}
 
 	public enum Phase {
+		/** Only parsed: a journal of a build up to rc.10 that had written nothing yet. */
 		PLANNED,
+		/** Journaled, and the active pointer, merges and timeline may already be written. No file is. */
 		PREPARING,
-		/** Every live operation landed and the projection stage may have begun: persisted before the first staged write. */
+		/** Only parsed: every live file landed, but the state may be missing. {@link UpdateJournal} reads it as {@link #PREPARING}. */
 		LIVE_APPLIED,
+		/**
+		 * The change counts as done; the rows not marked landed are still to write. On disk it is {@link #PREPARING} with
+		 * a mark, because rc.10 finishes such a journal correctly and a server can move a player back to it.
+		 */
+		LANDING,
+		/** Only parsed: every file landed, but the timeline entry may be missing. {@link UpdateJournal} reads it as {@link #PREPARING}. */
 		COMMITTED
 	}
 

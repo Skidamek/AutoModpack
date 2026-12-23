@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -15,8 +16,13 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.function.BiPredicate;
+import java.util.stream.IntStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -38,6 +44,8 @@ import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.update.ClientStateJournal;
+import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.HeldFiles;
@@ -78,6 +86,7 @@ class StackedInGameUpdateTest {
 	private static final String DROPPED = "config/dropped.toml";
 	private static final String ADDED = "config/added.toml";
 	private static final String FABRIC = "net.fabricmc.fabric-loader";
+	private static final String UPDATED_BY_RC10 = "f6ba21d69ed231bba01b6f13127479a268ca9c48";
 	private static final String INSTALLED_LOADER = "0.16.0";
 
 	@ParameterizedTest
@@ -100,6 +109,63 @@ class StackedInGameUpdateTest {
 		assertFalse(
 				Files.exists(instance.storage().gamePath(DROPPED)), "the first update's delete is never left behind");
 		assertEquals(latest.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+	}
+
+	/** Whole instances v5.0.0-rc.10 left behind: an update from "one" to "two" that waits for one file a game holds. */
+	@ParameterizedTest
+	@ValueSource(strings = {"rc.10-waiting-game-file", "rc.10-waiting-pack-jar"})
+	void anUpdateRc10LeftWaitingFinishesAndTakesAnotherChangeOnTop(String fixture) throws Exception {
+		ClientScenario finished = rc10(fixture, "finished");
+		finished.restart();
+		assertEquals(
+				Map.of(
+						"config/own.txt", "own", "config/held.txt", "two", "config/free.txt", "two", "config/new.txt",
+						"two"),
+				finished.tree());
+		assertEquals("two", Files.readString(finished.storage.activePath("mods/pack.jar")));
+		assertEquals(UPDATED_BY_RC10, finished.storage.readActiveState().contentToken);
+
+		ClientScenario undone = rc10(fixture, "undone");
+		undone.playing(path -> path.endsWith("held.txt") || path.endsWith("pack.jar"));
+		undone.restore(2).restart();
+		assertEquals(
+				Map.of(
+						"config/own.txt", "own", "config/held.txt", "one", "config/free.txt", "one", "config/gone.txt",
+						"one"),
+				undone.tree());
+		assertEquals("one", Files.readString(undone.storage.activePath("mods/pack.jar")));
+		assertEquals(
+				List.of(Kind.LIVE, Kind.INSTALL, Kind.UPDATE, Kind.RESTORE),
+				ClientStateJournal.open(undone.storage)
+						.entries()
+						.stream()
+						.map(ClientStateJournal.Snapshot::kind)
+						.toList());
+	}
+
+	private ClientScenario rc10(String fixture, String name) throws Exception {
+		Path root = temporaryDirectory.resolve(name);
+		try (ZipInputStream zip = new ZipInputStream(
+				Objects.requireNonNull(StackedInGameUpdateTest.class.getResourceAsStream(fixture + ".zip")))) {
+			for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+				ApplyScenariosFixtures.write(root.resolve(entry.getName()), zip.readAllBytes());
+			}
+		}
+		return ClientScenario.open(root);
+	}
+
+	@Test
+	void aModThatComesBackAtTheRestartIsAlreadyListed() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.write("mods/own.jar", "old");
+		client.apply(client.pack(PACK, Map.of(MANAGED, "a")));
+		long installed = ClientStateJournal.open(client.storage).head().seq();
+		client.write("mods/own.jar", "new").restart();
+		client.playing(path -> client.logical(path).equals("mods/own.jar")).restore(installed);
+		assertEquals("new", client.read("mods/own.jar"), "the running game holds it");
+		assertEquals(Set.of("mods/own.jar"), ExistingMods.scan(client.storage));
+		client.restart();
+		assertEquals("old", client.read("mods/own.jar"));
 	}
 
 	@Test
@@ -176,6 +242,48 @@ class StackedInGameUpdateTest {
 		return instance.launcherVersion(FABRIC);
 	}
 
+	/** Every pair of switches: one the launcher cannot make, or the player turned off, leaves what the one before it made. */
+	@Test
+	void stackedSwitchesEndWhereRestartingInBetweenEnds() {
+		List<String> steps = List.of(
+				"0.16.0@1.21.1 synced", "0.16.5@1.21.1 synced", "0.16.5@1.21.4 synced", "9.9.9@1.21.4 synced",
+				"@1.21.4 synced", "- synced", "0.16.9@1.21.1 unsynced", "0.16.9@1.21.4 unsynced");
+		Set<String> ends = new ConcurrentSkipListSet<>();
+		IntStream.range(0, steps.size() * steps.size()).parallel().forEach(pair -> {
+			String first = steps.get(pair / steps.size());
+			String second = steps.get(pair % steps.size());
+			Path directory = temporaryDirectory.resolve("pair-" + pair);
+			assertDoesNotThrow(() -> {
+				String restarted = switchBoth(install(directory.resolve("restarted")).unheld(), first, second);
+				HeldInstance held = install(directory.resolve("held"));
+				switchBoth(held, first, second);
+				held.restart();
+				assertEquals(restarted, launcherVersions(held), first + ", then " + second);
+				ends.add(restarted);
+			}, first + ", then " + second);
+		});
+		assertEquals(Set.of("0.16.0@1.21.1", "0.16.0@1.21.4", "0.16.5@1.21.1", "0.16.5@1.21.4"), ends);
+	}
+
+	private static String switchBoth(HeldInstance opened, String... steps) throws Exception {
+		HeldInstance instance = opened.knowing((uid, version) -> !version.equals("9.9.9"));
+		SelectedModpackTarget latest = instance.installed();
+		for (int action = 1; action <= steps.length; action++) {
+			String[] step = steps[action - 1].split(" ");
+			instance.storage().clientConfig().commit(config -> {
+				config.syncVersions = step[1].equals("synced");
+				return config;
+			});
+			latest = generation(instance.storage(), latest, action, step[0].equals("-") ? null : step[0]);
+			instance.update(latest);
+		}
+		return launcherVersions(instance);
+	}
+
+	private static String launcherVersions(HeldInstance instance) throws Exception {
+		return instance.launcherVersion(FABRIC) + "@" + instance.launcherVersion("net.minecraft");
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = {"remove", "-"})
 	void anOfflineActionCarriesAnOwedSwitchOnAsPlanned(String step) throws Exception {
@@ -208,7 +316,7 @@ class StackedInGameUpdateTest {
 		Files.createDirectories(blocker.resolve("inside"));
 
 		UpdateCommit boot = new UpdateCommit(instance.storage());
-		assertInstanceOf(UpdateCommit.Deferred.class, boot.run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Deferred.class, boot.run(new UpdateCommit.Recover()));
 
 		assertEquals(List.of("wrote mods/a.txt", "deleted mods/old.txt"), boot.scannedChanges());
 		assertTrue(Files.exists(instance.storage().transactionFile()), "the started journal stays owed");
@@ -272,9 +380,6 @@ class StackedInGameUpdateTest {
 		}
 		assertArrayEquals(
 				bytes(MANAGED, 1), Files.readAllBytes(instance.storage().gamePath(MANAGED)), "the files landed");
-		assertEquals(
-				instance.installed().packTarget().contentToken(), instance.storage().readActiveState().contentToken,
-				"but the update did not finalize");
 
 		Files.write(mmcPack(instance.storage()), launcher);
 		assertTrue(instance.restart().scannedFilesChanged());
@@ -287,8 +392,7 @@ class StackedInGameUpdateTest {
 	@ValueSource(booleans = {true, false})
 	void aSwitchWhoseLauncherIsUnusableBeforeTheFirstWriteTouchesNothing(boolean deleted) throws Exception {
 		HeldInstance instance = install(temporaryDirectory).unheld();
-		UpdateTransaction switching = instance.plan(generation(instance.storage(), instance.installed(), 1, "0.16.5"))
-				.transaction();
+		UpdateTransaction switching = instance.plan(generation(instance.storage(), instance.installed(), 1, "0.16.5"));
 		if (deleted) Files.delete(mmcPack(instance.storage()));
 		else Files.writeString(mmcPack(instance.storage()), "{");
 
@@ -322,26 +426,20 @@ class StackedInGameUpdateTest {
 			return scenario.storage;
 		}
 
-		private record Planned(UpdateTransaction transaction, String supersedes) {}
-
 		UpdateCommit.Outcome update(SelectedModpackTarget target) throws Exception {
-			Planned planned = plan(target);
-			return inGame.run(
-					new UpdateCommit.Fresh(
-							() -> new UpdateCommit.Built(planned.transaction(), target), planned.supersedes(), null));
+			UpdateTransaction planned = plan(target);
+			return inGame.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(planned, target), null));
 		}
 
-		Planned plan(SelectedModpackTarget target) throws Exception {
+		UpdateTransaction plan(SelectedModpackTarget target) throws Exception {
 			storage().selections().put(PACK, target.selection().intent());
 			try (FileCache cache = new FileCache(storage().fileCacheFile());
 					ModFileCache mods = new ModFileCache(storage().modCacheFile())) {
 				ApplyPlan.PreparedPlan prepared = TestApplyPath.plan(
 						storage(), target, ExistingMods.NONE, scenario.loader, "fabric", cache, mods, true,
 						launcherVersionKnown);
-				return new Planned(
-						UpdateTransaction
-								.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst()),
-						prepared.plannedAgainst().supersedes());
+				return UpdateTransaction
+						.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
 			}
 		}
 
@@ -351,28 +449,24 @@ class StackedInGameUpdateTest {
 
 		UpdateCommit.Outcome remove() throws Exception {
 			UpdateTransaction transaction;
-			String supersedes;
 			try (FileCache cache = new FileCache(storage().fileCacheFile())) {
 				ApplyPlan.Removal prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric", cache);
 				storage().selections().remove(PACK);
 				transaction = UpdateTransaction.createRemoval(
 						prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
 						storage().overlayDigest(PACK), prepared.plannedAgainst());
-				supersedes = prepared.plannedAgainst().supersedes();
 			}
-			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), supersedes, null));
+			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 		}
 
 		UpdateCommit.Applied restart() throws Exception {
 			UpdateCommit boot = new UpdateCommit(storage());
-			UpdateCommit.Outcome outcome = boot.run(new UpdateCommit.Recover(cause -> {
-				throw new AssertionError("a started journal never replans: " + cause.message());
-			}));
+			UpdateCommit.Outcome outcome = boot.run(new UpdateCommit.Recover());
 			assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 			assertFalse(Files.exists(storage().transactionFile()));
 			assertFalse(Files.exists(storage().legacyIncomingDirectory()));
 			assertFalse(Files.exists(storage().legacyBackupDirectory()));
-			assertInstanceOf(UpdateCommit.Idle.class, boot.run(new UpdateCommit.Recover(null)));
+			assertInstanceOf(UpdateCommit.Idle.class, boot.run(new UpdateCommit.Recover()));
 			return (UpdateCommit.Applied) outcome;
 		}
 
@@ -387,9 +481,11 @@ class StackedInGameUpdateTest {
 		}
 
 		HeldInstance offline() {
-			return new HeldInstance(
-					scenario, (uid, version) -> { throw new AssertionError("no network: " + uid + " " + version); },
-					inGame, installed);
+			return knowing((uid, version) -> { throw new AssertionError("no network: " + uid + " " + version); });
+		}
+
+		HeldInstance knowing(BiPredicate<String, String> known) {
+			return new HeldInstance(scenario, known, inGame, installed);
 		}
 	}
 

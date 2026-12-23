@@ -242,18 +242,6 @@ final class PlannerTableFixtures {
 						.build());
 	}
 
-	static UpdatePlanner.Input stackedInput(
-			ModpackJsons.ModpackContentFields previous,
-			ModpackJsons.ModpackContentFields target,
-			Map<FileKey, FileState> files,
-			UpdatePlanner.Owed owed) {
-		return UpdatePlanner.Input.builder(previous, target, files)
-				.selection(new UpdatePlanner.SelectionContext(target.modpackId, previous))
-				.planInputs(config())
-				.owed(owed)
-				.build();
-	}
-
 	static UpdatePlan caseFoldPlan(String targetHash, boolean oneFile) {
 		return caseFoldPlan("config/Foo.toml", "config/foo.toml", targetHash, oneFile);
 	}

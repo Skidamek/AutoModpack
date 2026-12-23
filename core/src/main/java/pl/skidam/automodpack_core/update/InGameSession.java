@@ -42,20 +42,26 @@ public final class InGameSession {
 
 	private InGameSession() {}
 
+	/** Saves the editable versions the game launched with, before the session's first commit moves the active generation. */
+	static void start(ClientStorage storage) throws IOException {
+		if (!storage.sessionWrites().started()) storage.writeSessionWrites(launchedSession(storage));
+	}
+
 	/**
 	 * Remembers the editable game-directory files this in-game commit wrote: the running game still holds what it loaded
-	 * at launch and may write it back over them before it exits. The session's first commit saves the editable versions
-	 * the game launched with, the active generation before any commit of this session moved it.
+	 * at launch and may write it back over them before it exits.
 	 */
-	static void recordWrites(
-			ClientStorage storage,
-			UpdateTransaction transaction,
-			SelectedModpackTarget resolved,
-			Set<FileEdit> held) throws IOException {
+	static void recordWrites(ClientStorage storage, UpdateTransaction transaction, List<FileEdit> landed)
+			throws IOException {
 		SessionWrites session = storage.sessionWrites();
-		if (!session.started()) session = launchedSession(storage);
-		Set<String> tracked = new HashSet<>();
-		ModpackJsons.ModpackContentFields flat = resolved == null ? null : resolved.flatTarget();
+		Set<String> tracked = new HashSet<>(session.entries().keySet());
+		ModpackJsons.ModpackContentFields flat = null;
+		try {
+			flat = activeTarget(storage);
+		} catch (MissingGenerationContentException gone) {
+			LOGGER.warn(
+					"The active modpack's records are gone; only files from earlier in this session are watched", gone);
+		}
 		if (flat != null && flat.list != null) {
 			for (var item : flat.list) {
 				if (item != null && (item.editable || item.merge) && item.file != null) {
@@ -66,8 +72,8 @@ public final class InGameSession {
 		for (String path : receiptPaths(transaction.mergeReceiptPuts)) tracked.add(PathFold.key(path));
 		addMergeRemovalPaths(tracked, transaction.mergeReceiptRemovals);
 		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
-		for (FileEdit operation : transaction.plan().operations()) {
-			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
+		for (FileEdit operation : landed) {
+			if (operation.root() != Root.GAME_DIR) continue;
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
 			if (!session.launchedEditable(path) && !tracked.contains(PathFold.key(path))) continue;
 			writes.put(
@@ -131,9 +137,8 @@ public final class InGameSession {
 	 * The boot's first step after a session whose in-game commits wrote editable files: the game that kept running may
 	 * have written its launched copy back over them. Its bytes are kept as an edit of the version it launched with, the
 	 * written bytes go back in place so this boot runs on the new version, and the record is cleared. A path the pending
-	 * transaction still owes is left to its replay; a transaction that already published its live files never writes them
-	 * again, so its paths are settled here, except for merged files: only the finished transaction says what is merged
-	 * into them, so those wait for the settle after it.
+	 * transaction still owes is left to its landing. A transaction whose state is not committed yet does not say what is
+	 * merged into a file, so merged files wait for the settle after it.
 	 */
 	public static void settle(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
@@ -146,14 +151,10 @@ public final class InGameSession {
 			current.merges().values().forEach(pack -> merged.addAll(MergeReceipt.mergedPaths(pack)));
 			storage.mergeReceipts().values().forEach(pack -> merged.addAll(MergeReceipt.mergedPaths(pack)));
 			UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
-			if (pending != null && !pending.published()) {
-				for (FileEdit operation : pending.transaction().plan().operations()) {
-					if (operation.root() == Root.GAME_DIR) {
-						owed.add(PathFold.key(LogicalPath.normalize(operation.relativePath())));
-					}
-				}
+			for (FileEdit row : OwedFiles.of(storage, pending).rows()) {
+				if (row.root() == Root.GAME_DIR) owed.add(PathFold.key(LogicalPath.normalize(row.relativePath())));
 			}
-			if (pending != null) {
+			if (pending != null && !pending.committed()) {
 				merged.addAll(receiptPaths(pending.transaction().mergeReceiptPuts));
 				for (String path : merged) owed.add(PathFold.key(path));
 			}
@@ -317,34 +318,25 @@ public final class InGameSession {
 	}
 
 	/**
-	 * Before replaying an owed in-game transaction after the game has exited (either in boot recovery or the detached
-	 * helper), captures any live edits the exiting game made to owed editable files against the version it launched
-	 * with, before replay overwrites them.
+	 * Keeps what the running game wrote over an editable file that is still owed, as an edit of the version it launched
+	 * with, before anything is planned or written over it. A file that still holds what the owed change found there holds
+	 * no new edit.
 	 */
-	static void captureOwedBeforeReplay(ClientStorage storage, UpdateTransaction transaction) throws IOException {
+	static void captureOwed(ClientStorage storage, OwedFiles owed) throws IOException {
+		if (owed.isEmpty()) return;
 		SessionWrites session = storage.sessionWrites();
 		if (!session.started() || session.pack().isEmpty()) return;
-		FileCache cache = storage.identity().files;
 		OverlayCapture captures = new OverlayCapture(storage);
-		for (FileEdit operation : transaction.plan().operations()) {
-			if (operation.root() != Root.GAME_DIR) continue;
-			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-			SessionWrites.Base base = session.launchedBase(path);
-			if (base == null) continue;
-			FileState live = observeLive(storage.gamePath(path), cache);
-			FileState destination = operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
-					: new FileState(operation.expectedHash(), operation.expectedSize(), true);
-			if (matchesState(destination, live)) continue;
-			FileState state = live == null ? ClientOverlaySnapshot.REMOVED : live;
-			captures.record(session.pack(), path, base.sha1(), base.size(), state, false);
+		for (FileEdit row : owed.rows()) {
+			if (row.root() != Root.GAME_DIR) continue;
+			SessionWrites.Base base = session.launchedBase(row.relativePath());
+			if (base == null || !owed.drifted(row)) continue;
+			FileState live = observeLive(storage.gamePath(row.relativePath()), storage.identity().files);
+			captures.record(
+					session.pack(), LogicalPath.normalize(row.relativePath()), base.sha1(), base.size(),
+					live == null ? ClientOverlaySnapshot.REMOVED : live, false);
 		}
 		captures.persist();
-	}
-
-	private static boolean matchesState(FileState expected, FileState observed) {
-		if (!expected.regularFile()) return observed == null || !observed.regularFile();
-		return observed != null && observed.regularFile() && observed.size() == expected.size()
-				&& expected.sha1().equalsIgnoreCase(observed.sha1());
 	}
 
 	private static FileState observeLive(Path live, FileCache cache) throws IOException {

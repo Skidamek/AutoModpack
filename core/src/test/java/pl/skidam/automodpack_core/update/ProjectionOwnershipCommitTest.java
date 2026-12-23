@@ -114,7 +114,7 @@ class ProjectionOwnershipCommitTest {
 						storage.objectFile(HashUtils.sha1(first.get("mods/one.jar").getBytes(StandardCharsets.UTF_8)))),
 				"the crash landed the projection rows before their ownership would reconcile");
 		assertInstanceOf(
-				UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover(null)));
+				UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover()));
 		assertPrivateProjectionRow(storage, "mods/one.jar", first.get("mods/one.jar"));
 	}
 

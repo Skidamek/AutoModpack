@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -17,6 +18,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.launchers.LauncherAdapter;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ImplStore;
@@ -38,7 +40,6 @@ import pl.skidam.automodpack_core.update.ClientMergeResolver;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
-import pl.skidam.automodpack_core.update.PendingUpdateView;
 import pl.skidam.automodpack_core.update.PlannedAgainst;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
@@ -50,9 +51,9 @@ import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
-/** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, replan, and boot recovery. */
+/** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, removal, and replan. */
 final class ApplyPlan {
-	/** The engine's acquisition seam; boot recovery plans without one because it never acquires. */
+	/** The engine's acquisition seam. */
 	interface Acquisition {
 		void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception;
 
@@ -136,21 +137,22 @@ final class ApplyPlan {
 			ClientGenerationDiff.Result observed,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver.resolve(storage, target.flatTarget());
-		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(localMods, mergeResolution.edits()));
+		UpdatePlan plan = withSwitchConsequences(
+				UpdatePlanner.plan(observed.plannerInput(localMods, mergeResolution.edits())),
+				LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.owed().launcherSwitch(),
+				observed.planInputs().syncVersions, launcherVersionKnown);
+		plan = observed.owed().rebased(plan);
 		requireFileSlots(plan);
-		plan = withSwitchConsequences(
-				plan, LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.pending(),
-				observed.installed(), observed.planInputs().syncVersions, launcherVersionKnown);
 		return new PreparedPlan(
 				plan, observed.files(),
 				UnownedLocalMods.of(
-						storage, observed.installed(), observed.pending().owed(), observed.files(), plan,
-						observed.mods().standardMods(), storage.clientConfig().current()),
+						storage, observed.installed(), observed.files(), plan, observed.mods().standardMods(),
+						storage.clientConfig().current()),
 				observed.overlay().digest(),
 				new PlannedAgainst(
 						observed.planInputs(),
 						observed.installed() == null ? null : observed.installed().ownershipLedger,
-						observed.pending().transactionId()),
+						observed.owed().transactionId()),
 				observed.installed(), mergeResolution);
 	}
 
@@ -162,49 +164,55 @@ final class ApplyPlan {
 		}
 		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
 		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver.resolve(storage, null);
-		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(mergeResolution.edits()));
-		requireFileSlots(plan);
-		plan = withSwitchConsequences(
-				plan, null, reconciled.pending(), reconciled.installed(), reconciled.planInputs().syncVersions,
+		UpdatePlan plan = withSwitchConsequences(
+				UpdatePlanner.planRemoval(reconciled.removalInput(mergeResolution.edits())), null,
+				reconciled.owed().launcherSwitch(), reconciled.planInputs().syncVersions,
 				PrismMeta::isVersionResolvable);
+		plan = reconciled.owed().rebased(plan);
+		requireFileSlots(plan);
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId)
 				.orElse(null);
 		return new Removal(
 				plan, reconciled.installed(), prior,
 				new PlannedAgainst(
 						reconciled.planInputs(), reconciled.installed().ownershipLedger,
-						reconciled.pending().transactionId()),
+						reconciled.owed().transactionId()),
 				removalSelection(reconciled.installed(), prior), mergeResolution);
 	}
 
 	/**
 	 * Refuses a pack this client cannot run, plans the launcher-metadata switch (with its restart demand) when it can, and
-	 * marks the manual switches. Every action plans on top of the result of the ones before it: each version the pack
-	 * leaves blank is the one an owed switch still lands, and a switch that ends up the owed one is carried on as it was
-	 * planned, so a removal, a deactivation, or a pack advertising no versions needs no launcher or network check.
+	 * marks the manual switches. A switch an earlier change still owes counts as made: this one is planned on top of the
+	 * versions it leads to, and whatever this one does not switch stays with it.
 	 */
 	UpdatePlan withSwitchConsequences(
 			UpdatePlan plan,
 			LauncherVersionSwapper.Versions advertised,
-			PendingUpdateView pending,
-			ModpackJsons.ModpackContentFields installed,
+			LauncherVersionSwapper.Switch owed,
 			boolean syncVersions,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
-		LauncherVersionSwapper.Switch owed = pending.owedLauncherSwitch(installed);
-		LauncherVersionSwapper.Versions target = LauncherVersionSwapper.Versions
-				.merge(advertised, owed == null ? null : owed.versions());
-		if (target == null) return plan;
-		if (owed != null && target.equals(owed.versions())) return plan.withLauncherSwitch(owed);
-		BiPredicate<String, String> versionKnown = (uid, version) -> owed != null && owed.vouchesFor(uid, version)
-				|| launcherVersionKnown.test(uid, version);
+		if (advertised == null) return plan.withLauncherSwitch(owed);
+		LauncherAdapter adapter = LauncherVersionSwapper.detect(storage.gameDirectory());
+		LauncherVersionSwapper.Versions current = adapter == null ? null : adapter.currentVersions();
+		LauncherVersionSwapper.Versions switched = current == null || owed == null ? current : owed.over(current);
+		LauncherVersionSwapper.Versions target = LauncherVersionSwapper.Versions.merge(advertised, switched);
+		LauncherVersionSwapper.SwitchTarget instance = switched == current ? adapter
+				: (loader, loaderVersion, mcVersion) -> switched
+						.axesTo(new LauncherVersionSwapper.Versions(loader, loaderVersion, mcVersion));
 		LauncherVersionSwapper.SwitchPlan switchPlan = LauncherVersionSwapper.planSwitch(
 				target.loader(), target.loaderVersion(), target.mcVersion(), syncVersions, loaderType,
-				Environment.current().mcVersion(), LauncherVersionSwapper.detect(storage.gameDirectory()), versionKnown,
-				ImplStore::runningJarCovers);
+				Environment.current().mcVersion(), instance, launcherVersionKnown, ImplStore::runningJarCovers);
 		if (switchPlan.refused()) throw new IOException(switchPlan.refusedReason());
-		if (!switchPlan.required()) return plan;
-		if (switchPlan.manual()) return plan.withRestartReason(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);
-		return plan.withLauncherSwitch(new LauncherVersionSwapper.Switch(switchPlan.axes(), target));
+		if (!switchPlan.required()) return plan.withLauncherSwitch(owed);
+		if (switchPlan.manual()) {
+			return plan.withLauncherSwitch(owed).withRestartReason(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);
+		}
+		EnumSet<LauncherVersionSwapper.Axis> axes = switchPlan.axes();
+		LauncherVersionSwapper.Versions last = new LauncherVersionSwapper.Switch(axes, target).over(switched);
+		if (last.equals(current)) return plan;
+		if (owed != null) axes.addAll(owed.axes());
+		return plan.withLauncherSwitch(
+				new LauncherVersionSwapper.Switch(axes, LauncherVersionSwapper.Versions.merge(last, target)));
 	}
 
 	/**
@@ -231,7 +239,6 @@ final class ApplyPlan {
 			ModpackJsons.ModpackContentFields targetManifest,
 			ClientMergeResolver.Resolution mergeResolution) throws IOException {
 		FileCache cache = storage.identity().files;
-		PendingUpdateView pending = PendingUpdateView.observe(storage);
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = null;
 		for (UpdatePlan.FileEdit operation : plan.files()) {
 			if (!operation.hasWork() || operation.landed() || operation.after() == null) continue;
@@ -251,7 +258,7 @@ final class ApplyPlan {
 			}
 			var item = itemsByHash.get(operation.expectedHash().toLowerCase(Locale.ROOT));
 			if (item == null) throw new IOException("Planned CAS object is unavailable: " + operation.expectedHash());
-			List<Path> candidates = ClientGenerationDiff.candidatePaths(storage, item, pending);
+			List<Path> candidates = ClientGenerationDiff.candidatePaths(storage, item);
 			if (ClientObjectStore
 					.acquireVerified(
 							storeFile, operation.expectedHash(), operation.expectedSize(), candidates, cache,

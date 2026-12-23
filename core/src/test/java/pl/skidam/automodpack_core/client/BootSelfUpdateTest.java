@@ -129,7 +129,7 @@ class BootSelfUpdateTest {
 	}
 
 	@Test
-	void aPendingUpdateWhoseReviewedGroupsChangedRevertsInsteadOfCrashingTheBoot() throws Exception {
+	void aJournaledUpdateFinishesAtBootEvenWhenTheGroupChoiceIsGone() throws Exception {
 		ModpackLoaderService previousLoader = LoaderServices.modpackLoaderOrNull();
 		Environment previousEnvironment = TestEnvironment.swap("fabric", "test", "test", "test");
 		if (LoaderServices.modpackLoaderOrNull() == null) {
@@ -145,7 +145,9 @@ class BootSelfUpdateTest {
 			storage.selections().put(modpackId, selected);
 			SelectedModpackTarget target = SelectedModpackTarget
 					.prepare(TestPacks.document(manifest), selected, selected, ClientPlatform.LINUX);
-			String hash = HashUtils.sha1("hello".getBytes(StandardCharsets.UTF_8));
+			byte[] hello = "hello".getBytes(StandardCharsets.UTF_8);
+			String hash = HashUtils.sha1(hello);
+			ClientObjectStore.storeObject(storage, hash, hello);
 			UpdatePlan plan = new UpdatePlan(
 					modpackId, target.packTarget(),
 					List.of(
@@ -156,17 +158,16 @@ class BootSelfUpdateTest {
 			new UpdateJournal(storage).write(
 					UpdateTransaction.create(
 							plan, target, storage.overlayDigest(modpackId),
-							new PlannedAgainst(PlanInputs.of(storage.clientConfig().current()), null)));
+							new PlannedAgainst(PlanInputs.of(storage.clientConfig().current()), null, null)),
+					UpdateTransaction.Phase.PREPARING);
 
 			storage.selections().remove(modpackId);
 			BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 
-			assertTrue(decision.bootAsIs());
+			assertFalse(decision.bootAsIs());
 			assertFalse(Files.exists(storage.transactionFile()));
-			try (Stream<Path> files = Files.list(storage.clientDirectory())) {
-				assertTrue(
-						files.anyMatch(path -> path.getFileName().toString().startsWith("update-transaction.stuck-")));
-			}
+			assertEquals(modpackId, storage.activeModpackId());
+			assertEquals("hello", Files.readString(storage.activePath("config/a.txt"), StandardCharsets.UTF_8));
 		} finally {
 			LoaderServices.installModpackLoader(previousLoader);
 			TestEnvironment.restore(previousEnvironment);

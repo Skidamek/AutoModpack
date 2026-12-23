@@ -322,7 +322,7 @@ class MergedFileLifecycleTest {
 		write(OPTIONS, OWN_OPTIONS.replace("guiScale:3", "guiScale:1"));
 
 		InGameSession.settle(storage);
-		new UpdateCommit(storage).gameRunning(false).run(new UpdateCommit.Recover(null)).requireApplied();
+		new UpdateCommit(storage).gameRunning(false).run(new UpdateCommit.Recover()).requireApplied();
 		InGameSession.settle(storage);
 		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1").replace("fov:0.5", "fov:0.8"), read(OPTIONS));
 		ConfigMergeEndToEndTest.commitRemoval(storage);
@@ -339,7 +339,7 @@ class MergedFileLifecycleTest {
 		write(OPTIONS, OWN_OPTIONS.replace("guiScale:3", "guiScale:1"));
 
 		InGameSession.settle(storage);
-		new UpdateCommit(storage).gameRunning(false).run(new UpdateCommit.Recover(null)).requireApplied();
+		new UpdateCommit(storage).gameRunning(false).run(new UpdateCommit.Recover()).requireApplied();
 		InGameSession.settle(storage);
 		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1").replace("fov:0.5", "fov:0.8"), read(OPTIONS));
 		assertEquals(OWN_FML.replace("true", "false"), read(FML));

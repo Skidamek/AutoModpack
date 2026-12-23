@@ -4,10 +4,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
@@ -23,7 +21,6 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 public final class UpdateJournal {
 	private static final String DESCRIPTION = "Persisted update transaction";
 	private static final int PHASE_RECORD_SCHEMA_VERSION = 1;
-	private static final String QUARANTINE_PREFIX = "update-transaction.stuck-";
 	private final Path file;
 	private final AppendLog log;
 	public UpdateJournal(ClientStorage storage) {
@@ -44,14 +41,14 @@ public final class UpdateJournal {
 			Objects.requireNonNull(phase, "phase");
 		}
 
-		/** Whether the apply may already have written something: PREPARING is persisted before its first write and never walked back. */
+		/** Whether anything may already be written; only a journal of an older version was ever persisted before that. */
 		public boolean started() {
-			return phase.ordinal() >= UpdateTransaction.Phase.PREPARING.ordinal();
+			return phase != UpdateTransaction.Phase.PLANNED;
 		}
 
-		/** Whether the projection stage may have begun, which proves every live operation landed: LIVE_APPLIED is persisted before its first write. */
-		public boolean published() {
-			return phase.ordinal() >= UpdateTransaction.Phase.LIVE_APPLIED.ordinal();
+		/** Whether the change already counts as done and only its owed files are left to write. */
+		public boolean committed() {
+			return phase == UpdateTransaction.Phase.LANDING;
 		}
 	}
 	/** The canonical reader: unusable content is set aside as evidence and reads as no pending update, while physical IO propagates. */
@@ -104,34 +101,18 @@ public final class UpdateJournal {
 		}
 	}
 
-	/**
-	 * Writes the fresh journal. The trailing newline is part of the format: without it the first appended phase record
-	 * would fuse onto the document line.
-	 */
-	public void write(UpdateTransaction transaction) throws IOException {
-		requireSealed(transaction);
-		log.rewrite(List.of(transaction));
-	}
-
 	public void advance(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
 		log.append(new PhaseRecord(transaction.transactionId, phase));
 	}
 
-	/** Rewrites the journal as its document plus the terminal phase record in one atomic replace, so a crash can never keep one without the other. */
-	public void writeResult(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
+	/** Writes the journal as its document plus one phase record in one atomic replace, so a crash can never keep one without the other. */
+	public void write(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
 		requireSealed(transaction);
 		log.rewrite(List.of(transaction, new PhaseRecord(transaction.transactionId, phase)));
 	}
 
 	public void retire() throws IOException {
 		Files.deleteIfExists(file);
-	}
-
-	public Path quarantine() throws IOException {
-		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
-		Path quarantined = file.resolveSibling(QUARANTINE_PREFIX + UUID.randomUUID() + ".json");
-		Files.move(file, quarantined, StandardCopyOption.REPLACE_EXISTING);
-		return quarantined;
 	}
 
 	private Cursor observed(List<Object> lines) throws AppendLog.UnusableContentException {
@@ -152,14 +133,39 @@ public final class UpdateJournal {
 			}
 			phase = phaseOf(record, index + 1);
 		}
-		return new Cursor(transaction, phase);
+		return current(transaction, phase);
+	}
+
+	/**
+	 * Builds up to rc.10 wrote files first and the state last. LIVE_APPLIED proves the files outside the projection
+	 * landed, though it marked held projection rows landed too, and COMMITTED proves every file did. Both read as a
+	 * transaction whose state is not committed yet: committing it again gives the same state.
+	 */
+	private static Cursor current(UpdateTransaction transaction, UpdateTransaction.Phase phase) {
+		if (phase != UpdateTransaction.Phase.LIVE_APPLIED && phase != UpdateTransaction.Phase.COMMITTED) {
+			return new Cursor(transaction, phase);
+		}
+		transaction.replacePlan(
+				transaction.plan()
+						.withFiles(
+								transaction.plan()
+										.files()
+										.stream()
+										.map(
+												file -> phase == UpdateTransaction.Phase.COMMITTED
+														|| file.root() != UpdatePlan.Root.PROJECTION ? file.done()
+																: file.owed())
+										.toList()));
+		return new Cursor(transaction, UpdateTransaction.Phase.PREPARING);
 	}
 
 	/** A phase this build does not know is unusable content, never a record to skip: skipping it would read the phase from an earlier record. */
 	private static UpdateTransaction.Phase phaseOf(PhaseRecord record, int lineNumber)
 			throws AppendLog.UnusableContentException {
 		try {
-			return UpdateTransaction.Phase.valueOf(record.phase);
+			UpdateTransaction.Phase phase = UpdateTransaction.Phase.valueOf(record.phase);
+			return phase == UpdateTransaction.Phase.PREPARING && record.committed ? UpdateTransaction.Phase.LANDING
+					: phase;
 		} catch (IllegalArgumentException | NullPointerException unknown) {
 			throw new AppendLog.UnusableContentException(
 					lineNumber, "Phase record " + lineNumber + " names an unknown phase '" + record.phase + "'",
@@ -201,11 +207,13 @@ public final class UpdateJournal {
 		public int schemaVersion = PHASE_RECORD_SCHEMA_VERSION;
 		public String transactionId;
 		public String phase;
+		public boolean committed;
 		public PhaseRecord() {}
 
 		PhaseRecord(String transactionId, UpdateTransaction.Phase phase) {
 			this.transactionId = transactionId;
-			this.phase = phase.name();
+			this.committed = phase == UpdateTransaction.Phase.LANDING;
+			this.phase = (committed ? UpdateTransaction.Phase.PREPARING : phase).name();
 		}
 	}
 }

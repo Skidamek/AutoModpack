@@ -398,7 +398,8 @@ class ApplyPolicyTest {
 			boolean touchedStandardEarlyServiceMod) {
 		Changelogs changelogs = new Changelogs();
 		changelogs.replaceWith(changes(changedPaths));
-		return new ModpackApply.Applied(changelogs, kind, reasons, touchedStandardEarlyServiceMod, Set.of(), Set.of());
+		return new ModpackApply.Applied(
+				changelogs, kind, reasons, touchedStandardEarlyServiceMod, Set.of(), Set.of(), Set.of());
 	}
 
 	private static ChangeSet changes(Set<String> paths) {

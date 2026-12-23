@@ -298,12 +298,13 @@ class ClientGenerationDiffTest {
 								Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, fixture.modHash(),
 								fixture.modBytes().length, null)),
 				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, fixture.modHash(), fixture.modBytes().length)));
-		new UpdateJournal(fixture.storage())
-				.write(UpdateTestFixtures.createTransaction(fixture.storage(), plan, fixture.target()));
+		new UpdateJournal(fixture.storage()).write(
+				UpdateTestFixtures.createTransaction(fixture.storage(), plan, fixture.target()),
+				UpdateTransaction.Phase.PREPARING);
 		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict
 					.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-			assertNotNull(observed.pending().pending());
+			assertNotNull(observed.owed().transactionId());
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 		}
 	}

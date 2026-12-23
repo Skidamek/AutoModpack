@@ -344,11 +344,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		return null;
 	}
 
-	private boolean updatePending() {
-		return points != null
-				&& points.stream().anyMatch(point -> point.view().restorability() == Restorability.UPDATE_PENDING);
-	}
-
 	private void updateButtons() {
 		TimelinePoint point = selected();
 		boolean idle = point != null && !isBusy();
@@ -358,14 +353,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			case CURRENT -> "automodpack.stateHistory.restoreCurrent";
 			case READY -> "automodpack.stateHistory.restoreReady";
 			case NOT_KEPT -> "automodpack.stateHistory.restoreNotKept";
-			case UPDATE_PENDING -> "automodpack.stateHistory.restoreUpdatePending";
 		}));
-		cleanUpButton.active = idle && !updatePending();
-		setTooltip(
-				cleanUpButton,
-				VersionedText.text(
-						updatePending() ? "automodpack.stateHistory.restoreUpdatePending"
-								: "automodpack.stateHistory.restoreReady"));
+		cleanUpButton.active = idle;
 	}
 
 	private void askToGoBack() {
@@ -538,13 +527,10 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		}
 	}
 
-	/** The line under the title: running work, the last result, what blocks the buttons, or the space used. */
+	/** The line under the title: running work, the last result, or the space used. */
 	private MutableComponent statusLine() {
 		if (isBusyVisible()) return busyStatus();
 		if (result != null) return result.copy().withStyle(ChatFormatting.GREEN);
-		if (updatePending()) {
-			return VersionedText.text("automodpack.stateHistory.restoreUpdatePending").withStyle(ChatFormatting.YELLOW);
-		}
 		MutableComponent line = VersionedText.text("automodpack.stateHistory.shortDescription");
 		if (storage == null) return line;
 		return line.append(

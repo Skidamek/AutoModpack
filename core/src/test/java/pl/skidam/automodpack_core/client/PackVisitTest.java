@@ -473,7 +473,8 @@ class PackVisitTest {
 										() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)),
 										null)));
 		assertTrue(client.exists("mods/own.jar"), "what is not held lands at once");
-		assertEquals(SERVER_PACK, storage.activeModpackId(), "the undo is not finished");
+		assertEquals("", storage.activeModpackId(), "the undo counts as done");
+		assertTrue(UpdateCommit.transactionPending(storage), "while a file of it is held");
 	}
 
 	private void assertAskedAboutOwnMod() throws Exception {

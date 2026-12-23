@@ -9,9 +9,17 @@ import java.util.function.Predicate;
 public final class HeldFiles {
 	private HeldFiles() {}
 
-	/** A process holds every path {@code held} accepts, reported the way the JDK reports a sharing violation: a bare FileSystemException. */
 	public static UpdateCommit inGame(ClientStorage storage, Predicate<Path> held) {
-		return new UpdateCommit(storage, new UpdateCommit.Probe() {
+		return new UpdateCommit(storage, holding(held));
+	}
+
+	public static OfflineRepair repair(ClientStorage storage, Predicate<Path> held) {
+		return new OfflineRepair(storage, holding(held));
+	}
+
+	/** A process holds every path {@code held} accepts, reported the way the JDK reports a sharing violation: a bare FileSystemException. */
+	private static UpdateCommit.Probe holding(Predicate<Path> held) {
+		return new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
 				if (held.test(target)) {
@@ -20,6 +28,6 @@ public final class HeldFiles {
 							"The process cannot access the file because it is being used by another process");
 				}
 			}
-		});
+		};
 	}
 }

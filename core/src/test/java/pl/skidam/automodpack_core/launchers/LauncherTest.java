@@ -390,15 +390,6 @@ class LauncherTest {
 		assertNull(LauncherVersionSwapper.Versions.merge(null, null));
 	}
 
-	@Test
-	void aPlannedSwitchVouchesOnlyForTheAxesItWrites() {
-		LauncherVersionSwapper.Switch loaderOnly = new LauncherVersionSwapper.Switch(
-				EnumSet.of(Axis.LOADER_VERSION), new LauncherVersionSwapper.Versions("fabric", "0.16.5", "1.21.4"));
-		assertTrue(loaderOnly.vouchesFor("net.fabricmc.fabric-loader", "0.16.5"));
-		assertFalse(loaderOnly.vouchesFor("net.minecraft", "1.21.4"), "the game version was never checked");
-		assertFalse(loaderOnly.vouchesFor("net.fabricmc.fabric-loader", "0.17.0"));
-	}
-
 	// --- the launcher meta lookup against a local server ---
 
 	private static HttpServer server;

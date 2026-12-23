@@ -79,7 +79,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		assertEquals(Set.of("pinnedModIds", "syncVersions").contains(setting), planInput, setting);
 		if (planInput) {
 			assertInstanceOf(UpdateCommit.ReplanRequired.class, outcome, setting);
-			assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
+			assertFalse(Files.exists(storage.transactionFile()));
 		} else {
 			assertInstanceOf(UpdateCommit.Applied.class, outcome, setting);
 			assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
@@ -145,39 +145,33 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				storage, installed, "mods/mailbox-deferred.jar", deferredHash, deferredBytes.length,
 				Instant.parse("2026-01-02T00:00:00Z"));
 		UpdatePlan deferredPlan = projectionPlan(deferredTarget, "mods/mailbox-deferred.jar", deferredBytes);
-		UpdateTransaction deferred = UpdateTestFixtures.createTransaction(storage, deferredPlan, deferredTarget);
-		deferred.resultStatus = UpdateTransaction.Status.DEFERRED_LOCKED;
-		new UpdateJournal(storage).write(deferred);
+		assertInstanceOf(
+				UpdateCommit.Deferred.class,
+				HeldFiles.inGame(storage, path -> path.startsWith(storage.activeDirectory()))
+						.run(
+								new UpdateCommit.Fresh(
+										() -> new UpdateCommit.Built(
+												UpdateTestFixtures.createTransaction(
+														storage, deferredPlan, deferredTarget),
+												deferredTarget),
+										null)));
 		Files.createDirectories(storage.activePath("shaderpacks"));
 		Files.writeString(
 				storage.activePath("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt"), "#Mon leftover\n",
 				StandardCharsets.UTF_8);
 
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			PendingUpdateView pending = PendingUpdateView.observe(storage);
-			assertFalse(pending.published());
-			assertEquals(installed.flatTarget().contentToken, pending.installed(installed.flatTarget()).contentToken);
 			ClientGenerationDiff.Result view = ClientGenerationVerdict
-					.read(storage, installed, new ClientConfigJsons.ClientConfigFieldsV3());
+					.read(storage, deferredTarget, new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(
-					new UpdatePlan.FileState(oldHash, oldBytes.length, true),
-					view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-old.jar")));
-			assertNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-deferred.jar")));
+					new UpdatePlan.FileState(deferredHash, deferredBytes.length, true),
+					view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-deferred.jar")),
+					"an owed file counts as written");
 			assertNotNull(
 					view.files()
 							.get(
 									new UpdatePlan.FileKey(
 											Root.PROJECTION, "shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt")));
-			assertTrue(
-					ClientGenerationInventory
-							.candidatePaths(
-									storage,
-									deferredTarget.flatTarget().list.stream()
-											.filter(item -> item.file.equals("mods/mailbox-deferred.jar"))
-											.findFirst()
-											.orElseThrow(),
-									pending)
-							.contains(storage.objectFile(deferredHash)));
 		}
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-old.jar"), oldBytes.length, oldHash));
 		Files.createDirectories(storage.legacyIncomingDirectory());
@@ -188,54 +182,15 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		SelectedModpackTarget latestTarget = nextTarget(
 				storage, deferredTarget, "mods/mailbox-latest.jar", latestHash, latestBytes.length,
 				Instant.parse("2026-01-03T00:00:00Z"));
-		String supersedes = UpdateTestFixtures.pendingId(storage);
 		assertInstanceOf(
 				UpdateCommit.Applied.class,
-				commit(
-						storage, projectionPlan(latestTarget, "mods/mailbox-latest.jar", latestBytes), latestTarget,
-						supersedes));
+				commit(storage, projectionPlan(latestTarget, "mods/mailbox-latest.jar", latestBytes), latestTarget));
 		assertTrue(
 				FileIntegrity.matches(storage.activePath("mods/mailbox-latest.jar"), latestBytes.length, latestHash));
 		assertFalse(Files.exists(storage.activePath("mods/mailbox-deferred.jar")));
 		assertFalse(Files.exists(storage.legacyIncomingDirectory()));
 		assertFalse(Files.exists(storage.legacyBackupDirectory()));
 		assertFalse(Files.exists(storage.transactionFile()));
-	}
-
-	@Test
-	void oneProjectionObservationAnswersEveryQuestionAboutTheSameJournal() throws Exception {
-		ClientStorage storage = storage();
-		byte[] liveBytes = bytes("observed-projection");
-		String liveHash = store(storage, liveBytes);
-		SelectedModpackTarget liveTarget = UpdateTestFixtures
-				.target(storage, "mods/observed.jar", "mod", false, liveHash, liveBytes.length);
-		assertInstanceOf(
-				UpdateCommit.Applied.class,
-				commit(storage, projectionPlan(liveTarget, "mods/observed.jar", liveBytes), liveTarget));
-
-		byte[] stagedBytes = bytes("staged-after-observation");
-		String stagedHash = store(storage, stagedBytes);
-		SelectedModpackTarget stagedTarget = nextTarget(
-				storage, liveTarget, "mods/staged.jar", stagedHash, stagedBytes.length,
-				Instant.parse("2026-01-02T00:00:00Z"));
-		UpdateTransaction staged = UpdateTestFixtures
-				.createTransaction(storage, projectionPlan(stagedTarget, "mods/staged.jar", stagedBytes), stagedTarget);
-		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationVerdict
-					.read(storage, liveTarget, new ClientConfigJsons.ClientConfigFieldsV3());
-			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken);
-			UpdateJournal journal = new UpdateJournal(storage);
-			journal.write(staged);
-			journal.advance(staged, UpdateTransaction.Phase.LIVE_APPLIED);
-			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken);
-			assertEquals(
-					new UpdatePlan.FileState(liveHash, liveBytes.length, true),
-					observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/observed.jar")));
-			assertNull(observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/staged.jar")));
-			assertEquals(
-					stagedTarget.packTarget().contentToken(),
-					PendingUpdateView.observe(storage).installed(liveTarget.flatTarget()).contentToken);
-		}
 	}
 
 	@Test
@@ -553,7 +508,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				PlanRows.preservations(removal));
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(
 				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(target.manifest().modpackId()),
-				new PlannedAgainst(planInputs(), target.flatTarget().ownershipLedger));
+				new PlannedAgainst(planInputs(), target.flatTarget().ownershipLedger, null));
 		storage.selections().remove(target.manifest().modpackId());
 		ImmutableFiles.deleteIfExists(storage.objectFile(hash));
 
@@ -570,7 +525,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void aCommittedRemovalTailRunsBeforeTheNextFreshApply() throws Exception {
+	void aRemovalACrashInterruptedIsCommittedBeforeTheNextFreshApply() throws Exception {
 		ClientStorage storage = storage();
 		byte[] removedBytes = bytes("committed-removal");
 		String removedHash = store(storage, removedBytes);
@@ -595,7 +550,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		OverlayRows.putLegacy(storage, removedId, "config/removed-state.txt", removedHash, removedBytes.length);
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(
 				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(removedId),
-				new PlannedAgainst(planInputs(), removed.flatTarget().ownershipLedger));
+				new PlannedAgainst(planInputs(), removed.flatTarget().ownershipLedger, null));
 		Path connection = storage.connectionFile(removedId);
 		Files.createDirectories(connection.getParent());
 		Files.writeString(connection, "{}", StandardCharsets.UTF_8);
@@ -604,16 +559,15 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 			new UpdateCommit(storage, new UpdateCommit.Probe() {
 				@Override
 				public void reached(UpdateCommit.Step step) {
-					if (step == UpdateCommit.Step.COMMITTED) throw new Crash();
+					if (step == UpdateCommit.Step.JOURNALED) throw new Crash();
 				}
 			}).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
-			fail("the removal must stop at COMMITTED");
+			fail("the removal must stop at JOURNALED");
 		} catch (Crash expectedCrash) {
-			// the committed tail has not run
+			// nothing of it is committed yet
 		}
-		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(storage).read().phase());
-		assertFalse(
-				storage.readOverlayRows(removedId).isEmpty(), "the removed pack's state is still there for the tail");
+		assertEquals(UpdateTransaction.Phase.PREPARING, new UpdateJournal(storage).read().phase());
+		assertFalse(storage.readOverlayRows(removedId).isEmpty(), "the removed pack's state is still there");
 		assertEquals(expected, storage.selections().get(removedId).orElseThrow());
 		assertTrue(Files.exists(connection));
 
@@ -626,9 +580,15 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		TestPacks.stageGeneration(storage, document);
 		SelectedModpackTarget next = SelectedModpackTarget
 				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		UpdatePlan nextPlan = projectionPlan(next, "mods/after-committed-removal.jar", nextBytes);
 		assertInstanceOf(
 				UpdateCommit.Applied.class,
-				commit(storage, projectionPlan(next, "mods/after-committed-removal.jar", nextBytes), next));
+				commits(storage).run(
+						new UpdateCommit.Fresh(
+								() -> new UpdateCommit.Built(
+										UpdateTestFixtures.createTransaction(storage, nextPlan, next), next),
+								cause -> new UpdateCommit.Built(
+										UpdateTestFixtures.createTransaction(storage, nextPlan, next), next))));
 
 		// The timeline can still restore the removed pack, so the player's edits stay with its history.
 		assertTrue(Files.isDirectory(storage.historyPackDirectory(removedId)));
@@ -666,16 +626,16 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				.planRemoval(UpdatePlanner.RemovalInput.builder(target.flatTarget(), files).build());
 
 		assertInstanceOf(
-				UpdateCommit.Applied.class, commits
-						.run(
-								new UpdateCommit.Fresh(
-										() -> UpdateCommit.Built.of(
-												UpdateTransaction.createDeactivation(
-														deactivation, ClientPlatform.LINUX, expected,
-														storage.overlayDigest(target.manifest().modpackId()),
-														new PlannedAgainst(
-																planInputs(), target.flatTarget().ownershipLedger))),
-										null)));
+				UpdateCommit.Applied.class,
+				commits.run(
+						new UpdateCommit.Fresh(
+								() -> UpdateCommit.Built.of(
+										UpdateTransaction.createDeactivation(
+												deactivation, ClientPlatform.LINUX, expected,
+												storage.overlayDigest(target.manifest().modpackId()),
+												new PlannedAgainst(
+														planInputs(), target.flatTarget().ownershipLedger, null))),
+								null)));
 		assertFalse(Files.exists(live));
 		assertFalse(Files.exists(live.getParent()));
 		assertTrue(Files.isDirectory(userFile.getParent()));

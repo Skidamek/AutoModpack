@@ -58,29 +58,37 @@ final class UpdateTransactionValidator {
 				if (drift.overlay()) throw new IOException("Client editable overlay changed after planning");
 				if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) requireSamePinnedIdentity(transaction);
 			}
-			validateFinalState(transaction.plan().files());
-			validateOperations(transaction, fileCache, sources);
-			requireDeleteBaselines(transaction);
-		} catch (IOException e) {
-			throw e;
+			validateFiles(transaction, fileCache, sources);
 		} catch (RuntimeException e) {
 			throw new IOException("Invalid update transaction", e);
 		}
 	}
 
-	record MutableInputDrift(boolean configuration, boolean selection, boolean overlay) {
-		boolean any() {
-			return configuration || selection || overlay;
+	/** The gate of a transaction that is already journaled: its inputs may move now, but every file it still owes must be possible to write. */
+	void validateOwed(UpdateTransaction transaction, FileCache fileCache, ValidatedSources sources) throws IOException {
+		pathPass.clear();
+		try {
+			validateFiles(transaction, fileCache, sources);
+		} catch (RuntimeException e) {
+			throw new IOException("Invalid update transaction", e);
 		}
 	}
-	MutableInputDrift mutableInputDrift(UpdateTransaction transaction, UpdateJournal.Cursor cursor, FileCache fileCache)
+
+	private void validateFiles(UpdateTransaction transaction, FileCache fileCache, ValidatedSources sources)
 			throws IOException {
+		validateFinalState(transaction.plan().files());
+		validateOperations(transaction, fileCache, sources);
+		requireDeleteBaselines(transaction);
+	}
+
+	record MutableInputDrift(boolean configuration, boolean selection, boolean overlay) {}
+	MutableInputDrift mutableInputDrift(UpdateTransaction transaction) throws IOException {
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE
 				|| transaction.purpose == UpdateTransaction.Purpose.REPAIR) {
 			return new MutableInputDrift(false, false, false);
 		}
 		return new MutableInputDrift(
-				configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction, cursor));
+				configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction));
 	}
 
 	/**
@@ -111,12 +119,7 @@ final class UpdateTransactionValidator {
 		}
 	}
 
-	/**
-	 * The overlay digest holds only until the transaction's own overlay steps may have run; after its first write the
-	 * operations' classification and final-state check own the overlay, so a digest compare would call its own progress drift.
-	 */
-	private boolean overlayChanged(UpdateTransaction transaction, UpdateJournal.Cursor cursor) throws IOException {
-		if (cursor.started()) return false;
+	private boolean overlayChanged(UpdateTransaction transaction) throws IOException {
 		return !Objects.equals(transaction.overlayDigest, storage.overlayDigest(transaction.plan().modpackId()));
 	}
 

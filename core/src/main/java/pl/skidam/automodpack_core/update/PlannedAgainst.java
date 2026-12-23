@@ -13,8 +13,4 @@ public record PlannedAgainst(
 		Objects.requireNonNull(planInputs, "planInputs");
 		installedLedger = installedLedger == null ? null : OwnershipLedger.fromFields(installedLedger).toFields();
 	}
-
-	public PlannedAgainst(PlanInputs planInputs, GenerationJsons.OwnershipLedgerFields installedLedger) {
-		this(planInputs, installedLedger, null);
-	}
 }

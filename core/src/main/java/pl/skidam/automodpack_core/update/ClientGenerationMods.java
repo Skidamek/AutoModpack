@@ -79,7 +79,7 @@ public final class ClientGenerationMods {
 		ActiveModInspection activeMods = inspectActiveMods(storage, observed.targetItems(), objects, loader);
 		List<UpdatePlanner.NestedCandidate> nestedCandidates = inspectNestedCopies(
 				storage, activeMods.targetMods(), activeMods.packRoots(), observed.mods().standardRoots(),
-				observed.previousCopies(), activeMods.forceCopyServices(), loader);
+				observed.previousCopies(), activeMods.forceCopyServices(), loader, observed.owed());
 		ModCensus mods = new ModCensus(
 				activeMods.forceCopyServices(), activeMods.targetMods(), observed.mods().standardRoots(),
 				observed.mods().standardMods(), nestedCandidates);
@@ -164,7 +164,8 @@ public final class ClientGenerationMods {
 			List<NestedConflicts.StandardRoot> standardRoots,
 			List<UpdatePlan.NestedCopy> previousCopies,
 			Set<String> forceCopyPaths,
-			ModpackLoaderService loader) throws IOException {
+			ModpackLoaderService loader,
+			OwedFiles owed) throws IOException {
 		FileCache cache = storage.identity().files;
 		if (!loader.discoversNestedConflicts()) return List.of();
 		Set<String> packRootIds = new HashSet<>();
@@ -206,8 +207,8 @@ public final class ClientGenerationMods {
 			Files.deleteIfExists(staging);
 		}
 		String relativePath = ModpackPathPolicy.generatedBundlePath();
-		Path liveBundle = storage.gameDirectory().resolve(relativePath);
-		if (Files.exists(liveBundle, LinkOption.NOFOLLOW_LINKS)
+		Path liveBundle = owed.file(UpdatePlan.Root.GAME_DIR, relativePath);
+		if (liveBundle != null && Files.exists(liveBundle, LinkOption.NOFOLLOW_LINKS)
 				&& !isGeneratedBundle(liveBundle, relativePath, hash, previousCopies, cache)) {
 			LOGGER.warn(
 					"A foreign file occupies the reserved generated-bundle path {}; this plan installs no generated dependency copies",

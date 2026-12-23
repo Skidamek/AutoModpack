@@ -48,11 +48,9 @@ final class UpdateTestFixtures {
 	}
 
 	static ModpackJsons.ModpackContentFields installed(ClientStorage storage) throws IOException {
-		PendingUpdateView pending = PendingUpdateView.observe(storage);
-		ModpackJsons.ModpackContentFields committed = new ClientGenerationStore(storage).readActiveTarget()
+		return new ClientGenerationStore(storage).readActiveTarget()
 				.map(SelectedModpackTarget::flatTarget)
 				.orElse(null);
-		return pending.installed(committed);
 	}
 
 	/** Stores {@code bytes} as a CAS object and returns its SHA-1. */
@@ -68,12 +66,6 @@ final class UpdateTestFixtures {
 
 	static UpdateCommit commits(ClientStorage storage, ForceProfile.Check forceProfile) {
 		return new UpdateCommit(storage, UpdateCommit.Probe.NONE, forceProfile);
-	}
-
-	/** The id of the journal a stacked test commit replaces, or null when none is pending. */
-	static String pendingId(ClientStorage storage) throws IOException {
-		UpdateJournal.Cursor pending = new UpdateJournal(storage).observe();
-		return pending == null ? null : pending.transaction().transactionId;
 	}
 
 	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target)
@@ -220,6 +212,8 @@ final class UpdateTestFixtures {
 		storage.selections().put(target.manifest().modpackId(), target.selection().intent());
 		return UpdateTransaction.create(
 				plan, target, storage.overlayDigest(target.manifest().modpackId()),
-				new PlannedAgainst(PlanInputs.of(storage.clientConfig().current()), installedLedger));
+				new PlannedAgainst(
+						PlanInputs.of(storage.clientConfig().current()), installedLedger,
+						OwedFiles.observe(storage).transactionId()));
 	}
 }

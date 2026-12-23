@@ -18,7 +18,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.fs.PathFold;
@@ -33,7 +32,6 @@ import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
-import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.ModInfo;
@@ -60,7 +58,6 @@ public final class UpdatePlanner {
 			SelectionContext selection,
 			PlanInputs planInputs,
 			ExistingMods existingMods,
-			Owed owed,
 			Map<FileKey, FileKey> sameFiles,
 			Map<String, ModpackContentItem> targetItems,
 			Map<String, ModpackContentItem> installedItems,
@@ -70,12 +67,11 @@ public final class UpdatePlanner {
 				Map<FileKey, FileState> files, Set<String> forceCopyServicePaths, List<ModInfo> targetMods,
 				List<ModInfo> standardMods, List<NestedCopy> previousNestedCopies,
 				List<NestedCandidate> nestedCandidates, SelectionContext selection, PlanInputs planInputs,
-				ExistingMods existingMods, Owed owed, Map<FileKey, FileKey> sameFiles,
-				Map<String, ModpackContentItem> targetItems, Map<String, ModpackContentItem> installedItems,
-				ClientOverlaySnapshot targetOverlay) {
+				ExistingMods existingMods, Map<FileKey, FileKey> sameFiles, Map<String, ModpackContentItem> targetItems,
+				Map<String, ModpackContentItem> installedItems, ClientOverlaySnapshot targetOverlay) {
 			this(installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-					previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, owed, sameFiles,
-					targetItems, installedItems, targetOverlay, Map.of());
+					previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, sameFiles, targetItems,
+					installedItems, targetOverlay, Map.of());
 		}
 
 		public Input {
@@ -86,7 +82,6 @@ public final class UpdatePlanner {
 			previousNestedCopies = List.copyOf(previousNestedCopies);
 			nestedCandidates = List.copyOf(nestedCandidates);
 			existingMods = existingMods == null ? ExistingMods.NONE : existingMods;
-			owed = owed == null ? Owed.NOTHING : owed;
 			sameFiles = Map.copyOf(sameFiles == null ? Map.of() : sameFiles);
 			targetItems = targetItems == null ? null : Collections.unmodifiableMap(new TreeMap<>(targetItems));
 			installedItems = installedItems == null ? null : Collections.unmodifiableMap(new TreeMap<>(installedItems));
@@ -115,7 +110,6 @@ public final class UpdatePlanner {
 			private SelectionContext selection;
 			private PlanInputs planInputs;
 			private ExistingMods existingMods = ExistingMods.NONE;
-			private Owed owed = Owed.NOTHING;
 			private Map<FileKey, FileKey> sameFiles = Map.of();
 			private Map<String, ModpackContentItem> targetItems;
 			private Map<String, ModpackContentItem> installedItems;
@@ -169,11 +163,6 @@ public final class UpdatePlanner {
 				return this;
 			}
 
-			public Builder owed(Owed owed) {
-				this.owed = owed;
-				return this;
-			}
-
 			public Builder sameFiles(Map<FileKey, FileKey> sameFiles) {
 				this.sameFiles = sameFiles;
 				return this;
@@ -206,7 +195,7 @@ public final class UpdatePlanner {
 			public Input build() {
 				return new Input(
 						installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-						previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, owed, sameFiles,
+						previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, sameFiles,
 						targetItems, installedItems, targetOverlay, mergeEdits);
 			}
 		}
@@ -267,44 +256,20 @@ public final class UpdatePlanner {
 		}
 	}
 
-	/**
-	 * What a pending transaction that started writing still owes, which every plan replacing it is built on top of: the
-	 * landed part of its work is already on disk and observed as such, so only its operations are left to carry over.
-	 * {@code modpackId} is the pack it leads to, empty for an undo that leads to none.
-	 */
-	public record Owed(String modpackId, List<FileEdit> operations) {
-		public static final Owed NOTHING = new Owed(null, List.of());
-
-		public Owed {
-			operations = List.copyOf(operations);
-		}
-
-		/**
-		 * Whether going to {@code modpackId} stays on the pack the instance has. A started change moves the instance before the
-		 * active pointer: an undo that waits for a held file already left its pack, so going back to it is a pack change.
-		 */
-		public boolean staysOn(ModpackContentFields installed, String modpackId) {
-			return installed != null && modpackId.equals(installed.modpackId)
-					&& (this.modpackId == null || modpackId.equals(this.modpackId));
-		}
-	}
-
 	public record RemovalInput(
 			ModpackContentFields installedManifest,
 			Map<String, InstanceTree.TrackedFile> priorGameDir,
 			Map<FileKey, FileState> files,
 			Set<String> availableBaselineObjects,
-			Owed owed,
 			Map<FileKey, FileKey> sameFiles,
 			ClientOverlaySnapshot installedOverlay,
 			List<ModInfo> standardMods,
 			Set<String> pinnedModIds,
 			Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
 		public RemovalInput(ModpackContentFields installedManifest, Map<String, InstanceTree.TrackedFile> priorGameDir,
-				Map<FileKey, FileState> files, Set<String> availableBaselineObjects, Owed owed,
-				Map<FileKey, FileKey> sameFiles, ClientOverlaySnapshot installedOverlay, List<ModInfo> standardMods,
-				Set<String> pinnedModIds) {
-			this(installedManifest, priorGameDir, files, availableBaselineObjects, owed, sameFiles, installedOverlay,
+				Map<FileKey, FileState> files, Set<String> availableBaselineObjects, Map<FileKey, FileKey> sameFiles,
+				ClientOverlaySnapshot installedOverlay, List<ModInfo> standardMods, Set<String> pinnedModIds) {
+			this(installedManifest, priorGameDir, files, availableBaselineObjects, sameFiles, installedOverlay,
 					standardMods, pinnedModIds, Map.of());
 		}
 
@@ -312,7 +277,6 @@ public final class UpdatePlanner {
 			installedOverlay = installedOverlay == null ? ClientOverlaySnapshot.EMPTY : installedOverlay;
 			standardMods = List.copyOf(standardMods == null ? List.of() : standardMods);
 			pinnedModIds = Set.copyOf(pinnedModIds == null ? Set.of() : pinnedModIds);
-			owed = owed == null ? Owed.NOTHING : owed;
 			sameFiles = Map.copyOf(sameFiles == null ? Map.of() : sameFiles);
 			priorGameDir = Map.copyOf(priorGameDir == null ? Map.of() : priorGameDir);
 			files = Collections.unmodifiableMap(new LinkedHashMap<>(files));
@@ -330,7 +294,6 @@ public final class UpdatePlanner {
 			private final Map<FileKey, FileState> files;
 			private Map<String, InstanceTree.TrackedFile> priorGameDir = Map.of();
 			private Set<String> availableBaselineObjects = Set.of();
-			private Owed owed = Owed.NOTHING;
 			private Map<FileKey, FileKey> sameFiles = Map.of();
 			private ClientOverlaySnapshot installedOverlay = ClientOverlaySnapshot.EMPTY;
 			private List<ModInfo> standardMods = List.of();
@@ -346,11 +309,6 @@ public final class UpdatePlanner {
 			public Builder baseline(Map<String, InstanceTree.TrackedFile> priorGameDir, Set<String> availableObjects) {
 				this.priorGameDir = priorGameDir;
 				this.availableBaselineObjects = availableObjects;
-				return this;
-			}
-
-			public Builder owed(Owed owed) {
-				this.owed = owed;
 				return this;
 			}
 
@@ -379,8 +337,8 @@ public final class UpdatePlanner {
 
 			public RemovalInput build() {
 				return new RemovalInput(
-						installedManifest, priorGameDir, files, availableBaselineObjects, owed, sameFiles,
-						installedOverlay, standardMods, PinnedMods.index(pinnedModIds), mergeEdits);
+						installedManifest, priorGameDir, files, availableBaselineObjects, sameFiles, installedOverlay,
+						standardMods, PinnedMods.index(pinnedModIds), mergeEdits);
 			}
 		}
 	}
@@ -445,7 +403,6 @@ public final class UpdatePlanner {
 				}
 			}
 		}
-		inheritOwed(input.owed(), Set.of(), path -> false, session);
 		return session.finalState(
 				installed.modpackId, packTarget, input.files(),
 				installed.list == null ? Map.of() : sortedItems(installed.list), ledger, true, priorGameDir);
@@ -527,34 +484,8 @@ public final class UpdatePlanner {
 				.sorted(Comparator.comparing(NestedCopy::relativePath))
 				.toList();
 		planNestedCopies(input.previousNestedCopies(), generatedCopies, session);
-		inheritOwed(
-				input.owed(), targetItems.keySet(), path -> pinnedLiveMod(listedPins, standardModsByPath, path),
-				session);
 		return session
 				.finalState(target.modpackId, packTarget, input.files(), targetItems, ledger, false, path -> null);
-	}
-
-	/**
-	 * The one step every planner entry ends its own decisions with: an owed delete of a file this plan neither ships nor
-	 * already decides carries over while the path still holds the bytes it was planned to remove, so no stacked action
-	 * leaves it behind. An owed install needs no carrying: the plan decides its path from the target either way.
-	 */
-	private static void inheritOwed(Owed owed, Set<String> shipped, Predicate<String> pinned, PlanningSession session) {
-		for (FileEdit operation : owed.operations()) {
-			if (operation.after() != null || operation.expectedExistingHash() == null
-					|| operation.root() != Root.GAME_DIR) {
-				continue;
-			}
-			FileKey key = new FileKey(operation.root(), LogicalPath.normalize(operation.relativePath()));
-			if (shipped.contains(key.relativePath()) || session.hasOperation(key)) continue;
-			FileState state = session.projected(key);
-			if (state == null || !state.regularFile() || !hashesEqual(state.sha1(), operation.expectedExistingHash())) {
-				continue;
-			}
-			if (pinned.test(key.relativePath())) continue;
-			session.delete(key, state.sha1());
-			noteStandardModsMutation(key, true, session);
-		}
 	}
 
 	/**

@@ -18,7 +18,6 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdatePlan;
-import pl.skidam.automodpack_core.update.UpdatePlanner;
 
 /**
  * Local mod files a pack change leaves untouched: direct children of the mods folder that the plan neither removes nor
@@ -32,12 +31,11 @@ final class UnownedLocalMods {
 	static Map<String, UpdatePlan.FileState> of(
 			ClientStorage storage,
 			ModpackJsons.ModpackContentFields installed,
-			UpdatePlanner.Owed owed,
 			Map<UpdatePlan.FileKey, UpdatePlan.FileState> files,
 			UpdatePlan plan,
 			List<UpdatePlan.ModInfo> standardMods,
 			ClientConfigJsons.ClientConfigFieldsV3 config) {
-		if (owed.staysOn(installed, plan.modpackId())) return Map.of();
+		if (installed != null && plan.modpackId().equals(installed.modpackId)) return Map.of();
 		OwnershipLedger ledger = installed == null || installed.ownershipLedger == null ? null
 				: OwnershipLedger.fromFields(installed.ownershipLedger);
 		Set<String> pinned = PinnedMods.index(config == null ? List.of() : config.pinnedModIds);

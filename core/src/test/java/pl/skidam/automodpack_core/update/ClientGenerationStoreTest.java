@@ -9,7 +9,6 @@ import static pl.skidam.automodpack_core.update.ClientStoreFixtures.store;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -288,28 +287,7 @@ class ClientGenerationStoreTest {
 	}
 
 	@Test
-	void aPlayersEditOfAFileACrashedUpdateWroteStaysOut() throws Exception {
-		assertPendingUpdateManagesItsFiles(new UpdateCommit.Probe() {
-			@Override
-			public void reached(UpdateCommit.Step step) {
-				if (step == UpdateCommit.Step.LIVE_APPLIED) throw new IllegalStateException("crash");
-			}
-		});
-	}
-
-	@Test
-	void aPlayersEditOfAFileADeferredUpdateWroteStaysOut() throws Exception {
-		assertPendingUpdateManagesItsFiles(new UpdateCommit.Probe() {
-			@Override
-			public void beforeWrite(Path target) throws IOException {
-				if (target.toString().contains("active")) {
-					throw new FileSystemException(target.toString(), null, "held by another process");
-				}
-			}
-		});
-	}
-
-	private void assertPendingUpdateManagesItsFiles(UpdateCommit.Probe probe) throws Exception {
+	void aPlayersEditOfAFileAnUncommittedUpdateWroteStaysOut() throws Exception {
 		ClientStorage storage = storage();
 		String config = "config/new.toml";
 		String pack = store(storage, "pack-config");
@@ -336,17 +314,15 @@ class ClientGenerationStoreTest {
 						PlanRows.projected(UpdatePlan.Root.PROJECTION, config, true, pack, 11),
 						PlanRows.projected(UpdatePlan.Root.GAME_DIR, config, true, pack, 11)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
-		try {
-			new UpdateCommit(storage, probe)
-					.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
-		} catch (RuntimeException crashed) {
-			// The crash probe ends the run where a killed process would.
-		}
-		assertTrue(Files.exists(storage.transactionFile()));
-		assertNull(storage.readActiveState());
-		assertEquals("pack-config", Files.readString(storage.gamePath(config), StandardCharsets.UTF_8));
+		new UpdateJournal(storage).write(transaction, UpdateTransaction.Phase.PREPARING);
+		Files.createDirectories(storage.gamePath(config).getParent());
 		Files.writeString(storage.gamePath(config), "edited by the player", StandardCharsets.UTF_8);
 		assertTrue(new ClientGenerationStore(storage).packOwnedFiles().owns(config, sha1("edited by the player")));
+
+		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover()));
+		assertThrows(
+				IOException.class, () -> new ClientGenerationStore(storage).packOwnedFiles(),
+				"an instance running a pack generates none");
 	}
 
 	@Test
@@ -397,7 +373,8 @@ class ClientGenerationStoreTest {
 												UpdatePlan.Root.PROJECTION, "mods/old.jar",
 												UpdatePlan.OperationType.INSTALL_OBJECT, old, 7, null)),
 								List.of(PlanRows.projected(UpdatePlan.Root.PROJECTION, "mods/old.jar", true, old, 7))),
-						target));
+						target),
+				UpdateTransaction.Phase.PREPARING);
 		byte[] pending = Files.readAllBytes(journal);
 		assertNotNull(new UpdateJournal(journal).observe());
 		for (int attempt = 0; attempt < 500; attempt++) {

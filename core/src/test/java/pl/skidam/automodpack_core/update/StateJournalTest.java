@@ -41,7 +41,6 @@ import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.StorageJsons;
@@ -636,12 +635,12 @@ class StateJournalTest {
 				new UpdateCommit.Fresh(
 						() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
 		assertInstanceOf(UpdateCommit.Deferred.class, deferred);
-		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, new UpdateJournal(storage).read().phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, new UpdateJournal(storage).read().phase());
 		assertTrue(
 				Files.exists(projected), "a held old projection file stays owned by the pending transaction: "
 						+ ProjectionTestFixtures.tree(storage));
 
-		UpdateCommit.Outcome applied = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover(null));
+		UpdateCommit.Outcome applied = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover());
 		assertTrue(applied instanceof UpdateCommit.Applied);
 		assertFalse(Files.exists(storage.transactionFile()));
 		assertNull(storage.readActiveState());
@@ -653,30 +652,6 @@ class StateJournalTest {
 		assertEquals(
 				new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"),
 				LauncherVersionSwapper.currentVersions(storage.gameDirectory()));
-	}
-
-	@Test
-	void checkoutRefusesWhileAnUpdateTransactionIsPending() throws Exception {
-		ClientStorage storage = storage();
-		byte[] bytes = "restored".getBytes(StandardCharsets.UTF_8);
-		String hash = HashUtils.sha1(bytes);
-		ClientObjectStore.storeObject(storage, hash, bytes);
-		InstanceTree tree = InstanceTree.of(
-				LiveIdentity.empty(),
-				List.of(new TrackedFile(Root.GAME_DIR, "", "config/pack.txt", hash, bytes.length)));
-		ClientStateJournal.open(storage).append(tree, Kind.LIVE, "", "txn-1");
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "mods/pending.jar", "mod", false, hash, bytes.length);
-		new UpdateJournal(storage).write(
-				UpdateTestFixtures
-						.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(), List.of()), target));
-		byte[] journalBefore = Files.readAllBytes(storage.transactionFile());
-		assertEquals(StateHistory.Restorability.UPDATE_PENDING, StateHistory.views(storage).get(0).restorability());
-		IOException error = assertThrows(IOException.class, () -> UpdateTestFixtures.restore(storage, 1));
-		assertTrue(error.getMessage().contains("pending"));
-		assertArrayEquals(journalBefore, Files.readAllBytes(storage.transactionFile()));
-		error = assertThrows(IOException.class, () -> StateHistory.cleanUp(storage));
-		assertTrue(error.getMessage().contains("pending"));
 	}
 
 	@Test

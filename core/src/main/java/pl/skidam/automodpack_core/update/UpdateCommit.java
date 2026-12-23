@@ -9,7 +9,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -52,22 +51,21 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
- * The one durable client commit module: applies a reviewed plan or replays the persisted journal. Every apply persists its
- * transaction and ownership receipt before the first mutation and gets one rebuild per drift trigger. A held path stays
- * owed while the rest runs; the journal keeps exactly the owed operations, so a started publication proves every live
- * operation landed. From the first live write on nothing replans or rolls back: a drifted path is written over whatever it
- * holds, and the state-history snapshot taken at the start of the run keeps those bytes.
+ * The one durable client commit module: applies a reviewed plan or finishes the persisted journal. A change is journaled,
+ * then counts as done: the active pack, group choices, merged settings and timeline move at once. Landing its files comes
+ * after, and a path another process holds stays owed while the rest runs. The next change never has to wait for those:
+ * {@link OwedFiles} shows it the instance as if they were written, and its journal takes them over. Before the journal
+ * exists nothing is written and any failure leaves the pending journal as it was; from then on nothing replans or rolls
+ * back.
  *
  * <p>
  * This class also owns the physical writes, deletes, links and projection convergence the journal authorizes. Each live
  * operation is baseline, destination, or drift: still the planned before-state, already this apply's after-state, or
- * neither. A sharing violation while observing or writing the live path is a lock, not drift. {@link UpdatePlan#files()}
- * names CAS retention and history; it is not an apply-time gate.
+ * neither. Drift refuses a plan that is not journaled yet; a journaled file is written over whatever it drifted to, and the
+ * timeline keeps those bytes. A sharing violation while observing or writing the live path is a lock, not drift.
  */
 public final class UpdateCommit {
 	private static final Logger LOGGER = LogManager.getLogger(UpdateCommit.class);
-	/** The operation name of a refusal caused by another pending transaction; such a refusal is returned to the caller and never rebuilt in place. */
-	public static final String PENDING_TRANSACTION = "pending-transaction";
 	// Receipt, 482 ATM10 jars (1.4 GB) through the deferred publish path: Windows 11 NTFS 1 worker 6.6-11.9 s, 2 workers 5.1-7.1 s,
 	// 4 workers 6.7-8.1 s; Linux btrfs NVMe (reflinks) 1 worker 220-246 ms, 2 workers 158-165 ms, 4 workers 81-86 ms. Windows
 	// copies real bytes and gets slower past two; the reflink gain past two is under 100 ms.
@@ -83,7 +81,7 @@ public final class UpdateCommit {
 	private Set<String> handledPaths = Set.of();
 	private FileCache fileCache;
 	private ValidatedSources validatedSources;
-	/** The live state captured before the first write; null when resuming after LIVE_APPLIED. */
+	/** The live state captured before the journal was written; null when finishing a journal of an earlier run. */
 	private Map<FileEdit, InFlight> preChecked;
 	private ExecutionProofs proofs;
 	/** The loader-scanned paths this run changed, in order: a boot that does not relaunch after them names them. */
@@ -115,12 +113,10 @@ public final class UpdateCommit {
 	public interface Replan {
 		Built rebuild(Cause cause) throws IOException;
 	}
-	public record Fresh(TransactionSource source, String supersedes, Replan rebuild) {
-		public Fresh(TransactionSource source, Replan rebuild) {
-			this(source, null, rebuild);
-		}
-	}
-	public record Recover(Replan rebuild) {}
+	/** A new change; {@code rebuild} plans it once more when the instance moved after it was planned. */
+	public record Fresh(TransactionSource source, Replan rebuild) {}
+	/** Finishes whatever the journal still owes. */
+	public record Recover() {}
 	public record Idle() implements Outcome {
 		public UpdateTransaction.Status status() {
 			return UpdateTransaction.Status.SUCCESS;
@@ -140,38 +136,26 @@ public final class UpdateCommit {
 			return !scannedChanges.isEmpty();
 		}
 	}
+	/** The change counts as done, but another process holds files it still has to write; {@code held} is the lock probe's holder receipt, or null. */
 	public record Deferred(
 			UpdateTransaction transaction,
 			String operation,
 			Path blockedPath,
 			String message,
-			String held) implements Outcome, Blocked {
+			String held) implements Outcome {
 		public UpdateTransaction.Status status() {
 			return UpdateTransaction.Status.DEFERRED_LOCKED;
 		}
+
+		public UpdateDeferredException exception() {
+			return new UpdateDeferredException(transaction.transactionId, blockedPath, message);
+		}
 	}
-	public record ReplanRequired(UpdateTransaction transaction, String operation, Path blockedPath, String message)
-			implements Outcome, Blocked {
+	/** The instance moved after this change was planned, so nothing was journaled or written. */
+	public record ReplanRequired(UpdateTransaction transaction, Path blockedPath, String message) implements Outcome {
 		public UpdateTransaction.Status status() {
 			return UpdateTransaction.Status.REPLAN_REQUIRED;
 		}
-
-		@Override
-		public String held() {
-			return null;
-		}
-	}
-	public sealed interface Blocked permits Deferred, ReplanRequired {
-		UpdateTransaction transaction();
-
-		String operation();
-
-		Path blockedPath();
-
-		String message();
-
-		/** The lock probe's holder receipt, or null when this outcome captured none. */
-		String held();
 	}
 	public sealed interface Outcome permits Applied, Deferred, ReplanRequired, Idle {
 		UpdateTransaction.Status status();
@@ -186,15 +170,13 @@ public final class UpdateCommit {
 			if (this instanceof ReplanRequired replan) {
 				throw new UpdateReplanRequiredException(replan.blockedPath(), replan.message());
 			}
-			if (this instanceof Deferred deferred) {
-				throw new UpdateDeferredException(
-						deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
-			}
+			if (this instanceof Deferred deferred) throw deferred.exception();
 			throw new IllegalStateException("A fresh commit cannot be idle");
 		}
 	}
+	/** The durable boundaries of one apply, in order. */
 	enum Step {
-		JOURNALED, LIVE_APPLIED, PROJECTION_CONVERGED, FINALIZED, COMMITTED
+		JOURNALED, COMMITTED, LIVE_APPLIED, PROJECTION_CONVERGED, FINALIZED
 	}
 	/** Test seam: a crash between durable steps, and a held file in front of every live write. */
 	interface Probe {
@@ -232,18 +214,13 @@ public final class UpdateCommit {
 			Lock lock,
 			IOException failure) {}
 
-	/** Whether an update transaction journal exists; the one existence check every non-commit guard asks. */
+	/** Whether an update transaction journal exists; what a loader asks before it trusts the projection. */
 	public static boolean transactionPending(ClientStorage storage) {
 		return transactionPending(storage.gameDirectory());
 	}
 
 	public static boolean transactionPending(Path gameDirectory) {
 		return Files.exists(gameDirectory.resolve(CLIENT_TRANSACTION_FILE), LinkOption.NOFOLLOW_LINKS);
-	}
-
-	/** Refuses an operation that must not run beside a pending update transaction. */
-	public static void requireNoTransactionPending(ClientStorage storage, String refusal) throws IOException {
-		if (transactionPending(storage)) throw new IOException(refusal);
 	}
 
 	public UpdateCommit(ClientStorage storage) {
@@ -294,16 +271,19 @@ public final class UpdateCommit {
 
 	public Outcome run(Fresh fresh) throws IOException {
 		return storage.apply(() -> {
-			Outcome outcome = apply(fresh.source().build(), fresh.supersedes());
-			if (!(outcome instanceof ReplanRequired replan) || fresh.rebuild() == null
-					|| PENDING_TRANSACTION.equals(replan.operation())) {
-				return outcome;
-			}
+			Outcome outcome = apply(fresh.source().build());
+			if (!(outcome instanceof ReplanRequired replan) || fresh.rebuild() == null) return outcome;
+			// The first attempt's reason is the receipt for why a replan is happening at all; never let the retry swallow it.
 			LOGGER.warn(
 					"The update apply needs a replan: {}; rebuilding the plan from mutable inputs", replan.message());
-			// The first attempt's reason is the receipt for why a replan is happening at all; never let the retry swallow it.
-			return rebuildOrRefuse(
-					fresh.rebuild(), new Cause(replan.transaction(), replan.blockedPath(), replan.message())).outcome();
+			Built rebuilt;
+			try {
+				rebuilt = fresh.rebuild()
+						.rebuild(new Cause(replan.transaction(), replan.blockedPath(), replan.message()));
+			} catch (UpdateReplanRequiredException refused) {
+				return new ReplanRequired(replan.transaction(), refused.changedPath(), refused.getMessage());
+			}
+			return apply(rebuilt);
 		});
 	}
 
@@ -311,150 +291,139 @@ public final class UpdateCommit {
 		return storage.apply(() -> {
 			UpdateJournal.Cursor pending = journal.read();
 			if (pending == null) return new Idle();
-			return withFileCache(() -> recoverPending(pending, recover.rebuild()));
+			if (!pending.started()) {
+				LOGGER.info(
+						"Transaction {} of an older version had written nothing; dropping it",
+						pending.transaction().transactionId);
+				retireJournal();
+				return new Idle();
+			}
+			return withFileCache(() -> execute(pending, null, false));
 		});
 	}
 
-	private Outcome recoverPending(UpdateJournal.Cursor pending, Replan rebuild) throws IOException {
-		if (pending.started() || rebuild == null
-				|| !validator.mutableInputDrift(pending.transaction(), pending, fileCache).any()) {
-			return executeRecovered(pending);
-		}
-		LOGGER.warn("The pending update's inputs moved after planning; rebuilding the plan from mutable inputs");
-		Rebuilt first = rebuildOrRefuse(
-				rebuild, new Cause(pending.transaction(), null, "Pending update input changed after planning"));
-		if (first.refused() || !(first.outcome() instanceof ReplanRequired replan)) return first.outcome();
-		LOGGER.warn(
-				"The rebuilt recovery needs a replan of its own: {}; rebuilding the plan from mutable inputs",
-				replan.message());
-		return rebuildOrRefuse(rebuild, new Cause(replan.transaction(), replan.blockedPath(), replan.message()))
-				.outcome();
-	}
-
-	private record Rebuilt(Outcome outcome, boolean refused) {}
-
-	private Rebuilt rebuildOrRefuse(Replan rebuild, Cause cause) throws IOException {
-		try {
-			return new Rebuilt(apply(rebuild.rebuild(cause), cause.transaction().transactionId), false);
-		} catch (UpdateReplanRequiredException refused) {
-			return new Rebuilt(
-					new ReplanRequired(cause.transaction(), null, refused.changedPath(), refused.getMessage()), true);
-		}
-	}
-
-	private Outcome apply(Built built, String supersedes) throws IOException {
+	private Outcome apply(Built built) throws IOException {
 		UpdateTransaction transaction = built.transaction();
 		return withFileCache(() -> {
-			ReplanRequired refused = replacePending(transaction, supersedes);
-			if (refused != null) return refused;
-			UpdateJournal.Cursor fresh = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
-			MutableInputDrift drift = validator.mutableInputDrift(transaction, fresh, fileCache);
+			UpdateJournal.Cursor pending = journal.read();
+			if (pending != null && pending.started() && !pending.committed() && commitInterrupted(pending)) {
+				return new ReplanRequired(transaction, null, "An interrupted change had to be committed first");
+			}
+			String owed = pending == null || !pending.started() ? null : pending.transaction().transactionId;
+			if (!Objects.equals(owed, transaction.supersedes)) {
+				return new ReplanRequired(transaction, null, "Another change was made after planning");
+			}
+			PublicationSweep.sweepUnpinnedDirectories(storage);
+			MutableInputDrift drift = validator.mutableInputDrift(transaction);
 			validator.validate(transaction, drift, fileCache, validatedSources);
 			if (drift.selection()) {
 				throw new IOException(
 						"Group selection changed after planning for modpack " + transaction.plan().modpackId());
 			}
-			ClientStorageMutation.run(storage, () -> {
-				journal.write(transaction);
-				return null;
-			});
+			if (drift.configuration()) {
+				return new ReplanRequired(transaction, null, "Client configuration changed after planning the update");
+			}
+			mutatedGameDir.clear();
+			handledPaths = Set.of();
+			proofs = new ExecutionProofs(storage.playerRedirects());
+			try {
+				requireLauncherWritable(transaction);
+				capturePinnedBytes(transaction);
+				StateHistory.snapshotIfDirty(
+						storage, StateHistory.planPaths(transaction.plan()), ClientStateJournal.Kind.LIVE,
+						transaction.plan().modpackId(), transaction.transactionId, transaction.plan());
+				// The active pack is still the one the game launched with; once the state is committed it no longer is.
+				if (gameRunning.getAsBoolean()) InGameSession.start(storage);
+			} catch (UpdateReplanRequiredException moved) {
+				return new ReplanRequired(transaction, moved.changedPath(), moved.getMessage());
+			} catch (IOException e) {
+				throw new UpdateExecutionException(null, failedPath(e), StorageConditions.classified(e, 0));
+			}
+			UpdateJournal.Cursor journaled = write(transaction, UpdateTransaction.Phase.PREPARING);
 			// Receipt before the first mutation: other processes sharing the store see this instance only through
 			// its ownership receipt, so the journaled plan's objects must be pinned by name before apply runs.
 			ClientObjectStore.publishOwnership(storage);
 			probe.reached(Step.JOURNALED);
-			return executeTransaction(new PhaseTrack(journal, fresh), built.unpublishedTarget(), drift);
+			return execute(journaled, built.unpublishedTarget(), true);
 		});
 	}
 
-	private Outcome executeRecovered(UpdateJournal.Cursor pending) throws IOException {
-		UpdateJournal.Cursor current = journal.read();
-		if (current == null) return new Idle();
-		UpdateTransaction transaction = current.transaction();
-		MutableInputDrift drift = validator.mutableInputDrift(transaction, current, fileCache);
-		if (!current.started() && drift.any()) {
-			return new ReplanRequired(transaction, null, null, "Pending update input changed after planning");
+	/**
+	 * Commits the state of a change a crash interrupted, so the next one is planned on top of it. A pack version whose
+	 * content is gone can never be committed; then the next change takes its files over and replaces it.
+	 */
+	private boolean commitInterrupted(UpdateJournal.Cursor pending) throws IOException {
+		try {
+			commitState(pending.transaction(), null);
+		} catch (MissingGenerationContentException gone) {
+			LOGGER.error(
+					"The interrupted change {} can no longer be finished; replacing it",
+					pending.transaction().transactionId, gone);
+			return false;
 		}
-		validator.validate(transaction, drift, fileCache, validatedSources);
-		return executeTransaction(new PhaseTrack(journal, current), null, drift);
+		advance(pending.transaction());
+		return true;
 	}
 
-	/** Under the apply lock: finishes a committed journal's tail, then refuses unless the pending transaction is the one this plan supersedes. */
-	private ReplanRequired replacePending(UpdateTransaction transaction, String supersedes) throws IOException {
-		UpdateJournal.Cursor pending = journal.read();
-		if (pending != null && pending.phase() == UpdateTransaction.Phase.COMMITTED) {
-			// A crash can land after COMMITTED persisted but before this checkpoint. The whole tail still has to run:
-			// a removal must forget its retained state and every path must refresh the ownership receipt before the
-			// next plan publishes over it.
-			finalizeCommittedTail(pending.transaction());
-			pending = null;
-		}
-		if (pending != null && !pending.transaction().transactionId.equals(supersedes)) {
-			return new ReplanRequired(
-					transaction, PENDING_TRANSACTION, null, "Update transaction " + pending.transaction().transactionId
-							+ " is still pending; finish it or restart the game before starting another");
-		}
-		PublicationSweep.sweepUnpinnedDirectories(storage);
-		return null;
-	}
-
-	/** Runs under the apply lock; each durable journal or state write takes the mutation lock only for its own commit. */
-	private Outcome executeTransaction(PhaseTrack track, SelectedModpackTarget knownTarget, MutableInputDrift drift)
+	private UpdateJournal.Cursor write(UpdateTransaction transaction, UpdateTransaction.Phase phase)
 			throws IOException {
-		UpdateTransaction transaction = track.cursor.transaction();
-		mutatedGameDir.clear();
-		handledPaths = Set.of();
-		if (track.cursor.phase() == UpdateTransaction.Phase.COMMITTED) return finalizeCommitted(transaction);
+		return ClientStorageMutation.run(storage, () -> {
+			journal.write(transaction, phase);
+			return new UpdateJournal.Cursor(transaction, phase);
+		});
+	}
+
+	private UpdateTransaction.Phase advance(UpdateTransaction transaction) throws IOException {
+		return ClientStorageMutation.run(storage, () -> {
+			journal.advance(transaction, UpdateTransaction.Phase.LANDING);
+			return UpdateTransaction.Phase.LANDING;
+		});
+	}
+
+	private void retireJournal() throws IOException {
+		ClientStorageMutation.run(storage, () -> {
+			journal.retire();
+			return null;
+		});
+	}
+
+	/** Commits the state unless the journal says it is, then lands the owed files. Runs under the apply lock; each durable write takes the mutation lock only for itself. */
+	private Outcome execute(UpdateJournal.Cursor cursor, SelectedModpackTarget knownTarget, boolean fresh)
+			throws IOException {
+		UpdateTransaction transaction = cursor.transaction();
+		UpdateTransaction.Phase phase = cursor.phase();
 		AtomicReference<FileEdit> current = new AtomicReference<>();
-		preChecked = null;
-		proofs = new ExecutionProofs(storage.playerRedirects());
-		UpdatePlan reviewed = transaction.plan();
+		if (!fresh) {
+			mutatedGameDir.clear();
+			handledPaths = Set.of();
+			preChecked = null;
+			proofs = new ExecutionProofs(storage.playerRedirects());
+		}
 		List<Lock> locks;
 		try {
 			transaction.resultStatus = null;
 			transaction.resultOperation = null;
 			transaction.resultPath = null;
 			transaction.resultMessage = null;
-			SelectedModpackTarget resolved;
-			if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
-				resolved = null;
-			} else if (knownTarget != null) {
-				resolved = knownTarget;
-			} else {
-				resolved = validator.resolvedTarget(transaction, validator.targetDocument(transaction));
-			}
-			locks = applyModpackTransaction(transaction, current, track, resolved, drift);
-			if (locks.isEmpty()) {
-				transaction.plan = reviewed;
-				transaction.planDigest = UpdateTransaction.planDigest(reviewed);
-				track.advance(UpdateTransaction.Phase.COMMITTED);
+			if (!cursor.committed()) {
+				commitState(transaction, knownTarget);
+				phase = advance(transaction);
 				probe.reached(Step.COMMITTED);
 			}
+			if (!fresh) {
+				validator.validateOwed(transaction, fileCache, validatedSources);
+				keepDriftedFiles(transaction);
+			}
+			locks = land(transaction, current);
 		} catch (IOException e) {
-			FileEdit currentOperation = current.get();
-			Path blockedPath = resolveBlockedPath(currentOperation, transaction);
-			if (e instanceof UpdateReplanRequiredException replan && blockedPath == null) {
-				blockedPath = replan.changedPath();
-			}
-			if (blockedPath == null && e instanceof FileSystemException fileSystem && fileSystem.getFile() != null
-					&& !fileSystem.getFile().isBlank()) {
-				blockedPath = Path.of(fileSystem.getFile());
-			}
-			String operationName = currentOperation == null ? null : currentOperation.operation().name();
-			if (e instanceof UpdateReplanRequiredException) {
-				recordResult(
-						transaction, track, UpdateTransaction.Status.REPLAN_REQUIRED, operationName, blockedPath,
-						e.getMessage(), e);
-				return new ReplanRequired(transaction, operationName, blockedPath, e.getMessage());
-			}
-			long required = currentOperation == null || currentOperation.operation() == OperationType.DELETE ? 0
-					: Math.max(0, currentOperation.expectedSize());
+			FileEdit operation = current.get();
+			Path blockedPath = operation == null ? null : livePath(operation);
+			if (blockedPath == null) blockedPath = failedPath(e);
+			long required = operation == null || operation.after() == null ? 0 : Math.max(0, operation.expectedSize());
 			if (StorageConditions.isLockFailure(e, required)) {
 				return defer(
-						transaction, track,
-						List.of(
-								new Lock(
-										currentOperation, blockedPath != null ? blockedPath : storage.activeDirectory(),
-										e)));
+						transaction, phase,
+						List.of(new Lock(operation, blockedPath != null ? blockedPath : storage.activeDirectory(), e)));
 			}
 			IOException classified = StorageConditions.classified(e, required);
 			if (classified != e) {
@@ -462,22 +431,30 @@ public final class UpdateCommit {
 				e = classified;
 				LOGGER.error(e.getMessage());
 			}
+			String operationName = operation == null ? null : operation.operation().name();
 			recordResult(
-					transaction, track, UpdateTransaction.Status.FAILED, operationName, blockedPath, e.getMessage(), e);
+					transaction, phase, UpdateTransaction.Status.FAILED, operationName, blockedPath, e.getMessage(), e);
 			throw new UpdateExecutionException(operationName, blockedPath, e);
 		}
-		if (!locks.isEmpty()) return defer(transaction, track, locks);
+		if (!locks.isEmpty()) return defer(transaction, phase, locks);
 		// The tail retires the journal, so it sits outside the catch: a failure here would journal a FAILED receipt for a
 		// transaction whose journal is already gone, and the next boot would replay a retired apply.
-		return finalizeCommitted(transaction);
+		retireJournal();
+		try {
+			ClientObjectStore.publishOwnership(storage);
+		} catch (IOException e) {
+			LOGGER.error(
+					"Transaction {} is finished, but the client object ownership receipt could not be published; content collection stays refused until one publishes",
+					transaction.transactionId, e);
+		}
+		return new Applied(transaction, scannedChanges(), handledPaths);
 	}
 
 	/**
 	 * The live path an operation failed on, for the receipt only. A target that can no longer be resolved is reported as
 	 * no path: a failure here must never replace the failure being reported.
 	 */
-	private Path resolveBlockedPath(FileEdit operation, UpdateTransaction transaction) {
-		if (operation == null) return null;
+	private Path livePath(FileEdit operation) {
 		try {
 			return FileTrees.resolveConfined(
 					storage.root(operation.root()),
@@ -489,7 +466,13 @@ public final class UpdateCommit {
 		}
 	}
 
-	private Deferred defer(UpdateTransaction transaction, PhaseTrack track, List<Lock> locks) throws IOException {
+	private static Path failedPath(IOException failure) {
+		return failure instanceof FileSystemException named && named.getFile() != null && !named.getFile().isBlank()
+				? Path.of(named.getFile())
+				: null;
+	}
+
+	private Deferred defer(UpdateTransaction transaction, UpdateTransaction.Phase phase, List<Lock> locks) {
 		Lock first = locks.get(0);
 		String held = WindowsLockProbe.describeHeld(first.path());
 		if (held != null) LOGGER.warn("The update is blocked by paths held open by other processes: {}", held);
@@ -497,32 +480,49 @@ public final class UpdateCommit {
 				+ first.cause().getMessage() + (held == null ? "" : " (held: " + held + ")");
 		String operationName = first.operation() == null ? null : first.operation().operation().name();
 		recordResult(
-				transaction, track, UpdateTransaction.Status.DEFERRED_LOCKED, operationName, first.path(), message,
+				transaction, phase, UpdateTransaction.Status.DEFERRED_LOCKED, operationName, first.path(), message,
 				first.cause());
 		return new Deferred(transaction, operationName, first.path(), message, held);
 	}
 
 	/**
-	 * The one durable commit tail. A receipt publish is a full-state sweep, so it runs at commit start and here, never
-	 * per file; a failed one only refuses the next collection.
+	 * Makes the change count as done: the active pack, its groups, the merge receipts and the timeline entry, which records
+	 * the instance as it will be. A crash in between runs all of it again, so every step gives the same state twice.
 	 */
-	private Outcome finalizeCommitted(UpdateTransaction transaction) throws IOException {
-		finalizeCommittedTail(transaction);
-		return new Applied(transaction, scannedChanges(), handledPaths);
-	}
-
-	/**
-	 * The tail both a live commit and a fresh apply that finds an already committed journal run. A crash past COMMITTED
-	 * may have skipped the removal cleanup and the ownership receipt refresh, so neither path may retire the journal
-	 * before they run.
-	 */
-	private void finalizeCommittedTail(UpdateTransaction transaction) throws IOException {
-		PublicationSweep.settleLegacyDirectories(storage);
-		recordStateHistory(transaction);
-		ClientStorageMutation.run(storage, () -> {
-			journal.retire();
-			return null;
-		});
+	private void commitState(UpdateTransaction transaction, SelectedModpackTarget knownTarget) throws IOException {
+		switch (transaction.purpose) {
+			case MODPACK_UPDATE -> {
+				SelectedModpackTarget target = knownTarget != null ? knownTarget
+						: validator.resolvedTarget(transaction, validator.targetDocument(transaction));
+				new ClientGenerationCatalog(storage).record(target.document());
+				String modpackId = target.document().manifest().modpackId();
+				storage.stateFiles().mutate(state -> {
+					SelectionIntent applied = state.selections.get(modpackId);
+					if (applied == null) applied = target.selection().intent();
+					state.pendingInstall = "";
+					state.writeActive(
+							ActivePointer.committed(target.document(), applied, transaction.plan().generatedCopies()));
+					state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
+					return null;
+				});
+			}
+			case MODPACK_REMOVAL, MODPACK_DEACTIVATION -> storage.stateFiles().mutate(state -> {
+				state.pendingInstall = "";
+				state.clearActive();
+				state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
+				return null;
+			});
+			case TIMELINE_RESTORE -> {
+				InstanceTree restored = ClientStateJournal.open(storage)
+						.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
+				new ProjectionOwnership(storage).reconcileActiveClaim(restored);
+				applyMergeReceipts(transaction);
+			}
+			case REPAIR -> applyMergeReceipts(transaction);
+		}
+		StateHistory.snapshotApplied(
+				storage, transaction.plan(), snapshotKind(transaction), transaction.plan().modpackId(),
+				transaction.transactionId);
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL) {
 			try {
 				new PackLifecycle(storage).forgetModpack(transaction.plan().modpackId());
@@ -532,164 +532,6 @@ public final class UpdateCommit {
 						e);
 			}
 		}
-		try {
-			ClientObjectStore.publishOwnership(storage);
-		} catch (IOException e) {
-			LOGGER.error(
-					"Transaction {} committed, but the client object ownership receipt could not be published; content collection stays refused until one publishes",
-					transaction.transactionId, e);
-		}
-	}
-
-	/** The checkpoint lands before the journal retires; a replay of the tail records the same single entry. */
-	private void recordStateHistory(UpdateTransaction transaction) throws IOException {
-		StateHistory.snapshotApplied(
-				storage, transaction.plan(), snapshotKind(transaction), transaction.plan().modpackId(),
-				transaction.transactionId);
-	}
-
-	private ClientStateJournal.Kind snapshotKind(UpdateTransaction transaction) throws IOException {
-		ClientStateJournal.Kind declared = ClientStateJournal.Kind.parseDeclared(transaction.stateKind);
-		if (declared != null) return declared;
-		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			return switch (transaction.purpose) {
-				case MODPACK_DEACTIVATION -> ClientStateJournal.Kind.DEACTIVATION;
-				case MODPACK_REMOVAL -> ClientStateJournal.Kind.REMOVAL;
-				case TIMELINE_RESTORE -> ClientStateJournal.Kind.RESTORE;
-				case REPAIR -> ClientStateJournal.Kind.REPAIR;
-				case MODPACK_UPDATE -> throw new IllegalStateException();
-			};
-		}
-		String modpackId = transaction.plan().modpackId();
-		boolean seen = ClientStateJournal.open(storage)
-				.entries()
-				.stream()
-				.anyMatch(
-						entry -> entry.modpackId().equals(modpackId) && (entry.kind() == ClientStateJournal.Kind.INSTALL
-								|| entry.kind() == ClientStateJournal.Kind.UPDATE));
-		return seen ? ClientStateJournal.Kind.UPDATE : ClientStateJournal.Kind.INSTALL;
-	}
-
-	private List<Lock> applyModpackTransaction(
-			UpdateTransaction transaction,
-			AtomicReference<FileEdit> current,
-			PhaseTrack track,
-			SelectedModpackTarget resolved,
-			MutableInputDrift drift) throws IOException {
-		if (!track.cursor.started()) {
-			if (drift.configuration()) {
-				throw new UpdateReplanRequiredException(null, "Client configuration changed after planning the update");
-			}
-			requireLauncherWritable(transaction, resolved);
-			capturePinnedBytes(transaction);
-		}
-		boolean published = track.cursor.published();
-		StateHistory.snapshotIfDirty(
-				storage, StateHistory.planPaths(transaction.plan()), ClientStateJournal.Kind.LIVE,
-				transaction.plan().modpackId(), transaction.transactionId, transaction.plan());
-		if (!track.cursor.started()) track.advance(UpdateTransaction.Phase.PREPARING);
-		List<Lock> owed = List.of();
-		if (!published) {
-			WorkStatus.phase(WorkStatus.Phase.APPLYING);
-			if (!gameRunning.getAsBoolean()) InGameSession.captureOwedBeforeReplay(storage, transaction);
-			StageResult live = applyOperations(transaction, current);
-			owed = live.locks();
-			current.set(null);
-			if (gameRunning.getAsBoolean()) {
-				Set<FileEdit> held = Collections.newSetFromMap(new IdentityHashMap<>());
-				for (Lock lock : owed) {
-					if (lock.operation() != null) held.add(lock.operation());
-				}
-				InGameSession.recordWrites(storage, transaction, resolved, held);
-			} else {
-				InGameSession.supersede(storage, live.completed());
-			}
-			probe.reached(Step.LIVE_APPLIED);
-			if (!owed.isEmpty()) {
-				runLiveReloaders();
-				recordCompletedOperations(transaction, live.completed());
-				return owed;
-			}
-		}
-		List<FileEdit> liveCompleted = transaction.plan()
-				.files()
-				.stream()
-				.filter(file -> file.root() != Root.PROJECTION)
-				.toList();
-		if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) {
-			if (!published) {
-				track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
-				PublicationSweep.settleLegacyDirectories(storage);
-				WorkStatus.phase(WorkStatus.Phase.FINISHING);
-				runLiveReloaders();
-			}
-			// A targeted repair is idempotent too: a crash after LIVE_APPLIED may have relinked only some paths.
-			List<Lock> held = writeProjection(transaction, current, resolved, liveCompleted);
-			if (!held.isEmpty()) return held;
-			FileTrees.forceDirectory(storage.clientDirectory());
-		} else {
-			recordCompletedOperations(transaction, liveCompleted);
-			if (!published) track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
-			// LIVE_APPLIED is durable only after every live operation landed and before the projection converges, so a
-			// replay never writes a landed file again (an editable one is the player's) and only finishes held projection paths.
-			// A journal of an older version proved its publication only by these directories; LIVE_APPLIED is durable now.
-			PublicationSweep.settleLegacyDirectories(storage);
-			WorkStatus.phase(WorkStatus.Phase.FINISHING);
-			if (!published) {
-				Runnable hook = beforeProjection;
-				beforeProjection = () -> {};
-				hook.run();
-				runLiveReloaders();
-			}
-			List<Lock> held = writeProjection(transaction, current, resolved, List.of());
-			if (!held.isEmpty()) return held;
-		}
-		probe.reached(Step.FINALIZED);
-		return List.of();
-	}
-
-	/**
-	 * The one projection commit funnel: full convergence and targeted repair both write their rows through here, so
-	 * the state that owns the projection and the rows themselves land in one order. Rows complete first, then the
-	 * active state finalizes, then reconciliation gives every row the ownership that state declares. A held path
-	 * returns before state or ownership changes; a crash at any point replays this funnel on recovery, where row
-	 * reconciliation is idempotent and only privatizes rows that still share a CAS object's inode.
-	 */
-	private List<Lock> writeProjection(
-			UpdateTransaction transaction,
-			AtomicReference<FileEdit> current,
-			SelectedModpackTarget resolved,
-			List<FileEdit> liveCompleted) throws IOException {
-		boolean repair = transaction.purpose == UpdateTransaction.Purpose.REPAIR;
-		StageResult result = repair ? applyRepairProjection(transaction, current) : convergeProjection(transaction);
-		List<FileEdit> completed = new ArrayList<>(liveCompleted.size() + result.completed().size());
-		completed.addAll(liveCompleted);
-		completed.addAll(result.completed());
-		recordCompletedOperations(transaction, completed);
-		if (!result.locks().isEmpty()) return result.locks();
-		if (repair) applyMergeReceipts(transaction);
-		else finalizeModpackState(transaction, resolved);
-		new ProjectionOwnership(storage).reconcile();
-		return List.of();
-	}
-
-	/** Marks exactly the completed rows landed in the durable plan, so a replay resumes only what a held path left behind. */
-	private static void recordCompletedOperations(UpdateTransaction transaction, List<FileEdit> completed) {
-		transaction.plan = transaction.plan().withCompletedRows(completed);
-		transaction.planDigest = UpdateTransaction.planDigest(transaction.plan());
-	}
-
-	private void finalizeModpackState(UpdateTransaction transaction, SelectedModpackTarget resolved)
-			throws IOException {
-		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
-			applyLauncherSwitch(transaction, null);
-			InstanceTree target = ClientStateJournal.open(storage)
-					.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
-			new ProjectionOwnership(storage).reconcileActiveClaim(target, true);
-			applyMergeReceipts(transaction);
-			return;
-		}
-		completeModpackState(transaction, resolved);
 	}
 
 	private void applyMergeReceipts(UpdateTransaction transaction) throws IOException {
@@ -700,44 +542,97 @@ public final class UpdateCommit {
 		});
 	}
 
+	private ClientStateJournal.Kind snapshotKind(UpdateTransaction transaction) throws IOException {
+		ClientStateJournal.Kind declared = ClientStateJournal.Kind.parseDeclared(transaction.stateKind);
+		if (declared != null) return declared;
+		return switch (transaction.purpose) {
+			case MODPACK_DEACTIVATION -> ClientStateJournal.Kind.DEACTIVATION;
+			case MODPACK_REMOVAL -> ClientStateJournal.Kind.REMOVAL;
+			case TIMELINE_RESTORE -> ClientStateJournal.Kind.RESTORE;
+			case REPAIR -> ClientStateJournal.Kind.REPAIR;
+			case MODPACK_UPDATE -> {
+				String modpackId = transaction.plan().modpackId();
+				boolean seen = ClientStateJournal.open(storage)
+						.entries()
+						.stream()
+						.anyMatch(
+								entry -> entry.modpackId().equals(modpackId)
+										&& (entry.kind() == ClientStateJournal.Kind.INSTALL
+												|| entry.kind() == ClientStateJournal.Kind.UPDATE));
+				yield seen ? ClientStateJournal.Kind.UPDATE : ClientStateJournal.Kind.INSTALL;
+			}
+		};
+	}
+
+	/**
+	 * An owed file somebody wrote to since it was journaled is about to be written over: an editable one is kept as the
+	 * player's edit, and the timeline records what was there and then the state this landing finishes.
+	 */
+	private void keepDriftedFiles(UpdateTransaction transaction) throws IOException {
+		OwedFiles owed = OwedFiles.of(storage, new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.LANDING));
+		if (!gameRunning.getAsBoolean()) InGameSession.captureOwed(storage, owed);
+		boolean drifted = false;
+		for (FileEdit row : owed.rows()) drifted |= owed.drifted(row);
+		if (!drifted) return;
+		Set<InstanceTree.Key> paths = StateHistory.planPaths(transaction.plan());
+		String modpackId = transaction.plan().modpackId();
+		String id = "before-landing-" + transaction.transactionId;
+		StateHistory.snapshotIfDirty(storage, paths, ClientStateJournal.Kind.LIVE, modpackId, id);
+		StateHistory.snapshotIfDirty(storage, paths, ClientStateJournal.Kind.SYNC_BACK, modpackId, id);
+	}
+
+	/** Writes every owed file, then the projection, then the launcher versions; a stage with a held path leaves the later ones owed too. */
+	private List<Lock> land(UpdateTransaction transaction, AtomicReference<FileEdit> current) throws IOException {
+		PublicationSweep.settleLegacyDirectories(storage);
+		WorkStatus.phase(WorkStatus.Phase.APPLYING);
+		StageResult live = applyOperations(transaction, current);
+		current.set(null);
+		transaction.complete(live.completed());
+		if (gameRunning.getAsBoolean()) InGameSession.recordWrites(storage, transaction, live.completed());
+		else InGameSession.supersede(storage, live.completed());
+		// A file that landed is the player's again, so a crash from here on must not leave it owed.
+		if (!live.completed().isEmpty()) write(transaction, UpdateTransaction.Phase.LANDING);
+		probe.reached(Step.LIVE_APPLIED);
+		if (!live.locks().isEmpty()) {
+			runLiveReloaders();
+			return live.locks();
+		}
+		WorkStatus.phase(WorkStatus.Phase.FINISHING);
+		Runnable hook = beforeProjection;
+		beforeProjection = () -> {};
+		hook.run();
+		runLiveReloaders();
+		StageResult projection = transaction.purpose == UpdateTransaction.Purpose.REPAIR
+				? applyRepairProjection(transaction, current)
+				: convergeProjection(transaction);
+		transaction.complete(projection.completed());
+		if (!projection.locks().isEmpty()) return projection.locks();
+		FileTrees.forceDirectory(storage.clientDirectory());
+		new ProjectionOwnership(storage).reconcile();
+		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan().launcherSwitch();
+		if (launcherSwitch != null && LauncherVersionSwapper.apply(launcherSwitch, storage.gameDirectory())) {
+			scannedChanges.add("wrote launcher metadata");
+		}
+		probe.reached(Step.FINALIZED);
+		return List.of();
+	}
+
 	private void recordResult(
 			UpdateTransaction transaction,
-			PhaseTrack track,
+			UpdateTransaction.Phase phase,
 			UpdateTransaction.Status status,
 			String operationName,
 			Path blockedPath,
 			String message,
-			IOException cause) throws IOException {
+			IOException cause) {
 		transaction.resultStatus = status;
 		transaction.resultOperation = operationName;
 		transaction.resultPath = blockedPath == null ? null : blockedPath.toString();
 		transaction.resultMessage = message;
 		try {
-			ClientStorageMutation.run(storage, () -> {
-				journal.writeResult(transaction, track.cursor.phase());
-				return null;
-			});
+			write(transaction, phase);
 		} catch (IOException journalFailure) {
 			cause.addSuppressed(journalFailure);
-			return;
-		}
-	}
-
-	/** One execution's phase; every advance goes through the journal, so this copy is the record just written. */
-	private final class PhaseTrack {
-		private final UpdateJournal journal;
-		private UpdateJournal.Cursor cursor;
-		private PhaseTrack(UpdateJournal journal, UpdateJournal.Cursor cursor) {
-			this.journal = journal;
-			this.cursor = cursor;
-		}
-
-		private void advance(UpdateTransaction.Phase phase) throws IOException {
-			ClientStorageMutation.run(storage, () -> {
-				journal.advance(cursor.transaction(), phase);
-				return null;
-			});
-			cursor = new UpdateJournal.Cursor(cursor.transaction(), phase);
 		}
 	}
 
@@ -938,50 +833,14 @@ public final class UpdateCommit {
 	}
 
 	/** Refuses a planned version switch whose launcher metadata cannot be written before the first live mutation. */
-	private void requireLauncherWritable(UpdateTransaction transaction, SelectedModpackTarget resolved)
-			throws IOException {
-		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan()
-				.launcherSwitch(resolved == null ? null : resolved.flatTarget());
+	private void requireLauncherWritable(UpdateTransaction transaction) throws IOException {
+		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan().launcherSwitch();
 		if (launcherSwitch == null) return;
 		try {
 			LauncherVersionSwapper.requireWritable(launcherSwitch, storage.gameDirectory());
 		} catch (IOException e) {
 			throw new UpdateReplanRequiredException(
 					null, "Launcher metadata for the planned version switch is unusable: " + e.getMessage(), e);
-		}
-	}
-
-	private void applyLauncherSwitch(UpdateTransaction transaction, SelectedModpackTarget resolved) throws IOException {
-		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan()
-				.launcherSwitch(resolved == null ? null : resolved.flatTarget());
-		if (launcherSwitch != null && LauncherVersionSwapper.apply(launcherSwitch, storage.gameDirectory())) {
-			scannedChanges.add("wrote launcher metadata");
-		}
-	}
-
-	/** Finishes the state writes the commit's FINALIZED phase authorizes: launcher switch, active pointer. */
-	private void completeModpackState(UpdateTransaction transaction, SelectedModpackTarget resolved)
-			throws IOException {
-		applyLauncherSwitch(transaction, resolved);
-		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			new ClientGenerationCatalog(storage).record(resolved.document());
-			String modpackId = resolved.document().manifest().modpackId();
-			storage.stateFiles().mutate(state -> {
-				SelectionIntent applied = state.selections.get(modpackId);
-				if (applied == null) applied = resolved.selection().intent();
-				state.pendingInstall = "";
-				state.writeActive(
-						ActivePointer.committed(resolved.document(), applied, transaction.plan().generatedCopies()));
-				state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
-				return null;
-			});
-		} else {
-			storage.stateFiles().mutate(state -> {
-				state.pendingInstall = "";
-				state.clearActive();
-				state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
-				return null;
-			});
 		}
 	}
 
@@ -1100,20 +959,19 @@ public final class UpdateCommit {
 
 	/**
 	 * Converges the plan's whole final projection into {@code active/} in place, so a stacked plan or a replay from any
-	 * crash point ends in the same tree and only the rows that differ are touched. Returns the projection rows that
-	 * complete here and any paths another process still holds, so the journal stays at LIVE_APPLIED and its replay
-	 * finishes only those paths.
+	 * crash point ends in the same tree and only the rows that differ are touched. A path another process still holds stays
+	 * owed, and the next attempt finishes it.
 	 */
 	private StageResult convergeProjection(UpdateTransaction transaction) throws IOException {
 		List<ActiveProjection.Row> target = projectionRows(transaction.plan());
-		List<FileEdit> completed = transaction.plan()
+		List<FileEdit> rows = transaction.plan()
 				.files()
 				.stream()
 				.filter(file -> file.root() == Root.PROJECTION)
 				.toList();
 		if (ActiveProjection.matchesActive(storage, target, fileCache)) {
 			probe.reached(Step.PROJECTION_CONVERGED);
-			return new StageResult(List.of(), completed);
+			return new StageResult(List.of(), rows);
 		}
 		ActiveProjection.Result result = new ActiveProjection(storage, fileCache, validatedSources)
 				.converge(target, new ActiveProjection.Hooks() {
@@ -1129,9 +987,13 @@ public final class UpdateCommit {
 				});
 		probe.reached(Step.PROJECTION_CONVERGED);
 		recordProjectionScannedChange(result.changed());
+		Map<Path, FileEdit> byTarget = new HashMap<>();
+		for (FileEdit row : rows) byTarget.put(storage.activePath(row.relativePath()), row);
 		List<Lock> locks = new ArrayList<>(result.held().size());
-		for (ActiveProjection.Held held : result.held()) locks.add(new Lock(null, held.path(), held.cause()));
-		return new StageResult(locks, completed);
+		for (ActiveProjection.Held held : result.held()) {
+			locks.add(new Lock(byTarget.get(held.path()), held.path(), held.cause()));
+		}
+		return new StageResult(locks, completedRows(rows, locks));
 	}
 
 	private void recordProjectionScannedChange(boolean changed) {

@@ -17,7 +17,6 @@ import static pl.skidam.automodpack_core.update.PlannerTableFixtures.overlay;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.packManifest;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.present;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.projectedFiles;
-import static pl.skidam.automodpack_core.update.PlannerTableFixtures.stackedInput;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.state;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.tombstone;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.with;
@@ -248,33 +247,5 @@ class PlannerScenarioTest {
 		assertEquals(
 				List.of(PlanRows.operation(Root.GAME_DIR, "config/c.toml", OperationType.DELETE, null, -1, null)),
 				session.work());
-	}
-
-	@Test
-	void everyPlanOnTopOfAnOwedOneInheritsTheDeletesOnlyItsJournalStillNames() {
-		String kept = "config/kept.toml", duplicate = "mods/duplicate.jar";
-		ModpackJsons.ModpackContentFields previous = with(kept, item(kept, T, 4, false), present(kept, T, 4));
-		ModpackJsons.ModpackContentFields target = with(kept, item(kept, T, 4, false), present(kept, T, 4));
-		UpdatePlanner.Owed owed = new UpdatePlanner.Owed(
-				target.modpackId,
-				List.of(PlanRows.operation(Root.GAME_DIR, duplicate, OperationType.DELETE, null, -1, X)));
-		Map<FileKey, FileState> files = new LinkedHashMap<>(
-				Map.of(new FileKey(Root.PROJECTION, kept), state(T, 4), new FileKey(Root.GAME_DIR, kept), state(T, 4)));
-		files.put(new FileKey(Root.GAME_DIR, duplicate), state(X, 4));
-		UpdatePlan update = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
-		UpdatePlan removal = UpdatePlanner
-				.planRemoval(UpdatePlanner.RemovalInput.builder(previous, files).owed(owed).build());
-		files.put(new FileKey(Root.GAME_DIR, duplicate), state(T, 4));
-		UpdatePlan playerReplacedIt = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
-		for (UpdatePlan plan : List.of(update, removal)) {
-			assertTrue(
-					plan.operations()
-							.stream()
-							.anyMatch(
-									op -> op.root() == Root.GAME_DIR && op.relativePath().equals(duplicate)
-											&& op.operation() == OperationType.DELETE
-											&& X.equals(op.expectedExistingHash())));
-		}
-		assertTrue(playerReplacedIt.operations().stream().noneMatch(op -> op.relativePath().equals(duplicate)));
 	}
 }

@@ -3,17 +3,14 @@ package pl.skidam.automodpack_core.client;
 import static pl.skidam.automodpack_core.storage.StoragePaths.HELPER_LOG_FILE;
 
 import java.io.IOException;
-import java.nio.file.Path;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.PublicationSweep;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
-import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdateLoopDetector;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 
@@ -83,31 +80,9 @@ public final class UpdateRecovery {
 			LOGGER.info(
 					"The detached update helper finished; retrying recovery of transaction {}", deferred.transactionId);
 			outcome = recover.recover();
-			deferred = outcome instanceof UpdateCommit.Blocked blocked ? blocked.transaction() : deferred;
 			if (outcome.settled()) return new RecoveryAttempt(outcome, deferred, false);
 		}
-		if (outcome.status() == UpdateTransaction.Status.REPLAN_REQUIRED
-				&& outcome instanceof UpdateCommit.Blocked blocked) {
-			// Only a journal that never wrote anything replans, and no restart can re-approve it - only the next sync's
-			// fresh review can - so it retires at once instead of being deferred-restart counted.
-			UpdateJournal journal = new UpdateJournal(storage);
-			UpdateJournal.Cursor pending = journal.observe();
-			if (pending != null && pending.started()) {
-				throw new IllegalStateException(
-						"Transaction " + deferred.transactionId + " replanned after it already wrote ("
-								+ pending.phase() + " in " + journal.file()
-								+ "); a started journal is only ever rolled forward, so retiring it would lose the half-applied update");
-			}
-			Path stuckJournal = PublicationSweep.retireJournal(storage);
-			clearDeferredGuard(storage);
-			PreloadErrors.error(
-					LOGGER,
-					"The pending update {} needs a fresh review a restart cannot give ({}); retired the transaction to {}",
-					deferred.transactionId, blocked.message(),
-					stuckJournal == null ? "its already-retired journal" : stuckJournal.toAbsolutePath().normalize());
-			return new RecoveryAttempt(outcome, deferred, true);
-		}
-		String blockedOn = outcome instanceof UpdateCommit.Blocked blocked
+		String blockedOn = outcome instanceof UpdateCommit.Deferred blocked
 				? blocked.blockedPath() + ": " + blocked.message()
 				: String.valueOf(outcome.status());
 		UpdateLoopDetector.Outcome loop = deferredGuard(storage).evaluateAndRecord(deferred.transactionId);

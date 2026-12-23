@@ -178,47 +178,13 @@ public final class GenerationHistory {
 		private final FileCache cache;
 		private final Map<CasKey, Boolean> casHits = new HashMap<>();
 		private final Map<RepresentativeKey, Boolean> representativeHits = new HashMap<>();
-		private PendingUpdateView pending;
-		private boolean observed;
 
 		private ObjectAvailability(ClientStorage storage) {
 			this.storage = storage;
 			this.cache = storage.identity().files;
 		}
 
-		private void observe() throws IOException {
-			if (observed) return;
-			ActiveState active = storage.activeState();
-			PendingUpdateView view = PendingUpdateView.observe(storage);
-			ModpackJsons.ModpackContentFields committed = committed(active);
-			// ClientGenerationDiff.observe(OBJECTS) resolves the staged target before its census, so any staged-target
-			// failure stays the same error here.
-			view.installed(committed);
-			pending = view;
-			observed = true;
-		}
-
-		private ModpackJsons.ModpackContentFields committed(ActiveState active) {
-			if (active == null) return null;
-			try {
-				return new ClientGenerationStore(storage).readActiveTargetState(active)
-						.map(SelectedModpackTarget::flatTarget)
-						.orElse(null);
-			} catch (IOException unavailable) {
-				LOGGER.info(
-						"The installed generation cannot be reconstructed; treating the pack as an update",
-						unavailable);
-				return null;
-			} catch (RuntimeException unavailable) {
-				LOGGER.info(
-						"The installed generation cannot be reconstructed; treating the pack as an update",
-						unavailable);
-				return null;
-			}
-		}
-
-		private boolean kept(SelectedModpackTarget target) throws IOException {
-			observe();
+		private boolean kept(SelectedModpackTarget target) {
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = ClientGenerationDiff
 					.publishedItems(target.flatTarget());
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> representatives = new LinkedHashMap<>();
@@ -246,7 +212,7 @@ public final class GenerationHistory {
 			if (representative != null) return representative;
 			Path object = storage.objectFile(hash);
 			boolean verified = false;
-			for (Path candidate : ClientGenerationDiff.candidatePaths(storage, item, pending)) {
+			for (Path candidate : ClientGenerationDiff.candidatePaths(storage, item)) {
 				if (FileIntegrity.matchesObject(candidate, object, item.size, hash, cache)) {
 					verified = true;
 					break;

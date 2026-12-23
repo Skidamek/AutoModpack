@@ -63,13 +63,11 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 								operation -> operation.root() == Root.GAME_DIR
 										&& operation.relativePath().equals(CONFIG)));
 		write(fixture.storage.gamePath(CONFIG), CRLF);
-		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover(cause -> {
-			throw new AssertionError("a started journal never replans: " + cause.message());
-		})));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.gamePath(CONFIG)));
 		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.activePath(CONFIG)));
 		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
-		assertInstanceOf(UpdateCommit.Idle.class, commits(fixture.storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Idle.class, commits(fixture.storage).run(new UpdateCommit.Recover()));
 	}
 
 	@Test
@@ -135,17 +133,17 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 				UpdateCommit.Deferred.class,
 				inGame.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
 		UpdateJournal.Cursor owed = new UpdateJournal(fixture.storage).read();
-		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, owed.phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, owed.phase());
 		assertEquals(UpdateTransaction.Status.DEFERRED_LOCKED, owed.transaction().resultStatus);
 		assertFalse(
 				Files.exists(fixture.storage.activePath("mods/old.jar")),
 				"the held install does not block the removal that ran before it");
 		assertFalse(Files.exists(held));
-		assertEquals(fixture.oldTarget.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
+		assertEquals(
+				fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken,
+				"the change counts as done while a file of it is held");
 
-		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover(cause -> {
-			throw new AssertionError("a started journal never replans: " + cause.message());
-		})));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(LF, Files.readAllBytes(held));
 		assertFalse(Files.exists(fixture.storage.activePath("mods/old.jar")));
 		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
@@ -162,9 +160,8 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		for (int action = 1; action <= actions; action++) {
 			ServerGeneration next = generation(storage, current, action, action == 1 ? action : 1);
 			UpdatePlan plan = stackedPlan(storage, current, next);
-			String supersedes = UpdateTestFixtures.pendingId(storage);
 			UpdateCommit.Outcome outcome = inGame
-					.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), supersedes, null));
+					.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null));
 			assertInstanceOf(UpdateCommit.Deferred.class, outcome, String.valueOf(outcome));
 			assertArrayEquals(bytes(MANAGED, 0), Files.readAllBytes(storage.gamePath(MANAGED)));
 			assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)));
@@ -179,16 +176,14 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 							.map(FileEdit::relativePath)
 							.toList());
 			assertTrue(owed.started());
-			assertFalse(owed.published());
+			assertEquals(next.target.packTarget().contentToken(), storage.readActiveState().contentToken);
 			if (action == 1) {
 				assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
 				write(storage.gamePath(EDITABLE), edit);
 			}
 			current = next;
 		}
-		UpdateCommit.Outcome restart = commits(storage).run(new UpdateCommit.Recover(cause -> {
-			throw new AssertionError("a started journal never replans: " + cause.message());
-		}));
+		UpdateCommit.Outcome restart = commits(storage).run(new UpdateCommit.Recover());
 		assertInstanceOf(UpdateCommit.Applied.class, restart, String.valueOf(restart));
 		assertArrayEquals(bytes(MANAGED, actions), Files.readAllBytes(storage.gamePath(MANAGED)));
 		assertArrayEquals(edit, Files.readAllBytes(storage.gamePath(EDITABLE)));
@@ -196,7 +191,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertEquals(current.target.packTarget().contentToken(), storage.readActiveState().contentToken);
 		assertFalse(Files.exists(storage.legacyIncomingDirectory()));
 		assertFalse(Files.exists(storage.legacyBackupDirectory()));
-		assertInstanceOf(UpdateCommit.Idle.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Idle.class, commits(storage).run(new UpdateCommit.Recover()));
 	}
 
 	@ParameterizedTest
@@ -212,7 +207,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 				inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null)));
 		byte[] rewrite = bytes("rewritten while held");
 		write(storage.gamePath(held), rewrite);
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(bytes(held, 1), Files.readAllBytes(storage.gamePath(held)));
 		assertTrue(
 				ClientStateJournal.open(storage)
@@ -246,7 +241,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertTrue(storage.sessionWrites().started(), "launched bases stay until the owed transaction replays");
 
 		assertInstanceOf(
-				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover()));
 		assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
 		byte[] launchedBase = bytes(EDITABLE, 0);
 		var overlay = OverlayRows.row(
@@ -276,18 +271,18 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdateCommit quitAtCommitted = new UpdateCommit(storage, new UpdateCommit.Probe() {
 			@Override
 			public void reached(UpdateCommit.Step step) {
-				if (step == UpdateCommit.Step.COMMITTED) throw new GameStopped();
+				if (step == UpdateCommit.Step.FINALIZED) throw new GameStopped();
 			}
 		}).gameRunning(true);
 		assertThrows(
 				GameStopped.class,
 				() -> quitAtCommitted.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null)));
-		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(storage).read().phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, new UpdateJournal(storage).read().phase());
 		assertFalse(storage.sessionWrites().isEmpty());
 
 		InGameSession.settle(storage);
 		assertInstanceOf(
-				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover()));
 		ServerGeneration newer = generation(storage, next, 2, 2);
 		UpdatePlan newerPlan = stackedPlan(storage, next, newer);
 		assertInstanceOf(
@@ -320,7 +315,6 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
 		ServerGeneration second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
-		String supersedes = UpdateTestFixtures.pendingId(storage);
 		assertInstanceOf(
 				UpdateCommit.Deferred.class,
 				HeldFiles
@@ -329,20 +323,18 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 								path -> path.equals(storage.gamePath(MANAGED))
 										|| path.equals(storage.gamePath(EDITABLE)))
 						.gameRunning(true)
-						.run(
-								new UpdateCommit.Fresh(
-										() -> built(storage, secondPlan, second.target), supersedes, null)));
+						.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null)));
 
 		InGameSession.settle(storage);
 		assertInstanceOf(
 				UpdateCommit.Deferred.class,
 				HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
 						.gameRunning(false)
-						.run(new UpdateCommit.Recover(null)),
+						.run(new UpdateCommit.Recover()),
 				"another program can still hold a file after the game exits");
 		assertArrayEquals(bytes(EDITABLE, 2), Files.readAllBytes(storage.gamePath(EDITABLE)));
 		assertInstanceOf(
-				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover()));
 
 		InGameSession.settle(storage);
 		assertArrayEquals(
@@ -362,15 +354,11 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 						.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
 		ServerGeneration second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
-		String supersedes = UpdateTestFixtures.pendingId(storage);
 		assertInstanceOf(
-				UpdateCommit.Deferred.class,
-				HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
-						.run(
-								new UpdateCommit.Fresh(
-										() -> built(storage, secondPlan, second.target), supersedes, null)));
+				UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
+						.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null)));
 		assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)));
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(bytes(MOD, 2), Files.readAllBytes(storage.activePath(MOD)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.activePath(MANAGED)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.gamePath(MANAGED)));
@@ -390,14 +378,14 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		byte[] journalBefore = Files.readAllBytes(storage.transactionFile());
 		ServerGeneration second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
-		UpdateCommit.Outcome stale = commits(storage)
-				.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null, cause -> {
-					throw new AssertionError("a pending refusal never rebuilds");
-				}));
-		assertInstanceOf(UpdateCommit.ReplanRequired.class, stale);
-		assertEquals(UpdateCommit.PENDING_TRANSACTION, ((UpdateCommit.ReplanRequired) stale).operation());
+		assertInstanceOf(
+				UpdateCommit.ReplanRequired.class,
+				commit(
+						storage,
+						UpdateTestFixtures.createTransaction(storage, secondPlan, second.target).supersedes(null),
+						second.target));
 		assertArrayEquals(journalBefore, Files.readAllBytes(storage.transactionFile()));
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(bytes(MANAGED, 1), Files.readAllBytes(storage.gamePath(MANAGED)));
 	}
 
@@ -433,7 +421,10 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		unknown.removeAll(released);
 		assertTrue(unknown.isEmpty(), "unexpected UpdateTransaction keys written: " + unknown);
 		UpdateJournal.Cursor owed = new UpdateJournal(storage).read();
-		assertTrue(Set.of(UpdateTransaction.Phase.PLANNED, UpdateTransaction.Phase.PREPARING).contains(owed.phase()));
+		assertEquals(UpdateTransaction.Phase.LANDING, owed.phase());
+		assertTrue(
+				Files.readString(storage.transactionFile()).contains("\"phase\":\"PREPARING\""),
+				"a release candidate still finishes it");
 		assertEquals(UpdateTransaction.Status.DEFERRED_LOCKED, owed.transaction().resultStatus);
 	}
 

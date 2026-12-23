@@ -102,6 +102,7 @@ public final class ClientMergeResolver {
 			ModpackJsons.ModpackContentFields target,
 			Predicate<String> considered,
 			Predicate<String> reset) throws IOException {
+		OwedFiles owed = OwedFiles.observe(storage);
 		Map<String, Map<String, MergeReceipt>> receipts = storage.mergeReceipts();
 		String targetPack = target == null ? null : target.modpackId;
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = mergedItems(target);
@@ -119,7 +120,7 @@ public final class ClientMergeResolver {
 				edits.put(path, ResolvedEdit.unresolved(item.sha1, item.size));
 				continue;
 			}
-			byte[] live = readLiveBytes(storage, path);
+			byte[] live = readLiveBytes(owed, path);
 			byte[] wanted = live;
 			for (var pack : receipts.entrySet()) {
 				MergeReceipt receipt = pack.getValue().get(path);
@@ -193,9 +194,9 @@ public final class ClientMergeResolver {
 		return layers;
 	}
 
-	private static byte[] readLiveBytes(ClientStorage storage, String logicalPath) throws IOException {
-		Path live = storage.gamePath(logicalPath);
-		if (!Files.isRegularFile(live, LinkOption.NOFOLLOW_LINKS)) return null;
+	private static byte[] readLiveBytes(OwedFiles owed, String logicalPath) throws IOException {
+		Path live = owed.file(UpdatePlan.Root.GAME_DIR, logicalPath);
+		if (live == null || !Files.isRegularFile(live, LinkOption.NOFOLLOW_LINKS)) return null;
 		return Files.readAllBytes(live);
 	}
 

@@ -9,7 +9,8 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 public final class TestDataRoot {
 	private TestDataRoot() {}
 
-	public static ClientStorage open(Path gameDirectory, Path dataDirectory) throws Exception {
+	/** One at a time: the property is process-wide, so storages opened together would share a data root. */
+	public static synchronized ClientStorage open(Path gameDirectory, Path dataDirectory) throws Exception {
 		Files.createDirectories(dataDirectory);
 		String previous = System
 				.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataDirectory.toAbsolutePath().normalize().toString());

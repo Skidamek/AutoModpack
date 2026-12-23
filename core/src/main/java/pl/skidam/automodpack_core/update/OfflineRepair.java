@@ -169,13 +169,15 @@ public final class OfflineRepair {
 		}
 	}
 
+	/** {@code waiting}: another process holds files of this repair, and they are written once the game closed. */
 	public record Receipt(
 			Prepared before,
 			Prepared after,
 			long repairedCasObjects,
 			long repairedMaterializedFiles,
 			long resetEditableFiles,
-			long archivedUnownedMods) {
+			long archivedUnownedMods,
+			boolean waiting) {
 		public Receipt {
 			before = Objects.requireNonNull(before, "repair input");
 			after = Objects.requireNonNull(after, "repair result");
@@ -216,7 +218,9 @@ public final class OfflineRepair {
 		requireSamePinnedIdentity(prepared, current.prepared());
 		requireSelections(current.prepared(), requestedEditableResets, requestedUnownedMods);
 		RepairWork work = buildRepair(current, requestedEditableResets, requestedUnownedMods);
-		if (!work.rows().isEmpty()) commitRepair(current, work.rows(), work.merges());
+		UpdateCommit.Outcome outcome = work.rows().isEmpty() ? null : commitRepair(current, work.rows(), work.merges());
+		boolean waiting = outcome instanceof UpdateCommit.Deferred;
+		if (outcome != null && !waiting) outcome.requireApplied();
 		if (!work.clearedOverlays().isEmpty()) {
 			storage.applyOverlayRows(current.prepared().modpackId(), List.of(), work.clearedOverlays());
 		}
@@ -224,22 +228,28 @@ public final class OfflineRepair {
 		requireSamePinnedIdentity(prepared, after);
 		return new Receipt(
 				current.prepared(), after, work.repairedCasObjects(), work.repairedMaterializedFiles(),
-				work.resetEditableFiles(), work.archivedUnownedMods());
+				work.resetEditableFiles(), work.archivedUnownedMods(), waiting);
 	}
 
 	/** One durable REPAIR transaction: the pinned generation, the plan's exact rows, and the current player choices. */
-	private void commitRepair(Analysis current, List<UpdatePlan.FileEdit> rows, ClientMergeResolver.Resolution merges)
-			throws IOException {
+	private UpdateCommit.Outcome commitRepair(
+			Analysis current,
+			List<UpdatePlan.FileEdit> rows,
+			ClientMergeResolver.Resolution merges) throws IOException {
 		SelectedModpackTarget target = current.prepared().request().activeTarget();
-		UpdatePlan plan = new UpdatePlan(
-				current.prepared().modpackId(), target.packTarget(), rows, Set.of(), List.of(), ChangeSet.empty());
+		OwedFiles owed = current.observations().owed;
+		UpdatePlan plan = owed.rebased(
+				new UpdatePlan(
+						current.prepared().modpackId(), target.packTarget(), rows, Set.of(), List.of(),
+						ChangeSet.empty()).withLauncherSwitch(owed.launcherSwitch()));
 		PlannedAgainst plannedAgainst = new PlannedAgainst(
-				PlanInputs.of(storage.clientConfig().current()), target.document().ownershipLedger().toFields());
+				PlanInputs.of(storage.clientConfig().current()), target.document().ownershipLedger().toFields(),
+				owed.transactionId());
 		String overlayDigest = storage.overlayDigest(target.manifest().modpackId());
 		UpdateTransaction transaction = UpdateTransaction.createRepair(plan, target, overlayDigest, plannedAgainst);
 		transaction.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
-		new UpdateCommit(storage, probe).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null))
-				.requireApplied();
+		return new UpdateCommit(storage, probe)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 	}
 
 	private RepairWork buildRepair(Analysis current, Set<String> editableResetPaths, Set<String> unownedModPaths)
@@ -269,11 +279,10 @@ public final class OfflineRepair {
 		}
 		ClientMergeResolver.Resolution merges = mergesOwed(current.prepared().request(), editableResetPaths::contains);
 		long resets = 0;
-		Map<Path, Observation> observations = new HashMap<>(current.observations());
 		for (var edit : merges.edits().entrySet()) {
 			if (!isRepairable(edit.getValue())) continue;
 			Path live = storage.gamePath(edit.getKey()).toAbsolutePath().normalize();
-			Observation observation = observe(live, storage.gameDirectory(), observations, new HashMap<>());
+			Observation observation = current.observations().observe(live, storage.gameDirectory());
 			if (observation != null && observation.unsupported()) continue;
 			ClientObjectStore.storeObject(storage, edit.getValue().sha1(), edit.getValue().content());
 			boolean reset = editableResetPaths.contains(edit.getKey());
@@ -338,7 +347,7 @@ public final class OfflineRepair {
 				if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) continue;
 				throw new IOException("Unowned mod selection is stale: " + path);
 			}
-			RecoveredFiles.keepFile(storage, source, path, observation.hash(), observation.size());
+			RecoveredFiles.keepFile(storage, observation.path(), path, observation.hash(), observation.size());
 			rows.add(
 					new UpdatePlan.FileEdit(
 							Root.GAME_DIR, path, before(observation), null, Boolean.TRUE,
@@ -456,8 +465,7 @@ public final class OfflineRepair {
 		Objects.requireNonNull(request, "repair request");
 		assertPinned(request);
 		Map<Path, Expected> expected = new LinkedHashMap<>();
-		Map<Path, Observation> observations = new HashMap<>();
-		Map<Object, Observation> observationsByFileKey = new HashMap<>();
+		Observations observations = new Observations(OwedFiles.observe(storage));
 		Map<String, EditableResetCandidate> editable = new TreeMap<>();
 		String modpackId = request.activeTarget().manifest().modpackId();
 		String contentToken = request.activeTarget().packTarget().contentToken();
@@ -493,7 +501,7 @@ public final class OfflineRepair {
 			}
 			Path livePath = storage.gamePath(logicalPath);
 			if (item.editable) {
-				Observation live = observe(livePath, storage.gameDirectory(), observations, observationsByFileKey);
+				Observation live = observations.observe(livePath, storage.gameDirectory());
 				if (!matches(live, content)) {
 					if (live != null && live.unsupported()) {
 						addExpected(
@@ -557,23 +565,21 @@ public final class OfflineRepair {
 				ownedLiveMods.add(editablePath);
 			}
 		}
-		List<String> unownedMods = inspectMods(
-				request.protectedModPath(), ownedLiveMods, observations, observationsByFileKey).stream()
+		List<String> unownedMods = inspectMods(request.protectedModPath(), ownedLiveMods, observations).stream()
 				.filter(path -> !request.pinnedModPaths().contains(path))
 				.toList();
-		List<String> tombstoned = inspectTombstones(request.activeTarget(), observations, observationsByFileKey);
+		List<String> tombstoned = inspectTombstones(request.activeTarget(), observations);
 		Set<String> expectedProjectionKeys = new HashSet<>();
 		for (Expected value : expected.values()) {
 			if (value.place() == Place.PROJECTION) expectedProjectionKeys.add(PathFold.key(value.logicalPath()));
-			observe(value.path(), value.root(), observations, observationsByFileKey);
+			observations.observe(value.path(), value.root());
 		}
 		List<String> extraProjectionPaths = inspectExtraProjectionFiles(
-				projectionRoot, expectedProjectionKeys, observations, observationsByFileKey);
+				projectionRoot, expectedProjectionKeys, observations);
 
 		// Twins recorded under both paths share one Observation, so the distinct view is the honest source list and
 		// direct-hash receipt: one entry per file actually hashed, not one per path that saw the hash.
-		List<Observation> hashed = observations.values()
-				.stream()
+		List<Observation> hashed = observations.all()
 				.filter(observation -> !observation.unsupported())
 				.distinct()
 				.toList();
@@ -609,8 +615,7 @@ public final class OfflineRepair {
 		Map<String, ClientMergeResolver.ResolvedEdit> owed = mergesOwed(request, path -> false).edits();
 		for (var edit : owed.entrySet()) {
 			if (!isRepairable(edit.getValue())) continue;
-			Observation observation = observe(
-					storage.gamePath(edit.getKey()), storage.gameDirectory(), observations, observationsByFileKey);
+			Observation observation = observations.observe(storage.gamePath(edit.getKey()), storage.gameDirectory());
 			boolean unsupported = observation != null && observation.unsupported();
 			Condition condition = observation == null ? Condition.MISSING : Condition.DAMAGED;
 			findings.add(
@@ -623,8 +628,7 @@ public final class OfflineRepair {
 		for (var edit : mergesOwed(request, path -> true).edits().entrySet()) {
 			ClientMergeResolver.ResolvedEdit reset = edit.getValue();
 			if (!isRepairable(reset) || reset.sha1().equals(owed.get(edit.getKey()).sha1())) continue;
-			Observation observation = observe(
-					storage.gamePath(edit.getKey()), storage.gameDirectory(), observations, observationsByFileKey);
+			Observation observation = observations.observe(storage.gamePath(edit.getKey()), storage.gameDirectory());
 			if (observation == null || observation.unsupported()) continue;
 			editable.put(
 					edit.getKey(),
@@ -648,15 +652,13 @@ public final class OfflineRepair {
 				modpackId, contentToken, selectionDigest, request, findings, editableCandidates, unownedMods,
 				tombstoned, hashed.size(), bytes);
 		return new Analysis(
-				prepared, Map.copyOf(expected), Map.copyOf(observations), immutableSources(sources),
-				extraProjectionPaths);
+				prepared, Map.copyOf(expected), observations, immutableSources(sources), extraProjectionPaths);
 	}
 
 	private List<String> inspectExtraProjectionFiles(
 			Path projectionRoot,
 			Set<String> expectedProjectionKeys,
-			Map<Path, Observation> observations,
-			Map<Object, Observation> observationsByFileKey) throws IOException {
+			Observations observations) throws IOException {
 		if (!Files.isDirectory(projectionRoot, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		List<String> extras = new ArrayList<>();
 		FileCache.walkTree(projectionRoot, new FileCache.TreeVisitor() {
@@ -664,8 +666,7 @@ public final class OfflineRepair {
 			public void regularFile(Path file, FileCache.StatSnapshot snapshot) throws IOException {
 				String logicalPath = LogicalPath.normalize(projectionRoot.relativize(file).toString());
 				if (expectedProjectionKeys.contains(PathFold.key(logicalPath))) return;
-				observe(file.toAbsolutePath().normalize(), projectionRoot, observations, observationsByFileKey);
-				extras.add(logicalPath);
+				if (observations.observe(file, projectionRoot) != null) extras.add(logicalPath);
 			}
 		});
 		extras.sort(String::compareTo);
@@ -676,10 +677,7 @@ public final class OfflineRepair {
 	 * Repair applies every tombstone of the active pack, as a first install does: a file the pack once shipped there, byte
 	 * for byte, that it no longer ships. Active mods stay with the unowned-mod archive, whose keep choice is the player's.
 	 */
-	private List<String> inspectTombstones(
-			SelectedModpackTarget target,
-			Map<Path, Observation> observations,
-			Map<Object, Observation> observationsByFileKey) throws IOException {
+	private List<String> inspectTombstones(SelectedModpackTarget target, Observations observations) throws IOException {
 		List<String> shipped = target.flatTarget().list.stream().map(item -> item.file).toList();
 		List<String> tombstoned = new ArrayList<>();
 		for (OwnershipLedger.Entry entry : target.document().ownershipLedger().tombstonesSince(null, shipped)) {
@@ -688,10 +686,7 @@ public final class OfflineRepair {
 					|| UpdatePlanner.managedCleanupKey(logicalPath).isEmpty()) {
 				continue;
 			}
-			Path path = storage.gamePath(logicalPath);
-			if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
-			Observation observation = observe(
-					path.toAbsolutePath().normalize(), storage.gameDirectory(), observations, observationsByFileKey);
+			Observation observation = observations.observe(storage.gamePath(logicalPath), storage.gameDirectory());
 			if (observation != null && !observation.unsupported()
 					&& entry.historicalHashes().contains(new ContentRef(observation.hash(), observation.size()))) {
 				tombstoned.add(logicalPath);
@@ -700,69 +695,84 @@ public final class OfflineRepair {
 		return List.copyOf(tombstoned);
 	}
 
-	private List<String> inspectMods(
-			Path protectedModPath,
-			Set<String> ownedLiveMods,
-			Map<Path, Observation> observations,
-			Map<Object, Observation> observationsByFileKey) throws IOException {
+	private List<String> inspectMods(Path protectedModPath, Set<String> ownedLiveMods, Observations observations)
+			throws IOException {
 		Path root = storage.modsDirectory();
-		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		FileTrees.requirePlayerDirectory(root, "Mods path");
+		if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) FileTrees.requirePlayerDirectory(root, "Mods path");
 		List<String> unowned = new ArrayList<>();
-		try (Stream<Path> paths = Files.list(root)) {
-			for (Path path : paths.sorted().toList()) {
-				if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || FileTrees.isRedirectingLink(path)) {
-					continue;
-				}
-				Path normalized = path.toAbsolutePath().normalize();
-				String logicalPath = LogicalPath.normalize(storage.gameDirectory().relativize(normalized).toString());
-				observe(normalized, storage.gameDirectory(), observations, observationsByFileKey);
-				if (!ownedLiveMods.contains(logicalPath) && !normalized.equals(protectedModPath)) {
-					unowned.add(logicalPath);
-				}
+		for (Map.Entry<String, Path> child : observations.owed.modsFolder().entrySet()) {
+			if (!Files.isRegularFile(child.getValue(), LinkOption.NOFOLLOW_LINKS)
+					|| FileTrees.isRedirectingLink(child.getValue())) {
+				continue;
 			}
+			String logicalPath = child.getKey();
+			Path path = storage.gamePath(logicalPath).toAbsolutePath().normalize();
+			observations.observe(path, storage.gameDirectory());
+			if (!ownedLiveMods.contains(logicalPath) && !path.equals(protectedModPath)) unowned.add(logicalPath);
 		}
 		return List.copyOf(unowned);
 	}
 
-	private Observation observe(
-			Path path,
-			Path root,
-			Map<Path, Observation> observations,
-			Map<Object, Observation> observationsByFileKey) throws IOException {
-		FileCache fileCache = storage.identity().files;
-		Path normalized = path.toAbsolutePath().normalize();
-		if (observations.containsKey(normalized)) return observations.get(normalized);
-		boolean playerRoot = root.toAbsolutePath().normalize().equals(storage.gameDirectory());
-		if (!FileTrees.hasNoSymbolicLinkDescendants(
-				root, normalized, playerRoot ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED,
-				playerRoot ? storage.playerRedirects() : Set.of())) {
-			Observation unsupported = new Observation(normalized, null, -1, true);
-			observations.put(normalized, unsupported);
-			return unsupported;
+	/** What one run saw, by the path it asked about: a file still owed is judged by the object it will be written from. */
+	private final class Observations {
+		private final OwedFiles owed;
+		private final Map<Path, Observation> byPath = new HashMap<>();
+		private final Map<Object, Observation> byFileKey = new HashMap<>();
+
+		private Observations(OwedFiles owed) {
+			this.owed = owed;
 		}
-		if (!Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) return null;
-		if (Files.isSymbolicLink(normalized) || !Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
-			Observation unsupported = new Observation(normalized, null, -1, true);
-			observations.put(normalized, unsupported);
-			return unsupported;
+
+		private Observation get(Path path) {
+			return byPath.get(path);
 		}
-		// The repair distrusts persisted hashes, but the projection is a hardlink twin of the CAS object on most
-		// systems: the same bytes read twice. One fresh hash per distinct file this run is still a full check.
-		// The twin's observation must also be recorded under this path, or the findings pass reads the path as missing.
-		Object fileKey = fileKey(normalized);
-		if (fileKey != null) {
-			Observation seen = observationsByFileKey.get(fileKey);
-			if (seen != null) {
-				observations.put(normalized, seen);
-				return seen;
+
+		private Stream<Observation> all() {
+			return byPath.values().stream();
+		}
+
+		private Observation observe(Path path, Path root) throws IOException {
+			Path asked = path.toAbsolutePath().normalize();
+			if (byPath.containsKey(asked)) return byPath.get(asked);
+			Path folder = root.toAbsolutePath().normalize();
+			Path file = asked;
+			boolean playerRoot = folder.equals(storage.gameDirectory());
+			if (playerRoot || folder.equals(storage.activeDirectory())) {
+				file = owed.file(
+						playerRoot ? Root.GAME_DIR : Root.PROJECTION,
+						LogicalPath.normalize(folder.relativize(asked).toString()));
+				if (file == null) return null;
+				file = file.toAbsolutePath().normalize();
 			}
+			boolean direct = file.equals(asked);
+			if (direct && !FileTrees.hasNoSymbolicLinkDescendants(
+					folder, asked, playerRoot ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED,
+					playerRoot ? storage.playerRedirects() : Set.of())) {
+				return unsupported(asked);
+			}
+			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
+			if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+				return unsupported(asked);
+			}
+			// The repair distrusts persisted hashes, but the projection is a hardlink twin of the CAS object on most
+			// systems: the same bytes read twice. One fresh hash per distinct file this run is still a full check.
+			// The twin's observation must also be recorded under this path, or the findings pass reads the path as missing.
+			Object fileKey = fileKey(file);
+			Observation observation = fileKey == null ? null : byFileKey.get(fileKey);
+			if (observation == null) {
+				observation = new Observation(
+						file, storage.identity().files.hash(file), Files.size(file), false, fileKey);
+				if (fileKey != null) byFileKey.put(fileKey, observation);
+			}
+			byPath.put(asked, observation);
+			return observation;
 		}
-		Observation observation = new Observation(
-				normalized, fileCache.hash(normalized), Files.size(normalized), false, fileKey);
-		observations.put(normalized, observation);
-		if (fileKey != null) observationsByFileKey.put(fileKey, observation);
-		return observation;
+
+		private Observation unsupported(Path asked) {
+			Observation unsupported = new Observation(asked, null, -1, true, null);
+			byPath.put(asked, unsupported);
+			return unsupported;
+		}
 	}
 
 	private static Object fileKey(Path file) throws IOException {
@@ -771,7 +781,6 @@ public final class OfflineRepair {
 	}
 
 	private void assertPinned(Request request) throws IOException {
-		UpdateCommit.requireNoTransactionPending(storage, "Cannot repair while an update transaction is active");
 		String modpackId = request.activeTarget().manifest().modpackId();
 		String contentToken = request.activeTarget().packTarget().contentToken();
 		ActivePointerView state = storage.activePointer();
@@ -825,16 +834,12 @@ public final class OfflineRepair {
 		}
 	}
 
-	private record Observation(Path path, String hash, long size, boolean unsupported, Object fileKey) {
-		private Observation(Path path, String hash, long size, boolean unsupported) {
-			this(path, hash, size, unsupported, null);
-		}
-	}
+	private record Observation(Path path, String hash, long size, boolean unsupported, Object fileKey) {}
 
 	private record Analysis(
 			Prepared prepared,
 			Map<Path, Expected> expected,
-			Map<Path, Observation> observations,
+			Observations observations,
 			Map<ContentRef, List<Path>> sources,
 			List<String> extraProjectionPaths) {}
 

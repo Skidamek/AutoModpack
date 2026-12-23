@@ -10,6 +10,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
 
@@ -95,6 +96,18 @@ public class LauncherVersionSwapper {
 			return of(parts.get("loader"), parts.get("loaderVersion"), parts.get("mcVersion"));
 		}
 
+		/** The axes that differ between this and {@code target}. */
+		public EnumSet<Axis> axesTo(Versions target) {
+			EnumSet<Axis> axes = EnumSet.noneOf(Axis.class);
+			if (mcVersion != null && !mcVersion.equals(target.mcVersion)) axes.add(Axis.GAME_VERSION);
+			if (loader == null || !loader.equalsIgnoreCase(target.loader)) {
+				axes.add(Axis.LOADER_TYPE);
+			} else if (!Objects.equals(loaderVersion, target.loaderVersion)) {
+				axes.add(Axis.LOADER_VERSION);
+			}
+			return axes;
+		}
+
 		public static Versions of(String loader, String loaderVersion, String mcVersion) {
 			if (blank(loader) && blank(loaderVersion) && blank(mcVersion)) return null;
 			return new Versions(loader, loaderVersion, mcVersion);
@@ -107,13 +120,21 @@ public class LauncherVersionSwapper {
 			axes = EnumSet.copyOf(axes);
 		}
 
-		/** Whether planning this switch already checked {@code version} of the Prism meta component {@code uid}: only an axis it writes was. */
-		public boolean vouchesFor(String uid, String version) {
-			if (MC_UID.equals(uid)) return axes.contains(Axis.GAME_VERSION) && version.equals(versions.mcVersion());
-			return (axes.contains(Axis.LOADER_TYPE) || axes.contains(Axis.LOADER_VERSION)) && !blank(versions.loader())
-					&& uid.equals(LOADER_UIDS.get(versions.loader().toLowerCase(Locale.ROOT)))
-					&& version.equals(versions.loaderVersion());
+		/** What {@code current} becomes once this switch is made. */
+		public Versions over(Versions current) {
+			boolean type = axes.contains(Axis.LOADER_TYPE);
+			return new Versions(
+					type ? versions.loader() : current.loader(),
+					type || axes.contains(Axis.LOADER_VERSION) ? versions.loaderVersion() : current.loaderVersion(),
+					axes.contains(Axis.GAME_VERSION) ? versions.mcVersion() : current.mcVersion());
 		}
+	}
+
+	/** What a switch is planned against: the instance's metadata, or what it will say once an owed switch is made. */
+	@FunctionalInterface
+	public interface SwitchTarget {
+		EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion)
+				throws IOException;
 	}
 
 	/** Modloaders a launcher instance can be switched to; quilt and vanilla packs are refused. */
@@ -146,12 +167,12 @@ public class LauncherVersionSwapper {
 			boolean syncVersions,
 			String clientLoader,
 			String clientMcVersion,
-			LauncherAdapter adapter,
+			SwitchTarget instance,
 			BiPredicate<String, String> versionKnown,
 			Coverage coverage) {
 		SwitchPlan plan = launcherPlan(
 				serverLoader, serverLoaderVersion, serverMcVersion, syncVersions, clientLoader, clientMcVersion,
-				adapter, versionKnown);
+				instance, versionKnown);
 		if (plan.refused() || !plan.axes().contains(Axis.GAME_VERSION) && !plan.axes().contains(Axis.LOADER_TYPE)) {
 			return plan;
 		}
@@ -175,14 +196,14 @@ public class LauncherVersionSwapper {
 			boolean syncVersions,
 			String clientLoader,
 			String clientMcVersion,
-			LauncherAdapter adapter,
+			SwitchTarget instance,
 			BiPredicate<String, String> versionKnown) {
 		if (blank(serverLoader) && blank(serverLoaderVersion) && blank(serverMcVersion)) {
 			// The pack publishes no version metadata (advertise-versions-to-sync: false): the pack syncs as files and
 			// the launcher's own versions stand. The unsupported-loader refusal below needs a named loader to judge.
 			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 		}
-		if (adapter == null) {
+		if (instance == null) {
 			// Launchers without metadata manage their own loader, so a bare loader-version bump is theirs to handle
 			// (the established behavior). A version/loader-type change cannot be applied here either, but the pack
 			// may still sync: the plan goes manual, and the player sets the versions in the launcher by hand.
@@ -197,7 +218,7 @@ public class LauncherVersionSwapper {
 		}
 		EnumSet<Axis> axes;
 		try {
-			axes = adapter.requiredAxes(serverLoader, serverLoaderVersion, serverMcVersion);
+			axes = instance.requiredAxes(serverLoader, serverLoaderVersion, serverMcVersion);
 		} catch (IOException e) {
 			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, e.getMessage());
 		}

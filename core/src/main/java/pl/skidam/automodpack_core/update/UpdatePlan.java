@@ -18,7 +18,6 @@ import java.util.stream.Collectors;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
@@ -155,12 +154,16 @@ public final class UpdatePlan {
 								&& ModpackPathPolicy.isModPath(file.relativePath()));
 	}
 
+	/** This plan over other rows; everything it decided about the pack stays. */
+	UpdatePlan withFiles(List<FileEdit> replacement) {
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, replacement, restartReasons, consequences);
+		return new UpdatePlan(modpackId, packTarget(), replacement, restartReasons, conflicts, consequences);
+	}
+
 	/** The plan without the overlay rows an rc.7 journal still names: they are the player's and no apply writes them. */
 	UpdatePlan withoutLegacyOverlayRows() {
 		if (files.stream().noneMatch(file -> file.root() == Root.OVERLAY)) return this;
-		List<FileEdit> kept = files.stream().filter(file -> file.root() != Root.OVERLAY).toList();
-		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
-		return new UpdatePlan(modpackId, packTarget(), kept, restartReasons, conflicts, consequences);
+		return withFiles(files.stream().filter(file -> file.root() != Root.OVERLAY).toList());
 	}
 
 	/**
@@ -172,7 +175,7 @@ public final class UpdatePlan {
 		Set<FileKey> done = completed.stream().map(FileEdit::key).collect(Collectors.toSet());
 		List<FileEdit> kept = new ArrayList<>(files.size());
 		for (FileEdit file : files) kept.add(done.contains(file.key()) ? file.done() : file);
-		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
+		if (!hasPackTarget()) return withFiles(kept);
 		Set<String> owedGamePaths = kept.stream()
 				.filter(file -> file.root() == Root.GAME_DIR && file.hasWork() && !file.landed())
 				.map(file -> LogicalPath.normalize(file.relativePath()))
@@ -257,6 +260,7 @@ public final class UpdatePlan {
 	}
 
 	public UpdatePlan withLauncherSwitch(LauncherVersionSwapper.Switch launcherSwitch) {
+		if (launcherSwitch == null) return this;
 		UpdatePlan plan = withRestartReasons(launcherSwitch.axes().stream().map(RestartReason::of).toList());
 		ChangeSet updated = plan.consequences
 				.withEffects(List.of(new ChangeSet.Effect(LAUNCHER_SWITCH, launcherSwitch.versions().encode())));
@@ -264,7 +268,8 @@ public final class UpdatePlan {
 		return new UpdatePlan(modpackId, packTarget(), files, plan.restartReasons, conflicts, updated);
 	}
 
-	public LauncherVersionSwapper.Switch launcherSwitch(ModpackJsons.ModpackContentFields target) {
+	/** The launcher versions this plan switches, or null. */
+	public LauncherVersionSwapper.Switch launcherSwitch() {
 		EnumSet<LauncherVersionSwapper.Axis> axes = EnumSet.noneOf(LauncherVersionSwapper.Axis.class);
 		for (RestartReason reason : restartReasons) {
 			if (reason.axis != null) axes.add(reason.axis);
@@ -276,11 +281,7 @@ public final class UpdatePlan {
 				recorded = LauncherVersionSwapper.Versions.decode(effect.value());
 			}
 		}
-		LauncherVersionSwapper.Versions versions = recorded;
-		if (versions == null && target != null) {
-			versions = LauncherVersionSwapper.Versions.advertisedBy(target);
-		}
-		return versions == null ? null : new LauncherVersionSwapper.Switch(axes, versions);
+		return recorded == null ? null : new LauncherVersionSwapper.Switch(axes, recorded);
 	}
 
 	private static <T> Set<T> stableSet(Set<T> values) {
@@ -559,6 +560,18 @@ public final class UpdatePlan {
 			return new FileEdit(
 					root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy,
 					Boolean.TRUE);
+		}
+
+		/** The same decision over other bytes on the disk. */
+		FileEdit startingFrom(Content present) {
+			return new FileEdit(
+					root, overlayPackId, relativePath, present, after, Boolean.TRUE, preservation, generatedCopy, null);
+		}
+
+		/** This row as still to write, whatever an older journal recorded about it. */
+		FileEdit owed() {
+			return new FileEdit(
+					root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy, null);
 		}
 
 		public FileEdit generated() {

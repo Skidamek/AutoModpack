@@ -147,7 +147,7 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 
 	private static void assertReplayConverges(SweepFixture fixture, boolean parallel) throws Exception {
 		UpdateCommit.Outcome recovered = UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel))
-				.run(new UpdateCommit.Recover(null));
+				.run(new UpdateCommit.Recover());
 		assertInstanceOf(UpdateCommit.Applied.class, recovered, String.valueOf(recovered));
 		assertNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
 		assertEquals(sweepTree(fixture.newGeneration), ProjectionTestFixtures.tree(fixture.storage));
@@ -158,8 +158,8 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 		}
 		assertFalse(Files.exists(fixture.storage.transactionFile()));
 		assertInstanceOf(
-				UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel))
-						.run(new UpdateCommit.Recover(null)));
+				UpdateCommit.Idle.class,
+				UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel)).run(new UpdateCommit.Recover()));
 	}
 
 	private int countWrites(Path directory, boolean parallel) throws Exception {

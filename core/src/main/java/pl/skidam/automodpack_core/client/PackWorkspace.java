@@ -18,7 +18,6 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -54,6 +53,7 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.GenerationHistory;
+import pl.skidam.automodpack_core.update.OwedFiles;
 import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
@@ -459,18 +459,19 @@ public final class PackWorkspace {
 		List<LiveMod> mods = new ArrayList<>();
 		try {
 			ClientStorage client = storage();
-			Path modsDirectory = client.modsDirectory();
-			if (!Files.isDirectory(modsDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
 			try (FileCache cache = new FileCache(client.fileCacheFile());
-					ModFileCache modCache = new ModFileCache(client.modCacheFile());
-					Stream<Path> stream = Files.list(modsDirectory)) {
-				for (Path path : stream.sorted().toList()) {
+					ModFileCache modCache = new ModFileCache(client.modCacheFile())) {
+				for (Map.Entry<String, Path> child : OwedFiles.observe(client).modsFolder().entrySet()) {
+					Path path = child.getValue();
 					if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 					JarFacts mod = modCache.getModOrNull(path, cache);
 					if (mod == null || mod.ids().isEmpty() || mod.id() == null || mod.id().isBlank()) continue;
 					if (ModpackPathPolicy.isSelfMod(mod.ids())) continue;
 					String canonical = mod.id().strip().toLowerCase(Locale.ROOT);
-					mods.add(new LiveMod(canonical, PinnedMods.ids(mod.ids()), path.getFileName().toString(), path));
+					mods.add(
+							new LiveMod(
+									canonical, PinnedMods.ids(mod.ids()),
+									client.gamePath(child.getKey()).getFileName().toString(), path));
 				}
 			}
 		} catch (IOException e) {

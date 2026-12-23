@@ -36,14 +36,4 @@ public final class PublicationSweep {
 			return null;
 		});
 	}
-
-	public static Path retireJournal(ClientStorage storage) throws IOException {
-		return storage.apply(() -> {
-			UpdateJournal journal = new UpdateJournal(storage);
-			Path stuckJournal = journal.quarantine();
-			if (stuckJournal == null) return null;
-			sweepUnpinnedDirectories(storage);
-			return stuckJournal;
-		});
-	}
 }

@@ -91,13 +91,13 @@ class PlannerGenerationTest {
 				.run(
 						new UpdateCommit.Fresh(
 								() -> new UpdateCommit.Built(
-										UpdateTransaction
-												.create(
-														plan, next, observed.overlay().digest(),
-														new PlannedAgainst(
-																observed.planInputs(),
-																observed.installed() == null ? null
-																		: observed.installed().ownershipLedger)),
+										UpdateTransaction.create(
+												plan, next, observed.overlay().digest(),
+												new PlannedAgainst(
+														observed.planInputs(),
+														observed.installed() == null ? null
+																: observed.installed().ownershipLedger,
+														null)),
 										next),
 								null));
 		assertEquals(UpdateCommit.Applied.class, outcome.getClass(), String.valueOf(outcome));

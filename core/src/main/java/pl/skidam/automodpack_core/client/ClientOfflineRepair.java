@@ -46,14 +46,16 @@ public final class ClientOfflineRepair {
 	}
 
 	public OfflineRepair.Receipt apply(OfflineRepair.Prepared prepared) throws IOException {
-		return repair.apply(prepared);
+		return apply(prepared, Set.of(), Set.of());
 	}
 
 	public OfflineRepair.Receipt apply(
 			OfflineRepair.Prepared prepared,
 			Set<String> editableResetPaths,
 			Set<String> unownedModPaths) throws IOException {
-		return repair.apply(prepared, editableResetPaths, unownedModPaths);
+		OfflineRepair.Receipt receipt = repair.apply(prepared, editableResetPaths, unownedModPaths);
+		if (receipt.waiting()) UpdateRecovery.handoffToHelper();
+		return receipt;
 	}
 
 	private OfflineRepair.Request request() throws IOException {

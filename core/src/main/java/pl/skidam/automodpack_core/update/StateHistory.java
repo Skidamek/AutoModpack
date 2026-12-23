@@ -59,7 +59,7 @@ public final class StateHistory {
 	public record AutoPruneResult(int prunedSnapshots, ClientObjectStore.PruneResult collection) {}
 
 	public enum Restorability {
-		CURRENT, READY, NOT_KEPT, UPDATE_PENDING
+		CURRENT, READY, NOT_KEPT
 	}
 
 	public enum FileGate {
@@ -146,7 +146,6 @@ public final class StateHistory {
 		InstanceTree live = InstanceTree.observe(storage, extra);
 		Set<Key> touchedMods = modsPacksTouched(entries);
 		Map<String, Set<String>> packVersions = packVersions(storage);
-		boolean updatePending = UpdateCommit.transactionPending(storage);
 		// Exactly one entry is Current: the newest one whose tree still matches the running instance.
 		int current = -1;
 		for (int index = entries.size() - 1; index >= 0; index--) {
@@ -171,7 +170,7 @@ public final class StateHistory {
 					missingObjects++;
 				}
 			}
-			Restorability restorability = restorabilityOf(index, current, updatePending, missingObjects);
+			Restorability restorability = restorabilityOf(index, current, missingObjects);
 			InstanceTree parent = index == 0 ? null : against(entries.get(index - 1), tree, touchedMods);
 			views.add(
 					new SnapshotView(
@@ -247,9 +246,8 @@ public final class StateHistory {
 		return files.size() == tree.files().size() ? tree : InstanceTree.of(tree.identity(), files);
 	}
 
-	private static Restorability restorabilityOf(int index, int current, boolean updatePending, long missingObjects) {
+	private static Restorability restorabilityOf(int index, int current, long missingObjects) {
 		if (index == current) return Restorability.CURRENT;
-		if (updatePending) return Restorability.UPDATE_PENDING;
 		if (missingObjects == 0) return Restorability.READY;
 		return Restorability.NOT_KEPT;
 	}
@@ -397,7 +395,7 @@ public final class StateHistory {
 		return Map.copyOf(gates);
 	}
 
-	/** Snapshot live if it differs from head. Kind is LIVE when this is a dirty-before row. */
+	/** Snapshots the instance if it differs from head. {@link Kind#LIVE} is what the player has now, so it also keeps what they wrote over an owed file. */
 	public static void snapshotIfDirty(
 			ClientStorage storage,
 			Set<Key> extraPaths,
@@ -420,7 +418,7 @@ public final class StateHistory {
 			String transactionId,
 			UpdatePlan toward) throws IOException {
 		storage.apply(() -> {
-			InstanceTree live = InstanceTree.observe(storage, extraPaths);
+			InstanceTree live = InstanceTree.observe(storage, extraPaths, kind == Kind.LIVE);
 			append(
 					storage, live,
 					head -> live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward), kind,
@@ -434,7 +432,7 @@ public final class StateHistory {
 	 * empty: a player who never installed a pack has nothing to go back to and pays nothing.
 	 */
 	public static void recordNow(ClientStorage storage) throws IOException {
-		if (ClientStateJournal.open(storage).entries().isEmpty() || UpdateCommit.transactionPending(storage)) return;
+		if (ClientStateJournal.open(storage).entries().isEmpty()) return;
 		snapshotIfDirty(storage, Set.of(), Kind.LIVE, activeModpackId(storage), "now-" + UUID.randomUUID());
 	}
 
@@ -483,19 +481,15 @@ public final class StateHistory {
 		return active == null ? "" : active.modpackId();
 	}
 
-	/**
-	 * Records the state a finished apply produced: projection rows answer from the plan's verified final state, so the
-	 * timeline checkpoint never re-reads pack content the publication just proved. Non-projection keys observe the
-	 * worktree exactly like any other row.
-	 */
-	public static void snapshotApplied(
+	/** Records the state a journaled change leads to, whether or not every file of it is written yet. */
+	static void snapshotApplied(
 			ClientStorage storage,
 			UpdatePlan plan,
 			Kind kind,
 			String modpackId,
 			String transactionId) throws IOException {
 		storage.apply(() -> {
-			InstanceTree live = InstanceTree.observe(storage, planPaths(plan), plan);
+			InstanceTree live = InstanceTree.observe(storage, planPaths(plan));
 			append(storage, live, live::sameAs, kind, modpackId, transactionId);
 			return null;
 		});
@@ -529,9 +523,10 @@ public final class StateHistory {
 		});
 	}
 
-	/** The transaction that puts the whole instance back to snapshot {@code seq}, planned against the files as they are now. */
+	/** The transaction that puts the whole instance back to snapshot {@code seq}, planned on top of any change still being written. */
 	public static UpdateTransaction buildRestoreTransaction(ClientStorage storage, long seq) throws IOException {
 		FileCache cache = storage.identity().files;
+		OwedFiles owed = OwedFiles.observe(storage);
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		Snapshot snapshot = journal.require(seq);
 		InstanceTree target = snapshot.tree();
@@ -592,8 +587,12 @@ public final class StateHistory {
 					plan = plan.withLauncherSwitch(new LauncherVersionSwapper.Switch(axes, targetVersions));
 				}
 			}
+		} else {
+			// The snapshot does not say which versions it ran, so the ones the owed change leads to stay.
+			plan = plan.withLauncherSwitch(owed.launcherSwitch());
 		}
-		UpdateTransaction transaction = UpdateTransaction.createTimelineRestore(plan, seq, target.sha1());
+		UpdateTransaction transaction = UpdateTransaction.createTimelineRestore(owed.rebased(plan), seq, target.sha1())
+				.supersedes(owed.transactionId());
 		Map<String, Map<String, MergeReceipt>> returned = returnedMerges(storage, snapshot, path -> true);
 		Map<String, Set<String>> replaced = new TreeMap<>();
 		for (var pack : storage.mergeReceipts().entrySet()) {
@@ -653,12 +652,7 @@ public final class StateHistory {
 
 	private static ClientObjectStore.PruneResult trim(ClientStorage storage, TrimDecision decision) throws IOException {
 		return storage.apply(() -> {
-			ClientStorageMutation.run(storage, () -> {
-				UpdateCommit.requireNoTransactionPending(
-						storage,
-						"A modpack update is still pending; finish it or restart the game before changing the instance timeline");
-				return decision.decide().apply();
-			});
+			ClientStorageMutation.run(storage, () -> { return decision.decide().apply(); });
 			return ClientObjectStore.pruneUnreachableObjects(storage);
 		});
 	}
@@ -677,7 +671,6 @@ public final class StateHistory {
 
 	public static AutoPruneResult autoPrune(ClientStorage storage, Duration maxAge, Instant now) throws IOException {
 		return storage.apply(() -> {
-			if (UpdateCommit.transactionPending(storage)) return new AutoPruneResult(0, null);
 			int pruned = ClientStorageMutation.run(storage, () -> HistoryTrim.expired(storage, maxAge, now).apply());
 			return new AutoPruneResult(pruned, ClientObjectStore.pruneUnreachableObjects(storage));
 		});
@@ -685,9 +678,6 @@ public final class StateHistory {
 
 	public static Path restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {
 		return storage.apply(() -> {
-			UpdateCommit.requireNoTransactionPending(
-					storage,
-					"A modpack update is still pending; finish it or restart the game before changing the instance timeline");
 			FileCache cache = storage.identity().files;
 			Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
 			InstanceTree tree = snapshot.tree();
@@ -701,24 +691,39 @@ public final class StateHistory {
 			}
 			TrackedFile file = requireFile(tree, root, path);
 			Path destination = storage.gamePath(path);
-			if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)
-					&& FileIntegrity.matchesNamed(destination, file.size(), file.sha1(), cache)) {
-				return destination;
-			}
+			UpdateJournal pending = new UpdateJournal(storage);
+			UpdateJournal.Cursor cursor = pending.read();
+			OwedFiles owed = OwedFiles.of(storage, cursor);
+			FileEdit row = owed.row(root, path);
+			Path present = owed.file(root, path);
+			boolean occupied = present != null && Files.exists(present, LinkOption.NOFOLLOW_LINKS);
+			if (occupied && FileIntegrity.matchesNamed(present, file.size(), file.sha1(), cache)) return destination;
 			Set<Key> extra = Set.of(file.key());
 			String transactionId = "file-restore-" + seq;
 			snapshotIfDirty(storage, extra, Kind.LIVE, snapshot.modpackId(), transactionId);
 			String merged = LogicalPath.normalize(path);
 			Map<String, Map<String, MergeReceipt>> returned = returnedMerges(storage, snapshot, merged::equals);
-			copyWithoutOverwrite(
-					storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
-					cache, storage.playerRedirects());
+			if (row == null) {
+				copyWithoutOverwrite(
+						storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
+						cache, storage.playerRedirects());
+			} else {
+				if (occupied) throw new IOException("Refusing to overwrite a different file at " + destination);
+				// The pending change was about to clear this path, so the file it writes there now is the restored one.
+				cursor.transaction().replacePlan(owed.putting(row, new Content(file.sha1(), file.size())));
+				ClientStorageMutation.run(storage, () -> {
+					pending.write(cursor.transaction(), cursor.phase());
+					return null;
+				});
+			}
 			storage.stateFiles().mutate(state -> {
 				state.takeMerges(returned, merged);
 				return null;
 			});
-			LiveReloaders.reloadSingle(
-					storage.gameDirectory(), LogicalPath.normalize(path), LiveReloader.ChangeKind.WRITTEN);
+			if (row == null) {
+				LiveReloaders.reloadSingle(
+						storage.gameDirectory(), LogicalPath.normalize(path), LiveReloader.ChangeKind.WRITTEN);
+			}
 			snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
 			return destination;
 		});
@@ -746,6 +751,7 @@ public final class StateHistory {
 			Snapshot snapshot,
 			Predicate<String> considered) throws IOException {
 		Map<String, Map<String, MergeReceipt>> now = storage.mergeReceipts();
+		OwedFiles owed = OwedFiles.observe(storage);
 		Set<String> packs = new TreeSet<>(now.keySet());
 		packs.addAll(snapshot.merges().keySet());
 		Map<String, Map<String, MergeReceipt>> returned = new TreeMap<>();
@@ -757,8 +763,10 @@ public final class StateHistory {
 			paths.removeIf(considered.negate());
 			for (String path : paths) {
 				MergeReceipt receipt = current.get(path);
-				Path live = storage.gamePath(path);
-				byte[] content = Files.isRegularFile(live, LinkOption.NOFOLLOW_LINKS) ? Files.readAllBytes(live) : null;
+				Path live = owed.file(Root.GAME_DIR, path);
+				byte[] content = live != null && Files.isRegularFile(live, LinkOption.NOFOLLOW_LINKS)
+						? Files.readAllBytes(live)
+						: null;
 				MergeReceipt declined = receipt == null ? null : ConfigMerger.revert(path, content, receipt).receipt();
 				MergeReceipt back = MergeReceipt.returned(before.get(path), declined);
 				if (!back.isEmpty()) returned.computeIfAbsent(pack, ignored -> new TreeMap<>()).put(path, back);
@@ -850,7 +858,11 @@ public final class StateHistory {
 		if (index < 2) return false;
 		Snapshot finished = entries.get(index);
 		Snapshot before = entries.get(index - 1);
-		if (before.kind() != Kind.LIVE || !before.transactionId().equals(finished.transactionId())) return false;
+		// Newer builds record the whole mods folder, and they journal a change before they write any of it.
+		if (before.kind() != Kind.LIVE || before.modsFolder()
+				|| !before.transactionId().equals(finished.transactionId())) {
+			return false;
+		}
 		if (!sameContents(prior, finished.tree().file(Root.PROJECTION, path))) return false;
 		return !sameContents(prior, entries.get(index - 2).tree().file(Root.GAME_DIR, path));
 	}

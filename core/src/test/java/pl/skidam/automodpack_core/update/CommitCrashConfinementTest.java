@@ -159,89 +159,29 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 				finalState(kept, PlanRows.projected(Root.GAME_DIR, "config/kept.txt", false, null, -1)));
 		OverlayRows.removeLegacy(storage, PACK, "config/stale.toml");
 		OverlayRows.removeLegacy(storage, PACK, "config/kept.txt");
-		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		new UpdateJournal(storage)
+				.write(UpdateTestFixtures.createTransaction(storage, plan, target), UpdateTransaction.Phase.PREPARING);
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		// Rows are the player's and no commit writes them: a version the pack dropped may come back.
 		assertEquals(Set.of("config/kept.txt", "config/stale.toml"), OverlayRows.removals(storage, PACK));
 		assertFalse(Files.exists(storage.gamePath("config/kept.txt")));
 	}
 
 	@Test
-	void aPublishedReplayLeavesOverlayRowsAlone() throws Exception {
-		ClientStorage storage = storage();
-		byte[] keptBytes = bytes("kept\n");
-		String kept = store(storage, keptBytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "config/kept.txt", "config", false, kept, keptBytes.length);
-		OverlayRows.removeLegacy(storage, PACK, "config/example-client.toml");
-		UpdatePlan plan = UpdateTestFixtures.plan(
-				target,
-				sorted(
-						PlanRows.operation(
-								Root.PROJECTION, "config/kept.txt", OperationType.INSTALL_OBJECT, kept,
-								keptBytes.length, null)),
-				List.of(PlanRows.projected(Root.PROJECTION, "config/kept.txt", true, kept, keptBytes.length)));
-		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
-		new UpdateJournal(storage).write(transaction);
-		new UpdateJournal(storage).advance(transaction, UpdateTransaction.Phase.LIVE_APPLIED);
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(cause -> {
-			throw new AssertionError("a published replay must not rebuild: " + cause.message());
-		})));
-		assertEquals(Set.of("config/example-client.toml"), OverlayRows.removals(storage, PACK));
-	}
-
-	@Test
-	void aJournalSentBackForAReplanBeforeItsFirstWriteSeesALaterOverlayEdit() throws Exception {
-		ClientStorage storage = storage();
-		byte[] keptBytes = bytes("kept\n");
-		String kept = store(storage, keptBytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "config/kept.txt", "config", true, kept, keptBytes.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(
-				target,
-				sorted(
-						PlanRows.operation(
-								Root.PROJECTION, "config/kept.txt", OperationType.INSTALL_OBJECT, kept,
-								keptBytes.length, null)),
-				finalState(kept));
-		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
-		transaction.resultStatus = UpdateTransaction.Status.REPLAN_REQUIRED;
-		new UpdateJournal(storage).write(transaction);
-		byte[] edit = bytes("player edit\n");
-		String editHash = store(storage, edit);
-		OverlayRows.putLegacy(storage, PACK, "config/kept.txt", editHash, edit.length);
-		assertInstanceOf(UpdateCommit.ReplanRequired.class, commits(storage).run(new UpdateCommit.Recover(null)));
-		assertEquals(editHash, OverlayRows.edits(storage, PACK).get("config/kept.txt").sha1());
-	}
-
-	@Test
-	void aPublicationStartedPendingGenerationProvesTheReplacementPlansLedgerCleanup() throws Exception {
-		ClientStorage storage = storage();
-		StagedReplacement replacement = stagedReplacement(storage);
-		String supersedes = UpdateTestFixtures.pendingId(storage);
-		assertInstanceOf(
-				UpdateCommit.Applied.class, commit(storage, replacement.plan(), replacement.target(), supersedes));
-		assertLedgerCleanupApplied(storage, replacement);
-	}
-
-	@Test
 	void recoveryOfALedgerCleanupPreservationUsesTheRecordedInstalledLedger() throws Exception {
 		ClientStorage storage = storage();
 		StagedReplacement replacement = stagedReplacement(storage);
-		new UpdateJournal(storage).write(replacement.transaction());
-		assertNull(storage.readActiveState());
-		UpdateCommit.Outcome execution = commits(storage).run(new UpdateCommit.Recover(null));
+		new UpdateJournal(storage).write(replacement.transaction(), UpdateTransaction.Phase.PREPARING);
+		UpdateCommit.Outcome execution = commits(storage).run(new UpdateCommit.Recover());
 		assertInstanceOf(UpdateCommit.Applied.class, execution);
 		assertLedgerCleanupApplied(storage, replacement);
 		assertFalse(Files.exists(storage.transactionFile()));
 	}
 
 	@Test
-	void aCommitAppliesAfterThePlannedProjectionLeavesTheJournal() throws Exception {
+	void aPackSwitchAppliesTheLeavingPacksLedgerCleanup() throws Exception {
 		ClientStorage storage = storage();
 		StagedReplacement replacement = stagedReplacement(storage);
-		Files.delete(storage.transactionFile());
-		assertNull(new UpdateJournal(storage).read());
 		UpdateCommit.Outcome execution = commits(storage).run(
 				new UpdateCommit.Fresh(
 						() -> new UpdateCommit.Built(replacement.transaction(), replacement.target()), null));
@@ -266,7 +206,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 		String preservedPath = "config/old.json";
 		SelectedModpackTarget stagedTarget = UpdateTestFixtures
 				.target(storage, preservedPath, "config", false, stagedHash, stagedBytes.length);
-		UpdateTransaction staged = UpdateTestFixtures.createTransaction(
+		commit(
 				storage,
 				UpdateTestFixtures.plan(
 						stagedTarget,
@@ -282,12 +222,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 										Root.PROJECTION, preservedPath, true, stagedHash, stagedBytes.length),
 								PlanRows.projected(
 										Root.GAME_DIR, preservedPath, true, stagedHash, stagedBytes.length))),
-				stagedTarget);
-		UpdateJournal journal = new UpdateJournal(storage);
-		journal.write(staged);
-		journal.advance(staged, UpdateTransaction.Phase.LIVE_APPLIED);
-		Files.createDirectories(storage.gameDirectory().resolve("config"));
-		Files.write(storage.gameDirectory().resolve(preservedPath), stagedBytes);
+				stagedTarget).requireApplied();
 
 		byte[] targetBytes = bytes("target-generation");
 		String targetHash = store(storage, targetBytes);

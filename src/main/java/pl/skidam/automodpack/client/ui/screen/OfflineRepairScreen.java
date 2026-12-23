@@ -313,7 +313,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 			accent = ListChrome.ACCENT_PENDING;
 		} else if (receipt != null) {
 			boolean done = receipt.complete();
-			summary = VersionedText.text(done ? "automodpack.repair.done" : "automodpack.repair.doneIncomplete")
+			String finished = receipt.waiting() ? "automodpack.repair.doneWaiting" : "automodpack.repair.done";
+			summary = VersionedText.text(done ? finished : "automodpack.repair.doneIncomplete")
 					.withStyle(done ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
 			accent = done ? ListChrome.ACCENT_ACTIVE : ListChrome.ACCENT_ATTENTION;
 		} else if (prepared.findings().isEmpty()) {

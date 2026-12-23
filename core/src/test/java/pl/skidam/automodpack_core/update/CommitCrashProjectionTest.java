@@ -108,9 +108,10 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		UpdatePlan plan = UpdateTestFixtures.plan(
 				target, List.of(),
 				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
-		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
+		new UpdateJournal(storage)
+				.write(UpdateTestFixtures.createTransaction(storage, plan, target), UpdateTransaction.Phase.PREPARING);
 
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
 	}
 

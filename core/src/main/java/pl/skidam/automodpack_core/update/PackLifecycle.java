@@ -28,8 +28,6 @@ public final class PackLifecycle {
 
 	private void forgetModpackLocked(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		UpdateCommit
-				.requireNoTransactionPending(storage, "Cannot forget a modpack while an update transaction is active");
 		ActivePointerView activeState = storage.activePointer();
 		if (activeState != null && normalizedModpackId.equals(activeState.modpackId())) {
 			throw new IOException("Cannot forget the active modpack");

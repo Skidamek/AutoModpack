@@ -121,12 +121,12 @@ class OfflineRepairTest {
 			}
 		});
 
-		UpdateDeferredException deferred = assertThrows(
-				UpdateDeferredException.class, () -> repair.apply(prepared, Set.of("config/settings.json"), Set.of()));
-		assertEquals(normalizedLiveConfig, deferred.getBlockedPath());
+		OfflineRepair.Receipt receipt = repair.apply(prepared, Set.of("config/settings.json"), Set.of());
+		assertTrue(receipt.waiting());
+		assertTrue(receipt.complete(), "a file waiting to be written is not damaged");
 		UpdateJournal.Cursor owed = new UpdateJournal(storage).read();
 		assertNotNull(owed);
-		assertEquals(UpdateTransaction.Phase.PREPARING, owed.phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, owed.phase());
 		assertTrue(
 				owed.transaction()
 						.plan()
@@ -137,7 +137,7 @@ class OfflineRepairTest {
 				"the unrun projection repair must stay owed after the live row is held");
 		assertEquals("damaged", Files.readString(storage.activePath("mods/a.jar"), StandardCharsets.UTF_8));
 
-		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover()));
 
 		assertTrue(
 				FileIntegrity.matches(storage.activePath("mods/a.jar"), jarBytes.length, jarHash),
@@ -377,9 +377,9 @@ class OfflineRepairTest {
 		assertTrue(Files.exists(storage.transactionFile()));
 		UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
 		assertEquals(UpdateTransaction.Purpose.REPAIR, pending.transaction().purpose);
-		assertEquals(UpdateTransaction.Phase.PREPARING, pending.phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, pending.phase());
 
-		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover()));
 
 		assertFalse(Files.exists(extra));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -414,15 +414,15 @@ class OfflineRepairTest {
 		assertThrows(
 				IllegalStateException.class, () -> repair.apply(prepared, Set.of("config/settings.json"), Set.of()));
 		assertTrue(FileIntegrity.matches(live, expectedBytes.length, hash), "the live reset landed before the crash");
-		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, new UpdateJournal(storage).read().phase());
+		assertEquals(UpdateTransaction.Phase.LANDING, new UpdateJournal(storage).read().phase());
 
 		byte[] editedAfterCrash = "edited-after-the-crash".getBytes(StandardCharsets.UTF_8);
 		Files.write(live, editedAfterCrash);
-		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover()));
 
 		assertEquals(
 				"edited-after-the-crash", Files.readString(live, StandardCharsets.UTF_8),
-				"a replay past LIVE_APPLIED never writes a landed file again");
+				"a replay never writes a landed file again");
 		assertFalse(Files.exists(storage.transactionFile()));
 	}
 

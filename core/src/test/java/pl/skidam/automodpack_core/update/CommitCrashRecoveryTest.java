@@ -14,7 +14,6 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -61,73 +60,15 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		SelectedModpackTarget newTarget = SelectedModpackTarget
 				.prepare(newRecord, intent, intent, ClientPlatform.LINUX);
 		UpdatePlan newPlan = projectionPlan(newTarget, "mods/new.jar", newBytes);
-		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, newPlan, newTarget));
+		new UpdateJournal(storage).write(
+				UpdateTestFixtures.createTransaction(storage, newPlan, newTarget), UpdateTransaction.Phase.PREPARING);
 		Files.move(storage.activeDirectory(), storage.legacyBackupDirectory());
 		Files.createDirectories(storage.activeDirectory().resolve("mods"));
 		Files.writeString(storage.activePath("mods/partial.jar"), "partial", StandardCharsets.UTF_8);
 
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/new.jar"), newBytes.length, newHash));
 		assertFalse(Files.exists(storage.activePath("mods/partial.jar")));
-		assertFalse(Files.exists(storage.legacyBackupDirectory()));
-		assertFalse(Files.exists(storage.transactionFile()));
-	}
-
-	@Test
-	void retiringAJournalMidSwapPutsTheOnlyProjectionBack() throws Exception {
-		ClientStorage storage = storage();
-		byte[] oldBytes = bytes("old-projection");
-		String oldHash = store(storage, oldBytes);
-		SelectedModpackTarget oldTarget = UpdateTestFixtures
-				.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
-		assertInstanceOf(
-				UpdateCommit.Applied.class,
-				commit(storage, projectionPlan(oldTarget, "mods/old.jar", oldBytes), oldTarget));
-
-		byte[] newBytes = bytes("new-projection");
-		String newHash = store(storage, newBytes);
-		SelectedModpackTarget newTarget = nextTarget(
-				storage, oldTarget, "mods/new.jar", newHash, newBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
-		new UpdateJournal(storage).write(
-				UpdateTestFixtures
-						.createTransaction(storage, projectionPlan(newTarget, "mods/new.jar", newBytes), newTarget));
-		Files.move(storage.activeDirectory(), storage.legacyBackupDirectory());
-		Files.createDirectories(storage.legacyIncomingDirectory().resolve("mods"));
-		Files.write(storage.legacyIncomingDirectory().resolve("mods/new.jar"), newBytes);
-
-		Path stuckJournal = PublicationSweep.retireJournal(storage);
-		assertTrue(FileIntegrity.matches(storage.activePath("mods/old.jar"), oldBytes.length, oldHash));
-		assertFalse(Files.exists(storage.legacyBackupDirectory()));
-		assertFalse(Files.exists(storage.legacyIncomingDirectory()));
-		assertFalse(Files.exists(storage.transactionFile()));
-		assertTrue(Files.isRegularFile(stuckJournal));
-		assertEquals(oldTarget.packTarget().contentToken(), storage.readActiveState().contentToken);
-	}
-
-	@Test
-	void retiringAJournalAfterItsSwapKeepsTheSwappedProjection() throws Exception {
-		ClientStorage storage = storage();
-		byte[] oldBytes = bytes("old-projection");
-		String oldHash = store(storage, oldBytes);
-		SelectedModpackTarget oldTarget = UpdateTestFixtures
-				.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
-		assertInstanceOf(
-				UpdateCommit.Applied.class,
-				commit(storage, projectionPlan(oldTarget, "mods/old.jar", oldBytes), oldTarget));
-
-		byte[] newBytes = bytes("new-projection");
-		String newHash = store(storage, newBytes);
-		SelectedModpackTarget newTarget = nextTarget(
-				storage, oldTarget, "mods/new.jar", newHash, newBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
-		new UpdateJournal(storage).write(
-				UpdateTestFixtures
-						.createTransaction(storage, projectionPlan(newTarget, "mods/new.jar", newBytes), newTarget));
-		Files.move(storage.activeDirectory(), storage.legacyBackupDirectory());
-		Files.createDirectories(storage.activePath("mods"));
-		Files.write(storage.activePath("mods/new.jar"), newBytes);
-
-		PublicationSweep.retireJournal(storage);
-		assertTrue(FileIntegrity.matches(storage.activePath("mods/new.jar"), newBytes.length, newHash));
 		assertFalse(Files.exists(storage.legacyBackupDirectory()));
 		assertFalse(Files.exists(storage.transactionFile()));
 	}
@@ -164,7 +105,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void gameDirectoryDriftRequestsAReplanWithoutOverwritingTheNewBytes() throws Exception {
+	void aFreshApplyWhoseFileChangedAfterPlanningWritesNothing() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = bytes("expected-game-file");
 		String expectedHash = store(storage, expectedBytes);
@@ -176,56 +117,10 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		byte[] newerBytes = bytes("newer-player-file");
 		Files.createDirectories(live.getParent());
 		Files.write(live, newerBytes);
-		new UpdateJournal(storage).write(transaction);
-
-		UpdateCommit.Outcome execution = commits(storage).run(new UpdateCommit.Recover(null));
-		assertInstanceOf(UpdateCommit.ReplanRequired.class, execution);
-		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, execution.status());
+		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, transaction, target));
 		assertArrayEquals(newerBytes, Files.readAllBytes(live));
-		assertEquals(UpdateTransaction.Phase.PLANNED, new UpdateJournal(storage).read().phase());
-		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
-	}
-
-	@Test
-	void aChangedBaselineCaptureRequestsAReplanInsteadOfFailingTheRecovery() throws Exception {
-		ClientStorage storage = storage();
-		byte[] expectedBytes = bytes("expected-cache-content");
-		String expectedHash = store(storage, expectedBytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "config/durw/cache.db", "config", false, expectedHash, expectedBytes.length);
-		Path live = storage.gameDirectory().resolve("config/durw/cache.db");
-		byte[] plannedBytes = bytes("planned-cache-content");
-		Files.createDirectories(live.getParent());
-		Files.write(live, plannedBytes);
-		String plannedHash = HashUtils.sha1(plannedBytes);
-		UpdatePlan plan = UpdateTestFixtures.plan(
-				target.manifest().modpackId(), target.packTarget(),
-				List.of(
-						PlanRows.operation(
-								Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, expectedHash,
-								expectedBytes.length, null),
-						PlanRows.operation(
-								Root.GAME_DIR, "config/durw/cache.db", OperationType.INSTALL_OBJECT, expectedHash,
-								expectedBytes.length, plannedHash)),
-				List.of(
-						PlanRows.projected(
-								Root.PROJECTION, "config/durw/cache.db", true, expectedHash, expectedBytes.length),
-						PlanRows.projected(
-								Root.GAME_DIR, "config/durw/cache.db", true, expectedHash, expectedBytes.length)),
-				Set.of(), List.of(),
-				List.of(
-						PlanRows.baseline(
-								Root.GAME_DIR, "config/durw/cache.db", plannedHash, plannedBytes.length, false)),
-				List.of(), List.of(), ChangeSet.empty());
-		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
-		byte[] rewrittenBytes = bytes("rewritten-by-the-running-mod");
-		Files.write(live, rewrittenBytes);
-
-		UpdateCommit.Outcome execution = commits(storage).run(new UpdateCommit.Recover(null));
-		assertInstanceOf(UpdateCommit.ReplanRequired.class, execution);
-		assertArrayEquals(rewrittenBytes, Files.readAllBytes(live));
-		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
-		assertTrue(Files.exists(storage.transactionFile()));
+		assertFalse(Files.exists(storage.transactionFile()));
+		assertNull(storage.readActiveState());
 	}
 
 	@Test
@@ -246,9 +141,10 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		Files.write(liveConfig, configBytes);
 		Files.write(livePack, oldPack);
 		UpdatePlan plan = twoFilePlan(target, configHash, configBytes, newPackHash, newPack, oldPackHash, configBytes);
-		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
+		new UpdateJournal(storage)
+				.write(UpdateTestFixtures.createTransaction(storage, plan, target), UpdateTransaction.Phase.PREPARING);
 
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(configBytes, Files.readAllBytes(liveConfig));
 		assertArrayEquals(newPack, Files.readAllBytes(livePack));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -284,7 +180,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 			assertArrayEquals(configBytes, Files.readAllBytes(liveConfig));
 			assertArrayEquals(oldPack, Files.readAllBytes(livePack));
 		}
-		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(configBytes, Files.readAllBytes(liveConfig));
 		assertArrayEquals(newPack, Files.readAllBytes(livePack));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -320,7 +216,8 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 				Set.of(), List.of(),
 				List.of(PlanRows.baseline(Root.GAME_DIR, "config/locked.bin", plannedHash, plannedBytes.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
-		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
+		new UpdateJournal(storage)
+				.write(UpdateTestFixtures.createTransaction(storage, plan, target), UpdateTransaction.Phase.PREPARING);
 		Set<PosixFilePermission> previous = Files.getPosixFilePermissions(live);
 		Files.setPosixFilePermissions(live, Set.of());
 		try {
@@ -330,7 +227,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 				// Expected: this uid cannot read a mode-000 file.
 			}
 			try {
-				UpdateCommit.Outcome execution = commits(storage).run(new UpdateCommit.Recover(null));
+				UpdateCommit.Outcome execution = commits(storage).run(new UpdateCommit.Recover());
 				assertFalse(
 						execution instanceof UpdateCommit.ReplanRequired,
 						() -> "unreadable live file looked like drift: " + execution);
@@ -346,7 +243,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void aRebuiltTransactionRetiresAnInterruptedApply() throws Exception {
+	void aRefusedApplyWritesNothingAndItsRebuiltPlanApplies() throws Exception {
 		ClientStorage storage = storage();
 		byte[] earlyBytes = bytes("early-game-file");
 		String earlyHash = store(storage, earlyBytes);
@@ -364,13 +261,12 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		UpdatePlan interruptedPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, null);
 		UpdateCommit.Outcome first = commit(storage, interruptedPlan, target);
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, first);
-		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
+		assertFalse(Files.exists(storage.transactionFile()));
 		assertFalse(Files.exists(storage.gameDirectory().resolve("config/early.txt")));
 		assertArrayEquals(playerBytes, Files.readAllBytes(drifted));
 
 		UpdatePlan rebuiltPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, playerHash);
-		String supersedes = UpdateTestFixtures.pendingId(storage);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, rebuiltPlan, target, supersedes));
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, rebuiltPlan, target));
 		assertArrayEquals(earlyBytes, Files.readAllBytes(storage.gameDirectory().resolve("config/early.txt")));
 		assertArrayEquals(expectedBytes, Files.readAllBytes(drifted));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -405,7 +301,14 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 				.requireApplied()
 				.transaction()
 				.plan();
-		assertEquals(rebuiltPlan, applied);
+		assertEquals(
+				playerHash,
+				applied.files()
+						.stream()
+						.filter(row -> row.root() == Root.GAME_DIR && row.relativePath().endsWith("replanned.json"))
+						.findFirst()
+						.orElseThrow()
+						.expectedExistingHash());
 		assertArrayEquals(expectedBytes, Files.readAllBytes(drifted));
 		assertFalse(Files.exists(storage.transactionFile()));
 	}
@@ -434,65 +337,8 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 								cause -> UpdateCommit.Built
 										.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target))))
 						.requireApplied());
-		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
-		assertTrue(Files.exists(storage.transactionFile()));
-	}
-
-	@Test
-	void aRefusingRecoveryRebuildIsTerminalWithoutASecondRebuild() throws Exception {
-		ClientStorage storage = storage();
-		byte[] bytes = bytes("refused-rebuild-object");
-		String hash = store(storage, bytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "mods/refused.jar", "mod", false, hash, bytes.length);
-		UpdateTransaction pending = UpdateTestFixtures
-				.createTransaction(storage, projectionPlan(target, "mods/refused.jar", bytes), target);
-		changePlanInputs(storage);
-		new UpdateJournal(storage).write(pending);
-		AtomicInteger rebuilds = new AtomicInteger();
-
-		UpdateCommit.Outcome outcome = commits(storage).run(new UpdateCommit.Recover(cause -> {
-			rebuilds.incrementAndGet();
-			throw new UpdateReplanRequiredException(
-					cause.blockedPath(), "Mutable inputs changed the pending update outcome; a new review is required");
-		}));
-		assertInstanceOf(UpdateCommit.ReplanRequired.class, outcome);
-		assertEquals(1, rebuilds.get());
-		assertTrue(Files.exists(storage.transactionFile()));
-	}
-
-	@Test
-	void theRecoveryDoorRebuildsAtTheDriftTriggerAndOncePastTheRebuild() throws Exception {
-		ClientStorage storage = storage();
-		byte[] earlyBytes = bytes("early-game-file");
-		String earlyHash = store(storage, earlyBytes);
-		byte[] expectedBytes = bytes("expected-game-file");
-		String expectedHash = store(storage, expectedBytes);
-		SelectedModpackTarget target = twoFileTarget(
-				storage, "config/early.txt", "config/replanned.json", earlyHash, earlyBytes.length, expectedHash,
-				expectedBytes.length);
-		Path drifted = storage.gameDirectory().resolve("config/replanned.json");
-		Files.createDirectories(drifted.getParent());
-		byte[] playerBytes = bytes("newer-player-file");
-		Files.write(drifted, playerBytes);
-		String playerHash = HashUtils.sha1(playerBytes);
-		UpdatePlan pendingPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, null);
-		UpdatePlan stillDriftedPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, null);
-		UpdatePlan settledPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, playerHash);
-		UpdateTransaction pending = UpdateTestFixtures.createTransaction(storage, pendingPlan, target);
-		changePlanInputs(storage);
-		new UpdateJournal(storage).write(pending);
-		AtomicInteger rebuilds = new AtomicInteger();
-
-		UpdateCommit.Outcome outcome = commits(storage).run(new UpdateCommit.Recover(cause -> {
-			UpdatePlan plan = rebuilds.incrementAndGet() == 1 ? stillDriftedPlan : settledPlan;
-			return UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, plan, target));
-		}));
-		assertInstanceOf(UpdateCommit.Applied.class, outcome);
-		assertEquals(2, rebuilds.get());
-		assertArrayEquals(expectedBytes, Files.readAllBytes(drifted));
 		assertFalse(Files.exists(storage.transactionFile()));
-		assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertNull(storage.readActiveState());
 	}
 
 	private static UpdatePlan twoFilePlan(

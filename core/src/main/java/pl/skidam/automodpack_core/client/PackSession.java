@@ -51,9 +51,9 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.LiveReloaders;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
+import pl.skidam.automodpack_core.update.OwedFiles;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.PackVisit;
-import pl.skidam.automodpack_core.update.PendingUpdateView;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RestartDemand;
@@ -942,9 +942,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	/** Whether the running game takes this change without a restart. */
-	private static boolean goesLive(ModpackApply.Prepared prepared, LiveLoad live) {
+	private boolean goesLive(ModpackApply.Prepared prepared, LiveLoad live) throws IOException {
 		if (live.isRefused()) return false;
 		Set<String> changed = new LinkedHashSet<>(prepared.plan().changedPaths());
+		changed.addAll(OwedFiles.observe(storage).changedPaths());
 		changed.removeAll(live.handledPaths());
 		return ApplyPolicy.inGameRestartPlan(prepared.installKind(), prepared.plan().restartReasons(), changed)
 				.demand() != RestartDemand.REQUIRED;
@@ -957,7 +958,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			LiveLoad live = LiveLoad.plan(storage, prepared.plan(), LoaderServices.liveModsOrNull());
 			if (!goesLive(prepared, live)) return false;
 			Outcome outcome = runCommit(prepared, UpdateType.UPDATE, e -> false, Commit.visit(live));
-			if (outcome.applied() != null) detachAgain(visit);
+			if (outcome.applied() != null || outcome.result() == Result.DEFERRED) detachAgain(visit);
 			return true;
 		} finally {
 			// The player is elsewhere by now: only the apply session closes, never ScreenManager.restore().
@@ -993,11 +994,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	private ModpackJsons.ModpackContentFields storedTarget() throws IOException {
-		PendingUpdateView pending = PendingUpdateView.observe(storage);
-		ModpackJsons.ModpackContentFields committed = new ClientGenerationStore(storage).readActiveTarget()
+		return new ClientGenerationStore(storage).readActiveTarget()
 				.map(SelectedModpackTarget::flatTarget)
 				.orElse(null);
-		return pending.installed(committed);
 	}
 
 	private Outcome commitApproved(
@@ -1185,6 +1184,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			boolean silentCorrection,
 			Set<String> handledPaths) {
 		Set<String> changed = new LinkedHashSet<>(applied.changelogs().changedOrRemovedPaths());
+		changed.addAll(applied.changedPaths());
 		changed.removeAll(handledPaths);
 		ApplyPolicy.RestartPlan inGame = ApplyPolicy
 				.inGameRestartPlan(applied.installKind(), applied.restartReasons(), changed);
