@@ -520,7 +520,9 @@ class LaunchSyncTest {
 		}
 		if (ending != BrowserEnding.FILES_DROPPED) {
 			assertTrue(view.isCancelled(), "the screen learns that nobody waits for its files");
-			await(() -> screens.last == RecordingScreens.Kind.RESTORE);
+			ClientScenario.awaitSessions();
+			assertNull(screens.failure, String.valueOf(screens.failure));
+			assertEquals(RecordingScreens.Kind.RESTORE, screens.last);
 			assertNull(world.storage().readActiveState());
 		}
 	}
@@ -1547,7 +1549,7 @@ class LaunchSyncTest {
 		try (ModpackApply apply = ModpackApply
 				.open(target, world.storage(), connection(), new NoopTransport(), null, false, world.loader())) {
 			assertThrows(
-					IOException.class,
+					InterruptedException.class,
 					() -> apply.acquire(missing, world.storage().identity().files, false, new AtomicBoolean(true)));
 			assertFalse(apply.sourceAvailability().cancelled());
 		}

@@ -830,8 +830,7 @@ public final class ModpackApply implements AutoCloseable {
 			// A stopped background run leaves the lookup alone, because the approved update reads the same one.
 			if (cancelled.get() || closed.get()) fetchManager.cancel();
 			manager.finish();
-			LOGGER.info("Download canceled");
-			return false;
+			throw downloadStopped();
 		}
 		Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 		try {
@@ -862,10 +861,7 @@ public final class ModpackApply implements AutoCloseable {
 				preloadProgress.stage("Applying updates...");
 			}
 			LOGGER.info("Finished downloading files in {}ms", System.currentTimeMillis() - startFetching);
-			if (manager.isCancelled()) {
-				LOGGER.info("Download canceled");
-				return false;
-			}
+			if (manager.isCancelled()) throw downloadStopped();
 			if (failed.isEmpty()) return true;
 			if (failed.values()
 					.stream()
@@ -878,7 +874,8 @@ public final class ModpackApply implements AutoCloseable {
 				if (!playerFacing || !ScreenManager.hasScreen()) {
 					throw new ManualDownloadRequiredException(manual.size());
 				}
-				return awaitManualDownloads(manual, cache);
+				awaitManualDownloads(manual, cache);
+				return true;
 			}
 			LOGGER.error(
 					"Remote object acquisition failed for {}; the advertised generation remains unchanged",
@@ -907,21 +904,22 @@ public final class ModpackApply implements AutoCloseable {
 		return items;
 	}
 
-	private boolean awaitManualDownloads(List<ManualDownloadView.Item> items, FileCache cache)
+	/** The player or a closing session stopped the download: nothing failed, so no failure screen may follow. */
+	private static InterruptedException downloadStopped() {
+		return new InterruptedException("Modpack download was stopped");
+	}
+
+	private void awaitManualDownloads(List<ManualDownloadView.Item> items, FileCache cache)
 			throws InterruptedException {
 		ManualDownloadSession session = new ManualDownloadSession(items, storage, cache);
 		synchronized (this) {
-			if (cancelled.get() || closed.get()) return false;
+			if (cancelled.get() || closed.get()) throw downloadStopped();
 			manualDownload = session;
 		}
 		LOGGER.info("Waiting for manual browser download of {} CurseForge opt-out file(s)", items.size());
 		ScreenManager.manualDownload(session, modpackName(), this::cancelFromPlayer);
-		if (!session.awaitCompletion()) {
-			LOGGER.info("Manual download canceled");
-			return false;
-		}
+		if (!session.awaitCompletion()) throw downloadStopped();
 		ScreenManager.waiting(this::cancelFromPlayer);
-		return true;
 	}
 
 	private synchronized void cancelManualDownload() {
@@ -1296,6 +1294,8 @@ public final class ModpackApply implements AutoCloseable {
 
 	@Override
 	public void close() {
+		// Before the drains, so a download or a browser wait that starts meanwhile is refused instead of missed.
+		boolean first = closed.compareAndSet(false, true);
 		last = null;
 		cancelBackgroundPrefetch();
 		cancelSourceFetch();
@@ -1303,7 +1303,7 @@ public final class ModpackApply implements AutoCloseable {
 		cancelManualDownload();
 		releaseReservations();
 		synchronized (this) {
-			if (closed.compareAndSet(false, true)) {
+			if (first) {
 				if (transport != null) {
 					transport.close();
 					transport = null;
