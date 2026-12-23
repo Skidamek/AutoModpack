@@ -71,14 +71,12 @@ class PackWorkspaceTest {
 
 		workspace.setMusicEnabled(false);
 		workspace.setPinnedModIds(List.of("Beta", "alpha", "beta"));
-		workspace.setAutoPruneStorage(false);
 		assertEquals(1, background.size(), "one drain task serves the whole click burst");
 		assertTrue(workspace.preferences().playMusic(), "nothing lands before the shared runner drains");
 		drainWrites();
 
 		PackWorkspace.Preferences preferences = workspace.preferences();
 		assertFalse(preferences.playMusic());
-		assertFalse(preferences.autoPruneStorage());
 		assertEquals(List.of("beta", "alpha"), preferences.pinnedModIds(), "pins are canonicalized in click order");
 	}
 

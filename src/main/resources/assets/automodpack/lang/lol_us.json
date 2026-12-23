@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "sum filez of dis point r gone frum dis computr.",
   "automodpack.stateHistory.previewTitle": "go bak 2 dis point?",
   "automodpack.stateHistory.restoredTo": "put bak da file tu originl path.",
+  "automodpack.stateHistory.restoreWaits": "da file goez bak tu originl path wen u closes teh gaem",
   "automodpack.stateHistory.savedTo": "kopi savd tu da recoverd folder.",
   "automodpack.update.title": "review updayt",
   "automodpack.update.deactivationTitle": "turn off modpak",

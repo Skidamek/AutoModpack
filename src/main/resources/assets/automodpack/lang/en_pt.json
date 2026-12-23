@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "Some files o' this point be gone from this ship.",
   "automodpack.stateHistory.previewTitle": "Sail back to this point?",
   "automodpack.stateHistory.restoredTo": "Put th' file back to its original path.",
+  "automodpack.stateHistory.restoreWaits": "Th' file goes back to its original path when ye close the game.",
   "automodpack.stateHistory.savedTo": "Stashed a copy in th' recovered folder.",
   "automodpack.update.title": "Look over th' update",
   "automodpack.update.deactivationTitle": "Put modpack off duty",

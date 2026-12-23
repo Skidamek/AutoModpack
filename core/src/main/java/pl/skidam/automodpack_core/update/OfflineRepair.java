@@ -221,9 +221,6 @@ public final class OfflineRepair {
 		UpdateCommit.Outcome outcome = work.rows().isEmpty() ? null : commitRepair(current, work.rows(), work.merges());
 		boolean waiting = outcome instanceof UpdateCommit.Deferred;
 		if (outcome != null && !waiting) outcome.requireApplied();
-		if (!work.clearedOverlays().isEmpty()) {
-			storage.applyOverlayRows(current.prepared().modpackId(), List.of(), work.clearedOverlays());
-		}
 		Prepared after = analyze(request).prepared();
 		requireSamePinnedIdentity(prepared, after);
 		return new Receipt(
@@ -236,20 +233,28 @@ public final class OfflineRepair {
 			Analysis current,
 			List<UpdatePlan.FileEdit> rows,
 			ClientMergeResolver.Resolution merges) throws IOException {
-		SelectedModpackTarget target = current.prepared().request().activeTarget();
-		OwedFiles owed = current.observations().owed;
+		UpdateTransaction transaction = changing(
+				storage, current.observations().owed, current.prepared().request().activeTarget(), rows);
+		transaction.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
+		return new UpdateCommit(storage, probe)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
+	}
+
+	/** The transaction that changes exactly {@code rows} and keeps the active pack {@code target} and its groups. */
+	static UpdateTransaction changing(
+			ClientStorage storage,
+			OwedFiles owed,
+			SelectedModpackTarget target,
+			List<UpdatePlan.FileEdit> rows) throws IOException {
+		String modpackId = target.manifest().modpackId();
 		UpdatePlan plan = owed.rebased(
 				new UpdatePlan(
-						current.prepared().modpackId(), target.packTarget(), rows, Set.of(), List.of(),
+						modpackId, target.packTarget(), rows, UpdatePlanner.standardModsMutations(rows), List.of(),
 						ChangeSet.empty()).withLauncherSwitch(owed.launcherSwitch()));
 		PlannedAgainst plannedAgainst = new PlannedAgainst(
 				PlanInputs.of(storage.clientConfig().current()), target.document().ownershipLedger().toFields(),
 				owed.transactionId());
-		String overlayDigest = storage.overlayDigest(target.manifest().modpackId());
-		UpdateTransaction transaction = UpdateTransaction.createRepair(plan, target, overlayDigest, plannedAgainst);
-		transaction.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
-		return new UpdateCommit(storage, probe)
-				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
+		return UpdateTransaction.createRepair(plan, target, storage.overlayDigest(modpackId), plannedAgainst);
 	}
 
 	private RepairWork buildRepair(Analysis current, Set<String> editableResetPaths, Set<String> unownedModPaths)
@@ -303,8 +308,6 @@ public final class OfflineRepair {
 							Root.PROJECTION, extraPath, before(observation), null, Boolean.TRUE, null, null, null));
 			repairedFiles++;
 		}
-		Set<ClientOverlaySnapshot.Key> clearedOverlays = new TreeSet<>(ClientOverlaySnapshot.Key.ORDER);
-		ClientOverlaySnapshot overlay = storage.overlaySnapshot(current.prepared().modpackId());
 		Map<String, EditableResetCandidate> editable = current.prepared()
 				.editableResetCandidates()
 				.stream()
@@ -323,16 +326,7 @@ public final class OfflineRepair {
 							Root.GAME_DIR, candidate.logicalPath(), before(candidate),
 							content(candidate.defaultHash(), candidate.defaultSize()), Boolean.TRUE,
 							UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null));
-			collectOverlayRemoval(
-					overlay, clearedOverlays, candidate.logicalPath(), candidate.defaultHash(),
-					candidate.defaultSize());
 			resets++;
-		}
-		for (var item : current.prepared().request().activeTarget().flatTarget().list) {
-			if (item == null || !item.editable || item.merge || item.file == null || item.sha1 == null) continue;
-			String logicalPath = LogicalPath.normalize(item.file);
-			if (editable.containsKey(logicalPath)) continue;
-			collectOverlayRemoval(overlay, clearedOverlays, logicalPath, item.sha1, item.size);
 		}
 		long archived = 0;
 		TreeSet<String> unowned = new TreeSet<>(unownedModPaths);
@@ -357,20 +351,7 @@ public final class OfflineRepair {
 		rows.sort(
 				Comparator.comparingInt((UpdatePlan.FileEdit file) -> file.root().ordinal())
 						.thenComparing(UpdatePlan.FileEdit::relativePath));
-		return new RepairWork(
-				List.copyOf(rows), merges, repairedCas, repairedFiles, resets, archived, Set.copyOf(clearedOverlays));
-	}
-
-	private static void collectOverlayRemoval(
-			ClientOverlaySnapshot overlay,
-			Set<ClientOverlaySnapshot.Key> removals,
-			String logicalPath,
-			String baseSha1,
-			long baseSize) {
-		ClientOverlaySnapshot.Key exact = ClientOverlaySnapshot.Key.of(logicalPath, baseSha1, baseSize);
-		if (overlay.rows().containsKey(exact)) removals.add(exact);
-		ClientOverlaySnapshot.Key legacy = ClientOverlaySnapshot.Key.of(logicalPath, "", -1);
-		if (overlay.rows().containsKey(legacy)) removals.add(legacy);
+		return new RepairWork(List.copyOf(rows), merges, repairedCas, repairedFiles, resets, archived);
 	}
 
 	/** Rebuilds a corrupt CAS object from any other path the analysis hash-proved as the same bytes. */
@@ -515,15 +496,16 @@ public final class OfflineRepair {
 										live == null ? null : live.hash(), live == null ? -1 : live.size(),
 										live == null));
 					}
-				}
-				UpdatePlan.FileState kept = overlay.intent(logicalPath, item.sha1, item.size);
-				if (kept != null && kept.regularFile()) {
-					addExpected(
-							expected,
-							new Expected(
-									Place.CAS, logicalPath, storage.objectsDirectory(),
-									storage.objectFile(kept.sha1()).normalize(),
-									new ContentRef(kept.sha1(), kept.size())));
+					// An edit is owed its stored copy only while the player still has it.
+					UpdatePlan.FileState kept = overlay.intent(logicalPath, item.sha1, item.size);
+					if (kept != null && kept.regularFile()) {
+						addExpected(
+								expected,
+								new Expected(
+										Place.CAS, logicalPath, storage.objectsDirectory(),
+										storage.objectFile(kept.sha1()).normalize(),
+										new ContentRef(kept.sha1(), kept.size())));
+					}
 				}
 			} else
 				if (!ModpackPathPolicy.isActiveCanonicalMod(logicalPath)
@@ -849,6 +831,5 @@ public final class OfflineRepair {
 			long repairedCasObjects,
 			long repairedMaterializedFiles,
 			long resetEditableFiles,
-			long archivedUnownedMods,
-			Set<ClientOverlaySnapshot.Key> clearedOverlays) {}
+			long archivedUnownedMods) {}
 }

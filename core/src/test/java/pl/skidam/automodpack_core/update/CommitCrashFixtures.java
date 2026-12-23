@@ -142,7 +142,7 @@ abstract class CommitCrashFixtures {
 		fields.modpackName = "Test";
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
-		group.files = Map.of(pathA, file(pathA, hashA, sizeA), pathB, file(pathB, hashB, sizeB));
+		group.files = Map.of(pathA, file(hashA, sizeA), pathB, file(hashB, sizeB));
 		fields.groups = Map.of("main", group);
 		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
 		TestPacks.stageGeneration(storage, document);
@@ -150,7 +150,7 @@ abstract class CommitCrashFixtures {
 				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 	}
 
-	static ModpackJsons.CompleteModpackContentFields.GroupFileFields file(String path, String hash, long size) {
+	static ModpackJsons.CompleteModpackContentFields.GroupFileFields file(String hash, long size) {
 		ModpackJsons.CompleteModpackContentFields.GroupFileFields file = new ModpackJsons.CompleteModpackContentFields.GroupFileFields();
 		file.size = String.valueOf(size);
 		file.editable = false;

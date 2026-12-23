@@ -135,7 +135,7 @@ public final class LiveSyncSession {
 					LOGGER.warn("Live sync could not refresh stored connection state for {}", modpackId, e);
 				}
 
-				ModpackSync.Verdict verdict = sync.verdict(target, fetched.connection());
+				ModpackSync.Verdict verdict = sync.verdict(target);
 				if (!verdict.needsWork()) {
 					fetched.close();
 					return Outcome.of(Result.UP_TO_DATE, displayName, token);

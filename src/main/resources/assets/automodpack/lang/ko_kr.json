@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "이 시점의 일부 파일이 이 컴퓨터에 더 이상 없습니다.",
   "automodpack.stateHistory.previewTitle": "이 시점으로 돌아갈까요?",
   "automodpack.stateHistory.restoredTo": "파일을 원래 경로로 복원했습니다.",
+  "automodpack.stateHistory.restoreWaits": "게임을 닫으면 파일이 원래 경로로 복원됩니다.",
   "automodpack.stateHistory.savedTo": "사본을 automodpack/recovered 폴더에 저장했습니다.",
   "automodpack.update.title": "업데이트 검토",
   "automodpack.update.deactivationTitle": "모드팩 비활성화",

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -32,6 +33,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.ModInfo;
@@ -724,6 +726,15 @@ public final class UpdatePlanner {
 	static Optional<RestartReason> standardModsMutation(FileKey key, boolean deleted) {
 		if (key.root() != Root.GAME_DIR || !ModpackPathPolicy.isModPath(key.relativePath())) return Optional.empty();
 		return Optional.of(deleted ? RestartReason.REMOVED_STANDARD_MODS : RestartReason.CORRECTED_FILE_LOCATIONS);
+	}
+
+	/** Every such reason among {@code files}. */
+	static Set<RestartReason> standardModsMutations(Collection<FileEdit> files) {
+		Set<RestartReason> reasons = EnumSet.noneOf(RestartReason.class);
+		for (FileEdit file : files) {
+			if (file.hasWork()) standardModsMutation(file.key(), file.after() == null).ifPresent(reasons::add);
+		}
+		return reasons;
 	}
 
 	public static Optional<FileKey> managedCleanupKey(String logicalPath) {

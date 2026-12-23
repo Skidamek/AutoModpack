@@ -108,7 +108,7 @@ public final class UpdateCommit {
 	public interface TransactionSource {
 		Built build() throws IOException;
 	}
-	public record Cause(UpdateTransaction transaction, Path blockedPath, String message) {}
+	public record Cause(Path blockedPath, String message) {}
 	@FunctionalInterface
 	public interface Replan {
 		Built rebuild(Cause cause) throws IOException;
@@ -152,7 +152,7 @@ public final class UpdateCommit {
 		}
 	}
 	/** The instance moved after this change was planned, so nothing was journaled or written. */
-	public record ReplanRequired(UpdateTransaction transaction, Path blockedPath, String message) implements Outcome {
+	public record ReplanRequired(Path blockedPath, String message) implements Outcome {
 		public UpdateTransaction.Status status() {
 			return UpdateTransaction.Status.REPLAN_REQUIRED;
 		}
@@ -278,10 +278,9 @@ public final class UpdateCommit {
 					"The update apply needs a replan: {}; rebuilding the plan from mutable inputs", replan.message());
 			Built rebuilt;
 			try {
-				rebuilt = fresh.rebuild()
-						.rebuild(new Cause(replan.transaction(), replan.blockedPath(), replan.message()));
+				rebuilt = fresh.rebuild().rebuild(new Cause(replan.blockedPath(), replan.message()));
 			} catch (UpdateReplanRequiredException refused) {
-				return new ReplanRequired(replan.transaction(), refused.changedPath(), refused.getMessage());
+				return new ReplanRequired(refused.changedPath(), refused.getMessage());
 			}
 			return apply(rebuilt);
 		});
@@ -306,22 +305,19 @@ public final class UpdateCommit {
 		UpdateTransaction transaction = built.transaction();
 		return withFileCache(() -> {
 			UpdateJournal.Cursor pending = journal.read();
-			if (pending != null && pending.started() && !pending.committed() && commitInterrupted(pending)) {
-				return new ReplanRequired(transaction, null, "An interrupted change had to be committed first");
+			if (pending != null && pending.started() && !pending.committed()) {
+				settleInterrupted(pending);
+				return new ReplanRequired(null, "An interrupted change had to be settled first");
 			}
 			String owed = pending == null || !pending.started() ? null : pending.transaction().transactionId;
 			if (!Objects.equals(owed, transaction.supersedes)) {
-				return new ReplanRequired(transaction, null, "Another change was made after planning");
+				return new ReplanRequired(null, "Another change was made after planning");
 			}
 			PublicationSweep.sweepUnpinnedDirectories(storage);
 			MutableInputDrift drift = validator.mutableInputDrift(transaction);
 			validator.validate(transaction, drift, fileCache, validatedSources);
-			if (drift.selection()) {
-				throw new IOException(
-						"Group selection changed after planning for modpack " + transaction.plan().modpackId());
-			}
 			if (drift.configuration()) {
-				return new ReplanRequired(transaction, null, "Client configuration changed after planning the update");
+				return new ReplanRequired(null, "Client configuration changed after planning the update");
 			}
 			mutatedGameDir.clear();
 			handledPaths = Set.of();
@@ -335,7 +331,7 @@ public final class UpdateCommit {
 				// The active pack is still the one the game launched with; once the state is committed it no longer is.
 				if (gameRunning.getAsBoolean()) InGameSession.start(storage);
 			} catch (UpdateReplanRequiredException moved) {
-				return new ReplanRequired(transaction, moved.changedPath(), moved.getMessage());
+				return new ReplanRequired(moved.changedPath(), moved.getMessage());
 			} catch (IOException e) {
 				throw new UpdateExecutionException(null, failedPath(e), StorageConditions.classified(e, 0));
 			}
@@ -350,19 +346,20 @@ public final class UpdateCommit {
 
 	/**
 	 * Commits the state of a change a crash interrupted, so the next one is planned on top of it. A pack version whose
-	 * content is gone can never be committed; then the next change takes its files over and replaces it.
+	 * content is gone can never be committed; its files never counted as the instance's, so the next change starts from
+	 * what the disk holds.
 	 */
-	private boolean commitInterrupted(UpdateJournal.Cursor pending) throws IOException {
+	private void settleInterrupted(UpdateJournal.Cursor pending) throws IOException {
 		try {
 			commitState(pending.transaction(), null);
 		} catch (MissingGenerationContentException gone) {
-			LOGGER.error(
-					"The interrupted change {} can no longer be finished; replacing it",
-					pending.transaction().transactionId, gone);
-			return false;
+			ClientStorageMutation.run(storage, () -> {
+				journal.setAside(gone);
+				return null;
+			});
+			return;
 		}
 		advance(pending.transaction());
-		return true;
 	}
 
 	private UpdateJournal.Cursor write(UpdateTransaction transaction, UpdateTransaction.Phase phase)
@@ -496,12 +493,15 @@ public final class UpdateCommit {
 						: validator.resolvedTarget(transaction, validator.targetDocument(transaction));
 				new ClientGenerationCatalog(storage).record(target.document());
 				String modpackId = target.document().manifest().modpackId();
+				SelectionIntent chosen = knownTarget != null ? knownTarget.selection().intent()
+						: transaction.chosenIntent();
 				storage.stateFiles().mutate(state -> {
-					SelectionIntent applied = state.selections.get(modpackId);
-					if (applied == null) applied = target.selection().intent();
+					state.selections.put(modpackId, chosen);
 					state.pendingInstall = "";
 					state.writeActive(
-							ActivePointer.committed(target.document(), applied, transaction.plan().generatedCopies()));
+							ActivePointer.committed(
+									target.document(), chosen, transaction.plan().generatedCopies(),
+									transaction.detachment()));
 					state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
 					return null;
 				});
@@ -509,13 +509,18 @@ public final class UpdateCommit {
 			case MODPACK_REMOVAL, MODPACK_DEACTIVATION -> storage.stateFiles().mutate(state -> {
 				state.pendingInstall = "";
 				state.clearActive();
+				if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL) {
+					state.selections.remove(transaction.plan().modpackId());
+				}
 				state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
 				return null;
 			});
 			case TIMELINE_RESTORE -> {
-				InstanceTree restored = ClientStateJournal.open(storage)
-						.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
-				new ProjectionOwnership(storage).reconcileActiveClaim(restored);
+				if (!transaction.keepsActiveClaim()) {
+					InstanceTree restored = ClientStateJournal.open(storage)
+							.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
+					new ProjectionOwnership(storage).reconcileActiveClaim(restored);
+				}
 				applyMergeReceipts(transaction);
 			}
 			case REPAIR -> applyMergeReceipts(transaction);
@@ -590,7 +595,7 @@ public final class UpdateCommit {
 			live = applyOperations(transaction, current);
 		} catch (IOException e) {
 			try {
-				completeLive(transaction, writtenFiles(transaction));
+				completeLive(transaction, writtenFiles(transaction, e));
 			} catch (IOException unrecorded) {
 				e.addSuppressed(unrecorded);
 			}
@@ -610,9 +615,7 @@ public final class UpdateCommit {
 		beforeProjection = () -> {};
 		hook.run();
 		runLiveReloaders();
-		StageResult projection = transaction.purpose == UpdateTransaction.Purpose.REPAIR
-				? applyRepairProjection(transaction, current)
-				: convergeProjection(transaction);
+		StageResult projection = convergeProjection(transaction);
 		transaction.complete(projection.completed());
 		if (!projection.locks().isEmpty()) return projection.locks();
 		FileTrees.forceDirectory(storage.clientDirectory());
@@ -631,11 +634,15 @@ public final class UpdateCommit {
 		else InGameSession.supersede(storage, landed);
 	}
 
-	/** The files a landing that failed partway did write. */
-	private List<FileEdit> writtenFiles(UpdateTransaction transaction) throws IOException {
+	/** The files a landing that failed partway did write; one that cannot be read, like the one it failed on, is none. */
+	private List<FileEdit> writtenFiles(UpdateTransaction transaction, IOException failure) {
 		List<FileEdit> written = new ArrayList<>();
 		for (FileEdit operation : transaction.plan().operations()) {
-			if (inFlight(resolve(operation, transaction), operation) == InFlight.DESTINATION) written.add(operation);
+			try {
+				if (inFlight(resolve(operation), operation) == InFlight.DESTINATION) written.add(operation);
+			} catch (IOException unreadable) {
+				failure.addSuppressed(unreadable);
+			}
 		}
 		return written;
 	}
@@ -667,7 +674,7 @@ public final class UpdateCommit {
 	private void capturePinnedBytes(UpdateTransaction transaction) throws IOException {
 		Map<FileEdit, InFlight> states = new IdentityHashMap<>();
 		for (FileEdit operation : transaction.plan().operations()) {
-			Path live = resolve(operation, transaction);
+			Path live = resolve(operation);
 			InFlight state = inFlight(live, operation);
 			if (state == InFlight.DRIFT) {
 				throw new UpdateReplanRequiredException(
@@ -725,7 +732,7 @@ public final class UpdateCommit {
 				while (index < operations.size()) {
 					FileEdit op = operations.get(index);
 					if (op.operation() != OperationType.INSTALL_OBJECT) break;
-					Path target = resolve(op, transaction);
+					Path target = resolve(op);
 					if (!batchTargets.add(target)) break;
 					InFlight prior = preChecked == null ? null : preChecked.get(op);
 					if (prior != InFlight.DESTINATION
@@ -753,7 +760,7 @@ public final class UpdateCommit {
 				FileEdit operation = operations.get(index);
 				WorkStatus.progress(index + 1, operations.size());
 				current.set(operation);
-				Path target = resolve(operation, transaction);
+				Path target = resolve(operation);
 				try {
 					InFlight prior = preChecked == null ? null : preChecked.get(operation);
 					if (prior == InFlight.DESTINATION
@@ -789,58 +796,6 @@ public final class UpdateCommit {
 			for (Path directory : touchedDirectories) {
 				if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
 			}
-		}
-		return new StageResult(List.copyOf(locks), completedRows(operations, locks));
-	}
-
-	/** Repair relinks only the projection paths the findings named, instead of converging onto a whole generation. */
-	private StageResult applyRepairProjection(UpdateTransaction transaction, AtomicReference<FileEdit> current)
-			throws IOException {
-		Path projectionRoot = storage.activeDirectory();
-		List<FileEdit> operations = transaction.plan()
-				.files()
-				.stream()
-				.filter(operation -> operation.root() == Root.PROJECTION && operation.hasWork() && !operation.landed())
-				.toList();
-		List<ActiveProjection.TargetedEdit> edits = new ArrayList<>(operations.size());
-		Map<Path, FileEdit> operationsByTarget = new LinkedHashMap<>(operations.size());
-		for (FileEdit operation : operations) {
-			current.set(operation);
-			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-			Path target = proofs.under(Root.PROJECTION, projectionRoot).resolve(path, "Operation target");
-			if (inFlight(target, operation) == InFlight.DESTINATION) continue;
-			ActiveProjection.Row row = operation.operation() == OperationType.DELETE ? null
-					: new ActiveProjection.Row(path, operation.expectedHash(), operation.expectedSize());
-			edits.add(new ActiveProjection.TargetedEdit(path, target, row));
-			operationsByTarget.put(target, operation);
-		}
-		ActiveProjection.Result result = new ActiveProjection(storage, fileCache, validatedSources)
-				.applyTargeted(edits, new ActiveProjection.TargetedHooks() {
-					@Override
-					public void beforeEdit(ActiveProjection.TargetedEdit edit) {
-						current.set(operationsByTarget.get(edit.destination()));
-					}
-
-					@Override
-					public void beforeWrite(Path target) throws IOException {
-						probe.beforeWrite(target);
-					}
-
-					@Override
-					public void afterRemoval(ActiveProjection.TargetedEdit edit) throws IOException {
-						proofs.removed(Root.PROJECTION, edit.destination());
-						probe.afterRemoval(edit.destination());
-						if (ModpackPathPolicy.isModPath(edit.path())) scannedChanges.add("deleted " + edit.path());
-					}
-
-					@Override
-					public void afterInstall(ActiveProjection.TargetedEdit edit) {
-						if (ModpackPathPolicy.isModPath(edit.path())) scannedChanges.add("wrote " + edit.path());
-					}
-				});
-		List<Lock> locks = new ArrayList<>(result.held().size());
-		for (ActiveProjection.Held held : result.held()) {
-			locks.add(new Lock(operationsByTarget.get(held.path()), held.path(), held.cause()));
 		}
 		return new StageResult(List.copyOf(locks), completedRows(operations, locks));
 	}
@@ -992,12 +947,18 @@ public final class UpdateCommit {
 				.stream()
 				.filter(file -> file.root() == Root.PROJECTION)
 				.toList();
-		if (ActiveProjection.matchesActive(storage, target, fileCache)) {
+		// A repair names only the pack files it changes, so every other one there stays as it is.
+		boolean repair = transaction.purpose == UpdateTransaction.Purpose.REPAIR;
+		if (repair && rows.stream().noneMatch(row -> row.hasWork() && !row.landed())) {
+			return new StageResult(List.of(), rows);
+		}
+		if (!repair && ActiveProjection.matchesActive(storage, target, fileCache)) {
 			probe.reached(Step.PROJECTION_CONVERGED);
 			return new StageResult(List.of(), rows);
 		}
-		ActiveProjection.Result result = new ActiveProjection(storage, fileCache, validatedSources)
-				.converge(target, new ActiveProjection.Hooks() {
+		ActiveProjection.Result result = new ActiveProjection(storage, fileCache, validatedSources).converge(
+				target, repair ? rows.stream().map(FileEdit::relativePath).toList() : null,
+				new ActiveProjection.Hooks() {
 					@Override
 					public void beforeWrite(Path target) throws IOException {
 						probe.beforeWrite(target);
@@ -1026,7 +987,7 @@ public final class UpdateCommit {
 		}
 	}
 
-	/** The projection root's whole final state: every planned destination, sorted into one canonical tree. */
+	/** The files the plan names in the projection root, each in its final state. */
 	private static List<ActiveProjection.Row> projectionRows(UpdatePlan plan) throws IOException {
 		List<ActiveProjection.Row> rows = new ArrayList<>();
 		for (FileEdit file : plan.files()) {
@@ -1040,7 +1001,7 @@ public final class UpdateCommit {
 		return rows;
 	}
 
-	private Path resolve(FileEdit operation, UpdateTransaction transaction) throws IOException {
+	private Path resolve(FileEdit operation) throws IOException {
 		Path rootPath = storage.root(operation.root());
 		return proofs.under(operation.root(), rootPath)
 				.resolve(

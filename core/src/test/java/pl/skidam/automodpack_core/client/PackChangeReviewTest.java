@@ -16,8 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -68,20 +66,17 @@ class PackChangeReviewTest {
 		storeContent(client.storage, "replacement");
 		TestPacks.stageGeneration(client.storage, replacement);
 
-		try (FileCache cache = new FileCache(client.storage.fileCacheFile());
-				ModFileCache modCache = new ModFileCache(client.storage.modCacheFile())) {
-			SelectedModpackTarget target = SelectedModpackTarget
-					.prepare(replacement, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-			ApplyPlan.PreparedPlan switchPlan = TestApplyPath
-					.plan(client.storage, target, ExistingMods.NONE, client.loader, "fabric", cache, modCache, false);
-			assertEquals(List.of("mods/local.jar"), List.copyOf(switchPlan.unownedLocalMods().keySet()));
+		SelectedModpackTarget target = SelectedModpackTarget
+				.prepare(replacement, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		ApplyPlan.PreparedPlan switchPlan = TestApplyPath
+				.plan(client.storage, target, ExistingMods.NONE, client.loader, "fabric", false);
+		assertEquals(List.of("mods/local.jar"), List.copyOf(switchPlan.unownedLocalMods().keySet()));
 
-			SelectedModpackTarget samePack = SelectedModpackTarget
-					.prepare(installed, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-			ApplyPlan.PreparedPlan updatePlan = TestApplyPath
-					.plan(client.storage, samePack, ExistingMods.NONE, client.loader, "fabric", cache, modCache, false);
-			assertTrue(updatePlan.unownedLocalMods().isEmpty());
-		}
+		SelectedModpackTarget samePack = SelectedModpackTarget
+				.prepare(installed, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		ApplyPlan.PreparedPlan updatePlan = TestApplyPath
+				.plan(client.storage, samePack, ExistingMods.NONE, client.loader, "fabric", false);
+		assertTrue(updatePlan.unownedLocalMods().isEmpty());
 	}
 
 	private static void storeContent(ClientStorage storage, String content) throws Exception {

@@ -451,14 +451,13 @@ class ActiveProjectionTest {
 		ActiveProjection.Linker noLinks = (link, source) -> false;
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			assertTrue(
-					new ActiveProjection(storage, cache, null)
-							.converge(
-									ProjectionTestFixtures.rows(storage, before), ActiveProjection.Hooks.NONE, noLinks)
+					new ActiveProjection(storage, cache, null).converge(
+							ProjectionTestFixtures.rows(storage, before), null, ActiveProjection.Hooks.NONE, noLinks)
 							.converged());
 			Map<String, String> beforeInodes = inodes(storage, List.of("mods/keep-a.jar", "mods/keep-b.jar"));
 			List<Path> written = new ArrayList<>();
 			ActiveProjection.Result result = new ActiveProjection(storage, cache, null)
-					.converge(ProjectionTestFixtures.rows(storage, after), new ActiveProjection.Hooks() {
+					.converge(ProjectionTestFixtures.rows(storage, after), null, new ActiveProjection.Hooks() {
 						@Override
 						public void beforeWrite(Path target) {
 							written.add(target);
@@ -484,12 +483,43 @@ class ActiveProjectionTest {
 				throw new FileSystemException(link.toString(), source.toString(), reason);
 			});
 			try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-				ActiveProjection.Result result = new ActiveProjection(storage, cache, null)
-						.converge(ProjectionTestFixtures.rows(storage, OLD), ActiveProjection.Hooks.NONE, failingLink);
+				ActiveProjection.Result result = new ActiveProjection(storage, cache, null).converge(
+						ProjectionTestFixtures.rows(storage, OLD), null, ActiveProjection.Hooks.NONE, failingLink);
 				assertTrue(result.converged(), "hard-link refusal must fall back to copy, not defer: " + reason);
 				assertTrue(result.held().isEmpty(), "hard-link refusal must not report held files: " + reason);
 				assertEquals(OLD, ProjectionTestFixtures.tree(storage));
 			}
+		}
+	}
+
+	// ---- a repair ----
+
+	@Test
+	void convergingOnlySomeFilesLeavesEverythingElseAlone() throws Exception {
+		ClientStorage storage = storage("only");
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			ProjectionTestFixtures.converge(
+					storage, cache, Map.of("mods/a.jar", "a", "mods/gone.jar", "gone", "mods/kept.jar", "kept"));
+			Path link = storage.activePath("mods/link.jar");
+			Files.createSymbolicLink(
+					link, Files.writeString(temporaryDirectory.resolve("own.jar"), "own", StandardCharsets.UTF_8));
+			Path empty = Files.createDirectories(storage.activePath("empty"));
+			Path sibling = storage.activePath("mods/A.jar");
+			boolean tellsCaseApart = !Files.exists(sibling);
+			if (tellsCaseApart) Files.writeString(sibling, "another", StandardCharsets.UTF_8);
+			assertTrue(ImmutableFiles.deleteIfExists(storage.activePath("mods/a.jar")));
+
+			ActiveProjection.Result result = new ActiveProjection(storage, cache, null).converge(
+					ProjectionTestFixtures.rows(storage, Map.of("mods/a.jar", "a2")),
+					List.of("mods/a.jar", "mods/gone.jar"), ActiveProjection.Hooks.NONE);
+
+			assertTrue(result.converged());
+			assertEquals("a2", Files.readString(storage.activePath("mods/a.jar")));
+			assertFalse(Files.exists(storage.activePath("mods/gone.jar")));
+			assertEquals("kept", Files.readString(storage.activePath("mods/kept.jar")));
+			assertTrue(Files.isSymbolicLink(link));
+			assertTrue(Files.isDirectory(empty));
+			if (tellsCaseApart) assertEquals("another", Files.readString(sibling));
 		}
 	}
 

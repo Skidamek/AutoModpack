@@ -10,6 +10,7 @@ import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.G;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.files;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
@@ -33,11 +35,14 @@ import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
+import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.update.SessionWrites;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -72,13 +77,13 @@ class InGameEditableWritesTest {
 		client.playing(path -> false).apply(client.next(first, Map.of("config/a.txt", "a2")));
 		assertFalse(client.exists("config/b.txt"));
 
-		StateHistory.restoreFile(client.storage, installed, UpdatePlan.Root.GAME_DIR, "config/b.txt");
+		client.restoreFile(installed, "config/b.txt");
 		client.restart();
 		assertEquals("b", client.read("config/b.txt"));
 	}
 
 	@Test
-	void aFileWhoseStoredCopyIsGoneIsRefusedAndTheWaitingChangeStillFinishes() throws Exception {
+	void aFileThatStillWaitsToBeRemovedStaysEvenWhenItsStoredCopyIsGone() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", G, "g")));
 		long installed = ClientStateJournal.open(client.storage).head().seq();
@@ -86,11 +91,44 @@ class InGameEditableWritesTest {
 		assertTrue(client.exists(E), "the held file waits for its removal");
 		ImmutableFiles.deleteIfExists(client.storage.objectFile(sha1("a1")));
 
-		assertThrows(
-				IOException.class,
-				() -> StateHistory.restoreFile(client.storage, installed, UpdatePlan.Root.GAME_DIR, E));
+		client.restoreFile(installed, E);
+		client.restart();
+		assertEquals("a1", client.read(E));
+		assertEquals("g2", client.read(G));
+	}
+
+	@Test
+	void aRestoredFileOnlySaysItWaitsWhenItsOwnPathIsInUse() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		String free = "config/free.txt";
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", free, "f", G, "g")));
+		long installed = ClientStateJournal.open(client.storage).head().seq();
+		SelectedModpackTarget second = client.apply(client.next(first, files(E, "a2", free, "f", G, "g")));
+		client.playing(path -> path.equals(client.storage.gamePath(E))).apply(client.next(second, files(G, "g2")));
+
+		assertFalse(client.restoreFile(installed, free), "it is back although another file still waits");
+		assertEquals("f", client.read(free));
+		assertTrue(client.restoreFile(installed, E));
+		assertEquals("a2", client.read(E));
+
+		client.restart();
+		assertEquals("a1", client.read(E));
+		assertEquals("f", client.read(free));
+	}
+
+	@Test
+	void aFileWhoseBytesAreGoneIsRefusedAndTheWaitingChangeStillFinishes() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", G, "g")));
+		long installed = ClientStateJournal.open(client.storage).head().seq();
+		client.playing(path -> path.equals(client.storage.gamePath(G))).apply(client.next(first, files(G, "g2")));
+		assertFalse(client.exists(E));
+		ImmutableFiles.deleteIfExists(client.storage.objectFile(sha1("a1")));
+
+		assertThrows(IOException.class, () -> client.restoreFile(installed, E));
 		client.restart();
 		assertFalse(client.exists(E));
+		assertEquals("g2", client.read(G));
 	}
 
 	@SuppressWarnings("unchecked")
@@ -114,6 +152,111 @@ class InGameEditableWritesTest {
 
 		client.write(E, "mine").restart();
 		assertEquals("mine", client.read(E));
+	}
+
+	@Test
+	void anEditOfAFileWrittenBeforeAnUnreachableOneStays() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		String unreachable = "kubejs/pack.txt";
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", unreachable, "g"), E));
+		SelectedModpackTarget second = client.next(first, files(E, "a2", unreachable, "g2"), E);
+		client.playing(path -> {
+			if (path.equals(client.storage.gamePath(unreachable))) {
+				try {
+					FileTrees.delete(path.getParent());
+					Files.createSymbolicLink(path.getParent(), path.getParent());
+				} catch (IOException e) {
+					throw new UncheckedIOException(e);
+				}
+				throw unchecked(new FileSystemException(path.toString(), null, "No space left on device"));
+			}
+			return false;
+		}).gameRunning(false);
+		assertThrows(Exception.class, () -> client.apply(second));
+		assertEquals("a2", client.read(E));
+		Files.delete(client.storage.gamePath("kubejs"));
+
+		client.write(E, "mine").restart();
+		assertEquals("mine", client.read(E));
+	}
+
+	@Test
+	void aFileTheInterruptedChangeGivesToThePackIsNotRestoredBesideIt() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		String jar = "mods/own.jar";
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(G, "g")));
+		client.write(jar, "own");
+		StateHistory.recordModsFolder(client.storage);
+		long withJar = ClientStateJournal.open(client.storage).head().seq();
+		client.delete(jar);
+		interrupt(client, client.next(first, files(G, "g", jar, "from the pack")));
+
+		assertThrows(IOException.class, () -> client.restoreFile(withJar, jar));
+		client.restart();
+		assertFalse(client.exists(jar));
+		assertTrue(Files.exists(client.storage.activePath(jar)));
+	}
+
+	@Test
+	void anInterruptedChangeThatCanNeverFinishLeavesNothingInTheNextOne() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(G, "g")));
+		SelectedModpackTarget lost = client.pack(OTHER, files(E, "lost", G, "lost too"));
+		interrupt(client, lost);
+		FileTrees.delete(client.storage.generationPackDirectory(OTHER));
+		ImmutableFiles.deleteIfExists(client.storage.objectFile(lost.document().policySha1()));
+
+		client.apply(client.next(first, files(G, "g2")));
+		client.restart();
+		assertEquals("g2", client.read(G));
+		assertFalse(client.exists(E));
+		assertFalse(Files.exists(client.storage.activePath(E)));
+	}
+
+	@Test
+	void aRestoredModStillNeedsItsRestartInTheNextChange() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		String jar = "mods/own.jar";
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", G, "g")));
+		client.write(jar, "own");
+		StateHistory.recordModsFolder(client.storage);
+		long withJar = ClientStateJournal.open(client.storage).head().seq();
+		client.delete(jar);
+		client.playing(path -> path.equals(client.storage.gamePath(G)));
+		SelectedModpackTarget second = client.apply(client.next(first, files(E, "a1", G, "g2")));
+		client.restoreFile(withJar, jar);
+		client.apply(client.next(second, files(E, "a2", G, "g2")));
+
+		UpdateTransaction waiting = new UpdateJournal(client.storage).read().transaction();
+		assertTrue(waiting.plan().restartReasons().contains(UpdatePlan.RestartReason.CORRECTED_FILE_LOCATIONS));
+	}
+
+	@Test
+	void aPackFileRenamedOnlyByCaseWhileItStillWaitsArrivesOnce() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(G, "g")));
+		client.playing(path -> path.equals(client.storage.gamePath(G)));
+		SelectedModpackTarget second = client.apply(client.next(first, files(G, "g2", "mods/Foo.jar", "jar")));
+		assertFalse(Files.exists(client.storage.activePath("mods/Foo.jar")), "the pack files wait behind the held one");
+		client.apply(client.next(second, files(G, "g2", "mods/foo.jar", "jar")));
+
+		List<String> arriving = new UpdateJournal(client.storage).read()
+				.transaction()
+				.plan()
+				.files()
+				.stream()
+				.filter(file -> file.root() == UpdatePlan.Root.PROJECTION && file.after() != null)
+				.map(UpdatePlan.FileEdit::relativePath)
+				.filter(path -> path.startsWith("mods/"))
+				.toList();
+		assertEquals(List.of("mods/foo.jar"), arriving);
+	}
+
+	/** Journals the change to {@code target} and stops there, like a crash before anything else was written. */
+	private static void interrupt(ClientScenario client, SelectedModpackTarget target) throws Exception {
+		UpdateTransaction transaction = TestApplyPath
+				.updateTransaction(client.storage, target, ExistingMods.NONE, client.loader, "fabric");
+		new UpdateJournal(client.storage).write(transaction, UpdateTransaction.Phase.PREPARING);
 	}
 
 	@Test

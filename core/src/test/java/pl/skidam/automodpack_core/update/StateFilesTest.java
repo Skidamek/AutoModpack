@@ -530,13 +530,13 @@ class StateFilesTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
-		ActivePointer next = ActivePointer.committed(document, selection, List.of());
+		ActivePointer next = ActivePointer.committed(document, selection, List.of(), ActivePointer.Detachment.KEEP);
 		new ProjectionOwnership(storage).declareDetached(document.manifest().modpackId());
 		storage.writeActiveState(next);
 		assertTrue(storage.readActiveState().detached);
 		PackDocument other = otherPack();
 		TestPacks.stageGeneration(storage, other);
-		storage.writeActiveState(ActivePointer.committed(other, selection, List.of()));
+		storage.writeActiveState(ActivePointer.committed(other, selection, List.of(), ActivePointer.Detachment.KEEP));
 		assertFalse(storage.readActiveState().detached);
 	}
 

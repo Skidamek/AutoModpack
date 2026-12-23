@@ -8,6 +8,7 @@ import secrets
 import threading
 import time
 
+from ..bridge import Selector
 from ..harness import TestCase
 from ..mod_fixtures import valid_mod_jar_bytes
 from . import (
@@ -290,7 +291,7 @@ def windows_held_boot_replay(case: TestCase) -> None:
 
 @scenario(
     "stacked-changes",
-    description="Update, undo and rejoin in one session while Windows may hold the loaded pack mod: a restart gives what restarting after each would",
+    description="Update, undo, rejoin and restore one file in one session while Windows may hold the loaded pack mod: a restart gives what restarting after each would",
     groups=("windows",),
 )
 def stacked_changes(case: TestCase) -> None:
@@ -348,7 +349,7 @@ def stacked_changes(case: TestCase) -> None:
         assert client.read_game_file(marker_rel) == "v2\n"
         assert client.game_file_exists(pack_jar) and client.game_file_exists(own_jar)
 
-    with case.step("update to v3 and undo everything, then restart into the game as it was before the pack"):
+    with case.step("update to v3, undo everything and bring one file of v1 back, then restart into the game before the pack with that file"):
         publish(3)
         rcon_generate(case)
         join(bridge)
@@ -356,9 +357,20 @@ def stacked_changes(case: TestCase) -> None:
         _open_timeline(bridge)
         _restore_and_watch(bridge, "Before Stacked SMP")
         assert_waits_when_held("undo")
+        _open_timeline(bridge)
+        installed = Selector(role="other", text="Stacked SMP installed")
+        bridge.click(installed, timeout=15.0)
+        bridge.click(installed, timeout=15.0)
+        bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+        bridge.click(Selector(role="other", text=marker_rel), timeout=15.0)
+        bridge.click(Selector(role="button", key="automodpack.browser.restoreFile", enabled=True), timeout=15.0)
+        bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+        assert client.read_game_file(marker_rel) == "v1\n", "a restored file is there right away"
+        assert_waits_when_held("restored file")
         client.stop(force=False)
         start_through_restart(case, client)
         wait_for_update_journal_settled(client)
-        assert not client.game_file_exists(marker_rel) and not client.game_file_exists(pack_jar), "the pack came back after its undo"
+        assert client.read_game_file(marker_rel) == "v1\n", "the restart dropped the restored file"
+        assert not client.game_file_exists(pack_jar), "the pack came back after its undo"
         assert client.game_file_exists(own_jar)
         client.stop(force=False)

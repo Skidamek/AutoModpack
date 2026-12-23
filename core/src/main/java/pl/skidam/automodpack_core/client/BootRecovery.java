@@ -160,7 +160,7 @@ public final class BootRecovery {
 			new ReLauncher(UpdateType.UPDATE, null, PreloadText.deferred(blocked.held())).restart(true);
 			throw blocked.exception();
 		}
-		return new Settled(attempt.outcome(), attempt.deferred());
+		return new Settled(attempt.outcome(), original);
 	}
 
 	private void completeRecovery(Settled settled) throws IOException {

@@ -38,9 +38,7 @@ import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -432,15 +430,10 @@ class StackedInGameUpdateTest {
 		}
 
 		UpdateTransaction plan(SelectedModpackTarget target) throws Exception {
-			storage().selections().put(PACK, target.selection().intent());
-			try (FileCache cache = new FileCache(storage().fileCacheFile());
-					ModFileCache mods = new ModFileCache(storage().modCacheFile())) {
-				ApplyPlan.PreparedPlan prepared = TestApplyPath.plan(
-						storage(), target, ExistingMods.NONE, scenario.loader, "fabric", cache, mods, true,
-						launcherVersionKnown);
-				return UpdateTransaction
-						.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
-			}
+			ApplyPlan.PreparedPlan prepared = TestApplyPath
+					.plan(storage(), target, ExistingMods.NONE, scenario.loader, "fabric", true, launcherVersionKnown);
+			return UpdateTransaction
+					.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
 		}
 
 		HeldInstance unheld() {
@@ -448,14 +441,10 @@ class StackedInGameUpdateTest {
 		}
 
 		UpdateCommit.Outcome remove() throws Exception {
-			UpdateTransaction transaction;
-			try (FileCache cache = new FileCache(storage().fileCacheFile())) {
-				ApplyPlan.Removal prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric", cache);
-				storage().selections().remove(PACK);
-				transaction = UpdateTransaction.createRemoval(
-						prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
-						storage().overlayDigest(PACK), prepared.plannedAgainst());
-			}
+			ApplyPlan.Removal prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric");
+			UpdateTransaction transaction = UpdateTransaction.createRemoval(
+					prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
+					storage().overlayDigest(PACK), prepared.plannedAgainst());
 			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 		}
 

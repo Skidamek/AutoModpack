@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,6 +19,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -276,6 +279,74 @@ class MergedFileLifecycleTest {
 		ConfigMergeEndToEndTest.commitRemoval(storage);
 		assertEquals(OWN_OPTIONS, read(OPTIONS));
 		assertEquals(OWN_FML, read(FML));
+	}
+
+	@ParameterizedTest
+	@EnumSource(UpdateCommit.Step.class)
+	void aFileRestoreACrashInterruptedIsFinishedByTheNextLaunch(UpdateCommit.Step crash) throws Exception {
+		sync(FOV);
+		long withPack = ClientStateJournal.open(storage).head().seq();
+		Files.delete(gameDir.resolve(OPTIONS));
+		UpdateCommit crashes = new UpdateCommit(storage, new UpdateCommit.Probe() {
+			@Override
+			public void reached(UpdateCommit.Step step) {
+				if (step == crash) throw new IllegalStateException("crash");
+			}
+		});
+		// Nothing of the pack's own files changes, so that step is never reached.
+		if (crash != UpdateCommit.Step.PROJECTION_CONVERGED) {
+			assertThrows(
+					IllegalStateException.class,
+					() -> StateHistory.restoreFile(storage, crashes, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS));
+			new UpdateCommit(storage).run(new UpdateCommit.Recover());
+		} else {
+			StateHistory.restoreFile(storage, crashes, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
+		}
+
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		assertEquals(ClientStateJournal.Kind.FILE_RESTORE, ClientStateJournal.open(storage).head().kind());
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_OPTIONS, read(OPTIONS), "the file still knows the player's own value");
+	}
+
+	@Test
+	void aFileRestoredWithoutAPackLeavesThePackThatWaitsForItsInstall() throws Exception {
+		sync(FOV);
+		long withPack = ClientStateJournal.open(storage).head().seq();
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		storage.writePendingInstall("abc1234");
+		Files.delete(gameDir.resolve(OPTIONS));
+
+		StateHistory.restoreFile(storage, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		assertEquals("abc1234", storage.pendingInstallId());
+		assertNull(storage.activePointer());
+	}
+
+	/** The pack merges into another file, which says nothing about this one. */
+	@Test
+	void aFileNoPackMergedIsPutBackAfterTheGameSavesOverIt() throws Exception {
+		byte[] whole = "from the pack".getBytes(StandardCharsets.UTF_8);
+		byte[] patch = FOV.patch().getBytes(StandardCharsets.UTF_8);
+		ConfigMergeEndToEndTest.storeCas(storage, whole);
+		ConfigMergeEndToEndTest.storeCas(storage, patch);
+		ConfigMergeEndToEndTest.commitUpdate(
+				storage,
+				target(
+						packId,
+						Map.of(
+								OPTIONS, ConfigMergeEndToEndTest.groupFile(patch, true, true), "config/own.cfg",
+								ConfigMergeEndToEndTest.groupFile(whole, true, false))));
+		long withFile = ClientStateJournal.open(storage).head().seq();
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, FOV), true);
+		assertFalse(Files.exists(gameDir.resolve("config/own.cfg")));
+
+		StateHistory.restoreFile(
+				storage, new UpdateCommit(storage).gameRunning(true), withFile, UpdatePlan.Root.GAME_DIR,
+				"config/own.cfg");
+		write("config/own.cfg", "what the game saved");
+		InGameSession.settle(storage);
+		assertEquals("from the pack", read("config/own.cfg"));
 	}
 
 	@Test

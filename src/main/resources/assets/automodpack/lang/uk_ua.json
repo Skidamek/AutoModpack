@@ -413,6 +413,7 @@
   "automodpack.stateHistory.restoreNotKept": "Деяких файлів цієї точки більше немає на цьому комп'ютері.",
   "automodpack.stateHistory.previewTitle": "Повернутися до цієї точки?",
   "automodpack.stateHistory.restoredTo": "Файл повернено за початковим шляхом.",
+  "automodpack.stateHistory.restoreWaits": "Файл повернеться за початковим шляхом після закриття гри.",
   "automodpack.stateHistory.savedTo": "Копію збережено в папку automodpack/recovered.",
   "automodpack.update.title": "Перегляд оновлення",
   "automodpack.update.deactivationTitle": "Вимкнути модпак",

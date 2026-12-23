@@ -243,7 +243,8 @@ class StateJournalTest {
 		PackDocument document = TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file"));
 		TestPacks.stageGeneration(storage, document);
 		storage.writeActiveState(new ActivePointer(document, SelectionIntent.ofEnabled(Set.of("main"))));
-		Path restored = StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "oldmods/player.jar");
+		assertFalse(StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "oldmods/player.jar"), "nothing waits");
+		Path restored = storage.gamePath("oldmods/player.jar");
 		assertEquals("player-mod", Files.readString(restored, StandardCharsets.UTF_8));
 		List<Snapshot> restoredEntries = ClientStateJournal.open(storage).entries();
 		assertEquals(Kind.FILE_RESTORE, restoredEntries.get(restoredEntries.size() - 1).kind());

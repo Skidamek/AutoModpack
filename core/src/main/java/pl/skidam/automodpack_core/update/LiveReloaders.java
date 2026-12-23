@@ -112,12 +112,6 @@ public final class LiveReloaders {
 		return new Result(reloaded, unnoticed);
 	}
 
-	/** Reloads a single restored or written game-directory file. */
-	public static Result reloadSingle(Path gameDirectory, String logicalPath, LiveReloader.ChangeKind kind) {
-		if (logicalPath == null || logicalPath.isBlank()) return Result.EMPTY;
-		return reload(gameDirectory, Map.of(LogicalPath.normalize(logicalPath), kind));
-	}
-
 	/** Extracts game-directory file edits with work from a plan as a normalized path-to-kind map. */
 	public static Map<String, LiveReloader.ChangeKind> plannedGameDirChanges(UpdatePlan plan) {
 		if (plan == null) return Map.of();

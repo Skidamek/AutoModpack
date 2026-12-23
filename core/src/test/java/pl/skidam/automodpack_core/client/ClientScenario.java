@@ -18,8 +18,6 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -74,14 +72,7 @@ final class ClientScenario {
 
 	SelectedModpackTarget apply(SelectedModpackTarget target) throws Exception {
 		String modpackId = target.manifest().modpackId();
-		storage.selections().put(modpackId, target.selection().intent());
-		UpdateTransaction transaction;
-		try (FileCache cache = new FileCache(storage.fileCacheFile());
-				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			transaction = TestApplyPath
-					.updateTransaction(storage, target, ExistingMods.NONE, loader, "fabric", cache, mods);
-		}
-		commit(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
+		commit(new UpdateCommit.Fresh(() -> updating(target), cause -> updating(target)));
 		targets.put(modpackId, target);
 		return target;
 	}
@@ -102,23 +93,44 @@ final class ClientScenario {
 		return this;
 	}
 
+	/** Puts one file of timeline snapshot {@code seq} back; true when it still waits. */
+	boolean restoreFile(long seq, String path) throws Exception {
+		return HeldFiles.restoreFile(storage, engine(), seq, path);
+	}
+
+	/** Puts the pack files that changed back, as the check at a launch or a join does. */
+	ClientScenario putBackDrift() throws Exception {
+		SelectedModpackTarget active = new ClientGenerationStore(storage).readActiveTarget().orElseThrow();
+		HeldFiles.putBackDrift(storage, engine(), active);
+		return this;
+	}
+
+	private UpdateCommit engine() {
+		return (held == null ? new UpdateCommit(storage) : HeldFiles.inGame(storage, held)).gameRunning(gameRunning);
+	}
+
+	private UpdateCommit.Built updating(SelectedModpackTarget target) throws IOException {
+		try {
+			return new UpdateCommit.Built(
+					TestApplyPath.updateTransaction(storage, target, ExistingMods.NONE, loader, "fabric"), target);
+		} catch (IOException | RuntimeException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new IOException(e);
+		}
+	}
+
 	private UpdateCommit.Built restoring(long seq) throws IOException {
 		return UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq));
 	}
 
 	private void removeOrDeactivate(boolean remove) throws Exception {
-		UpdateTransaction transaction;
-		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			String modpackId = storage.activePointer().modpackId();
-			transaction = TestApplyPath.removalTransaction(storage, loader, "fabric", cache, remove);
-			if (remove) storage.selections().remove(modpackId);
-		}
+		UpdateTransaction transaction = TestApplyPath.removalTransaction(storage, loader, "fabric", remove);
 		commit(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 	}
 
 	private void commit(UpdateCommit.Fresh work) throws Exception {
-		UpdateCommit engine = held == null ? new UpdateCommit(storage) : HeldFiles.inGame(storage, held);
-		UpdateCommit.Outcome outcome = engine.gameRunning(gameRunning).run(work);
+		UpdateCommit.Outcome outcome = engine().run(work);
 		if (held != null && outcome instanceof UpdateCommit.Deferred) return;
 		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 	}

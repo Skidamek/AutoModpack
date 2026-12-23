@@ -46,7 +46,7 @@ public final class UpdateRecovery {
 	}
 
 	/** One failed recovery attempt of a pending transaction and the policy's verdict on it; {@code bootAsIs}: stop restarting and boot what is installed without contacting the server. */
-	public record RecoveryAttempt(UpdateCommit.Outcome outcome, UpdateTransaction deferred, boolean bootAsIs) {}
+	public record RecoveryAttempt(UpdateCommit.Outcome outcome, boolean bootAsIs) {}
 
 	/** One bounded recovery attempt against the pending transaction; IOException propagates to the caller's quarantine handling. */
 	@FunctionalInterface
@@ -59,8 +59,7 @@ public final class UpdateRecovery {
 	 * otherwise evaluate the deferred-restart guard and either boot as it stands ({@code bootAsIs}) or launch a fresh
 	 * helper and leave the deferral to the caller, which restarts with its own deferred text. Nothing is rolled
 	 * back: a started journal keeps what it still owes and every later launch retries it, while restoring its baselines
-	 * would mix generations the way only a finished apply can untangle. The returned outcome and transaction are the
-	 * ones the caller finishes with.
+	 * would mix generations the way only a finished apply can untangle.
 	 */
 	public static RecoveryAttempt blockedRecovery(
 			ClientStorage storage,
@@ -80,7 +79,7 @@ public final class UpdateRecovery {
 			LOGGER.info(
 					"The detached update helper finished; retrying recovery of transaction {}", deferred.transactionId);
 			outcome = recover.recover();
-			if (outcome.settled()) return new RecoveryAttempt(outcome, deferred, false);
+			if (outcome.settled()) return new RecoveryAttempt(outcome, false);
 		}
 		String blockedOn = outcome instanceof UpdateCommit.Deferred blocked
 				? blocked.blockedPath() + ": " + blocked.message()
@@ -101,7 +100,7 @@ public final class UpdateRecovery {
 					"If the update keeps failing, send {} together with {} and the latest log",
 					storage.transactionFile().toAbsolutePath().normalize(),
 					GameDirectory.current().resolve(HELPER_LOG_FILE).toAbsolutePath().normalize());
-			return new RecoveryAttempt(outcome, deferred, true);
+			return new RecoveryAttempt(outcome, true);
 		}
 		IOException launchFailure = handoff.launch();
 		if (launchFailure != null) {
@@ -109,13 +108,13 @@ public final class UpdateRecovery {
 					LOGGER,
 					"The modpack update {} could not launch the detached update helper; booting as installed and retrying it on the next launch; blocked on {}",
 					deferred.transactionId, blockedOn);
-			return new RecoveryAttempt(outcome, deferred, true);
+			return new RecoveryAttempt(outcome, true);
 		}
 		PreloadErrors.error(
 				LOGGER,
 				"The modpack update {} is waiting for the detached update helper to finish (deferred restart {} of {}); blocked on {}",
 				deferred.transactionId, loop.restarts(), loop.maxRestarts(), blockedOn);
-		return new RecoveryAttempt(outcome, deferred, false);
+		return new RecoveryAttempt(outcome, false);
 	}
 
 	/**

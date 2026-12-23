@@ -35,6 +35,7 @@ import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
+import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OverlayRows;
@@ -122,7 +123,10 @@ class ApplyReconciliationTest {
 		SelectedModpackTarget packTarget = install(storage, false);
 		byte[] rewrite = "rewritten-by-mod".getBytes(StandardCharsets.UTF_8);
 		write(storage.gamePath(EDITABLE_PATH), rewrite);
-		reconcile(storage, packTarget);
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			ClientGenerationReconcile.putBackDrift(
+					storage, ClientGenerationVerdict.read(storage, packTarget, storage.clientConfig().current()));
+		}
 		assertArrayEquals(
 				"server-default".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(storage.gamePath(EDITABLE_PATH)));
 		assertTrue(

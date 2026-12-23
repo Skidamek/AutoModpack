@@ -141,7 +141,7 @@ final class InstalledModpackController {
 				ModpackSync.Fetched fetched = sync.fetchStored(pack.modpackId(), true);
 				try (fetched) {
 					target = sync.resolve(fetched, null);
-					ModpackSync.Verdict verdict = sync.verdict(target, fetched.connection());
+					ModpackSync.Verdict verdict = sync.verdict(target);
 					if (!verdict.needsWork()) {
 						try {
 							ModpackApply.attach(storage(), pack.modpackId());

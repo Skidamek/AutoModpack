@@ -473,7 +473,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		if (gate == null) return VersionedText.text("automodpack.browser.restoreFileManaged");
 		return switch (gate) {
 			case AVAILABLE -> VersionedText.text("automodpack.browser.restoreFileReady");
-			case NOT_GAME_DIR -> VersionedText.text("automodpack.browser.restoreFileManaged");
 			case OWNED -> VersionedText.text("automodpack.browser.restoreFileOwned");
 			case PROTECTED -> VersionedText.text("automodpack.browser.restoreFileProtected");
 		};
@@ -481,11 +480,9 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	private void restoreFileFromBrowser(ChangeBrowserScreen browser, long seq, String path) {
 		if (isBusy()) return;
-		hostTask(browser, () -> {
-			controller.workspace().restoreStateFile(seq, Root.GAME_DIR, path);
-			return null;
-		}, ignored -> {
-			result = VersionedText.text("automodpack.stateHistory.restoredTo");
+		hostTask(browser, () -> controller.workspace().restoreStateFile(seq, Root.GAME_DIR, path), waits -> {
+			result = VersionedText
+					.text(waits ? "automodpack.stateHistory.restoreWaits" : "automodpack.stateHistory.restoredTo");
 			ScreenImpl.setScreen(this);
 			reload();
 		});

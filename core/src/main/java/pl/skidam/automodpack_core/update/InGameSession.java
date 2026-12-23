@@ -86,17 +86,6 @@ public final class InGameSession {
 		storage.writeSessionWrites(session.plus(writes, merged));
 	}
 
-	/** The player brought {@code path} back, so that is what the next boot leaves there when a commit of this session wrote or removed it. */
-	static void recordRestored(ClientStorage storage, String path, UpdatePlan.Content content) throws IOException {
-		SessionWrites session = storage.sessionWrites();
-		SessionWrites.Entry written = session.get(path);
-		if (written == null) return;
-		storage.writeSessionWrites(
-				session.plus(
-						Map.of(written.path(), new UpdatePlan.FileState(content.sha1(), content.size(), true)),
-						Set.of()));
-	}
-
 	/**
 	 * Drops paths that a live reloader loaded into the running game's memory, so subsequent player edits on top of the
 	 * reloaded state are not treated as stale launched-copy overwrites on the next boot.

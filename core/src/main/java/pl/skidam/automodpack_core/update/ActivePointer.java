@@ -12,9 +12,9 @@ public record ActivePointer(
 		SelectionIntent applied,
 		UpdatePlan.NestedCopy bundle,
 		Detachment detachment) {
-	/** KEEP: the pack stays detached only if the pointer already names it detached. DETACHED: an explicit detach (decline, rollback, restore). */
+	/** KEEP: the pack stays detached only if the pointer already names it detached. DETACHED: an explicit detach (decline, rollback, restore). ATTACHED: an explicit sync. */
 	public enum Detachment {
-		KEEP, DETACHED
+		KEEP, DETACHED, ATTACHED
 	}
 
 	public ActivePointer {
@@ -27,16 +27,17 @@ public record ActivePointer(
 		this(document, applied, null, Detachment.KEEP);
 	}
 
-	/** A committed generation with the at most one generated bundle its plan produced, keeping the pack's detachment. */
+	/** A committed generation with the at most one generated bundle its plan produced. */
 	public static ActivePointer committed(
 			PackDocument document,
 			SelectionIntent applied,
-			List<UpdatePlan.NestedCopy> generatedCopies) {
+			List<UpdatePlan.NestedCopy> generatedCopies,
+			Detachment detachment) {
 		if (generatedCopies.size() > 1) {
 			throw new IllegalArgumentException("A generation holds at most one generated bundle");
 		}
 		return new ActivePointer(
 				document, Objects.requireNonNull(applied, "applied selection"),
-				generatedCopies.isEmpty() ? null : generatedCopies.get(0), Detachment.KEEP);
+				generatedCopies.isEmpty() ? null : generatedCopies.get(0), detachment);
 	}
 }

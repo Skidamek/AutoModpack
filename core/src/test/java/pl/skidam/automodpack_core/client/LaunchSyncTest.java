@@ -259,8 +259,8 @@ class LaunchSyncTest {
 
 		try (ModpackUpdater updater = open(world, target, offline)) {
 			ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-			PackSession.LaunchDecision decision = updater.decideLaunch(
-					trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
+			PackSession.LaunchDecision decision = updater
+					.decideLaunch(trusted, offline, () -> sync.verdict(target).needsWork());
 			assertEquals(expectedAction, decision.action(), name);
 			assertEquals(expectedPlanned, decision.prepared() != null, "whether a plan was built");
 			if (expectedType != null) {
@@ -613,7 +613,7 @@ class LaunchSyncTest {
 			state.apply(world, target);
 		}
 
-		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target);
 
 		assertEquals(needsWork, verdict.needsWork(), name);
 		assertEquals(firstInstall, verdict.firstInstall(), name);
@@ -629,15 +629,15 @@ class LaunchSyncTest {
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
-			updater.decideLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
+			updater.decideLaunch(false, true, () -> sync.verdict(target).needsWork());
 			FileCache.resetComputedHashCount();
 			PackSession.LaunchDecision decision = updater
-					.decideLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
+					.decideLaunch(false, true, () -> sync.verdict(target).needsWork());
 			assertEquals(ApplyPolicy.LaunchAction.REUSE_ACTIVE, decision.action());
 			assertEquals(0, FileCache.computedHashCount(), "a warm no-op launch reads no unchanged file bytes");
 		}
 		FileCache.resetComputedHashCount();
-		ModpackSync.Verdict join = sync.verdict(target, connection());
+		ModpackSync.Verdict join = sync.verdict(target);
 		assertFalse(join.needsWork());
 		assertEquals(0, FileCache.computedHashCount(), "a warm no-op join reads no unchanged file bytes");
 	}
@@ -651,7 +651,7 @@ class LaunchSyncTest {
 		ImmutableFiles.deleteIfExists(file);
 		Files.writeString(file, "damaged", StandardCharsets.UTF_8);
 
-		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target);
 
 		assertTrue(verdict.needsWork());
 		assertTrue(
@@ -668,7 +668,7 @@ class LaunchSyncTest {
 		ImmutableFiles.deleteIfExists(file);
 		Files.writeString(file, "damaged", StandardCharsets.UTF_8);
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-		assertTrue(sync.verdict(target, connection()).silentCorrection());
+		assertTrue(sync.verdict(target).silentCorrection());
 
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
@@ -688,7 +688,7 @@ class LaunchSyncTest {
 				world.storage(), PACK, "fabric", "0.16.0", "1.20.1", files(CONFIG, "base"), Set.of(), installed,
 				TestPacks.CREATED.plusSeconds(1), "renamed");
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-		assertTrue(sync.verdict(next, connection()).silentCorrection());
+		assertTrue(sync.verdict(next).silentCorrection());
 
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
@@ -696,7 +696,7 @@ class LaunchSyncTest {
 		}
 
 		assertEquals(next.document().policySha1(), world.storage().readActiveState().manifestSha1);
-		assertFalse(sync.verdict(next, connection()).needsWork(), "the next join has nothing left to do");
+		assertFalse(sync.verdict(next).needsWork(), "the next join has nothing left to do");
 	}
 
 	@Test
@@ -708,7 +708,7 @@ class LaunchSyncTest {
 		Path jar = world.storage().activeDirectory().resolve(JAR);
 		ImmutableFiles.deleteIfExists(jar);
 		Files.writeString(jar, "damaged", StandardCharsets.UTF_8);
-		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(target, connection()).silentCorrection());
+		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(target).silentCorrection());
 
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
@@ -728,7 +728,7 @@ class LaunchSyncTest {
 		Path jar = world.storage().activeDirectory().resolve(JAR);
 		ImmutableFiles.deleteIfExists(jar);
 		Files.writeString(jar, "damaged", StandardCharsets.UTF_8);
-		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(target, connection()).silentCorrection());
+		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(target).silentCorrection());
 
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
@@ -746,7 +746,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
 		world.client().apply(installed);
 		SelectedModpackTarget next = target(world, installed, files(CONFIG, "base"), "1.20.2");
-		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(next, connection()).silentCorrection());
+		assertTrue(new ModpackSync(world.storage(), world.loader()).verdict(next).silentCorrection());
 
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
@@ -763,7 +763,7 @@ class LaunchSyncTest {
 		world.client().apply(installed);
 		SelectedModpackTarget next = target(world, installed, files(CONFIG, "base", ADDED, "added"), "1.20.1");
 
-		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(next, connection());
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(next);
 
 		assertTrue(verdict.needsWork());
 		assertFalse(verdict.silentCorrection());
@@ -777,7 +777,7 @@ class LaunchSyncTest {
 		Files.writeString(
 				world.storage().gamePath("config/editable.toml"), "changed by the player", StandardCharsets.UTF_8);
 
-		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target);
 
 		assertFalse(verdict.needsWork());
 	}
@@ -845,12 +845,10 @@ class LaunchSyncTest {
 
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
-			ModpackApply.Prepared prepared = updater.apply.planSwitch().orElseThrow();
-			PackSession.Review review = updater.review(prepared);
+			PackSession.Review review = updater.review(updater.apply.planSwitch().orElseThrow());
 
 			assertThrows(
-					IllegalStateException.class,
-					() -> updater.applySwitch(review, prepared, false, () -> releases[0]++),
+					IllegalStateException.class, () -> updater.applySwitch(review, false, () -> releases[0]++),
 					"an unacknowledged unverified jar reaching the commit gate is a bug that must surface");
 			assertEquals(0, releases[0], "the background runner, not the refused commit, releases the caller");
 		}

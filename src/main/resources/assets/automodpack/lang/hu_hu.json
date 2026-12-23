@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "Ennek a pontnak néhány fájlja már nincs ezen a gépen.",
   "automodpack.stateHistory.previewTitle": "Visszatérsz ehhez a ponthoz?",
   "automodpack.stateHistory.restoredTo": "A fájl visszaállítva az eredeti útvonalára.",
+  "automodpack.stateHistory.restoreWaits": "A fájl a játék bezárásakor kerül vissza az eredeti útvonalára.",
   "automodpack.stateHistory.savedTo": "Másolat mentve az automodpack/recovered mappába.",
   "automodpack.update.title": "Frissítés áttekintése",
   "automodpack.update.deactivationTitle": "Modpack kikapcsolása",

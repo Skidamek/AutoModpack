@@ -33,10 +33,10 @@ import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.launchers.LauncherAdapter;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
-import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
@@ -45,7 +45,6 @@ import pl.skidam.automodpack_core.update.InstanceTree.Key;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
-import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -63,7 +62,7 @@ public final class StateHistory {
 	}
 
 	public enum FileGate {
-		AVAILABLE, NOT_GAME_DIR, OWNED, PROTECTED
+		AVAILABLE, OWNED, PROTECTED
 	}
 
 	public record FileDiff(TrackedFile before, TrackedFile after, boolean broughtBackToPack) {
@@ -587,15 +586,10 @@ public final class StateHistory {
 		files.sort(
 				Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
 						.thenComparing(FileEdit::relativePath));
-		Set<RestartReason> restartReasons = EnumSet.noneOf(RestartReason.class);
-		for (FileEdit file : files) {
-			if (!file.hasWork()) continue;
-			UpdatePlanner.standardModsMutation(file.key(), file.after() == null).ifPresent(restartReasons::add);
-		}
 		UpdatePlan plan = UpdatePlan
 				.forTimelineRestore(
 						target.identity().activeModpackId(), files, Set.of(), changesBetween(live, restored))
-				.withRestartReasons(restartReasons);
+				.withRestartReasons(UpdatePlanner.standardModsMutations(files));
 		LauncherVersionSwapper.Versions targetVersions = target.identity().launcherVersions();
 		if (targetVersions != null && targetVersions.loader() != null && targetVersions.loaderVersion() != null
 				&& targetVersions.mcVersion() != null) {
@@ -613,12 +607,7 @@ public final class StateHistory {
 		}
 		UpdateTransaction transaction = UpdateTransaction.createTimelineRestore(owed.rebased(plan), seq, target.sha1())
 				.supersedes(owed.transactionId());
-		Map<String, Map<String, MergeReceipt>> returned = returnedMerges(storage, snapshot, path -> true);
-		Map<String, Set<String>> replaced = new TreeMap<>();
-		for (var pack : storage.mergeReceipts().entrySet()) {
-			replaced.put(pack.getKey(), new TreeSet<>(pack.getValue().keySet()));
-		}
-		transaction.setMergeReceiptChanges(returned, replaced);
+		returnMerges(storage, transaction, snapshot, path -> true);
 		return transaction;
 	}
 
@@ -696,61 +685,84 @@ public final class StateHistory {
 		});
 	}
 
-	public static Path restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {
+	/**
+	 * Puts one file of snapshot {@code seq} back where it was, unless the active pack or another file is there now. Returns
+	 * whether it goes back only once the game closes, because a file in use is in its way.
+	 */
+	public static boolean restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {
+		return restoreFile(storage, new UpdateCommit(storage), seq, root, path);
+	}
+
+	static boolean restoreFile(ClientStorage storage, UpdateCommit commit, long seq, Root root, String path)
+			throws IOException {
 		return storage.apply(() -> {
-			FileCache cache = storage.identity().files;
-			Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
-			InstanceTree tree = snapshot.tree();
 			if (root != Root.GAME_DIR) {
 				throw new IOException("Only game-directory files can be restored to their original path");
 			}
-			FileGate gate = fileRestoreGates(storage, List.of(path)).get(path);
-			if (gate == FileGate.OWNED) throw new IOException("The active modpack still owns " + path);
-			if (gate == FileGate.PROTECTED) {
-				throw new IOException("The running AutoModpack jar cannot be restored over");
-			}
-			TrackedFile file = requireFile(tree, root, path);
-			Path destination = storage.gamePath(path);
-			UpdateJournal pending = new UpdateJournal(storage);
-			UpdateJournal.Cursor cursor = pending.read();
-			OwedFiles owed = OwedFiles.of(storage, cursor);
-			FileEdit row = owed.row(root, path);
-			Path present = owed.file(root, path);
-			boolean occupied = present != null && Files.exists(present, LinkOption.NOFOLLOW_LINKS);
-			if (occupied && FileIntegrity.matchesNamed(present, file.size(), file.sha1(), cache)) return destination;
-			Set<Key> extra = Set.of(file.key());
-			String transactionId = "file-restore-" + seq;
-			snapshotIfDirty(storage, extra, Kind.LIVE, snapshot.modpackId(), transactionId);
-			String merged = LogicalPath.normalize(path);
-			Map<String, Map<String, MergeReceipt>> returned = returnedMerges(storage, snapshot, merged::equals);
-			if (row == null) {
-				copyWithoutOverwrite(
-						storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
-						cache, storage.playerRedirects());
-				InGameSession.recordRestored(storage, path, new Content(file.sha1(), file.size()));
-			} else {
-				if (occupied) throw new IOException("Refusing to overwrite a different file at " + destination);
-				if (!FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) {
-					throw new IOException("Instance tree object is missing or corrupt: " + file.sha1());
-				}
-				// The pending change was about to clear this path, so the file it writes there now is the restored one.
-				cursor.transaction().replacePlan(owed.putting(row, new Content(file.sha1(), file.size())));
-				ClientStorageMutation.run(storage, () -> {
-					pending.write(cursor.transaction(), cursor.phase());
-					return null;
-				});
-			}
-			storage.stateFiles().mutate(state -> {
-				state.takeMerges(returned, merged);
-				return null;
-			});
-			if (row == null) {
-				LiveReloaders.reloadSingle(
-						storage.gameDirectory(), LogicalPath.normalize(path), LiveReloader.ChangeKind.WRITTEN);
-			}
-			snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
-			return destination;
+			Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
+			TrackedFile file = requireFile(snapshot.tree(), root, path);
+			if (inPlace(storage, file)) return false;
+			UpdateCommit.Outcome outcome = commit.run(
+					new UpdateCommit.Fresh(
+							() -> UpdateCommit.Built.of(fileRestore(storage, snapshot, file)),
+							cause -> UpdateCommit.Built.of(fileRestore(storage, snapshot, file))));
+			if (outcome instanceof UpdateCommit.Deferred) return OwedFiles.observe(storage).row(root, path) != null;
+			outcome.requireApplied();
+			return false;
 		});
+	}
+
+	/** Whether the file is where it was already; refuses a path that belongs to something else now. */
+	private static boolean inPlace(ClientStorage storage, TrackedFile file) throws IOException {
+		String path = file.path();
+		FileGate gate = fileRestoreGates(storage, List.of(path)).get(path);
+		if (gate == FileGate.OWNED) throw new IOException("The active modpack still owns " + path);
+		if (gate == FileGate.PROTECTED) throw new IOException("The running AutoModpack jar cannot be restored over");
+		Path present = OwedFiles.observe(storage).file(file.root(), path);
+		if (present == null || !Files.exists(present, LinkOption.NOFOLLOW_LINKS)) return false;
+		if (FileIntegrity.matchesNamed(present, file.size(), file.sha1(), storage.identity().files)) return true;
+		throw new IOException("Refusing to overwrite a different file at " + storage.gamePath(path));
+	}
+
+	/** The transaction that only brings {@code file} back. The active pack, if any, stays the one it is. */
+	private static UpdateTransaction fileRestore(ClientStorage storage, Snapshot snapshot, TrackedFile file)
+			throws IOException {
+		Content content = new Content(file.sha1(), file.size());
+		List<FileEdit> rows = List
+				.of(new FileEdit(file.root(), file.path(), inPlace(storage, file) ? content : null, content));
+		OwedFiles owed = OwedFiles.observe(storage);
+		SelectedModpackTarget active = new ClientGenerationStore(storage).readActiveTarget().orElse(null);
+		UpdateTransaction transaction;
+		if (active != null) {
+			transaction = OfflineRepair.changing(storage, owed, active, rows);
+		} else {
+			Snapshot now = ClientStateJournal.open(storage).head();
+			UpdatePlan plan = UpdatePlan
+					.forTimelineRestore("", rows, UpdatePlanner.standardModsMutations(rows), ChangeSet.empty())
+					.withLauncherSwitch(owed.launcherSwitch());
+			transaction = UpdateTransaction.createTimelineRestore(owed.rebased(plan), now.seq(), now.treeSha1())
+					.supersedes(owed.transactionId());
+		}
+		transaction.stateKind = Kind.FILE_RESTORE.name();
+		returnMerges(storage, transaction, snapshot, file.path()::equals);
+		return transaction;
+	}
+
+	/** Gives the config files {@code considered} accepts the receipts they had in {@code snapshot} instead of the ones they have now. */
+	private static void returnMerges(
+			ClientStorage storage,
+			UpdateTransaction transaction,
+			Snapshot snapshot,
+			Predicate<String> considered) throws IOException {
+		Map<String, Set<String>> replaced = new TreeMap<>();
+		for (var pack : storage.mergeReceipts().entrySet()) {
+			for (String path : pack.getValue().keySet()) {
+				if (considered.test(path)) {
+					replaced.computeIfAbsent(pack.getKey(), ignored -> new TreeSet<>()).add(path);
+				}
+			}
+		}
+		transaction.setMergeReceiptChanges(returnedMerges(storage, snapshot, considered), replaced);
 	}
 
 	/** What packs have merged into config files now. What the player turned down is about the pack, not about a file's bytes. */
@@ -900,7 +912,7 @@ public final class StateHistory {
 	}
 
 	/** {@code constrainedRoot} is the game directory: the player may have relocated it, every path inside stays checked. */
-	static void copyWithoutOverwrite(
+	private static void copyWithoutOverwrite(
 			Path constrainedRoot,
 			Path source,
 			Path destination,

@@ -456,7 +456,7 @@ public final class JoinSession {
 						serverModpackContent.modpackId);
 				return detachedJoin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, headMatchesActive);
 			}
-			ModpackSync.Verdict verdict = attempt.sync.verdict(selectedTarget, fetched.connection());
+			ModpackSync.Verdict verdict = attempt.sync.verdict(selectedTarget);
 			return syncDuringLogin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, verdict);
 		} catch (Exception e) {
 			fetched.close();

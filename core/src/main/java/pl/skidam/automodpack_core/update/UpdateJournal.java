@@ -32,9 +32,6 @@ public final class UpdateJournal {
 		this.log = new AppendLog(file, DESCRIPTION, AppendLog.Fate.REBUILDABLE);
 	}
 
-	public Path file() {
-		return file;
-	}
 	public record Cursor(UpdateTransaction transaction, UpdateTransaction.Phase phase) {
 		public Cursor {
 			Objects.requireNonNull(transaction, "transaction");
@@ -113,6 +110,11 @@ public final class UpdateJournal {
 
 	public void retire() throws IOException {
 		Files.deleteIfExists(file);
+	}
+
+	/** Moves a transaction no build can ever finish out of the way, with its content kept as evidence. */
+	void setAside(IOException cause) throws IOException {
+		DurableFiles.setAside(file, DESCRIPTION, cause);
 	}
 
 	private Cursor observed(List<Object> lines) throws AppendLog.UnusableContentException {

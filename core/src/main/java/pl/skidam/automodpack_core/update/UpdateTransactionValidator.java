@@ -21,7 +21,6 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
-import pl.skidam.automodpack_core.update.UpdateTransaction.Purpose;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The persisted-file gate of one update transaction: the document parses, every required CAS object is present, the mutable inputs hold, and every path stays confined. */
@@ -81,14 +80,13 @@ final class UpdateTransactionValidator {
 		requireDeleteBaselines(transaction);
 	}
 
-	record MutableInputDrift(boolean configuration, boolean selection, boolean overlay) {}
+	record MutableInputDrift(boolean configuration, boolean overlay) {}
 	MutableInputDrift mutableInputDrift(UpdateTransaction transaction) throws IOException {
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE
 				|| transaction.purpose == UpdateTransaction.Purpose.REPAIR) {
-			return new MutableInputDrift(false, false, false);
+			return new MutableInputDrift(false, false);
 		}
-		return new MutableInputDrift(
-				configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction));
+		return new MutableInputDrift(configurationChanged(transaction), overlayChanged(transaction));
 	}
 
 	/**
@@ -126,20 +124,6 @@ final class UpdateTransactionValidator {
 	/** Only the settings the plan read count: a preference saved while the update runs is not drift. */
 	private boolean configurationChanged(UpdateTransaction transaction) {
 		return !Objects.equals(transaction.planInputs, PlanInputs.of(storage.clientConfig().current()));
-	}
-
-	private boolean selectionChanged(UpdateTransaction transaction) throws IOException {
-		SelectionIntent current = storage.selections().get(transaction.plan().modpackId()).orElse(null);
-		SelectionIntent expected = transaction.expectedPriorIntent();
-		boolean alreadyCommitted;
-		if (transaction.purpose == Purpose.MODPACK_UPDATE) {
-			alreadyCommitted = Objects.equals(current, transaction.targetIntent());
-		} else if (transaction.purpose == Purpose.MODPACK_REMOVAL) {
-			alreadyCommitted = current == null;
-		} else {
-			alreadyCommitted = Objects.equals(current, expected);
-		}
-		return !Objects.equals(current, expected) && !alreadyCommitted;
 	}
 
 	PackDocument targetDocument(UpdateTransaction transaction) throws IOException {

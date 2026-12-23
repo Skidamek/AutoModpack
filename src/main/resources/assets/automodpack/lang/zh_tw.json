@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "這個時間點的部分檔案已不在這台電腦上。",
   "automodpack.stateHistory.previewTitle": "回到這個時間點？",
   "automodpack.stateHistory.restoredTo": "已將檔案還原到其原始路徑。",
+  "automodpack.stateHistory.restoreWaits": "檔案會在關閉遊戲後還原到其原始路徑。",
   "automodpack.stateHistory.savedTo": "已將副本儲存到 automodpack/recovered 資料夾。",
   "automodpack.update.title": "檢視更新",
   "automodpack.update.deactivationTitle": "停用模組包",

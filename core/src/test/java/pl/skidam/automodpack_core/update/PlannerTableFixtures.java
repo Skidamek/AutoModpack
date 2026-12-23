@@ -18,8 +18,6 @@ import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -381,11 +379,7 @@ final class PlannerTableFixtures {
 						target) instanceof UpdateCommit.Applied);
 	}
 
-	static ClientGenerationDiff.Result read(
-			ClientStorage storage,
-			SelectedModpackTarget target,
-			FileCache cache,
-			ModFileCache mods) throws Exception {
+	static ClientGenerationDiff.Result read(ClientStorage storage, SelectedModpackTarget target) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.plan(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);

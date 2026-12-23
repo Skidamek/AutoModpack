@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "这个时间点的部分文件已不在这台电脑上。",
   "automodpack.stateHistory.previewTitle": "回到这个时间点？",
   "automodpack.stateHistory.restoredTo": "已将文件恢复到其原始路径。",
+  "automodpack.stateHistory.restoreWaits": "文件会在关闭游戏后恢复到其原始路径。",
   "automodpack.stateHistory.savedTo": "已将副本保存到 automodpack/recovered 文件夹。",
   "automodpack.update.title": "查看更新",
   "automodpack.update.deactivationTitle": "停用整合包",

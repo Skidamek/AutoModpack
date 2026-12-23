@@ -90,6 +90,32 @@ class OfflineRepairTest {
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), expectedBytes.length, hash));
 	}
 
+	/** A repair's journal names only what it repairs, also one rc.10 left waiting, so every other pack file stays. */
+	@Test
+	void repairingOneProjectionFileLeavesTheOthersInPlace() throws Exception {
+		ClientStorage storage = storage();
+		byte[] kept = "kept".getBytes(StandardCharsets.UTF_8);
+		byte[] repaired = "repaired".getBytes(StandardCharsets.UTF_8);
+		SelectedModpackTarget target = install(
+				storage, new FileSpec("mods/kept.jar", false, HashUtils.sha1(kept), kept.length),
+				new FileSpec("mods/lost.jar", false, "0".repeat(40), 4),
+				new FileSpec("mods/repaired.jar", false, HashUtils.sha1(repaired), repaired.length));
+		write(storage.objectFile(HashUtils.sha1(kept)), kept);
+		write(storage.objectFile(HashUtils.sha1(repaired)), repaired);
+		write(storage.activePath("mods/kept.jar"), kept);
+		write(storage.activePath("mods/lost.jar"), "damaged, and stored nowhere".getBytes(StandardCharsets.UTF_8));
+		write(storage.activePath("mods/repaired.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		OfflineRepair repair = new OfflineRepair(storage);
+
+		OfflineRepair.Receipt receipt = repair
+				.apply(repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())));
+
+		assertEquals(1, receipt.repairedMaterializedFiles());
+		assertEquals("kept", Files.readString(storage.activePath("mods/kept.jar")));
+		assertEquals("repaired", Files.readString(storage.activePath("mods/repaired.jar")));
+		assertEquals("damaged, and stored nowhere", Files.readString(storage.activePath("mods/lost.jar")));
+	}
+
 	/** A held live reset only lands the live stage; the projection stage it never reached stays owed and its replay repairs the jar. */
 	@Test
 	void aHeldResetLeavesTheUnrunProjectionRepairOwedForTheReplay() throws Exception {
@@ -247,7 +273,7 @@ class OfflineRepairTest {
 	}
 
 	@Test
-	void editableResetClearsOverlayRowsImmediately() throws Exception {
+	void aResetFileNoLongerNeedsTheStoredCopyOfTheEditItReplaced() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
@@ -256,9 +282,8 @@ class OfflineRepairTest {
 		SelectedModpackTarget target = install(
 				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
 		write(storage.objectFile(hash), expectedBytes);
-		write(storage.objectFile(editHash), editBytes);
 		write(storage.activePath("config/settings.json"), expectedBytes);
-		write(storage.gamePath("config/settings.json"), editBytes);
+		write(storage.gamePath("config/settings.json"), "my-newer-edit".getBytes(StandardCharsets.UTF_8));
 		storage.applyOverlayRows(
 				target.manifest().modpackId(),
 				List.of(
@@ -272,13 +297,18 @@ class OfflineRepairTest {
 
 		OfflineRepair repair = new OfflineRepair(storage);
 		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
-		repair.apply(prepared, Set.of("config/settings.json"), Set.of());
+		assertTrue(
+				prepared.requiresUpdate(), "the saved edit's stored copy is gone and nothing on disk holds its bytes");
+		OfflineRepair.Receipt receipt = repair.apply(prepared, Set.of("config/settings.json"), Set.of());
 
+		assertTrue(receipt.complete());
+		assertEquals("server-default", Files.readString(storage.gamePath("config/settings.json")));
+
+		// The next plan forgets the edit, whether or not the game was closed right after the repair.
+		PlannerTableFixtures.read(storage, target);
 		assertNull(
 				OverlayRows.row(
-						storage, target.manifest().modpackId(), "config/settings.json", hash, expectedBytes.length),
-				"resetting an editable file clears its overlay row immediately");
-		assertEquals("server-default", Files.readString(storage.gamePath("config/settings.json")));
+						storage, target.manifest().modpackId(), "config/settings.json", hash, expectedBytes.length));
 	}
 
 	@Test

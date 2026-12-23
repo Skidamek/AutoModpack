@@ -140,7 +140,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		Files.createDirectories(liveConfig.getParent());
 		Files.write(liveConfig, configBytes);
 		Files.write(livePack, oldPack);
-		UpdatePlan plan = twoFilePlan(target, configHash, configBytes, newPackHash, newPack, oldPackHash, configBytes);
+		UpdatePlan plan = twoFilePlan(target, configHash, configBytes, newPackHash, newPack, oldPackHash);
 		new UpdateJournal(storage)
 				.write(UpdateTestFixtures.createTransaction(storage, plan, target), UpdateTransaction.Phase.PREPARING);
 
@@ -169,7 +169,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		Path livePack = storage.gameDirectory().resolve("config/later.properties");
 		Files.createDirectories(livePack.getParent());
 		Files.write(livePack, oldPack);
-		UpdatePlan plan = twoFilePlan(target, configHash, configBytes, newPackHash, newPack, oldPackHash, null);
+		UpdatePlan plan = twoFilePlan(target, configHash, configBytes, newPackHash, newPack, oldPackHash);
 
 		try (FileChannel ignored = FileChannel
 				.open(livePack, StandardOpenOption.READ, StandardOpenOption.WRITE, noShareDelete)) {
@@ -347,8 +347,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 			byte[] configBytes,
 			String laterHash,
 			byte[] laterBytes,
-			String oldLaterHash,
-			byte[] liveConfig) {
+			String oldLaterHash) {
 		return UpdateTestFixtures.plan(
 				target.manifest().modpackId(), target.packTarget(), List
 						.of(

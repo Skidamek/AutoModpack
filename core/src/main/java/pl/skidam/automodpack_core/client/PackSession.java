@@ -832,11 +832,11 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		ModpackApply.Prepared prepared = planned.get();
 		Review review = review(prepared);
 		if (!needsPreview.test(prepared)) {
-			applySwitch(review, prepared, false, released);
+			applySwitch(review, false, released);
 			return false;
 		}
 		if (confirm(
-				prepared, modpackName, () -> inGame(released, () -> applySwitch(review, prepared, true, released)),
+				prepared, modpackName, () -> inGame(released, () -> applySwitch(review, true, released)),
 				() -> closeAndRelease(released))) {
 			return true;
 		}
@@ -860,8 +860,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 	}
 
-	void applySwitch(Review review, ModpackApply.Prepared prepared, boolean reviewed, Runnable released)
-			throws Exception {
+	void applySwitch(Review review, boolean reviewed, Runnable released) throws Exception {
 		Outcome outcome = commit(
 				review, null, new ModpackApply.Consent(reviewed && archiveLocalMods, reviewed ? launchConsent : null),
 				reviewed ? Confirmation.ACCEPT_UNVERIFIED : Confirmation.ACCEPT,
@@ -954,11 +953,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	/** Goes back to what was active before the visit; false, with nothing changed, when the running game cannot. */
 	boolean leaveVisit(PackVisit visit) throws Exception {
 		try {
-			ModpackApply.Prepared prepared = planLeave();
+			ModpackApply.Prepared prepared = planLeave(visit);
 			LiveLoad live = LiveLoad.plan(storage, prepared.plan(), LoaderServices.liveModsOrNull());
 			if (!goesLive(prepared, live)) return false;
-			Outcome outcome = runCommit(prepared, UpdateType.UPDATE, e -> false, Commit.visit(live));
-			if (outcome.applied() != null || outcome.result() == Result.DEFERRED) detachAgain(visit);
+			runCommit(prepared, UpdateType.UPDATE, e -> false, Commit.visit(live));
 			return true;
 		} finally {
 			// The player is elsewhere by now: only the apply session closes, never ScreenManager.restore().
@@ -970,8 +968,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	void endVisitAtLaunch(PackVisit visit) throws Exception {
 		apply.preloadProgress(LoaderServices.preloadProgress());
 		try {
-			ModpackApply.Applied applied = apply.apply(planLeave());
-			detachAgain(visit);
+			ModpackApply.Applied applied = apply.apply(planLeave(visit));
 			restartAfterLaunchApply(applied, launchRestartPlan(applied));
 		} catch (UpdateDeferredException e) {
 			handoffDeferred(e, UpdateType.UPDATE, true, null, null);
@@ -980,17 +977,11 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 	}
 
-	private ModpackApply.Prepared planLeave() throws Exception {
+	private ModpackApply.Prepared planLeave(PackVisit visit) throws Exception {
 		ModpackApply.Prepared prepared = apply.targetOrNull() == null
 				? apply.planRemoval(ModpackApply.RemovalKind.DEACTIVATION, "")
-				: apply.planReturn();
+				: apply.planReturn(visit.previousDetached());
 		return apply.consent(prepared, ModpackApply.Consent.APPROVE);
-	}
-
-	private void detachAgain(PackVisit visit) throws IOException {
-		if (visit.previousDetached() && storage.activeModpackId().equals(visit.previousModpackId())) {
-			new ProjectionOwnership(storage).declareDetached(visit.previousModpackId());
-		}
 	}
 
 	private ModpackJsons.ModpackContentFields storedTarget() throws IOException {

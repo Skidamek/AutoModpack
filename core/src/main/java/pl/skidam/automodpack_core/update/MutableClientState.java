@@ -90,7 +90,11 @@ public final class MutableClientState {
 			next.bundleSha1 = pointer.bundle().sha1();
 			next.bundleSize = pointer.bundle().size();
 		}
-		next.detached = pointer.detachment() == ActivePointer.Detachment.DETACHED || wasDetached;
+		next.detached = switch (pointer.detachment()) {
+			case KEEP -> wasDetached;
+			case DETACHED -> true;
+			case ATTACHED -> false;
+		};
 		next.manifest = document.manifest();
 		next.ownershipLedger = document.ownershipLedger();
 		active = next;

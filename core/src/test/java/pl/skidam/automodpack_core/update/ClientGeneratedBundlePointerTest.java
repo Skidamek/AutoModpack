@@ -139,7 +139,8 @@ class ClientGeneratedBundlePointerTest {
 		storage.writeActiveState(
 				ActivePointer.committed(
 						target.document(), target.selection().intent(),
-						List.of(new UpdatePlan.NestedCopy("mods/automodpack-generated.jar", bundle, bytes.length))));
+						List.of(new UpdatePlan.NestedCopy("mods/automodpack-generated.jar", bundle, bytes.length)),
+						ActivePointer.Detachment.KEEP));
 		String orphan = UpdateTestFixtures.store(storage, "orphan".getBytes(StandardCharsets.UTF_8));
 
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);

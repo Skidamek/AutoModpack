@@ -537,8 +537,7 @@ public final class ClientGenerationDiff {
 					.build();
 		}
 		if (mode == Mode.VERDICT) {
-			return verdict(
-					storage, cache, target, installed, active, planInputs, owed, targetItems, installedItems, files);
+			return verdict(storage, target, installed, active, planInputs, owed, targetItems, installedItems, files);
 		}
 
 		for (var entry : readProjection(storage, installed, owed).entrySet()) {
@@ -630,7 +629,6 @@ public final class ClientGenerationDiff {
 
 	private static Result verdict(
 			ClientStorage storage,
-			FileCache cache,
 			ModpackJsons.ModpackContentFields target,
 			ModpackJsons.ModpackContentFields installed,
 			ActivePointerView active,

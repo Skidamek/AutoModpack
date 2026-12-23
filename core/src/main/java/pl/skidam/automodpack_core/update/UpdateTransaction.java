@@ -47,8 +47,9 @@ public final class UpdateTransaction {
 	public String planDigest;
 	public PlanInputs planInputs;
 	public GenerationJsons.OwnershipLedgerFields ownershipLedger;
-	public GenerationJsons.OwnershipLedgerFields expectedInstalledLedger;
 	public String stateKind = "";
+	/** Whether the change detaches its pack or attaches it again; null leaves that as it is. */
+	public Boolean detached;
 	public String restoreTreeSha1;
 	public Long restoreSeq;
 	public Status resultStatus;
@@ -195,7 +196,6 @@ public final class UpdateTransaction {
 		transaction.targetSelection = SelectionJsons.SelectionFields.from(targetIntent);
 		transaction.overlayDigest = overlayDigest == null ? "" : overlayDigest;
 		transaction.planInputs = plannedAgainst.planInputs();
-		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
 		transaction.supersedes = plannedAgainst.supersedes();
 		transaction.plan = plan;
 		transaction.planDigest = planDigest(plan);
@@ -304,9 +304,22 @@ public final class UpdateTransaction {
 		return targetSelection.toIntent();
 	}
 
-	/** The selection the transaction plans for; generated-copy state is keyed by it. */
-	public String selectionDigest() {
-		return purpose == Purpose.MODPACK_UPDATE ? digest(targetIntent()) : digest(expectedPriorIntent());
+	/** What the player chose, as far as the journal tells: the platform is part of it only when this computer would not have picked it. */
+	SelectionIntent chosenIntent() {
+		SelectionIntent target = targetIntent();
+		return Objects.equals(target.platform(), ClientPlatform.current()) ? target.withPlatform(null) : target;
+	}
+
+	/** A rollback always detaches its pack, and a journal of rc.10 says so only by its kind. */
+	ActivePointer.Detachment detachment() {
+		if (ClientStateJournal.Kind.ROLLBACK.name().equals(stateKind)) return ActivePointer.Detachment.DETACHED;
+		if (detached == null) return ActivePointer.Detachment.KEEP;
+		return detached ? ActivePointer.Detachment.DETACHED : ActivePointer.Detachment.ATTACHED;
+	}
+
+	/** One file brought back with no pack active leaves every pack as it is, one waiting for its install too. */
+	boolean keepsActiveClaim() {
+		return ClientStateJournal.Kind.FILE_RESTORE.name().equals(stateKind);
 	}
 
 	public static String digest(SelectionIntent intent) {

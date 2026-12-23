@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -15,12 +14,10 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.bench.BenchFork;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.ScreenService;
 
@@ -92,11 +89,11 @@ class ClientTimingBenchTest {
 			try (ModpackUpdater updater = new ModpackUpdater(
 					client.storage, client.loader, current, ModpackUpdater.Source.offline())) {
 				PackSession.LaunchDecision decision = updater
-						.decideLaunch(false, true, () -> sync.verdict(current, connection()).needsWork());
+						.decideLaunch(false, true, () -> sync.verdict(current).needsWork());
 				BenchFork.record(directory, "launch", start, decision.action());
 			}
 			start = System.nanoTime();
-			ModpackSync.Verdict verdict = sync.verdict(current, connection());
+			ModpackSync.Verdict verdict = sync.verdict(current);
 			BenchFork.record(directory, "join", start, "needsWork=" + verdict.needsWork());
 		}
 		System.exit(0);
@@ -135,10 +132,5 @@ class ClientTimingBenchTest {
 		char[] chars = new char[size];
 		for (int i = 0; i < size; i++) chars[i] = (char) ('a' + random.nextInt(26));
 		return new String(chars);
-	}
-
-	private static ConnectionJsons.ConnectionInfo connection() {
-		InetSocketAddress local = InetSocketAddress.createUnresolved("127.0.0.1", 25565);
-		return new ConnectionJsons.ConnectionInfo(local, local, ModpackConnectionMode.HTTP, null);
 	}
 }

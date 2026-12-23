@@ -12,9 +12,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -34,7 +31,6 @@ import pl.skidam.automodpack_core.storage.LogicalPath;
  * it already returns.
  */
 public final class GenerationHistory {
-	private static final Logger LOGGER = LogManager.getLogger(GenerationHistory.class);
 
 	public record HistoryView(List<JournalEntry> journal, long currentSeq, Set<Long> restorableSeqs) {
 		public HistoryView {

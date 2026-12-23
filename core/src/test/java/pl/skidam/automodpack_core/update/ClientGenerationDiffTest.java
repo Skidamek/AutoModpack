@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,7 +52,7 @@ class ClientGenerationDiffTest {
 			FileCache.resetComputedHashCount();
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict
 					.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-			observed = ClientGenerationReconcile.reconcile(fixture.storage(), observed);
+			assertNull(ClientGenerationReconcile.putBackDrift(fixture.storage(), observed));
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 			assertEquals(0, FileCache.computedHashCount(), "a warm no-op join reads no unchanged file bytes");
 		}
@@ -146,14 +147,14 @@ class ClientGenerationDiffTest {
 		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict
 					.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-			observed = ClientGenerationReconcile.reconcile(fixture.storage(), observed);
+			assertInstanceOf(
+					UpdateCommit.Applied.class, ClientGenerationReconcile.putBackDrift(fixture.storage(), observed));
 		}
 		assertEquals("observed config", Files.readString(fixture.storage().gamePath(CONFIG), StandardCharsets.UTF_8));
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(fixture.storage()).entries();
 		assertFalse(entries.isEmpty());
 		ClientStateJournal.Snapshot last = entries.get(entries.size() - 1);
 		assertEquals(ClientStateJournal.Kind.SYNC_BACK, last.kind());
-		assertEquals("put-back-1", last.transactionId());
 	}
 
 	@Test
@@ -375,7 +376,7 @@ class ClientGenerationDiffTest {
 	private static void warm(Fixture fixture) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationVerdict
 				.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
-		ClientGenerationReconcile.reconcile(fixture.storage(), observed);
+		ClientGenerationReconcile.putBackDrift(fixture.storage(), observed);
 	}
 
 	private static SelectedModpackTarget target(ClientStorage storage, ModpackJsons.ModpackContentFields flat)

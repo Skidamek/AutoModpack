@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "بعض ملفات هذه النقطة لم تعد على هذا الحاسوب.",
   "automodpack.stateHistory.previewTitle": "هل تريد العودة إلى هذه النقطة؟",
   "automodpack.stateHistory.restoredTo": "أُعيد الملف إلى مساره الأصلي.",
+  "automodpack.stateHistory.restoreWaits": "يعود الملف إلى مساره الأصلي عند إغلاق اللعبة.",
   "automodpack.stateHistory.savedTo": "حُفظت نسخة في مجلد الملفات المستعادة.",
   "automodpack.update.title": "مراجعة التحديث",
   "automodpack.update.deactivationTitle": "إلغاء تفعيل حزمة التعديلات",

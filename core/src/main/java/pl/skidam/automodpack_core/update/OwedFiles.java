@@ -227,20 +227,6 @@ public final class OwedFiles {
 		return plan.withFiles(List.copyOf(files.values())).withRestartReasons(reasons);
 	}
 
-	/** The pending plan with {@code content} as what it writes for one of its owed files. */
-	UpdatePlan putting(FileEdit row, Content content) {
-		return transaction.plan()
-				.withFiles(
-						transaction.plan()
-								.files()
-								.stream()
-								.map(
-										file -> file == row
-												? new FileEdit(row.root(), row.relativePath(), row.before(), content)
-												: file)
-								.toList());
-	}
-
 	private static void put(Map<FileKey, FileEdit> files, FileEdit file) {
 		if (file.before() != null || file.after() != null) files.put(file.key(), file);
 	}

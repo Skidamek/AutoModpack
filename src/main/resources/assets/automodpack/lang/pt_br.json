@@ -367,6 +367,7 @@
   "automodpack.stateHistory.restoreNotKept": "Alguns arquivos deste ponto não estão mais neste computador.",
   "automodpack.stateHistory.previewTitle": "Voltar a este ponto?",
   "automodpack.stateHistory.restoredTo": "Arquivo restaurado ao caminho original.",
+  "automodpack.stateHistory.restoreWaits": "O arquivo volta ao caminho original quando você fecha o jogo.",
   "automodpack.stateHistory.savedTo": "Cópia salva na pasta automodpack/recovered.",
   "automodpack.update.title": "Revisar atualização",
   "automodpack.update.deactivationTitle": "Desativar modpack",

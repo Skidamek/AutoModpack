@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
@@ -132,7 +134,7 @@ class ChangeStackingPropertyTest {
 
 	private static Change change(SplittableRandom random, int step, Player restarting, Player playing)
 			throws Exception {
-		int pick = random.nextInt(14);
+		int pick = random.nextInt(15);
 		boolean installed = restarting.game.storage.activePointer() != null;
 		if (pick < 5) return update(random.nextInt(3) == 0 ? SECOND : FIRST, random, step);
 		if (pick < 8) {
@@ -164,15 +166,25 @@ class ChangeStackingPropertyTest {
 			if (kept.isEmpty()) return null;
 			String path = kept.get(random.nextInt(kept.size()));
 			return new Change(
-					"restore " + path + " from point " + point, player -> StateHistory
-							.restoreFile(player.game.storage, player.points().get(point).seq(), Root.GAME_DIR, path));
+					"restore " + path + " from point " + point,
+					player -> player.game.restoreFile(player.points().get(point).seq(), path));
 		}
 		if (pick == 10) {
 			if (!installed) return null;
 			boolean damage = restarting.game.exists(LOOSE) && random.nextBoolean();
-			return new Change(damage ? "damage and repair" : "repair", player -> {
+			// A copy a waiting change still writes needs no repair, so only a finished one can be damaged.
+			boolean damageCopy = random.nextBoolean() && !Files.exists(playing.game.storage.transactionFile());
+			return new Change("repair, damaged " + damage + ", pack's copy damaged " + damageCopy, player -> {
 				if (damage) player.game.write(LOOSE, "damaged");
+				if (damageCopy) player.damagePackCopy();
 				player.game.repair();
+			});
+		}
+		if (pick == 14) {
+			if (!installed || !restarting.game.exists(LOOSE)) return null;
+			return new Change("changed pack file put back", player -> {
+				player.game.write(LOOSE, "damaged").putBackDrift();
+				assertNotEquals("damaged", player.game.read(LOOSE));
 			});
 		}
 		if (pick == 11) return new Change("clean up", player -> StateHistory.cleanUp(player.game.storage));
@@ -212,6 +224,14 @@ class ChangeStackingPropertyTest {
 							game.storage, modpackId, "", "", "", files, Set.of("config/editable.toml"),
 							Set.of(OPTIONS, SOUNDS), parent,
 							parent == null ? TestPacks.CREATED : parent.document().createdAt().plusSeconds(1), null));
+		}
+
+		/** Replaces one file of the active pack. It can be a link to the stored file, which must stay whole. */
+		private void damagePackCopy() throws IOException {
+			Path copy = game.storage.activePath(LOOSE);
+			ImmutableFiles.deleteIfExists(copy);
+			Files.createDirectories(copy.getParent());
+			Files.writeString(copy, "damaged");
 		}
 
 		/** Every timeline point a change made. The others record what the player did in between, whenever a launch or a change looks. */

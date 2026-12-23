@@ -413,6 +413,7 @@
   "automodpack.stateHistory.restoreNotKept": "Некоторых файлов этой точки больше нет на этом компьютере.",
   "automodpack.stateHistory.previewTitle": "Вернуться к этой точке?",
   "automodpack.stateHistory.restoredTo": "Файл возвращён на исходный путь.",
+  "automodpack.stateHistory.restoreWaits": "Файл вернётся на исходный путь после закрытия игры.",
   "automodpack.stateHistory.savedTo": "Копия сохранена в папку automodpack/recovered.",
   "automodpack.update.title": "Просмотр обновления",
   "automodpack.update.deactivationTitle": "Отключить модпак",

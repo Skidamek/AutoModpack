@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
@@ -19,9 +17,6 @@ public final class BenchPlanDriver {
 
 	public static UpdateTransaction plan(ClientStorage storage, SelectedModpackTarget target) throws Exception {
 		storage.selections().put(target.manifest().modpackId(), target.selection().intent());
-		try (FileCache cache = new FileCache(storage.fileCacheFile());
-				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			return TestApplyPath.updateTransaction(storage, target, ExistingMods.NONE, LOADER, "fabric", cache, mods);
-		}
+		return TestApplyPath.updateTransaction(storage, target, ExistingMods.NONE, LOADER, "fabric");
 	}
 }

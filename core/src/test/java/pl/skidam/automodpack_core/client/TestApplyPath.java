@@ -2,8 +2,6 @@ package pl.skidam.automodpack_core.client;
 
 import java.util.function.BiPredicate;
 
-import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -20,10 +18,8 @@ final class TestApplyPath {
 			ExistingMods mods,
 			ModpackLoaderService loader,
 			String loaderType,
-			FileCache cache,
-			ModFileCache modCache,
 			boolean prepareObjects) throws Exception {
-		return plan(storage, target, mods, loader, loaderType, cache, modCache, prepareObjects, (uid, version) -> true);
+		return plan(storage, target, mods, loader, loaderType, prepareObjects, (uid, version) -> true);
 	}
 
 	static ApplyPlan.PreparedPlan plan(
@@ -32,8 +28,6 @@ final class TestApplyPath {
 			ExistingMods mods,
 			ModpackLoaderService loader,
 			String loaderType,
-			FileCache cache,
-			ModFileCache modCache,
 			boolean prepareObjects,
 			BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null);
@@ -44,11 +38,8 @@ final class TestApplyPath {
 		return observed;
 	}
 
-	static ApplyPlan.Removal removal(
-			ClientStorage storage,
-			ModpackLoaderService loader,
-			String loaderType,
-			FileCache cache) throws Exception {
+	static ApplyPlan.Removal removal(ClientStorage storage, ModpackLoaderService loader, String loaderType)
+			throws Exception {
 		return new ApplyPlan(storage, loader, loaderType, null).prepareRemoval();
 	}
 
@@ -57,10 +48,8 @@ final class TestApplyPath {
 			SelectedModpackTarget target,
 			ExistingMods mods,
 			ModpackLoaderService loader,
-			String loaderType,
-			FileCache cache,
-			ModFileCache modCache) throws Exception {
-		ApplyPlan.PreparedPlan prepared = plan(storage, target, mods, loader, loaderType, cache, modCache, false);
+			String loaderType) throws Exception {
+		ApplyPlan.PreparedPlan prepared = plan(storage, target, mods, loader, loaderType, false);
 		return new ApplyPlan(storage, loader, loaderType, null).transaction(prepared, target, null).transaction();
 	}
 
@@ -68,7 +57,6 @@ final class TestApplyPath {
 			ClientStorage storage,
 			ModpackLoaderService loader,
 			String loaderType,
-			FileCache cache,
 			boolean removal) throws Exception {
 		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null);
 		ApplyPlan.Removal prepared = plans.prepareRemoval();

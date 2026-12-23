@@ -659,8 +659,4 @@ public final class ClientStorage {
 	private static Path resolveLogical(Path root, String logicalPath) {
 		return LogicalPath.resolve(root, logicalPath);
 	}
-
-	private static String requireLogicalPath(String value) {
-		return LogicalPath.requireCanonical(value);
-	}
 }

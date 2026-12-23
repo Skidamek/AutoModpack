@@ -60,6 +60,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.OwedFiles;
@@ -194,7 +195,8 @@ public final class ModpackApply implements AutoCloseable {
 	private ConnectionJsons.ConnectionInfo connectionInfo;
 	private PackTransport transport;
 	private SharedObjectOwnership.Lease reservedObjectLease;
-	private boolean attaching;
+	/** Whether this session's commit detaches its pack or attaches it again; null leaves that as it is. */
+	private Boolean detached;
 	private PreloadProgress preloadProgress = PreloadProgress.NOOP;
 
 	/** The running background download and the flag that tells it not to start fetching. */
@@ -293,7 +295,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	/** Declares the attaching intent of an explicitly requested sync; an attached pack simply stays attached. */
 	void requestAttach() {
-		attaching = true;
+		detached = false;
 	}
 
 	/** The one attach exit: clears the pack's detach flag and re-links its projection files. */
@@ -301,7 +303,8 @@ public final class ModpackApply implements AutoCloseable {
 		storage.apply(() -> {
 			boolean wasDetached = storage.isDetached(modpackId);
 			storage.setDetached(modpackId, false);
-			new ProjectionOwnership(storage).reconcile();
+			// Landing the owed files ends with reconcile, which seals the finished projection instead of the one about to go.
+			if (!UpdateCommit.transactionPending(storage)) new ProjectionOwnership(storage).reconcile();
 			if (wasDetached) {
 				LOGGER.info("Modpack {} is attached again: syncing to the server's current generation", modpackId);
 			}
@@ -451,7 +454,8 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	/** Plans the way back to a pack that was active before; its files are on this computer, so nothing is asked or shown. */
-	Prepared planReturn() throws Exception {
+	Prepared planReturn(boolean wasDetached) throws Exception {
+		if (wasDetached) detached = true;
 		return planInstalled(requireTarget(), UpdatePreview.Mode.UPDATE, false);
 	}
 
@@ -465,7 +469,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	/**
-	 * Reconstructs a rollback plan for one older generation. The rollback declares the pack detached; the server hosts
+	 * Reconstructs a rollback plan for one older generation. Its commit detaches the pack; the server hosts
 	 * only head objects, so a generation whose bytes the client no longer holds fails loudly instead of syncing.
 	 */
 	Optional<Prepared> planRollback() throws Exception {
@@ -538,17 +542,9 @@ public final class ModpackApply implements AutoCloseable {
 	 * once the pack's files outside the projection are written, before any jar changes.
 	 */
 	Applied apply(Prepared plan, Runnable beforeProjection) throws Exception {
-		if (plan.mode == UpdatePreview.Mode.ROLLBACK) {
-			new ProjectionOwnership(storage).declareDetached(plan.target.manifest().modpackId());
-		}
 		recordChangelogs(plan);
 		Set<String> newGroups = plan.mode == UpdatePreview.Mode.UPDATE ? newlyAddedChoosableGroups(plan.target)
 				: Set.of();
-		if (plan.update != null) {
-			storage.selections().put(plan.target.manifest().modpackId(), plan.target.selection().intent());
-		} else if (plan.mode == UpdatePreview.Mode.REMOVAL) {
-			storage.selections().remove(plan.removal.installed().modpackId);
-		}
 		if (Environment.isPrelaunching()) preloadProgress.stage("Applying updates...");
 		// What an unfinished earlier change wrote is not in the running game either, so it still counts for the restart.
 		Set<String> changedPaths = new LinkedHashSet<>(OwedFiles.observe(storage).changedPaths());
@@ -626,15 +622,6 @@ public final class ModpackApply implements AutoCloseable {
 			} catch (IOException e) {
 				LOGGER.warn(
 						"Modpack generation committed, but the connection record could not be saved; the next sync rewrites it",
-						e);
-			}
-		}
-		if (attaching) {
-			try {
-				attach(storage, modpackId);
-			} catch (IOException e) {
-				LOGGER.warn(
-						"Modpack generation committed, but the pack could not be attached again; it still reads as detached until the next sync",
 						e);
 			}
 		}
@@ -724,7 +711,11 @@ public final class ModpackApply implements AutoCloseable {
 			plans.preparePlanObjects(update.plan(), plan.target.flatTarget(), update.mergeResolution());
 		}
 		plan.touchedStandardEarlyServiceMod = plans.touchesStandardEarlyServiceMod(update.plan());
-		return plans.transaction(update, plan.target, plan.mode == UpdatePreview.Mode.ROLLBACK ? "ROLLBACK" : "");
+		UpdateCommit.Built built = plans.transaction(
+				update, plan.target,
+				plan.mode == UpdatePreview.Mode.ROLLBACK ? ClientStateJournal.Kind.ROLLBACK.name() : "");
+		built.transaction().detached = detached;
+		return built;
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {

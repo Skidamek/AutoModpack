@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -47,11 +46,8 @@ class PlannerGenerationTest {
 
 		UpdatePlan plan;
 		ClientGenerationDiff.Result observed;
-		try (FileCache cache = new FileCache(storage.fileCacheFile());
-				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			observed = read(storage, next, cache, mods);
-			plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE));
-		}
+		observed = read(storage, next);
+		plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE));
 		assertTrue(
 				plan.files()
 						.stream()
@@ -107,11 +103,8 @@ class PlannerGenerationTest {
 		assertEquals("add", Files.readString(storage.gamePath("config/add.toml"), StandardCharsets.UTF_8));
 		assertEquals("mod-two", Files.readString(storage.activePath("mods/model.jar"), StandardCharsets.UTF_8));
 
-		try (FileCache cache = new FileCache(storage.fileCacheFile());
-				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			ClientGenerationDiff.Result current = read(storage, next, cache, mods);
-			assertTrue(UpdatePlanner.plan(current.plannerInput(ExistingMods.NONE)).operations().isEmpty());
-		}
+		ClientGenerationDiff.Result current = read(storage, next);
+		assertTrue(UpdatePlanner.plan(current.plannerInput(ExistingMods.NONE)).operations().isEmpty());
 	}
 
 	@Test
@@ -120,13 +113,10 @@ class PlannerGenerationTest {
 		SelectedModpackTarget target = target(
 				storage, Map.of("config/keep.toml", "keep", "config/change.toml", "one"), null);
 		install(storage, target);
-		try (FileCache cache = new FileCache(storage.fileCacheFile());
-				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			read(storage, target, cache, mods);
-			FileCache.resetComputedHashCount();
-			ClientGenerationDiff.Result observed = read(storage, target, cache, mods);
-			assertTrue(UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE)).operations().isEmpty());
-			assertEquals(0, FileCache.computedHashCount());
-		}
+		read(storage, target);
+		FileCache.resetComputedHashCount();
+		ClientGenerationDiff.Result observed = read(storage, target);
+		assertTrue(UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE)).operations().isEmpty());
+		assertEquals(0, FileCache.computedHashCount());
 	}
 }

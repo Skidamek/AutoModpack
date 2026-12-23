@@ -413,6 +413,7 @@
   "automodpack.stateHistory.restoreNotKept": "Tajle plikōw tego pōnktu niy ma już na tym kōmputrze.",
   "automodpack.stateHistory.previewTitle": "Wrōcić sie do tego pōnktu?",
   "automodpack.stateHistory.restoredTo": "Prziwrōcōno plik na piyrwotnŏ ścieżka.",
+  "automodpack.stateHistory.restoreWaits": "Plik wrōci na piyrwotnŏ ścieżka po zawarciu gry.",
   "automodpack.stateHistory.savedTo": "Kopijo zapisanŏ we folderze automodpack/recovered.",
   "automodpack.update.title": "Ôbejrzij aktualizacyjo",
   "automodpack.update.deactivationTitle": "Wyłōncz modpak",

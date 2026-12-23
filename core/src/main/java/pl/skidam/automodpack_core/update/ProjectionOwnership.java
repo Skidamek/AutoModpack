@@ -66,30 +66,35 @@ public final class ProjectionOwnership {
 	 * rebuild clears the pointer instead of letting it describe a tree it does not carry. The restored pack is detached
 	 * because the restored tree is not the head the next join would sync to.
 	 */
-	boolean reconcileActiveClaim(InstanceTree target) throws IOException {
+	void reconcileActiveClaim(InstanceTree target) throws IOException {
 		InstanceTree.LiveIdentity identity = target.identity();
 		ActiveState current = storage.activeState();
 		String modpackId = identity.activeModpackId();
-		if (modpackId.isEmpty()) return clearActivePointer(current);
+		if (modpackId.isEmpty()) {
+			clearActivePointer(current);
+			return;
+		}
 		if (!generations.hasLocalState(modpackId)) {
 			LOGGER.info(
 					"Timeline restore names {} but this client no longer claims it; clearing the active pointer",
 					modpackId);
-			return clearActivePointer(current);
+			clearActivePointer(current);
+			return;
 		}
 		PackDocument document = snapshotDocument(modpackId, identity.contentToken());
 		if (document == null) {
 			LOGGER.warn(
 					"Timeline restore cannot rebuild the {} generation {}; clearing the active pointer so it cannot describe another tree",
 					modpackId, identity.contentToken());
-			return clearActivePointer(current);
+			clearActivePointer(current);
+			return;
 		}
 		SelectionIntent applied = appliedSelection(identity, modpackId);
 		if (current != null && modpackId.equals(current.modpackId())
 				&& document.contentToken().equals(current.contentToken()) && current.detached()
 				&& current.selection() != null && current.selection().equals(applied)) {
 			storage.clearPendingInstall();
-			return false;
+			return;
 		}
 		InstanceTree.TrackedFile bundle = target
 				.file(UpdatePlan.Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath());
@@ -101,16 +106,11 @@ public final class ProjectionOwnership {
 				ActivePointer.Detachment.DETACHED);
 		new ClientGenerationCatalog(storage).record(document);
 		storage.writeActiveStateClearingPending(pointer);
-		return true;
 	}
 
-	private boolean clearActivePointer(ActiveState current) throws IOException {
-		if (current == null) {
-			storage.clearPendingInstall();
-			return false;
-		}
-		storage.clearActiveStateClearingPending();
-		return true;
+	private void clearActivePointer(ActiveState current) throws IOException {
+		if (current == null) storage.clearPendingInstall();
+		else storage.clearActiveStateClearingPending();
 	}
 
 	/** The generation the snapshot ran: its own mirror entry when still retained, the newest generation as the fallback. */

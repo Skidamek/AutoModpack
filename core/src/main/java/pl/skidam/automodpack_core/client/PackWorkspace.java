@@ -60,6 +60,7 @@ import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.TimelinePoint;
+import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
@@ -153,10 +154,6 @@ public final class PackWorkspace {
 			}
 			return current.withPinnedModIds(merged);
 		}));
-	}
-
-	public void setAutoPruneStorage(boolean enabled) {
-		writes.execute(() -> storage().clientConfig().commit(current -> current.withAutoPruneStorage(enabled)));
 	}
 
 	/** A snapshot of this instance's client config; an absent config reports the shipped defaults. */
@@ -375,8 +372,11 @@ public final class PackWorkspace {
 		return StateHistory.fileRestoreGates(storage(), paths);
 	}
 
-	public Path restoreStateFile(long seq, UpdatePlan.Root root, String path) throws IOException {
-		return StateHistory.restoreFile(storage(), seq, root, path);
+	/** Puts one file of a timeline point back; true when it goes back only once the game closes. */
+	public boolean restoreStateFile(long seq, UpdatePlan.Root root, String path) throws IOException {
+		boolean waits = StateHistory.restoreFile(storage(), seq, root, path);
+		if (UpdateCommit.transactionPending(storage())) UpdateRecovery.handoffToHelper();
+		return waits;
 	}
 
 	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String path) throws IOException {

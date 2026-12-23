@@ -33,6 +33,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
+import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
@@ -379,8 +380,7 @@ public final class ModpackSync {
 			try (ModpackUpdater updater = new ModpackUpdater(
 					storage, modpackLoader, selectedTarget,
 					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()))) {
-				updater.applyLaunch(
-						trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
+				updater.applyLaunch(trustedBootstrapApply, false, () -> verdict(selectedTarget).needsWork());
 			}
 		}
 	}
@@ -419,7 +419,7 @@ public final class ModpackSync {
 			}
 			try (ModpackUpdater updater = new ModpackUpdater(
 					storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null))) {
-				updater.applyLaunch(false, true, () -> verdict(target, route.connection()).needsWork());
+				updater.applyLaunch(false, true, () -> verdict(target).needsWork());
 			}
 		}
 	}
@@ -434,7 +434,7 @@ public final class ModpackSync {
 		return true;
 	}
 
-	public Verdict verdict(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection) throws Exception {
+	public Verdict verdict(SelectedModpackTarget target) throws Exception {
 		String modpackId = target.manifest().modpackId();
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);
 		boolean activeProjectionMissing = storage.activePointer() == null
@@ -442,9 +442,12 @@ public final class ModpackSync {
 		if (firstInstall || activeProjectionMissing) {
 			return new Verdict(true, firstInstall, activeProjectionMissing, false);
 		}
-		ClientGenerationDiff.Result observed = ClientGenerationVerdict
-				.read(storage, target, storage.clientConfig().current());
-		observed = ClientGenerationReconcile.reconcile(storage, observed);
+		ClientGenerationDiff.Result observed = observe(target);
+		UpdateCommit.Outcome putBack = ClientGenerationReconcile.putBackDrift(storage, observed);
+		if (putBack != null) {
+			if (putBack instanceof UpdateCommit.Deferred) UpdateRecovery.handoffToHelper();
+			observed = observe(target);
+		}
 		boolean identityChanged = observed.installed() == null
 				|| !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
 		// The selected files this client publishes, not the content token: a republish can change the token or the
@@ -457,5 +460,9 @@ public final class ModpackSync {
 		boolean needsWork = projectionChanged || identityChanged;
 		boolean silent = ApplyPolicy.silentCorrection(needsWork, filesChanged, observed.owed().transactionId() != null);
 		return new Verdict(needsWork, false, false, silent);
+	}
+
+	private ClientGenerationDiff.Result observe(SelectedModpackTarget target) throws IOException {
+		return ClientGenerationVerdict.read(storage, target, storage.clientConfig().current());
 	}
 }
