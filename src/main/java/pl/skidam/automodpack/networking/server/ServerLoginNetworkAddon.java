@@ -105,7 +105,7 @@ public class ServerLoginNetworkAddon {
 	}
 
 	/** The one disconnect path: the flag lands first so the same tick cannot fall through to the login finalizer. */
-	private void disconnect(Component reason) {
+	public void disconnect(Component reason) {
 		this.disconnected = true;
 		this.connection.send(new ClientboundLoginDisconnectPacket(reason));
 		this.connection.disconnect(reason);
