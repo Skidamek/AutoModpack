@@ -153,6 +153,57 @@ class ConfigMergerTest {
 	}
 
 	@Test
+	void whatAModMakesOfAnEnforcedValueGoesBackInItsPlace() throws Exception {
+		record Case(String own, String patch, String ours, String saved) {}
+		for (Case c : List.of(
+				new Case("[\"dirt\"]", "[\"...\", \"Stone\"]", "\"Stone\"", "\"minecraft:stone\""),
+				new Case("[\"stone\"]", "[\"...\", \"Stone\"]", "\"Stone\"", "\"stone\""),
+				new Case(
+						"[{\"id\": \"a\"}]", "[\"...\", {\"id\": \"b\", \"count\": 1}]", "\"count\":",
+						"\"enabled\": true, \"count\":"))) {
+			String own = "{\"items\": " + c.own() + "}";
+			String patch = "{\"items\": " + c.patch() + "}";
+			PlayerFile file = new PlayerFile("config/mod.json", own);
+			String merged = file.sync(ENFORCED, patch);
+			for (int launch = 0; launch < 5; launch++) {
+				file.edit(c.ours(), c.saved());
+				assertEquals(merged.replaceAll("\\s", ""), file.sync(ENFORCED, patch).replaceAll("\\s", ""));
+			}
+			file.edit(c.ours(), c.saved());
+			assertEquals(own, file.removePack());
+		}
+
+		PlayerFile file = new PlayerFile("config/mod.json", "{\"mode\": \"NONE\"}");
+		file.sync(ENFORCED, "{\"mode\": \"Fast\"}");
+		file.edit("Fast", "FAST");
+		assertEquals("{\"mode\": \"Fast\"}", file.sync(ENFORCED, "{\"mode\": \"Fast\"}"));
+		file.edit("Fast", "FAST");
+		assertEquals("{\"mode\": \"NONE\"}", file.removePack());
+	}
+
+	@Test
+	void anEnforcedRuleCannotBeSwitchedOffByDroppingItsField() throws Exception {
+		for (String rules : List
+				.of("[\"...\", {\"mod\": \"x\", \"allow\": false}]", "[{\"mod\": \"x\", \"allow\": false}]")) {
+			PlayerFile file = new PlayerFile("config/mod.toml", "rules = []\n");
+			String patch = "rules = " + rules.replace("\"mod\":", "mod =").replace("\"allow\":", "allow =") + "\n";
+			String merged = file.sync(ENFORCED, patch);
+			file.edit(", allow = false", "");
+			assertEquals(merged, file.sync(ENFORCED, patch));
+		}
+	}
+
+	@Test
+	void anItemThePlayerPutsInAnEnforcedItemsPlaceDoesNotStandInForIt() throws Exception {
+		PlayerFile file = new PlayerFile("config/mod.json", "{\"items\": [\"stone\"]}");
+		file.sync(ENFORCED, "{\"items\": [\"...\", \"Stone\"]}");
+		file.edit("\"Stone\"", "\"dirt\"");
+		assertEquals(
+				"{\"items\": [\"stone\", \"dirt\", \"Stone\"]}",
+				file.sync(ENFORCED, "{\"items\": [\"...\", \"Stone\"]}"));
+	}
+
+	@Test
 	void textThatLooksLikeANumberIsStillText() throws Exception {
 		record Case(String path, String own, String patch, String merged) {}
 		for (Case c : List.of(

@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -273,7 +275,7 @@ public final class ConfigMerger {
 		}
 		boolean unchanged = applied != null && same(applied, want.value(), false);
 		boolean ours = applied != null && live != null && isOurs(live, applied);
-		if (unchanged && (ours || want.editable())) {
+		if (unchanged && (want.editable() || live != null && isSaved(live, applied))) {
 			next.settings.put(key, before);
 			return;
 		}
@@ -316,14 +318,13 @@ public final class ConfigMerger {
 		ItemList before = prior.lists.get(key);
 		ItemList now = new ItemList(before == null ? ownSource(path) : before.previous);
 		next.lists.put(key, now);
-		ListEdits list = new ListEdits(path);
+		List<Value> wanted = Stream.concat(want.before().stream(), want.after().stream()).map(Item::value).toList();
+		ListEdits list = new ListEdits(path, before, wanted);
 		if (fresh) list.removeAll(KEPT_ITEMS);
 		if (before != null) {
 			for (var item : before.items.entrySet()) {
 				Value value = format.items().read(item.getKey());
-				boolean wanted = Stream.concat(want.before().stream(), want.after().stream())
-						.anyMatch(other -> same(other.value(), value, true));
-				if (!wanted && item.getValue()) list.remove(value);
+				if (item.getValue() && indexOf(wanted, value) < 0) list.removeOurs(value);
 			}
 		}
 		int at = 0;
@@ -347,8 +348,9 @@ public final class ConfigMerger {
 				if (same(format.items().read(known.getKey()), item.value(), true)) ours = known.getValue();
 			}
 		}
-		int found = indexOf(list.items, item.value());
+		int found = Boolean.TRUE.equals(ours) ? list.indexOfOurs(item.value()) : indexOf(list.items, item.value());
 		if (found >= 0) {
+			if (!item.editable() && !same(list.items.get(found), item.value(), true)) list.set(found, item);
 			now.items.putIfAbsent(item.source(), fresh || Boolean.TRUE.equals(ours));
 			return found;
 		}
@@ -376,8 +378,8 @@ public final class ConfigMerger {
 			if (wants.get(entry.getKey()) instanceof WantItems) continue;
 			DocPath path = path(entry.getKey());
 			if (!(value(path) instanceof Value.Arr)) continue;
-			ListEdits list = new ListEdits(path);
-			entry.getValue().items.forEach((item, ours) -> { if (ours) list.remove(format.items().read(item)); });
+			ListEdits list = new ListEdits(path, entry.getValue(), List.of());
+			entry.getValue().items.forEach((item, ours) -> { if (ours) list.removeOurs(format.items().read(item)); });
 			String previous = entry.getValue().previous;
 			if (previous == null && list.items.isEmpty()) {
 				doc.remove(path);
@@ -429,12 +431,24 @@ public final class ConfigMerger {
 	private final class ListEdits {
 		private final DocPath path;
 		private final List<Value> items = new ArrayList<>();
+		/** The player's own items and every item the pack asks for: what each of them equals is not another one rewritten. */
+		private final List<Value> accountedFor = new ArrayList<>();
 		private Document holder;
 		private DocPath at;
 		private boolean changed;
 
-		private ListEdits(DocPath path) {
+		private ListEdits(DocPath path, ItemList before, List<Value> wanted) {
 			this.path = path;
+			accountedFor.addAll(wanted);
+			if (before != null) {
+				for (String item : before.items.keySet()) {
+					Value value = format.items().read(item);
+					if (indexOf(accountedFor, value) < 0) accountedFor.add(value);
+				}
+				if (before.previous != null && format.read(before.previous) instanceof Value.Arr own) {
+					accountedFor.addAll(own.elements());
+				}
+			}
 			if (value(path) instanceof Value.Arr list) {
 				items.addAll(list.elements());
 				open();
@@ -454,23 +468,52 @@ public final class ConfigMerger {
 				open();
 			}
 			holder.insert(at.appended(index), item.value());
+			items.add(index, item.value());
+			spell(index, item);
+		}
+
+		private void set(int index, Item item) {
+			holder.set(at.appended(index), item.value());
+			items.set(index, item.value());
+			spell(index, item);
+		}
+
+		private void spell(int index, Item item) {
 			if (!(item.value() instanceof Value.Obj || item.value() instanceof Value.Arr)) {
 				holder.setSource(at.appended(index), item.source());
 			}
-			items.add(index, item.value());
 			changed = true;
 		}
 
-		private void remove(Value item) {
-			int index = indexOf(items, item);
+		/** Returns where an item the pack added is, also after a mod saved it in its own way, or -1. */
+		private int indexOfOurs(Value item) {
+			int exact = indexOf(items, item);
+			if (exact >= 0) return exact;
+			Set<Integer> taken = new HashSet<>();
+			for (Value value : accountedFor) {
+				for (int i = 0; i < items.size(); i++) {
+					if (same(items.get(i), value, true) && taken.add(i)) break;
+				}
+			}
+			for (int i = 0; i < items.size(); i++) {
+				if (!taken.contains(i) && isRewritten(items.get(i), item)) return i;
+			}
+			return -1;
+		}
+
+		private void removeOurs(Value item) {
+			remove(indexOfOurs(item));
+		}
+
+		private void removeAll(Value item) {
+			while (items.contains(item)) remove(items.indexOf(item));
+		}
+
+		private void remove(int index) {
 			if (index < 0) return;
 			holder.remove(at.appended(index));
 			items.remove(index);
 			changed = true;
-		}
-
-		private void removeAll(Value item) {
-			while (items.contains(item)) remove(item);
 		}
 
 		private void save() {
@@ -501,17 +544,53 @@ public final class ConfigMerger {
 		return -1;
 	}
 
-	/**
-	 * Returns whether {@code live} is still the setting the pack applied, also after a mod saved it in its own way. Only
-	 * the plain settings of line files are text that may stand for a number. Everywhere else {@code "1.2"} and
-	 * {@code "1.20"} are two different texts.
-	 */
+	/** Returns whether {@code live} is still the setting the pack applied, also after a mod saved it in its own way. */
 	private boolean isOurs(Value live, Value applied) {
+		return isSaved(live, applied) || isRewritten(live, applied);
+	}
+
+	/**
+	 * Returns whether {@code live} means exactly what the pack applied, give or take how a number is saved. Only the plain
+	 * settings of line files are text that may stand for a number. Everywhere else {@code "1.2"} and {@code "1.20"} are two
+	 * different texts.
+	 */
+	private boolean isSaved(Value live, Value applied) {
 		if (format == MergeFormat.LINES && live instanceof Value.Str a && applied instanceof Value.Str b
 				&& NUMBER.matcher(a.value()).matches() && NUMBER.matcher(b.value()).matches()) {
 			return sameNumber(new BigDecimal(a.value()), new BigDecimal(b.value()), true);
 		}
 		return same(live, applied, true);
+	}
+
+	/**
+	 * Returns whether {@code live} is what a mod's own save makes of {@code ours}: a name in another letter case or with
+	 * the default namespace spelled out, a number it rounded, and an object with default fields added or left out. That is
+	 * enough to find what the pack put there, but an enforced value goes back to exactly what the pack ships.
+	 */
+	private static boolean isRewritten(Value live, Value ours) {
+		if (live instanceof Value.Str a && ours instanceof Value.Str b) return name(a).equals(name(b));
+		if (live instanceof Value.Arr a && ours instanceof Value.Arr b) {
+			if (a.size() != b.size()) return false;
+			for (int i = 0; i < a.size(); i++) {
+				if (!isRewritten(a.get(i), b.get(i))) return false;
+			}
+			return true;
+		}
+		if (live instanceof Value.Obj a && ours instanceof Value.Obj b) {
+			Value.Obj fewer = a.members().size() < b.members().size() ? a : b;
+			Value.Obj more = fewer == a ? b : a;
+			if (fewer.isEmpty()) return more.isEmpty();
+			for (String key : fewer.members().keySet()) {
+				if (more.get(key) == null || !isRewritten(more.get(key), fewer.get(key))) return false;
+			}
+			return true;
+		}
+		return same(live, ours, true);
+	}
+
+	private static String name(Value.Str text) {
+		String name = text.value().strip().toLowerCase(Locale.ROOT);
+		return name.startsWith("minecraft:") ? name.substring("minecraft:".length()) : name;
 	}
 
 	/**
