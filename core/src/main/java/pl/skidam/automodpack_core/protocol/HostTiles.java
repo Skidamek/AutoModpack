@@ -4,14 +4,10 @@ import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
 
-/** One whole object tile into its staging directory, named only once the tile is whole; the host wire is the only transport that can measure itself this way. */
+/** What only the host wire can do for a download it does not own: measure itself, and serve single ranges of an object. */
 public interface HostTiles {
-	CompletableFuture<Path> downloadTile(
-			byte[] sha1Hex,
-			Path sliceDirectory,
-			long fileSize,
-			long tileStart,
-			IntConsumer progress);
+	/** Fetches the object's first tile and throws the bytes away: a measurement, which never touches a file. */
+	CompletableFuture<Void> measureTile(byte[] sha1Hex, long fileSize, IntConsumer progress);
 
 	/**
 	 * The object's bytes {@code [start, endExclusive)} written into {@code file} at the same offsets, without touching any

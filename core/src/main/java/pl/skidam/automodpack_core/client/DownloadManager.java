@@ -100,7 +100,6 @@ public class DownloadManager implements DownloadView {
 	private final HttpFileDownloader httpDownloader = new HttpFileDownloader();
 	private final RoutePolicy route = new RoutePolicy();
 	private final HostProbe hostProbe = new HostProbe(route);
-	private final HostProbePolicy hostProbePolicy;
 	private final Queue queue = new Queue();
 	private final ObjectBatch batch;
 	private final FetchManager metadataFetcher;
@@ -159,7 +158,6 @@ public class DownloadManager implements DownloadView {
 		speedometer.setExpectedBytes(bytesToDownload);
 		this.dataLayout = Objects.requireNonNull(dataLayout, "dataLayout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
-		this.hostProbePolicy = new HostProbePolicy(route, this.stagingDirectory);
 		this.metadataFetcher = Objects.requireNonNull(metadataFetcher, "metadataFetcher");
 		this.fileCache = Objects.requireNonNull(fileCache, "fileCache");
 		this.speedSampleWindowNanos = speedSampleWindowNanos;
@@ -243,41 +241,39 @@ public class DownloadManager implements DownloadView {
 		probeHost();
 	}
 
-	/** The host's first fact when it has none: one bounded tile of a queued file the platform is already sending, never charged. */
+	/** The host's first fact when it has none: one bounded tile of a file the platform is already sending, thrown away and never charged. */
 	private void probeHost() {
-		if (hostTiles == null) return;
-		List<QueuedDownload> candidates;
+		HostTiles tiles = hostTiles;
+		if (tiles == null) return;
+		QueuedDownload probed;
 		synchronized (this) {
 			if (hostUnprobeable || probing) return;
+			probed = probeCandidate(route, queue.platformInFlightTasks());
+			if (probed == null) return;
 			probing = true;
-			candidates = queue.platformInFlightTasks();
 		}
-		// Listing the slice directories is disk work, so it runs outside the monitor; a candidate that finished in the
-		// meantime fails its take on the missing directory and reports OBJECT_FINISHED.
-		HostProbePolicy.Candidate chosen = hostProbePolicy.choose(candidates).orElse(null);
-		if (chosen == null) {
-			synchronized (this) {
+		LOGGER.debug("[download] measuring the host wire with the first tile of {}", probed.name);
+		hostProbe.probe(tiles, probed, outcome -> {
+			synchronized (DownloadManager.this) {
 				probing = false;
+				if (outcome == HostProbe.Outcome.UNREACHABLE) hostUnprobeable = true;
 			}
-			return;
+			if (outcome == HostProbe.Outcome.MEASURED) {
+				LOGGER.info("[download] The host wire measured {}", route.measuredSpeed(HOST_DOMAIN));
+			}
+			downloadNext();
+		});
+	}
+
+	/** The first platform transfer worth comparing with the host and large enough for one tile to be a real sample. */
+	static QueuedDownload probeCandidate(RoutePolicy route, List<QueuedDownload> platformInFlight) {
+		for (QueuedDownload task : platformInFlight) {
+			if (task.route == Route.PLATFORM && task.fileSize >= RoutePolicy.MIN_SAMPLE_BYTES
+					&& route.worthProbing(task.domains)) {
+				return task;
+			}
 		}
-		final QueuedDownload probed = chosen.task();
-		final long measuredTile = chosen.tileStart();
-		probed.hostProbed = true;
-		LOGGER.debug("[download] measuring the host wire from tile {} of {}", measuredTile, probed.name);
-		hostProbe.probe(
-				hostTiles, PartialResume.directory(stagingDirectory, probed.sha1), probed, measuredTile, outcome -> {
-					synchronized (DownloadManager.this) {
-						probing = false;
-						if (outcome == HostProbe.Outcome.UNREACHABLE) hostUnprobeable = true;
-					}
-					if (outcome == HostProbe.Outcome.MEASURED) {
-						LOGGER.info(
-								"[download] The host wire measured tile {} at {}", measuredTile,
-								route.measuredSpeed(HOST_DOMAIN));
-					}
-					downloadNext();
-				});
+		return null;
 	}
 
 	/** Every in-flight platform attempt whose domain the host now outruns, collected under the monitor and cancelled outside it. */
@@ -425,8 +421,8 @@ public class DownloadManager implements DownloadView {
 		if (source != null) {
 			AttemptOutcome outcome = runPlatform(task, source, partial, sampler);
 			if (outcome == AttemptOutcome.COMPLETED) {
-				String verified = task.hostProbed ? null : task.verifiedSha1;
-				outcome = batch.promote(task, partial, verified) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
+				outcome = batch.promote(task, partial, task.verifiedSha1) ? AttemptOutcome.COMPLETED
+						: AttemptOutcome.FAILED;
 			}
 			finishTask(task, storeFile, outcome);
 			return;
@@ -503,7 +499,7 @@ public class DownloadManager implements DownloadView {
 				String streamedSha1 = httpDownloader.download(
 						source, partial, task.fileSize, offset, tiles.stopBefore(offset), sampler.progressHook(),
 						sampler.rateFuseFloor, control);
-				if (streamedSha1 != null && !task.hostProbed) task.verifiedSha1 = streamedSha1;
+				if (streamedSha1 != null) task.verifiedSha1 = streamedSha1;
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			// A slow domain is not a broken one: this cancel was the rescue's own verdict, charged to nobody.
@@ -693,10 +689,9 @@ public class DownloadManager implements DownloadView {
 			finishTask(task, storeFile, AttemptOutcome.FAILED);
 			return;
 		}
-		String verified = task.hostProbed ? null : task.verifiedSha1;
 		finishTask(
 				task, storeFile,
-				batch.promote(task, partial, verified) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED);
+				batch.promote(task, partial, task.verifiedSha1) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED);
 	}
 
 	/** A refused certificate is final for the endpoint; every other transfer failure is a remote or local verdict. */
@@ -1053,13 +1048,13 @@ public class DownloadManager implements DownloadView {
 	}
 
 	/**
-	 * The probe's file and transport I/O: it takes one far tile of an object the platform is already sending and reports
-	 * its rate to the pure {@link RoutePolicy}. Nothing here cancels, requeues or charges a platform attempt.
+	 * The probe's transport I/O: it takes one tile of an object the platform is already sending and reports its rate to
+	 * the pure {@link RoutePolicy}. Nothing here writes a file, or cancels, requeues or charges a platform attempt.
 	 */
 	static final class HostProbe {
 		/** What one probe established. */
 		enum Outcome {
-			MEASURED, TOO_LITTLE, OBJECT_FINISHED, UNREACHABLE
+			MEASURED, TOO_LITTLE, UNREACHABLE
 		}
 
 		private final RoutePolicy route;
@@ -1069,30 +1064,22 @@ public class DownloadManager implements DownloadView {
 		}
 
 		/** Takes one bounded tile and reports its rate as the host's speed. */
-		void probe(
-				HostTiles tiles,
-				Path sliceDirectory,
-				QueuedDownload task,
-				long tileStart,
-				Consumer<Outcome> settled) {
+		void probe(HostTiles tiles, QueuedDownload task, Consumer<Outcome> settled) {
 			AtomicLong bytes = new AtomicLong();
 			AtomicLong firstByteNanos = new AtomicLong();
-			tiles.downloadTile(
-					task.sha1.getBytes(StandardCharsets.UTF_8), sliceDirectory, task.fileSize, tileStart, chunk -> {
-						// Anchored at the first byte like every other sample: reaching the bytes is the transport's cost, not their rate.
-						firstByteNanos.compareAndSet(0, System.nanoTime());
-						bytes.addAndGet(chunk);
-					}).whenComplete((result, error) -> {
-						long received = bytes.get();
-						long elapsed = System.nanoTime() - firstByteNanos.get();
-						if (error != null || received <= 0 || elapsed <= 0) {
-							settled.accept(
-									Files.isDirectory(sliceDirectory) ? Outcome.UNREACHABLE : Outcome.OBJECT_FINISHED);
-							return;
-						}
-						settled.accept(
-								route.report(HOST_DOMAIN, received, elapsed) ? Outcome.MEASURED : Outcome.TOO_LITTLE);
-					});
+			tiles.measureTile(task.sha1.getBytes(StandardCharsets.UTF_8), task.fileSize, chunk -> {
+				// Anchored at the first byte like every other sample: reaching the bytes is the transport's cost, not their rate.
+				firstByteNanos.compareAndSet(0, System.nanoTime());
+				bytes.addAndGet(chunk);
+			}).whenComplete((nothing, error) -> {
+				long received = bytes.get();
+				long elapsed = System.nanoTime() - firstByteNanos.get();
+				if (error != null || received <= 0 || elapsed <= 0) {
+					settled.accept(Outcome.UNREACHABLE);
+					return;
+				}
+				settled.accept(route.report(HOST_DOMAIN, received, elapsed) ? Outcome.MEASURED : Outcome.TOO_LITTLE);
+			});
 		}
 	}
 }

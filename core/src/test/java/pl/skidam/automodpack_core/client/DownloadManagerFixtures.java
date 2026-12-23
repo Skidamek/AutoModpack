@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,7 +39,6 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.HostTiles;
-import pl.skidam.automodpack_core.protocol.LocalFileWriter;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
@@ -427,28 +424,12 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadTile(
-				byte[] sha1Hex,
-				Path sliceDirectory,
-				long fileSize,
-				long tileStart,
-				IntConsumer progress) {
+		public CompletableFuture<Void> measureTile(byte[] sha1Hex, long fileSize, IntConsumer progress) {
 			if (served == null) return CompletableFuture.failedFuture(new IOException("no host wire in this test"));
-			long length = PartialResume.sliceLength(tileStart, fileSize);
+			long length = PartialResume.sliceLength(0, fileSize);
 			requested.set(length);
-			try {
-				Files.createDirectories(sliceDirectory);
-				try (FileChannel channel = LocalFileWriter
-						.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
-					ByteBuffer buffer = ByteBuffer.wrap(served, 0, (int) length);
-					while (buffer.hasRemaining()) channel.write(buffer);
-				}
-				PartialResume.commit(sliceDirectory, tileStart, fileSize);
-				progress.accept((int) length);
-				return CompletableFuture.completedFuture(sliceDirectory);
-			} catch (IOException e) {
-				return CompletableFuture.failedFuture(e);
-			}
+			progress.accept((int) length);
+			return CompletableFuture.completedFuture(null);
 		}
 	}
 
@@ -566,31 +547,11 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadTile(
-				byte[] sha1Hex,
-				Path sliceDirectory,
-				long fileSize,
-				long tileStart,
-				IntConsumer progress) {
+		public CompletableFuture<Void> measureTile(byte[] sha1Hex, long fileSize, IntConsumer progress) {
 			fetches.add(new String(sha1Hex, StandardCharsets.UTF_8));
 			tiles.incrementAndGet();
-			long length = PartialResume.sliceLength(tileStart, fileSize);
-			try {
-				Files.createDirectories(sliceDirectory);
-				long total = Math.min(fileSize, CRAWLING.length);
-				if (tileStart >= total) return CompletableFuture.completedFuture(sliceDirectory);
-				long present = Math.min(length, total - tileStart);
-				try (FileChannel channel = LocalFileWriter
-						.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
-					ByteBuffer buffer = ByteBuffer.wrap(CRAWLING, (int) tileStart, (int) present);
-					while (buffer.hasRemaining()) channel.write(buffer);
-				}
-				progress.accept((int) present);
-				PartialResume.commit(sliceDirectory, tileStart, fileSize);
-				return CompletableFuture.completedFuture(sliceDirectory);
-			} catch (IOException e) {
-				return CompletableFuture.failedFuture(e);
-			}
+			progress.accept((int) PartialResume.sliceLength(0, fileSize));
+			return CompletableFuture.completedFuture(null);
 		}
 
 		@Override

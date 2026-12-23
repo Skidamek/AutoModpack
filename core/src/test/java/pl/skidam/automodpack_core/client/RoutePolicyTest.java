@@ -2,10 +2,9 @@ package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -16,10 +15,6 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-
-import pl.skidam.automodpack_core.protocol.NetUtils;
-import pl.skidam.automodpack_core.protocol.PartialResume;
-import pl.skidam.automodpack_core.storage.DataRootResolver;
 
 /** The pure source policy and the host probe that feeds it: when a platform source is worth measuring, and what the host may take. */
 class RoutePolicyTest extends DownloadManagerFixtures {
@@ -80,118 +75,42 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 	}
 
 	@Test
-	void aProbeFillsTheFarEndAndLeavesThePrefixAlone() throws Exception {
-		RoutePolicy policy = policy();
-		DownloadManager.HostProbe probe = new DownloadManager.HostProbe(policy);
-		DataRootResolver.Layout layout = layout();
-		QueuedDownload task = task("mod.jar", 8 * MiB, List.of("cdn.example.com"));
-		Path directory = PartialResume.directory(layout.stagingDirectory(), task.sha1);
-		byte[] served = new byte[(int) NetUtils.WIRE_CHUNK_BYTES];
-		AtomicLong requested = new AtomicLong();
-		long tileStart = HostProbePolicy.tileToProbe(directory, task.fileSize);
-		assertEquals(
-				4 * MiB, tileStart,
-				"the far end is where the platform has not reached, so neither side sends the same bytes");
-		assertEquals(
-				0, PartialResume.nextByte(directory, task.fileSize), "the platform is still at the front of the file");
-		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
-		probe.probe(new StubTransport(served, requested), directory, task, tileStart, settled::offer);
-		assertEquals(DownloadManager.HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
-		assertEquals(4 * MiB, requested.get(), "the probe asks for one tile, never the whole file");
-
-		assertEquals(
-				0, PartialResume.nextByte(directory, task.fileSize),
-				"the far end is not a prefix, so the platform still resumes from zero and never sees the probe's bytes");
-		assertTrue(
-				PartialResume.scan(directory, task.fileSize).whole(tileStart),
-				"a filled tile is committed by its marker");
-		assertEquals(
-				tileStart + served.length, Files.size(PartialResume.dataFile(directory)),
-				"the probe wrote its tile at its absolute offset in the one data file");
-		assertEquals(1, countTiles(directory, task.fileSize), "one tile is whole, the rest are untouched");
-		assertEquals(
-				0, HostProbePolicy.tileToProbe(directory, task.fileSize),
-				"the far end is now whole, so the only thing left to take is the last tile the platform has not reached, and it is not in reach of the same probe");
-	}
-
-	@Test
-	void smallPlatformFilesStillOfferABoundedProbeWhenThePlatformIsSlow() throws Exception {
+	void aProbeAsksForOneTileAndItsRateRescuesASlowPlatform() throws Exception {
 		RoutePolicy policy = policy();
 		measure(policy, "cdn.example.com", 100 * 1024);
-		DataRootResolver.Layout layout = layout();
-		QueuedDownload task = task("small.jar", 1 * MiB, List.of("cdn.example.com"));
+		QueuedDownload task = task("mod.jar", 8 * MiB, List.of("cdn.example.com"));
 		task.route = QueuedDownload.Route.PLATFORM;
-		Path directory = PartialResume.directory(layout.stagingDirectory(), task.sha1);
-		Files.createDirectories(directory);
-		HostProbePolicy.Candidate candidate = new HostProbePolicy(policy, layout.stagingDirectory())
-				.choose(List.of(task))
-				.orElseThrow();
-		assertEquals(task, candidate.task());
-		assertEquals(0, candidate.tileStart(), "the one-tile file is probed from its first tile");
-		byte[] served = new byte[(int) task.fileSize];
+		assertEquals(task, DownloadManager.probeCandidate(policy, List.of(task)));
+		AtomicLong requested = new AtomicLong();
 		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
-		new DownloadManager.HostProbe(policy)
-				.probe(new StubTransport(served, new AtomicLong()), directory, task, 0, settled::offer);
+		new DownloadManager.HostProbe(policy).probe(new StubTransport(new byte[0], requested), task, settled::offer);
 		assertEquals(DownloadManager.HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
+		assertEquals(4 * MiB, requested.get(), "the probe asks for one tile, never the whole file");
+		assertEquals(task.fileSize, task.remainingBytes.get(), "a measurement never moves the object's own progress");
 		assertEquals(
 				List.of(RoutePolicy.HOST_DOMAIN, "cdn.example.com"), policy.offer(List.of("cdn.example.com")),
 				"the measured LAN host rescues a platform running below the adequacy bar");
+		assertNull(DownloadManager.probeCandidate(policy, List.of(task)), "a measured host is not measured again");
 	}
 
 	@Test
-	void aTinyFarTailUsesAFullTileInsteadOfLoopingOnTooLittle() throws Exception {
-		long fileSize = NetUtils.WIRE_CHUNK_BYTES + 100;
-		Path directory = PartialResume.directory(layout().stagingDirectory(), "b".repeat(40));
-		Files.createDirectories(directory);
-		long tile = HostProbePolicy.tileToProbe(directory, fileSize);
-		assertEquals(
-				0, tile, "the 100-byte far tail is below MIN_SAMPLE_BYTES, so the probe takes the full 4 MiB tile");
+	void onlyAFileLargeEnoughForARealSampleIsProbed() {
 		RoutePolicy policy = policy();
 		measure(policy, "cdn.example.com", 100 * 1024);
-		QueuedDownload task = task("tiny-tail.jar", fileSize, List.of("cdn.example.com"));
-		task.route = QueuedDownload.Route.PLATFORM;
-		byte[] served = new byte[(int) NetUtils.WIRE_CHUNK_BYTES];
-		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
-		new DownloadManager.HostProbe(policy)
-				.probe(new StubTransport(served, new AtomicLong()), directory, task, tile, settled::offer);
-		assertEquals(
-				DownloadManager.HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS),
-				"a full tile gives a real sample, never TOO_LITTLE");
-		assertEquals(
-				-1, HostProbePolicy.tileToProbe(directory, fileSize),
-				"only the unmeasurable tail remains, so probing stops instead of retrying the tiny tile");
+		QueuedDownload tiny = task("tiny.jar", RoutePolicy.MIN_SAMPLE_BYTES - 1, List.of("cdn.example.com"));
+		tiny.route = QueuedDownload.Route.PLATFORM;
+		QueuedDownload enough = task("small.jar", RoutePolicy.MIN_SAMPLE_BYTES, List.of("cdn.example.com"));
+		enough.route = QueuedDownload.Route.PLATFORM;
+		assertNull(DownloadManager.probeCandidate(policy, List.of(tiny)));
+		assertEquals(enough, DownloadManager.probeCandidate(policy, List.of(tiny, enough)));
 	}
 
 	@Test
-	void aHostThatWillNotAnswerEndsProbingWithoutBurningAPlatformAttempt() throws Exception {
-		RoutePolicy policy = policy();
-		DownloadManager.HostProbe probe = new DownloadManager.HostProbe(policy);
+	void aHostThatWillNotAnswerIsReportedUnreachable() throws Exception {
 		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
-		Path directory = PartialResume.directory(layout().stagingDirectory(), task.sha1);
-		Files.createDirectories(directory);
 		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
-		probe.probe(
-				new StubTransport(null, new AtomicLong()), directory, task,
-				HostProbePolicy.tileToProbe(directory, task.fileSize), settled::offer);
+		new DownloadManager.HostProbe(policy()).probe(new StubTransport(null, new AtomicLong()), task, settled::offer);
 		assertEquals(DownloadManager.HostProbe.Outcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
-		assertEquals(
-				task.fileSize, task.remainingBytes.get(),
-				"a probe is not a download attempt, so the object's own progress never moves and the platform is not charged for host bytes");
-	}
-
-	@Test
-	void aProbeThatOutranItsObjectIsNotAFaultOfTheHost() throws Exception {
-		RoutePolicy policy = policy();
-		DownloadManager.HostProbe probe = new DownloadManager.HostProbe(policy);
-		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
-		Path directory = PartialResume.directory(layout().stagingDirectory(), task.sha1);
-		Files.createDirectories(directory);
-		Files.delete(directory);
-		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
-		probe.probe(new StubTransport(null, new AtomicLong()), directory, task, 4 * MiB, settled::offer);
-		assertEquals(
-				DownloadManager.HostProbe.Outcome.OBJECT_FINISHED, settled.poll(5, TimeUnit.SECONDS),
-				"a take the object finished under is not the host failing, so probing must continue");
 	}
 
 	private record RescueCase(

@@ -5,7 +5,6 @@ import static pl.skidam.automodpack_core.protocol.NetUtils.WIRE_CHUNK_BYTES;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -378,38 +377,14 @@ public class DownloadClient implements PackTransport, HostTiles {
 	}
 
 	@Override
-	public CompletableFuture<Path> downloadTile(
-			byte[] sha1Hex,
-			Path sliceDirectory,
-			long fileSize,
-			long tileStart,
-			IntConsumer progress) {
-		long length = PartialResume.sliceLength(tileStart, fileSize);
-		if (length <= 0) return CompletableFuture.completedFuture(sliceDirectory);
-		if (!Files.isDirectory(sliceDirectory)) {
-			return CompletableFuture
-					.failedFuture(new IOException("The object finished before the host tile could be taken"));
-		}
-		// The probe writes the same object bytes at the tile's absolute offset as every other lane, so taking a tile a
-		// transfer is filling races only on identical bytes, and the commit marker decides who claims it.
-		Path data = PartialResume.dataFile(sliceDirectory);
-		// The take is never cancelled by the caller: it is a measurement, and it finishes on its own or fails on its own. It
-		// never recreates a staging directory the promotion already removed.
+	public CompletableFuture<Void> measureTile(byte[] sha1Hex, long fileSize, IntConsumer progress) {
+		long length = PartialResume.sliceLength(0, fileSize);
 		return lanes
 				.withSlot(
 						0, length,
 						connection -> connection.sendDownloadFile(
-								sha1Hex,
-								ObjectTake.rangedSlice(
-										data, progress, tileStart, tileStart + length - 1, fileSize, tileStart)))
-				.thenApply(directory -> {
-					try {
-						PartialResume.commit(sliceDirectory, tileStart, fileSize);
-					} catch (IOException e) {
-						throw new CompletionException(e);
-					}
-					return directory;
-				});
+								sha1Hex, ObjectTake.rangedSlice(null, progress, 0, length - 1, fileSize)))
+				.thenApply(nothing -> null);
 	}
 
 	@Override

@@ -24,16 +24,15 @@ import pl.skidam.automodpack_core.utils.ByteFormat;
  *
  * <p>
  * The engage test is a ratio, never a byte rate, so the client's link, the CDN's and the attempts sharing them cancel
- * out. A platform domain at the adequacy bar needs no rescue; an unmeasured domain is never outrun. The probes take one
- * far tile from an object the platform is already sending, so neither side sends the same bytes and a host take is never
- * charged. A tile rather than a sample window, because a bounded take measures TCP slow start, whose low bias leaves the
+ * out. A platform domain at the adequacy bar needs no rescue; an unmeasured domain is never outrun. The probe takes one
+ * tile of an object the platform is already sending and throws it away, so a measurement never races a download over a
+ * file and is never charged. A tile rather than a sample window, because a bounded take measures TCP slow start, whose low bias leaves the
  * rescue off - the safe direction.
  *
  * <p>
  * A sample expires 60 seconds after it was taken. The host is measured only while it has no live sample, when every
  * platform candidate is measured and at least one is under the bar, so a platform already at the bar is never disturbed.
- * A host that would not answer while its object was still there is not asked again for that run; a take its object
- * finished under is neither.
+ * A host that would not answer is not asked again for that run.
  */
 public final class RoutePolicy {
 
