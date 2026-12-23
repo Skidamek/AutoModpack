@@ -60,6 +60,8 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 	private final IntConsumer opened;
 	/** The event whose upper entry already drew it this frame; the lower one only draws it when the upper is scrolled out. */
 	private int drawn = -1;
+	/** The event the screen last heard of. Losing focus sets the selection again, even on a list already replaced. */
+	private int reported = -1;
 
 	public TimelineList(Minecraft client, int width, int screenHeight, int contentWidth, int top, int bottom,
 			List<Event> events, IntConsumer selected, IntConsumer opened) {
@@ -114,6 +116,8 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 		}
 		if (entry.part == Part.HEADING) return;
 		super.setSelected(entry.part == Part.EVENT ? entry : this.children().get(entryOf(entry.event)));
+		if (reported == entry.event) return;
+		reported = entry.event;
 		selected.accept(entry.event);
 	}
 
