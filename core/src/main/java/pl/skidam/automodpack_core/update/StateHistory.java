@@ -144,12 +144,12 @@ public final class StateHistory {
 		Set<Key> extra = new TreeSet<>(Key.ORDER);
 		for (Snapshot snapshot : entries) extra.addAll(snapshot.tree().keys());
 		InstanceTree live = InstanceTree.observe(storage, extra);
-		Set<Key> touchedMods = modsPacksTouched(entries);
+		RecordedFiles recorded = new RecordedFiles(entries);
 		Map<String, Set<String>> packVersions = packVersions(storage);
 		// Exactly one entry is Current: the newest one whose tree still matches the running instance.
 		int current = -1;
 		for (int index = entries.size() - 1; index >= 0; index--) {
-			if (live.sameRestorableState(against(entries.get(index), live, touchedMods))) {
+			if (live.sameRestorableState(recorded.againstNow(storage, entries.get(index), live))) {
 				current = index;
 				break;
 			}
@@ -171,13 +171,13 @@ public final class StateHistory {
 				}
 			}
 			Restorability restorability = restorabilityOf(index, current, missingObjects);
-			InstanceTree parent = index == 0 ? null : against(entries.get(index - 1), tree, touchedMods);
+			InstanceTree parent = index == 0 ? null : recorded.against(entries.get(index - 1), tree);
 			views.add(
 					new SnapshotView(
 							snapshot, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
 							parent != null && tree.sameRestorableState(parent), restorability,
-							diff(live, against(snapshot, live, touchedMods), packVersions, false), missingObjects,
-							treeBytes));
+							diff(live, recorded.againstNow(storage, snapshot, live), packVersions, false),
+							missingObjects, treeBytes));
 		}
 		return List.copyOf(views);
 	}
@@ -192,15 +192,32 @@ public final class StateHistory {
 		List<List<SnapshotView>> states = new ArrayList<>();
 		Map<InstanceTree.StateKey, Integer> known = new HashMap<>();
 		int state = -1;
+		RecordedFiles recorded = new RecordedFiles(views.stream().map(SnapshotView::snapshot).toList());
 		for (SnapshotView view : views) {
 			InstanceTree.StateKey key = view.tree().stateKey();
-			if (!view.unchanged()) state = known.getOrDefault(key, states.size());
+			if (!view.unchanged()) {
+				Integer reached = known.get(key);
+				if (reached == null && view.snapshot().kind() == Kind.RESTORE) {
+					reached = returnedTo(view, states, recorded);
+				}
+				state = reached == null ? states.size() : reached;
+			}
 			if (state == states.size()) states.add(new ArrayList<>());
 			states.get(state).add(view);
 			known.putIfAbsent(key, state);
 		}
 		Collections.reverse(states);
 		return states.stream().map(TimelineState::new).toList();
+	}
+
+	/** The state a restore went back to, which may not have recorded files that later changes made known. */
+	private static Integer returnedTo(SnapshotView restore, List<List<SnapshotView>> states, RecordedFiles recorded) {
+		for (int state = states.size() - 1; state >= 0; state--) {
+			for (SnapshotView view : states.get(state)) {
+				if (restore.tree().sameRestorableState(recorded.against(view.snapshot(), restore.tree()))) return state;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -218,32 +235,6 @@ public final class StateHistory {
 						state -> state.latest().restorability() != Restorability.CURRENT
 								&& state.latest().snapshot().seq() != newest)
 				.toList();
-	}
-
-	/** Every mods folder jar a snapshot that recorded only those names: the ones a pack touched before 5.0.0-rc.11. */
-	private static Set<Key> modsPacksTouched(List<Snapshot> entries) {
-		Set<Key> touched = new HashSet<>();
-		for (Snapshot snapshot : entries) {
-			if (snapshot.modsFolder()) continue;
-			for (TrackedFile file : snapshot.tree().files()) {
-				if (InstanceTree.inModsFolder(file)) touched.add(file.key());
-			}
-		}
-		return touched;
-	}
-
-	/**
-	 * {@code snapshot}'s tree as {@code other} can be compared with it. A snapshot that did not record the mods folder says
-	 * nothing about the jars no pack touched, so it takes the ones {@code other} has: unknown is never shown as removed.
-	 */
-	private static InstanceTree against(Snapshot snapshot, InstanceTree other, Set<Key> touchedMods) {
-		InstanceTree tree = snapshot.tree();
-		if (snapshot.modsFolder()) return tree;
-		List<TrackedFile> files = new ArrayList<>(tree.files());
-		for (TrackedFile file : other.files()) {
-			if (InstanceTree.inModsFolder(file) && !touchedMods.contains(file.key())) files.add(file);
-		}
-		return files.size() == tree.files().size() ? tree : InstanceTree.of(tree.identity(), files);
 	}
 
 	private static Restorability restorabilityOf(int index, int current, long missingObjects) {
@@ -530,14 +521,16 @@ public final class StateHistory {
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		Snapshot snapshot = journal.require(seq);
 		InstanceTree target = snapshot.tree();
-		if (!blobsPresent(storage, target, cache)) {
-			throw new IOException("Instance snapshot " + seq + " is missing file data on this computer");
-		}
 		InstanceTree live = InstanceTree.observe(storage, target.keys());
-		InstanceTree restored = against(snapshot, live, modsPacksTouched(journal.entries()));
+		InstanceTree restored = new RecordedFiles(journal.entries()).againstNow(storage, snapshot, live);
 		Map<Key, TrackedFile> liveMap = filesByKey(live);
+		Set<Key> recorded = target.keys();
 		List<FileEdit> files = new ArrayList<>();
-		for (TrackedFile file : target.instanceFiles()) {
+		for (TrackedFile file : restored.instanceFiles()) {
+			if (!recorded.contains(file.key()) && file.equals(liveMap.get(file.key()))) continue;
+			if (!FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) {
+				throw new IOException("Instance snapshot " + seq + " is missing file data on this computer");
+			}
 			if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.path()))) {
 				continue;
 			}
@@ -937,15 +930,6 @@ public final class StateHistory {
 									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
 							.cache(cache));
 		}
-	}
-
-	private static boolean blobsPresent(ClientStorage storage, InstanceTree tree, FileCache cache) {
-		for (TrackedFile file : tree.instanceFiles()) {
-			if (!FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) {
-				return false;
-			}
-		}
-		return true;
 	}
 
 	private static boolean alreadyMovedTowardPlan(InstanceTree live, InstanceTree head, UpdatePlan plan) {

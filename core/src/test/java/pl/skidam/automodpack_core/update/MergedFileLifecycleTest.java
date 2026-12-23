@@ -223,6 +223,17 @@ class MergedFileLifecycleTest {
 	}
 
 	@Test
+	void goingBackToBeforeAnUpdateTouchedThePlayersFileGivesThatFileBack() throws Exception {
+		sync(CONTROL);
+		long before = ClientStateJournal.open(storage).head().seq();
+		sync(CONTROL, FOV);
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		restore(before);
+		assertEquals(OWN_OPTIONS, read(OPTIONS));
+		assertEquals(OWN_FML.replace("true", "false"), read(FML));
+	}
+
+	@Test
 	void goingBackToWhenAPresetWasInTheFileTakesItUpAgain() throws Exception {
 		sync(FOV);
 		long untouched = ClientStateJournal.open(storage).head().seq();

@@ -140,6 +140,7 @@ class ChangeStackingPropertyTest {
 			return new Change("back to point " + point, player -> {
 				long seq = player.points().get(point).seq();
 				player.game.restore(seq);
+				assertTrue(player.isAt(seq), "going back to the same point again has nothing left to change");
 			});
 		}
 		if (pick == 8) {
@@ -220,6 +221,12 @@ class ChangeStackingPropertyTest {
 					.stream()
 					.filter(snapshot -> snapshot.kind() != Kind.LIVE)
 					.toList();
+		}
+
+		private boolean isAt(long seq) throws IOException {
+			return StateHistory.views(game.storage)
+					.stream()
+					.anyMatch(view -> view.snapshot().seq() == seq && view.restoreDiff().isEmpty());
 		}
 
 		private List<String> timeline() throws IOException {

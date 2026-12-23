@@ -92,6 +92,32 @@ class TimelineTest {
 		assertEquals(StateHistory.Restorability.CURRENT, points.get(1).view().restorability());
 	}
 
+	/** The point before the update never looked at the player's file, so it says nothing about it. */
+	@Test
+	void goingBackBeforeAPackTookOverThePlayersFileGivesItBack() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		client.write("config/own.txt", "mine");
+		var first = client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a")));
+		client.apply(
+				client.next(first, Map.of("config/pack.txt", "b", "config/own.txt", "theirs", "config/new.txt", "n")));
+		List<TimelinePoint> before = timeline(client);
+
+		TimelinePoint install = before.get(1);
+		assertEquals(Kind.INSTALL, install.event().kind());
+		for (long seq : List.of(install.event().seq(), install.view().snapshot().seq())) {
+			client.restore(before.get(0).view().snapshot().seq());
+			client.restore(seq);
+			assertEquals(Map.of("config/own.txt", "mine", "config/pack.txt", "a"), client.tree());
+			List<TimelinePoint> after = timeline(client);
+			assertEquals(events(before), events(after));
+			assertEquals(StateHistory.Restorability.CURRENT, after.get(1).view().restorability());
+		}
+	}
+
+	private static List<Long> events(List<TimelinePoint> points) {
+		return points.stream().map(point -> point.event().seq()).toList();
+	}
+
 	/** Playing on from an old point never forks or drops the timeline: the new point goes on top and says where it started. */
 	@Test
 	void playingOnAfterGoingBackKeepsEveryPoint() throws Exception {

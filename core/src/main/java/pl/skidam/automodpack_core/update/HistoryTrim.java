@@ -117,10 +117,12 @@ final class HistoryTrim {
 		return set;
 	}
 
-	/** Every snapshot of {@code keep}; one whose predecessor goes remembers the player's files its pack replaced before it. */
+	/** Every snapshot of {@code keep}; one whose predecessor goes remembers the player's files its pack replaced before it and what was recorded there. */
 	private static List<Snapshot> kept(ClientStorage storage, List<Snapshot> entries, Set<Snapshot> keep)
 			throws IOException {
 		List<Snapshot> kept = new ArrayList<>(keep.size());
+		RecordedFiles recorded = new RecordedFiles(entries);
+		int last = -1;
 		for (int index = 0; index < entries.size(); index++) {
 			Snapshot snapshot = entries.get(index);
 			if (!keep.contains(snapshot)) continue;
@@ -130,9 +132,10 @@ final class HistoryTrim {
 						.forEach(
 								(path, file) -> replaced
 										.put(path, new TrackedFile(Root.GAME_DIR, "", path, file.sha1(), file.size())));
-				snapshot = snapshot.replacing(replaced.values());
+				snapshot = snapshot.remembering(replaced.values(), recorded.firstRecordedBetween(last, index));
 			}
 			kept.add(snapshot);
+			last = index;
 		}
 		return List.copyOf(kept);
 	}

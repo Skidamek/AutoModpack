@@ -175,6 +175,8 @@ public class ClientStorageJsons {
 		public boolean modsFolder = false;
 		/** On a line whose predecessors are forgotten, the player's files its pack layer replaced in them. */
 		public List<InstanceTreeFields.FileFields> replaced = null;
+		/** On such a line, the game files they recorded first, and whether the player had each before any change made it. */
+		public Map<String, Boolean> recordedBefore = null;
 		/** What the packs had merged into config files, per pack and path; null when it is the same as on the line before. */
 		public Map<String, Map<String, MergeReceipt>> merges = null;
 	}

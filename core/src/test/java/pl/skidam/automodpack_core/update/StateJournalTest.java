@@ -1097,7 +1097,7 @@ class StateJournalTest {
 			migrated.add(
 					new Snapshot(
 							fields.seq, Kind.valueOf(fields.kind), fields.modpackId, fields.transactionId,
-							Instant.parse(fields.createdAt), tree, false, null, Map.of()));
+							Instant.parse(fields.createdAt), tree, false, null, Map.of(), Map.of()));
 		}
 		ClientStorage referenceStorage = TestDataRoot
 				.open(referenceRoot.resolve("game"), referenceRoot.resolve("data"));
