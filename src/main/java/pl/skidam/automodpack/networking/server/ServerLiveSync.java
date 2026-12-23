@@ -128,7 +128,7 @@ public final class ServerLiveSync {
 		}
 	}
 
-	private static Connection connectionOf(ServerPlayer player) {
+	static Connection connectionOf(ServerPlayer player) {
 		if (player == null || player.connection == null) return null;
 		return ((ServerConfigSyncReceiver) player.connection).automodpack$connection();
 	}

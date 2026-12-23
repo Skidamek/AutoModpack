@@ -1,6 +1,12 @@
 # Commands
 
-All commands start with `/automodpack`, and the short form `/amp` does the same thing, in the server console or in game. `/automodpack` alone shows the version and a short list of commands, and anyone can run it. Every other command needs operator level 3, the same level as `/ban`. Most commands run in the background, so the answer can take a moment, and results of publishes, reverts, and hosting changes are also shown to the other operators.
+All commands start with `/automodpack`, and the short form `/amp` does the same thing, in the server console or in game. Every command except `/automodpack` alone and `/automodpack update` needs operator level 3, the same level as `/ban`. Most commands run in the background, so the answer can take a moment, and results of publishes, reverts, and hosting changes are also shown to the other operators.
+
+## Server screen
+
+In game, `/automodpack` alone opens the server screen for operators who have AutoModpack installed. It shows what joining players get and who is downloading, and has buttons to publish an update with patch notes, go back to an older version, copy an invite, and stop, start, or restart hosting. Before you publish or go back, it lists the files that change.
+
+For everyone else, and in the console, `/automodpack` prints the version and a short list of commands.
 
 ## Publishing
 
@@ -66,4 +72,4 @@ Put an address with a port in quotes, like `"play.example.com:25566"`. Both `boo
 
 ## In single player and LAN
 
-In a single-player world, the commands work when cheats are on. To share a pack from a world, the **Modpack sharing** button on the **Open to LAN** screen (**World Options** since Minecraft 26.3) is easier, see [LAN worlds](hosting#lan-worlds).
+In your own world, `/automodpack` opens the same screen even with cheats off, and it also turns sharing on or off, see [LAN worlds](hosting#lan-worlds). The other commands need cheats.

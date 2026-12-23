@@ -750,6 +750,11 @@ public class VersionedScreen extends Screen {
 		return addScrollBodyAt(pageWidth(), topY, bottomY, lines, false);
 	}
 
+	/** Centered page lines, for a page whose body is a short status rather than text to read. */
+	protected final TextScrollWidget addCenteredBody(int topY, int bottomY, List<? extends Component> lines) {
+		return addScrollBodyAt(pageWidth(), topY, bottomY, lines, true);
+	}
+
 	private TextScrollWidget addScrollBodyAt(int width, int topY, int bottomY, List<? extends Component> lines, boolean center) {
 		// The window shrinks to a whole number of rows: a bottom between the line-grid points would cut the last
 		// visible row mid-glyph, which reads as overlapping lines once the body overflows and starts scrolling.

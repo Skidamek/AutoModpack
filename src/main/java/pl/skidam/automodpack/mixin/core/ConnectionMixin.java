@@ -16,6 +16,9 @@ public abstract class ConnectionMixin implements ModdedClientFlag {
 	private volatile Boolean automodpack$hasAutoModpack;
 
 	@Unique
+	private volatile byte automodpack$serverScreenVersion;
+
+	@Unique
 	private final AtomicBoolean automodpack$pendingConfigSync = new AtomicBoolean();
 
 	@Override
@@ -26,6 +29,16 @@ public abstract class ConnectionMixin implements ModdedClientFlag {
 	@Override
 	public void automodpack$setHasAutoModpack(boolean hasAutoModpack) {
 		automodpack$hasAutoModpack = hasAutoModpack;
+	}
+
+	@Override
+	public byte automodpack$serverScreenVersion() {
+		return automodpack$serverScreenVersion;
+	}
+
+	@Override
+	public void automodpack$setServerScreenVersion(byte version) {
+		automodpack$serverScreenVersion = version;
 	}
 
 	@Override

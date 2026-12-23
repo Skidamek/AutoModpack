@@ -10,10 +10,11 @@ from pathlib import Path
 from .. import atlas
 from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
+from ..hmc import offline_identity
 from . import rcon_generate, scenario, wait_for_tls_fingerprint
 from .characterize import _clean_up, _object_rel, _open_clean_up
 from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
-from .offline import _click_first, create_singleplayer_world
+from .offline import _click_first, create_singleplayer_world, host_content_token, open_server_screen, publish_from_screen, run_command, wait_until_in_world
 
 GROUPS = {
     "modpack": {"name": "Skyward SMP", "auto-exclude-server-side-mods": "METADATA"},
@@ -767,7 +768,7 @@ def atlas_version_switch(case: TestCase) -> None:
             atlas.collect(client.game_dir, case.target.id)
 
 
-@scenario("atlas-world", description="Atlas: LAN screen with the Modpack sharing button and the hosting screen in a singleplayer world", groups=("atlas",))
+@scenario("atlas-world", description="Atlas: LAN screen with the Modpack sharing button and the server screen in a singleplayer world", groups=("atlas",))
 def atlas_world(case: TestCase) -> None:
     client = case.client("default")
     client.write_game_file("automodpack/host-modpack/main/config/atlas.txt", b"published by the atlas\n")
@@ -778,23 +779,110 @@ def atlas_world(case: TestCase) -> None:
             bridge.wait_screen("TitleScreen")
             create_singleplayer_world(bridge)
 
-        with case.step("capture the LAN and hosting screens"):
+        with case.step("capture the LAN and server screens"):
             bridge.pause()
             _click_first(bridge, ("Open to LAN", "Multiplayer Options", "World Options"))
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Modpack sharing")) or None, desc="Modpack sharing button")
             _shoot(bridge, "lan-screen", clean=False)
             bridge.click(Selector(role="button", text="Modpack sharing"))
-            bridge.wait_screen("HostingScreen")
-            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
-            _shoot(bridge, "hosting")
+            bridge.wait_screen("ServerScreen")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) or None, timeout=60.0, desc="the world's pack")
+            _shoot(bridge, "server-world")
             bridge.click(Selector(role="button", key="automodpack.management.shareOn", enabled=True))
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.management.shareOff", enabled=True)) or None, timeout=60.0, desc="sharing the generated pack is off")
-            _shoot(bridge, "hosting-off")
+            _shoot(bridge, "server-world-off")
             bridge.click(Selector(role="button", key="automodpack.management.shareOff", enabled=True))
-            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="sharing the generated pack is back on")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) or None, timeout=60.0, desc="sharing the generated pack is back on")
+            client.write_game_file("automodpack/host-modpack/main/config/atlas.txt", b"changed by the atlas\n")
+            publish_from_screen(bridge, client.game_dir, notes="Changed from the atlas", capture=lambda screen: _shoot(bridge, f"server-world-{screen}"))
+
+        with case.step("the owner opens the same screen with the command, without cheats"):
+            bridge.key(256)
+            _leave_to_world(bridge)
+            open_server_screen(bridge)
+            _shoot(bridge, "server-world-command")
     finally:
         atlas.collect(client.game_dir, case.target.id)
         client.stop(force=True)
+
+
+def _leave_to_world(bridge: BridgeClient) -> None:
+    """Closes whatever screens are open over the world; opening to LAN closes them by itself on some versions."""
+    deadline = time.monotonic() + 30.0
+    while bridge.state().get("screenName") is not None:
+        assert time.monotonic() < deadline, f"still on {bridge.state().get('screenName')}"
+        bridge.key(256)
+        time.sleep(0.5)
+
+
+@scenario("atlas-server", description="Atlas: an operator runs a dedicated server's pack from the server screen: publish, history, revert, stop, start, and nothing after losing op", groups=("atlas",))
+def atlas_server(case: TestCase) -> None:
+    _stage_pack(case)
+    client = None
+    try:
+        with case.step("install the pack and join as a plain player"):
+            client, bridge, fp = _boot_with_server(case)
+            _install(case, bridge, fp)
+            client.stop(force=False)
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            _join(case, bridge, fp)
+            wait_until_in_world(bridge)
+
+        server_dir = case.server.server_dir
+        player, _ = offline_identity(client.name)
+        with case.step("without operator rights the command answers in chat"):
+            seen = len(client.game_log())
+            run_command(bridge, "/automodpack")
+            bridge.wait_until(lambda s: "[CHAT] AutoModpack" in client.game_log()[seen:] or None, timeout=20.0, use_gui=False, desc="the chat answer")
+            assert bridge.state().get("screenName") is None, "a plain player must not get the server screen"
+
+        with case.step("an operator gets the screen, publishes and goes back to the first version"):
+            assert case.server.rcon(f"op {player}").returncode == 0
+            open_server_screen(bridge)
+            _shoot(bridge, "server")
+            first = host_content_token(server_dir)
+            _stage_group_file(server_dir, GROUP_IDS[0], "changed from the atlas\n")
+            publish_from_screen(bridge, server_dir, notes="Changed from the atlas", capture=lambda screen: _shoot(bridge, f"server-{screen}"))
+            _shoot(bridge, "server-published")
+            bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True))
+            bridge.wait_screen("ServerHistoryScreen")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="other", text="#1 ")) or None, timeout=30.0, desc="the published versions")
+            _shoot(bridge, "server-history")
+            bridge.click(Selector(role="other", text="#1 "))
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "server-history-entry")
+            bridge.click(Selector(role="button", key="automodpack.history.restore", enabled=True))
+            bridge.wait_screen("ServerPublishScreen")
+            use = Selector(role="button", key="automodpack.history.restore", enabled=True)
+            bridge.wait_until(lambda g: select_elements(g, use) or None, timeout=60.0, desc="what going back changes")
+            _shoot(bridge, "server-revert")
+            bridge.click(use)
+            bridge.wait_screen("ServerScreen")
+            bridge.wait_until(lambda s: host_content_token(server_dir) == first or None, timeout=120.0, use_gui=False, desc="the first version is current again")
+
+        with case.step("stop and start hosting"):
+            bridge.click(Selector(role="button", key="automodpack.server.stop", enabled=True), timeout=30.0)
+            start = Selector(role="button", key="automodpack.server.start", enabled=True)
+            bridge.wait_until(lambda g: select_elements(g, start) or None, timeout=60.0, desc="hosting stopped")
+            _shoot(bridge, "server-stopped")
+            bridge.click(start)
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.stop", enabled=True)) or None, timeout=60.0, desc="hosting started")
+
+        with case.step("losing operator rights with the publish dialog open changes nothing"):
+            _stage_group_file(server_dir, GROUP_IDS[0], "must not be published\n")
+            bridge.click(Selector(role="button", key="automodpack.server.publish", enabled=True))
+            confirm = Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)
+            bridge.wait_until(lambda g: select_elements(g, confirm) or None, timeout=60.0, desc="the preview of the next version")
+            assert case.server.rcon(f"deop {player}").returncode == 0
+            bridge.click(confirm)
+            bridge.wait_until(lambda g: select_elements(g, Selector(text="You can no longer manage this server.")) or None, timeout=30.0, desc="the refusal")
+            _shoot(bridge, "server-denied")
+            assert host_content_token(server_dir) == first, "a player without operator rights published a version"
+    finally:
+        if client is not None:
+            atlas.collect(client.game_dir, case.target.id)
+            client.stop(force=True)
 
 
 def _share_installed(case: TestCase, host) -> BridgeClient:
@@ -817,10 +905,10 @@ def _share_installed(case: TestCase, host) -> BridgeClient:
         bridge.pause()
         _click_first(bridge, ("Open to LAN", "World Options"))
         bridge.click(Selector(role="button", text="Modpack sharing"))
-        bridge.wait_screen("HostingScreen")
+        bridge.wait_screen("ServerScreen")
         share = Selector(role="button", key="automodpack.management.shareOff", enabled=True)
         bridge.wait_until(lambda g: select_elements(g, share) or None, timeout=60.0, desc="an installed pack starts unshared")
-        _shoot(bridge, "sharing-installed-off")
+        _shoot(bridge, "server-installed-off")
         bridge.click(share)
         bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.management.shareOn", enabled=True)) or None, timeout=60.0, desc="sharing is switched on")
     return bridge
@@ -843,13 +931,10 @@ def atlas_share_installed(case: TestCase) -> None:
             bridge.click(lan)
             if lan is switch:
                 bridge.click(Selector(role="button", text="Apply Changes", enabled=True))
-            time.sleep(1.0)
-            bridge.pause()
-            _click_first(bridge, ("World Options", "Open to LAN"))
-            bridge.click(Selector(role="button", text="Modpack sharing"))
-            bridge.wait_screen("HostingScreen")
-            bridge.click(Selector(role="button", key="automodpack.hosting.copyInvite", enabled=True), timeout=60.0)
-            _shoot(bridge, "sharing-installed-on")
+            _leave_to_world(bridge)
+            open_server_screen(bridge)
+            bridge.click(Selector(role="button", key="automodpack.server.copyInvite", enabled=True), timeout=60.0)
+            _shoot(bridge, "server-installed-on")
             invite = bridge.clipboard()
             assert "#amp2=" in invite and ":" in invite, f"the invite must hold the address and fingerprint: {invite!r}"
 

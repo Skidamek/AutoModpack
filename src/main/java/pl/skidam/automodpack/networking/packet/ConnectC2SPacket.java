@@ -29,6 +29,7 @@ import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.ReLauncher;
 import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.host.ServerScreenJsons;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
@@ -426,8 +427,10 @@ public class ConnectC2SPacket {
 	}
 
 	private static FriendlyByteBuf buildResponse(JoinOutcome result) {
-		FriendlyByteBuf response = new FriendlyByteBuf(Unpooled.buffer(1));
+		FriendlyByteBuf response = new FriendlyByteBuf(Unpooled.buffer(2));
 		response.writeByte(result.code());
+		// Servers from before the Server screen read only the first byte.
+		response.writeByte(ServerScreenJsons.VERSION);
 		return response;
 	}
 

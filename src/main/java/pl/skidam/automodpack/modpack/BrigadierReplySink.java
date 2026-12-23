@@ -5,8 +5,6 @@ import java.util.List;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.mojang.brigadier.context.CommandContext;
-
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.ClickEvent;
@@ -20,20 +18,20 @@ import pl.skidam.automodpack_core.host.ReplySink;
 final class BrigadierReplySink implements ReplySink {
 	private static final Logger LOGGER = LogManager.getLogger(BrigadierReplySink.class);
 
-	private final CommandContext<CommandSourceStack> context;
+	private final CommandSourceStack source;
 
-	BrigadierReplySink(CommandContext<CommandSourceStack> context) {
-		this.context = context;
+	BrigadierReplySink(CommandSourceStack source) {
+		this.source = source;
 	}
 
 	@Override
 	public void send(List<Segment> message, boolean broadcast) {
-		sendOnServerThread(context, () -> {
+		sendOnServerThread(source, () -> {
 			MutableComponent rendered = render(message);
 			/*? if >=1.20 {*/
-			context.getSource().sendSuccess(() -> rendered, broadcast);
+			source.sendSuccess(() -> rendered, broadcast);
 			/*?} else {*/
-			/*context.getSource().sendSuccess(rendered, broadcast);
+			/*source.sendSuccess(rendered, broadcast);
 			*//*?}*/
 		});
 	}
@@ -86,7 +84,7 @@ final class BrigadierReplySink implements ReplySink {
 	}
 
 	/** Command feedback belongs on the server thread; broadcasting from a worker races the player list. */
-	private static void sendOnServerThread(CommandContext<CommandSourceStack> context, Runnable feedback) {
+	private static void sendOnServerThread(CommandSourceStack source, Runnable feedback) {
 		Runnable safeFeedback = () -> {
 			try {
 				feedback.run();
@@ -94,7 +92,7 @@ final class BrigadierReplySink implements ReplySink {
 				LOGGER.error("Failed to send AutoModpack command feedback", e);
 			}
 		};
-		var server = context.getSource().getServer();
+		var server = source.getServer();
 		if (server.isSameThread()) {
 			safeFeedback.run();
 			return;

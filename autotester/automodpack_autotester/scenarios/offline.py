@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 from ..bridge import BridgeError, Selector, select_elements
 from ..harness import TestCase
@@ -51,9 +52,10 @@ HOSTING_UI_FILE = "automodpack/host-modpack/main/config/hosting-ui.txt"
 HOST_JOURNAL = "automodpack/server/journal.jsonl"
 
 
-def _host_content_token(client) -> str:
-    """The content token of the newest generation this instance hosts; the screen draws its outcome line outside any widget."""
-    lines = (client.read_game_file(HOST_JOURNAL) or "").splitlines()
+def host_content_token(game_dir: Path) -> str:
+    """The content token of the newest generation hosted from `game_dir`; the screen draws its outcome line outside any widget."""
+    journal = game_dir / HOST_JOURNAL
+    lines = journal.read_text(encoding="utf-8").splitlines() if journal.is_file() else []
     return str(json.loads(lines[-1]).get("contentToken") or "") if lines else ""
 
 
@@ -66,6 +68,39 @@ def _click_first(bridge, labels: tuple[str, ...], *, timeout: float = 30.0) -> s
     )
     bridge.click(Selector(role="button", text=found, enabled=True))
     return found
+
+
+def run_command(bridge, command: str) -> None:
+    """Runs a chat command the way a player does; the screen it may open can replace the chat at once."""
+    bridge.open_chat(command)
+    chat = bridge.wait_until(lambda s: s.get("screenName"), timeout=15.0, use_gui=False, desc="open chat screen")
+    bridge.key(257)
+    bridge.wait_until(lambda s: s.get("screenName") != chat, timeout=15.0, use_gui=False, desc=f"submit {command}")
+
+
+def open_server_screen(bridge) -> None:
+    run_command(bridge, "/automodpack")
+    bridge.wait_screen("ServerScreen", timeout=30.0)
+    bridge.wait_until(lambda g: not select_elements(g, Selector(text="Loading...")), timeout=60.0, desc="the server's state")
+
+
+def publish_from_screen(bridge, game_dir: Path, *, notes: str = "", capture=lambda screen: None) -> None:
+    """Publishes from the open Server screen and waits until the journal has the new version."""
+    before = host_content_token(game_dir)
+    bridge.click(Selector(role="button", key="automodpack.server.publish", enabled=True), timeout=60.0)
+    bridge.wait_screen("ServerPublishScreen")
+    confirm = Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)
+    bridge.wait_until(lambda g: select_elements(g, confirm) or None, timeout=120.0, desc="the preview of the next version")
+    if notes:
+        bridge.type_text(Selector(role="textfield"), notes)
+    capture("publish")
+    bridge.click(confirm)
+    bridge.wait_screen("ServerScreen")
+    bridge.wait_until(
+        lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) and host_content_token(game_dir) not in ("", before) or None,
+        timeout=180.0,
+        desc="the new version is published",
+    )
 
 
 def wait_until_in_world(bridge, *, timeout: float = 240.0) -> None:
@@ -100,7 +135,7 @@ def create_singleplayer_world(bridge) -> None:
     wait_until_in_world(bridge)
 
 
-@scenario("hosting-ui", description="Open a singleplayer world, then the LAN screen's Hosting button and the hosting screen, with screenshots", groups=("offline", "ui"))
+@scenario("hosting-ui", description="Open a singleplayer world, then the LAN screen's Modpack sharing button, and publish from the server screen, with screenshots", groups=("offline", "ui"))
 def hosting_ui(case: TestCase) -> None:
     client = case.client("default")
     client.write_game_file(HOSTING_UI_FILE, b"published by the hosting-ui scenario\n")
@@ -119,23 +154,17 @@ def hosting_ui(case: TestCase) -> None:
         bridge.screenshot("lan_screen")
         bridge.assert_layout_clean()
 
-    with case.step("open the hosting screen and generate"):
+    with case.step("open the server screen and publish a change"):
         bridge.click(Selector(role="button", text="Modpack sharing"))
-        bridge.wait_screen("HostingScreen")
-        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
-        bridge.screenshot("hosting_screen")
+        bridge.wait_screen("ServerScreen")
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) or None, timeout=60.0, desc="the world's pack")
+        bridge.screenshot("server_screen")
         bridge.assert_layout_clean()
-        before = _host_content_token(client)
-        if not before:
+        if not host_content_token(client.game_dir):
             raise AssertionError("opening the world must generate the seeded pack")
         client.write_game_file(HOSTING_UI_FILE, b"changed by the hosting-ui scenario\n")
-        bridge.click(Selector(role="button", text="Generate", enabled=True))
-        bridge.wait_until(
-            lambda g: g if select_elements(g, Selector(role="button", text="Generate", enabled=True)) and _host_content_token(client) not in ("", before) else None,
-            timeout=180.0,
-            desc="Generate in a running world publishes a new content token",
-        )
-        bridge.screenshot("hosting_generated")
+        publish_from_screen(bridge, client.game_dir)
+        bridge.screenshot("server_published")
         bridge.assert_layout_clean()
 
     with case.step("quit cleanly"):

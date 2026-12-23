@@ -20,7 +20,6 @@ import pl.skidam.automodpack_core.export.LauncherPacks;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
-import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
@@ -41,7 +40,9 @@ public final class HostCommands {
 	private static final int FAILURE = 0;
 
 	/** Newest journal entries the operator-facing history command prints; the journal file itself is the authority beyond this window. */
-	private static final int HISTORY_TAIL_LIMIT = 100;
+	static final int HISTORY_TAIL_LIMIT = 100;
+
+	static final String NOT_RUNNING = "The modpack host is not running";
 
 	private final Path gameDirectory;
 	private final HostPresenter presenter;
@@ -74,35 +75,6 @@ public final class HostCommands {
 	public HostCommands(ReplySink sink, Runnable roleSync, Function<String, String> quoting, HostPinServices pins,
 			Executor async, OnlineNotifier online) {
 		this(GameDirectory.current(), sink, roleSync, quoting, pins, async, online);
-	}
-
-	public record Generated(String modpackId, String name, String contentToken) {}
-
-	public record Overview(
-			HostSource source,
-			Optional<Generated> generated,
-			List<JournalEntry> history,
-			String signingFingerprint) {}
-
-	public enum OutcomeKind {
-		PUBLISHED, NO_CHANGES, PREVIEW, NOTHING, REFUSED
-	}
-
-	public record Outcome(OutcomeKind kind, String contentToken, int files, String detail) {
-		static Outcome refused(String detail) {
-			return new Outcome(OutcomeKind.REFUSED, null, 0, detail);
-		}
-	}
-
-	/** What the menu reads; it opens the same files the command layer does, so it runs on the caller's background thread. */
-	public static Overview readOverview(Path gameDirectory) throws IOException {
-		return HostPresenter.readOverview(gameDirectory, Hosting.serverOrNull(), Hosting.roleOrNull());
-	}
-
-	/** Generates or previews like the world start would, under the same host role, so the menu can never do what a world may not. */
-	public static Outcome generateForScreen(boolean preview) {
-		HostRole role = Hosting.roleOrNull();
-		return HostPresenter.generateOutcome(preview, role, role == null ? null : Hosting.executor());
 	}
 
 	public int about() {
@@ -266,55 +238,74 @@ public final class HostCommands {
 	}
 
 	public int hostStart() {
-		async("Host start", () -> {
-			// Re-reading the host role opens files, so it runs here rather than on the server thread.
-			roleSync.run();
-			if (refusedHostStart()) return;
-			if (Hosting.server().isRunning()) { presenter.error("Modpack hosting is already running!"); return; }
-			if (!rebound()) return;
-			presenter.line("Starting modpack hosting...", ReplySink.Tone.YELLOW, true);
-			Hosting.server().start();
-			reportHostStart("started");
-		});
+		async("Host start", this::startHost);
 		return SUCCESS;
 	}
 
 	public int hostStop() {
-		async("Host stop", () -> {
-			boolean wasRunning = Hosting.server().isRunning();
-			if (wasRunning) presenter.line("Stopping modpack hosting...", ReplySink.Tone.RED, true);
-			presenter.hostStopResult(wasRunning, Hosting.server().stop());
-		});
+		async("Host stop", this::stopHost);
 		return SUCCESS;
 	}
 
 	public int hostRestart() {
-		async("Host restart", () -> {
-			roleSync.run();
-			if (refusedHostStart() || !rebound()) return;
-			presenter.line("Restarting modpack hosting...", ReplySink.Tone.YELLOW, true);
-			if (!Hosting.server().stop()) {
-				presenter.line("Couldn't restart server!", ReplySink.Tone.RED, true);
-				return;
-			}
-			Hosting.server().start();
-			reportHostStart("restarted");
-		});
+		async("Host restart", this::restartHost);
 		return SUCCESS;
 	}
 
+	/** Starts the host on the calling worker; says why it did not, or empty when it runs. */
+	Optional<String> startHost() {
+		// Re-reading the host role opens files, so it runs here rather than on the server thread.
+		roleSync.run();
+		Optional<String> refusal = hostStartRefusal();
+		if (refusal.isPresent()) return refusal;
+		if (Hosting.server().isRunning()) {
+			presenter.error("Modpack hosting is already running!");
+			return Optional.empty();
+		}
+		refusal = rebind();
+		if (refusal.isPresent()) return refusal;
+		presenter.line("Starting modpack hosting...", ReplySink.Tone.YELLOW, true);
+		Hosting.server().start();
+		return reportHostStart("started");
+	}
+
+	/** Stops the host on the calling worker; says why it did not, or empty when it is down. */
+	Optional<String> stopHost() {
+		boolean wasRunning = Hosting.server().isRunning();
+		if (wasRunning) presenter.line("Stopping modpack hosting...", ReplySink.Tone.RED, true);
+		boolean stopped = Hosting.server().stop();
+		presenter.hostStopResult(wasRunning, stopped);
+		return stopped ? Optional.empty() : Optional.of("Couldn't stop server!");
+	}
+
+	/** Restarts the host on the calling worker; says why it did not, or empty when it runs. */
+	Optional<String> restartHost() {
+		roleSync.run();
+		Optional<String> refusal = hostStartRefusal();
+		if (refusal.isEmpty()) refusal = rebind();
+		if (refusal.isPresent()) return refusal;
+		presenter.line("Restarting modpack hosting...", ReplySink.Tone.YELLOW, true);
+		if (!Hosting.server().stop()) {
+			presenter.line("Couldn't restart server!", ReplySink.Tone.RED, true);
+			return Optional.of("Couldn't restart server!");
+		}
+		Hosting.server().start();
+		return reportHostStart("restarted");
+	}
+
 	/** A host start with nothing bound would serve an empty map, so the role's absence answers instead. */
-	private boolean refusedHostStart() {
+	private Optional<String> hostStartRefusal() {
 		var role = Hosting.roleOrNull();
 		var absence = role == null ? null : role.absence();
-		if (role != null && absence == null) return false;
-		presenter.failure(absence == null ? "The modpack host is not running" : absence.detail(), false);
-		return true;
+		if (role != null && absence == null) return Optional.empty();
+		String reason = absence == null ? NOT_RUNNING : absence.detail();
+		presenter.failure(reason, false);
+		return Optional.of(reason);
 	}
 
 	/** Applies the current config to the hosted generation; a refusal is reported and leaves the host as it was. */
-	private boolean rebound() {
-		if (!(Hosting.role().source() instanceof HostSource.Generated)) return true;
+	private Optional<String> rebind() {
+		if (!(Hosting.role().source() instanceof HostSource.Generated)) return Optional.empty();
 		try {
 			int withheld = Hosting.executor().rebind();
 			if (withheld > 0) {
@@ -322,18 +313,19 @@ public final class HostCommands {
 						withheld + " files stay off this host until Modrinth and CurseForge can be reached to check them.",
 						ReplySink.Tone.YELLOW, false);
 			}
-			return true;
+			return Optional.empty();
 		} catch (IOException e) {
 			LOGGER.error("Could not apply the server config to the hosted modpack", e);
 			presenter.failure(Throwables.detail(e), false);
-			return false;
+			return Optional.of(Throwables.detail(e));
 		}
 	}
 
-	private void reportHostStart(String action) {
+	private Optional<String> reportHostStart(String action) {
 		var config = ServerConfigStore.current();
-		presenter.hostStartOutcome(
-				action, Hosting.server().isRunning(), config.modpackHost, config.connectionMode, config.bindPort);
+		boolean running = Hosting.server().isRunning();
+		presenter.hostStartOutcome(action, running, config.modpackHost, config.connectionMode, config.bindPort);
+		return running ? Optional.empty() : Optional.of("Couldn't start server!");
 	}
 
 	public int activity() {
@@ -379,31 +371,50 @@ public final class HostCommands {
 	private int runGeneration(boolean preview, boolean guarded, String expectedToken, String notes, Notice notice) {
 		if (refusedGeneration()) return FAILURE;
 		async(preview ? "Modpack preview" : "Modpack generation", () -> {
-			presenter.generationStarting(preview);
-			long start = System.currentTimeMillis();
-			if (preview) presenter.preview(start, Hosting.executor().preview(notes));
-			else {
-				ModpackExecutor.PublishResult result = guarded
-						? Hosting.executor().publishIfContent(expectedToken, notes)
-						: Hosting.executor().publish(notes);
-				presenter.publication(start, result);
-				// A forced publish that changed nothing still asks the clients that are behind to catch up.
-				if (result instanceof ModpackExecutor.Published published && published.hostingSwapFailure() == null) {
-					tellOnline(notice, published.current().contentToken());
-				} else
-					if (notice == Notice.FORCE && result instanceof ModpackExecutor.NoChanges unchanged
-							&& unchanged.hostingSwapFailure() == null) {
-								tellOnline(notice, unchanged.current().contentToken());
-							}
+			if (!preview) {
+				publish(guarded, expectedToken, notes, notice);
+				return;
 			}
+			presenter.generationStarting(true);
+			long start = System.currentTimeMillis();
+			presenter.preview(start, Hosting.executor().preview(notes));
 		});
 		return SUCCESS;
 	}
 
-	/** Generation commands act on this world's own generation, which a session hosting something else must not touch. */
+	/** Publishes on the calling worker and tells the operators and the online players; the caller already asked {@link #generationRefusal}. */
+	ModpackExecutor.PublishResult publish(boolean guarded, String expectedToken, String notes, Notice notice) {
+		presenter.generationStarting(false);
+		long start = System.currentTimeMillis();
+		boolean hadNothingToServe = Hosting.role().absence() != null;
+		ModpackExecutor.PublishResult result = guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
+				: Hosting.executor().publish(notes);
+		presenter.publication(start, result);
+		// A forced publish that changed nothing still asks the clients that are behind to catch up.
+		if (result instanceof ModpackExecutor.Published published && published.hostingSwapFailure() == null) {
+			// A start with nothing to serve left the host down, and joining players need it now.
+			if (hadNothingToServe && !Hosting.server().isRunning()
+					&& Hosting.server().endpointOwner() == NettyServer.EndpointOwner.BUILT_IN) {
+				Hosting.server().start();
+				reportHostStart("started");
+			}
+			tellOnline(notice, published.current().contentToken());
+		} else
+			if (notice == Notice.FORCE && result instanceof ModpackExecutor.NoChanges unchanged
+					&& unchanged.hostingSwapFailure() == null) {
+						tellOnline(notice, unchanged.current().contentToken());
+					}
+		return result;
+	}
+
+	/** Why this session may not generate: a session hosting something else must not touch this world's own generation. */
+	static Optional<String> generationRefusal() {
+		HostRole role = Hosting.roleOrNull();
+		return role == null ? Optional.of(NOT_RUNNING) : role.generationRefusal();
+	}
+
 	private boolean refusedGeneration() {
-		Optional<String> refusal = Hosting.roleOrNull() == null ? Optional.of("The modpack host is not running")
-				: Hosting.role().generationRefusal();
+		Optional<String> refusal = generationRefusal();
 		refusal.ifPresent(reason -> presenter.failure(reason, false));
 		return refusal.isPresent();
 	}
@@ -429,19 +440,24 @@ public final class HostCommands {
 		if (refusedGeneration()) return FAILURE;
 		long targetSeq = parseSeq(seq);
 		if (targetSeq < 1) return FAILURE;
-		async("Modpack revert", () -> {
-			if (!resolveAndReportRevertTarget(targetSeq)) return;
-			long start = System.currentTimeMillis();
-			presenter.revertStarting(targetSeq);
-			ModpackExecutor.RevertResult result = Hosting.executor().revert(targetSeq, notes);
-			if (result instanceof ModpackExecutor.Reverted reverted) {
-				presenter.reverted(start, reverted);
-				if (reverted.hostingSwapFailure() == null) tellOnline(notice, reverted.current().contentToken());
-			} else if (result instanceof ModpackExecutor.Rejected rejected) {
-				presenter.failure(rejected.detail(), true);
-			}
-		});
+		async(
+				"Modpack revert",
+				() -> { if (resolveAndReportRevertTarget(targetSeq)) revertTo(targetSeq, notes, notice); });
 		return SUCCESS;
+	}
+
+	/** Goes back to a version on the calling worker and tells the operators and the online players. */
+	ModpackExecutor.RevertResult revertTo(long targetSeq, String notes, Notice notice) {
+		long start = System.currentTimeMillis();
+		presenter.revertStarting(targetSeq);
+		ModpackExecutor.RevertResult result = Hosting.executor().revert(targetSeq, notes);
+		if (result instanceof ModpackExecutor.Reverted reverted) {
+			presenter.reverted(start, reverted);
+			if (reverted.hostingSwapFailure() == null) tellOnline(notice, reverted.current().contentToken());
+		} else if (result instanceof ModpackExecutor.Rejected rejected) {
+			presenter.failure(rejected.detail(), true);
+		}
+		return result;
 	}
 
 	/** The journal sequence argument; feedback for a malformed value is sent here and 0 is returned. */

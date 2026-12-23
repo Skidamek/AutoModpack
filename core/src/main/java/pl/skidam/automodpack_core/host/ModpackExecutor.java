@@ -32,7 +32,9 @@ import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.GenerationDiff;
+import pl.skidam.automodpack_core.change.PlatformReferences;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
@@ -87,6 +89,9 @@ public class ModpackExecutor {
 
 	private final ThreadPoolExecutor creationExecutor;
 	private final OperationLocks locks = new OperationLocks();
+	/** The refusal of a guarded publish whose content changed after its preview. */
+	static final String GUARD_MISMATCH = "Fresh candidate content does not match the requested guard";
+
 	private final Path serverRoot;
 	private final Path groupRoot;
 	private final Path generationRoot;
@@ -348,6 +353,11 @@ public class ModpackExecutor {
 		return platformSourceLookup;
 	}
 
+	/** The changes with the Modrinth and CurseForge pages this host already knows. */
+	ChangeSet withKnownPages(ChangeSet changes) {
+		return PlatformReferences.withCachedReferences(changes, Identity.of(dataLayout.root()).platforms);
+	}
+
 	public GenerationStore.StorageReport storageReport() throws IOException {
 		return generationStore.measureStorage();
 	}
@@ -442,8 +452,7 @@ public class ModpackExecutor {
 						current, candidate, token, diff, checkGroups(candidate, serverConfig), Optional.empty());
 				logProblems(candidateState.boot());
 				if (expectedGuardToken != null && !expectedGuardToken.equals(candidateState.guardToken())) {
-					return new Rejected(
-							new Refusal("Fresh candidate content does not match the requested guard", null));
+					return new Rejected(new Refusal(GUARD_MISMATCH, null));
 				}
 
 				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);

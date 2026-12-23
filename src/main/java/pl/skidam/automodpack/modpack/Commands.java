@@ -22,6 +22,7 @@ import net.minecraft.util.Util;
 
 import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack.networking.server.ServerLiveSync;
+import pl.skidam.automodpack.networking.server.ServerScreens;
 import pl.skidam.automodpack_core.host.HostCommands;
 import pl.skidam.automodpack_core.host.ReplySink;
 
@@ -91,7 +92,7 @@ public class Commands {
 				.redirect(registeredGenerate);
 		var automodpackNode = dispatcher.register(
 				literal("automodpack")
-						.executes(context -> host(context).about())
+						.executes(Commands::openScreen)
 						.then(registeredGenerate)
 						.then(genAliasNode)
 						.then(literal("update").executes(Commands::playerUpdate))
@@ -148,7 +149,7 @@ public class Commands {
 
 		dispatcher.register(
 				literal("amp")
-						.executes(context -> host(context).about())
+						.executes(Commands::openScreen)
 						.redirect(automodpackNode));
 	}
 
@@ -165,11 +166,11 @@ public class Commands {
 	/** The chat line's Update button: a forced notice to this player alone, so its client takes the update stage now. */
 	private static int playerUpdate(CommandContext<CommandSourceStack> context) {
 		if (!(context.getSource().getEntity() instanceof ServerPlayer player)) {
-			new BrigadierReplySink(context).line("Only players can run /automodpack update.", ReplySink.Tone.YELLOW, false);
+			new BrigadierReplySink(context.getSource()).line("Only players can run /automodpack update.", ReplySink.Tone.YELLOW, false);
 			return 0;
 		}
 		if (ServerLiveSync.notifyPlayers(List.of(player), ServerLiveSync.currentContentToken(), true) == 0) {
-			new BrigadierReplySink(context).line("Your game has no AutoModpack connected to this server.", ReplySink.Tone.YELLOW, false);
+			new BrigadierReplySink(context.getSource()).line("Your game has no AutoModpack connected to this server.", ReplySink.Tone.YELLOW, false);
 			return 0;
 		}
 		return 1;
@@ -197,11 +198,35 @@ public class Commands {
 				.executes(context -> publish.run(context, arg(context, "notes"), notice)));
 	}
 
+	/** Operators, and in a singleplayer or LAN world its owner, whose host it is even with cheats off. */
+	public static boolean mayManage(ServerPlayer player) {
+		return OPERATOR.test(player.createCommandSourceStack()) || GameHelpers.ownsWorld(player);
+	}
+
+	/** The Server screen for a player who may manage this server with a client that has it, else the command list. */
+	private static int openScreen(CommandContext<CommandSourceStack> context) {
+		if (context.getSource().getEntity() instanceof ServerPlayer player && ServerScreens.open(player)) return 1;
+		return host(context).about();
+	}
+
 	private static HostCommands host(CommandContext<CommandSourceStack> context) {
+		return host(context.getSource(), new BrigadierReplySink(context.getSource()));
+	}
+
+	/** The host commands as {@code player} runs them from the Server screen: chat gets only what every operator gets. */
+	public static HostCommands forScreen(ServerPlayer player) {
+		CommandSourceStack source = player.createCommandSourceStack();
+		ReplySink chat = new BrigadierReplySink(source);
+		return host(source, (message, broadcast) -> {
+			if (broadcast) chat.send(message, true);
+		});
+	}
+
+	private static HostCommands host(CommandSourceStack source, ReplySink sink) {
 		return new HostCommands(
-				new BrigadierReplySink(context), Common::syncClientHostRole, Commands::commandArgument,
+				sink, Common::syncClientHostRole, Commands::commandArgument,
 				CommandHostServices.INSTANCE, Util.backgroundExecutor(),
-				(token, force) -> ServerLiveSync.onPublished(context.getSource().getServer(), token, force));
+				(token, force) -> ServerLiveSync.onPublished(source.getServer(), token, force));
 	}
 
 	private static String arg(CommandContext<CommandSourceStack> context, String name) {

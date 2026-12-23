@@ -251,6 +251,10 @@ public class ConnectS2CPacket {
 
 			// The client ends every join it does not take itself, with its own screen; only the requireAutoModpack and loader gates kick here.
 			JoinOutcome outcome = JoinOutcome.fromCode(buf.readByte());
+			if (buf.isReadable()) {
+				((ModdedClientFlag) ((ServerLoginNetworkHandlerAccessor) handler).getConnection())
+						.automodpack$setServerScreenVersion(buf.readByte());
+			}
 			Component reason = evaluateOutcome(playerName, outcome);
 			if (reason != null) disconnect(handler, reason);
 		} catch (Exception e) {

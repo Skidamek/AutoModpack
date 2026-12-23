@@ -172,6 +172,16 @@ public class GameHelpers {
 		*//*?}*/
 	}
 
+	/** Whether the player is the one whose singleplayer or LAN world this is. */
+	public static boolean ownsWorld(ServerPlayer player) {
+		MinecraftServer server = player.createCommandSourceStack().getServer();
+		/*? if >= 1.21.9 {*/
+		return server.isSingleplayerOwner(player.nameAndId());
+		/*?} else {*/
+		/*return server.isSingleplayerOwner(player.getGameProfile());
+		*//*?}*/
+	}
+
 	/** Sends the post-join chat nag: the bold nag message plus the clickable download row. */
 	public static void sendNag(ServerPlayer player, ServerConfigJsons.ServerConfigFieldsV3 config) {
 		Component nagText = VersionedText.literal(config.nagMessage).withStyle(style -> style.withBold(true));

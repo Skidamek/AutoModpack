@@ -15,7 +15,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -24,112 +23,26 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import com.google.gson.JsonObject;
 
-import io.netty.channel.ChannelFuture;
-
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
-import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.config.TomlConfigs;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.VersionRules;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
-import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.DnsPinResolver;
-import pl.skidam.automodpack_core.protocol.ServerAddressPin;
-import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 
 /** Host command wording and side effects: generation, host start refusal, pins and bootstrap round trips, and group import. */
-class HostCommandsTest {
-	private static final String SECRET = Secrets.generateSecret().secret();
-
-	@TempDir
-	Path gameDirectory;
-
-	private final RecordingSink sink = new RecordingSink();
-	private final HostPinServices pins = new HostPinServices() {
-		@Override
-		public String provisioningSecret(Path gameDirectory) {
-			return SECRET;
-		}
-
-		@Override
-		public String pinnedAddress(String address, String signingFingerprint) {
-			return ServerAddressPin.formatSigning(address, signingFingerprint);
-		}
-
-		@Override
-		public String dnsRecord(String hostname, String signingFingerprint) {
-			return DnsPinResolver.formatSigningRecord(hostname, signingFingerprint);
-		}
-	};
-
-	private NettyServer previousServer;
-	private HostRole previousRole;
-	private ServerConfigJsons.ServerConfigFieldsV3 previousConfig;
-	private Environment previousEnvironment;
-	private String previousDataRoot;
-
-	private StubServer server;
-	private ModpackExecutor executor;
-	private Runnable roleSync = () -> {};
-	private HostCommands.OnlineNotifier notifier = (token, force) -> {};
-
-	@BeforeEach
-	void setUp() throws Exception {
-		previousServer = Hosting.serverOrNull();
-		previousRole = Hosting.roleOrNull();
-		previousConfig = ServerConfigStore.installed();
-		previousEnvironment = Environment.installed();
-		previousDataRoot = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
-
-		System.setProperty(
-				StoragePaths.DATA_ROOT_PROPERTY, gameDirectory.resolve("data").toAbsolutePath().normalize().toString());
-		TestEnvironment.swap(
-				EnvironmentType.SERVER, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
-
-		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
-		config.validateSecrets = false;
-		Files.createDirectories(gameDirectory.resolve(StoragePaths.AUTOMODPACK_DIR));
-		TomlConfigs.save(
-				gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE), config,
-				ServerConfigJsons.ServerConfigFieldsV3.class);
-		ServerConfigStore.install(config);
-
-		executor = TestExecutors.at(
-				gameDirectory.resolve(StoragePaths.SERVER_DIR), gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR),
-				gameDirectory.resolve("host-generations"));
-		server = new StubServer(gameDirectory);
-		Hosting.installServer(server);
-		Hosting.installExecutor(executor);
-	}
-
-	@AfterEach
-	void tearDown() {
-		if (executor != null) executor.stop();
-		Hosting.clear();
-		Hosting.installServer(previousServer);
-		Hosting.installRole(previousRole);
-		ServerConfigStore.install(previousConfig);
-		TestEnvironment.restore(previousEnvironment);
-		if (previousDataRoot == null) System.clearProperty(StoragePaths.DATA_ROOT_PROPERTY);
-		else System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, previousDataRoot);
-	}
-
+class HostCommandsTest extends HostHarness {
 	@Test
 	void generatePublishesFromTheGameDirectory() throws Exception {
 		installGeneratedRole();
@@ -440,34 +353,6 @@ class HostCommandsTest {
 	}
 
 	@Test
-	void hostingOverviewReadsTheServerFingerprintWithoutCreatingAKey() throws Exception {
-		Path key = gameDirectory.resolve(StoragePaths.SIGNING_KEY_FILE);
-		TestEnvironment.swap(
-				EnvironmentType.CLIENT, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
-
-		HostCommands.Overview before = HostCommands.readOverview(gameDirectory);
-		assertNull(before.signingFingerprint());
-		assertFalse(Files.exists(key));
-
-		String signing = server.signingFingerprint();
-		Hosting.clear();
-		assertEquals(signing, HostCommands.readOverview(gameDirectory).signingFingerprint());
-	}
-
-	@Test
-	void hostingOverviewReportsAFailedHostInsteadOfWhatTheSettingsPromise() throws Exception {
-		TestEnvironment.swap(
-				EnvironmentType.CLIENT, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
-		Hosting.installRole(HostRole.unavailable("port in use"));
-
-		HostSource failed = HostCommands.readOverview(gameDirectory).source();
-		assertEquals(PackAbsence.Kind.HOST_UNAVAILABLE, ((HostSource.None) failed).absence().kind());
-
-		Hosting.clear();
-		assertTrue(HostCommands.readOverview(gameDirectory).source() instanceof HostSource.Generated);
-	}
-
-	@Test
 	void groupsImportDeclaresFoldersUnderTheGameDirectory() throws Exception {
 		Path groups = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR);
 		Files.createDirectories(groups.resolve("shaders"));
@@ -482,71 +367,5 @@ class HostCommandsTest {
 				.orElseThrow();
 		assertTrue(reloaded.modpack.groups.containsKey("shaders"));
 		assertTrue(ServerConfigStore.current().modpack.groups.containsKey("shaders"));
-	}
-
-	private HostCommands commands() {
-		return new HostCommands(gameDirectory, sink, roleSync, value -> value, pins, Runnable::run, notifier);
-	}
-
-	private void installGeneratedRole() throws IOException {
-		Hosting.installRole(HostRole.open(EnvironmentType.SERVER, gameDirectory, executor));
-	}
-
-	/** Records each semantic message and what it would render as, without touching the game thread. */
-	private static final class RecordingSink implements ReplySink {
-		private final List<Entry> entries = new ArrayList<>();
-
-		@Override
-		public void send(List<Segment> message, boolean broadcast) {
-			StringBuilder text = new StringBuilder();
-			for (Segment segment : message) text.append(segment.text());
-			entries.add(new Entry(text.toString(), List.copyOf(message), broadcast));
-		}
-
-		void clear() {
-			entries.clear();
-		}
-
-		boolean contains(String needle) {
-			return entries.stream().anyMatch(entry -> entry.text().contains(needle));
-		}
-
-		String text() {
-			return entries.stream().map(Entry::text).reduce((left, right) -> left + "\n" + right).orElse("");
-		}
-
-		private record Entry(String text, List<Segment> segments, boolean broadcast) {}
-	}
-
-	/** A host with no listener: start/stop flip one flag. */
-	private static final class StubServer extends NettyServer {
-		private EndpointOwner owner = EndpointOwner.BUILT_IN;
-		private boolean running;
-
-		StubServer(Path gameDirectory) {
-			super(gameDirectory);
-		}
-
-		@Override
-		public EndpointOwner endpointOwner() {
-			return owner;
-		}
-
-		@Override
-		public synchronized Optional<ChannelFuture> start() {
-			running = true;
-			return Optional.empty();
-		}
-
-		@Override
-		public synchronized boolean stop() {
-			running = false;
-			return true;
-		}
-
-		@Override
-		public boolean isRunning() {
-			return running;
-		}
 	}
 }

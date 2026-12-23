@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.host;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -13,6 +14,7 @@ import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -174,6 +176,19 @@ public final class HostRole {
 			return Optional.of(trimmedRelay == null ? active : trimmedRelay);
 		}
 		return Optional.empty();
+	}
+
+	/** The names of the active pack's groups that this relay cannot provide, so joining players are not offered them. */
+	public List<String> leftOutGroups() throws IOException {
+		PackDocument served = trimmedRelay;
+		if (served == null || !(source instanceof HostSource.Relay relay)) return List.of();
+		GroupManifest active = new ClientGenerationStore(clientStorage).activeDocument(relay.modpackId()).manifest();
+		return active.groups()
+				.keySet()
+				.stream()
+				.filter(id -> !served.manifest().groups().containsKey(id))
+				.map(active::displayName)
+				.toList();
 	}
 
 	/** Why this session may not generate or rewrite a pack, or empty when it may. */

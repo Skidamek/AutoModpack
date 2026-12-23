@@ -158,6 +158,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		return this;
 	}
 
+	/** For files of someone else's server: shows only what the caller handed over and never looks into this instance. */
+	public ChangeBrowserScreen withoutLocalLookups() {
+		this.cacheLookupStarted = true;
+		return this;
+	}
+
 	/** Adds one footer action that runs while the screen stays open. */
 	public ChangeBrowserScreen withWork(BrowserWork work) {
 		this.work = work;

@@ -6,6 +6,7 @@ ClientStorage.current pl/skidam/automodpack_core/client/SelfUpdater.java
 Hosting pl/skidam/automodpack_core/Server.java
 Hosting pl/skidam/automodpack_core/host/ModpackExecutor.java
 Hosting pl/skidam/automodpack_core/host/HostCommands.java
+Hosting pl/skidam/automodpack_core/host/ServerScreenHost.java
 LoaderServices pl/skidam/automodpack_core/Preload.java
 LoaderServices pl/skidam/automodpack_core/auth/Secrets.java
 LoaderServices pl/skidam/automodpack_core/client/PackSession.java

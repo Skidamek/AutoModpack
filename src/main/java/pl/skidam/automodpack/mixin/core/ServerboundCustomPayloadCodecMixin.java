@@ -26,6 +26,7 @@ import net.minecraft.network.protocol.PacketFlow;
 
 import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
 import pl.skidam.automodpack.networking.content.ReconfigureRequestPayload;
+import pl.skidam.automodpack.networking.content.ServerScreenPayload;
 /*?}*/
 
 @Mixin(ServerboundCustomPayloadPacket.class)
@@ -47,6 +48,7 @@ public class ServerboundCustomPayloadCodecMixin {
 		List<CustomPacketPayload.TypeAndCodec<?, ?>> all = new ArrayList<>(codecs);
 		all.add(ConfigConnectPayload.codec(MAX_PAYLOAD_SIZE));
 		all.add(ReconfigureRequestPayload.codec());
+		all.add(ServerScreenPayload.codec(MAX_PAYLOAD_SIZE));
 		return original.call(fallback, all /*? if neoforge {*/ /*, protocol, flow *//*?}*/);
 	}
 	/*?}*/

@@ -31,10 +31,13 @@ import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.networking.client.ClientConfigConnect;
 import pl.skidam.automodpack.networking.client.ClientLiveSync;
 import pl.skidam.automodpack.networking.client.JoinListener;
+import pl.skidam.automodpack.networking.client.ServerScreenClient;
 import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
 import pl.skidam.automodpack.networking.content.LiveSyncPayload;
+import pl.skidam.automodpack.networking.content.ServerScreenPayload;
 /*?} else {*/
-/*import org.spongepowered.asm.mixin.Final;
+/*import net.minecraft.network.FriendlyByteBuf;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -48,6 +51,7 @@ import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import pl.skidam.automodpack.client.ClientOptionsReload;
 import pl.skidam.automodpack.networking.LiveSyncChannels;
 import pl.skidam.automodpack.networking.client.ClientLiveSync;
+import pl.skidam.automodpack.networking.client.ServerScreenClient;
 *//*?}*/
 
 /*? if >=1.20.2 {*/
@@ -72,6 +76,10 @@ public abstract class ClientCommonPacketListenerMixin implements JoinListener {
 			ClientLiveSync.receive(connection, live.data());
 			return;
 		}
+		if ((Object) this instanceof ClientPacketListener && packet.payload() instanceof ServerScreenPayload screen) {
+			ServerScreenClient.receive(screen.data());
+			return;
+		}
 		original.call(packet);
 	}
 
@@ -83,6 +91,7 @@ public abstract class ClientCommonPacketListenerMixin implements JoinListener {
 	@WrapOperation(method = "onDisconnect", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientCommonPacketListenerImpl;createDisconnectScreen(Lnet/minecraft/network/DisconnectionDetails;)Lnet/minecraft/client/gui/screens/Screen;"))
 	private Screen automodpack$keepScreen(ClientCommonPacketListenerImpl listener, DisconnectionDetails details, Operation<Screen> original) {
 		ClientLiveSync.clear();
+		ServerScreenClient.clear();
 		Screen current = ScreenImpl.currentScreen();
 		if (automodpack$intentionalDisconnect.getAndSet(false) && current != null) return current;
 		return original.call(listener, details);
@@ -111,6 +120,13 @@ public abstract class ClientCommonPacketListenerMixin {
 			ClientLiveSync.receive(connection, packet.getData());
 			return;
 		}
+		if (LiveSyncChannels.SERVER_SCREEN.equals(packet.getIdentifier())) {
+			FriendlyByteBuf data = packet.getData();
+			byte[] bytes = new byte[data.readableBytes()];
+			data.getBytes(data.readerIndex(), bytes);
+			ServerScreenClient.receive(bytes);
+			return;
+		}
 		original.call(packet);
 	}
 
@@ -122,6 +138,7 @@ public abstract class ClientCommonPacketListenerMixin {
 	@WrapMethod(method = "onDisconnect")
 	private void automodpack$clearLiveSync(Component reason, Operation<Void> original) {
 		ClientLiveSync.clear();
+		ServerScreenClient.clear();
 		original.call(reason);
 	}
 }

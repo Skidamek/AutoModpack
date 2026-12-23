@@ -7,6 +7,11 @@ public interface ModdedClientFlag {
 
 	void automodpack$setHasAutoModpack(boolean hasAutoModpack);
 
+	/** The Server screen version the client named in its login answer; 0 when it has none. */
+	byte automodpack$serverScreenVersion();
+
+	void automodpack$setServerScreenVersion(byte version);
+
 	boolean automodpack$consumePendingConfigSync();
 
 	void automodpack$setPendingConfigSync(boolean pending);

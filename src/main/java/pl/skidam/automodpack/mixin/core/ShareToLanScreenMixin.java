@@ -30,7 +30,7 @@ import net.minecraft.client.gui.screens.WorldOptionsScreen;
 import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.screen.HostingScreen;
+import pl.skidam.automodpack.client.ui.screen.ServerScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
@@ -53,7 +53,7 @@ public abstract class ShareToLanScreenMixin extends Screen {
 
 	@Unique
 	private Button automodpack$sharingButton(int x, int y, int width) {
-		return VersionedScreen.buttonWidget(x, y, width, 20, VersionedText.text("automodpack.hosting.button"), press -> ScreenImpl.setScreen(new HostingScreen(this)));
+		return VersionedScreen.buttonWidget(x, y, width, 20, VersionedText.text("automodpack.server.sharing"), press -> ScreenImpl.setScreen(new ServerScreen(this)));
 	}
 
 	/*? if >=26.3 {*/

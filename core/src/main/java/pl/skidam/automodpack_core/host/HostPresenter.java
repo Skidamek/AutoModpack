@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.host;
 
-import java.io.IOException;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -13,26 +11,20 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
-import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.export.LauncherPacks;
-import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.boot.BootReport;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
-import pl.skidam.automodpack_core.protocol.netty.NettyServer;
-import pl.skidam.automodpack_core.signing.SigningKeyStore;
-import pl.skidam.automodpack_core.storage.DataRootResolver;
-import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
- * The operator-facing surface of {@link HostCommands}: the hosting screen's overview and outcome mapping, plus the
- * wording and layout of usage text, status lines, activity tables, generation headlines and history entries. Command
- * orchestration stays in {@code HostCommands}; this class owns what the operator sees.
+ * The operator-facing surface of {@link HostCommands}: the wording and layout of usage text, status lines, activity
+ * tables, generation headlines and history entries. Command orchestration stays in {@code HostCommands}; this
+ * class owns what the operator sees.
  */
 final class HostPresenter {
 	// Instants carry no clock fields, so the formatters need the zone to resolve them through; server-local matches the console's own clock.
@@ -48,71 +40,6 @@ final class HostPresenter {
 	HostPresenter(ReplySink sink, Function<String, String> quoting) {
 		this.sink = sink;
 		this.quoting = quoting;
-	}
-
-	// ------------------------------------------------------------------ hosting screen
-
-	/**
-	 * The overview the hosting screen renders; it reads the same files the command layer does, so it runs on a
-	 * background thread. {@code host} is this process's host server, or null.
-	 */
-	/** An open world answers with what it really serves, a failed host included; without one, with what the next world would. */
-	static HostCommands.Overview readOverview(Path gameDirectory, NettyServer host, HostRole live) throws IOException {
-		HostSource source = (live != null ? live : HostRole.open(EnvironmentType.CLIENT, gameDirectory, null)).source();
-		GenerationStore store = generationStore(gameDirectory);
-		Optional<HostCommands.Generated> generated = store.loadCurrent()
-				.map(
-						current -> new HostCommands.Generated(
-								current.manifest().modpackId(), current.manifest().modpackName(),
-								current.contentToken()));
-		return new HostCommands.Overview(
-				source, generated, generated.isPresent() ? store.history(5) : List.of(),
-				signingFingerprint(gameDirectory, host));
-	}
-
-	/** Maps a screen-triggered generation to the semantic outcome the screen shows; the caller supplies the already-resolved role and executor. */
-	static HostCommands.Outcome generateOutcome(boolean preview, HostRole role, ModpackExecutor executor) {
-		if (role == null) return HostCommands.Outcome.refused("The modpack host is not running");
-		Optional<String> refusal = role.generationRefusal();
-		if (refusal.isPresent()) return HostCommands.Outcome.refused(refusal.get());
-		if (preview) {
-			ModpackExecutor.PreviewResult result = executor.preview();
-			if (result instanceof ModpackExecutor.PreviewReady ready) {
-				return new HostCommands.Outcome(
-						HostCommands.OutcomeKind.PREVIEW, ready.state().contentToken(), ready.state().summary().files(),
-						ready.absence().map(PackAbsence::detail).orElse(""));
-			}
-			return HostCommands.Outcome.refused(((ModpackExecutor.Rejected) result).detail());
-		}
-		ModpackExecutor.PublishResult result = executor.publish();
-		if (result instanceof ModpackExecutor.Published published) {
-			return new HostCommands.Outcome(
-					HostCommands.OutcomeKind.PUBLISHED, published.state().contentToken(),
-					published.state().summary().files(), "");
-		}
-		if (result instanceof ModpackExecutor.NoChanges noChanges) {
-			return new HostCommands.Outcome(
-					HostCommands.OutcomeKind.NO_CHANGES, noChanges.state().contentToken(),
-					noChanges.state().summary().files(), "");
-		}
-		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
-			return new HostCommands.Outcome(HostCommands.OutcomeKind.NOTHING, null, 0, nothing.absence().detail());
-		}
-		return HostCommands.Outcome.refused(((ModpackExecutor.Rejected) result).detail());
-	}
-
-	private static GenerationStore generationStore(Path gameDirectory) {
-		DataRootResolver.Location location = DataRootResolver.resolve(gameDirectory, false);
-		return new GenerationStore(
-				gameDirectory.resolve(StoragePaths.SERVER_DIR), location.layout().objectsDirectory(), location, null);
-	}
-
-	/** The Server fingerprint, read from the running host's key or the key file; opening the menu never creates a key. */
-	private static String signingFingerprint(Path gameDirectory, NettyServer host) {
-		Path file = gameDirectory.resolve(StoragePaths.SIGNING_KEY_FILE);
-		SigningKeyStore keys = host != null && host.signingKeys().file().equals(file) ? host.signingKeys()
-				: new SigningKeyStore(file);
-		return keys.existingFingerprint();
 	}
 
 	/** The connection-mode argument; the valid values travel with the refusal so a typo names its own fix. */
