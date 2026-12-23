@@ -18,6 +18,8 @@ tasks.register<Checkstyle>("checkJavaStyle") {
 	include("**/*.java")
 	exclude("**/build/**")
 	maxWarnings = 0
+	// The worker's default 512 MiB heap runs out over the whole tree; 1 GiB passes in 17 s.
+	maxHeapSize = "1g"
 	reports {
 		xml.required = false
 		html.required = false
