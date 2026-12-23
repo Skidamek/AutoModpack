@@ -6,6 +6,7 @@ import org.apache.logging.log4j.Logger;
 import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.lang.ref.SoftReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.io.InputStream;
@@ -76,8 +77,8 @@ public class AudioManager {
 
 	private static final Object LOCK = new Object();
 	private static volatile Loop PLAYER;
-	/** The rendered bundled note block PCM; rendered once, then reused on every screen open. */
-	private static volatile byte[] CACHED_BUNDLED_PCM;
+	/** The rendered bundled note block PCM, reused on every screen open; about 7 MB, so the game may take it back. */
+	private static volatile SoftReference<byte[]> CACHED_BUNDLED_PCM = new SoftReference<>(null);
 	/** Latest client-thread snapshot of master * music * {@link #GAIN_SCALE}; the audio thread only reads this field. */
 	private static volatile float volume = GAIN_SCALE;
 
@@ -363,7 +364,7 @@ public class AudioManager {
 
 		/** Renders the bundled note block score from the vanilla samples once, caching the PCM so later opens are instant. */
 		private byte[] decodeBundled() {
-			byte[] cached = CACHED_BUNDLED_PCM;
+			byte[] cached = CACHED_BUNDLED_PCM.get();
 			if (cached != null) {
 				this.format = bundledFormat();
 				return cached;
@@ -382,7 +383,7 @@ public class AudioManager {
 				if (pcm == null) return null;
 				if (pcm.length == 0) throw new IOException("The bundled note block score rendered to no audio");
 				this.format = bundledFormat();
-				CACHED_BUNDLED_PCM = pcm;
+				CACHED_BUNDLED_PCM = new SoftReference<>(pcm);
 				return pcm;
 			} catch (Exception e) {
 				if (stopped) return null;
