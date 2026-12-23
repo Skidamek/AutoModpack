@@ -667,7 +667,8 @@ public final class UpdateCommit {
 		completed.addAll(result.completed());
 		recordCompletedOperations(transaction, completed);
 		if (!result.locks().isEmpty()) return result.locks();
-		if (!repair) finalizeModpackState(transaction, resolved);
+		if (repair) applyMergeReceipts(transaction);
+		else finalizeModpackState(transaction, resolved);
 		new ProjectionOwnership(storage).reconcile();
 		return List.of();
 	}
@@ -685,13 +686,18 @@ public final class UpdateCommit {
 			InstanceTree target = ClientStateJournal.open(storage)
 					.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			new ProjectionOwnership(storage).reconcileActiveClaim(target, true);
-			storage.stateFiles().mutate(state -> {
-				state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
-				return null;
-			});
+			applyMergeReceipts(transaction);
 			return;
 		}
 		completeModpackState(transaction, resolved);
+	}
+
+	private void applyMergeReceipts(UpdateTransaction transaction) throws IOException {
+		if (transaction.mergeReceiptPuts == null && transaction.mergeReceiptRemovals == null) return;
+		storage.stateFiles().mutate(state -> {
+			state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
+			return null;
+		});
 	}
 
 	private void recordResult(

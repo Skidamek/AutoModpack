@@ -34,7 +34,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /**
  * Offline integrity inspection and repair for the active, locally installed generation.
  * The installed generation record is the expected truth; every filesystem and CAS
- * observation is force-rehashed before it can become a repair source.
+ * observation is force-rehashed before it can become a repair source. A config file the pack only merges settings into
+ * is the player's and has no expected bytes: it needs repair when merging the installed settings again would change it.
  */
 public final class OfflineRepair {
 	private static final Comparator<EditableResetCandidate> EDITABLE_ORDER = Comparator
@@ -209,7 +210,7 @@ public final class OfflineRepair {
 		requireSamePinnedIdentity(prepared, current.prepared());
 		requireSelections(current.prepared(), requestedEditableResets, requestedUnownedMods);
 		RepairWork work = buildRepair(current, requestedEditableResets, requestedUnownedMods);
-		if (!work.rows().isEmpty()) commitRepair(current, work.rows());
+		if (!work.rows().isEmpty()) commitRepair(current, work.rows(), work.merges());
 		if (!work.clearedOverlays().isEmpty()) {
 			storage.applyOverlayRows(current.prepared().modpackId(), List.of(), work.clearedOverlays());
 		}
@@ -221,7 +222,8 @@ public final class OfflineRepair {
 	}
 
 	/** One durable REPAIR transaction: the pinned generation, the plan's exact rows, and the current player choices. */
-	private void commitRepair(Analysis current, List<UpdatePlan.FileEdit> rows) throws IOException {
+	private void commitRepair(Analysis current, List<UpdatePlan.FileEdit> rows, ClientMergeResolver.Resolution merges)
+			throws IOException {
 		SelectedModpackTarget target = current.prepared().request().activeTarget();
 		UpdatePlan plan = new UpdatePlan(
 				current.prepared().modpackId(), target.packTarget(), rows, Set.of(), List.of(), ChangeSet.empty());
@@ -229,6 +231,7 @@ public final class OfflineRepair {
 				PlanInputs.of(storage.clientConfig().current()), target.document().ownershipLedger().toFields());
 		String overlayDigest = storage.overlayDigest(target.manifest().modpackId());
 		UpdateTransaction transaction = UpdateTransaction.createRepair(plan, target, overlayDigest, plannedAgainst);
+		transaction.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
 		new UpdateCommit(storage, probe).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null))
 				.requireApplied();
 	}
@@ -256,6 +259,20 @@ public final class OfflineRepair {
 					new UpdatePlan.FileEdit(
 							rootOf(expected.place()), expected.logicalPath(), before(observation),
 							content(expected.content()), Boolean.TRUE, null, null, null));
+			repairedFiles++;
+		}
+		ClientMergeResolver.Resolution merges = mergesOwed(current.prepared().request());
+		Map<Path, Observation> observations = new HashMap<>(current.observations());
+		for (var edit : merges.edits().entrySet()) {
+			if (!isRepairable(edit.getValue())) continue;
+			Path live = storage.gamePath(edit.getKey()).toAbsolutePath().normalize();
+			Observation observation = observe(live, storage.gameDirectory(), observations, new HashMap<>());
+			if (observation != null && observation.unsupported()) continue;
+			ClientObjectStore.storeObject(storage, edit.getValue().sha1(), edit.getValue().content());
+			rows.add(
+					new UpdatePlan.FileEdit(
+							Root.GAME_DIR, edit.getKey(), before(observation),
+							content(edit.getValue().sha1(), edit.getValue().size()), Boolean.TRUE, null, null, null));
 			repairedFiles++;
 		}
 		for (String extraPath : current.extraProjectionPaths()) {
@@ -293,7 +310,7 @@ public final class OfflineRepair {
 			resets++;
 		}
 		for (var item : current.prepared().request().activeTarget().flatTarget().list) {
-			if (item == null || !item.editable || item.file == null || item.sha1 == null) continue;
+			if (item == null || !item.editable || item.merge || item.file == null || item.sha1 == null) continue;
 			String logicalPath = LogicalPath.normalize(item.file);
 			if (editable.containsKey(logicalPath)) continue;
 			collectOverlayRemoval(overlay, clearedOverlays, logicalPath, item.sha1, item.size);
@@ -322,7 +339,7 @@ public final class OfflineRepair {
 				Comparator.comparingInt((UpdatePlan.FileEdit file) -> file.root().ordinal())
 						.thenComparing(UpdatePlan.FileEdit::relativePath));
 		return new RepairWork(
-				List.copyOf(rows), repairedCas, repairedFiles, resets, archived, Set.copyOf(clearedOverlays));
+				List.copyOf(rows), merges, repairedCas, repairedFiles, resets, archived, Set.copyOf(clearedOverlays));
 	}
 
 	private static void collectOverlayRemoval(
@@ -399,6 +416,17 @@ public final class OfflineRepair {
 		return Set.copyOf(normalized);
 	}
 
+	/** What merging the installed settings into the player's files again would change. */
+	private ClientMergeResolver.Resolution mergesOwed(Request request) throws IOException {
+		var target = request.activeTarget().flatTarget();
+		return ClientMergeResolver.resolve(storage, target, ClientMergeResolver.mergedItems(target).keySet()::contains);
+	}
+
+	/** An edit without content waits for a damaged merge file, which is a finding of its own. */
+	private static boolean isRepairable(ClientMergeResolver.ResolvedEdit edit) {
+		return edit.action() == ClientMergeResolver.Action.INSTALL && edit.content() != null;
+	}
+
 	private static void requireSelections(Prepared prepared, Set<String> editable, Set<String> unowned)
 			throws IOException {
 		Set<String> editableCandidates = prepared.editableResetCandidates()
@@ -441,6 +469,17 @@ public final class OfflineRepair {
 							Place.PROJECTION, logicalPath, projectionRoot,
 							projectionRoot.resolve(logicalPath).normalize(), content));
 
+			if (item.merge) {
+				for (var source : item.effectiveMergeSources()) {
+					addExpected(
+							expected,
+							new Expected(
+									Place.CAS, logicalPath, storage.objectsDirectory(),
+									storage.objectFile(source.sha1).normalize(),
+									new ContentRef(source.sha1, source.size)));
+				}
+				continue;
+			}
 			Path livePath = storage.gamePath(logicalPath);
 			if (item.editable) {
 				Observation live = observe(livePath, storage.gameDirectory(), observations, observationsByFileKey);
@@ -554,6 +593,19 @@ public final class OfflineRepair {
 							value.place(), value.logicalPath(), value.content().sha1(), value.content().size(),
 							condition, observation == null || observation.unsupported() ? null : observation.hash(),
 							observation == null || observation.unsupported() ? -1 : observation.size(), repairable));
+		}
+		for (var edit : mergesOwed(request).edits().entrySet()) {
+			if (!isRepairable(edit.getValue())) continue;
+			Observation observation = observe(
+					storage.gamePath(edit.getKey()), storage.gameDirectory(), observations, observationsByFileKey);
+			boolean unsupported = observation != null && observation.unsupported();
+			Condition condition = observation == null ? Condition.MISSING : Condition.DAMAGED;
+			findings.add(
+					new Finding(
+							Place.LIVE, edit.getKey(), edit.getValue().sha1(), edit.getValue().size(),
+							unsupported ? Condition.UNSUPPORTED_PATH : condition,
+							observation == null ? null : observation.hash(),
+							observation == null ? -1 : observation.size(), !unsupported));
 		}
 		for (String extraPath : extraProjectionPaths) {
 			Observation observation = observations.get(projectionRoot.resolve(extraPath).normalize());
@@ -763,6 +815,7 @@ public final class OfflineRepair {
 
 	private record RepairWork(
 			List<UpdatePlan.FileEdit> rows,
+			ClientMergeResolver.Resolution merges,
 			long repairedCasObjects,
 			long repairedMaterializedFiles,
 			long resetEditableFiles,

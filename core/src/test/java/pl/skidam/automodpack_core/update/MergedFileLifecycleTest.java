@@ -28,6 +28,7 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * A merged file is the player's own file with the pack's settings in it. Whatever else touches it, such as repair, the
@@ -54,6 +55,53 @@ class MergedFileLifecycleTest {
 		write(OPTIONS, OWN_OPTIONS);
 		write(FML, OWN_FML);
 		storage = ClientStorage.open(gameDir);
+	}
+
+	// --- Repair ---
+
+	@Test
+	void repairLeavesAHealthyPacksMergedFilesAlone() throws Exception {
+		sync(FOV, CONTROL);
+		String options = read(OPTIONS);
+		SelectedModpackTarget target = target(packId, FOV, CONTROL);
+
+		OfflineRepair.Prepared prepared = new OfflineRepair(storage).inspect(repairOf(target));
+		assertTrue(prepared.healthy(), () -> prepared.findings().toString());
+		assertEquals(List.of(), prepared.editableResetCandidates());
+		assertEquals(options, read(OPTIONS));
+	}
+
+	@Test
+	void repairPutsAnEnforcedSettingBackAndKeepsTheRestOfTheFile() throws Exception {
+		sync(FOV, CONTROL);
+		String merged = read(FML);
+		write(FML, OWN_FML.replace("threads = 4", "threads = 8"));
+
+		SelectedModpackTarget target = target(packId, FOV, CONTROL);
+		OfflineRepair repair = new OfflineRepair(storage);
+		OfflineRepair.Receipt receipt = repair.apply(repair.inspect(repairOf(target)));
+		assertTrue(receipt.complete(), () -> receipt.after().findings().toString());
+		assertEquals(1, receipt.repairedMaterializedFiles());
+		assertEquals(merged.replace("threads = 4", "threads = 8"), read(FML));
+
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_FML.replace("threads = 4", "threads = 8"), read(FML), "repair must keep the receipt current");
+	}
+
+	@Test
+	void aDamagedMergeFileAndTheSettingItBringsAreRepairedTogether() throws Exception {
+		sync(CONTROL);
+		String merged = read(FML);
+		SelectedModpackTarget target = target(packId, CONTROL);
+		Path patch = storage.objectFile(HashUtils.sha1(CONTROL.patch().getBytes(StandardCharsets.UTF_8)));
+		Files.delete(patch);
+		Files.writeString(patch, "control = maybe\n");
+		write(FML, OWN_FML);
+
+		OfflineRepair repair = new OfflineRepair(storage);
+		OfflineRepair.Receipt receipt = repair.apply(repair.inspect(repairOf(target)));
+		assertTrue(receipt.complete(), () -> receipt.after().findings().toString());
+		assertEquals(merged, read(FML));
 	}
 
 	// --- Turning the pack off and on ---
