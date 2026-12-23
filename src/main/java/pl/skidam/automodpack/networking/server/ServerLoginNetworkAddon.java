@@ -10,6 +10,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFutureListener;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -19,6 +20,7 @@ import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.mixin.core.ConnectionAccessor;
 import pl.skidam.automodpack.mixin.core.ServerLoginNetworkHandlerAccessor;
 import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.packet.ConnectS2CPacket;
@@ -170,6 +172,7 @@ public class ServerLoginNetworkAddon {
 
 		ClientboundCustomQueryPacket packet = new ClientboundCustomQueryPacket(channel.queryId(), /*? if <1.20.2 {*/ /*channel.id(), buf *//*?} else {*/ new LoginRequestPayload(channel.id(), buf) /*?}*/);
 		this.channels.put(channel.queryId(), channel);
-		this.connection.send(packet);
+		// Not through the connection: Fabric API would hold the login until it sees an answer, and only we see ours.
+		((ConnectionAccessor) this.connection).getChannel().writeAndFlush(packet).addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
 	}
 }
