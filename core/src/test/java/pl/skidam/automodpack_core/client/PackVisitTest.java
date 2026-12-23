@@ -302,6 +302,18 @@ class PackVisitTest {
 	}
 
 	@Test
+	void aConnectionLostWhileTheJoinIsStillStartingKeepsThePack() throws Exception {
+		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
+
+		PackVisits.join(() -> {
+			PackVisits.left(CompletableFuture.completedFuture(null), () -> storage, client.loader, () -> {});
+			return CompletableFuture.completedFuture(JoinOutcome.CONTINUE);
+		});
+		PackVisits.awaitLeave();
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+	}
+
+	@Test
 	void switchingPacksByHandEndsTheVisit() throws Exception {
 		SelectedModpackTarget own = install(pack(OWN_PACK, "own", null, "jade"));
 		SelectedModpackTarget theirs = pack(SERVER_PACK, "theirs", null, "zoomify");

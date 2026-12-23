@@ -30,8 +30,8 @@ public final class PackVisits {
 	private static final String STAYS_DESCRIPTION = "automodpack.visit.stays.description";
 
 	private static volatile CompletableFuture<Void> leaving = CompletableFuture.completedFuture(null);
-	private static volatile CompletableFuture<JoinOutcome> joining = CompletableFuture
-			.completedFuture(JoinOutcome.CONTINUE);
+	/** Open from the moment a join starts, before its work exists, so a connection lost in between still counts as cut short. */
+	private static volatile CompletableFuture<Void> joining = CompletableFuture.completedFuture(null);
 	/** The name of the pack a leave is taking out right now, or empty. */
 	private static volatile String unloading = "";
 
@@ -44,11 +44,20 @@ public final class PackVisits {
 
 	/** Runs one join's work once the last leave is done. */
 	static CompletableFuture<JoinOutcome> join(Supplier<CompletableFuture<JoinOutcome>> work) {
-		CompletableFuture<Void> before = leaving;
-		CompletableFuture<JoinOutcome> join = before.isDone() ? work.get()
-				: before.thenComposeAsync(left -> work.get(), PackSession.executor());
-		joining = join;
-		return join;
+		CompletableFuture<Void> running = new CompletableFuture<>();
+		CompletableFuture<Void> before;
+		synchronized (PackVisits.class) {
+			before = leaving;
+			joining = running;
+		}
+		try {
+			CompletableFuture<JoinOutcome> join = before.isDone() ? work.get()
+					: before.thenComposeAsync(left -> work.get(), PackSession.executor());
+			return join.whenComplete((outcome, error) -> running.complete(null));
+		} catch (RuntimeException | Error e) {
+			running.complete(null);
+			throw e;
+		}
 	}
 
 	/** Waits for a running leave; never called on the game thread, which the leave needs. */
@@ -152,7 +161,7 @@ public final class PackVisits {
 	/** Test seam: one unit test stands in for several sessions of the same process. */
 	static void reset() {
 		leaving = CompletableFuture.completedFuture(null);
-		joining = CompletableFuture.completedFuture(JoinOutcome.CONTINUE);
+		joining = CompletableFuture.completedFuture(null);
 		unloading = "";
 	}
 }
