@@ -55,6 +55,7 @@ public final class InGameSession {
 			throws IOException {
 		SessionWrites session = storage.sessionWrites();
 		Set<String> tracked = new HashSet<>(session.entries().keySet());
+		Set<String> merged = new HashSet<>();
 		ModpackJsons.ModpackContentFields flat = null;
 		try {
 			flat = activeTarget(storage);
@@ -64,13 +65,15 @@ public final class InGameSession {
 		}
 		if (flat != null && flat.list != null) {
 			for (var item : flat.list) {
-				if (item != null && (item.editable || item.merge) && item.file != null) {
-					tracked.add(PathFold.key(LogicalPath.normalize(item.file)));
+				if (item == null || item.file == null) continue;
+				if (item.editable || item.merge) {
+					(item.merge ? merged : tracked).add(PathFold.key(LogicalPath.normalize(item.file)));
 				}
 			}
 		}
-		for (String path : receiptPaths(transaction.mergeReceiptPuts)) tracked.add(PathFold.key(path));
-		addMergeRemovalPaths(tracked, transaction.mergeReceiptRemovals);
+		for (String path : receiptPaths(transaction.mergeReceiptPuts)) merged.add(PathFold.key(path));
+		addMergeRemovalPaths(merged, transaction.mergeReceiptRemovals);
+		tracked.addAll(merged);
 		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
 		for (FileEdit operation : landed) {
 			if (operation.root() != Root.GAME_DIR) continue;
@@ -80,7 +83,18 @@ public final class InGameSession {
 					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
 							: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true));
 		}
-		storage.writeSessionWrites(session.plus(writes));
+		storage.writeSessionWrites(session.plus(writes, merged));
+	}
+
+	/** The player brought {@code path} back, so that is what the next boot leaves there when a commit of this session wrote or removed it. */
+	static void recordRestored(ClientStorage storage, String path, UpdatePlan.Content content) throws IOException {
+		SessionWrites session = storage.sessionWrites();
+		SessionWrites.Entry written = session.get(path);
+		if (written == null) return;
+		storage.writeSessionWrites(
+				session.plus(
+						Map.of(written.path(), new UpdatePlan.FileState(content.sha1(), content.size(), true)),
+						Set.of()));
 	}
 
 	/**
@@ -151,6 +165,9 @@ public final class InGameSession {
 			current.merges().values().forEach(pack -> merged.addAll(MergeReceipt.mergedPaths(pack)));
 			storage.mergeReceipts().values().forEach(pack -> merged.addAll(MergeReceipt.mergedPaths(pack)));
 			UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
+			for (SessionWrites.Entry entry : current.entries().values()) {
+				if (entry.merged()) merged.add(entry.path());
+			}
 			for (FileEdit row : OwedFiles.of(storage, pending).rows()) {
 				if (row.root() == Root.GAME_DIR) owed.add(PathFold.key(LogicalPath.normalize(row.relativePath())));
 			}
@@ -180,12 +197,13 @@ public final class InGameSession {
 					keys.add(new InstanceTree.Key(Root.GAME_DIR, "", written.path()));
 				}
 				String modpackId = activeModpackId(storage);
-				Set<String> remerged = recognizeMerged(storage, current, diverged.keySet(), merged);
+				Set<String> kept = new HashSet<>();
+				Set<String> remerged = recognizeMerged(storage, current, diverged.keySet(), merged, kept);
 				StateHistory.snapshotIfDirty(
 						storage, keys, ClientStateJournal.Kind.LIVE, modpackId, "before-session-settle");
 				int restored = mergeAgain(storage, cache, remerged);
 				for (SessionWrites.Entry written : diverged.keySet()) {
-					if (remerged.contains(written.path())) continue;
+					if (remerged.contains(written.path()) || kept.contains(written.path())) continue;
 					if (restoreWritten(storage, cache, written.path(), written.written())) {
 						restored++;
 					} else {
@@ -211,13 +229,15 @@ public final class InGameSession {
 	/**
 	 * The files among {@code diverged} that the active pack merges into, or no pack does anymore, so what belongs in them
 	 * can be worked out from what the game wrote. A game that wrote its launched copy back also brought back what was
-	 * merged into that copy, and that is recorded again here.
+	 * merged into that copy, and that is recorded again here. A file the player went back to can hold settings of a pack
+	 * that is not here anymore: what they changed in it since then is {@code kept} as it is.
 	 */
 	private static Set<String> recognizeMerged(
 			ClientStorage storage,
 			SessionWrites session,
 			Set<SessionWrites.Entry> diverged,
-			Set<String> merged) throws IOException {
+			Set<String> merged,
+			Set<String> kept) throws IOException {
 		ModpackJsons.ModpackContentFields target;
 		try {
 			target = activeTarget(storage);
@@ -237,11 +257,15 @@ public final class InGameSession {
 		for (SessionWrites.Entry written : diverged) {
 			String path = written.path();
 			MergeReceipt now = merged(known, path);
-			if (!merged.contains(path) || whole.contains(path) || now != null && !wanted.contains(path)) continue;
-			recognized.add(path);
+			if (!merged.contains(path) || whole.contains(path)) continue;
 			Path live = storage.gamePath(path);
 			byte[] content = Files.isRegularFile(live) ? Files.readAllBytes(live) : null;
 			boolean fromWritten = ConfigMerger.startedFromWritten(path, content, merged(session.merges(), path), now);
+			if (now != null && !wanted.contains(path)) {
+				if (fromWritten) kept.add(path);
+				continue;
+			}
+			recognized.add(path);
 			if (!fromWritten) launched.add(path);
 		}
 		if (!launched.isEmpty()) {
@@ -339,7 +363,7 @@ public final class InGameSession {
 		captures.persist();
 	}
 
-	private static FileState observeLive(Path live, FileCache cache) throws IOException {
+	static FileState observeLive(Path live, FileCache cache) throws IOException {
 		FileCache.StatSnapshot snapshot;
 		try {
 			snapshot = FileCache.statSnapshot(live);

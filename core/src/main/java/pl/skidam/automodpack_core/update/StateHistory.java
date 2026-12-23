@@ -707,8 +707,12 @@ public final class StateHistory {
 				copyWithoutOverwrite(
 						storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
 						cache, storage.playerRedirects());
+				InGameSession.recordRestored(storage, path, new Content(file.sha1(), file.size()));
 			} else {
 				if (occupied) throw new IOException("Refusing to overwrite a different file at " + destination);
+				if (!FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) {
+					throw new IOException("Instance tree object is missing or corrupt: " + file.sha1());
+				}
 				// The pending change was about to clear this path, so the file it writes there now is the restored one.
 				cursor.transaction().replacePlan(owed.putting(row, new Content(file.sha1(), file.size())));
 				ClientStorageMutation.run(storage, () -> {

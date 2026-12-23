@@ -312,6 +312,15 @@ class MergedFileLifecycleTest {
 	}
 
 	@Test
+	void anOptionChangedAfterAPackCameAndWentInOneSessionIsKept() throws Exception {
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, FOV), true);
+		ConfigMergeEndToEndTest.commitRemoval(storage, true);
+		write(OPTIONS, OWN_OPTIONS.replace("guiScale:3", "guiScale:1"));
+		InGameSession.settle(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1"), read(OPTIONS));
+	}
+
+	@Test
 	void anInGameUpdateThatFinishesAfterTheGameExitsKeepsWhatTheGameSaved() throws Exception {
 		UpdateCommit cut = new UpdateCommit(storage).gameRunning(true).beforeProjection(() -> {
 			throw new IllegalStateException("the game exits before the pack's jars are swapped");

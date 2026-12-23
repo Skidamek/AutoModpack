@@ -3,12 +3,15 @@ package pl.skidam.automodpack_core.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.E;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.G;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.files;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -22,15 +25,18 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
+import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.update.SessionWrites;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -55,6 +61,59 @@ class InGameEditableWritesTest {
 	@AfterAll
 	static void restoreEnvironment() {
 		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
+	}
+
+	@Test
+	void aFileThePlayerBroughtBackWhilePlayingIsStillThereAfterTheRestart(@TempDir Path root) throws Exception {
+		ClientScenario client = ClientScenario.open(root);
+		var first = client
+				.apply(client.pack("abc1234", Map.of("config/a.txt", "a", "config/b.txt", "b"), "config/b.txt"));
+		long installed = ClientStateJournal.open(client.storage).head().seq();
+		client.playing(path -> false).apply(client.next(first, Map.of("config/a.txt", "a2")));
+		assertFalse(client.exists("config/b.txt"));
+
+		StateHistory.restoreFile(client.storage, installed, UpdatePlan.Root.GAME_DIR, "config/b.txt");
+		client.restart();
+		assertEquals("b", client.read("config/b.txt"));
+	}
+
+	@Test
+	void aFileWhoseStoredCopyIsGoneIsRefusedAndTheWaitingChangeStillFinishes() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", G, "g")));
+		long installed = ClientStateJournal.open(client.storage).head().seq();
+		client.playing(path -> path.equals(client.storage.gamePath(E))).apply(client.next(first, files(G, "g2")));
+		assertTrue(client.exists(E), "the held file waits for its removal");
+		ImmutableFiles.deleteIfExists(client.storage.objectFile(sha1("a1")));
+
+		assertThrows(
+				IOException.class,
+				() -> StateHistory.restoreFile(client.storage, installed, UpdatePlan.Root.GAME_DIR, E));
+		client.restart();
+		assertFalse(client.exists(E));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static <T extends Throwable> RuntimeException unchecked(Throwable failure) throws T {
+		throw (T) failure;
+	}
+
+	@Test
+	void anEditOfAFileWrittenBeforeTheDiskFilledUpStays() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", G, "g"), E));
+		SelectedModpackTarget second = client.next(first, files(E, "a2", G, "g2"), E);
+		client.playing(path -> {
+			if (path.equals(client.storage.gamePath(G))) {
+				throw unchecked(new FileSystemException(path.toString(), null, "No space left on device"));
+			}
+			return false;
+		}).gameRunning(false);
+		assertThrows(Exception.class, () -> client.apply(second));
+		assertEquals("a2", client.read(E));
+
+		client.write(E, "mine").restart();
+		assertEquals("mine", client.read(E));
 	}
 
 	@Test
@@ -208,8 +267,8 @@ class InGameEditableWritesTest {
 	void respelledSessionWritesFoldToOneEntry() {
 		SessionWrites session = SessionWrites
 				.launched(PACK, List.of(new SessionWrites.Base("config/Mod.cfg", sha1("a1"), 2)), Map.of())
-				.plus(Map.of("config/Mod.cfg", new UpdatePlan.FileState(sha1("a2"), 2, true)))
-				.plus(Map.of("config/mod.cfg", new UpdatePlan.FileState(sha1("a3"), 2, true)));
+				.plus(Map.of("config/Mod.cfg", new UpdatePlan.FileState(sha1("a2"), 2, true)), Set.of())
+				.plus(Map.of("config/mod.cfg", new UpdatePlan.FileState(sha1("a3"), 2, true)), Set.of());
 		assertEquals(1, session.entries().size());
 		assertEquals(sha1("a3"), session.get("config/Mod.cfg").written().sha1());
 		assertEquals(sha1("a3"), session.get("config/mod.cfg").written().sha1());

@@ -8,6 +8,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,7 @@ import com.google.gson.JsonParseException;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -792,14 +794,16 @@ public final class ClientStateFiles {
 				launched.add(new SessionWrites.Base(row.path, row.sha1, row.size));
 			}
 			Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
+			Set<String> merged = new HashSet<>();
 			for (ClientStorageJsons.SessionWriteFields row : fields.writes) {
 				writes.put(
 						row.path, row.deleted ? ClientOverlaySnapshot.REMOVED
 								: new UpdatePlan.FileState(row.sha1, row.size, true));
+				if (row.merged) merged.add(PathFold.key(row.path));
 			}
 			return SessionWrites
 					.launched(fields.launchedModpackId, launched, fields.merges == null ? Map.of() : fields.merges)
-					.plus(writes);
+					.plus(writes, merged);
 		} catch (RuntimeException unusable) {
 			LOGGER.warn("Ignoring an unusable record of files written in game in {}", runtimeFile, unusable);
 			return SessionWrites.NONE;
@@ -829,6 +833,7 @@ public final class ClientStateFiles {
 			row.deleted = !entry.written().regularFile();
 			row.sha1 = row.deleted ? "" : entry.written().sha1();
 			row.size = row.deleted ? -1 : entry.written().size();
+			row.merged = entry.merged();
 			writes.add(row);
 		}
 		fields.writes = writes;

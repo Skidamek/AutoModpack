@@ -105,8 +105,9 @@ public final class ClientGenerationReconcile {
 					|| observed.owed().row(Root.GAME_DIR, written.path()) != null) {
 				continue;
 			}
-			FileState live = files.get(new FileKey(Root.GAME_DIR, written.path()));
-			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED : live;
+			// Nobody ships it anymore, so the observation may not have looked at it.
+			FileState live = InGameSession.observeLive(storage.gamePath(written.path()), cache);
+			FileState state = live == null ? ClientOverlaySnapshot.REMOVED : live;
 			if (!written.holds(state)) {
 				captures.record(written.pack(), written.path(), written.baseSha1(), written.baseSize(), state, false);
 			}

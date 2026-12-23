@@ -41,9 +41,16 @@ public record SessionWrites(
 
 	/**
 	 * One written path: {@code pack} and the base the launched game had there ({@code baseSha1} empty when it shipped no
-	 * editable version there), and {@code written}, the bytes the commit left, an absent state for a removal.
+	 * editable version there), {@code written}, the bytes the commit left, an absent state for a removal, and whether a
+	 * pack had settings {@code merged} into the file since launch, even when none has now.
 	 */
-	public record Entry(String path, String pack, String baseSha1, long baseSize, UpdatePlan.FileState written) {
+	public record Entry(
+			String path,
+			String pack,
+			String baseSha1,
+			long baseSize,
+			UpdatePlan.FileState written,
+			boolean merged) {
 		public Entry {
 			path = LogicalPath.requireCanonical(path);
 			pack = pack == null || pack.isEmpty() ? "" : ModpackId.requireValid(pack);
@@ -131,19 +138,22 @@ public record SessionWrites(
 
 	/**
 	 * Adds one more commit's writes against the launched versions: a path written again keeps its launched base and takes
-	 * the new bytes, since the running game still holds what it loaded at launch.
+	 * the new bytes, since the running game still holds what it loaded at launch. {@code mergedKeys} are the folded paths
+	 * a pack merges settings into, or stopped to.
 	 */
-	public SessionWrites plus(Map<String, UpdatePlan.FileState> writes) {
+	public SessionWrites plus(Map<String, UpdatePlan.FileState> writes, Set<String> mergedKeys) {
 		if (!started) throw new IllegalStateException("Session writes need the launched versions first");
-		Map<String, Entry> merged = new TreeMap<>(entries);
+		Map<String, Entry> written = new TreeMap<>(entries);
 		for (Map.Entry<String, UpdatePlan.FileState> write : writes.entrySet()) {
 			String path = LogicalPath.requireCanonical(write.getKey());
 			String key = PathFold.key(path);
 			Base base = launched.get(key);
-			merged.put(
-					key, base == null ? new Entry(path, "", "", -1, write.getValue())
-							: new Entry(path, pack, base.sha1(), base.size(), write.getValue()));
+			Entry earlier = written.get(key);
+			boolean merged = mergedKeys.contains(key) || earlier != null && earlier.merged();
+			written.put(
+					key, base == null ? new Entry(path, "", "", -1, write.getValue(), merged)
+							: new Entry(path, pack, base.sha1(), base.size(), write.getValue(), merged));
 		}
-		return new SessionWrites(true, pack, launched, merges, merged);
+		return new SessionWrites(true, pack, launched, merges, written);
 	}
 }

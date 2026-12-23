@@ -585,11 +585,19 @@ public final class UpdateCommit {
 	private List<Lock> land(UpdateTransaction transaction, AtomicReference<FileEdit> current) throws IOException {
 		PublicationSweep.settleLegacyDirectories(storage);
 		WorkStatus.phase(WorkStatus.Phase.APPLYING);
-		StageResult live = applyOperations(transaction, current);
+		StageResult live;
+		try {
+			live = applyOperations(transaction, current);
+		} catch (IOException e) {
+			try {
+				completeLive(transaction, writtenFiles(transaction));
+			} catch (IOException unrecorded) {
+				e.addSuppressed(unrecorded);
+			}
+			throw e;
+		}
 		current.set(null);
-		transaction.complete(live.completed());
-		if (gameRunning.getAsBoolean()) InGameSession.recordWrites(storage, transaction, live.completed());
-		else InGameSession.supersede(storage, live.completed());
+		completeLive(transaction, live.completed());
 		// A file that landed is the player's again, so a crash from here on must not leave it owed.
 		if (!live.completed().isEmpty()) write(transaction, UpdateTransaction.Phase.LANDING);
 		probe.reached(Step.LIVE_APPLIED);
@@ -615,6 +623,21 @@ public final class UpdateCommit {
 		}
 		probe.reached(Step.FINALIZED);
 		return List.of();
+	}
+
+	private void completeLive(UpdateTransaction transaction, List<FileEdit> landed) throws IOException {
+		transaction.complete(landed);
+		if (gameRunning.getAsBoolean()) InGameSession.recordWrites(storage, transaction, landed);
+		else InGameSession.supersede(storage, landed);
+	}
+
+	/** The files a landing that failed partway did write. */
+	private List<FileEdit> writtenFiles(UpdateTransaction transaction) throws IOException {
+		List<FileEdit> written = new ArrayList<>();
+		for (FileEdit operation : transaction.plan().operations()) {
+			if (inFlight(resolve(operation, transaction), operation) == InFlight.DESTINATION) written.add(operation);
+		}
+		return written;
 	}
 
 	private void recordResult(

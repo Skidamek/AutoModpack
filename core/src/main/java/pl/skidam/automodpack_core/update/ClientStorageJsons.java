@@ -107,6 +107,8 @@ public class ClientStorageJsons {
 		public boolean deleted = false;
 		public String sha1 = "";
 		public long size = -1;
+		/** Whether a pack had settings in the file since launch. */
+		public boolean merged = false;
 	}
 
 	public static class LoopGuardFields {
