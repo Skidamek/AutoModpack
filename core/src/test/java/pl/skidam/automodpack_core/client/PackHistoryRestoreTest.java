@@ -202,6 +202,32 @@ class PackHistoryRestoreTest {
 	}
 
 	@Test
+	void aTimelineRestorePointsAtTheNewestPolicyOfARepublishedToken() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory.resolve("republished-token"));
+		SelectedModpackTarget first = client.apply(stableGeneration(client.storage, null, 0));
+		PackDocument republished = TestPacks.document(
+				sameContentDifferentPolicy(first.manifest()), first.document().ownershipLedger(),
+				first.document().createdAt().plusSeconds(1));
+		TestPacks.stageGeneration(client.storage, republished);
+		assertEquals(first.document().contentToken(), republished.contentToken());
+		SelectedModpackTarget policyOnly = client.apply(
+				SelectedModpackTarget.prepare(
+						republished, first.selection().intent(), SelectionIntent.DEFAULTS, ClientPlatform.current()));
+		client.apply(stableGeneration(client.storage, policyOnly, 2));
+
+		StateHistory.SnapshotView installed = StateHistory.views(client.storage)
+				.stream()
+				.filter(view -> view.snapshot().kind() == ClientStateJournal.Kind.INSTALL)
+				.findFirst()
+				.orElseThrow();
+		client.restore(installed.snapshot().seq());
+
+		ClientStorageJsons.ClientGenerationStateFields active = client.storage.readActiveState();
+		assertEquals(republished.contentToken(), active.contentToken);
+		assertEquals(republished.policySha1(), active.manifestSha1);
+	}
+
+	@Test
 	void generationHistoryReadsRetainedRecordsAndReportsUnretainedOrUnreadable() throws Exception {
 		ClientScenario retained = ClientScenario.open(temporaryDirectory.resolve("history-retained"));
 		SelectedModpackTarget retainedFirst = retained.apply(stableGeneration(retained.storage, null, 0));

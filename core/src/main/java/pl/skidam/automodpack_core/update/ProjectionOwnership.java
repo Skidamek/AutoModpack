@@ -117,9 +117,8 @@ public final class ProjectionOwnership {
 	private PackDocument snapshotDocument(String modpackId, String contentToken) throws FileSystemException {
 		try {
 			if (!contentToken.isEmpty()) {
-				for (JournalEntry entry : mirror.journalEntries(modpackId)) {
-					if (entry.contentToken().equals(contentToken)) return generations.document(modpackId, entry);
-				}
+				Optional<JournalEntry> entry = mirror.findMirrorEntry(modpackId, contentToken);
+				if (entry.isPresent()) return generations.document(modpackId, entry.get());
 				LOGGER.info(
 						"Timeline snapshot generation {} of {} is no longer in the mirror; pointing at the newest generation",
 						contentToken, modpackId);
