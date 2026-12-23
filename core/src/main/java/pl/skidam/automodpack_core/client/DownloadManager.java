@@ -564,13 +564,8 @@ public class DownloadManager implements DownloadView {
 		try {
 			httpDownloader.fetchRanges(
 					source, PartialResume.dataFile(partial), task.fileSize, halfOpen, sampler.progressHook(), control,
-					downloadExecutor, rangeState, PLATFORM_STRIPE_WORKERS, (start, endExclusive) -> {
-						if (start % NetUtils.WIRE_CHUNK_BYTES == 0) {
-							PartialResume.commit(partial, start, task.fileSize);
-						}
-					});
-			// Tile 0 may have had byte 0 staged by the counted GET and written at the end of fetchRanges; commit it now.
-			PartialResume.commit(partial, 0, task.fileSize);
+					downloadExecutor, rangeState, PLATFORM_STRIPE_WORKERS, (start, endExclusive) -> PartialResume
+							.commit(partial, PartialResume.sliceStart(start), task.fileSize));
 			// Multi-tile writes are out of order, so ObjectBatch hashes the assembled file from disk.
 			task.verifiedSha1 = null;
 		} catch (RangeIgnoredException ignored) {
@@ -802,7 +797,8 @@ public class DownloadManager implements DownloadView {
 			} finally {
 				semaphore.release(total);
 			}
-			if (downloadExecutor.isShutdown()) throw new InterruptedException();
+			// A cancel hands the permits back before it shuts the executor down, so its flag is the earlier sign.
+			if (cancelled || downloadExecutor.isShutdown()) throw new InterruptedException();
 		} finally {
 			batch.close();
 		}

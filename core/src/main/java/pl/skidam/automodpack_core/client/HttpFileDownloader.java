@@ -210,8 +210,8 @@ public class HttpFileDownloader {
 
 	/**
 	 * The same ranged fetch with an optional per-range completion callback so tile striping can commit finished tiles
-	 * immediately for crash/cancel resumability. Ranges starting at byte 0 with a staged prefix are reported only after
-	 * the counted byte-0 prefix is written to {@code file}.
+	 * immediately for crash/cancel resumability. The range behind the counted byte 0 starts only once that byte is staged,
+	 * so an interrupted attempt never leaves a hole the resume scan would read as data.
 	 */
 	public void fetchRanges(
 			DownloadSource source,
@@ -229,29 +229,23 @@ public class HttpFileDownloader {
 		int prefix = count ? COUNTED_PREFIX_BYTES : state.prefixLength();
 		Queue<long[]> work = new ConcurrentLinkedQueue<>(state.withoutPrefix(ranges, prefix));
 		List<CompletableFuture<Void>> runs = new ArrayList<>();
-		if (count) {
+		long[] first = work.peek();
+		long[] behindCount = count && first != null && first[0] == prefix ? work.poll() : null;
+		int cap = Math.max(1, Math.min(maxParallelism, RANGE_PARALLELISM));
+		int workers = count ? Math.min(cap, work.size() + 1) : Math.min(cap, work.size());
+		for (int i = 0; i < workers; i++) {
+			boolean counts = count && i == 0;
 			runs.add(CompletableFuture.runAsync(() -> {
 				try {
-					countOnce(resolved, fileSize, control, state);
+					if (counts) countOnce(resolved, fileSize, control, state);
+					for (long[] range = counts && behindCount != null ? behindCount
+							: work.poll(); range != null; range = work.poll()) {
+						pull(resolved, file, true, fileSize, range[0], range[1], progressAction, 0, control, state);
+						if (onRangeComplete != null) onRangeComplete.onComplete(range[0], range[1]);
+					}
 				} catch (IOException | InterruptedException e) {
 					work.clear();
 					throw new CompletionException(e);
-				}
-			}, executor));
-		}
-		int workers = Math.min(Math.max(1, Math.min(maxParallelism, RANGE_PARALLELISM)), work.size());
-		for (int i = 0; i < workers; i++) {
-			runs.add(CompletableFuture.runAsync(() -> {
-				for (long[] range; (range = work.poll()) != null;) {
-					try {
-						pull(resolved, file, true, fileSize, range[0], range[1], progressAction, 0, control, state);
-						if (onRangeComplete != null && (prefix == 0 || range[0] >= prefix)) {
-							onRangeComplete.onComplete(range[0], range[1]);
-						}
-					} catch (IOException | InterruptedException e) {
-						work.clear();
-						throw new CompletionException(e);
-					}
 				}
 			}, executor));
 		}
@@ -312,6 +306,7 @@ public class HttpFileDownloader {
 					throw new ObjectSizeMismatchException(declared, fileSize, uri.getPath());
 				}
 				state.observeEtag(response.headers().firstValue("ETag").orElse(null), uri.getPath());
+				ACTIVE_BODIES.put(rawIn, new BodyWatch(uri.getPath(), null));
 				if (control != null) control.attach(rawIn);
 				try {
 					Path staging = state.stagingDirectory();
@@ -329,6 +324,7 @@ public class HttpFileDownloader {
 					if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 					throw e;
 				} finally {
+					ACTIVE_BODIES.remove(rawIn);
 					if (control != null) control.detach(rawIn);
 				}
 			} finally {
@@ -462,7 +458,12 @@ public class HttpFileDownloader {
 			try (InputStream ignored = response.body()) {
 				if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 				int status = response.statusCode();
-				if (status < 300 || status >= 400) {
+				if (status >= 400) {
+					throw HttpStatusException.of(
+							status, false, NetworkTimings
+									.parseRetryAfterMillis(response.headers().firstValue("Retry-After").orElse(null)));
+				}
+				if (status < 300) {
 					throw new IOException("The CurseForge edge answered HTTP " + status + " instead of its redirect");
 				}
 				DownloadSource resolved = new DownloadSource(

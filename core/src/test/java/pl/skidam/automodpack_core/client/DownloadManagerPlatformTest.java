@@ -13,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,6 +40,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import com.sun.net.httpserver.HttpServer;
 
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
@@ -778,6 +782,74 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertTrue(
 				RANGE_REQUESTS.stream().filter(range -> range != null).allMatch(range -> !range.startsWith("bytes=0-")),
 				"no striped tile may start at byte 0: " + RANGE_REQUESTS);
+	}
+
+	@Test
+	void aTileResumedInTheMiddleIsFinishedByTheStripeThatResumedIt() throws Exception {
+		byte[] big = deterministic("resumed-16m", (int) DownloadManager.PLATFORM_STRIPE_MIN_BYTES);
+		CONTENTS.put("resumed-16m.bin", big);
+		DataRootResolver.Layout layout = layout();
+		String sha1 = HashUtils.getHash(writeExpected("resumed-16m.bin", big));
+		Path partial = PartialResume.directory(layout.stagingDirectory(), sha1);
+		int tile = (int) NetUtils.WIRE_CHUNK_BYTES;
+		try (OutputStream out = PartialResume.writer(partial, big.length, tile)) {
+			out.write(big, tile, 1000);
+		}
+		assertEquals(1000, PartialResume.present(partial, tile, big.length));
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+				FileCache fileCache = new FileCache(layout.fileCacheFile())) {
+			DownloadManager manager = new DownloadManager(
+					big.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+			manager.attachTransport(new FakeTransport(null));
+			List<DownloadSource> sources = List.of(
+					new DownloadSource(
+							"http://127.0.0.1:" + server.getAddress().getPort() + "/ranges/resumed-16m.bin",
+							DownloadSource.Provider.MODRINTH));
+			manager.enqueueOnly("resumed-16m.bin", sha1, null, "mods", sources, big.length, null, () -> {}, c -> {});
+			manager.startQueued();
+			manager.joinAll();
+			manager.finish();
+		}
+		assertArrayEquals(big, Files.readAllBytes(layout.objectFile(sha1)));
+		assertEquals(
+				4L, RANGE_REQUESTS.stream().filter(range -> range != null).count(),
+				"the resumed tile must not be asked for twice: " + RANGE_REQUESTS);
+	}
+
+	@Test
+	void aFailedCountedGetLeavesNoHoleAtByteZero() throws Exception {
+		byte[] body = deterministic("hole", 4096);
+		HttpServer refusing = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		ExecutorService pool = Executors.newFixedThreadPool(4);
+		refusing.setExecutor(pool);
+		refusing.createContext("/", exchange -> {
+			try (exchange) {
+				if (exchange.getRequestHeaders().getFirst("Range") == null) {
+					exchange.sendResponseHeaders(500, -1);
+					return;
+				}
+				exchange.getResponseHeaders().add("Content-Range", "bytes 1-4095/4096");
+				exchange.sendResponseHeaders(206, body.length - 1);
+				exchange.getResponseBody().write(body, 1, body.length - 1);
+			}
+		});
+		refusing.start();
+		try {
+			Path partial = PartialResume.directory(layout().stagingDirectory(), HashUtils.sha1(body));
+			Files.createDirectories(partial);
+			DownloadSource source = new DownloadSource(
+					"http://127.0.0.1:" + refusing.getAddress().getPort() + "/hole", DownloadSource.Provider.MODRINTH);
+			var state = new HttpFileDownloader.RangeState(new AtomicBoolean(false), partial);
+			assertThrows(
+					IOException.class,
+					() -> new HttpFileDownloader().fetchRanges(
+							source, PartialResume.dataFile(partial), body.length, List.of(new long[]{0, body.length}),
+							null, null, pool, state));
+			assertEquals(0, PartialResume.nextByte(partial, body.length), "a missing byte 0 must be fetched again");
+		} finally {
+			refusing.stop(0);
+			pool.shutdownNow();
+		}
 	}
 
 	private Path downloadWithBase(String name, String serverPath, byte[] base) throws Exception {
