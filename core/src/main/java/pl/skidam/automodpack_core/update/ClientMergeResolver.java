@@ -93,6 +93,15 @@ public final class ClientMergeResolver {
 			ClientStorage storage,
 			ModpackJsons.ModpackContentFields target,
 			Predicate<String> considered) throws IOException {
+		return resolve(storage, target, considered, path -> false);
+	}
+
+	/** Resolves the files in {@code considered}. In those in {@code reset}, what the player changed or removed comes back. */
+	static Resolution resolve(
+			ClientStorage storage,
+			ModpackJsons.ModpackContentFields target,
+			Predicate<String> considered,
+			Predicate<String> reset) throws IOException {
 		Map<String, Map<String, MergeReceipt>> receipts = storage.mergeReceipts();
 		String targetPack = target == null ? null : target.modpackId;
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = mergedItems(target);
@@ -122,7 +131,8 @@ public final class ClientMergeResolver {
 			}
 			if (item != null) {
 				MergeReceipt prior = receipts.getOrDefault(targetPack, Map.of()).get(path);
-				ConfigMerger.Merged result = ConfigMerger.apply(path, wanted, layers, prior);
+				ConfigMerger.Merged result = reset.test(path) ? ConfigMerger.reset(path, wanted, layers, prior)
+						: ConfigMerger.apply(path, wanted, layers, prior);
 				wanted = result.bytes();
 				record(targetPack, path, prior, result.receipt(), puts, removals);
 			}

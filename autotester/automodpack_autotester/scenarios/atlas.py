@@ -115,13 +115,15 @@ def _named_mod(path: Path, mod_id: str, name: str) -> None:
 
 
 MANAGE_EDITABLE = ["config/main.txt", "config/main-keys.txt"]
+MANAGE_MERGED = "config/main-video.properties"
 
 
 def _overrides(*, editable: list[str] | None = None) -> dict:
     overrides = json.loads(json.dumps(GROUPS))
     if editable is not None:
         overrides["modpack"]["editable"] = editable
-        overrides["groups"]["main"]["editable"] = editable
+        overrides["groups"]["main"]["editable"] = [*editable, MANAGE_MERGED]
+        overrides["groups"]["main"]["merge"] = [MANAGE_MERGED]
     return overrides
 
 
@@ -357,6 +359,7 @@ def atlas_manage(case: TestCase) -> None:
             _stage_pack(case, editable=MANAGE_EDITABLE)
             keys = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "config" / "main-keys.txt"
             keys.write_text("main-keys\n", encoding="utf-8")
+            keys.with_name("main-video.properties").write_text("fov=90\nshadows=high\n", encoding="utf-8")
             client, bridge, fp = _boot_with_server(case)
             _install(case, bridge, fp)
 
@@ -541,6 +544,8 @@ def atlas_manage(case: TestCase) -> None:
             client.write_game_file("config/main.txt", b"edited locally\n")
             client.remove_game_file("config/main-keys.txt")
             client.write_game_file("config/main-keys.txt", b"edited locally\n")
+            client.remove_game_file(MANAGE_MERGED)
+            client.write_game_file(MANAGE_MERGED, b"fov=70\nshadows=high\nown=1\n")
             client.remove_game_file("config/complementary.txt")
             client.write_game_file("config/complementary.txt", b"damaged locally\n")
             _unverified_jar(client.game_dir / "mods" / "atlas-player-mod.jar", "unowned")
@@ -550,6 +555,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.repair.apply")) or None, timeout=60.0, desc="repair inspected")
             _shoot(bridge, "offline-repair-findings")
             bridge.click(Selector(text="Keep your changes to 2 config files"), timeout=15.0)
+            bridge.click(Selector(text="Keep your changes to pack settings in 1 file"), timeout=15.0)
             _shoot(bridge, "offline-repair-findings-reset")
             bridge.click(Selector(role="button", key="automodpack.repair.chooseFiles", enabled=True), timeout=15.0)
             bridge.wait_screen("RepairFilesScreen", timeout=15.0)

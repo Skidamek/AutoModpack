@@ -58,18 +58,26 @@ public final class ConfigMerger {
 	private final MergeReceipt prior;
 	/** True while filling a file that did not exist, where everything in it comes from the pack. */
 	private final boolean fresh;
+	/** Whether the pack's settings go back in even where the player changed or removed them. */
+	private final boolean reset;
 	private final MergeReceipt next = new MergeReceipt();
 	/** The data in {@link #doc}, read again after an edit that later steps depend on. */
 	private Value.Obj tree;
 
 	private ConfigMerger(MergeFormat format, Document doc, MergeReceipt prior, boolean fresh) {
+		this(format, doc, prior, fresh, false);
+	}
+
+	private ConfigMerger(MergeFormat format, Document doc, MergeReceipt prior, boolean fresh, boolean reset) {
 		this.format = format;
 		this.doc = doc;
 		this.prior = prior;
 		this.fresh = fresh;
+		this.reset = reset;
 		next.format = format;
 		next.createdFile = fresh || prior.createdFile;
 		next.objects.addAll(prior.objects);
+		if (reset) return;
 		next.declinedSettings.putAll(prior.declinedSettings);
 		prior.declinedItems.forEach((list, items) -> next.declinedItems.put(list, new LinkedHashSet<>(items)));
 	}
@@ -84,10 +92,20 @@ public final class ConfigMerger {
 	 * @throws IOException if the merge files themselves cannot be read together
 	 */
 	public static Merged apply(String path, byte[] live, List<Layer> layers, MergeReceipt prior) throws IOException {
+		return apply(path, live, layers, prior, false);
+	}
+
+	/** Merges like {@link #apply}, and also puts back every preset the player changed or removed. */
+	public static Merged reset(String path, byte[] live, List<Layer> layers, MergeReceipt prior) throws IOException {
+		return apply(path, live, layers, prior, true);
+	}
+
+	private static Merged apply(String path, byte[] live, List<Layer> layers, MergeReceipt prior, boolean reset)
+			throws IOException {
 		List<Layer> patches = layers.stream().filter(layer -> !isBlank(layer.patch())).toList();
 		if (!isBlank(live)) {
 			try {
-				return merge(path, live, patches, prior);
+				return merge(path, live, patches, prior, reset);
 			} catch (IOException | EditException e) {
 				LOGGER.warn(
 						"Leaving {} as it is, because the pack's settings cannot be merged into it: {}", path,
@@ -117,14 +135,15 @@ public final class ConfigMerger {
 		apply(path, null, patches.stream().map(patch -> new Layer(patch, false)).toList(), null);
 	}
 
-	private static Merged merge(String path, byte[] live, List<Layer> patches, MergeReceipt prior) throws IOException {
+	private static Merged merge(String path, byte[] live, List<Layer> patches, MergeReceipt prior, boolean reset)
+			throws IOException {
 		List<byte[]> contents = new ArrayList<>();
 		contents.add(live);
 		for (Layer patch : patches) contents.add(patch.patch());
 		MergeFormat.Opened opened = MergeFormat.open(path, prior == null ? null : prior.format, contents);
 		MergeReceipt known = prior != null && prior.format == opened.format() ? prior : new MergeReceipt();
 		Document doc = opened.documents().get(0);
-		ConfigMerger merger = new ConfigMerger(opened.format(), doc, known, false);
+		ConfigMerger merger = new ConfigMerger(opened.format(), doc, known, false, reset);
 		Map<String, Want> wants = merger.wants(opened.documents().subList(1, contents.size()), patches);
 		doc.atomic(edits -> merger.sync(wants));
 		return new Merged(doc.bytes(), merger.next);
@@ -348,7 +367,8 @@ public final class ConfigMerger {
 		}
 		boolean unchanged = applied != null && same(applied, want.value(), false);
 		boolean ours = applied != null && live != null && isOurs(live, applied);
-		if (unchanged && (want.editable() || live != null && isSaved(live, applied))) {
+		boolean stays = want.editable() ? ours || !reset : live != null && isSaved(live, applied);
+		if (unchanged && stays) {
 			next.settings.put(key, before);
 			return;
 		}
@@ -434,7 +454,7 @@ public final class ConfigMerger {
 			now.items.putIfAbsent(item.source(), fresh || Boolean.TRUE.equals(ours));
 			return found;
 		}
-		if (ours != null && item.editable()) {
+		if (ours != null && item.editable() && !reset) {
 			now.items.put(item.source(), false);
 			return -1;
 		}

@@ -32,8 +32,8 @@ import pl.skidam.automodpack_core.update.OfflineRepair;
 
 /**
  * Reviews one cache-bypassing offline integrity inspection before any files are changed: a summary card, then at most
- * two decision cards (mods the player added, config files they changed) that each say what Repair does to them, with
- * file-by-file choices one page deeper.
+ * three decision cards (mods the player added, config files they changed, pack settings they changed in their own config
+ * files) that each say what Repair does to them, with file-by-file choices one page deeper.
  */
 public final class OfflineRepairScreen extends VersionedScreen {
 	private static final int CARD_TOP = PAGE_TOP;
@@ -49,6 +49,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	private final Runnable closedCallback;
 	/** Editable files Repair resets; every other candidate keeps the player's changes. */
 	private final Set<String> resetConfigs = new TreeSet<>();
+	/** Merged files where Repair puts the pack's settings back. The files are the player's own, so none are by default. */
+	private final Set<String> resetSettings = new TreeSet<>();
 	/** Mods outside the pack that Repair moves out of the mods folder; every other one stays. */
 	private final Set<String> movedMods = new TreeSet<>();
 	private OfflineRepair.Prepared prepared;
@@ -82,7 +84,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		this.prepared = prepared;
 		this.updateAction = updateAction;
 		this.closedCallback = closedCallback;
-		prepared.editableResetCandidates().forEach(candidate -> resetConfigs.add(candidate.logicalPath()));
+		resetConfigs.addAll(resettable(false));
 		movedMods.addAll(prepared.unownedModPaths());
 	}
 
@@ -92,7 +94,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		int left = pageLeft();
 		int width = pageWidth();
 
-		List<Decision> built = new ArrayList<>(2);
+		List<Decision> built = new ArrayList<>(3);
 		int top = CARD_TOP + CARD_HEIGHT + 6;
 		List<String> mods = prepared.unownedModPaths();
 		if (!mods.isEmpty()) {
@@ -105,10 +107,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 							VersionedText.text("automodpack.repair.badgeMoved"), top));
 			top += DECISION_HEIGHT + DECISION_GAP;
 		}
-		List<String> configs = prepared.editableResetCandidates()
-				.stream()
-				.map(OfflineRepair.EditableResetCandidate::logicalPath)
-				.toList();
+		List<String> configs = resettable(false);
 		if (!configs.isEmpty()) {
 			built.add(
 					new Decision(
@@ -116,6 +115,18 @@ public final class OfflineRepairScreen extends VersionedScreen {
 							"automodpack.repair.configsReset", "automodpack.repair.configsKept",
 							VersionedText.text("automodpack.repair.configsTitle"),
 							VersionedText.text("automodpack.repair.configsHint"),
+							VersionedText.text("automodpack.repair.badgeReset"), top));
+			top += DECISION_HEIGHT + DECISION_GAP;
+		}
+		List<String> settings = resettable(true);
+		if (!settings.isEmpty()) {
+			built.add(
+					new Decision(
+							settings, resetSettings,
+							UiFormat.plural(settings.size(), "automodpack.repair.keepSettings"),
+							"automodpack.repair.settingsReset", "automodpack.repair.configsKept",
+							VersionedText.text("automodpack.repair.settingsTitle"),
+							VersionedText.text("automodpack.repair.settingsHint"),
 							VersionedText.text("automodpack.repair.badgeReset"), top));
 			top += DECISION_HEIGHT + DECISION_GAP;
 		}
@@ -138,6 +149,15 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		List<AbstractWidget> buttons = addActionArea(railBottom, rail);
 		buttons.get(1).active = !busy && hasRepairWork();
 		if (canUpdate) buttons.get(2).active = !busy;
+	}
+
+	/** The files whose changes Repair can undo: whole files, or only the pack's settings in {@code merged} ones. */
+	private List<String> resettable(boolean merged) {
+		return prepared.editableResetCandidates()
+				.stream()
+				.filter(candidate -> candidate.merged() == merged)
+				.map(OfflineRepair.EditableResetCandidate::logicalPath)
+				.toList();
 	}
 
 	/** The card's checkbox keeps or changes the whole group; with more than one file, Choose files picks them one by one. The outcome line spans the card under both. */
@@ -182,7 +202,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 
 	private boolean hasRepairWork() {
 		return prepared.findings().stream().anyMatch(OfflineRepair.Finding::locallyRepairable)
-				|| !resetConfigs.isEmpty() || !movedMods.isEmpty() || !prepared.ledgerTombstonePaths().isEmpty();
+				|| !resetConfigs.isEmpty() || !resetSettings.isEmpty() || !movedMods.isEmpty()
+				|| !prepared.ledgerTombstonePaths().isEmpty();
 	}
 
 	private void apply() {
@@ -194,7 +215,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		busy = true;
 		beginBusy();
 		rebuild();
-		Set<String> editable = Set.copyOf(resetConfigs);
+		Set<String> editable = new HashSet<>(resetConfigs);
+		editable.addAll(resetSettings);
 		Set<String> unowned = Set.copyOf(movedMods);
 		task(() -> repair.apply(prepared, editable, unowned), result -> applied(result, updateAfterRepair), this::fail);
 	}
@@ -208,9 +230,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		}
 		receipt = result;
 		prepared = result.after();
-		Set<String> remaining = new HashSet<>();
-		prepared.editableResetCandidates().forEach(candidate -> remaining.add(candidate.logicalPath()));
-		resetConfigs.retainAll(remaining);
+		resetConfigs.retainAll(resettable(false));
+		resetSettings.retainAll(resettable(true));
 		movedMods.retainAll(prepared.unownedModPaths());
 		busy = false;
 		endBusy();
@@ -330,7 +351,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 					: "automodpack.repair.updateNeeded";
 			notes.addAll(wrapParagraph(this.font, VersionedText.str(key), width - 16, ChatFormatting.YELLOW));
 		}
-		if (!resetConfigs.isEmpty() || !movedMods.isEmpty()) {
+		if (!resetConfigs.isEmpty() || !resetSettings.isEmpty() || !movedMods.isEmpty()) {
 			notes.addAll(
 					wrapParagraph(
 							this.font, VersionedText.str("automodpack.repair.copiesKept"), width - 16,

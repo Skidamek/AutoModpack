@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -109,8 +110,13 @@ public final class OfflineRepair {
 		}
 	}
 
+	/**
+	 * A config file whose changes the player can give up. A {@code merged} one only gets the pack's own settings back, and
+	 * {@code defaultHash} is the file with them in it.
+	 */
 	public record EditableResetCandidate(
 			String logicalPath,
+			boolean merged,
 			String defaultHash,
 			long defaultSize,
 			String currentHash,
@@ -261,7 +267,8 @@ public final class OfflineRepair {
 							content(expected.content()), Boolean.TRUE, null, null, null));
 			repairedFiles++;
 		}
-		ClientMergeResolver.Resolution merges = mergesOwed(current.prepared().request());
+		ClientMergeResolver.Resolution merges = mergesOwed(current.prepared().request(), editableResetPaths::contains);
+		long resets = 0;
 		Map<Path, Observation> observations = new HashMap<>(current.observations());
 		for (var edit : merges.edits().entrySet()) {
 			if (!isRepairable(edit.getValue())) continue;
@@ -269,11 +276,14 @@ public final class OfflineRepair {
 			Observation observation = observe(live, storage.gameDirectory(), observations, new HashMap<>());
 			if (observation != null && observation.unsupported()) continue;
 			ClientObjectStore.storeObject(storage, edit.getValue().sha1(), edit.getValue().content());
+			boolean reset = editableResetPaths.contains(edit.getKey());
 			rows.add(
 					new UpdatePlan.FileEdit(
 							Root.GAME_DIR, edit.getKey(), before(observation),
-							content(edit.getValue().sha1(), edit.getValue().size()), Boolean.TRUE, null, null, null));
-			repairedFiles++;
+							content(edit.getValue().sha1(), edit.getValue().size()), Boolean.TRUE,
+							reset ? UpdatePlan.PreservationProof.PLAYER_CONSENT : null, null, null));
+			if (reset) resets++;
+			else repairedFiles++;
 		}
 		for (String extraPath : current.extraProjectionPaths()) {
 			Path target = storage.activePath(extraPath).normalize();
@@ -284,7 +294,6 @@ public final class OfflineRepair {
 							Root.PROJECTION, extraPath, before(observation), null, Boolean.TRUE, null, null, null));
 			repairedFiles++;
 		}
-		long resets = 0;
 		Set<ClientOverlaySnapshot.Key> clearedOverlays = new TreeSet<>(ClientOverlaySnapshot.Key.ORDER);
 		ClientOverlaySnapshot overlay = storage.overlaySnapshot(current.prepared().modpackId());
 		Map<String, EditableResetCandidate> editable = current.prepared()
@@ -294,6 +303,7 @@ public final class OfflineRepair {
 		for (String path : editableResetPaths.stream().sorted().toList()) {
 			EditableResetCandidate candidate = editable.get(path);
 			if (candidate == null) throw new IOException("Editable reset selection is stale: " + path);
+			if (candidate.merged()) continue;
 			if (!FileIntegrity.matchesNamed(
 					storage.objectFile(candidate.defaultHash()), candidate.defaultSize(), candidate.defaultHash(),
 					fileCache)) {
@@ -416,10 +426,11 @@ public final class OfflineRepair {
 		return Set.copyOf(normalized);
 	}
 
-	/** What merging the installed settings into the player's files again would change. */
-	private ClientMergeResolver.Resolution mergesOwed(Request request) throws IOException {
+	/** What merging the installed settings again would change, with those in {@code reset} files put back everywhere. */
+	private ClientMergeResolver.Resolution mergesOwed(Request request, Predicate<String> reset) throws IOException {
 		var target = request.activeTarget().flatTarget();
-		return ClientMergeResolver.resolve(storage, target, ClientMergeResolver.mergedItems(target).keySet()::contains);
+		return ClientMergeResolver
+				.resolve(storage, target, ClientMergeResolver.mergedItems(target).keySet()::contains, reset);
 	}
 
 	/** An edit without content waits for a damaged merge file, which is a finding of its own. */
@@ -492,8 +503,9 @@ public final class OfflineRepair {
 						editable.put(
 								logicalPath,
 								new EditableResetCandidate(
-										logicalPath, content.sha1(), content.size(), live == null ? null : live.hash(),
-										live == null ? -1 : live.size(), live == null));
+										logicalPath, false, content.sha1(), content.size(),
+										live == null ? null : live.hash(), live == null ? -1 : live.size(),
+										live == null));
 					}
 				}
 				UpdatePlan.FileState kept = overlay.intent(logicalPath, item.sha1, item.size);
@@ -594,7 +606,8 @@ public final class OfflineRepair {
 							condition, observation == null || observation.unsupported() ? null : observation.hash(),
 							observation == null || observation.unsupported() ? -1 : observation.size(), repairable));
 		}
-		for (var edit : mergesOwed(request).edits().entrySet()) {
+		Map<String, ClientMergeResolver.ResolvedEdit> owed = mergesOwed(request, path -> false).edits();
+		for (var edit : owed.entrySet()) {
 			if (!isRepairable(edit.getValue())) continue;
 			Observation observation = observe(
 					storage.gamePath(edit.getKey()), storage.gameDirectory(), observations, observationsByFileKey);
@@ -606,6 +619,18 @@ public final class OfflineRepair {
 							unsupported ? Condition.UNSUPPORTED_PATH : condition,
 							observation == null ? null : observation.hash(),
 							observation == null ? -1 : observation.size(), !unsupported));
+		}
+		for (var edit : mergesOwed(request, path -> true).edits().entrySet()) {
+			ClientMergeResolver.ResolvedEdit reset = edit.getValue();
+			if (!isRepairable(reset) || reset.sha1().equals(owed.get(edit.getKey()).sha1())) continue;
+			Observation observation = observe(
+					storage.gamePath(edit.getKey()), storage.gameDirectory(), observations, observationsByFileKey);
+			if (observation == null || observation.unsupported()) continue;
+			editable.put(
+					edit.getKey(),
+					new EditableResetCandidate(
+							edit.getKey(), true, reset.sha1(), reset.size(), observation.hash(), observation.size(),
+							false));
 		}
 		for (String extraPath : extraProjectionPaths) {
 			Observation observation = observations.get(projectionRoot.resolve(extraPath).normalize());

@@ -62,6 +62,8 @@ class MergedFileLifecycleTest {
 	@Test
 	void repairLeavesAHealthyPacksMergedFilesAlone() throws Exception {
 		sync(FOV, CONTROL);
+		// The game saved the same number in its own spelling
+		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.80"));
 		String options = read(OPTIONS);
 		SelectedModpackTarget target = target(packId, FOV, CONTROL);
 
@@ -102,6 +104,58 @@ class MergedFileLifecycleTest {
 		OfflineRepair.Receipt receipt = repair.apply(repair.inspect(repairOf(target)));
 		assertTrue(receipt.complete(), () -> receipt.after().findings().toString());
 		assertEquals(merged, read(FML));
+	}
+
+	@Test
+	void repairPutsBackChangedPresetsOnlyInTheFilesThePlayerPicked() throws Exception {
+		Merge presets = new Merge(OPTIONS, "fov:0.8\ngamma:1.0\nresourcePacks:[\"...\",\"file/A.zip\"]\n", true);
+		Merge threads = new Merge(FML, "threads = 2\n", true);
+		sync(presets, threads);
+		String packOptions = read(OPTIONS);
+		write(
+				OPTIONS,
+				packOptions.replace("fov:0.8", "fov:0.6")
+						.replace(",\"file/A.zip\"", "")
+						.replace("guiScale:3", "guiScale:1"));
+		write(FML, read(FML).replace("threads = 2", "threads = 8"));
+		String ownFml = read(FML);
+		String changedOptions = HashUtils.sha1(Files.readAllBytes(gameDir.resolve(OPTIONS)));
+		SelectedModpackTarget target = target(packId, presets, threads);
+
+		OfflineRepair repair = new OfflineRepair(storage);
+		OfflineRepair.Prepared prepared = repair.inspect(repairOf(target));
+		assertTrue(prepared.healthy(), "a changed preset is not damage");
+		assertEquals(
+				List.of(FML, OPTIONS),
+				prepared.editableResetCandidates()
+						.stream()
+						.map(OfflineRepair.EditableResetCandidate::logicalPath)
+						.toList());
+		assertTrue(prepared.editableResetCandidates().stream().allMatch(OfflineRepair.EditableResetCandidate::merged));
+
+		OfflineRepair.Receipt receipt = repair.apply(prepared, Set.of(OPTIONS), Set.of());
+		assertEquals(1, receipt.resetEditableFiles());
+		assertEquals(0, receipt.repairedMaterializedFiles());
+		assertEquals(packOptions.replace("guiScale:3", "guiScale:1"), read(OPTIONS), "the rest is the player's");
+		assertEquals(ownFml, read(FML), "a file the player did not pick stays");
+		assertTrue(
+				ClientStateJournal.open(storage)
+						.entries()
+						.stream()
+						.flatMap(entry -> entry.tree().instanceFiles().stream())
+						.anyMatch(file -> file.sha1().equals(changedOptions)),
+				"the timeline keeps what the player had");
+		assertEquals(
+				List.of(FML),
+				receipt.after()
+						.editableResetCandidates()
+						.stream()
+						.map(OfflineRepair.EditableResetCandidate::logicalPath)
+						.toList());
+
+		sync(presets, threads);
+		assertEquals(packOptions.replace("guiScale:3", "guiScale:1"), read(OPTIONS));
+		assertEquals(ownFml, read(FML));
 	}
 
 	// --- Turning the pack off and on ---
