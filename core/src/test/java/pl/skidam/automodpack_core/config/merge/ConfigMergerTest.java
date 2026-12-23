@@ -358,7 +358,8 @@ class ConfigMergerTest {
 	@Test
 	void aFileThatCannotBeReadIsNeverReplacedByAPartOfOne() throws Exception {
 		for (String[] own : new String[][]{{"config/mod.json", "{\"fov\": 70,, <<<<<<< HEAD", "{\"enabled\": false}"},
-				{"config/mod.yml", "enabled: true\nworlds:\n  overworld:\n    height: 5\n", "enabled: false\n"}}) {
+				{"config/mod.yml", "enabled: true\nworlds:\n  overworld:\n    height: 5\n", "enabled: false\n"},
+				{"config/mod.toml", "[a.b]\nmode = fast\nsize = 1\n", "a.b.size = 2\n"}}) {
 			for (boolean editable : new boolean[]{EDITABLE, ENFORCED}) {
 				PlayerFile file = new PlayerFile(own[0], own[1]);
 				assertEquals(own[1], file.sync(editable, own[2]), own[0]);
@@ -399,7 +400,8 @@ class ConfigMergerTest {
 	@Test
 	void unmergeablePackFilesAreRefused() {
 		for (String[] refused : new String[][]{{"config/list.json", "[1, 2]"}, {"config/list.txt", "[\"a\"]"},
-				{"config/mod.json", "{\"a\": }"}, {"config/mod.yml", "a:\n  b: 1\n"},
+				{"config/mod.json", "{\"a\": }"}, {"config/mod.toml", "mode = fast\n"},
+				{"config/mod.toml", "name = \"unclosed\n"}, {"config/mod.yml", "a:\n  b: 1\n"},
 				{"config/forge.cfg", "general {\n    B:x=true\n}\n"}}) {
 			assertThrows(
 					IOException.class, () -> ConfigMerger.requireMergeable(refused[0], List.of(utf8(refused[1]))),

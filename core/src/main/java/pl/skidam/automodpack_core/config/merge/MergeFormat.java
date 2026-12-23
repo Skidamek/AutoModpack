@@ -17,7 +17,10 @@ import pl.skidam.jsonedit.JsonEdit;
 import pl.skidam.tomledit.TomlDocument;
 import pl.skidam.tomledit.TomlEdit;
 
-/** How a merged config file is read. Its content decides; the file extension only says what to try first. */
+/**
+ * How a merged config file is read. A JSON or TOML extension is binding: line files accept most broken TOML, so reading
+ * one as lines would write settings its mod cannot parse. For any other name the content decides.
+ */
 public enum MergeFormat {
 	/** JSON, JSONC, and JSON5. */
 	JSON,
@@ -30,8 +33,9 @@ public enum MergeFormat {
 	public record Opened(MergeFormat format, List<Document> documents) {}
 
 	/**
-	 * Parses every version of the config at {@code path} in the first format that reads them all, trying {@code first}
-	 * (may be null), then the format its extension suggests, then the rest from the strictest to the loosest.
+	 * Parses every version of the config at {@code path} in the format its extension names. Without such an extension it
+	 * is the first format that reads them all, trying {@code first} (may be null), then the one the extension suggests,
+	 * then the rest from the strictest to the loosest.
 	 *
 	 * @throws IOException if no format reads them all, naming the problem in the likeliest format
 	 */
@@ -45,9 +49,13 @@ public enum MergeFormat {
 		}
 		MergeFormat suggested = suggestedBy(path);
 		Set<MergeFormat> order = new LinkedHashSet<>();
-		if (first != null) order.add(first);
-		if (suggested != null) order.add(suggested);
-		order.addAll(List.of(values()));
+		if (suggested == JSON || suggested == TOML) {
+			order.add(suggested);
+		} else {
+			if (first != null) order.add(first);
+			if (suggested != null) order.add(suggested);
+			order.addAll(List.of(values()));
+		}
 		IOException problem = null;
 		for (MergeFormat format : order) {
 			try {
@@ -64,10 +72,10 @@ public enum MergeFormat {
 
 	private static MergeFormat suggestedBy(String path) {
 		String name = path.toLowerCase(Locale.ROOT);
-		return switch (name.substring(name.lastIndexOf('.') + 1)) {
-			case "json", "jsonc", "json5" -> JSON;
-			case "toml" -> TOML;
-			case "properties", "ini", "cfg", "txt" -> LINES;
+		return switch (name.substring(Math.max(0, name.lastIndexOf('.')))) {
+			case ".json", ".jsonc", ".json5" -> JSON;
+			case ".toml" -> TOML;
+			case ".properties", ".ini", ".cfg", ".txt" -> LINES;
 			default -> null;
 		};
 	}
