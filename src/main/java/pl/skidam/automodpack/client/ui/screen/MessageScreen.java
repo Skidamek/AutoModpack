@@ -440,7 +440,7 @@ public class MessageScreen extends VersionedScreen {
 		}
 	}
 
-	/** The restart prompt keeps its changelog door, stale-pack cleanup and instance timeline above the restart pair. */
+	/** The restart prompt keeps its changelog and modpack doors, stale-pack cleanup and instance timeline above the restart pair. */
 	public static final class Restart extends MessageScreen {
 		private final Changelogs changelogs;
 		private final Runnable onContinue;
@@ -501,6 +501,7 @@ public class MessageScreen extends VersionedScreen {
 		protected void answer(String value) {
 			switch (value) {
 				case Prompts.CHANGELOG -> ScreenManager.changelog(changelogs);
+				case Prompts.MODPACKS -> ScreenImpl.setScreen(new InstalledModpacksScreen(this));
 				case Prompts.TIMELINE -> controller.openStateHistory(this, this::rebuild);
 				// Navigation answers keep the screen reachable; only the answers that leave it claim the single activation.
 				default -> {

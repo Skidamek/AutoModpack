@@ -78,6 +78,18 @@ class PromptsTest {
 		assertFalse(hasBodyKey(restart, "automodpack.restart.hotwireBlockedGeneric"));
 	}
 
+	@Test
+	void everyCompletionOpensTheModpackListUnlessAJoinIsHeld() {
+		for (UpdateType type : UpdateType.values()) {
+			assertTrue(hasAnswer(Prompts.restart(type, null), Prompts.MODPACKS), type + " must open the modpack list");
+		}
+		LiveLoadStatus loaded = LiveLoadStatus.loaded();
+		assertTrue(hasAnswer(Prompts.restart(UpdateType.UPDATE, null, loaded, false), Prompts.MODPACKS));
+		assertFalse(
+				hasAnswer(Prompts.restart(UpdateType.UPDATE, null, loaded, true), Prompts.MODPACKS),
+				"switching packs under a held join would break it");
+	}
+
 	private static boolean hasAnswerLabelKey(Prompt prompt, String answer, String key) {
 		return prompt.rows()
 				.stream()

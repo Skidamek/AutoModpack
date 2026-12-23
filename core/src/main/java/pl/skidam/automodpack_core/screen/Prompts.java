@@ -50,6 +50,7 @@ public final class Prompts {
 	public static final String INSTALL_ANYWAY = "install_anyway";
 	public static final String CHANGELOG = "changelog";
 	public static final String TIMELINE = "timeline";
+	public static final String MODPACKS = "modpacks";
 	public static final String CONFIRM = "confirm";
 	public static final String HOTWIRE_ACCEPT = "hotwireAccept";
 
@@ -497,9 +498,12 @@ public final class Prompts {
 		}
 		List<ActionRow> rows = new ArrayList<>();
 		if (!auxiliary.isEmpty()) rows.add(ActionRow.auxiliary(auxiliary.toArray(Action[]::new)));
-		// The changelog sits between the pair, so the screen keeps one row instead of a lone button above it.
+		// The side doors sit between the pair, so the screen keeps one row instead of a second one above it.
 		List<Action> footer = new ArrayList<>();
+		Action modpacks = Action.answer(Text.of("automodpack.packManager.button"), Role.OPTIONAL, MODPACKS);
 		if (loadedLive) {
+			// Continue finishes a held join, and switching or removing its pack underneath would break that join.
+			if (!canContinueToGame) footer.add(modpacks);
 			if (hasChangelogs) {
 				footer.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
 			}
@@ -510,6 +514,7 @@ public final class Prompts {
 			}
 		} else {
 			footer.add(Action.answer(Text.of("automodpack.restart.cancel"), Role.SECONDARY, CANCEL));
+			footer.add(modpacks);
 			if (hasChangelogs) {
 				footer.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
 			}
