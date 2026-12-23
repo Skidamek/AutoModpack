@@ -83,6 +83,7 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.ScreenService;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
@@ -1533,6 +1534,23 @@ class LaunchSyncTest {
 		awaitTrue(() -> screens.last == RecordingScreens.Kind.RESTORE);
 		assertFalse(screens.waitOpen, "the cancelled flow leaves the waiting screen");
 		assertTrue(transport.closed, "the cancelled flow releases its transport");
+	}
+
+	@Test
+	void aStoppedBackgroundDownloadLeavesTheSourceLookupToTheApprovedUpdate() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, Target.NEW_CONTENT);
+		String sha1 = "ab".repeat(20);
+		var item = new ModpackJsons.ModpackContentFields.ModpackContentItem("config/absent.txt", 6, false, sha1, "");
+		var missing = new ClientGenerationDiff.ObjectCensus(
+				Set.of(sha1), Set.of(), Set.of(), Set.of(sha1), Map.of(), Map.of(sha1, item), List.of(item));
+		try (ModpackApply apply = ModpackApply
+				.open(target, world.storage(), connection(), new NoopTransport(), null, false, world.loader())) {
+			assertThrows(
+					IOException.class,
+					() -> apply.acquire(missing, world.storage().identity().files, false, new AtomicBoolean(true)));
+			assertFalse(apply.sourceAvailability().cancelled());
+		}
 	}
 
 	@Test

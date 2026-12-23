@@ -185,7 +185,6 @@ public final class ModpackApply implements AutoCloseable {
 	private final PlatformCache platformCache;
 	private final AtomicBoolean cancelled = new AtomicBoolean();
 	private final AtomicBoolean closed = new AtomicBoolean();
-	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 	private volatile FetchManager sourceFetchManager;
 	private volatile DownloadManager downloadManager;
 	private ManualDownloadSession manualDownload;
@@ -517,7 +516,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	/**
 	 * The one consent entry: archives the chosen local mods (rebuilding the plan against that answer), stages the launch
-	 * consent, and approves exactly once. A plan that already began execution refuses every later consent.
+	 * consent on the plan it returns. It never refuses a second call: {@link PackSession} admits one commit per review.
 	 */
 	Prepared consent(Prepared plan, Consent consent) throws Exception {
 		Prepared approved = plan;
@@ -753,13 +752,12 @@ public final class ModpackApply implements AutoCloseable {
 		acquire(objects, cache, playerFacing, cancelled);
 	}
 
-	private void acquire(
+	void acquire(
 			ClientGenerationDiff.ObjectCensus objects,
 			FileCache cache,
 			boolean playerFacing,
 			AtomicBoolean stopped) throws Exception {
 		if (playerFacing) WorkStatus.phase(WorkStatus.Phase.CHECKING);
-		failed.clear();
 		reserveObjects(objects.targetHashes());
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = objects.items();
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missing = new LinkedHashSet<>();
@@ -789,14 +787,8 @@ public final class ModpackApply implements AutoCloseable {
 		if (fetchManager.totalFiles() > 0 && !fetchManager.isComplete() && !fetchManager.isCancelled()) {
 			fetchManager.fetch();
 		}
-		try {
-			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache, stopped)) {
-				throw new IOException("One or more selected modpack objects could not be acquired");
-			}
-		} catch (Exception | Error e) {
-			DownloadManager manager = downloadManager;
-			if (manager != null && !manager.isCancelled()) manager.cancelAllAndShutdown();
-			throw e;
+		if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache, stopped)) {
+			throw new IOException("One or more selected modpack objects could not be acquired");
 		}
 		if (playerFacing) WorkStatus.phase(WorkStatus.Phase.PREPARING);
 	}
@@ -835,12 +827,13 @@ public final class ModpackApply implements AutoCloseable {
 		DownloadManager manager = new DownloadManager(
 				totalBytes, storage.dataLocation(), storage.stagingDirectory(), fetchManager, cache);
 		if (!beginDownload(manager, stopped)) {
-			// The player cancelled while the waiting track or the lookup was starting, so this run must never pump a body.
-			fetchManager.cancel();
+			// A stopped background run leaves the lookup alone, because the approved update reads the same one.
+			if (cancelled.get() || closed.get()) fetchManager.cancel();
 			manager.finish();
 			LOGGER.info("Download canceled");
 			return false;
 		}
+		Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 		try {
 			if (playerFacing) showDownload();
 			manager.attachTransport(transport);
@@ -880,7 +873,7 @@ public final class ModpackApply implements AutoCloseable {
 				LOGGER.error("Object acquisition failed locally; regeneration is not allowed: {}", failed);
 				return false;
 			}
-			List<ManualDownloadView.Item> manual = manualDownloads(fetchManager);
+			List<ManualDownloadView.Item> manual = manualDownloads(failed.keySet(), fetchManager);
 			if (!manual.isEmpty()) {
 				if (!playerFacing || !ScreenManager.hasScreen()) {
 					throw new ManualDownloadRequiredException(manual.size());
@@ -891,15 +884,20 @@ public final class ModpackApply implements AutoCloseable {
 					"Remote object acquisition failed for {}; the advertised generation remains unchanged",
 					failed.keySet());
 			return false;
+		} catch (Exception | Error e) {
+			if (!manager.isCancelled()) manager.cancelAllAndShutdown();
+			throw e;
 		} finally {
 			manager.finish();
 		}
 	}
 
 	/** The failed files as browser downloads, or nothing when any of them has no page to download it from. */
-	private List<ManualDownloadView.Item> manualDownloads(FetchManager fetchManager) {
+	private List<ManualDownloadView.Item> manualDownloads(
+			Set<ModpackJsons.ModpackContentFields.ModpackContentItem> failed,
+			FetchManager fetchManager) {
 		List<ManualDownloadView.Item> items = new ArrayList<>();
-		for (ModpackJsons.ModpackContentFields.ModpackContentItem item : failed.keySet()) {
+		for (ModpackJsons.ModpackContentFields.ModpackContentItem item : failed) {
 			String url = fetchManager.manualDownloadUrlFor(item.sha1);
 			if (url == null) return List.of();
 			String cfName = fetchManager.curseForgeFileNameFor(item.sha1);
@@ -923,7 +921,6 @@ public final class ModpackApply implements AutoCloseable {
 			return false;
 		}
 		ScreenManager.waiting(this::cancelFromPlayer);
-		failed.clear();
 		return true;
 	}
 
