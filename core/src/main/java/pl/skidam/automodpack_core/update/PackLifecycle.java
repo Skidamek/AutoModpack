@@ -49,7 +49,7 @@ public final class PackLifecycle {
 
 	/** Drops the pack's mirror, retained versions and the player's edits to it, once no snapshot can restore it. */
 	void dropHistory(String modpackId) throws IOException {
-		storage.clearOverlay(modpackId);
+		storage.forgetPlayerEdits(modpackId);
 		FileTrees.delete(storage.historyPackDirectory(modpackId));
 		new ClientGenerationCatalog(storage).forgetPack(modpackId);
 	}

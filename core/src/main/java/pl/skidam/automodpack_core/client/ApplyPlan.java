@@ -135,8 +135,7 @@ final class ApplyPlan {
 			ExistingMods localMods,
 			ClientGenerationDiff.Result observed,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
-		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver
-				.resolveUpdate(storage, target.flatTarget(), observed.installed());
+		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver.resolve(storage, target.flatTarget());
 		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(localMods, mergeResolution.edits()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(
@@ -162,8 +161,7 @@ final class ApplyPlan {
 			throw new IOException("Active modpack generation state is missing");
 		}
 		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
-		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver
-				.resolveRemoval(storage, reconciled.installed());
+		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver.resolve(storage, null);
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(mergeResolution.edits()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(

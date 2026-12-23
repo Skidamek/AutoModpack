@@ -419,9 +419,9 @@ public final class ClientStorage {
 		return stateFiles.overlayRows(modpackId);
 	}
 
-	/** The pack's partial-config merge receipts, keyed by logical path; empty when none was persisted. */
-	public Map<String, MergeReceipt> readMergeReceipts(String modpackId) throws IOException {
-		return stateFiles.mergeReceipts(modpackId);
+	/** What each pack merged into the player's config files, keyed by pack and logical path. */
+	public Map<String, Map<String, MergeReceipt>> mergeReceipts() throws IOException {
+		return stateFiles.mergeReceipts();
 	}
 
 	/**
@@ -462,12 +462,16 @@ public final class ClientStorage {
 		});
 	}
 
-	/** Forgets every overlay row of one pack: the player's edits leave with the pack's history. */
-	public void clearOverlay(String modpackId) throws IOException {
+	/** Forgets the player's edits to one pack's files and what they turned down in its merged ones. */
+	public void forgetPlayerEdits(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (!stateFiles.overlayPackIds().contains(normalizedModpackId)) return;
+		if (!stateFiles.overlayPackIds().contains(normalizedModpackId)
+				&& !mergeReceipts().containsKey(normalizedModpackId)) {
+			return;
+		}
 		stateFiles.mutate(state -> {
 			state.overlays.remove(normalizedModpackId);
+			state.merges.remove(normalizedModpackId);
 			return null;
 		});
 	}

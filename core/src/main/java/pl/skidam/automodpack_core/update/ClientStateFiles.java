@@ -134,8 +134,8 @@ public final class ClientStateFiles {
 		return snapshot().overlays().getOrDefault(ModpackId.requireValid(modpackId), List.of());
 	}
 
-	Map<String, MergeReceipt> mergeReceipts(String modpackId) throws IOException {
-		return snapshot().merges().getOrDefault(ModpackId.requireValid(modpackId), Map.of());
+	Map<String, Map<String, MergeReceipt>> mergeReceipts() throws IOException {
+		return snapshot().merges();
 	}
 
 	Set<String> overlayPackIds() throws IOException {

@@ -12,13 +12,16 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.config.merge.ConfigMerger.Layer;
 import pl.skidam.automodpack_core.config.merge.ConfigMerger.Merged;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.cstedit.Value;
 
 class ConfigMergerTest {
 	private static final boolean EDITABLE = true;
@@ -56,9 +59,9 @@ class ConfigMergerTest {
 		}
 
 		private String removePack() {
-			byte[] reverted = ConfigMerger.revert(path, text == null ? null : utf8(text), receipt);
-			receipt = null;
-			return text = reverted == null ? null : str(reverted);
+			Merged reverted = ConfigMerger.revert(path, text == null ? null : utf8(text), receipt);
+			receipt = reverted.receipt();
+			return text = reverted.bytes() == null ? null : str(reverted.bytes());
 		}
 	}
 
@@ -426,6 +429,51 @@ class ConfigMergerTest {
 			String trace = "own:\n" + own + "\npatches:\n" + String.join("\n--\n", patches) + "\nmerged:\n" + file.text;
 			assertArrayEquals(utf8(own), utf8(file.removePack()), trace + "\nreverted:\n" + file.text);
 		}
+	}
+
+	/** For any file, any editable pack, and any player edits, turning the pack off and on again changes no value. */
+	@Test
+	void turningThePackOffAndOnKeepsEveryValueThePlayerLeft() throws Exception {
+		Random random = new Random(7);
+		String[] keys = {"a", "b", "c", "d"};
+		for (int round = 0; round < 3000; round++) {
+			int format = random.nextInt(3);
+			String path = new String[]{"x.json", "x.toml", "x.txt"}[format];
+			String patch = randomConfig(random, format, keys, true);
+			PlayerFile file = new PlayerFile(path, randomConfig(random, format, keys, false));
+			String own = file.text;
+			file.sync(EDITABLE, patch);
+			String assign = new String[]{": ", " = ", ":"}[format];
+			for (String key : List.of("a", "b")) {
+				String name = format == 0 ? "\"" + key + "\"" : key;
+				if (random.nextBoolean()) file.text = file.text.replaceAll(name + assign + "\\d", name + assign + "9");
+			}
+			for (String item : ITEMS) {
+				if (random.nextInt(3) == 0) file.text = file.text.replaceAll(item + ",? ?|, ?" + item, "");
+			}
+			file.text = file.text.replaceAll(", ?]", "]");
+			String chosen = file.text;
+			file.removePack();
+			file.sync(EDITABLE, patch);
+			assertEquals(
+					values(path, chosen), values(path, file.text),
+					"own:\n" + own + "\npatch:\n" + patch + "\nchosen:\n" + chosen + "\nafter:\n" + file.text);
+		}
+	}
+
+	/** Every setting in a file by its name, lists as the items in them: one without any is the same as no list. */
+	private static Map<String, String> values(String path, String text) throws IOException {
+		Map<String, String> values = new TreeMap<>();
+		MergeFormat.Opened opened = MergeFormat.open(path, null, List.of(utf8(text)));
+		opened.documents().get(0).tree().members().forEach((key, value) -> {
+			Value meaning = opened.format().meaning(value);
+			if (!(meaning instanceof Value.Arr list)) {
+				values.put(key, meaning.toString());
+			} else if (list.size() > 0) {
+				values.put(key, list.elements().stream().map(Value::toString).sorted().toList().toString());
+			}
+		});
+		return values;
 	}
 
 	private static String randomConfig(Random random, int format, String[] keys, boolean patch) {

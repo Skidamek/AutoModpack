@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -119,7 +120,7 @@ class ConfigMergeEndToEndTest {
 					Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
 			String mergedFml = Files.readString(gameDir.resolve("config/fml.toml"), StandardCharsets.UTF_8);
 			assertTrue(mergedFml.contains("# FML") && mergedFml.contains("-littletiles"), mergedFml);
-			assertEquals(3, storage.readMergeReceipts(packId).size());
+			assertEquals(3, storage.mergeReceipts().get(packId).size());
 
 			// 2. Player disables PackA (editable) and wipes fml.toml override (enforced)
 			Files.writeString(
@@ -147,7 +148,9 @@ class ConfigMergeEndToEndTest {
 					initialIris, Files.readString(gameDir.resolve("config/iris.properties"), StandardCharsets.UTF_8));
 			String revertedFml = Files.readString(gameDir.resolve("config/fml.toml"), StandardCharsets.UTF_8);
 			assertTrue(revertedFml.contains("# FML") && !revertedFml.contains("littletiles"), revertedFml);
-			assertTrue(storage.readMergeReceipts(packId).isEmpty());
+			Map<String, MergeReceipt> left = storage.mergeReceipts().get(packId);
+			assertEquals(Set.of("options.txt"), left.keySet(), "only the pack the player turned down is remembered");
+			assertTrue(left.get("options.txt").settings.isEmpty() && left.get("options.txt").lists.isEmpty());
 			assertEquals(2, optionsReloads.get(), "reverting options.txt should also trigger OptionsReload");
 		} finally {
 			LoaderServices.setLiveReloaders(List.of());
@@ -248,8 +251,7 @@ class ConfigMergeEndToEndTest {
 				OwnershipLedger.materialize(OwnershipLedger.empty(packId), manifest), "");
 		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(doc, ClientPlatform.LINUX);
 
-		ClientMergeResolver.Resolution resolution = ClientMergeResolver
-				.resolveUpdate(storage, target.flatTarget(), null);
+		ClientMergeResolver.Resolution resolution = ClientMergeResolver.resolve(storage, target.flatTarget());
 		ClientMergeResolver.ResolvedEdit edit = resolution.edits().get("options.txt");
 		assertEquals(ClientMergeResolver.Action.INSTALL, edit.action());
 		assertTrue(resolution.hasDerivedObject(edit.sha1()));
@@ -338,25 +340,24 @@ class ConfigMergeEndToEndTest {
 		}
 	}
 
-	private static void storeCas(ClientStorage storage, byte[] bytes) throws Exception {
+	static void storeCas(ClientStorage storage, byte[] bytes) throws Exception {
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
 	}
 
-	private static GroupManifest.GroupFile groupFile(byte[] bytes, boolean editable, boolean merge) {
+	static GroupManifest.GroupFile groupFile(byte[] bytes, boolean editable, boolean merge) {
 		return new GroupManifest.GroupFile(bytes.length, editable, merge, HashUtils.sha1(bytes), null);
 	}
 
-	private static void commitUpdate(ClientStorage storage, SelectedModpackTarget target) throws Exception {
+	static void commitUpdate(ClientStorage storage, SelectedModpackTarget target) throws Exception {
 		commitUpdate(storage, target, false);
 	}
 
-	private static void commitUpdate(ClientStorage storage, SelectedModpackTarget target, boolean gameRunning)
+	static void commitUpdate(ClientStorage storage, SelectedModpackTarget target, boolean gameRunning)
 			throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.plan(storage, target, storage.clientConfig().current());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
-		ClientMergeResolver.Resolution merges = ClientMergeResolver
-				.resolveUpdate(storage, target.flatTarget(), observed.installed());
+		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolve(storage, target.flatTarget());
 		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE, merges.edits()));
 		ClientMergeResolver.materializeToCas(storage, merges);
 		UpdateTransaction tx = UpdateTransaction.create(
@@ -371,15 +372,15 @@ class ConfigMergeEndToEndTest {
 				.requireApplied();
 	}
 
-	private static void commitRemoval(ClientStorage storage) throws Exception {
+	static void commitRemoval(ClientStorage storage) throws Exception {
 		commitRemoval(storage, false);
 	}
 
-	private static void commitRemoval(ClientStorage storage, boolean gameRunning) throws Exception {
+	static void commitRemoval(ClientStorage storage, boolean gameRunning) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.removal(storage, storage.clientConfig().current());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
-		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolveRemoval(storage, observed.installed());
+		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolve(storage, null);
 		UpdatePlan plan = UpdatePlanner.planRemoval(observed.removalInput(merges.edits()));
 		ClientMergeResolver.materializeToCas(storage, merges);
 		ModpackJsons.ModpackContentFields installed = observed.installed();
@@ -393,7 +394,7 @@ class ConfigMergeEndToEndTest {
 				.requireApplied();
 	}
 
-	private static LiveReloader optionsOnlyReloader(AtomicInteger counter) {
+	static LiveReloader optionsOnlyReloader(AtomicInteger counter) {
 		return new LiveReloader() {
 			@Override
 			public Phase phase() {

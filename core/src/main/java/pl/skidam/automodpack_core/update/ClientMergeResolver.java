@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.config.merge.ConfigMerger;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
@@ -35,7 +36,8 @@ public final class ClientMergeResolver {
 	public record ResolvedEdit(Action action, String sha1, long size, byte[] content) {
 		public static final ResolvedEdit NOOP = new ResolvedEdit(Action.NOOP, null, -1, null);
 
-		public static ResolvedEdit install(String sha1, long size) {
+		/** The merge files are not all here yet, so only that the file changes is known. This can be shown, never applied. */
+		static ResolvedEdit unresolved(String sha1, long size) {
 			return new ResolvedEdit(Action.INSTALL, Objects.requireNonNull(sha1, "sha1"), size, null);
 		}
 
@@ -76,103 +78,83 @@ public final class ClientMergeResolver {
 	}
 
 	/**
-	 * Resolves all {@code merge} items in {@code targetManifest} and reverts any previously merged paths from
-	 * {@code installedManifest} that are no longer merged. Pure with respect to CAS: call
-	 * {@link #materializeToCas(ClientStorage, Resolution)} only when committing a confirmed transaction.
+	 * Resolves every merged file for {@code target}, or for no pack at all when it is null: what another pack put there, or
+	 * this one no longer merges, comes out first, and then this pack's settings go in. The receipts say what is in a file,
+	 * whichever pack is active. Pure with respect to CAS: call {@link #materializeToCas(ClientStorage, Resolution)} only
+	 * when committing a confirmed transaction.
 	 */
-	public static Resolution resolveUpdate(
-			ClientStorage storage,
-			ModpackJsons.ModpackContentFields targetManifest,
-			ModpackJsons.ModpackContentFields installedManifest) throws IOException {
-		if (targetManifest == null) return Resolution.EMPTY;
-		String targetPackId = targetManifest.modpackId;
-		String installedPackId = installedManifest == null ? null : installedManifest.modpackId;
-
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetMergeItems = new TreeMap<>();
-		if (targetManifest.list != null) {
-			for (var item : targetManifest.list) {
-				if (item != null && item.merge && item.file != null) {
-					targetMergeItems.put(LogicalPath.normalize(item.file), item);
-				}
-			}
-		}
-
-		Map<String, MergeReceipt> installedReceipts = installedPackId == null ? Map.of()
-				: storage.readMergeReceipts(installedPackId);
-		Map<String, MergeReceipt> targetReceipts = storage.readMergeReceipts(targetPackId);
-		if (targetMergeItems.isEmpty() && installedReceipts.isEmpty()) return Resolution.EMPTY;
+	public static Resolution resolve(ClientStorage storage, ModpackJsons.ModpackContentFields target)
+			throws IOException {
+		Map<String, Map<String, MergeReceipt>> receipts = storage.mergeReceipts();
+		String targetPack = target == null ? null : target.modpackId;
+		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = mergedItems(target);
+		Set<String> paths = new TreeSet<>(merged.keySet());
+		for (var pack : receipts.values()) paths.addAll(MergeReceipt.mergedPaths(pack));
 
 		Map<String, ResolvedEdit> edits = new TreeMap<>();
 		Map<String, Map<String, MergeReceipt>> puts = new LinkedHashMap<>();
 		Map<String, Set<String>> removals = new LinkedHashMap<>();
-		boolean switchingPack = installedPackId != null && !installedPackId.equals(targetPackId);
-
-		// 1. Take out what is leaving: another pack's merges, a disabled group's file, or a file the server stopped merging.
-		Map<String, byte[]> reverted = new LinkedHashMap<>();
-		for (var entry : installedReceipts.entrySet()) {
-			String path = entry.getKey();
-			boolean stillMerged = targetMergeItems.containsKey(path);
-			if (!switchingPack && stillMerged) continue;
-			byte[] live = readLiveBytes(storage, path);
-			byte[] result = ConfigMerger.revert(path, live, entry.getValue());
-			removals.computeIfAbsent(installedPackId, k -> new LinkedHashSet<>()).add(path);
-			if (stillMerged) reverted.put(path, result);
-			else edits.put(path, edit(live, result));
-		}
-
-		// 2. Merge what the target ships.
-		for (var entry : targetMergeItems.entrySet()) {
-			String path = entry.getKey();
-			ModpackJsons.ModpackContentFields.ModpackContentItem item = entry.getValue();
-			List<ConfigMerger.Layer> layers = readPatchLayers(storage, item);
-			if (layers == null) {
-				// One or more patch objects are not in CAS yet (pre-acquisition preview or verdict check).
-				edits.put(path, ResolvedEdit.install(item.sha1, item.size));
+		for (String path : paths) {
+			var item = merged.get(path);
+			List<ConfigMerger.Layer> layers = item == null ? null : readPatchLayers(storage, item);
+			if (item != null && layers == null) {
+				edits.put(path, ResolvedEdit.unresolved(item.sha1, item.size));
 				continue;
 			}
 			byte[] live = readLiveBytes(storage, path);
-			MergeReceipt prior = switchingPack ? null : targetReceipts.get(path);
-			ConfigMerger.Merged merged = ConfigMerger
-					.apply(path, reverted.containsKey(path) ? reverted.get(path) : live, layers, prior);
-			if (merged.receipt() != null && !merged.receipt().isEmpty()) {
-				puts.computeIfAbsent(targetPackId, k -> new LinkedHashMap<>()).put(path, merged.receipt());
-			} else if (prior != null) {
-				removals.computeIfAbsent(targetPackId, k -> new LinkedHashSet<>()).add(path);
+			byte[] wanted = live;
+			for (var pack : receipts.entrySet()) {
+				MergeReceipt receipt = pack.getValue().get(path);
+				if (receipt == null || !receipt.isMerged()) continue;
+				if (item != null && pack.getKey().equals(targetPack)) continue;
+				ConfigMerger.Merged left = ConfigMerger.revert(path, wanted, receipt);
+				wanted = left.bytes();
+				record(pack.getKey(), path, receipt, left.receipt(), puts, removals);
 			}
-			edits.put(path, edit(live, merged.bytes()));
+			if (item != null) {
+				MergeReceipt prior = receipts.getOrDefault(targetPack, Map.of()).get(path);
+				ConfigMerger.Merged result = ConfigMerger.apply(path, wanted, layers, prior);
+				wanted = result.bytes();
+				record(targetPack, path, prior, result.receipt(), puts, removals);
+			}
+			edits.put(path, edit(live, wanted));
 		}
-
 		return new Resolution(edits, puts, removals);
 	}
 
-	/** Resolves revert edits for all merged configs owned by {@code installedManifest} during removal/deactivation. */
-	public static Resolution resolveRemoval(ClientStorage storage, ModpackJsons.ModpackContentFields installedManifest)
-			throws IOException {
-		if (installedManifest == null || installedManifest.modpackId == null || installedManifest.modpackId.isBlank()) {
-			return Resolution.EMPTY;
+	private static void record(
+			String packId,
+			String path,
+			MergeReceipt before,
+			MergeReceipt after,
+			Map<String, Map<String, MergeReceipt>> puts,
+			Map<String, Set<String>> removals) {
+		if (Objects.equals(before, after)) return;
+		if (after != null && !after.isEmpty()) {
+			puts.computeIfAbsent(packId, ignored -> new LinkedHashMap<>()).put(path, after);
+		} else if (before != null) {
+			removals.computeIfAbsent(packId, ignored -> new LinkedHashSet<>()).add(path);
 		}
-		String packId = installedManifest.modpackId;
-		Map<String, MergeReceipt> receipts = storage.readMergeReceipts(packId);
-		if (receipts.isEmpty()) return Resolution.EMPTY;
+	}
 
-		Map<String, ResolvedEdit> edits = new TreeMap<>();
-		Map<String, Set<String>> removals = new LinkedHashMap<>();
-		for (var entry : receipts.entrySet()) {
-			String path = entry.getKey();
-			byte[] live = readLiveBytes(storage, path);
-			edits.put(path, edit(live, ConfigMerger.revert(path, live, entry.getValue())));
-			removals.computeIfAbsent(packId, k -> new LinkedHashSet<>()).add(path);
+	private static Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> mergedItems(
+			ModpackJsons.ModpackContentFields target) {
+		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = new TreeMap<>();
+		if (target == null || target.list == null) return merged;
+		for (var item : target.list) {
+			if (item != null && item.merge && item.file != null) merged.put(LogicalPath.normalize(item.file), item);
 		}
-		return new Resolution(edits, Map.of(), removals);
+		return merged;
 	}
 
 	/** Stores every derived merged/reverted payload in {@code resolution} into CAS right before {@link UpdateCommit}. */
 	public static void materializeToCas(ClientStorage storage, Resolution resolution) throws IOException {
-		if (resolution == null || resolution.edits().isEmpty()) return;
-		for (ResolvedEdit edit : resolution.edits().values()) {
-			if (edit.action() == Action.INSTALL && edit.content() != null) {
-				ClientObjectStore.storeObject(storage, edit.sha1(), edit.content());
+		for (var edit : resolution.edits().entrySet()) {
+			if (edit.getValue().action() != Action.INSTALL) continue;
+			if (edit.getValue().content() == null) {
+				throw new IOException("The pack's settings for " + edit.getKey() + " are not downloaded yet");
 			}
+			ClientObjectStore.storeObject(storage, edit.getValue().sha1(), edit.getValue().content());
 		}
 	}
 
@@ -185,7 +167,9 @@ public final class ClientMergeResolver {
 			if (source.sha1 == null || !HashUtils.isSha1(source.sha1)) return null;
 			Path object = storage.objectFile(HashUtils.normalizeSha1(source.sha1));
 			if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) return null;
-			layers.add(new ConfigMerger.Layer(Files.readAllBytes(object), source.editable));
+			byte[] patch = Files.readAllBytes(object);
+			if (!HashUtils.sha1(patch).equalsIgnoreCase(source.sha1)) return null;
+			layers.add(new ConfigMerger.Layer(patch, source.editable));
 		}
 		return layers;
 	}

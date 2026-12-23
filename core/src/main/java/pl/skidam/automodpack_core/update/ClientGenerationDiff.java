@@ -26,6 +26,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -581,6 +582,14 @@ public final class ClientGenerationDiff {
 		}
 		putLedgerPaths(storage, files, installed, advertised);
 		putLedgerPaths(storage, files, target, advertised);
+		// A file can hold settings of a pack that is neither active nor the target, such as one the timeline brought back
+		for (var merged : storage.mergeReceipts().values()) {
+			for (String path : MergeReceipt.mergedPaths(merged)) {
+				putFileState(
+						storage, files, Root.GAME_DIR, storage.gameDirectory(), storage.gamePath(path), cache,
+						advertised);
+			}
+		}
 
 		Baseline baseline = Baseline.EMPTY;
 		UpdatePlanner.SelectionContext selection = null;
@@ -651,8 +660,7 @@ public final class ClientGenerationDiff {
 					advertised);
 		}
 		Verdict verdict = projectionPresent ? evaluate(active, target, files, projection) : Verdict.UPDATE;
-		if (verdict == Verdict.CURRENT
-				&& ClientMergeResolver.resolveUpdate(storage, target, installed).hasFileChanges()) {
+		if (verdict == Verdict.CURRENT && ClientMergeResolver.resolve(storage, target).hasFileChanges()) {
 			verdict = Verdict.UPDATE;
 		}
 		boolean projectionChanged = verdict == Verdict.UPDATE && tokenMatches(installed, target);

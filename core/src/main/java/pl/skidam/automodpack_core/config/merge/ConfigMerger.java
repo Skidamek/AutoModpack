@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,8 +32,8 @@ import pl.skidam.jsonedit.JsonEdit;
  * <p>
  * Enforced settings and list items return on every sync. Editable ones work as presets, like whole editable files do:
  * the pack's value is applied when the server first ships it and whenever the server changes it, and in between the
- * player's edits and removals stay. Reverting gives back the player's own values and removes only what AutoModpack
- * added. Everything else in the file keeps its exact bytes.
+ * player's edits and removals stay, also while the pack is away. Reverting gives back the player's own values and removes
+ * only what AutoModpack added. Everything else in the file keeps its exact bytes.
  */
 public final class ConfigMerger {
 	private static final Logger LOGGER = LogManager.getLogger(ConfigMerger.class);
@@ -48,7 +49,7 @@ public final class ConfigMerger {
 		}
 	}
 
-	/** The file's new content and the receipt that goes with it. */
+	/** The file's new content, null when no file should remain, and the receipt that goes with it. */
 	public record Merged(byte[] bytes, MergeReceipt receipt) {}
 
 	private final MergeFormat format;
@@ -68,6 +69,8 @@ public final class ConfigMerger {
 		next.format = format;
 		next.createdFile = fresh || prior.createdFile;
 		next.objects.addAll(prior.objects);
+		next.declinedSettings.putAll(prior.declinedSettings);
+		prior.declinedItems.forEach((list, items) -> next.declinedItems.put(list, new LinkedHashSet<>(items)));
 	}
 
 	/**
@@ -126,10 +129,10 @@ public final class ConfigMerger {
 		return new Merged(doc.bytes(), merger.next);
 	}
 
-	/** Returns {@code live} without what {@code receipt} says the pack put there, or null when no file should remain. */
-	public static byte[] revert(String path, byte[] live, MergeReceipt receipt) {
-		if (isBlank(live)) return receipt.createdFile ? null : live;
-		if (receipt.format == null) return live;
+	/** Takes out of {@code live} what {@code receipt} says the pack put there, and keeps what the player turned down. */
+	public static Merged revert(String path, byte[] live, MergeReceipt receipt) {
+		if (isBlank(live)) return new Merged(receipt.createdFile ? null : live, receipt.declined());
+		if (receipt.format == null) return new Merged(live, receipt.declined());
 		try {
 			MergeFormat.Opened opened = MergeFormat.open(path, receipt.format, List.of(live));
 			if (opened.format() != receipt.format) {
@@ -138,12 +141,12 @@ public final class ConfigMerger {
 			Document doc = opened.documents().get(0);
 			ConfigMerger merger = new ConfigMerger(opened.format(), doc, receipt, false);
 			doc.atomic(edits -> merger.sync(Map.of()));
-			return receipt.createdFile && doc.tree().isEmpty() ? null : doc.bytes();
+			return new Merged(receipt.createdFile && doc.tree().isEmpty() ? null : doc.bytes(), merger.next.declined());
 		} catch (IOException | EditException e) {
 			LOGGER.warn(
 					"Leaving {} as it is, because the pack's settings cannot be taken out of it: {}", path,
 					e.getMessage());
-			return live;
+			return new Merged(live, receipt.declined());
 		}
 	}
 
@@ -273,6 +276,12 @@ public final class ConfigMerger {
 			if (before != null) next.settings.put(key, before);
 			return;
 		}
+		String declined = next.declinedSettings.remove(key);
+		if (before == null && want.editable() && declined != null && same(want.value(), format.read(declined), false)
+				&& (live == null || !isOurs(live, want.value()))) {
+			next.declinedSettings.put(key, declined);
+			return;
+		}
 		boolean unchanged = applied != null && same(applied, want.value(), false);
 		boolean ours = applied != null && live != null && isOurs(live, applied);
 		if (unchanged && (want.editable() || live != null && isSaved(live, applied))) {
@@ -324,24 +333,26 @@ public final class ConfigMerger {
 		if (before != null) {
 			for (var item : before.items.entrySet()) {
 				Value value = format.items().read(item.getKey());
-				if (item.getValue() && indexOf(wanted, value) < 0) list.removeOurs(value);
+				if (indexOf(wanted, value) < 0) takeOut(list, key, item.getKey(), item.getValue());
 			}
 		}
+		Set<String> declined = next.declinedItems.computeIfAbsent(key, ignored -> new LinkedHashSet<>());
 		int at = 0;
 		for (Item item : want.before()) {
-			int found = syncItem(list, item, at, before, now);
+			int found = syncItem(list, item, at, before, now, declined);
 			if (found >= 0) at = found + 1;
 		}
 		at = list.items.size();
 		for (int i = want.after().size() - 1; i >= 0; i--) {
-			int found = syncItem(list, want.after().get(i), at, before, now);
+			int found = syncItem(list, want.after().get(i), at, before, now, declined);
 			if (found >= 0) at = found;
 		}
+		if (declined.isEmpty()) next.declinedItems.remove(key);
 		list.save();
 	}
 
 	/** Returns where {@code item} is after adding it at {@code at} if missing, or -1 when the player removed it. */
-	private int syncItem(ListEdits list, Item item, int at, ItemList before, ItemList now) {
+	private int syncItem(ListEdits list, Item item, int at, ItemList before, ItemList now, Set<String> declined) {
 		Boolean ours = null;
 		if (before != null) {
 			for (var known : before.items.entrySet()) {
@@ -349,6 +360,11 @@ public final class ConfigMerger {
 			}
 		}
 		int found = Boolean.TRUE.equals(ours) ? list.indexOfOurs(item.value()) : indexOf(list.items, item.value());
+		List<String> turnedDown = declined.stream()
+				.filter(source -> same(format.items().read(source), item.value(), true))
+				.toList();
+		if (!turnedDown.isEmpty() && ours == null && found < 0 && item.editable()) return -1;
+		turnedDown.forEach(declined::remove);
 		if (found >= 0) {
 			if (!item.editable() && !same(list.items.get(found), item.value(), true)) list.set(found, item);
 			now.items.putIfAbsent(item.source(), fresh || Boolean.TRUE.equals(ours));
@@ -372,14 +388,16 @@ public final class ConfigMerger {
 			Value live = value(path);
 			if (live != null && isOurs(live, format.read(entry.getValue().applied))) {
 				restore(path, entry.getValue());
+			} else {
+				next.declinedSettings.put(entry.getKey(), entry.getValue().applied);
 			}
 		}
 		for (var entry : prior.lists.entrySet()) {
 			if (wants.get(entry.getKey()) instanceof WantItems) continue;
 			DocPath path = path(entry.getKey());
-			if (!(value(path) instanceof Value.Arr)) continue;
 			ListEdits list = new ListEdits(path, entry.getValue(), List.of());
-			entry.getValue().items.forEach((item, ours) -> { if (ours) list.removeOurs(format.items().read(item)); });
+			entry.getValue().items.forEach((item, ours) -> takeOut(list, entry.getKey(), item, ours));
+			if (!(value(path) instanceof Value.Arr)) continue;
 			String previous = entry.getValue().previous;
 			if (previous == null && list.items.isEmpty()) {
 				doc.remove(path);
@@ -410,6 +428,17 @@ public final class ConfigMerger {
 				restore(path(key), setting);
 				tree = doc.tree();
 			}
+		}
+	}
+
+	/** Takes back one item the pack no longer asks for, or remembers that the player had removed it already. */
+	private void takeOut(ListEdits list, String key, String item, boolean ours) {
+		Value value = format.items().read(item);
+		int found = ours ? list.indexOfOurs(value) : indexOf(list.items, value);
+		if (found < 0) {
+			next.declinedItems.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(item);
+		} else if (ours) {
+			list.remove(found);
 		}
 	}
 
@@ -501,16 +530,11 @@ public final class ConfigMerger {
 			return -1;
 		}
 
-		private void removeOurs(Value item) {
-			remove(indexOfOurs(item));
-		}
-
 		private void removeAll(Value item) {
 			while (items.contains(item)) remove(items.indexOf(item));
 		}
 
 		private void remove(int index) {
-			if (index < 0) return;
 			holder.remove(at.appended(index));
 			items.remove(index);
 			changed = true;

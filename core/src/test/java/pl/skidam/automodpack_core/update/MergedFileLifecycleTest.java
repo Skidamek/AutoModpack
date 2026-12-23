@@ -1,0 +1,163 @@
+package pl.skidam.automodpack_core.update;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.generation.ContentTree;
+import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
+import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+
+/**
+ * A merged file is the player's own file with the pack's settings in it. Whatever else touches it, such as repair, the
+ * timeline, the running game, or turning the pack off, must keep both halves and still know which is which.
+ */
+class MergedFileLifecycleTest {
+	private static final String OPTIONS = "options.txt";
+	private static final String FML = "config/fml.toml";
+	private static final String OWN_OPTIONS = "version:4000\nfov:0.5\nguiScale:3\nlang:en_us\nresourcePacks:[\"vanilla\"]\n";
+	private static final String OWN_FML = "# FML\ncontrol = true\nthreads = 4\n";
+	private static final Merge FOV = new Merge(OPTIONS, "fov:0.8\n", true);
+	private static final Merge CONTROL = new Merge(FML, "control = false\n", false);
+
+	private record Merge(String path, String patch, boolean editable) {}
+
+	private final String packId = ModpackId.generate();
+	private Path gameDir;
+	private ClientStorage storage;
+
+	@BeforeEach
+	void open(@TempDir Path tempDir) throws Exception {
+		gameDir = tempDir.resolve("client");
+		Files.createDirectories(gameDir.resolve("config"));
+		write(OPTIONS, OWN_OPTIONS);
+		write(FML, OWN_FML);
+		storage = ClientStorage.open(gameDir);
+	}
+
+	// --- Turning the pack off and on ---
+
+	@Test
+	void whatThePlayerChangedBackStaysThatWayAfterThePackWasOff() throws Exception {
+		Merge both = new Merge(OPTIONS, "fov:0.8\ngamma:1.0\nresourcePacks:[\"...\",\"file/A.zip\"]\n", true);
+		sync(both);
+		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.6").replace(",\"file/A.zip\"", ""));
+		String chosen = read(OPTIONS);
+
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertFalse(read(OPTIONS).contains("gamma"), "only what the player left in place is taken out");
+		sync(both);
+		assertEquals(lines(chosen), lines(read(OPTIONS)));
+
+		sync(new Merge(OPTIONS, "fov:0.9\n", true));
+		assertTrue(read(OPTIONS).contains("fov:0.9"), "a value the server changed is offered again");
+	}
+
+	@Test
+	void anotherPackInBetweenDoesNotBringAnOptedOutSettingBack() throws Exception {
+		sync(FOV);
+		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.6"));
+		String other = ModpackId.generate();
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(other, new Merge(OPTIONS, "guiScale:2\n", true)));
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.6").replace("guiScale:3", "guiScale:2"), read(OPTIONS));
+		sync(FOV);
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.6"), read(OPTIONS));
+	}
+
+	@Test
+	void aRememberedOptOutDoesNotKeepAnotherPacksWholeFile() throws Exception {
+		sync(FOV);
+		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.6"));
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		String own = read(OPTIONS);
+
+		ConfigMergeEndToEndTest.commitUpdate(storage, wholeFileTarget("fov:1.0\n"));
+		assertEquals("fov:1.0\n", read(OPTIONS));
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(own, read(OPTIONS));
+
+		sync(FOV);
+		assertEquals(own, read(OPTIONS), "the setting stays turned down");
+	}
+
+	// --- Helpers ---
+
+	private void sync(Merge... merges) throws Exception {
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, merges));
+	}
+
+	private void restore(long seq) throws Exception {
+		new UpdateCommit(storage)
+				.run(
+						new UpdateCommit.Fresh(
+								() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq)), null))
+				.requireApplied();
+	}
+
+	private static OfflineRepair.Request repairOf(SelectedModpackTarget target) {
+		return new OfflineRepair.Request(target, Set.of(), null, Set.of());
+	}
+
+	private SelectedModpackTarget target(String packId, Merge... merges) throws Exception {
+		Map<String, GroupManifest.GroupFile> files = new LinkedHashMap<>();
+		for (Merge merge : merges) {
+			byte[] patch = merge.patch().getBytes(StandardCharsets.UTF_8);
+			ConfigMergeEndToEndTest.storeCas(storage, patch);
+			files.put(merge.path(), ConfigMergeEndToEndTest.groupFile(patch, merge.editable(), true));
+		}
+		return target(packId, files);
+	}
+
+	/** Another pack, which ships {@code options.txt} as a normal whole file. */
+	private SelectedModpackTarget wholeFileTarget(String content) throws Exception {
+		byte[] whole = content.getBytes(StandardCharsets.UTF_8);
+		ConfigMergeEndToEndTest.storeCas(storage, whole);
+		return target(ModpackId.generate(), Map.of(OPTIONS, ConfigMergeEndToEndTest.groupFile(whole, false, false)));
+	}
+
+	private static SelectedModpackTarget target(String packId, Map<String, GroupManifest.GroupFile> files)
+			throws Exception {
+		GroupManifest manifest = new GroupManifest(
+				packId, "Pack", "5.0.0", "fabric", "0.16.0", "1.21.1", Map.of(),
+				Map.of(
+						"main", new GroupManifest.Group(
+								"Main", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(), files)));
+		return SelectedModpackTarget.prepareDefault(
+				new PackDocument(
+						manifest, ContentTree.fromManifest(manifest).token(), GenerationStore.policySha1(manifest),
+						Instant.parse("2026-12-20T00:00:00Z"),
+						OwnershipLedger.materialize(OwnershipLedger.empty(packId), manifest), ""),
+				ClientPlatform.current());
+	}
+
+	private String read(String path) throws Exception {
+		return Files.readString(gameDir.resolve(path), StandardCharsets.UTF_8);
+	}
+
+	private void write(String path, String text) throws Exception {
+		Files.writeString(gameDir.resolve(path), text, StandardCharsets.UTF_8);
+	}
+
+	private static List<String> lines(String text) {
+		return text.lines().sorted().toList();
+	}
+}
