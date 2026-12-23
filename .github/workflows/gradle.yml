@@ -29,6 +29,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           add-job-summary: never
+          # One Gradle home is 5.8 GB of GitHub's 10 GB for the whole repository. Two saved ones evict the dependencies,
+          # and every job then downloads them again until Maven Central answers 429, so only the build job saves.
+          cache-read-only: true
       - name: Check formatting
         run: ./gradlew formatCheck
 
@@ -49,16 +52,10 @@ jobs:
           java-version: 25
       - name: Install mingw-w64
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Verify the committed native matches its receipt
+        run: sha256sum --check --strict core/src/main/c/natives-receipt.txt
       - name: Compile the native sources to prove they build
         run: core/src/main/c/rebuild-windows-natives.sh
-      - name: Restore the committed native artifacts
-        run: git checkout -- core/src/main/resources/natives core/src/main/c/natives-receipt.txt
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          add-job-summary: never
-      - name: Verify the committed native matches its receipt
-        run: ./gradlew checkWinNatives
 
   autotester-tests:
     name: Autotester tests

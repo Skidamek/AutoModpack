@@ -35,6 +35,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           add-job-summary: never
+          cache-read-only: true
       - name: Run the core tests
         run: ./gradlew :core:test
       - uses: actions/upload-artifact@v7

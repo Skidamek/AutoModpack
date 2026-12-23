@@ -59,6 +59,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           add-job-summary: never
+          cache-read-only: true
       - name: Build instrumented one jar and fixtures
         run: ./gradlew build -Pautomodpack.autotest
       - name: Upload jars
