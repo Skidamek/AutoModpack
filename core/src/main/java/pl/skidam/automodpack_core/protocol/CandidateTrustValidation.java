@@ -172,7 +172,7 @@ public final class CandidateTrustValidation {
 					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
 				}
 				try {
-					yield reject(candidate, candidate.sessionTrust().mismatch(certificate));
+					yield reject(candidate, candidate.sessionTrust().mismatch(vouch.detail(), certificate));
 				} catch (CertificateEncodingException e) {
 					yield reject(
 							candidate,
@@ -304,13 +304,13 @@ public final class CandidateTrustValidation {
 			return new Vouch(Vouch.Kind.NONE, null, signingPin, true);
 		}
 		try {
-			return new Vouch(
-					authoritative.fingerprint().equals(getFingerprint(certificate)) ? Vouch.Kind.RECORD
-							: Vouch.Kind.RECORD_MISMATCH,
-					null, signingPin, true);
+			if (authoritative.fingerprint().equals(getFingerprint(certificate))) {
+				return new Vouch(Vouch.Kind.RECORD, null, signingPin, true);
+			}
 		} catch (CertificateEncodingException e) {
-			return new Vouch(Vouch.Kind.RECORD_MISMATCH, null, signingPin, true);
+			LOGGER.warn("Cannot fingerprint the certificate a DNSSEC record names", e);
 		}
+		return new Vouch(Vouch.Kind.RECORD_MISMATCH, authoritative.fingerprint(), signingPin, true);
 	}
 
 	/** Whether the leaf's SANs name the typed origin: exact dNSName, one-label wildcard, or the literal IP address. */

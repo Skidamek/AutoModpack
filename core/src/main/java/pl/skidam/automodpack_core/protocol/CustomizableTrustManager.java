@@ -94,8 +94,13 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 
 		/** The mismatch a deferred certificate fails with; the ladder surfaces it, the handshake itself stays quiet. */
 		CertificatePinMismatchException mismatch(X509Certificate leaf) throws CertificateEncodingException {
-			return new CertificatePinMismatchException(
-					origin, expectedFingerprint(), leaf == null ? null : getFingerprint(leaf));
+			return mismatch(expectedFingerprint(), leaf);
+		}
+
+		/** The mismatch against a fingerprint this session never pinned itself, such as a DNSSEC record's. */
+		CertificatePinMismatchException mismatch(String expected, X509Certificate leaf)
+				throws CertificateEncodingException {
+			return new CertificatePinMismatchException(origin, expected, leaf == null ? null : getFingerprint(leaf));
 		}
 
 		void accept(X509Certificate certificate) throws CertificateException {

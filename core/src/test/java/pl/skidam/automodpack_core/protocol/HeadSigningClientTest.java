@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import javax.security.auth.x500.X500Principal;
 
 import org.bouncycastle.asn1.x509.GeneralName;
@@ -535,6 +537,22 @@ class HeadSigningClientTest {
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
 				"a stale amp1 paired with an amp2 record adopts the signing pin and falls through unbound");
 		assertEquals(signer.fingerprint(), adoptedTrust.signingPin());
+
+		var unpinnedTrust = new CustomizableTrustManager.SessionTrust("play.example.com:25565", null, null);
+		var unpinnedCandidate = new CandidateTrustValidation.Candidate(
+				(SSLSocket) SSLSocketFactory.getDefault().createSocket(),
+				new CustomizableTrustManager(unpinnedTrust, null), unpinnedTrust, "play.example.com",
+				"play.example.com", false);
+		ExecutionException refused = assertThrows(
+				ExecutionException.class,
+				() -> CandidateTrustValidation
+						.resolveVouch(
+								unpinnedCandidate, leaf,
+								new CandidateTrustValidation.Vouch(
+										CandidateTrustValidation.Vouch.Kind.RECORD_MISMATCH, REAL_LEAF, null, true))
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+		var mismatch = assertInstanceOf(CertificatePinMismatchException.class, refused.getCause());
+		assertEquals(REAL_LEAF, mismatch.getExpectedFingerprint(), "the player sees the fingerprint the record names");
 	}
 
 	@Test
