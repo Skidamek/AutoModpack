@@ -1,6 +1,7 @@
 package pl.skidam.automodpack.mixin.core;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -25,9 +26,18 @@ public abstract class JoinMultiplayerScreenMixin extends Screen {
 		super(title);
 	}
 
-	@WrapMethod(method = "init")
-	private void automodpack$addGroupsButton(Operation<Void> original) {
+	@Unique
+	private Button automodpack$modpacksButton;
+
+	// From 1.21.9 a resize only moves the widgets, so the button follows the same call; init goes through it too.
+	/*? if >=1.21.9 {*/
+	@WrapMethod(method = "repositionElements")
+	/*?} else {*/
+	/*@WrapMethod(method = "init")
+	*//*?}*/
+	private void automodpack$addModpacksButton(Operation<Void> original) {
 		original.call();
+		if (automodpack$modpacksButton != null) removeWidget(automodpack$modpacksButton);
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = ClientStorage.current().clientConfig().current();
 		if (currentConfig != null && !currentConfig.showModpackSettingsButton) return;
 
@@ -43,12 +53,13 @@ public abstract class JoinMultiplayerScreenMixin extends Screen {
 		if (buttonWidth < 64) return;
 		boolean useRight = rightWidth >= leftWidth;
 		int buttonX = useRight ? width - buttonWidth - 4 : 4;
-		int buttonY = 8;
-		Button groupsButton = VersionedScreen.buttonWidget(
+		// A label sits 6px into its button, so this lines it up with the title, at y 12 since 1.21.9.
+		int buttonY = 6;
+		automodpack$modpacksButton = VersionedScreen.buttonWidget(
 				buttonX, buttonY, buttonWidth, 20,
 				VersionedText.text(
 						buttonWidth < 100 ? "automodpack.packManager.shortButton" : "automodpack.packManager.button"),
 				press -> ScreenImpl.setScreen(new InstalledModpacksScreen(this)));
-		addRenderableWidget(groupsButton);
+		addRenderableWidget(automodpack$modpacksButton);
 	}
 }
