@@ -58,13 +58,13 @@ _OLD_MC = ("1.21.1", "1.21.4", "1.21.5", "1.21.8", "1.21.10", "1.21.11")
 _NEW_MC = ("26.1", "26.2", "26.3", "26.4")
 _HOTWIRE = {
     "url": {
-        **{f"{mc}-fabric": _RELEASED + "5LYuntBz/hotwire-0.9.8.2-beta.2%2Bmc1.21.1-1.21.11.jar" for mc in _OLD_MC},
-        **{f"{mc}-fabric": _RELEASED + "vbfU87nh/hotwire-0.9.8.2-beta.2%2Bmc26.1-26.4.jar" for mc in _NEW_MC},
+        **{f"{mc}-fabric": _RELEASED + "P7xM1Jsi/hotwire-0.9.8.2-beta.6%2Bmc1.21.1-1.21.11.jar" for mc in _OLD_MC},
+        **{f"{mc}-fabric": _RELEASED + "blUc1hlh/hotwire-0.9.8.2-beta.6%2Bmc26.1-26.4.jar" for mc in _NEW_MC},
     },
     "sha512": {
-        **{f"{mc}-fabric": "05624526205ce4a147767258828b17f1473a1a1d4606ae186208e4141d17f258b71abbe5e006a14ed061c19e8d26ce051498e7687456a9255c854fd614bcd15f"
+        **{f"{mc}-fabric": "a560ed7288f98227080294807a1c919cef9080f400cee8352f25a7aa688e6051257887ce9c3ed16f309a528e6c50d7ef5a0a37b6453cb0aa121c95c18e776c11"
            for mc in _OLD_MC},
-        **{f"{mc}-fabric": "8379685dbd99d52f5fc33ab4664a8310d95ea7e2d330c3fc1c310728583580ed3efb1527940b2ce9c8fe3d3c059b6d41149649dafcdde0965e030e1af7c67013"
+        **{f"{mc}-fabric": "ec30983adaeabc461b7a8ead1eab6e64a95212bdd0fe14dcca8b736db6318c82d7c240b871d4b1533356aab78a9c0bd7e34c3c4b55ef79f6b758cf122c33767e"
            for mc in _NEW_MC},
     },
 }
