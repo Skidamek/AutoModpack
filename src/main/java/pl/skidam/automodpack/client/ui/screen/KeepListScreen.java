@@ -14,8 +14,8 @@ import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
-/** Picks, file by file, which of one repair group's files stay; every change lands in the repair screen's set at once. */
-final class RepairFilesScreen extends WorkspaceScreen {
+/** Picks, path by path, what stays; every change lands in the parent screen's set at once. */
+final class KeepListScreen extends WorkspaceScreen {
 	private static final int ROW_HEIGHT = 24;
 
 	private final Component hint;
@@ -23,8 +23,8 @@ final class RepairFilesScreen extends WorkspaceScreen {
 	private final Set<String> notKept;
 	private final Component notKeptBadge;
 
-	/** {@code notKept} is the repair screen's live set of paths it will move or reset; ticking a row removes its path. */
-	RepairFilesScreen(Screen parent, Component title, Component hint, List<String> paths, Set<String> notKept,
+	/** {@code notKept} is the parent screen's live set of paths that do not stay; ticking a row removes its path. */
+	KeepListScreen(Screen parent, Component title, Component hint, List<String> paths, Set<String> notKept,
 			Component notKeptBadge) {
 		super(parent, null, title);
 		this.hint = hint;
@@ -58,7 +58,7 @@ final class RepairFilesScreen extends WorkspaceScreen {
 			String path = paths.get(index);
 			if (!notKept.remove(path)) notKept.add(path);
 			rebuild();
-		}, -1);
+		}, -1).showPaths();
 		rail(rail);
 	}
 

@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Unified client retention, fetched head pinning, and staging protection. */
@@ -193,7 +194,7 @@ class ClientRetentionTest {
 		assertArrayEquals(journalBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(2 * unretainedAutomatic.size(), automatic.collection().deletedObjectCount());
 
-		ClientObjectStore.PruneResult cleaned = StateHistory.cleanUp(storage);
+		ClientObjectStore.PruneResult cleaned = StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		for (int index = 0; index < documents.size(); index++) {
 			PackDocument document = documents.get(index);
 			boolean retained = index == 0 || index == 11;
@@ -269,12 +270,13 @@ class ClientRetentionTest {
 					ClientStateJournal.Kind.UPDATE, FIRST_PACK, "update-" + index);
 		}
 
-		StateHistory.cleanUp(storage);
+		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		// The four snapshots stay with the versions they name, and version 5 is the pack's newest.
 		assertEquals(4, ClientStateJournal.open(storage).entries().size());
 		assertKept(storage, documents, Set.of(0, 1, 2, 3, 5));
 
-		StateHistory.forgetOlder(storage, ClientStateJournal.open(storage).entries().get(2).seq());
+		StateHistory
+				.cleanUp(storage, new CleanUpChoice(ClientStateJournal.open(storage).entries().get(2).seq(), Set.of()));
 		assertEquals(2, ClientStateJournal.open(storage).entries().size());
 		assertKept(storage, documents, Set.of(2, 3, 5));
 	}

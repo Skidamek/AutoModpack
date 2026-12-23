@@ -59,6 +59,7 @@ import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
@@ -401,43 +402,35 @@ public final class PackWorkspace {
 		return StateHistory.saveFileCopy(storage(), seq, root, path);
 	}
 
-	/** What the cache holds, and what Clean up would free. */
-	public record StorageUse(ClientObjectStore.StorageReport report, long freeableBytes) {}
+	/** What the cache holds, what a plain Clean up would free, and the instances whose files it could free too. */
+	public record StorageUse(
+			ClientObjectStore.StorageReport report,
+			long freeableBytes,
+			List<String> missingInstances) {}
 
 	public StorageUse inspectStorage() throws IOException {
-		return new StorageUse(ClientObjectStore.measure(storage()), cleanUpBytes());
+		return new StorageUse(
+				ClientObjectStore.measure(storage()), cleanUpBytes(CleanUpChoice.ONLY_UNNEEDED),
+				StateHistory.missingInstances(storage()));
 	}
 
-	/** The bytes {@link #cleanUpStorage} would free now. */
-	public long cleanUpBytes() throws IOException {
-		return StateHistory.cleanUpBytes(storage());
+	/** The bytes {@link #cleanUp} would free now. */
+	public long cleanUpBytes(CleanUpChoice choice) throws IOException {
+		return StateHistory.cleanUpBytes(storage(), choice);
 	}
 
-	public List<FreeableFile> cleanUpFiles() throws IOException {
-		return StateHistory.cleanUpFiles(storage());
+	/** The stored files {@link #cleanUp} would delete now. */
+	public List<FreeableFile> cleanUpFiles(CleanUpChoice choice) throws IOException {
+		return StateHistory.cleanUpFiles(storage(), choice);
 	}
 
-	public List<FreeableFile> forgetOlderFiles(long seq) throws IOException {
-		return StateHistory.forgetOlderFiles(storage(), seq);
+	/** Deletes what the timeline does not need, plus what {@code choice} adds, and returns the freed bytes. */
+	public long cleanUp(CleanUpChoice choice) throws IOException {
+		return StateHistory.cleanUp(storage(), choice).deletedBytes();
 	}
 
 	public Path saveFileCopy(FreeableFile file) throws IOException {
 		return StateHistory.saveFileCopy(storage(), file);
-	}
-
-	/** Deletes every pack version and cached file the timeline does not need and returns the freed bytes. */
-	public long cleanUpStorage() throws IOException {
-		return StateHistory.cleanUp(storage()).deletedBytes();
-	}
-
-	/** The bytes {@link #forgetOlder} would free now. */
-	public long forgetOlderBytes(long seq) throws IOException {
-		return StateHistory.forgetOlderBytes(storage(), seq);
-	}
-
-	/** Deletes every timeline point older than the one {@code seq} made and returns the freed bytes. */
-	public long forgetOlder(long seq) throws IOException {
-		return StateHistory.forgetOlder(storage(), seq).deletedBytes();
 	}
 
 	/**

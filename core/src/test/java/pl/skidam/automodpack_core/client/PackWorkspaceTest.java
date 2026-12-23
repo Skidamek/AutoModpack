@@ -42,6 +42,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -230,9 +231,9 @@ class PackWorkspaceTest {
 				workspace.stateFileGates(List.of("mods/live.jar")).get("mods/live.jar"));
 
 		long newest = points.get(0).view().snapshot().seq();
-		workspace.cleanUpStorage();
+		workspace.cleanUp(CleanUpChoice.ONLY_UNNEEDED);
 		assertEquals(2, workspace.timeline().size());
-		workspace.forgetOlder(newest);
+		workspace.cleanUp(new CleanUpChoice(newest, Set.of()));
 
 		List<TimelinePoint> kept = workspace.timeline();
 		assertEquals(1, kept.size());

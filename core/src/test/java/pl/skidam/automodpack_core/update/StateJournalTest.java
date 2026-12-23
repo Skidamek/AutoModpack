@@ -51,6 +51,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
 import pl.skidam.automodpack_core.update.InstanceTree.LiveIdentity;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -120,9 +121,9 @@ class StateJournalTest {
 		StateHistory.snapshotIfDirty(
 				storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.UPDATE, "abc1234", "after");
 		assertEquals(2, ClientStateJournal.open(storage).entries().size());
-		StateHistory.cleanUp(storage);
+		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertEquals(2, ClientStateJournal.open(storage).entries().size());
-		StateHistory.forgetOlder(storage, 2);
+		StateHistory.cleanUp(storage, new CleanUpChoice(2L, Set.of()));
 		assertEquals(1, ClientStateJournal.open(storage).entries().size());
 		assertEquals(Kind.UPDATE, ClientStateJournal.open(storage).entries().get(0).kind());
 	}
@@ -341,11 +342,11 @@ class StateJournalTest {
 		journal = ClientStateJournal.open(storage);
 		journal.append(removed, Kind.REMOVAL, document.manifest().modpackId(), "remove-again");
 		new PackLifecycle(storage).forgetModpack(document.manifest().modpackId());
-		StateHistory.cleanUp(storage);
+		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertTrue(Files.exists(storage.objectFile(hash)));
 		writeTrackedObject(storage, "own mod");
 		StateHistory.recordModsFolder(storage);
-		StateHistory.forgetOlder(storage, ClientStateJournal.open(storage).head().seq());
+		StateHistory.cleanUp(storage, new CleanUpChoice(ClientStateJournal.open(storage).head().seq(), Set.of()));
 		assertFalse(Files.exists(storage.historyJournalFile(document.manifest().modpackId())));
 		assertFalse(Files.exists(storage.objectFile(hash)));
 		assertFalse(Files.exists(storage.objectFile(document.policySha1())));

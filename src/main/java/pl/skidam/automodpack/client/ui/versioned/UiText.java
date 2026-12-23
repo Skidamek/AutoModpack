@@ -43,6 +43,17 @@ final class UiText {
 		return fitPrefix(font, text, maxWidth - font.width(ellipsis)).stripTrailing() + ellipsis;
 	}
 
+	/** Keeps the end of the text, for paths whose start is the same everywhere. */
+	static String truncateStartToWidth(Font font, String text, int maxWidth) {
+		if (font.width(text) <= maxWidth) return text;
+		String ellipsis = "…";
+		int start = 0;
+		while (start < text.length() && font.width(ellipsis + text.substring(start)) > maxWidth) {
+			start = text.offsetByCodePoints(start, 1);
+		}
+		return ellipsis + text.substring(start);
+	}
+
 	static List<String> wrapToWidth(Font font, String text, int maxWidth) {
 		if (text == null || text.isBlank() || maxWidth <= 0) return new ArrayList<>();
 		List<String> lines = new ArrayList<>();

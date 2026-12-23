@@ -22,6 +22,7 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 	/** Left-side space a checkbox row reserves for the box, so screen-side pre-wrapping clears it. */
 	public static final int CHECKBOX_RESERVE = CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING;
 	private final IntConsumer rowPicked;
+	private boolean showsPaths;
 
 	/** One row: pre-wrapped, pre-styled lines plus an optional hover tooltip, checkbox state, right-aligned badge, and 2px left accent color. */
 	public record Row(
@@ -61,6 +62,11 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 		super(client, width, screenHeight, left, top, bottom, contentWidth, rowHeight);
 		this.rowPicked = Objects.requireNonNull(rowPicked, "row pick");
 		for (Row row : Objects.requireNonNull(rows, "rows")) this.addEntry(new RowEntry(row));
+	}
+
+	/** For rows that are paths: a long one loses its start, since its end tells it apart, and shows whole when hovered. */
+	public void showPaths() {
+		showsPaths = true;
 	}
 
 	public final class RowEntry extends UniformList.Row<RowEntry> {
@@ -116,9 +122,12 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 			for (MutableComponent line : row.lines()) {
 				MutableComponent drawn = line;
 				if (minecraft.font.width(line) > lineWidth) {
-					drawn = VersionedText
-							.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), lineWidth))
+					drawn = VersionedText.literal(
+							showsPaths
+									? VersionedScreen.truncateStartToWidth(minecraft.font, line.getString(), lineWidth)
+									: VersionedScreen.truncateToWidth(minecraft.font, line.getString(), lineWidth))
 							.withStyle(line.getStyle());
+					if (showsPaths && hovered) VersionedScreen.showComponentTooltip(line, mouseX, mouseY);
 				}
 				VersionedScreen
 						.drawTextWithShadow(matrices, minecraft.font, drawn, x + leftPad, textY, TextColors.WHITE);

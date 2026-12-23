@@ -39,6 +39,7 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
@@ -615,34 +616,57 @@ public final class StateHistory {
 		return transaction;
 	}
 
+	/**
+	 * What {@link #cleanUp} deletes besides what no state needs: every state older than the one {@code oldestKept} made,
+	 * unless it is null, and what the {@code missingInstances} kept, by the folders {@link #missingInstances} names.
+	 */
+	public record CleanUpChoice(Long oldestKept, Set<String> missingInstances) {
+		public static final CleanUpChoice ONLY_UNNEEDED = new CleanUpChoice(null, Set.of());
+
+		public CleanUpChoice {
+			missingInstances = Set.copyOf(missingInstances);
+		}
+	}
+
+	/** The folders of the instances that share this storage and are not there now: deleted, moved, or on a drive that is gone. */
+	public static List<String> missingInstances(ClientStorage storage) throws IOException {
+		return List.copyOf(SharedObjectOwnership.missingInstances(storage.dataLocation()).keySet());
+	}
+
 	/** The bytes {@link #cleanUp} would free now. */
-	public static long cleanUpBytes(ClientStorage storage) throws IOException {
-		return CasCollector.freeableBytes(storage, rootsAfter(storage, () -> HistoryTrim.unneeded(storage)));
+	public static long cleanUpBytes(ClientStorage storage, CleanUpChoice choice) throws IOException {
+		return CasCollector.freeableBytes(storage, rootsAfter(storage, choice), ownersOf(storage, choice));
 	}
 
 	/** The stored files {@link #cleanUp} would delete now. */
-	public static List<FreeableFile> cleanUpFiles(ClientStorage storage) throws IOException {
-		return CasCollector.freeableFiles(storage, rootsAfter(storage, () -> HistoryTrim.unneeded(storage)));
+	public static List<FreeableFile> cleanUpFiles(ClientStorage storage, CleanUpChoice choice) throws IOException {
+		return CasCollector.freeableFiles(storage, rootsAfter(storage, choice), ownersOf(storage, choice));
 	}
 
-	/** The stored files {@link #forgetOlder} would delete now. */
-	public static List<FreeableFile> forgetOlderFiles(ClientStorage storage, long seq) throws IOException {
-		return CasCollector.freeableFiles(storage, rootsAfter(storage, () -> withoutOlder(storage, seq)));
+	/** Deletes every pack version and cached file the timeline does not need, and what {@code choice} adds to them. */
+	public static ClientObjectStore.PruneResult cleanUp(ClientStorage storage, CleanUpChoice choice)
+			throws IOException {
+		return storage.apply(() -> {
+			ClientStorageMutation.run(storage, () -> trim(storage, choice).apply());
+			return CasCollector.collect(
+					storage, SharedObjectOwnership.forgetInstances(storage.dataLocation(), choice.missingInstances()));
+		});
 	}
 
-	/** The bytes {@link #forgetOlder} would free now. */
-	public static long forgetOlderBytes(ClientStorage storage, long seq) throws IOException {
-		return CasCollector.freeableBytes(storage, rootsAfter(storage, () -> withoutOlder(storage, seq)));
+	private static ExpectedSizes rootsAfter(ClientStorage storage, CleanUpChoice choice) throws IOException {
+		return ClientStorageMutation.run(storage, () -> CasCollector.roots(storage, trim(storage, choice)));
 	}
 
-	/** Deletes every pack version and cached file the timeline does not need; each point of it stays. */
-	public static ClientObjectStore.PruneResult cleanUp(ClientStorage storage) throws IOException {
-		return trim(storage, () -> HistoryTrim.unneeded(storage));
+	private static HistoryTrim trim(ClientStorage storage, CleanUpChoice choice) throws IOException {
+		return choice.oldestKept() == null ? HistoryTrim.unneeded(storage) : withoutOlder(storage, choice.oldestKept());
 	}
 
-	/** Forgets the states {@link #older} names and every file only they needed. */
-	public static ClientObjectStore.PruneResult forgetOlder(ClientStorage storage, long seq) throws IOException {
-		return trim(storage, () -> withoutOlder(storage, seq));
+	private static Set<String> ownersOf(ClientStorage storage, CleanUpChoice choice) throws IOException {
+		if (choice.missingInstances().isEmpty()) return Set.of();
+		Map<String, Set<String>> missing = SharedObjectOwnership.missingInstances(storage.dataLocation());
+		Set<String> owners = new HashSet<>();
+		for (String folder : choice.missingInstances()) owners.addAll(missing.getOrDefault(folder, Set.of()));
+		return owners;
 	}
 
 	private static HistoryTrim withoutOlder(ClientStorage storage, long seq) throws IOException {
@@ -652,22 +676,6 @@ public final class StateHistory {
 			for (SnapshotView view : state.views()) forgotten.add(view.snapshot().seq());
 		}
 		return HistoryTrim.without(storage, forgotten);
-	}
-
-	@FunctionalInterface
-	private interface TrimDecision {
-		HistoryTrim decide() throws IOException;
-	}
-
-	private static ExpectedSizes rootsAfter(ClientStorage storage, TrimDecision decision) throws IOException {
-		return ClientStorageMutation.run(storage, () -> CasCollector.roots(storage, decision.decide()));
-	}
-
-	private static ClientObjectStore.PruneResult trim(ClientStorage storage, TrimDecision decision) throws IOException {
-		return storage.apply(() -> {
-			ClientStorageMutation.run(storage, () -> { return decision.decide().apply(); });
-			return ClientObjectStore.pruneUnreachableObjects(storage);
-		});
 	}
 
 	/** Opt-out automatic maintenance: expires snapshots and pack versions beyond both count and age retention, then reclaims unreachable cached objects and stale staging. */

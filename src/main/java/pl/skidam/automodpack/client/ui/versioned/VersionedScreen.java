@@ -794,6 +794,10 @@ public class VersionedScreen extends Screen {
 		return UiText.truncateToWidth(font, text, maxWidth);
 	}
 
+	public static String truncateStartToWidth(Font font, String text, int maxWidth) {
+		return UiText.truncateStartToWidth(font, text, maxWidth);
+	}
+
 	/** Styled segments joined by a gray separator; cut to gray plain text when they do not fit {@code maxWidth}. */
 	public static MutableComponent joinToWidth(Font font, List<MutableComponent> segments, String separator, int maxWidth) {
 		return UiText.joinToWidth(font, segments, separator, maxWidth);

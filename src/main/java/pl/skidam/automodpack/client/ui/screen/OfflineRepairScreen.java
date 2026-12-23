@@ -190,7 +190,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		if (busy || isScreenClosed()) return;
 		presentingFiles = true;
 		ScreenImpl.setScreen(
-				new RepairFilesScreen(
+				new KeepListScreen(
 						this, decision.filesTitle(), decision.filesHint(), decision.paths(), decision.changed(),
 						decision.changedBadge()));
 	}

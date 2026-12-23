@@ -105,8 +105,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		int older = StateHistory.older(points.stream().map(TimelinePoint::state).toList(), seq(point)).size();
 		ScreenImpl.setScreen(
 				new CleanUpScreen(
-						this, controller.workspace(), new Cutoff(seq(point), describe(point), older),
-						storage.freeableBytes()));
+						this, controller.workspace(), new Cutoff(seq(point), describe(point), older), storage));
 	}
 
 	/** Shows the files a clean up deletes, where a copy of any of them can be saved first. */

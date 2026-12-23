@@ -40,6 +40,16 @@ GROUP_IDS = ("main", "complementary", "bsl", "minimap", "zoom", "audio")
 _LEFTOVER = "a cached file no timeline point needs\n"
 
 
+def _missing_instance(client, name: str, content: str) -> str:
+    """Leaves what an instance keeps in the shared storage after its folder is gone and returns the file only it needs."""
+    folder = client.game_dir.parent / f"atlas-instance-{name}"
+    owner = hashlib.sha1(str(folder).encode()).hexdigest()
+    receipt = {"ownerId": owner, "component": "client", "ownerPath": str(folder), "objectHashes": [hashlib.sha1(content.encode()).hexdigest()]}
+    client.write_game_file(f"automodpack/object-owners/{owner}.client.json", json.dumps(receipt).encode())
+    client.write_game_file(_object_rel(content), content.encode())
+    return _object_rel(content)
+
+
 def _shoot_scrolled(bridge: BridgeClient, screen: str, over: str) -> None:
     """Scrolls the box holding the visible line `over` to its end and shoots once at the default size."""
     line = select_elements(bridge.gui(), Selector(text=over))
@@ -601,7 +611,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(text="Keep your changes to pack settings in 1 file"), timeout=15.0)
             _shoot(bridge, "offline-repair-findings-reset")
             bridge.click(Selector(role="button", key="automodpack.repair.chooseFiles", enabled=True), timeout=15.0)
-            bridge.wait_screen("RepairFilesScreen", timeout=15.0)
+            bridge.wait_screen("KeepListScreen", timeout=15.0)
             bridge.click(Selector(role="other", text="mods/atlas-player-mod.jar"), timeout=15.0)
             _shoot(bridge, "offline-repair-files")
             _back_to(bridge, "OfflineRepairScreen")
@@ -636,6 +646,25 @@ def atlas_manage(case: TestCase) -> None:
                 desc="the leftover file is gone and every row kept",
             )
             _shoot(bridge, "timeline-cleaned-up")
+
+        with case.step("Clean up frees what a deleted instance kept once the player picks it"):
+            gone = _missing_instance(client, "gone", "only the deleted instance needs this\n")
+            away = _missing_instance(client, "on-an-unplugged-drive", "only the unplugged instance needs this\n")
+            _back_to(bridge, "InstalledModpacksScreen")
+            _open_timeline(bridge)
+            _open_clean_up(bridge)
+            _shoot(bridge, "clean-up-missing-instances")
+            bridge.click(Selector(role="button", key="automodpack.storage.missingInstances", enabled=True), timeout=15.0)
+            bridge.wait_screen("KeepListScreen", timeout=15.0)
+            bridge.click(Selector(role="other", text="atlas-instance-gone"), timeout=15.0)
+            _shoot(bridge, "missing-instances")
+            _back_to(bridge, "CleanUpScreen")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True)), timeout=20.0, desc="what goes is measured")
+            _shoot(bridge, "clean-up-forgets-instance")
+            _clean_up(bridge)
+            bridge.wait_until(lambda _: not client.game_file_exists(gone), timeout=30.0, desc="the deleted instance's file is gone")
+            assert client.game_file_exists(away), "a missing instance the player kept lost its file"
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True)), timeout=30.0, desc="the timeline is back")
 
         with case.step("Clean up can also delete the rows below the selected one"):
             assert len(before) > 3, before

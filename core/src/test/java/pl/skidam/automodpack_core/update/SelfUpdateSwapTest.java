@@ -432,7 +432,7 @@ class SelfUpdateSwapTest {
 
 		boolean pinned() throws IOException {
 			return SharedObjectOwnership.previewGlobalReferences(
-					storage.dataLocation(), "test", Set.of(), referenced -> referenced.contains(targetHash));
+					storage.dataLocation(), "test", Set.of(), Set.of(), referenced -> referenced.contains(targetHash));
 		}
 	}
 

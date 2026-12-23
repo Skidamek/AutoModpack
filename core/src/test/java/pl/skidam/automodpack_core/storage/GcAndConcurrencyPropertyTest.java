@@ -66,6 +66,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -752,7 +753,7 @@ class GcAndConcurrencyPropertyTest {
 			} else if (operation == 9) {
 				StateHistory.autoPrune(instance, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 			} else if (operation == 10) {
-				StateHistory.cleanUp(instance);
+				StateHistory.cleanUp(instance, CleanUpChoice.ONLY_UNNEEDED);
 			} else {
 				ClientObjectStore.pruneUnreachableObjects(instances[random.nextInt(instances.length)]);
 			}

@@ -64,6 +64,7 @@ import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -357,8 +358,8 @@ class PackVisitTest {
 		for (int version = 2; version < 9; version++) old = pack(OWN_PACK, "own " + version, old, "jade");
 		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
 
-		StateHistory.cleanUp(storage);
-		StateHistory.forgetOlder(storage, StateHistory.timeline(storage).get(0).event().seq());
+		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		StateHistory.cleanUp(storage, new CleanUpChoice(StateHistory.timeline(storage).get(0).event().seq(), Set.of()));
 		leave();
 
 		assertEquals(OWN_PACK, storage.activeModpackId());

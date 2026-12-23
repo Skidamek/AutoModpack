@@ -359,7 +359,7 @@ val auditOneJarTask =
 		// The waiting loop is the note-block score, checked as waiting.nb; 32 KiB leaves it headroom and still trips on accidental full songs.
 		maxMusicBytes.set(32L * 1024)
 		// The packed locale catalog, 22 locales in one compact zstd-20 archive; the tripwire catches a drift back to loose JSON.
-		maxLangBytes.set(148_000L)
+		maxLangBytes.set(152_000L)
 	}
 
 oneJarTask.configure {

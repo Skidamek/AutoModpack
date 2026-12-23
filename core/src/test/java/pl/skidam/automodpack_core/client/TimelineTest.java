@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.InstanceChanges;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -208,7 +209,7 @@ class TimelineTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a")));
 		mod(client, "jade.jar", "jade", "Jade", "1");
-		StateHistory.forgetOlder(client.storage, timeline(client).get(0).event().seq());
+		StateHistory.cleanUp(client.storage, new CleanUpChoice(timeline(client).get(0).event().seq(), Set.of()));
 
 		List<TimelinePoint> points = timeline(client);
 		assertEquals(1, points.size());
@@ -229,14 +230,14 @@ class TimelineTest {
 			Files.write(object, orphan);
 		}
 
-		List<FreeableFile> files = StateHistory.cleanUpFiles(client.storage);
+		List<FreeableFile> files = StateHistory.cleanUpFiles(client.storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertEquals(
 				Set.of("unknown/sodium.jar", "unknown/" + HashUtils.sha1("loose".getBytes(StandardCharsets.UTF_8))),
 				Set.copyOf(files.stream().map(FreeableFile::path).toList()));
 
 		FreeableFile sodium = files.stream().filter(file -> file.path().endsWith(".jar")).findFirst().orElseThrow();
 		Path saved = StateHistory.saveFileCopy(client.storage, sodium);
-		StateHistory.cleanUp(client.storage);
+		StateHistory.cleanUp(client.storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertFalse(Files.exists(client.storage.objectFile(sodium.sha1())));
 		assertTrue(saved.startsWith(client.storage.recoveredDirectory()));
 		assertArrayEquals(jar, Files.readAllBytes(saved));

@@ -18,6 +18,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.protocol.PartialResume;
@@ -275,7 +276,7 @@ public final class ClientObjectStore {
 	 * history stays; {@link HistoryTrim} does.
 	 */
 	public static PruneResult pruneUnreachableObjects(ClientStorage storage) throws IOException {
-		return CasCollector.collect(Objects.requireNonNull(storage, "storage"));
+		return CasCollector.collect(Objects.requireNonNull(storage, "storage"), Set.of());
 	}
 
 	record ObservedReferences(String revision, ExpectedSizes references) {}
@@ -319,21 +320,39 @@ public final class ClientObjectStore {
 		}
 	}
 
-	static PruneResult sweep(ClientStorage storage, Set<String> globallyReferenced) throws IOException {
+	static PruneResult sweep(ClientStorage storage, Set<String> globallyReferenced, Set<String> forgottenOwners)
+			throws IOException {
 		ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance
 				.deleteUnreachable(storage.objectsDirectory(), globallyReferenced);
 		ObjectStoreMaintenance.DeletionReceipt staging = PartialResume
 				.wipeSliceDirectories(storage.stagingDirectory(), globallyReferenced);
-		return new PruneResult(
-				deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
+		long stagingCount = staging.deletedCount();
+		long stagingBytes = staging.deletedBytes();
+		for (String owner : forgottenOwners) {
+			Path abandoned = ownerStaging(storage, owner);
+			ObjectStoreMaintenance.DeletionReceipt slices = PartialResume.wipeSliceDirectories(abandoned, Set.of());
+			FileTrees.delete(abandoned);
+			stagingCount += slices.deletedCount();
+			stagingBytes += slices.deletedBytes();
+		}
+		return new PruneResult(deletion.deletedCount(), deletion.deletedBytes(), stagingCount, stagingBytes);
 	}
 
 	/** What {@link #sweep} would delete. */
-	static long sweepableBytes(ClientStorage storage, Set<String> globallyReferenced) throws IOException {
-		long objects = ObjectStoreMaintenance
+	static long sweepableBytes(ClientStorage storage, Set<String> globallyReferenced, Set<String> forgottenOwners)
+			throws IOException {
+		long bytes = ObjectStoreMaintenance
 				.fileTotals(ObjectStoreMaintenance.unreachable(storage.objectsDirectory(), globallyReferenced))
 				.bytes();
-		return objects + PartialResume.staleSliceBytes(storage.stagingDirectory(), globallyReferenced);
+		bytes += PartialResume.staleSliceBytes(storage.stagingDirectory(), globallyReferenced);
+		for (String owner : forgottenOwners) {
+			bytes += PartialResume.staleSliceBytes(ownerStaging(storage, owner), Set.of());
+		}
+		return bytes;
+	}
+
+	private static Path ownerStaging(ClientStorage storage, String ownerId) {
+		return storage.dataLocation().layout().stagingDirectory().resolve(ownerId);
 	}
 
 	static boolean holdsObject(ClientStorage storage, String hash) {

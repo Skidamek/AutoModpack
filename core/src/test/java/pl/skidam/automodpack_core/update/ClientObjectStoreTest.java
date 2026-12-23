@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageJsons;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -422,7 +423,7 @@ class ClientObjectStoreTest {
 												bytes.length))),
 						ClientStateJournal.Kind.UPDATE, FIRST_PACK, "txn-archive");
 
-		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage);
+		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 
 		assertEquals(0, result.deletedObjectCount(), "a contradictory server mirror size must not fail Clean up");
 		assertTrue(Files.exists(storage.objectFile(hash)), "the locally verified receipt still pins the object");

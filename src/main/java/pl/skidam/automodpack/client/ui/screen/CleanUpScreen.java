@@ -2,6 +2,8 @@ package pl.skidam.automodpack.client.ui.screen;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -17,10 +19,12 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 
 /**
  * Asks before stored files are deleted. Every point stays unless the player ticks the box that also deletes the ones
- * older than the point they selected on the timeline; the text and the list of files always describe that choice.
+ * older than the point they selected on the timeline, and so does everything a missing instance kept unless they pick
+ * that instance; the text and the list of files always describe that choice.
  */
 final class CleanUpScreen extends VersionedScreen {
 	/** The selected point: its snapshot, its name, and how many points are older than it. */
@@ -29,27 +33,45 @@ final class CleanUpScreen extends VersionedScreen {
 	private final StateHistoryScreen timeline;
 	private final PackWorkspace workspace;
 	private final Cutoff cutoff;
+	private final List<String> missingInstances;
+	private final Set<String> forgottenInstances = new TreeSet<>();
 	private boolean forgetsOlder;
-	/** What this deletes in bytes, or null until it is measured. */
+	private CleanUpChoice measured = CleanUpChoice.ONLY_UNNEEDED;
+	/** What the {@link #measured} choice deletes in bytes, or null until that is known. */
 	private Long freeable;
 	private int titleTop;
 
-	CleanUpScreen(StateHistoryScreen timeline, PackWorkspace workspace, Cutoff cutoff, long freeable) {
+	CleanUpScreen(StateHistoryScreen timeline, PackWorkspace workspace, Cutoff cutoff,
+			PackWorkspace.StorageUse storage) {
 		super(VersionedText.text("automodpack.storage.cleanupTitle"));
 		this.timeline = timeline;
 		this.workspace = workspace;
 		this.cutoff = cutoff;
-		this.freeable = freeable;
+		this.missingInstances = storage.missingInstances();
+		this.freeable = storage.freeableBytes();
 	}
 
 	@Override
 	protected void init() {
 		super.init();
+		// Also runs on the way back from the list of missing instances, where the choice may have changed.
+		measure();
+		List<ActionRow> rows = new ArrayList<>();
+		if (!missingInstances.isEmpty()) {
+			rows.add(
+					actionRow(
+							ActionAreaLayout.RowKind.AUXILIARY,
+							secondaryAction(
+									VersionedText.text("automodpack.storage.missingInstances"),
+									button -> chooseInstances())));
+		}
 		ActionRow footer = actionRow(
 				ActionAreaLayout.RowKind.FOOTER,
 				secondaryAction(VersionedText.text("automodpack.cancel"), button -> onClose()),
 				optionalAction(VersionedText.text("automodpack.storage.seeFiles"), button -> seeFiles()),
 				primaryAction(VersionedText.text("automodpack.storage.cleanupShort"), button -> cleanUp()));
+		rows.add(footer);
+		ActionRow[] actions = rows.toArray(ActionRow[]::new);
 		List<MutableComponent> body = new ArrayList<>(
 				wrapParagraph(this.font, VersionedText.str("automodpack.storage.cleanupDeletes"), dialogWidth()));
 		paragraph(
@@ -57,21 +79,30 @@ final class CleanUpScreen extends VersionedScreen {
 				forgetsOlder ? UiFormat.plural(cutoff.older(), "automodpack.storage.cleanupForgets")
 						: VersionedText.text("automodpack.storage.cleanupKeepsAll"),
 				forgetsOlder ? ChatFormatting.YELLOW : ChatFormatting.WHITE);
+		if (!forgottenInstances.isEmpty()) {
+			paragraph(
+					body, UiFormat.plural(forgottenInstances.size(), "automodpack.storage.forgetsInstances"),
+					ChatFormatting.YELLOW);
+		}
 		paragraph(body, freed(), ChatFormatting.GRAY);
 		List<CheckboxWidget> stack = cutoff.older() == 0 ? List.of()
 				: List.of(
 						new CheckboxWidget(
 								this.font, checkboxLeft(), 0, checkboxWidth(),
 								VersionedText.text("automodpack.storage.cleanupOlder", cutoff.name()), forgetsOlder,
-								this::forgetOlder));
-		Dialog dialog = layoutDialog(LINE_HEIGHT, body.size() * LINE_HEIGHT, checkboxStackHeight(stack), footer);
+								forgets -> {
+									forgetsOlder = forgets;
+									rebuild();
+								}));
+		Dialog dialog = layoutDialog(LINE_HEIGHT, body.size() * LINE_HEIGHT, checkboxStackHeight(stack), actions);
 		addDialogBody(dialog, body);
 		this.titleTop = dialog.titleTop();
 		addCheckboxStack(stack, dialog.stackTop());
-		List<AbstractWidget> buttons = addActionAreaAt(dialog.actionsTop(), footer);
+		List<AbstractWidget> buttons = addActionAreaAt(dialog.actionsTop(), actions);
+		buttons = buttons.subList(buttons.size() - footer.actions().size(), buttons.size());
 		boolean frees = freeable != null && freeable > 0;
 		buttons.get(1).active = frees;
-		buttons.get(2).active = freeable != null && (frees || forgetsOlder);
+		buttons.get(2).active = freeable != null && (frees || !measured.equals(CleanUpChoice.ONLY_UNNEEDED));
 	}
 
 	private Component freed() {
@@ -85,26 +116,38 @@ final class CleanUpScreen extends VersionedScreen {
 		body.addAll(wrapParagraph(this.font, text.getString(), dialogWidth(), color));
 	}
 
-	private void forgetOlder(boolean forgets) {
-		forgetsOlder = forgets;
+	private void chooseInstances() {
+		ScreenImpl.setScreen(
+				new KeepListScreen(
+						this, VersionedText.text("automodpack.storage.missingInstances"),
+						VersionedText.text("automodpack.storage.missingInstancesHint"), missingInstances,
+						forgottenInstances, VersionedText.text("automodpack.storage.badgeDeleted")));
+	}
+
+	private CleanUpChoice choice() {
+		return new CleanUpChoice(forgetsOlder ? cutoff.seq() : null, forgottenInstances);
+	}
+
+	private void measure() {
+		CleanUpChoice choice = choice();
+		if (choice.equals(measured)) return;
+		measured = choice;
 		freeable = null;
-		rebuild();
-		task(() -> forgets ? workspace.forgetOlderBytes(cutoff.seq()) : workspace.cleanUpBytes(), bytes -> {
-			if (forgetsOlder != forgets) return;
+		task(() -> workspace.cleanUpBytes(choice), bytes -> {
+			if (!choice.equals(measured)) return;
 			freeable = bytes;
 			rebuild();
 		}, StateHistoryScreen::showFailure);
 	}
 
 	private void seeFiles() {
-		boolean forgets = forgetsOlder;
-		timeline.openFreeable(
-				this, () -> forgets ? workspace.forgetOlderFiles(cutoff.seq()) : workspace.cleanUpFiles());
+		CleanUpChoice choice = measured;
+		timeline.openFreeable(this, () -> workspace.cleanUpFiles(choice));
 	}
 
 	private void cleanUp() {
-		boolean forgets = forgetsOlder;
-		timeline.free(() -> forgets ? workspace.forgetOlder(cutoff.seq()) : workspace.cleanUpStorage());
+		CleanUpChoice choice = measured;
+		timeline.free(() -> workspace.cleanUp(choice));
 	}
 
 	@Override

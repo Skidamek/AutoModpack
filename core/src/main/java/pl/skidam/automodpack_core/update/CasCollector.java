@@ -136,32 +136,39 @@ public final class CasCollector {
 		}
 	}
 
-	/** Deletes every object outside the roots, which are verified under the shared ownership lock. */
-	static ClientObjectStore.PruneResult collect(ClientStorage storage) throws IOException {
+	/**
+	 * Deletes every object outside the roots, which are verified under the shared ownership lock, and the unfinished
+	 * downloads of {@code forgottenOwners}, whose receipts are already gone.
+	 */
+	static ClientObjectStore.PruneResult collect(ClientStorage storage, Set<String> forgottenOwners)
+			throws IOException {
 		ClientObjectStore.ObservedReferences[] observed = new ClientObjectStore.ObservedReferences[1];
 		return SharedObjectOwnership.withVerifiedReferences(storage.dataLocation(), "client", () -> {
 			observed[0] = ClientObjectStore.observeConsistentReferences(storage, false);
 			return observed[0].references().hashes();
 		}, globallyReferenced -> {
 			ClientObjectStore.warnReferencedValidity(storage, observed[0].references());
-			return ClientObjectStore.sweep(storage, globallyReferenced);
+			return ClientObjectStore.sweep(storage, globallyReferenced, forgottenOwners);
 		});
 	}
 
 	/** The files {@link #collect} would delete if {@code roots} were this instance's roots; changes nothing. */
-	static List<FreeableFile> freeableFiles(ClientStorage storage, ExpectedSizes roots) throws IOException {
+	static List<FreeableFile> freeableFiles(ClientStorage storage, ExpectedSizes roots, Set<String> forgottenOwners)
+			throws IOException {
 		return FreeableFile.named(
 				storage,
 				SharedObjectOwnership.previewGlobalReferences(
-						storage.dataLocation(), "client", roots.hashes(), globallyReferenced -> ObjectStoreMaintenance
+						storage.dataLocation(), "client", roots.hashes(), forgottenOwners,
+						globallyReferenced -> ObjectStoreMaintenance
 								.unreachable(storage.objectsDirectory(), globallyReferenced)));
 	}
 
 	/** The bytes {@link #collect} would free if {@code roots} were this instance's roots; changes nothing. */
-	static long freeableBytes(ClientStorage storage, ExpectedSizes roots) throws IOException {
+	static long freeableBytes(ClientStorage storage, ExpectedSizes roots, Set<String> forgottenOwners)
+			throws IOException {
 		return SharedObjectOwnership.previewGlobalReferences(
-				storage.dataLocation(), "client", roots.hashes(),
-				globallyReferenced -> ClientObjectStore.sweepableBytes(storage, globallyReferenced));
+				storage.dataLocation(), "client", roots.hashes(), forgottenOwners,
+				globallyReferenced -> ClientObjectStore.sweepableBytes(storage, globallyReferenced, forgottenOwners));
 	}
 
 	/** Whether a pack generation record belongs to the current catalog fingerprint, so collection retries on change. */

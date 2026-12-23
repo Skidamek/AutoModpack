@@ -22,6 +22,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -80,7 +81,7 @@ class ObjectBatchLeaseTest {
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
 			assertEquals(
-					0, StateHistory.cleanUp(storage).deletedObjectCount(),
+					0, StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED).deletedObjectCount(),
 					"Clean up must keep the batch's leased object");
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 		} finally {

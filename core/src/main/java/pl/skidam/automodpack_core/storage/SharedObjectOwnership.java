@@ -3,21 +3,27 @@ package pl.skidam.automodpack_core.storage;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -162,6 +168,86 @@ public final class SharedObjectOwnership {
 		});
 	}
 
+	/**
+	 * Every instance whose folder is gone, by the folder it was last seen in, with the owner IDs it left receipts under.
+	 * A deleted, a moved, and an unplugged instance all look like this, so nothing here is safe to drop unasked. A moved
+	 * one leaves the list by itself when it starts, because opening an instance republishes its receipt.
+	 */
+	public static Map<String, Set<String>> missingInstances(DataRootResolver.Location location) throws IOException {
+		return withLock(location, () -> readMissingInstances(location));
+	}
+
+	/** Deletes the receipts of those {@code instances} still missing and returns the owner IDs that are gone. */
+	public static Set<String> forgetInstances(DataRootResolver.Location location, Set<String> instances)
+			throws IOException {
+		if (instances.isEmpty()) return Set.of();
+		return withLock(location, () -> {
+			Set<String> forgotten = new TreeSet<>();
+			readMissingInstances(location)
+					.forEach((folder, owners) -> { if (instances.contains(folder)) forgotten.addAll(owners); });
+			for (Path receipt : receipts(location.layout())) {
+				if (forgotten.contains(ownerOf(receipt))) Files.deleteIfExists(receipt);
+			}
+			return forgotten;
+		});
+	}
+
+	private static Map<String, Set<String>> readMissingInstances(DataRootResolver.Location location)
+			throws IOException {
+		Map<String, String> folders = new HashMap<>();
+		Map<String, FileTime> written = new HashMap<>();
+		Set<String> present = new HashSet<>();
+		present.add(location.ownerId());
+		for (Path receipt : receipts(location.layout())) {
+			String owner = ownerOf(receipt);
+			String folder;
+			FileTime time;
+			try {
+				folder = readReceipt(receipt).ownerPath;
+				time = Files.getLastModifiedTime(receipt, LinkOption.NOFOLLOW_LINKS);
+			} catch (IOException | RuntimeException unusable) {
+				// The next collection sets it aside; until then nobody can tell where this instance is.
+				present.add(owner);
+				continue;
+			}
+			// An instance that moved updates one receipt at its next start, and the others may name the old folder for long.
+			if (!isMissing(folder)) present.add(owner);
+			FileTime newest = written.get(owner);
+			if (newest != null && newest.compareTo(time) >= 0) continue;
+			written.put(owner, time);
+			folders.put(owner, folder);
+		}
+		Map<String, Set<String>> missing = new TreeMap<>();
+		folders.forEach((owner, folder) -> {
+			if (!present.contains(owner)) missing.computeIfAbsent(folder, ignored -> new TreeSet<>()).add(owner);
+		});
+		return missing;
+	}
+
+	/** Only a definite no counts: a folder that cannot be checked is there. */
+	private static boolean isMissing(String folder) {
+		try {
+			Path path = Path.of(folder);
+			return path.isAbsolute() && Files.notExists(path);
+		} catch (InvalidPathException foreign) {
+			return false;
+		}
+	}
+
+	private static List<Path> receipts(DataRootResolver.Layout layout) throws IOException {
+		Path owners = layout.objectOwnersDirectory();
+		if (!Files.isDirectory(owners, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		try (Stream<Path> paths = Files.list(owners)) {
+			return paths.filter(path -> path.getFileName().toString().endsWith(".json")).toList();
+		}
+	}
+
+	/** The owner ID a receipt is named after. */
+	private static String ownerOf(Path receipt) {
+		String name = receipt.getFileName().toString();
+		return name.substring(0, name.indexOf('.'));
+	}
+
 	/** Updates this owner and runs one collection decision against one locked global snapshot. */
 	public static <T> T withGlobalReferences(
 			DataRootResolver.Location location,
@@ -177,16 +263,22 @@ public final class SharedObjectOwnership {
 
 	/**
 	 * The same decision without publishing anything: {@code referencedHashes} stands in for this owner's durable
-	 * receipt, so a preview sees what a collection with these references would.
+	 * receipt, so a preview sees what a collection with these references would. The receipts of {@code forgottenOwners}
+	 * count as already deleted.
 	 */
 	public static <T> T previewGlobalReferences(
 			DataRootResolver.Location location,
 			String component,
 			Set<String> referencedHashes,
+			Set<String> forgottenOwners,
 			ReferencedOperation<T> operation) throws IOException {
 		Set<String> canonical = canonical(referencedHashes);
+		String own = receiptName(location, component);
 		return withLock(location, () -> {
-			Set<String> referenced = new TreeSet<>(readAllOwners(location.layout(), receiptName(location, component)));
+			Set<String> referenced = new TreeSet<>(
+					readAllOwners(
+							location.layout(), receipt -> receipt.getFileName().toString().equals(own)
+									|| forgottenOwners.contains(ownerOf(receipt))));
 			referenced.addAll(canonical);
 			return operation.run(Collections.unmodifiableSet(referenced));
 		});
@@ -236,10 +328,11 @@ public final class SharedObjectOwnership {
 
 	/** Collects every trusted pin from durable receipts and live leases. An unreadable receipt is set aside and blocks deletion until its owner republishes a valid receipt. */
 	private static Set<String> readAllOwners(DataRootResolver.Layout layout) throws IOException {
-		return readAllOwners(layout, null);
+		return readAllOwners(layout, receipt -> false);
 	}
 
-	private static Set<String> readAllOwners(DataRootResolver.Layout layout, String skippedReceipt) throws IOException {
+	private static Set<String> readAllOwners(DataRootResolver.Layout layout, Predicate<Path> skippedReceipt)
+			throws IOException {
 		Path owners = layout.objectOwnersDirectory();
 		if (!Files.exists(owners, LinkOption.NOFOLLOW_LINKS)) return Set.of();
 		if (FileTrees.isRedirectingLink(owners) || !Files.isDirectory(owners, LinkOption.NOFOLLOW_LINKS)) {
@@ -265,13 +358,13 @@ public final class SharedObjectOwnership {
 					continue;
 				}
 				if (path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)) continue;
-				if (path.getFileName().toString().equals(skippedReceipt)) continue;
 				if (path.getFileName().toString().endsWith(LEASE_SUFFIX)) {
 					readLease(path, result);
 					continue;
 				}
+				if (skippedReceipt.test(path)) continue;
 				try {
-					result.addAll(readOwner(path));
+					result.addAll(readReceipt(path).objectHashes);
 				} catch (IOException | RuntimeException unusable) {
 					DurableFiles.setAside(path, "Shared object ownership receipt " + path.getFileName(), unusable);
 					throw new IOException(
@@ -343,7 +436,7 @@ public final class SharedObjectOwnership {
 		return !written.isBefore(started.orElseThrow().minusSeconds(PID_REUSE_TOLERANCE_SECONDS));
 	}
 
-	private static Set<String> readOwner(Path path) throws IOException {
+	private static StorageJsons.ObjectOwnershipFields readReceipt(Path path) throws IOException {
 		if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
 				|| !path.getFileName().toString().endsWith(".json")) {
 			throw new IOException("Shared object ownership root contains an unsupported entry: " + path);
@@ -365,7 +458,7 @@ public final class SharedObjectOwnership {
 		if (!List.copyOf(hashes).equals(fields.objectHashes)) {
 			throw new IOException("Shared object ownership receipt is not canonical: " + path);
 		}
-		return hashes;
+		return fields;
 	}
 
 	private static String requireOwnerId(String ownerId) throws IOException {

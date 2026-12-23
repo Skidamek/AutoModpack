@@ -470,7 +470,8 @@ public final class GenerationStore {
 	public CollectionSummary previewCollect(RetentionPolicy policy) throws IOException {
 		return locked(
 				() -> SharedObjectOwnership.previewGlobalReferences(
-						dataLocation, OWNERSHIP_COMPONENT, reachable(head().orElse(null), policy), this::summarize));
+						dataLocation, OWNERSHIP_COMPONENT, reachable(head().orElse(null), policy), Set.of(),
+						this::summarize));
 	}
 
 	private CollectionSummary summarize(Set<String> referenced) throws IOException {

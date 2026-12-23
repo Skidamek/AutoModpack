@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 
 /**
  * Forgetting history costs the player only the history. Two instances live the same random life of installs, updates,
@@ -116,11 +117,11 @@ class HistoryTrimPropertyTest {
 
 	private static void cleanUp(ClientStorage storage, String context) throws Exception {
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
-		long announced = StateHistory.cleanUpBytes(storage);
-		List<FreeableFile> files = StateHistory.cleanUpFiles(storage);
-		assertEquals(announced, StateHistory.cleanUp(storage).deletedBytes(), context);
+		long announced = StateHistory.cleanUpBytes(storage, CleanUpChoice.ONLY_UNNEEDED);
+		List<FreeableFile> files = StateHistory.cleanUpFiles(storage, CleanUpChoice.ONLY_UNNEEDED);
+		assertEquals(announced, StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED).deletedBytes(), context);
 		assertDeleted(storage, files, announced, context);
-		assertEquals(0, StateHistory.cleanUpBytes(storage), context);
+		assertEquals(0, StateHistory.cleanUpBytes(storage, CleanUpChoice.ONLY_UNNEEDED), context);
 		assertEquals(seqs(entries), assertUntouched(storage, entries, context), context);
 	}
 
@@ -147,9 +148,10 @@ class HistoryTrimPropertyTest {
 			if (row <= picked || here || newest) expected.add(seqs(state));
 		}
 		long seq = before.get(picked).origin().snapshot().seq();
-		long announced = StateHistory.forgetOlderBytes(storage, seq);
-		List<FreeableFile> files = StateHistory.forgetOlderFiles(storage, seq);
-		assertEquals(announced, StateHistory.forgetOlder(storage, seq).deletedBytes(), context);
+		long announced = StateHistory.cleanUpBytes(storage, new CleanUpChoice(seq, Set.of()));
+		List<FreeableFile> files = StateHistory.cleanUpFiles(storage, new CleanUpChoice(seq, Set.of()));
+		assertEquals(
+				announced, StateHistory.cleanUp(storage, new CleanUpChoice(seq, Set.of())).deletedBytes(), context);
 		assertDeleted(storage, files, announced, context);
 		assertUntouched(storage, entries, context);
 		List<StateHistory.TimelineState> after = StateHistory.states(StateHistory.views(storage));

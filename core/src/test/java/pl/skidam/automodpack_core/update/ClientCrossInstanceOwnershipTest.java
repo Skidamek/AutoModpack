@@ -15,9 +15,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 
 /**
  * Cross-instance object ownership receipts and the publish ordering that keeps a newer commit from being
@@ -76,6 +79,96 @@ class ClientCrossInstanceOwnershipTest {
 			ClientObjectStore.beforePublish = null;
 			release.countDown();
 		}
+	}
+
+	@Test
+	void onlyAChosenMissingInstanceLosesItsFilesAndOnlyTheOnesNobodyElseNeeds() throws Exception {
+		ClientStorage here = instance("here");
+		ClientStorage deleted = instance("deleted");
+		ClientStorage unplugged = instance("unplugged");
+		String shared = keep(here, "in both");
+		keep(deleted, "in both");
+		String leaving = keep(deleted, "only in the deleted one");
+		String waiting = keep(unplugged, "only in the unplugged one");
+		String slice = ClientStoreFixtures.sha1("a download that never finished");
+		Path unfinished = Files.createDirectories(deleted.stagingDirectory().resolve(slice)).resolve("0");
+		Files.writeString(unfinished, "half");
+
+		assertEquals(List.of(), StateHistory.missingInstances(here));
+		FileTrees.delete(deleted.gameDirectory());
+		FileTrees.delete(unplugged.gameDirectory());
+		assertEquals(
+				List.of(deleted.gameDirectory().toString(), unplugged.gameDirectory().toString()),
+				StateHistory.missingInstances(here));
+
+		assertEquals(0, StateHistory.cleanUp(here, CleanUpChoice.ONLY_UNNEEDED).deletedBytes());
+		assertTrue(Files.exists(here.objectFile(leaving)), "missing alone never costs an instance its files");
+
+		CleanUpChoice choice = new CleanUpChoice(null, Set.of(deleted.gameDirectory().toString()));
+		assertEquals(
+				List.of(leaving), StateHistory.cleanUpFiles(here, choice).stream().map(FreeableFile::sha1).toList());
+		long announced = StateHistory.cleanUpBytes(here, choice);
+		assertEquals("only in the deleted one".length() + "half".length(), announced);
+		assertEquals(announced, StateHistory.cleanUp(here, choice).deletedBytes());
+
+		assertFalse(Files.exists(here.objectFile(leaving)));
+		assertFalse(Files.exists(deleted.stagingDirectory()));
+		assertTrue(Files.exists(here.objectFile(shared)));
+		assertTrue(Files.exists(here.objectFile(waiting)));
+		assertEquals(List.of(unplugged.gameDirectory().toString()), StateHistory.missingInstances(here));
+	}
+
+	@Test
+	void anInstanceThatIsBackBeforeTheCleanUpKeepsItsFiles() throws Exception {
+		ClientStorage here = instance("here");
+		ClientStorage away = instance("away");
+		String kept = keep(away, "still needed");
+		Path elsewhere = temporaryDirectory.resolve("elsewhere");
+		Files.move(away.gameDirectory(), elsewhere);
+		CleanUpChoice choice = new CleanUpChoice(null, Set.copyOf(StateHistory.missingInstances(here)));
+		assertEquals(Set.of(away.gameDirectory().toString()), choice.missingInstances());
+		Files.move(elsewhere, away.gameDirectory());
+
+		StateHistory.cleanUp(here, choice);
+
+		assertTrue(Files.exists(here.objectFile(kept)));
+	}
+
+	@Test
+	void anInstanceStartedInItsNewFolderKeepsItsFilesWhenTheOldFolderIsCleanedUp() throws Exception {
+		ClientStorage here = instance("here");
+		ClientStorage moving = instance("old-folder");
+		String kept = keep(moving, "moved along");
+		// Written only while hosting, so it names the old folder until the next time.
+		SharedObjectOwnership.publish(moving.dataLocation(), "host", Set.of(kept));
+		String oldFolder = moving.gameDirectory().toString();
+		Files.move(moving.gameDirectory(), temporaryDirectory.resolve("new-folder"));
+		assertEquals(List.of(oldFolder), StateHistory.missingInstances(here));
+
+		ClientStorage moved = instance("new-folder");
+		if (moved.dataLocation().ownerId().equals(moving.dataLocation().ownerId())) {
+			assertEquals(List.of(), StateHistory.missingInstances(here));
+		}
+		StateHistory.cleanUp(here, new CleanUpChoice(null, Set.of(oldFolder)));
+
+		assertTrue(Files.exists(here.objectFile(kept)));
+	}
+
+	private ClientStorage instance(String name) throws Exception {
+		return ClientStoreFixtures.storage(temporaryDirectory, name, temporaryDirectory.resolve("data"));
+	}
+
+	/** Stores {@code content} and has a timeline point of the instance need it. */
+	private static String keep(ClientStorage storage, String content) throws Exception {
+		String hash = store(storage, content);
+		InstanceTree tree = InstanceTree.of(
+				InstanceTree.LiveIdentity.empty(),
+				List.of(
+						new InstanceTree.TrackedFile(
+								UpdatePlan.Root.PROJECTION, "", "config/" + hash + ".txt", hash, content.length())));
+		ClientStateJournal.open(storage).append(tree, ClientStateJournal.Kind.UPDATE, "", content);
+		ClientObjectStore.publishOwnership(storage);
+		return hash;
 	}
 
 	private static void publish(ClientStorage storage, AtomicReference<Throwable> failure) {
