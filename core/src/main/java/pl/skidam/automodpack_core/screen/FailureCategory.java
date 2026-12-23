@@ -7,8 +7,7 @@ public enum FailureCategory {
 	STORAGE("storage"),
 	UPDATE("update"),
 	CORRUPT_STATE("corruptState"),
-	SECURITY("security"),
-	INTERNAL("internal");
+	SECURITY("security");
 
 	private final String key;
 

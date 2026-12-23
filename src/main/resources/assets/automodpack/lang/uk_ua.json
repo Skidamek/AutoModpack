@@ -157,7 +157,6 @@
   "automodpack.error.category.update": "Оновлення",
   "automodpack.error.category.corruptState": "Пошкоджені дані",
   "automodpack.error.category.security": "Безпека",
-  "automodpack.error.category.internal": "Неочікувана помилка",
   "automodpack.error.hostContent": "AutoModpack не прочитав модпак сервера. Зверніться до оператора сервера.",
   "automodpack.error.emptyModpack": "Модпак цього сервера не містить файлів, які можна встановити. Попросіть оператора сервера перевірити групи модпака на сервері.",
   "automodpack.error.connection": "AutoModpack не підключився до хоста модпака.",

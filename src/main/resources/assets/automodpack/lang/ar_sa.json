@@ -143,7 +143,6 @@
   "automodpack.error.category.update": "التحديث",
   "automodpack.error.category.corruptState": "بيانات محلية غير صالحة",
   "automodpack.error.category.security": "الأمان",
-  "automodpack.error.category.internal": "خطأ غير متوقع",
   "automodpack.error.hostContent": "لم يقرأ AutoModpack حزمة تعديلات الخادم. تواصل مع مشغّل الخادم.",
   "automodpack.error.emptyModpack": "لا تحتوي حزمة تعديلات هذا الخادم على ملفات يمكنك تثبيتها. اطلب من مشغّل الخادم التحقق من مجموعات حزمة تعديلات الخادم.",
   "automodpack.error.connection": "لم يتصل AutoModpack بمضيف حزمة التعديلات.",

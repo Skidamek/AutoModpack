@@ -143,7 +143,6 @@
   "automodpack.error.category.update": "Frissítés",
   "automodpack.error.category.corruptState": "Érvénytelen helyi adatok",
   "automodpack.error.category.security": "Biztonság",
-  "automodpack.error.category.internal": "Váratlan hiba",
   "automodpack.error.hostContent": "Az AutoModpack nem olvasta be a szerver modpackjét. Kérdezd a szerver üzemeltetőjét.",
   "automodpack.error.emptyModpack": "A szerver modpackjében nincsenek telepíthető fájlok. Kérd meg a szerver üzemeltetőjét, hogy ellenőrizze a szerver modpackcsoportjait.",
   "automodpack.error.connection": "Az AutoModpack nem csatlakozott a modpack hosztjához.",

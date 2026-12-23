@@ -157,7 +157,6 @@
   "automodpack.error.category.update": "Aktualizacja",
   "automodpack.error.category.corruptState": "Nieprawidłowe dane lokalne",
   "automodpack.error.category.security": "Bezpieczeństwo",
-  "automodpack.error.category.internal": "Nieoczekiwany błąd",
   "automodpack.error.hostContent": "AutoModpack nie odczytał modpacka serwera. Skontaktuj się z operatorem serwera.",
   "automodpack.error.emptyModpack": "Modpack tego serwera nie zawiera plików, które możesz zainstalować. Poproś operatora serwera o sprawdzenie grup modpacka na serwerze.",
   "automodpack.error.connection": "AutoModpack nie połączył się z hostem modpacka.",

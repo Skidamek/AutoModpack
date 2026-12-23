@@ -201,7 +201,7 @@ class SolidPacker(
 internal fun isLooseLocaleJson(name: String): Boolean = name.startsWith(LANG_DIRECTORY_PREFIX) && name.endsWith(".json")
 
 /** Loose locale JSONs and every other `assets/` path ship once from [AssetSource], never inside the solid. */
-internal fun skipImplEntry(name: String): Boolean = isLooseLocaleJson(name) || name.startsWith("assets/")
+internal fun skipImplEntry(name: String): Boolean = name.startsWith("assets/")
 
 /**
  * Orders target ids by parsed Minecraft version tuple, then loader. Plain lexicographic order puts

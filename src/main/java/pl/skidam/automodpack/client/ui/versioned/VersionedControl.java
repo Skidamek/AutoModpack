@@ -152,15 +152,6 @@ public abstract class VersionedControl extends Button {
 		*//*?}*/
 	}
 
-	/** Draws the vanilla button label on the versions that split it out of the sprite pass. */
-	protected final void drawDefaultLabel(VersionedMatrices matrices) {
-		/*? if >=26.1 {*/
-		extractDefaultLabel(matrices.getContext().textRendererForWidget(this, GuiGraphicsExtractor.HoveredTextEffects.NONE));
-		/*?} elif >=1.21.11 {*/
-		/*renderDefaultLabel(matrices.getContext().textRendererForWidget(this, GuiGraphics.HoveredTextEffects.NONE));
-		*//*?}*/
-	}
-
 	/** Runs one child widget's frame pass; the entry point and its arguments moved across versions. */
 	/*? if <1.19.4 {*/
 	/*public static void renderChild(Widget child, VersionedMatrices matrices, int mouseX, int mouseY, float delta) {

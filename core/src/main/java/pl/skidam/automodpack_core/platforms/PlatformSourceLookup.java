@@ -106,9 +106,4 @@ public interface PlatformSourceLookup {
 			}
 		};
 	}
-
-	/** Resolves through the real APIs without a cache; production wires the shared cache through {@link #resolving(PlatformCache)}. */
-	static PlatformSourceLookup resolving() {
-		return resolving(null, FetchManager.Lookups.production());
-	}
 }

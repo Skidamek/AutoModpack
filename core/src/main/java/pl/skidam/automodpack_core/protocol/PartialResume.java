@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -85,23 +84,8 @@ public final class PartialResume {
 		return new SliceGuard(normalized);
 	}
 
-	public static SliceGuard acquireSlice(Path stagingRoot, String sha1) {
-		return acquireSlice(directory(stagingRoot, sha1));
-	}
-
 	public static boolean isSliceGuarded(Path directory) {
 		return ACTIVE_SLICES.containsKey(directory.toAbsolutePath().normalize());
-	}
-
-	public static Set<String> activeSliceHashes(Path stagingRoot) {
-		Path root = stagingRoot.toAbsolutePath().normalize();
-		Set<String> hashes = new TreeSet<>();
-		for (Path directory : ACTIVE_SLICES.keySet()) {
-			if (directory.getParent() != null && directory.getParent().equals(root)) {
-				hashes.add(directory.getFileName().toString());
-			}
-		}
-		return Set.copyOf(hashes);
 	}
 
 	/**
@@ -495,10 +479,6 @@ public final class PartialResume {
 		} catch (IOException ignored) {
 			// Best-effort cleanup of resume state.
 		}
-	}
-
-	public static DeletionReceipt wipeSliceDirectories(Path stagingRoot) throws IOException {
-		return wipeSliceDirectories(stagingRoot, Set.of());
 	}
 
 	/** Wipes stale slice directories while keeping every guarded acquisition and any hash in the caller's protected set. */

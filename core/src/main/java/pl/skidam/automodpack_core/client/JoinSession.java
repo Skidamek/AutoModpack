@@ -80,7 +80,6 @@ public final class JoinSession {
 	private record Resumed(boolean alreadyDisconnected, boolean originApproved) {
 		static final Resumed LIVE = new Resumed(false, false);
 		static final Resumed AFTER_PROMPT = new Resumed(true, false);
-		static final Resumed AFTER_ORIGIN = new Resumed(true, true);
 	}
 
 	private final ClientStorage storage;

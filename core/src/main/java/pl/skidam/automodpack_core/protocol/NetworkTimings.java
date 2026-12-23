@@ -36,8 +36,6 @@ public final class NetworkTimings {
 	public static final int TAKE_RATE_FLOOR_BYTES_PER_SECOND = 4 * 1024;
 	public static final int NETWORK_TIMEOUT_MILLIS = Math.toIntExact(NETWORK_TIMEOUT.toMillis());
 	public static final int TRANSFER_IDLE_TIMEOUT_MILLIS = Math.toIntExact(TRANSFER_IDLE_TIMEOUT.toMillis());
-	public static final int TRANSFER_WRITE_STALL_TIMEOUT_MILLIS = Math
-			.toIntExact(TRANSFER_WRITE_STALL_TIMEOUT.toMillis());
 
 	/**
 	 * One direct-hostname lookup. glibc's default resolver timeout is 5 s with two attempts, so a single 5 s cap

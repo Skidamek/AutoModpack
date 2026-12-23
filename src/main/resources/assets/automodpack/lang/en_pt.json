@@ -143,7 +143,6 @@
   "automodpack.error.category.update": "Update",
   "automodpack.error.category.corruptState": "Rotten local data",
   "automodpack.error.category.security": "Security",
-  "automodpack.error.category.internal": "Unexpected trouble",
   "automodpack.error.hostContent": "AutoModpack could not read the server modpack. Hail the server cap'n.",
   "automodpack.error.emptyModpack": "This server's modpack has no files ye can install. Ask the server cap'n to check the server's modpack groups.",
   "automodpack.error.connection": "AutoModpack could not reach the modpack host.",

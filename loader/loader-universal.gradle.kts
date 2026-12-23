@@ -100,8 +100,6 @@ tasks.named<ShadowJar>("shadowJar") {
 	val reloc = "amp_libs"
 	relocate("org.bouncycastle", "$reloc.org.bouncycastle")
 	relocate("io.airlift.compress", "$reloc.io.airlift.compress")
-	relocate("org.checkerframework", "$reloc.org.checkerframework")
-	relocate("org.slf4j", "$reloc.org.slf4j")
 	relocate("io.netty.handler.codec.haproxy", "$reloc.io.netty.handler.codec.haproxy")
 
 	// Cleanup

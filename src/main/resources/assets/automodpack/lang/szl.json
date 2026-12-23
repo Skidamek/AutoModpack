@@ -157,7 +157,6 @@
   "automodpack.error.category.update": "Aktualizacyjo",
   "automodpack.error.category.corruptState": "Niyplatne lokalne dane",
   "automodpack.error.category.security": "Bezpieczyństwo",
-  "automodpack.error.category.internal": "Niespodziany feler",
   "automodpack.error.hostContent": "AutoModpack niy przeczytŏł modpaka ze serwera. Gŏdej z administratōrym serwera.",
   "automodpack.error.emptyModpack": "Modpak tego serwera niy mo plikōw, kere idzie zainstalować. Poproś ôperatora serwera, coby sprawdziōł grupy modpaka na serwerze.",
   "automodpack.error.connection": "AutoModpack niy poradziōł sie połōnczyć ze hostym modpaka.",

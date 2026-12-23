@@ -143,7 +143,6 @@
   "automodpack.error.category.update": "更新",
   "automodpack.error.category.corruptState": "無效的本機資料",
   "automodpack.error.category.security": "安全",
-  "automodpack.error.category.internal": "意外錯誤",
   "automodpack.error.hostContent": "AutoModpack 沒有讀到伺服器模組包。請聯絡伺服器營運者。",
   "automodpack.error.emptyModpack": "此伺服器的模組包沒有可安裝的檔案。請讓伺服器管理員檢查伺服器的模組包群組。",
   "automodpack.error.connection": "AutoModpack 沒有連上模組包主機。",

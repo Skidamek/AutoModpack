@@ -143,7 +143,6 @@
   "automodpack.error.category.update": "updayt",
   "automodpack.error.category.corruptState": "bad local data. ugh.",
   "automodpack.error.category.security": "sekurity",
-  "automodpack.error.category.internal": "unexpected oops",
   "automodpack.error.hostContent": "AutoModpak did not read teh servr modpak. tell teh servr hoomin.",
   "automodpack.error.emptyModpack": "dis servr modpak haz no filez u can install. ask da servr hooman 2 check da servr modpak groupz.",
   "automodpack.error.connection": "AutoModpak did not connect. wifi cat iz disappoint.",

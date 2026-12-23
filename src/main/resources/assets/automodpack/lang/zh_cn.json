@@ -143,7 +143,6 @@
   "automodpack.error.category.update": "更新",
   "automodpack.error.category.corruptState": "无效的本地数据",
   "automodpack.error.category.security": "安全",
-  "automodpack.error.category.internal": "意外错误",
   "automodpack.error.hostContent": "AutoModpack 没有读到服务器整合包。请联系服务器管理员。",
   "automodpack.error.emptyModpack": "此服务器的整合包没有可安装的文件。请让服务器管理员检查服务器的整合包分组。",
   "automodpack.error.connection": "AutoModpack 没有连上整合包主机。",

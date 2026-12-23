@@ -84,12 +84,10 @@ public final class NoteBlockSynth {
 
 	private NoteBlockSynth() {}
 
-	/** Renders the bundled {@code waiting.nb} score using the supplied vanilla note-block samples. */
-	public static byte[] renderDefault(Map<String, Sample> samples) throws IOException {
-		return renderDefault(samples, () -> false);
-	}
-
-	/** Cancellable variant; returns null when {@code cancelled} turns true. */
+	/**
+	 * Renders the bundled {@code waiting.nb} score using the supplied vanilla note-block samples; returns null when
+	 * {@code cancelled} turns true.
+	 */
 	public static byte[] renderDefault(Map<String, Sample> samples, BooleanSupplier cancelled) throws IOException {
 		Objects.requireNonNull(cancelled, "cancelled");
 		if (cancelled.getAsBoolean()) return null;

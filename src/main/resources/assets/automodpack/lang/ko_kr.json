@@ -143,7 +143,6 @@
   "automodpack.error.category.update": "업데이트",
   "automodpack.error.category.corruptState": "잘못된 로컬 데이터",
   "automodpack.error.category.security": "보안",
-  "automodpack.error.category.internal": "예기치 않은 오류",
   "automodpack.error.hostContent": "AutoModpack이 서버 모드팩을 읽지 못했습니다. 서버 운영자에게 문의하세요.",
   "automodpack.error.emptyModpack": "이 서버의 모드팩에는 설치할 수 있는 파일이 없습니다. 서버 운영자에게 서버 모드팩 그룹을 확인해 달라고 하세요.",
   "automodpack.error.connection": "AutoModpack이 모드팩 호스트에 연결하지 못했습니다.",
