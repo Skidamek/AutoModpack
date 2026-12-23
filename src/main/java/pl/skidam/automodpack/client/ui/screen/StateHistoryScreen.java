@@ -214,11 +214,6 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		if (here) {
 			title.withStyle(ChatFormatting.GREEN);
 			badge = VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
-			if (view.syncOff()) {
-				badge.append(
-						VersionedText.literal(" · " + VersionedText.str("automodpack.stateHistory.badgeSyncOff"))
-								.withStyle(ChatFormatting.YELLOW));
-			}
 		} else if (view.restorability() == Restorability.NOT_KEPT) {
 			badge = VersionedText.text("automodpack.stateHistory.badgeFilesGone").withStyle(ChatFormatting.RED);
 		}

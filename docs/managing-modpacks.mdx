@@ -6,7 +6,7 @@ AutoModpack has in-game screens to update, switch, repair, and remove the packs 
 
 Press **Modpacks** at the top of the multiplayer screen, or select AutoModpack in your mod list (Mod Menu on Fabric) and press its config button. The **Modpacks** button hides when the window is very narrow or when `show-modpack-settings-button` is `false` in the [client configuration](configuration/client-config).
 
-The screen lists every pack in this instance with the server it came from. The active pack is green and marked **Active**, and a [detached](players#detached-packs) pack is yellow and marked **Detached**. A pack marked **Not installed yet** came from a bootstrap file and still needs files, so open it and press **Finish install**. Selecting a pack opens its Modpack settings without activating it, and the bottom row opens **Timeline & Storage** and **Client settings**.
+The screen lists every pack in this instance with the server it came from. The active pack is green and marked **Active**, and a [detached](players#detached-packs) pack is yellow and marked **Sync off**. A pack marked **Not installed yet** came from a bootstrap file and still needs files, so open it and press **Finish install**. Selecting a pack opens its Modpack settings without activating it, and the bottom row opens **Timeline & Storage** and **Client settings**.
 
 ## Modpack settings
 
@@ -58,7 +58,7 @@ Moved and reset files are saved in [Timeline & Storage](#timeline-and-storage), 
 
 **Timeline & Storage** lets you go back to how your game was at any point. It starts when you install your first modpack. Every install, update, repair, and removal adds a row, and so do mods you add, update, or remove yourself.
 
-The row marked **You are here** is what you play now, with **Sync off** added while the pack is detached. **Files gone** means some files of that point are no longer on your computer, so you cannot go back to it.
+The row marked **You are here** is what you play now. **Files gone** means some files of that point are no longer on your computer, so you cannot go back to it.
 
 Select a row and press **Go back to this** to return to it. It shows what will change and asks you to confirm. It puts back the mods and configs from that point, including which modpack was on. Mods you added later are removed from the `mods` folder and stay on the timeline. A pack you go back to is [detached](players#detached-packs), so it stops updating until you press **Resume syncing**.
 

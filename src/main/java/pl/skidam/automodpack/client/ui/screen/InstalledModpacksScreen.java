@@ -72,8 +72,8 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 				boolean detached = entry.detached();
 				tint = detached ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
 				accent = detached ? ListChrome.ACCENT_ATTENTION : ListChrome.ACCENT_ACTIVE;
-				badge = VersionedText.text(
-						detached ? "automodpack.packManager.badgeDetached" : "automodpack.packManager.badgeActive")
+				badge = VersionedText
+						.text(detached ? "automodpack.packManager.badgeSyncOff" : "automodpack.packManager.badgeActive")
 						.withStyle(tint);
 			} else if (entry.pending()) {
 				tint = ChatFormatting.YELLOW;

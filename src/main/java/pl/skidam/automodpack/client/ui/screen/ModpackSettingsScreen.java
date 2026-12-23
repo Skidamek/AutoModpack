@@ -294,7 +294,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		nameLine = VersionedText.literal(pack.name()).withStyle(ChatFormatting.BOLD);
 		if (pack.active()) {
 			if (pack.detached()) {
-				statusBadge = VersionedText.text("automodpack.packManager.badgeDetached")
+				statusBadge = VersionedText.text("automodpack.packManager.badgeSyncOff")
 						.withStyle(ChatFormatting.YELLOW);
 				statusAccent = ListChrome.ACCENT_ATTENTION;
 			} else {

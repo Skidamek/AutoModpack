@@ -15,7 +15,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -76,8 +75,7 @@ public final class StateHistory {
 	/**
 	 * One timeline entry with everything a restore decision needs: what the entry changed, what restoring it would
 	 * change now, how many of its objects are still on disk, and how large its tree is. {@code unchanged} says the
-	 * instance was exactly the same at the entry before it. {@code syncOff} is set when the entry is the active state of
-	 * a detached pack.
+	 * instance was exactly the same at the entry before it.
 	 */
 	public record SnapshotView(
 			Snapshot snapshot,
@@ -86,8 +84,7 @@ public final class StateHistory {
 			Restorability restorability,
 			List<FileDiff> restoreDiff,
 			long missingObjects,
-			long treeBytes,
-			boolean syncOff) {
+			long treeBytes) {
 		public SnapshotView {
 			diffs = List.copyOf(diffs);
 			restoreDiff = List.copyOf(restoreDiff);
@@ -148,7 +145,6 @@ public final class StateHistory {
 		Set<Key> touchedMods = modsPacksTouched(entries);
 		Map<String, Set<String>> packVersions = packVersions(storage);
 		boolean updatePending = UpdateCommit.transactionPending(storage);
-		ActivePointerView active = storage.activePointer();
 		// Exactly one entry is Current: the newest one whose tree still matches the running instance.
 		int current = -1;
 		for (int index = entries.size() - 1; index >= 0; index--) {
@@ -174,15 +170,13 @@ public final class StateHistory {
 				}
 			}
 			Restorability restorability = restorabilityOf(index, current, updatePending, missingObjects);
-			boolean syncOff = restorability == Restorability.CURRENT && active != null && active.detached()
-					&& Objects.equals(active.modpackId(), snapshot.modpackId());
 			InstanceTree parent = index == 0 ? null : against(entries.get(index - 1), tree, touchedMods);
 			views.add(
 					new SnapshotView(
 							snapshot, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
 							parent != null && tree.sameRestorableState(parent), restorability,
 							diff(live, against(snapshot, live, touchedMods), packVersions, false), missingObjects,
-							treeBytes, syncOff));
+							treeBytes));
 		}
 		return List.copyOf(views);
 	}
