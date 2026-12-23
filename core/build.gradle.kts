@@ -115,6 +115,10 @@ tasks.named<ProcessResources>("processResources") {
 	from(compressOneCrlSnapshot.flatMap { it.output })
 }
 
+// Relative, so every game folder a test makes keeps its own store: a test that names none must not write into the one of
+// whoever runs it, nor share one with the other test processes.
+val testDataRoot = "automodpack/client/data"
+
 tasks.named<Test>("test") {
 	dependsOn(rootProject.tasks.named("packLangBundle"))
 	maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
@@ -127,6 +131,7 @@ tasks.named<Test>("test") {
 	testLogging {
 		exceptionFormat = TestExceptionFormat.FULL
 	}
+	systemProperty("automodpack.data.root", testDataRoot)
 	// ClientLeakTripwireTest scans the versioned targets' compiled classes. Ordering-only
 	// (mustRunAfter, not dependsOn): version projects implement :core, so depending on their
 	// tasks from here would form a project dependency cycle and break their compile classpath.
@@ -177,6 +182,7 @@ pitest {
 	targetClasses = pitTarget.map { listOf("$it.*") }
 	targetTests = listOf("pl.skidam.automodpack_core.*")
 	excludedGroups = listOf("bench", "live")
+	jvmArgs = listOf("-Dautomodpack.data.root=$testDataRoot")
 	threads = Runtime.getRuntime().availableProcessors()
 	outputFormats = listOf("HTML", "CSV")
 	timestampedReports = false

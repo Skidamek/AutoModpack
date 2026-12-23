@@ -128,7 +128,7 @@ class ChangeStackingPropertyTest {
 		} catch (IOException refused) {
 			// Only the restore of one file may say no, and then it says so with or without a restart.
 			if (!change.name().startsWith("restore ")) throw refused;
-			return "refused: " + refused.getMessage().replace(player.game.root.toString(), "");
+			return "refused: " + refused.getMessage().replace(player.game.storage.gameDirectory().toString(), "");
 		}
 	}
 

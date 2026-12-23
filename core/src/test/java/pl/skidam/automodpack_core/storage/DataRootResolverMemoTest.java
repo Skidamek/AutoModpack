@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.Callable;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,7 +23,7 @@ class DataRootResolverMemoTest {
 	void repeatedResolvesReuseTheAnswerWithoutProbingTheRootAgain() throws Exception {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("game"));
 		Path data = Files.createDirectory(temporaryDirectory.resolve("data"));
-		withDataRoot(data, () -> {
+		TestDataRoot.with(data, () -> {
 			long probesBefore = DataRootResolver.probeCount();
 			DataRootResolver.Location first = DataRootResolver.resolve(game, false);
 			assertEquals(data.toAbsolutePath().normalize(), first.root());
@@ -49,13 +48,13 @@ class DataRootResolverMemoTest {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("game"));
 		Path firstData = Files.createDirectory(temporaryDirectory.resolve("first-data"));
 		Path secondData = Files.createDirectory(temporaryDirectory.resolve("second-data"));
-		DataRootResolver.Location first = withDataRoot(firstData, () -> DataRootResolver.resolve(game, false));
-		DataRootResolver.Location second = withDataRoot(secondData, () -> DataRootResolver.resolve(game, false));
+		DataRootResolver.Location first = TestDataRoot.with(firstData, () -> DataRootResolver.resolve(game, false));
+		DataRootResolver.Location second = TestDataRoot.with(secondData, () -> DataRootResolver.resolve(game, false));
 		assertEquals(firstData.toAbsolutePath().normalize(), first.root());
 		assertEquals(secondData.toAbsolutePath().normalize(), second.root());
 		assertEquals(first.ownerId(), second.ownerId(), "the same installation keeps its identity across data roots");
 		assertEquals(
-				first, withDataRoot(firstData, () -> DataRootResolver.resolve(game, false)),
+				first, TestDataRoot.with(firstData, () -> DataRootResolver.resolve(game, false)),
 				"returning to a previous root must answer for that root, not the last one");
 	}
 
@@ -63,7 +62,7 @@ class DataRootResolverMemoTest {
 	void deletingTheDataRootOrTheGameDirectoryReResolvesInsteadOfReturningAStaleAnswer() throws Exception {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("game"));
 		Path data = Files.createDirectory(temporaryDirectory.resolve("data"));
-		withDataRoot(data, () -> {
+		TestDataRoot.with(data, () -> {
 			DataRootResolver.Location first = DataRootResolver.resolve(game, false);
 			FileTrees.delete(data);
 			assertFalse(Files.exists(data));
@@ -82,16 +81,5 @@ class DataRootResolverMemoTest {
 					"the local automodpack directory must be re-created");
 			return null;
 		});
-	}
-
-	private static <T> T withDataRoot(Path dataRoot, Callable<T> body) throws Exception {
-		String previous = System
-				.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataRoot.toAbsolutePath().normalize().toString());
-		try {
-			return body.call();
-		} finally {
-			if (previous == null) System.clearProperty(StoragePaths.DATA_ROOT_PROPERTY);
-			else System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, previous);
-		}
 	}
 }

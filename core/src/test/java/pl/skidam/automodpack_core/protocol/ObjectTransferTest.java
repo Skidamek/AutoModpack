@@ -682,8 +682,7 @@ class ObjectTransferTest {
 					CompletableFuture<Path> future = client.downloadSmallObject(
 							hashes.get(i).getBytes(StandardCharsets.UTF_8), directory.resolve("object-" + i), -1L,
 							null);
-					future.whenComplete((path, error) -> completionOrder.add(index));
-					futures.add(future);
+					futures.add(future.whenComplete((path, error) -> completionOrder.add(index)));
 				}
 				CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);

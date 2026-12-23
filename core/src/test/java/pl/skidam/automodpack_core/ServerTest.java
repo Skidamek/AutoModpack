@@ -34,6 +34,7 @@ class ServerTest {
 
 	private ServerConfigFieldsV3 previousConfig;
 	private Environment previousEnvironment;
+	private String previousDataRoot;
 	private NettyServer previousServer;
 
 	@BeforeEach
@@ -41,6 +42,7 @@ class ServerTest {
 		previousConfig = ServerConfigStore.installed();
 		previousEnvironment = Environment.installed();
 		previousServer = Hosting.serverOrNull();
+		previousDataRoot = System.clearProperty(StoragePaths.DATA_ROOT_PROPERTY);
 	}
 
 	@AfterEach
@@ -49,6 +51,7 @@ class ServerTest {
 		if (previousServer != null) Hosting.installServer(previousServer);
 		ServerConfigStore.install(previousConfig);
 		Environment.restore(previousEnvironment);
+		if (previousDataRoot != null) System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, previousDataRoot);
 	}
 
 	@Test

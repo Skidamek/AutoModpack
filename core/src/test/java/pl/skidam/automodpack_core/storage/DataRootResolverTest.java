@@ -101,7 +101,7 @@ class DataRootResolverTest {
 	@Test
 	void dedicatedServersOwnTheirCacheInsideTheServerScope() throws Exception {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("server-game"));
-		DataRootResolver.Location location = DataRootResolver.resolve(game, true);
+		DataRootResolver.Location location = TestDataRoot.with(null, () -> DataRootResolver.resolve(game, true));
 		// The resolver canonicalizes the game root; on Windows the injected temp path may spell it as an 8.3 alias, so compare real paths.
 		assertEquals(
 				game.resolve("automodpack").resolve("server").resolve("data").toRealPath(),
@@ -113,14 +113,9 @@ class DataRootResolverTest {
 	void configuredRootWinsForDedicatedServersToo() throws Exception {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("server-configured-game"));
 		Path data = Files.createDirectory(temporaryDirectory.resolve("server-configured-data"));
-		String previous = System
-				.setProperty(StoragePaths.DATA_ROOT_PROPERTY, data.toAbsolutePath().normalize().toString());
-		try {
-			assertEquals(data.toAbsolutePath().normalize(), DataRootResolver.resolve(game, true).root());
-		} finally {
-			if (previous == null) System.clearProperty(StoragePaths.DATA_ROOT_PROPERTY);
-			else System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, previous);
-		}
+		assertEquals(
+				data.toAbsolutePath().normalize(),
+				TestDataRoot.with(data, () -> DataRootResolver.resolve(game, true)).root());
 	}
 
 	@Test
@@ -133,13 +128,9 @@ class DataRootResolverTest {
 		String previousHome = System.setProperty("user.home", temporaryDirectory.resolve("home").toString());
 		try {
 			Path game = Files.createDirectory(temporaryDirectory.resolve("client-game"));
-			DataRootResolver.Location client = DataRootResolver.resolve(game, false);
-			assertEquals(DataRootResolver.resolve(game, false).root(), client.root());
-			assertEquals(DataRootResolver.resolve(game, false).root(), client.root());
+			DataRootResolver.Location client = TestDataRoot.with(null, () -> DataRootResolver.resolve(game, false));
 			assertFalse(client.root().startsWith(game));
-			assertNotEquals(
-					game.resolve("automodpack").resolve("server").resolve("data").toAbsolutePath().normalize(),
-					client.root());
+			assertTrue(client.root().startsWith(temporaryDirectory.resolve("home")), client.root().toString());
 		} finally {
 			if (previousHome == null) System.clearProperty("user.home");
 			else System.setProperty("user.home", previousHome);

@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.storage;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.Callable;
 
 import pl.skidam.automodpack_core.update.ClientStorage;
 
@@ -12,10 +13,16 @@ public final class TestDataRoot {
 	/** One at a time: the property is process-wide, so storages opened together would share a data root. */
 	public static synchronized ClientStorage open(Path gameDirectory, Path dataDirectory) throws Exception {
 		Files.createDirectories(dataDirectory);
-		String previous = System
-				.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataDirectory.toAbsolutePath().normalize().toString());
+		return with(dataDirectory, () -> ClientStorage.open(gameDirectory));
+	}
+
+	/** Runs {@code body} with this configured data root, or with none at all when it is null. */
+	public static synchronized <T> T with(Path dataDirectory, Callable<T> body) throws Exception {
+		String previous = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
+		if (dataDirectory == null) System.clearProperty(StoragePaths.DATA_ROOT_PROPERTY);
+		else System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataDirectory.toAbsolutePath().normalize().toString());
 		try {
-			return ClientStorage.open(gameDirectory);
+			return body.call();
 		} finally {
 			if (previous == null) System.clearProperty(StoragePaths.DATA_ROOT_PROPERTY);
 			else System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, previous);

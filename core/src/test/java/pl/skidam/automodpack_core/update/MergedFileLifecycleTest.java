@@ -22,6 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -99,7 +100,7 @@ class MergedFileLifecycleTest {
 		String merged = read(FML);
 		SelectedModpackTarget target = target(packId, CONTROL);
 		Path patch = storage.objectFile(HashUtils.sha1(CONTROL.patch().getBytes(StandardCharsets.UTF_8)));
-		Files.delete(patch);
+		ImmutableFiles.deleteIfExists(patch);
 		Files.writeString(patch, "control = maybe\n");
 		write(FML, OWN_FML);
 

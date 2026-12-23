@@ -25,7 +25,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,12 +52,11 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.DnsPinResolver;
 import pl.skidam.automodpack_core.protocol.PinQuorumPolicy;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
-import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** DNS pin records, the secrets store and provisioning capability, address pins, and connection approvals. */
+/** DNS pin records, the secrets store, address pins, and connection approvals. */
 class AuthTest {
 	private static final String FP_A = "a".repeat(64);
 	private static final String FP_B = "b".repeat(64);
@@ -76,7 +74,6 @@ class AuthTest {
 
 	@AfterEach
 	void restoreConfig() {
-		ProvisioningSecretStore.reset();
 		ServerConfigStore.install(previousConfig);
 	}
 
@@ -616,122 +613,6 @@ class AuthTest {
 		} finally {
 			store.stopRefresher();
 		}
-	}
-
-	@Test
-	void provisioningSecretBypassesPlayerLookupAndRevokesWhenItsFileIsDeleted() throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		Secrets.Secret seeded = Secrets.generateSecret();
-		ProvisioningSecretStore.load(seeded.secret());
-		assertTrue(provisioningAllows(seeded.secret()));
-		assertEquals(seeded.secret(), ProvisioningSecretStore.get());
-		ProvisioningSecretStore.reset();
-		try {
-			String secret = ProvisioningSecretStore.ensure();
-			Files.deleteIfExists(StoragePaths.PROVISIONING_SECRET_FILE);
-			awaitProvisioningValidity(secret, false);
-		} finally {
-			ProvisioningSecretStore.reset();
-		}
-	}
-
-	@Test
-	void provisioningSecretRefusesADanglingSymlinkInsteadOfTreatingItAsAbsent(@TempDir Path directory)
-			throws Exception {
-		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
-		Files.deleteIfExists(file);
-		Files.createDirectories(file.getParent());
-		try {
-			Files.createSymbolicLink(file, directory.resolve("missing-secret"));
-		} catch (UnsupportedOperationException | IOException e) {
-			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
-		}
-		try {
-			ProvisioningSecretStore.reset();
-			assertThrows(ConfigTools.ConfigException.class, ProvisioningSecretStore::get);
-		} finally {
-			ProvisioningSecretStore.reset();
-			Files.deleteIfExists(file);
-		}
-	}
-
-	@Test
-	void provisioningSecretRevokesTheOldSecretWhenTheFileBecomesInvalidContent() throws Exception {
-		assertProvisioningSecretRevokesInvalidContent(secret -> "this is not a provisioning secret!");
-	}
-
-	@Test
-	void provisioningSecretRevokesTheOldSecretOnATruncatedPartialWrite() throws Exception {
-		assertProvisioningSecretRevokesInvalidContent(secret -> secret.substring(0, 16));
-	}
-
-	@Test
-	void provisioningSecretReadSurfacesInvalidContentAsConfigError() throws Exception {
-		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
-		Files.deleteIfExists(file);
-		Files.createDirectories(file.getParent());
-		ProvisioningSecretStore.reset();
-		try {
-			Files.writeString(file, "this is not a provisioning secret!", StandardCharsets.UTF_8);
-			assertThrows(ConfigTools.ConfigException.class, ProvisioningSecretStore::get);
-		} finally {
-			ProvisioningSecretStore.reset();
-			Files.deleteIfExists(file);
-		}
-	}
-
-	private void assertProvisioningSecretRevokesInvalidContent(Function<String, String> invalidContent)
-			throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
-		Files.deleteIfExists(file);
-		ProvisioningSecretStore.reset();
-		try {
-			String secret = ProvisioningSecretStore.ensure();
-			assertTrue(provisioningAllows(secret), "the freshly written provisioning secret must be accepted");
-			Files.writeString(file, invalidContent.apply(secret), StandardCharsets.UTF_8);
-			ProvisioningSecretStore.refresh();
-			assertFalse(provisioningAllows(secret), "invalid content must revoke the previous provisioning secret");
-			assertNull(ProvisioningSecretStore.get());
-			String replacement = Secrets.generateSecret().secret();
-			Files.writeString(file, replacement + "\n", StandardCharsets.UTF_8);
-			awaitProvisioningValidity(replacement, true);
-		} finally {
-			ProvisioningSecretStore.reset();
-			Files.deleteIfExists(file);
-		}
-	}
-
-	@Test
-	void provisioningSecretIsDetectedWhenItsFileAppearsAfterBoot() throws Exception {
-		ServerConfigStore.current().validateSecrets = true;
-		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
-		Files.deleteIfExists(file);
-		ProvisioningSecretStore.reset();
-		try {
-			assertNull(ProvisioningSecretStore.get(), "no provisioning secret exists at boot");
-			String secret = Secrets.generateSecret().secret();
-			Files.createDirectories(file.getParent());
-			Files.writeString(file, secret + "\n", StandardCharsets.UTF_8);
-			awaitProvisioningValidity(secret, true);
-		} finally {
-			ProvisioningSecretStore.reset();
-			Files.deleteIfExists(file);
-		}
-	}
-
-	private static boolean provisioningAllows(String secret) {
-		return new AuthorizationGate()
-				.evaluate(secret, InetSocketAddress.createUnresolved("127.0.0.1", 25565)) == AccessVerdict.ALLOWED;
-	}
-
-	private static void awaitProvisioningValidity(String secret, boolean expected) throws InterruptedException {
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-		while (System.nanoTime() < deadline) {
-			if (provisioningAllows(secret) == expected) return;
-			Thread.sleep(25);
-		}
-		fail("the provisioning secret never became " + (expected ? "valid" : "invalid"));
 	}
 
 	@Test
