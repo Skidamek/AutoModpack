@@ -79,12 +79,6 @@ public final class UpdatePlanner {
 		}
 
 		public Input {
-			existingMods = existingMods == null ? ExistingMods.NONE : existingMods;
-			if (installedManifest != null && installedManifest.modpackId.equals(targetManifest.modpackId)
-					&& (existingMods.keepExisting() || !existingMods.archived().isEmpty())) {
-				throw new IllegalArgumentException(
-						"Existing-mod consent cannot be used for the installed pack's own update");
-			}
 			files = Collections.unmodifiableMap(new LinkedHashMap<>(files));
 			forceCopyServicePaths = Collections.unmodifiableSet(new LinkedHashSet<>(forceCopyServicePaths));
 			targetMods = List.copyOf(targetMods);
@@ -276,12 +270,22 @@ public final class UpdatePlanner {
 	/**
 	 * What a pending transaction that started writing still owes, which every plan replacing it is built on top of: the
 	 * landed part of its work is already on disk and observed as such, so only its operations are left to carry over.
+	 * {@code modpackId} is the pack it leads to, empty for an undo that leads to none.
 	 */
 	public record Owed(String modpackId, List<FileEdit> operations) {
 		public static final Owed NOTHING = new Owed(null, List.of());
 
 		public Owed {
 			operations = List.copyOf(operations);
+		}
+
+		/**
+		 * Whether going to {@code modpackId} stays on the pack the instance has. A started change moves the instance before the
+		 * active pointer: an undo that waits for a held file already left its pack, so going back to it is a pack change.
+		 */
+		public boolean staysOn(ModpackContentFields installed, String modpackId) {
+			return installed != null && modpackId.equals(installed.modpackId)
+					&& (this.modpackId == null || modpackId.equals(this.modpackId));
 		}
 	}
 
@@ -647,10 +651,6 @@ public final class UpdatePlanner {
 			Input input,
 			Map<String, ModInfo> standardModsByPath,
 			PlanningSession session) {
-		if (input.installedManifest() != null
-				&& input.installedManifest().modpackId.equals(input.targetManifest().modpackId)) {
-			return;
-		}
 		Set<String> listedPins = listedPins(input);
 		for (String relative : input.existingMods().archived()) {
 			Path path = Path.of(relative);

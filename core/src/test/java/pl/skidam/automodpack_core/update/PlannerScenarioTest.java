@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.O;
-import static pl.skidam.automodpack_core.update.PlannerTableFixtures.PACK;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.T;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.X;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.config;
@@ -48,25 +47,6 @@ class PlannerScenarioTest {
 		assertThrows(IllegalArgumentException.class, () -> new ExistingMods(true, Set.of("mods/local.jar")));
 		assertTrue(ExistingMods.NONE.archived().isEmpty());
 		assertTrue(ExistingMods.keep().keepExisting());
-	}
-
-	@Test
-	void consentForTheInstalledPacksOwnUpdateIsRejected() {
-		ModpackJsons.ModpackContentFields installed = packManifest(PACK, Map.of());
-		ModpackJsons.ModpackContentFields target = packManifest(PACK, Map.of());
-		Map<FileKey, FileState> files = files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8)));
-		assertThrows(
-				IllegalArgumentException.class,
-				() -> UpdatePlanner.Input.builder(installed, target, files)
-						.planInputs(config())
-						.existingMods(ExistingMods.archive(Set.of("mods/local.jar")))
-						.build());
-		assertThrows(
-				IllegalArgumentException.class,
-				() -> UpdatePlanner.Input.builder(installed, target, files)
-						.planInputs(config())
-						.existingMods(ExistingMods.keep())
-						.build());
 	}
 
 	@Test

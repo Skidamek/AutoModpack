@@ -456,10 +456,24 @@ public final class StateHistory {
 
 	/** The version of {@code modpackId} this instance ran last, or empty when no kept snapshot ran the pack. */
 	public static Optional<String> lastContentToken(ClientStorage storage, String modpackId) throws IOException {
+		return lastTree(storage, modpackId).map(tree -> tree.identity().contentToken());
+	}
+
+	/** Whether each of these game-directory files was there, with the same bytes, when {@code modpackId} last ran here. */
+	public static boolean lastRanWith(ClientStorage storage, String modpackId, Map<String, UpdatePlan.FileState> files)
+			throws IOException {
+		if (files.isEmpty()) return true;
+		InstanceTree tree = lastTree(storage, modpackId).orElse(null);
+		return tree != null && files.entrySet()
+				.stream()
+				.allMatch(file -> UpdatePlanner.matches(file.getValue(), tree.file(Root.GAME_DIR, file.getKey())));
+	}
+
+	private static Optional<InstanceTree> lastTree(ClientStorage storage, String modpackId) throws IOException {
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
 		for (int index = entries.size() - 1; index >= 0; index--) {
-			InstanceTree.LiveIdentity identity = entries.get(index).tree().identity();
-			if (identity.activeModpackId().equals(modpackId)) return Optional.of(identity.contentToken());
+			InstanceTree tree = entries.get(index).tree();
+			if (tree.identity().activeModpackId().equals(modpackId)) return Optional.of(tree);
 		}
 		return Optional.empty();
 	}

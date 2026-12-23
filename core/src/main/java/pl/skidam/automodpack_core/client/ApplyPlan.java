@@ -144,8 +144,8 @@ final class ApplyPlan {
 		return new PreparedPlan(
 				plan, observed.files(),
 				UnownedLocalMods.of(
-						storage, observed.installed(), observed.files(), plan, observed.mods().standardMods(),
-						storage.clientConfig().current()),
+						storage, observed.installed(), observed.pending().owed(), observed.files(), plan,
+						observed.mods().standardMods(), storage.clientConfig().current()),
 				observed.overlay().digest(),
 				new PlannedAgainst(
 						observed.planInputs(),

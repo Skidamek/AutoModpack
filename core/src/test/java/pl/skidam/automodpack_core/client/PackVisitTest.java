@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -25,12 +27,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.LiveModService;
+import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -54,9 +60,11 @@ import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** A pack loaded only while the player is on its server, through the real join, commit, leave and boot. */
@@ -360,6 +368,126 @@ class PackVisitTest {
 		assertEquals("mine", client.read(CONFIG));
 	}
 
+	@Test
+	void modsThePlayerKeptStayQuietUntilThereIsANewOne() throws Exception {
+		ownMod("hotwire");
+		SelectedModpackTarget theirs = pack(SERVER_PACK, "theirs", null, "zoomify");
+		join(theirs);
+		leave();
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, SERVER_PACK, true);
+		screens.reviews = 0;
+
+		join(theirs);
+		leave();
+		assertEquals(0, screens.reviews, "it ran beside the pack before");
+
+		ownMod("sodium");
+		join(theirs);
+		assertEquals(1, screens.reviews);
+		assertEquals(List.of("mods/hotwire.jar", "mods/sodium.jar"), screens.ownMods);
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	void modsAnUndoneInstallGaveBackAreAskedAboutAgain(boolean onlyOnTheirServer) throws Exception {
+		loadPacksOnlyOnTheirServer(onlyOnTheirServer);
+		SelectedModpackTarget theirs = installOverOwnMod();
+		client.restore(1);
+		assertTrue(client.exists("mods/own.jar"), "going back brings the player's mods back");
+		assertNull(storage.activePointer());
+		launch();
+
+		join(theirs);
+
+		assertAskedAboutOwnMod();
+	}
+
+	@ParameterizedTest
+	@CsvSource({"false, false", "false, true", "true, false", "true, true"})
+	void modsAHeldUndoAlreadyGaveBackAreAskedAboutAgain(boolean packJarHeld, boolean serverMovedOn) throws Exception {
+		loadPacksOnlyOnTheirServer(false);
+		SelectedModpackTarget theirs = installOverOwnMod();
+		holdUndo(packJarHeld ? storage.activePath("mods/zoomify.jar") : storage.gamePath(CONFIG));
+
+		join(serverMovedOn ? pack(SERVER_PACK, "newer", theirs, "zoomify") : theirs);
+
+		assertAskedAboutOwnMod();
+	}
+
+	@Test
+	void anUpdateWhilePlayingNeverReplacesAHeldUndo() throws Exception {
+		loadPacksOnlyOnTheirServer(false);
+		SelectedModpackTarget theirs = installOverOwnMod();
+		holdUndo(storage.gamePath(CONFIG));
+		LoaderServices.setLiveReloaders(List.of(new ReloadsEverything()));
+
+		PackSession.InPlay update = new ModpackUpdater(
+				storage, client.loader, pack(SERVER_PACK, "newer", theirs, "zoomify"),
+				PackSession.Source.live(connection(), offline())).applyInPlay();
+
+		assertFalse(update.applied());
+		launch();
+		assertNull(storage.activePointer(), "the undo finishes");
+		assertEquals("mine", client.read(CONFIG));
+		assertTrue(client.exists("mods/own.jar"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	void aLaunchInstallsOnlyBesideModsThePackRanWith(boolean undone) throws Exception {
+		loadPacksOnlyOnTheirServer(false);
+		SelectedModpackTarget theirs = installOverOwnMod();
+		if (undone) client.restore(1);
+		else client.deactivate();
+		storage.writePendingInstall(SERVER_PACK);
+
+		try (ModpackUpdater updater = new ModpackUpdater(
+				storage, client.loader, theirs, PackSession.Source.offline())) {
+			assertEquals(
+					undone ? ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW : ApplyPolicy.LaunchAction.APPLY,
+					updater.decideLaunch(false, true, () -> true).action());
+		}
+	}
+
+	/** Installs the server's pack over one mod and one config of the player's, who moves that mod out of the way. */
+	private SelectedModpackTarget installOverOwnMod() throws Exception {
+		ownMod("own");
+		client.write(CONFIG, "mine");
+		SelectedModpackTarget theirs = pack(SERVER_PACK, "theirs", null, "zoomify");
+		screens.movesOwnMods = true;
+		join(theirs);
+		assertFalse(client.exists("mods/own.jar"));
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, SERVER_PACK, true);
+		screens.reviews = 0;
+		screens.ownMods = List.of();
+		return theirs;
+	}
+
+	/** Goes back to before the install while the game holds {@code held}, as Windows holds every loaded jar. */
+	private void holdUndo(Path held) throws Exception {
+		assertInstanceOf(
+				UpdateCommit.Deferred.class,
+				HeldFiles.inGame(storage, held::equals)
+						.run(
+								new UpdateCommit.Fresh(
+										() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)),
+										null)));
+		assertTrue(client.exists("mods/own.jar"), "what is not held lands at once");
+		assertEquals(SERVER_PACK, storage.activeModpackId(), "the undo is not finished");
+	}
+
+	private void assertAskedAboutOwnMod() throws Exception {
+		assertEquals(1, screens.reviews);
+		assertEquals(List.of("mods/own.jar"), screens.ownMods);
+		assertFalse(client.exists("mods/own.jar"), "moved again, as answered");
+		assertEquals(SERVER_PACK, storage.activeModpackId());
+		assertFalse(UpdateCommit.transactionPending(storage));
+	}
+
+	private void ownMod(String modId) throws Exception {
+		Files.write(Files.createDirectories(storage.modsDirectory()).resolve(modId + ".jar"), modJar(modId));
+	}
+
 	/** Joins the pack's server as the login does, saying yes to whatever the player is asked. */
 	private JoinOutcome join(SelectedModpackTarget target) throws Exception {
 		screens.clear();
@@ -471,6 +599,24 @@ class PackVisitTest {
 				});
 	}
 
+	/** A game that takes every changed config while it runs. */
+	private static final class ReloadsEverything implements LiveReloader {
+		@Override
+		public Phase phase() {
+			return Phase.OPTIONS_AND_RESOURCES;
+		}
+
+		@Override
+		public Set<String> claim(Path gameDirectory, Map<String, ChangeKind> changes) {
+			return changes.keySet();
+		}
+
+		@Override
+		public Set<String> reload(Path gameDirectory, Map<String, ChangeKind> changes) {
+			return changes.keySet();
+		}
+	}
+
 	/** A live mod service that switches what it is asked to, unless told to refuse or to break. */
 	private static final class LiveMods implements LiveModService {
 		volatile List<String> off = List.of();
@@ -500,6 +646,8 @@ class PackVisitTest {
 	/** A player who says yes: the review and the welcome go on by themselves. */
 	private static final class Screens implements ScreenService {
 		volatile int reviews;
+		volatile boolean movesOwnMods;
+		volatile List<String> ownMods = List.of();
 		volatile boolean restart;
 		volatile boolean completed;
 		volatile Throwable failure;
@@ -513,12 +661,16 @@ class PackVisitTest {
 		@Override
 		public void welcome(ReviewPayload payload) {
 			reviews++;
+			ownMods = payload.firstInstallLocalModPaths();
+			payload.actions().setFirstInstallLocalModCleanup().accept(movesOwnMods);
 			payload.actions().startConfirmedUpdate().run();
 		}
 
 		@Override
 		public boolean preview(PreviewPayload payload) {
 			reviews++;
+			ownMods = payload.preview().unownedLocalMods();
+			payload.actions().setLocalModCleanup().accept(movesOwnMods);
 			payload.continueAction().run();
 			return true;
 		}

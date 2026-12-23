@@ -35,11 +35,12 @@ final class ApplyPolicy {
 
 	private ApplyPolicy() {}
 
-	/** Whether the plan needs a player review: a missing projection, a changed generation identity, or any plan impact. */
+	/** Whether the plan needs a player review: a missing projection, a changed generation identity, any plan impact, or local mods to ask about. */
 	static boolean needsReview(ModpackApply.Prepared plan) {
 		if (plan.installKind() == InstallKind.FIRST_INSTALL) return true;
 		boolean impact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty()
-				|| !plan.plan().restartReasons().isEmpty();
+				|| !plan.plan().restartReasons().isEmpty()
+				|| plan.update() != null && !plan.update().unownedLocalMods().isEmpty();
 		ModpackJsons.ModpackContentFields installed = plan.installed();
 		if (installed != null && !impact) return false;
 		return installed == null || !PackTarget.fromFlat(installed).equals(plan.plan().packTarget()) || impact;
@@ -76,19 +77,21 @@ final class ApplyPolicy {
 	}
 
 	/**
-	 * The planned launch gate: a manual version switch cannot be applied here, an unverified jar is written only with
-	 * stored launch consent or a trusted bootstrap, an installed pack whose plan needs no review reuses the active
+	 * The planned launch gate: a manual version switch cannot be applied here, local mods the pack never ran with wait for
+	 * the join to ask about them, an unverified jar is written only with stored launch consent or a trusted bootstrap, an installed pack whose plan needs no review reuses the active
 	 * projection, and everything else applies. A first install whose plan needs review waits for the welcome screen
 	 * through the caller, never here.
 	 */
 	static LaunchAction launchDecision(
 			InstallKind installKind,
 			boolean manualVersionSwitch,
+			boolean newLocalMods,
 			boolean writesUnverifiedJar,
 			boolean trustedBootstrap,
 			boolean storedLaunchConsent,
 			boolean needsReview) {
 		if (manualVersionSwitch) return LaunchAction.SKIP_MANUAL_VERSION;
+		if (newLocalMods && !trustedBootstrap) return LaunchAction.WAIT_FOR_REVIEW;
 		if (!allowsUnverifiedJarWrite(writesUnverifiedJar, trustedBootstrap, storedLaunchConsent)) {
 			return LaunchAction.SKIP_UNVERIFIED_JARS;
 		}

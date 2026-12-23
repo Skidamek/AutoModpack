@@ -521,9 +521,7 @@ public final class ModpackApply implements AutoCloseable {
 	 */
 	Prepared consent(Prepared plan, Consent consent) throws Exception {
 		Prepared approved = plan;
-		if (consent.archiveLocalMods() && plan.update != null && !plan.update.unownedLocalMods().isEmpty()
-				&& (plan.installed() == null
-						|| !plan.installed().modpackId.equals(plan.target.manifest().modpackId()))) {
+		if (consent.archiveLocalMods() && plan.update != null && !plan.update.unownedLocalMods().isEmpty()) {
 			ExistingMods archived = ExistingMods.archive(plan.update.unownedLocalMods().keySet());
 			approved = track(
 					prepare(

@@ -18,12 +18,13 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlanner;
 
 /**
  * Local mod files a pack change leaves untouched: direct children of the mods folder that the plan neither removes nor
  * rewrites, that the outgoing pack's ledger does not prove it owns, that are not client-wide pinned, and that are not
- * this running jar. The review asks about exactly these; an ordinary update of the same pack has none because its own
- * files are either replaced by the plan or already owned.
+ * this running jar. The review asks about exactly these. An update of the pack the instance is on has none: the player
+ * put them beside that pack.
  */
 final class UnownedLocalMods {
 	private UnownedLocalMods() {}
@@ -31,11 +32,12 @@ final class UnownedLocalMods {
 	static Map<String, UpdatePlan.FileState> of(
 			ClientStorage storage,
 			ModpackJsons.ModpackContentFields installed,
+			UpdatePlanner.Owed owed,
 			Map<UpdatePlan.FileKey, UpdatePlan.FileState> files,
 			UpdatePlan plan,
 			List<UpdatePlan.ModInfo> standardMods,
 			ClientConfigJsons.ClientConfigFieldsV3 config) {
-		if (installed != null && plan.modpackId().equals(installed.modpackId)) return Map.of();
+		if (owed.staysOn(installed, plan.modpackId())) return Map.of();
 		OwnershipLedger ledger = installed == null || installed.ownershipLedger == null ? null
 				: OwnershipLedger.fromFields(installed.ownershipLedger);
 		Set<String> pinned = PinnedMods.index(config == null ? List.of() : config.pinnedModIds);

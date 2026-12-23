@@ -253,7 +253,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			ModpackApply.Prepared preview = apply
 					.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, false, false);
 			changes = preview.plan().consequences();
-			if (!preview.plan().conflicts().isEmpty()
+			if (!preview.plan().conflicts().isEmpty() || leavesNewLocalMods(preview)
 					|| ApplyPolicy.hasFatalVersionSwitch(preview.plan().restartReasons())
 					|| !allowsUnverified(preview, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT)) {
 				return new InPlay(false, false, changes);
@@ -631,12 +631,16 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		ApplyPolicy.LaunchAction action = ApplyPolicy.launchDecision(
 				prepared.installKind(),
 				prepared.plan().restartReasons().contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH),
-				apply.planWritesUnverifiedJar(prepared.plan()), trustedBootstrap, launchWritesUnverified(),
-				ApplyPolicy.needsReview(prepared));
+				leavesNewLocalMods(prepared), apply.planWritesUnverifiedJar(prepared.plan()), trustedBootstrap,
+				launchWritesUnverified(), ApplyPolicy.needsReview(prepared));
 		if (action == ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION) {
 			LOGGER.warn(
 					"Launch apply skipped: the selected pack needs Minecraft {} ({}) and this launcher cannot switch versions automatically - join the server in-game to sync it, then set the instance's version manually",
 					target.flatTarget().mcVersion, target.flatTarget().loader);
+		} else if (action == ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW) {
+			LOGGER.info(
+					"Launch apply skipped: joining the server asks about mods this pack never ran with: {}",
+					prepared.update().unownedLocalMods().keySet());
 		} else if (action == ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS) {
 			LOGGER.warn(
 					"Launch apply aborted: unverified jars will not be written during preload; leaving the live pack unchanged");
@@ -906,8 +910,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	// --- visits: a pack loaded only while the player is on its server ---
 
 	/**
-	 * Whether this join only brings back the exact pack version the player last had here, so there is nothing to review:
-	 * packs load only on their server, the plan can go into the running game, and every jar it writes is trusted.
+	 * Whether this join only brings back the exact pack version the player last had here, beside the same local mods, so
+	 * there is nothing to review: packs load only on their server, the plan can go into the running game, and every jar it
+	 * writes is trusted.
 	 */
 	private boolean returnsUnchanged(ModpackApply.Prepared prepared) {
 		try {
@@ -916,11 +921,18 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			String modpackId = target.manifest().modpackId();
 			String lastApplied = StateHistory.lastContentToken(storage, modpackId).orElse("");
 			return target.document().contentToken().equals(lastApplied) && prepared.plan().conflicts().isEmpty()
+					&& !leavesNewLocalMods(prepared)
 					&& RestartPolicy.atPreload(prepared.plan().restartReasons(), false) == RestartDemand.NONE
 					&& allowsUnverified(prepared, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
+	}
+
+	/** Whether the plan leaves local mods beside the pack that were not there when it last ran, so only the player can say. */
+	private boolean leavesNewLocalMods(ModpackApply.Prepared prepared) throws IOException {
+		return !StateHistory
+				.lastRanWith(storage, prepared.target().manifest().modpackId(), prepared.update().unownedLocalMods());
 	}
 
 	/** Whether packs load only on their server and this join brings a pack that is not the active one. */
