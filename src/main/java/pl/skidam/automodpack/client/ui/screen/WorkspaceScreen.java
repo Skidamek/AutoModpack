@@ -13,6 +13,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack.client.ui.widget.TimelineList;
 import pl.skidam.automodpack.client.ui.widget.UniformList;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
@@ -54,6 +55,23 @@ abstract class WorkspaceScreen extends VersionedScreen {
 			if (first) built.revealRow(selectedIndex);
 		}
 		return built;
+	}
+
+	/** Lays a timeline from the header to {@code rail}, with {@code selected} picked; -1 picks nothing. */
+	protected final void showTimeline(
+			List<TimelineList.Event> events,
+			ActionRow rail,
+			int selected,
+			boolean reveal,
+			IntConsumer picked,
+			IntConsumer opened) {
+		TimelineList timeline = showList(
+				new TimelineList(
+						this.minecraft, this.width, this.height, pageWidth(), PAGE_TOP, railTop(rail) - 4, events,
+						picked, opened));
+		if (selected < 0) return;
+		timeline.setSelected(timeline.children().get(timeline.entryOf(selected)));
+		if (reveal) timeline.revealEvent(selected);
 	}
 
 	/** Adds the page's list with the scroll of the one it replaces. */

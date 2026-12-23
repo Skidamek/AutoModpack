@@ -3,6 +3,7 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -263,10 +264,11 @@ final class InstalledModpackController {
 		VersionedScreen.backgroundTask(() -> {
 			try {
 				PackWorkspace.HistoryView view = workspace.history(modpackId);
-				Consumer<JournalEntry> restore = view.activePack()
-						? entry -> ModpackUpdater.rollbackInstalled(
-								storage(), modpackId, entry, pack.name(), released, LoaderServices.modpackLoader())
-						: null;
+				BiConsumer<JournalEntry, Runnable> restore = view.activePack() ? (entry, done) -> ModpackUpdater
+						.rollbackInstalled(storage(), modpackId, entry, pack.name(), () -> {
+							done.run();
+							released.run();
+						}, LoaderServices.modpackLoader()) : null;
 				ScreenManager.history(
 						new HistoryViewRequest(
 								view.journal(), view.currentSeq(), pack.name(), released, view.restorableSeqs(),

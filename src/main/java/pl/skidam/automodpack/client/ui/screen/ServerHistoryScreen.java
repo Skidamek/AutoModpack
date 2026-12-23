@@ -10,27 +10,22 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.ChangeSummary;
-import pl.skidam.automodpack.client.ui.MarkdownText;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack.client.ui.widget.TimelineList;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Entry;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Version;
+import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** The versions this server published, newest first; opening one shows its files and offers to go back to it. */
 final class ServerHistoryScreen extends WorkspaceScreen {
-	private static final int ROW_HEIGHT = 60;
-	// Rows carry the notes' first lines; the opened version carries every line.
-	private static final int ROW_NOTES_LINES = 3;
-
 	private final ServerScreen server;
 	private boolean asked;
 	private List<Entry> entries;
@@ -38,6 +33,8 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 	private String guard;
 	private boolean notesFromFile;
 	private MutableComponent failure;
+	private int selected = -1;
+	private boolean revealSelection = true;
 
 	ServerHistoryScreen(ServerScreen server) {
 		super(server, null, VersionedText.text("automodpack.history.title"));
@@ -52,16 +49,17 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 			beginBusy();
 			server.ask(ServerScreen.request(Action.HISTORY), this::loaded);
 		}
-		ActionRow[] rail = {entries == null || !server.allows(Action.STORAGE) ? backRow()
+		ActionRow rail = entries == null || !server.allows(Action.STORAGE) ? backRow()
 				: actionRow(
 						ActionAreaLayout.RowKind.FOOTER, backAction(),
 						optionalAction(
 								VersionedText.text("automodpack.server.storage"),
-								press -> ScreenImpl.setScreen(new ServerStorageScreen(server, this, guard))))};
+								press -> ScreenImpl.setScreen(new ServerStorageScreen(server, this, guard))));
 		if (entries != null) {
-			int width = RowListWidget.plainTextWidth(pageWidth());
-			List<RowListWidget.Row> rows = entries.stream().map(entry -> row(entry, width)).toList();
-			buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 6, rows, this::open, -1);
+			showTimeline(
+					entries.stream().map(this::event).toList(), rail, selected, revealSelection,
+					index -> selected = index, this::open);
+			revealSelection = false;
 		}
 		rail(rail);
 	}
@@ -77,28 +75,24 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 		currentSeq = reply.history.currentSeq;
 		guard = reply.history.guard;
 		notesFromFile = reply.history.notesFromFile;
+		selected = entries.isEmpty() ? -1 : 0;
+		for (int index = 0; index < entries.size(); index++) {
+			if (entries.get(index).seq == currentSeq) selected = index;
+		}
 		if (ScreenImpl.currentScreen() == this) rebuild();
 	}
 
-	private RowListWidget.Row row(Entry entry, int width) {
-		List<MutableComponent> lines = new ArrayList<>();
-		String published = "#" + entry.seq + " · " + UiFormat.formatInstant(Instant.parse(entry.createdAt));
-		MutableComponent header = VersionedText.literal(published).withStyle(ChatFormatting.GRAY);
-		if (entry.seq == currentSeq) {
-			header.append(
-					VersionedText.literal(" · " + VersionedText.str("automodpack.history.current"))
-							.withStyle(ChatFormatting.GREEN));
+	private TimelineList.Event event(Entry entry) {
+		boolean current = entry.seq == currentSeq;
+		MutableComponent badge = null;
+		if (current) {
+			badge = VersionedText.text("automodpack.history.current").withStyle(ChatFormatting.GREEN);
 		} else if (!entry.restorable) {
-			header.append(" · " + VersionedText.str("automodpack.server.notRestorable"));
+			badge = VersionRows.filesGone();
 		}
-		lines.add(header);
-		if (entry.notes.isBlank()) {
-			lines.add(VersionedText.text("automodpack.history.noPatchNotes").withStyle(ChatFormatting.GRAY));
-		} else {
-			lines.addAll(MarkdownText.lines(this.font, entry.notes, width, ROW_NOTES_LINES, true));
-		}
-		lines.add(ChangeSummary.diffLine(this.font, width, entry.added, entry.changed, entry.removed));
-		return new RowListWidget.Row(lines);
+		return VersionRows.event(
+				this.font, pageWidth(), Instant.parse(entry.createdAt), "#" + entry.seq + " · ", entry.notes,
+				new JournalEntry.Summary(entry.added, entry.changed, entry.removed), badge, current);
 	}
 
 	private void open(int index) {
@@ -155,8 +149,7 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawStatusHeader(
-				matrices, VersionedText.text("automodpack.server.historyDescription"), failure, mouseX, mouseY);
+		drawStatusHeader(matrices, VersionedText.text("automodpack.history.description"), failure, mouseX, mouseY);
 		if (entries != null && entries.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),

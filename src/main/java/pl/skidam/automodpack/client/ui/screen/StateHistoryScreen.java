@@ -70,7 +70,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				ActionAreaLayout.RowKind.FOOTER, backAction(),
 				primaryAction(VersionedText.text("automodpack.stateHistory.restore"), press -> askToGoBack()),
 				optionalAction(VersionedText.text("automodpack.storage.cleanupShort"), press -> askToCleanUp()));
-		buildTimeline(railTop(page) - 4);
+		buildTimeline(page);
 		List<AbstractWidget> buttons = rail(page);
 		this.goBackButton = buttons.get(1);
 		this.cleanUpButton = buttons.get(2);
@@ -78,7 +78,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		if (loading && load == null) load();
 	}
 
-	private void buildTimeline(int bottom) {
+	private void buildTimeline(ActionRow page) {
 		List<TimelineList.Event> events = new ArrayList<>();
 		int selected = -1;
 		if (points != null) {
@@ -87,14 +87,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				events.add(event(point));
 			}
 		}
-		TimelineList list = showList(
-				new TimelineList(
-						this.minecraft, this.width, this.height, pageWidth(), PAGE_TOP, bottom, events, this::select,
-						this::open));
-		if (selected < 0) return;
-		list.setSelected(list.children().get(list.entryOf(selected)));
-		if (revealSelection) list.revealEvent(selected);
-		revealSelection = false;
+		showTimeline(events, page, selected, revealSelection, this::select, this::open);
+		if (selected >= 0) revealSelection = false;
 	}
 
 	// ---- freeing space ----

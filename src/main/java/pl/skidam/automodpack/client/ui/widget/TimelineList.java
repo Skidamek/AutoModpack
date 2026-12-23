@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.function.IntConsumer;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -78,6 +79,11 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 			this.addEntry(new Entry(Part.EVENT, index));
 			this.addEntry(new Entry(Part.EVENT_LOWER, index));
 		}
+	}
+
+	/** How wide an event's title and subtitle can be in a row this wide, next to {@code badge}. */
+	public static int textWidth(Font font, int rowWidth, Component badge) {
+		return rowWidth - TEXT_X - 8 - (badge == null ? 0 : font.width(badge) + 8);
 	}
 
 	/** The entry that stands for {@code event}, or -1. */
@@ -214,13 +220,12 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 			}
 			VersionedScreen.drawTextWithShadow(
 					matrices, minecraft.font, VersionedText.literal(shown.time()), x + 8, y + 5, TextColors.LIGHT_GRAY);
-			int textWidth = width - TEXT_X - 8;
+			int textWidth = textWidth(minecraft.font, width, shown.badge());
 			if (shown.badge() != null) {
 				int badgeWidth = minecraft.font.width(shown.badge());
 				VersionedScreen.drawTextWithShadow(
 						matrices, minecraft.font, shown.badge().copy(), x + width - 8 - badgeWidth, y + 10,
 						TextColors.WHITE);
-				textWidth -= badgeWidth + 8;
 			}
 			drawCut(matrices, shown.title(), x + TEXT_X, y + 5, textWidth, TextColors.WHITE);
 			drawCut(matrices, shown.subtitle(), x + TEXT_X, y + 15, textWidth, TextColors.LIGHT_GRAY);

@@ -5,41 +5,40 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.ChangeSummary;
-import pl.skidam.automodpack.client.ui.MarkdownText;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack.client.ui.widget.TimelineList;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 
 /**
- * The one journal timeline of one installed pack. Every entry shows its own patch notes inline, so
- * history and patch notes are one screen; opening an entry reveals its recorded content diff.
+ * The versions one pack's server published, newest first, with the first line of their patch notes. Opening one shows
+ * all its notes and its files.
  */
 public final class ContentHistoryScreen extends WorkspaceScreen {
-	private static final int ROW_HEIGHT = 60;
-	// Rows carry the notes' first lines; the entry detail carries every line.
-	private static final int ROW_NOTES_LINES = 3;
-
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private final List<JournalEntry> entries;
 	private final long currentSeq;
 	private final String modpackName;
 	private final Set<Long> restorableSeqs;
-	private final Consumer<JournalEntry> restore;
+	private final BiConsumer<JournalEntry, Runnable> restore;
+	private AbstractWidget useButton;
+	private int selected;
+	private boolean revealSelection = true;
 	private boolean restoreInFlight;
 
 	public ContentHistoryScreen(Screen parent, HistoryViewRequest request) {
@@ -51,78 +50,81 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		this.modpackName = request.modpackName();
 		this.restorableSeqs = request.restorableSeqs();
 		this.restore = request.restore();
+		this.selected = entries.isEmpty() ? -1 : Math.max(0, entries.indexOf(currentEntry()));
 	}
 
 	@Override
 	protected void init() {
 		super.init();
-		int width = RowListWidget.plainTextWidth(pageWidth());
-		int currentIndex = -1;
-		List<RowListWidget.Row> rows = new ArrayList<>(entries.size());
-		for (int index = 0; index < entries.size(); index++) {
-			rows.add(row(entries.get(index), width));
-			if (isCurrent(entries.get(index))) currentIndex = index;
-		}
-		ActionRow[] rail = {backRow()};
-		// The list fills the space between the header and the pinned actions; only a real overflow scrolls.
-		buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 6, rows, this::openEntry, currentIndex);
-		rail(rail);
+		ActionRow page = restore == null ? backRow()
+				: actionRow(
+						ActionAreaLayout.RowKind.FOOTER, backAction(),
+						primaryAction(
+								VersionedText.text("automodpack.history.restore"),
+								press -> restore(entries.get(selected))));
+		showTimeline(
+				entries.stream().map(this::event).toList(), page, selected, revealSelection, this::select,
+				index -> openEntry(entries.get(index)));
+		revealSelection = false;
+		List<AbstractWidget> buttons = rail(page);
+		useButton = restore == null ? null : buttons.get(1);
+		updateButton();
 	}
 
-	/** One journal entry as a self-contained row: date, first note lines, and the diff summary. */
-	private RowListWidget.Row row(JournalEntry entry, int width) {
-		List<MutableComponent> lines = new ArrayList<>();
-		String updated = VersionedText.str("automodpack.history.updated", UiFormat.formatInstant(entry.createdAt()));
-		String badgeKey = null;
+	private TimelineList.Event event(JournalEntry entry) {
+		MutableComponent badge = null;
 		if (isCurrent(entry)) {
-			badgeKey = "automodpack.history.current";
-		} else if (restore != null && restorableSeqs.contains(entry.seq())) {
-			badgeKey = "automodpack.history.hadThis";
-		}
-		MutableComponent header;
-		if (badgeKey != null) {
-			MutableComponent badge = VersionedText.literal(VersionedText.str(badgeKey) + " · ")
-					.withStyle(isCurrent(entry) ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
-			badge.append(
-					VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge)))
-							.withStyle(ChatFormatting.GRAY));
-			header = badge;
+			badge = VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
+		} else if (canRestore(entry)) {
+			badge = VersionedText.text("automodpack.history.hadThis").withStyle(ChatFormatting.YELLOW);
 		} else if (restore != null) {
-			String badge = " · " + VersionedText.str("automodpack.history.notRestorable");
-			header = VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge)))
-					.withStyle(ChatFormatting.GRAY);
-			header.append(VersionedText.literal(badge).withStyle(ChatFormatting.GRAY));
-		} else {
-			header = VersionedText.literal(truncateToWidth(this.font, updated, width)).withStyle(ChatFormatting.GRAY);
+			badge = VersionRows.filesGone();
 		}
-		lines.add(header);
-		if (entry.notes().isBlank()) {
-			lines.add(VersionedText.text("automodpack.history.noPatchNotes").withStyle(ChatFormatting.GRAY));
-		} else {
-			lines.addAll(MarkdownText.lines(this.font, entry.notes(), width, ROW_NOTES_LINES, true));
+		return VersionRows.event(
+				this.font, pageWidth(), entry.createdAt(), "", entry.notes(), entry.summary(), badge, isCurrent(entry));
+	}
+
+	private void select(int index) {
+		if (selected == index) return;
+		selected = index;
+		updateButton();
+	}
+
+	private void updateButton() {
+		if (useButton == null) return;
+		JournalEntry entry = selected < 0 ? null : entries.get(selected);
+		useButton.active = entry != null && canRestore(entry);
+		if (entry == null) return;
+		String reason = "automodpack.history.notRestorableTooltip";
+		if (isCurrent(entry)) {
+			reason = "automodpack.stateHistory.restoreCurrent";
+		} else if (canRestore(entry)) {
+			reason = "automodpack.stateHistory.restoreReady";
 		}
-		JournalEntry.Summary summary = entry.summary();
-		lines.add(ChangeSummary.diffLine(this.font, width, summary.added(), summary.changed(), summary.removed()));
-		if (restore != null && !restorableSeqs.contains(entry.seq()) && !isCurrent(entry)) {
-			return new RowListWidget.Row(lines, VersionedText.text("automodpack.history.notRestorableTooltip"));
-		}
-		return new RowListWidget.Row(lines);
+		setTooltip(useButton, VersionedText.text(reason));
+	}
+
+	private boolean canRestore(JournalEntry entry) {
+		return restore != null && restorableSeqs.contains(entry.seq()) && !isCurrent(entry);
+	}
+
+	/** Opens the restore preview; a second press waits until the first one is declined or done. */
+	private void restore(JournalEntry entry) {
+		if (restoreInFlight) return;
+		restoreInFlight = true;
+		restore.accept(entry, () -> restoreInFlight = false);
 	}
 
 	private boolean isCurrent(JournalEntry entry) {
 		return entry.seq() == currentSeq;
 	}
 
-	private void openEntry(int index) {
-		JournalEntry entry = entries.get(index);
+	private void openEntry(JournalEntry entry) {
 		Component heading = VersionedText
 				.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
-		ChangeBrowserScreen.BrowserAction restoreAction = restorableSeqs.contains(entry.seq()) && restore != null
-				? new ChangeBrowserScreen.BrowserAction(VersionedText.text("automodpack.history.restore"), screen -> {
-					if (restoreInFlight) return;
-					restoreInFlight = true;
-					restore.accept(entry);
-				}, true)
+		ChangeBrowserScreen.BrowserAction restoreAction = canRestore(entry)
+				? new ChangeBrowserScreen.BrowserAction(
+						VersionedText.text("automodpack.history.restore"), screen -> restore(entry), true)
 				: null;
 		openBrowserScreen(
 				heading, VersionedText.text("automodpack.history.detailsDescription"), entry.notes(),

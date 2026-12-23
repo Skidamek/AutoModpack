@@ -493,7 +493,6 @@ def retention_prune_rollback(case: TestCase) -> None:
         bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True), timeout=15.0)
         bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
         bridge.click(Selector(role="other", text="gen-4"), timeout=15.0)
-        bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
         bridge.click(Selector(role="button", key="automodpack.history.restore", enabled=True), timeout=15.0)
         bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
         bridge.click(Selector(role="button", key="automodpack.update.rollbackApply", enabled=True), timeout=15.0)
@@ -526,8 +525,14 @@ def retention_prune_rollback(case: TestCase) -> None:
         offered = [generation for generation in range(1, generations + 1) if any(f"gen-{generation}" in row and "You had this" in row for row in rows)]
         assert offered == [6], f"pack history offers generations {offered}: {rows}"
         forgotten = next(row for row in rows if "gen-1" in row)
-        assert "Not kept on this computer" in forgotten, f"the forgotten generation must be marked not restorable: {forgotten}"
+        assert "Files gone" in forgotten, f"the forgotten generation must be marked not restorable: {forgotten}"
         bridge.click(Selector(role="other", text="gen-1"), timeout=15.0)
+        bridge.wait_until(
+            lambda g: select_elements(g, Selector(role="button", key="automodpack.history.restore", enabled=False)),
+            timeout=15.0,
+            desc="the forgotten generation cannot be used",
+        )
+        bridge.key(257)
         bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
         assert not select_elements(bridge.gui(), Selector(role="button", key="automodpack.history.restore")), "the forgotten generation still offered a restore button"
         client.stop(force=False)

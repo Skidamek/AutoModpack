@@ -16,36 +16,19 @@ import pl.skidam.automodpack_core.text.Markdown;
  * font for code, never a color, so server-written notes cannot imitate our own warnings.
  */
 public final class MarkdownText {
-	private static final String ELLIPSIS = "…";
-
 	private MarkdownText() {}
 
 	/**
-	 * Lines no wider than {@code width}, at most {@code maxLines} of them with an ellipsis closing a cut. A centered
-	 * caller passes {@code hanging = false}: leading indentation would only push a centered line off center.
+	 * Lines no wider than {@code width}. A centered caller passes {@code hanging = false}: leading indentation would
+	 * only push a centered line off center.
 	 */
-	public static List<MutableComponent> lines(Font font, String markdown, int width, int maxLines, boolean hanging) {
-		List<List<Piece>> lines = new ArrayList<>();
-		if (width <= 0 || maxLines <= 0) return List.of();
-		// One line past the limit is enough to know the notes were cut.
-		Wrapper wrapper = new Wrapper(font, width, maxLines == Integer.MAX_VALUE ? maxLines : maxLines + 1, lines);
-		int levelSpaces = spacesFor(font, font.width(Markdown.BULLET + " "));
-		for (Markdown.Block block : Markdown.parse(markdown)) {
-			if (lines.size() > maxLines) break;
-			wrapper.block(block, hanging ? levelSpaces : 0, hanging);
-		}
-		boolean cut = lines.size() > maxLines;
-		List<MutableComponent> out = new ArrayList<>(Math.min(lines.size(), maxLines));
-		for (int i = 0; i < lines.size() && i < maxLines; i++) {
-			List<Piece> line = lines.get(i);
-			if (cut && i == maxLines - 1) line = ellipsize(font, line, width);
-			out.add(toComponent(line));
-		}
-		return out;
-	}
-
 	public static List<MutableComponent> lines(Font font, String markdown, int width, boolean hanging) {
-		return lines(font, markdown, width, Integer.MAX_VALUE, hanging);
+		if (width <= 0) return List.of();
+		List<List<Piece>> lines = new ArrayList<>();
+		Wrapper wrapper = new Wrapper(font, width, lines);
+		int levelSpaces = spacesFor(font, font.width(Markdown.BULLET + " "));
+		for (Markdown.Block block : Markdown.parse(markdown)) wrapper.block(block, hanging ? levelSpaces : 0, hanging);
+		return new ArrayList<>(lines.stream().map(MarkdownText::toComponent).toList());
 	}
 
 	private record Piece(String text, Style style) {
@@ -61,7 +44,6 @@ public final class MarkdownText {
 	private static final class Wrapper {
 		private final Font font;
 		private final int width;
-		private final int limit;
 		private final List<List<Piece>> lines;
 		private List<Piece> line;
 		private int lineWidth;
@@ -69,10 +51,9 @@ public final class MarkdownText {
 		private boolean wrapped;
 		private String continuation = "";
 
-		private Wrapper(Font font, int width, int limit, List<List<Piece>> lines) {
+		private Wrapper(Font font, int width, List<List<Piece>> lines) {
 			this.font = font;
 			this.width = width;
-			this.limit = limit;
 			this.lines = lines;
 		}
 
@@ -84,10 +65,7 @@ public final class MarkdownText {
 			if (!marker.isEmpty()) append(new Piece(marker, Style.EMPTY), false);
 			for (Markdown.Span span : block.spans()) {
 				Style style = style(span, block.kind() == Markdown.Kind.HEADING);
-				for (String token : tokens(span.text())) {
-					if (lines.size() >= limit) return;
-					place(new Piece(token, style));
-				}
+				for (String token : tokens(span.text())) place(new Piece(token, style));
 			}
 			finishLine();
 		}
@@ -106,7 +84,7 @@ public final class MarkdownText {
 			}
 			if (lineHasText) breakLine();
 			Piece rest = piece;
-			while (rest != null && lines.size() < limit) {
+			while (rest != null) {
 				if (lineWidth + rest.width(font) <= width) {
 					append(rest, true);
 					return;
@@ -142,7 +120,7 @@ public final class MarkdownText {
 			while (!line.isEmpty() && line.get(line.size() - 1).text().isBlank() && lineHasText) {
 				line.remove(line.size() - 1);
 			}
-			if (lines.size() < limit) lines.add(line);
+			lines.add(line);
 		}
 	}
 
@@ -182,26 +160,6 @@ public final class MarkdownText {
 			else hi = mid - 1;
 		}
 		return lo;
-	}
-
-	private static List<Piece> ellipsize(Font font, List<Piece> line, int width) {
-		List<Piece> out = new ArrayList<>(line);
-		int budget = width - font.width(ELLIPSIS);
-		int used = 0;
-		for (int i = 0; i < out.size(); i++) {
-			Piece piece = out.get(i);
-			int pieceWidth = piece.width(font);
-			if (used + pieceWidth > budget) {
-				int fit = fitPrefix(font, piece, Math.max(0, budget - used));
-				out.subList(i, out.size()).clear();
-				if (fit > 0) out.add(new Piece(piece.text().substring(0, fit).stripTrailing(), piece.style()));
-				break;
-			}
-			used += pieceWidth;
-		}
-		Style last = out.isEmpty() ? Style.EMPTY : out.get(out.size() - 1).style();
-		out.add(new Piece(ELLIPSIS, last));
-		return out;
 	}
 
 	private static MutableComponent toComponent(List<Piece> line) {
