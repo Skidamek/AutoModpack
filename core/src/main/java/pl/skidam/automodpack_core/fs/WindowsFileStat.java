@@ -91,7 +91,10 @@ final class WindowsFileStat {
 		}
 	}
 
-	/** Bulk NTFS listing from one directory handle; null when the native or the volume cannot answer, so callers fall back to the walk. */
+	/**
+	 * Bulk NTFS listing from one directory handle; null when the native or the volume cannot answer for every entry, so
+	 * callers fall back to the walk instead of missing one.
+	 */
 	static List<DirectoryEntry> listDirectory(Path directory) {
 		if (!WindowsNatives.ensureLoaded() || directory == null) return null;
 		Object[] pair;
@@ -114,9 +117,12 @@ final class WindowsFileStat {
 			long attrs = stats[base + 6];
 			boolean reparse = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 			if (reparse) {
-				// Reparse points are rare; query the exact tag via single-file stat and never descend into them.
+				// Reparse points are rare, so one more stat reads the exact tag: a link is never descended into, but a
+				// cloud-synced folder is a plain folder.
 				FileCache.StatSnapshot snapshot = statSnapshot(child);
-				if (snapshot != null) entries.add(new DirectoryEntry(child, false, snapshot));
+				if (snapshot == null) return null;
+				boolean folder = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 && !snapshot.isRedirectingLink();
+				entries.add(new DirectoryEntry(child, folder, folder ? null : snapshot));
 				continue;
 			}
 			boolean directoryEntry = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
@@ -129,7 +135,8 @@ final class WindowsFileStat {
 			FileTime creation = fileTime(stats[base + 2]);
 			if (changeTimeNanos == Long.MIN_VALUE || lastModified == null || creation == null) {
 				FileCache.StatSnapshot snapshot = statSnapshot(child);
-				if (snapshot != null) entries.add(new DirectoryEntry(child, false, snapshot));
+				if (snapshot == null) return null;
+				entries.add(new DirectoryEntry(child, false, snapshot));
 				continue;
 			}
 			boolean regularFile = (attrs & FILE_ATTRIBUTE_DEVICE) == 0;

@@ -19,6 +19,7 @@ import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
@@ -151,6 +152,30 @@ class ProjectionOwnershipCommitTest {
 			assertTrue(ImmutableFiles.isProtected(file), row.getKey() + " stays sealed while attached");
 			assertEquals(row.getValue(), Files.readString(file, StandardCharsets.UTF_8));
 		}
+	}
+
+	/** Windows refuses to delete or replace a read-only name, which is what a crash or a linkless copy leaves here. */
+	@Test
+	void reattachingLinksASealedCopyPastALeftoverLink() throws Exception {
+		ClientStorage storage = ProjectionTestFixtures.storage(temporaryDirectory);
+		Map<String, String> files = Map.of("mods/one.jar", "first mod");
+		SelectedModpackTarget target = TestPacks.generation(storage, PACK, files, Set.of(), null, null);
+		assertInstanceOf(
+				UpdateCommit.Applied.class, UpdateTestFixtures.commit(storage, plan(target, files, null), target));
+		Path file = storage.activePath("mods/one.jar");
+		Path object = storage.objectFile(HashUtils.sha1("first mod".getBytes(StandardCharsets.UTF_8)));
+		ImmutableFiles.deleteIfExists(file);
+		Files.writeString(file, "first mod", StandardCharsets.UTF_8);
+		ImmutableFiles.protect(file);
+		Path leftover = file.resolveSibling(".one.jar" + DurableFiles.TEMPORARY_SUFFIX);
+		assertEquals(DurableFiles.LinkOutcome.LINKED, DurableFiles.tryHardLink(leftover, object));
+		ImmutableFiles.protect(object);
+
+		new ProjectionOwnership(storage).reconcile();
+
+		assertTrue(FileIntegrity.sameInode(file, object));
+		assertTrue(ImmutableFiles.isProtected(object));
+		assertFalse(Files.exists(leftover));
 	}
 
 	private static void assertPrivateProjectionRow(ClientStorage storage, String path, String content)

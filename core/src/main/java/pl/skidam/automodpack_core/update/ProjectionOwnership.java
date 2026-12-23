@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -310,7 +311,7 @@ public final class ProjectionOwnership {
 	private static IOException relink(Path file, Path object) {
 		Path temporary = file.resolveSibling("." + file.getFileName() + DurableFiles.TEMPORARY_SUFFIX);
 		try {
-			Files.deleteIfExists(temporary);
+			dropObjectLink(temporary, object);
 			if (DurableFiles.tryHardLink(temporary, object) != DurableFiles.LinkOutcome.LINKED) {
 				return new IOException("This filesystem cannot create hard links between store and projection");
 			}
@@ -318,16 +319,42 @@ public final class ProjectionOwnership {
 			return failure;
 		}
 		try {
-			DurableFiles.replace(temporary, file);
+			replaceSealed(temporary, file);
 			return null;
 		} catch (IOException failed) {
 			try {
-				Files.deleteIfExists(temporary);
+				dropObjectLink(temporary, object);
 			} catch (IOException deleteFailure) {
 				// The temporary of a failed replace stays as evidence; the file itself is untouched.
 				LOGGER.warn("Could not delete the failed replace temporary {}", temporary, deleteFailure);
 			}
 			return failed;
+		}
+	}
+
+	/** Windows deletes no read-only name, and the attribute belongs to the shared inode, so the object is sealed again. */
+	private static void dropObjectLink(Path link, Path object) throws IOException {
+		if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) return;
+		try {
+			ImmutableFiles.deleteIfExists(link);
+		} finally {
+			ImmutableFiles.protect(object);
+		}
+	}
+
+	/** Windows also refuses to replace a read-only file, such as a sealed copy made where links did not work. */
+	private static void replaceSealed(Path temporary, Path file) throws IOException {
+		try {
+			DurableFiles.replace(temporary, file);
+		} catch (AccessDeniedException denied) {
+			if (!ImmutableFiles.isProtected(file)) throw denied;
+			ImmutableFiles.unprotect(file);
+			try {
+				DurableFiles.replace(temporary, file);
+			} catch (IOException stillDenied) {
+				ImmutableFiles.protect(file);
+				throw stillDenied;
+			}
 		}
 	}
 
