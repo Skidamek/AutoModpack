@@ -832,10 +832,27 @@ public final class StateHistory {
 				if (InstanceTree.spelledAs(root, path, holding.get(folded.get(path))) != null) continue;
 				released.remove();
 				TrackedFile prior = InstanceTree.spelledAs(root, path, game.get(folded.get(path)));
+				if (prior != null && landedEarly(entries, index, path, prior)) {
+					prior = entries.get(index - 2).tree().file(Root.GAME_DIR, path);
+				}
 				if (prior != null) files.put(path, prior);
 			}
 		}
 		return Map.copyOf(files);
+	}
+
+	/**
+	 * Whether {@code prior}, the file before snapshot {@code index} brought the pack layer in, is that change's own. Up to
+	 * v5.0.0-rc.10 a change that waited for held files recorded what it had already written as the player's, right before
+	 * the snapshot of the finished change and under the same transaction.
+	 */
+	private static boolean landedEarly(List<Snapshot> entries, int index, String path, TrackedFile prior) {
+		if (index < 2) return false;
+		Snapshot finished = entries.get(index);
+		Snapshot before = entries.get(index - 1);
+		if (before.kind() != Kind.LIVE || !before.transactionId().equals(finished.transactionId())) return false;
+		if (!sameContents(prior, finished.tree().file(Root.PROJECTION, path))) return false;
+		return !sameContents(prior, entries.get(index - 2).tree().file(Root.GAME_DIR, path));
 	}
 
 	static Set<Key> planPaths(UpdatePlan plan) {
