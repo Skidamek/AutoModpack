@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -99,7 +100,7 @@ public final class ClientGenerationReconcile {
 		UpdatePlanner.SelectionContext selection = observed.selection();
 		if (selection != null) selection = selection.withInstalledOverlay(installedOverlay);
 		return observed.toBuilder()
-				.sameFiles(sameFiles(storage, files))
+				.sameFiles(sameFiles(storage, observed))
 				.overlays(targetOverlay, installedOverlay)
 				.selection(selection)
 				.build();
@@ -153,10 +154,13 @@ public final class ClientGenerationReconcile {
 		return commit.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 	}
 
-	private static Map<FileKey, FileKey> sameFiles(ClientStorage storage, Map<FileKey, FileState> files)
-			throws IOException {
+	/** The projection is observed as the disk spells it, so the names the target gives its files there are asked about too. */
+	private static Map<FileKey, FileKey> sameFiles(ClientStorage storage, Result observed) throws IOException {
+		Set<FileKey> keys = new TreeSet<>(FileKey.ORDER);
+		keys.addAll(observed.files().keySet());
+		for (String path : observed.targetItems().keySet()) keys.add(new FileKey(Root.PROJECTION, path));
 		Map<FileKey, List<FileKey>> candidates = new HashMap<>();
-		for (FileKey key : files.keySet().stream().sorted(FileKey.ORDER).toList()) {
+		for (FileKey key : keys) {
 			candidates
 					.computeIfAbsent(
 							new FileKey(key.root(), PathFold.key(key.relativePath())), ignored -> new ArrayList<>())

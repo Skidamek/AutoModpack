@@ -406,8 +406,8 @@ public final class UpdatePlanner {
 			}
 		}
 		return session.finalState(
-				installed.modpackId, packTarget, input.files(),
-				installed.list == null ? Map.of() : sortedItems(installed.list), ledger, true, priorGameDir);
+				installed.modpackId, packTarget, installed.list == null ? Map.of() : sortedItems(installed.list),
+				ledger, true, priorGameDir);
 	}
 
 	public static UpdatePlan plan(Input input) {
@@ -486,8 +486,7 @@ public final class UpdatePlanner {
 				.sorted(Comparator.comparing(NestedCopy::relativePath))
 				.toList();
 		planNestedCopies(input.previousNestedCopies(), generatedCopies, session);
-		return session
-				.finalState(target.modpackId, packTarget, input.files(), targetItems, ledger, false, path -> null);
+		return session.finalState(target.modpackId, packTarget, targetItems, ledger, false, path -> null);
 	}
 
 	/**

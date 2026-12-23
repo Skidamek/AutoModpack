@@ -13,6 +13,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -183,6 +185,21 @@ class TimelineTest {
 					.toList();
 			assertEquals(Set.copyOf(files).size(), files.size(), "one file is recorded under one name: " + files);
 		}
+	}
+
+	/** The pack's jar keeps its bytes, so only the name on the disk says whether the update landed. */
+	@Test
+	void anUpdateThatOnlyRespellsAModLandsUnderTheNewName() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		var first = client.apply(client.pack("packaa1", Map.of("mods/Pack.jar", "jar", "mods/Old.jar", "old")));
+		client.apply(client.next(first, Map.of("mods/pack.jar", "jar", "mods/old.jar", "new")));
+
+		try (Stream<Path> mods = Files.list(client.storage.activePath("mods"))) {
+			assertEquals(
+					Set.of("pack.jar", "old.jar"),
+					mods.map(mod -> mod.getFileName().toString()).collect(Collectors.toSet()));
+		}
+		assertEquals("new", Files.readString(client.storage.activePath("mods/old.jar")));
 	}
 
 	/** After Forget older nothing says what came before, so the one row left says what the game holds. */

@@ -12,7 +12,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
@@ -195,7 +194,6 @@ final class PlanningSession {
 	UpdatePlan finalState(
 			String modpackId,
 			PackTarget packTarget,
-			Map<FileKey, FileState> originalFiles,
 			Map<String, ModpackContentItem> targetItems,
 			OwnershipLedger ledger,
 			boolean removal,
@@ -219,8 +217,8 @@ final class PlanningSession {
 				.toList();
 		return new UpdatePlan(
 				modpackId, packTarget, rows, restartReasons,
-				conflicts.stream().sorted(Comparator.comparing(Conflict::conflictId)).toList(), consequences(
-						work(), originalFiles, targetItems, ledger, restartReasons, removal, priorGameDir, this::file));
+				conflicts.stream().sorted(Comparator.comparing(Conflict::conflictId)).toList(),
+				consequences(targetItems, ledger, removal, priorGameDir));
 	}
 
 	private String observedHash(FileKey key) {
@@ -236,22 +234,16 @@ final class PlanningSession {
 		return state == null || !state.regularFile() ? null : new Content(state.sha1(), state.size());
 	}
 
-	private static ChangeSet consequences(
-			List<FileEdit> operations,
-			Map<FileKey, FileState> originalFiles,
+	private ChangeSet consequences(
 			Map<String, ModpackContentItem> targetFiles,
 			OwnershipLedger ledger,
-			Set<RestartReason> restartReasons,
 			boolean removal,
-			Function<String, InstanceTree.TrackedFile> priorGameDir,
-			UnaryOperator<FileKey> file) {
-		Set<FileKey> operated = operations.stream()
-				.map(operation -> file.apply(new FileKey(operation.root(), operation.relativePath())))
-				.collect(Collectors.toSet());
+			Function<String, InstanceTree.TrackedFile> priorGameDir) {
+		List<FileEdit> operations = work();
+		Set<FileKey> operated = operations.stream().map(operation -> file(operation.key())).collect(Collectors.toSet());
 		List<ChangeSet.Change> changes = new ArrayList<>();
 		for (FileEdit operation : operations) {
-			FileKey key = new FileKey(operation.root(), operation.relativePath());
-			FileState before = originalFiles.get(key);
+			FileState before = observed.get(file(operation.key()));
 			ModpackContentItem after = targetFiles.get(operation.relativePath());
 			OwnershipLedger.Entry ownership = ledger.entries().get(operation.relativePath());
 			boolean deleted = operation.after() == null;
@@ -290,8 +282,8 @@ final class PlanningSession {
 			Optional<FileKey> optionalKey = UpdatePlanner.managedCleanupKey(ledgerEntry.logicalPath());
 			if (optionalKey.isEmpty()) continue;
 			FileKey key = optionalKey.get();
-			FileState current = originalFiles.get(key);
-			if (current == null || operated.contains(file.apply(key))) continue;
+			FileState current = observed.get(file(key));
+			if (current == null || operated.contains(file(key))) continue;
 			if (removal && UpdatePlanner.matches(current, priorGameDir.apply(ledgerEntry.logicalPath()))) continue;
 			ChangeSet.Kind kind;
 			if (!current.regularFile()) {
