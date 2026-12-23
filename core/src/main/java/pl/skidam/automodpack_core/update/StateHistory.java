@@ -453,16 +453,43 @@ public final class StateHistory {
 			throws IOException {
 		if (files.isEmpty()) return true;
 		InstanceTree tree = lastTree(storage, modpackId).orElse(null);
-		return tree != null && files.entrySet()
+		return tree != null && files.entrySet().stream().allMatch(file -> holds(tree, file));
+	}
+
+	/**
+	 * Whether each of these game-directory files, with the same bytes, was there right before {@code modpackId} last
+	 * arrived here, went away as it arrived, and never came back while it ran.
+	 */
+	public static boolean lastArrivalMovedAway(
+			ClientStorage storage,
+			String modpackId,
+			Map<String, UpdatePlan.FileState> files) throws IOException {
+		List<InstanceTree> trees = ClientStateJournal.open(storage).entries().stream().map(Snapshot::tree).toList();
+		int last = trees.size() - 1;
+		while (last >= 0 && !ran(trees.get(last), modpackId)) last--;
+		int arrival = last;
+		while (arrival > 0 && ran(trees.get(arrival - 1), modpackId)) arrival--;
+		if (arrival < 1 || files.isEmpty()) return false;
+		InstanceTree before = trees.get(arrival - 1);
+		List<InstanceTree> ranWith = trees.subList(arrival, last + 1);
+		return files.entrySet()
 				.stream()
-				.allMatch(file -> UpdatePlanner.matches(file.getValue(), tree.file(Root.GAME_DIR, file.getKey())));
+				.allMatch(file -> holds(before, file) && ranWith.stream().noneMatch(tree -> holds(tree, file)));
+	}
+
+	private static boolean ran(InstanceTree tree, String modpackId) {
+		return tree.identity().activeModpackId().equals(modpackId);
+	}
+
+	private static boolean holds(InstanceTree tree, Map.Entry<String, UpdatePlan.FileState> file) {
+		return UpdatePlanner.matches(file.getValue(), tree.file(Root.GAME_DIR, file.getKey()));
 	}
 
 	private static Optional<InstanceTree> lastTree(ClientStorage storage, String modpackId) throws IOException {
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
 		for (int index = entries.size() - 1; index >= 0; index--) {
 			InstanceTree tree = entries.get(index).tree();
-			if (tree.identity().activeModpackId().equals(modpackId)) return Optional.of(tree);
+			if (ran(tree, modpackId)) return Optional.of(tree);
 		}
 		return Optional.empty();
 	}

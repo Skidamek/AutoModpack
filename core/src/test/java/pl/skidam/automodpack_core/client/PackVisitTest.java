@@ -415,6 +415,39 @@ class PackVisitTest {
 	}
 
 	@Test
+	void theMoveBoxIsTickedOnlyForModsThisPackAlreadyMoved() throws Exception {
+		loadPacksOnlyOnTheirServer(false);
+		SelectedModpackTarget theirs = installOverOwnMod();
+		client.restore(1);
+		launch();
+		join(theirs);
+		assertTrue(screens.moveTicked, "the player moved it for this pack before");
+
+		client.restore(1);
+		launch();
+		ownMod("sodium");
+		join(theirs);
+		assertEquals(List.of("mods/own.jar", "mods/sodium.jar"), screens.ownMods);
+		assertFalse(screens.moveTicked, "sodium is new");
+	}
+
+	@Test
+	void theMoveBoxFollowsThePlayersLastAnswer() throws Exception {
+		loadPacksOnlyOnTheirServer(false);
+		SelectedModpackTarget theirs = installOverOwnMod();
+		client.restore(1);
+		launch();
+		screens.movesOwnMods = false;
+		join(theirs);
+		assertTrue(client.exists("mods/own.jar"));
+
+		client.restore(1);
+		launch();
+		join(theirs);
+		assertFalse(screens.moveTicked, "the player kept it last time");
+	}
+
+	@Test
 	void anUpdateWhilePlayingNeverReplacesAHeldUndo() throws Exception {
 		loadPacksOnlyOnTheirServer(false);
 		SelectedModpackTarget theirs = installOverOwnMod();
@@ -648,6 +681,7 @@ class PackVisitTest {
 	private static final class Screens implements ScreenService {
 		volatile int reviews;
 		volatile boolean movesOwnMods;
+		volatile boolean moveTicked;
 		volatile List<String> ownMods = List.of();
 		volatile boolean restart;
 		volatile boolean completed;
@@ -671,6 +705,7 @@ class PackVisitTest {
 		public boolean preview(PreviewPayload payload) {
 			reviews++;
 			ownMods = payload.preview().unownedLocalMods();
+			moveTicked = payload.actions().localModArchive().getAsBoolean();
 			payload.actions().setLocalModCleanup().accept(movesOwnMods);
 			payload.continueAction().run();
 			return true;

@@ -13,12 +13,14 @@ from ..mod_fixtures import valid_mod_jar_bytes
 from . import (
     UPDATE_JOURNAL_REL,
     accept_certificate_and_confirm,
+    minecraft_version,
     rcon_generate,
     scenario,
     start_through_restart,
     wait_for_client_file,
     wait_for_update_journal_settled,
 )
+from .atlas import _leave_restart, _open_timeline, _restore_and_watch
 
 
 @scenario("fault-mid-transfer-drop", description="Drop TCP stream mid-transfer via FaultProxy and verify client recovery", groups=("faults",))
@@ -283,4 +285,80 @@ def windows_held_boot_replay(case: TestCase) -> None:
         wait_for_client_file(client, marker_rel, expected_text=v2_marker, timeout=150.0)
         wait_for_update_journal_settled(client)
         assert not client.game_file_exists(UPDATE_JOURNAL_REL), "the applied update must retire its journal"
+        client.stop(force=False)
+
+
+@scenario(
+    "stacked-changes",
+    description="Update, undo and rejoin in one session while Windows may hold the loaded pack mod: a restart gives what restarting after each would",
+    groups=("windows",),
+)
+def stacked_changes(case: TestCase) -> None:
+    marker_rel = "config/amp-stacked.txt"
+    pack_jar = "automodpack/client/active/mods/amp-stacked.jar"
+    own_jar = "mods/amp-own.jar"
+    # Fabric and NeoForge 21.10+ open mods with JarFile, which Windows locks; older NeoForge and Forge open them with NIO, which lets them be replaced.
+    locks_mods = case.target.loader == "fabric" or case.target.loader == "neoforge" and minecraft_version(case.target) >= (1, 21, 10)
+    held = case.provider.capabilities.os_family == "windows" and locks_mods
+    client = case.client("default")
+
+    def publish(version: int) -> None:
+        case.stage_server_mod("amp-stacked.jar", {"modId": "amp_stacked", "version": f"{version}.0.0", "marker": f"v{version}"})
+        case.stage_server_file(marker_rel, f"v{version}\n")
+
+    def join(bridge) -> None:
+        bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        bridge.wait_until(lambda s: s.get("screenName") == "Restart", timeout=150.0, use_gui=False, desc="the change asks for a restart")
+
+    def assert_waits_when_held(change: str) -> None:
+        waiting = client.game_file_exists(UPDATE_JOURNAL_REL)
+        assert waiting == held, f"{change}: the loaded pack mod is {'held' if held else 'free'}, but its files {'wait' if waiting else 'do not wait'}"
+
+    with case.step("install v1 over a mod of the player's and load it"):
+        case.configure_server(connection_mode="HOLEPUNCH", overrides={"modpack": {"name": "Stacked SMP"}})
+        publish(1)
+        client.write_game_file(own_jar, valid_mod_jar_bytes({"modId": "amp_own", "version": "1.0.0", "marker": "own"}, minecraft_version=case.target.minecraft))
+        case.server.start()
+        client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        join(client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"])))
+        client.stop(force=False)
+        bridge, _ = start_through_restart(case, client)
+        assert client.read_game_file(marker_rel) == "v1\n"
+
+    with case.step("update to v2, undo everything and join again without a restart"):
+        publish(2)
+        rcon_generate(case)
+        join(bridge)
+        assert_waits_when_held("update")
+        _open_timeline(bridge)
+        _restore_and_watch(bridge, "Before Stacked SMP")
+        assert_waits_when_held("undo")
+        assert not client.game_file_exists(marker_rel), "the undo left the pack's config behind"
+        assert client.game_file_exists(own_jar)
+        _leave_restart(bridge)
+        join(bridge)
+        assert client.read_game_file(marker_rel) == "v2\n"
+        client.stop(force=False)
+
+    with case.step("the restart runs v2"):
+        bridge, _ = start_through_restart(case, client)
+        wait_for_update_journal_settled(client)
+        assert client.read_game_file(marker_rel) == "v2\n"
+        assert client.game_file_exists(pack_jar) and client.game_file_exists(own_jar)
+
+    with case.step("update to v3 and undo everything, then restart into the game as it was before the pack"):
+        publish(3)
+        rcon_generate(case)
+        join(bridge)
+        assert_waits_when_held("update")
+        _open_timeline(bridge)
+        _restore_and_watch(bridge, "Before Stacked SMP")
+        assert_waits_when_held("undo")
+        client.stop(force=False)
+        start_through_restart(case, client)
+        wait_for_update_journal_settled(client)
+        assert not client.game_file_exists(marker_rel) and not client.game_file_exists(pack_jar), "the pack came back after its undo"
+        assert client.game_file_exists(own_jar)
         client.stop(force=False)

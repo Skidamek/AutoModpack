@@ -161,6 +161,10 @@ def _after_fingerprint(bridge: BridgeClient, fp: str, wanted: tuple[str, ...], *
 def _install(case: TestCase, bridge: BridgeClient, fp: str) -> None:
     _join(case, bridge, fp)
     bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+    _download(bridge)
+
+
+def _download(bridge: BridgeClient) -> None:
     bridge.click(Selector(role="button", key="automodpack.firstConnect.download", enabled=True), timeout=30.0)
     bridge.wait_until(
         lambda s: s.get("screenName") in ("JoinMultiplayerScreen", "TitleScreen", "DisconnectedScreen", "Restart") or s.get("inWorld"),
@@ -170,10 +174,14 @@ def _install(case: TestCase, bridge: BridgeClient, fp: str) -> None:
     )
 
 
-def _to_installed_modpacks(bridge: BridgeClient) -> None:
+def _leave_restart(bridge: BridgeClient) -> None:
     if bridge.state().get("screenName") == "Restart":
         bridge.click(Selector(role="button", key="automodpack.restart.cancel", enabled=True), timeout=15.0)
         bridge.wait_until(lambda s: s.get("screenName") != "Restart", timeout=30.0, use_gui=False, desc="restart prompt dismissed")
+
+
+def _to_installed_modpacks(bridge: BridgeClient) -> None:
+    _leave_restart(bridge)
     if bridge.state().get("inWorld"):
         bridge.disconnect()
         bridge.wait_until(lambda s: not s.get("inWorld"), timeout=20.0, use_gui=False, desc="left the world")
@@ -266,6 +274,27 @@ def atlas_install(case: TestCase) -> None:
             _join(case, bridge, fp)
             bridge.wait_screen("PackConfirmScreen", timeout=60.0)
             _shoot(bridge, "pack-confirm-first-install-unverified")
+
+        with case.step("rejoin after undoing the install: the mods moved for this pack come pre-ticked, until there is a new one"):
+            moves = Selector(text="you added")
+            bridge.click(moves, timeout=15.0)
+            _download(bridge)
+            assert not (fresh.game_dir / "mods" / "player-local-mod-1.jar").exists(), "the ticked box left the player's mods in place"
+            _open_timeline(bridge)
+            _restore_and_watch(bridge, "Before Skyward SMP")
+            assert (fresh.game_dir / "mods" / "player-local-mod-1.jar").exists(), "going back lost the player's mods"
+            _leave_restart(bridge)
+            _join(case, bridge, fp)
+            bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+            assert [box["checked"] for box in select_elements(bridge.gui(), moves)] == [True], bridge.gui()
+            _shoot(bridge, "pack-confirm-rejoin-unverified")
+            bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda s: s.get("screenName") != "PackConfirmScreen", timeout=30.0, use_gui=False, desc="declined")
+            _unverified_jar(fresh.game_dir / "mods" / "player-local-mod-3.jar", "local-3")
+            _join(case, bridge, fp)
+            bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+            assert [box["checked"] for box in select_elements(bridge.gui(), moves)] == [False], bridge.gui()
+            _shoot(bridge, "pack-confirm-rejoin-new-mod")
     finally:
         for client in clients:
             atlas.collect(client.game_dir, case.target.id)

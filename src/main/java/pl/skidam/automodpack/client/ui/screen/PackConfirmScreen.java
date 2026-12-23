@@ -49,6 +49,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private final PreviewPayload later;
 	private final ReviewConsent actions;
 	private final boolean firstInstall;
+	private final List<String> ownMods;
 	private final boolean unverified;
 	private final Screen parent;
 	private final UpdatePreview laterPreview;
@@ -80,6 +81,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 		this.actions = payload.actions();
 		this.firstInstall = true;
 		this.unverified = !payload.unverifiedJarPaths().isEmpty();
+		this.ownMods = payload.firstInstallLocalModPaths();
 		this.keepExistingMods = payload.keepExistingMods();
 		this.launchWrites = payload.launchWritesUnverified();
 		this.parent = null;
@@ -99,6 +101,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 		this.launchWrites = payload.launchWritesUnverified();
 		this.parent = parent;
 		this.laterPreview = Objects.requireNonNull(payload.preview(), "preview");
+		this.ownMods = laterPreview.mode() == UpdatePreview.Mode.UPDATE ? laterPreview.unownedLocalMods() : List.of();
+		this.keepExistingMods = !actions.localModArchive().getAsBoolean();
 		this.laterContinue = Objects.requireNonNull(payload.continueAction(), "continueAction");
 		this.laterCancel = Objects.requireNonNull(payload.cancelAction(), "cancelAction");
 	}
@@ -132,7 +136,6 @@ public final class PackConfirmScreen extends VersionedScreen {
 		headerTitle = this.title.getString();
 		headerSubtitle = buildHeaderSubtitle();
 
-		boolean leftover = firstInstall && !welcome.firstInstallLocalModPaths().isEmpty();
 		boolean customize = PackConfirmCopy.canCustomize(target().manifest())
 				&& (firstInstall || actions.reviewActive().getAsBoolean());
 		boolean notes = firstInstall ? Changelogs.hasNotes(welcome.patchNotes())
@@ -158,17 +161,16 @@ public final class PackConfirmScreen extends VersionedScreen {
 		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER, footerActions.toArray(ActionDefinition[]::new));
 
 		leftoverCheckbox = null;
-		if (leftover) {
+		if (!ownMods.isEmpty()) {
 			leftoverCheckbox = new CheckboxWidget(
-					this.font, checkboxLeft(), 0, checkboxWidth(),
-					PackConfirmCopy.leftoverLabel(welcome.firstInstallLocalModPaths().size()), !keepExistingMods,
-					value -> {
+					this.font, checkboxLeft(), 0, checkboxWidth(), PackConfirmCopy.leftoverLabel(ownMods.size()),
+					!keepExistingMods, value -> {
 						keepExistingMods = !value;
-						actions.setFirstInstallLocalModCleanup().accept(value);
+						(firstInstall ? actions.setFirstInstallLocalModCleanup() : actions.setLocalModCleanup())
+								.accept(value);
 						rebuild();
 					});
-			String joined = String
-					.join("\n", wrapToWidth(this.font, String.join(", ", welcome.firstInstallLocalModPaths()), 240, 8));
+			String joined = String.join("\n", wrapToWidth(this.font, String.join(", ", ownMods), 240, 8));
 			VersionedScreen.setTooltip(
 					leftoverCheckbox, VersionedText.text("automodpack.confirm.moveExistingTooltip", joined));
 		}
@@ -366,8 +368,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private List<MutableComponent> existingModsLines() {
 		if (leftoverCheckbox == null) return List.of();
 		return wrapParagraph(
-				this.font, PackConfirmCopy.existingMods(keepExistingMods, welcome.firstInstallLocalModPaths().size()),
-				dialogWidth(), keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY);
+				this.font, PackConfirmCopy.existingMods(keepExistingMods, ownMods.size()), dialogWidth(),
+				keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY);
 	}
 
 	private void appendVerificationLines(List<MutableComponent> lines, int wrapWidth) {

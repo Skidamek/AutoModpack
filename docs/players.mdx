@@ -27,7 +27,7 @@ You may see **Server verification**, which checks that you reach the real server
 
 - How many mod files were found on Modrinth and CurseForge.
 - A red warning for mod files on neither site, which could be private, edited, or malicious. **Download** stays locked for 10 seconds so you can read the list.
-- **Move N mods you added to Timeline** starts unticked, so mods already in your `mods` folder stay in place. They can clash with the pack, so moving them is safer. You can restore them from [Timeline & Storage](managing-modpacks#timeline-and-storage).
+- **Move N mods you added to Timeline** starts unticked, so mods already in your `mods` folder stay in place. They can clash with the pack, so moving them is safer. You can restore them from [Timeline & Storage](managing-modpacks#timeline-and-storage). If you go back to before the install and join again, it starts ticked when you already moved the same mods for this pack.
 - **Trust this modpack from now on** lets unverified mods install at game start. See [mods not on Modrinth or CurseForge](security#mods-not-on-modrinth-or-curseforge).
 
 **Review files** lists every file in the pack. Select a mod, resource pack or shader pack to get links to its Modrinth and CurseForge pages.
@@ -48,6 +48,8 @@ Minecraft cannot load new mods while it runs. After a download, **Close game** c
 
 - At game start, updates install before mods load, so most need no restart. A restart is needed when the Minecraft version or mod loader changes, or when mods in `mods` change (rare, because pack mods load from AutoModpack's own folder). On NeoForge for Minecraft 1.21.10 and newer, `mods` changes need no restart either, except early window and early service mods.
 - In game, any mod change needs a restart, and a change to other files, like configs, only recommends one.
+
+You can make more changes before you restart, like updating, switching packs, or going back on the [timeline](managing-modpacks#timeline-and-storage). The result is the same as restarting after each one.
 
 The restart screen lists reasons under **Restart needed because:** when there are any. If a join fails after you skip a restart, **Restart might fix this** reminds you.
 

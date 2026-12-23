@@ -1146,8 +1146,12 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	boolean confirm(ModpackApply.Prepared prepared, String modpackName, Runnable onConfirm, Runnable onCancel)
 			throws IOException {
-		return ScreenManager.preview(
-				previewPayload(prepared, modpackName, reviewConsent(), () -> executor().execute(onConfirm), onCancel));
+		PreviewPayload payload = previewPayload(
+				prepared, modpackName, reviewConsent(), () -> executor().execute(onConfirm), onCancel);
+		// The player already moved exactly these mods for this pack, so the box opens on that answer.
+		archiveLocalMods = payload.preview().mode() == UpdatePreview.Mode.UPDATE && StateHistory.lastArrivalMovedAway(
+				storage, prepared.target().manifest().modpackId(), prepared.update().unownedLocalMods());
+		return ScreenManager.preview(payload);
 	}
 
 	private void inGame(Runnable released, Body body) {
