@@ -738,7 +738,7 @@ def atlas_version_switch(case: TestCase) -> None:
             atlas.collect(client.game_dir, case.target.id)
 
 
-@scenario("atlas-world", description="Atlas: LAN screen with the Hosting button and the hosting screen in a singleplayer world", groups=("atlas",))
+@scenario("atlas-world", description="Atlas: LAN screen with the Modpack sharing button and the hosting screen in a singleplayer world", groups=("atlas",))
 def atlas_world(case: TestCase) -> None:
     client = case.client("default")
     client.write_game_file("automodpack/host-modpack/main/config/atlas.txt", b"published by the atlas\n")
@@ -752,9 +752,9 @@ def atlas_world(case: TestCase) -> None:
         with case.step("capture the LAN and hosting screens"):
             bridge.pause()
             _click_first(bridge, ("Open to LAN", "Multiplayer Options", "World Options"))
-            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Hosting")) or None, desc="Hosting button")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Modpack sharing")) or None, desc="Modpack sharing button")
             _shoot(bridge, "lan-screen", clean=False)
-            bridge.click(Selector(role="button", text="Hosting"))
+            bridge.click(Selector(role="button", text="Modpack sharing"))
             bridge.wait_screen("HostingScreen")
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
             _shoot(bridge, "hosting")

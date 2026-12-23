@@ -105,8 +105,8 @@ public final class PackWorkspace {
 			String origin,
 			Set<String> newGroups) {}
 
-	/** The active pack's relay consent for the hosting screen. */
-	public record RelayState(String modpackId, boolean relayed) {}
+	/** The active pack and its relay consent for the hosting screen; the name falls back to the id. */
+	public record RelayState(String modpackId, String name, boolean relayed) {}
 
 	/** The journal projection one pack history screen renders, already narrowed to the restorable generations. */
 	public record HistoryView(
@@ -327,7 +327,9 @@ public final class PackWorkspace {
 		ActivePointerView active = storage().activePointer();
 		String modpackId = active == null || active.modpackId() == null ? "" : active.modpackId();
 		boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage(), modpackId);
-		return new RelayState(modpackId, relaying);
+		PackDocument record = modpackId.isEmpty() ? null : activeRecord(modpackId);
+		String name = record == null ? "" : record.manifest().modpackName();
+		return new RelayState(modpackId, name == null || name.isBlank() ? modpackId : name, relaying);
 	}
 
 	public void setRelayed(String modpackId, boolean relayed) throws IOException {

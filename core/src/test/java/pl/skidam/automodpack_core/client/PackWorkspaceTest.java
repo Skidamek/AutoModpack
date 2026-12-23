@@ -191,11 +191,11 @@ class PackWorkspaceTest {
 	@Test
 	void relayConsentIsReadAndWrittenForTheActivePack() throws Exception {
 		install("relay01", true);
-		assertEquals(new PackWorkspace.RelayState("relay01", false), workspace.relayState());
+		assertEquals(new PackWorkspace.RelayState("relay01", "relay01", false), workspace.relayState());
 
 		workspace.setRelayed("relay01", true);
 
-		assertEquals(new PackWorkspace.RelayState("relay01", true), workspace.relayState());
+		assertEquals(new PackWorkspace.RelayState("relay01", "relay01", true), workspace.relayState());
 	}
 
 	@Test

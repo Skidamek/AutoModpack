@@ -46,6 +46,7 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.VersionRules;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.DnsPinResolver;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
@@ -452,6 +453,19 @@ class HostCommandsTest {
 		String signing = server.signingFingerprint();
 		Hosting.clear();
 		assertEquals("#amp2=" + signing, HostCommands.readOverview(gameDirectory).pinSuffix());
+	}
+
+	@Test
+	void hostingOverviewReportsAFailedHostInsteadOfWhatTheSettingsPromise() throws Exception {
+		TestEnvironment.swap(
+				EnvironmentType.CLIENT, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
+		Hosting.installRole(HostRole.unavailable("port in use"));
+
+		HostSource failed = HostCommands.readOverview(gameDirectory).source();
+		assertEquals(PackAbsence.Kind.HOST_UNAVAILABLE, ((HostSource.None) failed).absence().kind());
+
+		Hosting.clear();
+		assertTrue(HostCommands.readOverview(gameDirectory).source() instanceof HostSource.Generated);
 	}
 
 	@Test

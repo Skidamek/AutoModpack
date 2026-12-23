@@ -18,6 +18,7 @@ import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.host.HostCommands;
 import pl.skidam.automodpack_core.host.HostSource;
+import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
@@ -38,14 +39,16 @@ public final class HostingScreen extends VersionedScreen {
 	private HostCommands.Overview overview;
 	/** The active pack and whether this instance relays it, read with the overview; empty until it loads. */
 	private String activeModpackId = "";
+	private String activeModpackName = "";
 	private boolean relayed;
 	private String outcomeLine;
+	private boolean outcomeFailed;
 	private boolean busy = true;
 	private boolean loading;
 	private int titleTop;
 	private int statusY;
 
-	private record HostingState(HostCommands.Overview overview, String modpackId, boolean relayed) {}
+	private record HostingState(HostCommands.Overview overview, PackWorkspace.RelayState relay) {}
 
 	private record GeneratedState(HostCommands.Outcome outcome, HostingState hosting) {}
 
@@ -62,7 +65,7 @@ public final class HostingScreen extends VersionedScreen {
 			loading = true;
 			load();
 		}
-		boolean generates = overview != null && overview.nextSource() instanceof HostSource.Generated && !busy;
+		boolean generates = overview != null && overview.source() instanceof HostSource.Generated && !busy;
 		MutableComponent generate = VersionedText.text("automodpack.hosting.generate");
 		MutableComponent preview = VersionedText.text("automodpack.hosting.preview");
 		List<ActionDefinition> rowDefs = new ArrayList<>();
@@ -114,7 +117,7 @@ public final class HostingScreen extends VersionedScreen {
 		}
 		lines.addAll(
 				wrapParagraph(
-						this.font, nextLine(overview.nextSource()).getString(), dialogWidth(), ChatFormatting.YELLOW));
+						this.font, joinersGet(overview.source()).getString(), dialogWidth(), ChatFormatting.YELLOW));
 		lines.add(blankLine());
 		if (overview.generated().isPresent()) {
 			HostCommands.Generated generated = overview.generated().get();
@@ -143,14 +146,19 @@ public final class HostingScreen extends VersionedScreen {
 		return lines;
 	}
 
-	private static MutableComponent nextLine(HostSource source) {
+	private MutableComponent joinersGet(HostSource source) {
 		if (source instanceof HostSource.Relay relay) {
-			return VersionedText.text("automodpack.hosting.nextRelay", relay.modpackId());
+			return VersionedText.text(
+					"automodpack.hosting.joinersGetRelay",
+					relay.modpackId().equals(activeModpackId) ? activeModpackName : relay.modpackId());
 		}
 		if (source instanceof HostSource.None none) {
-			return VersionedText.text("automodpack.hosting.nextNone", none.absence().detail());
+			if (none.absence().kind() == PackAbsence.Kind.NOT_SHARED && !activeModpackId.isEmpty()) {
+				return VersionedText.text("automodpack.hosting.joinersGetNotShared", activeModpackName);
+			}
+			return VersionedText.text("automodpack.hosting.joinersGetNothing", none.absence().detail());
 		}
-		return VersionedText.text("automodpack.hosting.nextGenerated");
+		return VersionedText.text("automodpack.hosting.joinersGetGenerated");
 	}
 
 	private void load() {
@@ -159,14 +167,14 @@ public final class HostingScreen extends VersionedScreen {
 
 	private HostingState read() throws Exception {
 		HostCommands.Overview loaded = HostCommands.readOverview(GameDirectory.current());
-		PackWorkspace.RelayState relay = controller.workspace().relayState();
-		return new HostingState(loaded, relay.modpackId(), relay.relayed());
+		return new HostingState(loaded, controller.workspace().relayState());
 	}
 
 	private void loaded(HostingState state) {
 		loading = false;
-		activeModpackId = state.modpackId();
-		relayed = state.relayed();
+		activeModpackId = state.relay().modpackId();
+		activeModpackName = state.relay().name();
+		relayed = state.relay().relayed();
 		overview = state.overview();
 		busy = false;
 		endBusy();
@@ -181,6 +189,8 @@ public final class HostingScreen extends VersionedScreen {
 		rebuild();
 		task(() -> new GeneratedState(HostCommands.generateForScreen(preview), read()), state -> {
 			outcomeLine = describe(state.outcome());
+			outcomeFailed = state.outcome().kind() == HostCommands.OutcomeKind.NOTHING
+					|| state.outcome().kind() == HostCommands.OutcomeKind.REFUSED;
 			loaded(state.hosting());
 		}, this::fail);
 	}
@@ -233,8 +243,9 @@ public final class HostingScreen extends VersionedScreen {
 			drawBusyStatus(matrices, statusY);
 		} else if (outcomeLine != null) {
 			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, outcomeLine, dialogWidth()))
-							.withStyle(ChatFormatting.GREEN),
+					matrices, this.font,
+					VersionedText.literal(truncateToWidth(this.font, outcomeLine, dialogWidth()))
+							.withStyle(outcomeFailed ? ChatFormatting.RED : ChatFormatting.GREEN),
 					this.width / 2, statusY, TextColors.WHITE);
 		}
 	}

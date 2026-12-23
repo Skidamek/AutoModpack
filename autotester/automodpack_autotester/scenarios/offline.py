@@ -112,15 +112,15 @@ def hosting_ui(case: TestCase) -> None:
     with case.step("create a singleplayer world"):
         create_singleplayer_world(bridge)
 
-    with case.step("open the LAN screen and check the Hosting button"):
+    with case.step("open the LAN screen and check the Modpack sharing button"):
         bridge.pause()
         _click_first(bridge, ("Open to LAN", "Multiplayer Options", "World Options"))
-        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Hosting")) or None, desc="Hosting button")
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Modpack sharing")) or None, desc="Modpack sharing button")
         bridge.screenshot("lan_screen")
         bridge.assert_layout_clean()
 
     with case.step("open the hosting screen and generate"):
-        bridge.click(Selector(role="button", text="Hosting"))
+        bridge.click(Selector(role="button", text="Modpack sharing"))
         bridge.wait_screen("HostingScreen")
         bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
         bridge.screenshot("hosting_screen")

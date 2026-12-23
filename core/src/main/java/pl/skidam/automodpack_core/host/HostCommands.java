@@ -79,7 +79,7 @@ public final class HostCommands {
 	public record Generated(String modpackId, String name, String contentToken) {}
 
 	public record Overview(
-			HostSource nextSource,
+			HostSource source,
 			Optional<Generated> generated,
 			List<JournalEntry> history,
 			String signingFingerprint) {
@@ -101,7 +101,7 @@ public final class HostCommands {
 
 	/** What the menu reads; it opens the same files the command layer does, so it runs on the caller's background thread. */
 	public static Overview readOverview(Path gameDirectory) throws IOException {
-		return HostPresenter.readOverview(gameDirectory, Hosting.serverOrNull());
+		return HostPresenter.readOverview(gameDirectory, Hosting.serverOrNull(), Hosting.roleOrNull());
 	}
 
 	/** Generates or previews like the world start would, under the same host role, so the menu can never do what a world may not. */

@@ -56,8 +56,9 @@ final class HostPresenter {
 	 * The overview the hosting screen renders; it reads the same files the command layer does, so it runs on a
 	 * background thread. {@code host} is this process's host server, or null.
 	 */
-	static HostCommands.Overview readOverview(Path gameDirectory, NettyServer host) throws IOException {
-		HostSource next = HostRole.open(EnvironmentType.CLIENT, gameDirectory, null).source();
+	/** An open world answers with what it really serves, a failed host included; without one, with what the next world would. */
+	static HostCommands.Overview readOverview(Path gameDirectory, NettyServer host, HostRole live) throws IOException {
+		HostSource source = (live != null ? live : HostRole.open(EnvironmentType.CLIENT, gameDirectory, null)).source();
 		GenerationStore store = generationStore(gameDirectory);
 		Optional<HostCommands.Generated> generated = store.loadCurrent()
 				.map(
@@ -65,7 +66,7 @@ final class HostPresenter {
 								current.manifest().modpackId(), current.manifest().modpackName(),
 								current.contentToken()));
 		return new HostCommands.Overview(
-				next, generated, generated.isPresent() ? store.history(5) : List.of(),
+				source, generated, generated.isPresent() ? store.history(5) : List.of(),
 				signingFingerprint(gameDirectory, host));
 	}
 
