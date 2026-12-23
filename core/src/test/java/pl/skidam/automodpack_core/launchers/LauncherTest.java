@@ -128,6 +128,23 @@ class LauncherTest {
 	}
 
 	@Test
+	void aPackWithoutALoaderVersionKeepsTheLaunchersOwn() throws IOException {
+		Path mmcPack = dir.resolve("mmc-pack.json");
+		Files.writeString(mmcPack, mmcPack("1.20.1", "net.minecraftforge", "47.4.0"));
+		Path info = dir.resolve("info_v1.json");
+		Files.writeString(
+				info,
+				"{\"minecraft_version\":\"1.20.1\",\"loader\":\"Forge\",\"preferred_loader_version\":\"1.20.1-47.4.0\"}");
+		for (LauncherVersionSwapper.SwitchTarget launcher : List.of(new MultiMCMeta(mmcPack), new PandoraMeta(info))) {
+			LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
+					"forge", null, "1.20.1", true, "forge", "1.20.1", launcher, (uid, version) -> true,
+					(loader, mcVersion) -> true);
+			assertFalse(plan.refused());
+			assertFalse(plan.required());
+		}
+	}
+
+	@Test
 	void switchToAGameThisJarCannotStartRefuses() throws IOException {
 		Path mmcPack = dir.resolve("mmc-pack.json");
 		Files.writeString(mmcPack, mmcPack("1.21.1", "net.fabricmc.fabric-loader", "0.16.14"));

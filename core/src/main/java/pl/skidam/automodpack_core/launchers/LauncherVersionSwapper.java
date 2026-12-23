@@ -218,7 +218,9 @@ public class LauncherVersionSwapper {
 		}
 		EnumSet<Axis> axes;
 		try {
-			axes = instance.requiredAxes(serverLoader, serverLoaderVersion, serverMcVersion);
+			// The adapters compare version strings, so an unpublished loader version reads as blank; its axes drop below.
+			axes = instance.requiredAxes(
+					serverLoader, serverLoaderVersion == null ? "" : serverLoaderVersion, serverMcVersion);
 		} catch (IOException e) {
 			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, e.getMessage());
 		}
