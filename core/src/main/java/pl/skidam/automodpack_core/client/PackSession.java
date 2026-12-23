@@ -1276,7 +1276,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	private ChangeSet catalogue(SelectedModpackTarget target) {
 		return ChangeSet.catalogue(target.manifest(), ChangeSet.Kind.ADDED, target.selection().selectedGroups())
-				.withReferences(apply::mainPageUrlsForCatalogue);
+				.withReferences(apply.catalogueReferences());
 	}
 
 	private List<JournalEntry> patchNotes(SelectedModpackTarget target) {

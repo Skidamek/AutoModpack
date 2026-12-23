@@ -1008,18 +1008,19 @@ public final class ModpackApply implements AutoCloseable {
 				manager.totalFiles(), manager.resolvedFiles(), manager.isComplete(), manager.isCancelled());
 	}
 
-	List<String> mainPageUrlsForCatalogue(String location, String path) {
+	/** The platform pages of every file the pack can install, by its path. */
+	ChangeSet.ReferenceProvider catalogueReferences() {
 		FetchManager manager = sourceFetchManager;
 		SelectedModpackTarget target = selectedTarget;
-		if (manager == null || target == null || path == null || path.isBlank()) return List.of();
-		var items = target.completeTarget().list;
-		if (items == null) return List.of();
-		for (var item : items) {
-			if (path.equals(item.file)) {
-				return item.sha1 == null || item.sha1.isBlank() ? List.of() : manager.mainPageUrlsFor(item.sha1);
-			}
+		if (manager == null || target == null) return (location, path) -> List.of();
+		Map<String, String> hashes = new HashMap<>();
+		for (var item : target.completeTarget().list) {
+			if (item.sha1 != null && !item.sha1.isBlank()) hashes.putIfAbsent(item.file, item.sha1);
 		}
-		return List.of();
+		return (location, path) -> {
+			String sha1 = hashes.get(path);
+			return sha1 == null ? List.of() : manager.mainPageUrlsFor(sha1);
+		};
 	}
 
 	void startSourceFetch() throws IOException, InterruptedException {

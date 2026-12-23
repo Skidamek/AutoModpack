@@ -140,8 +140,10 @@ public final class StateHistory {
 		FileCache cache = storage.identity().files;
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		List<Snapshot> entries = journal.entries();
-		Set<Key> extra = new TreeSet<>(Key.ORDER);
-		for (Snapshot snapshot : entries) extra.addAll(snapshot.tree().keys());
+		Set<Key> extra = new HashSet<>();
+		for (Snapshot snapshot : entries) {
+			for (TrackedFile file : snapshot.tree().instanceFiles()) extra.add(file.key());
+		}
 		InstanceTree live = InstanceTree.observe(storage, extra);
 		RecordedFiles recorded = new RecordedFiles(entries);
 		Map<String, Set<String>> packVersions = packVersions(storage);
@@ -288,10 +290,13 @@ public final class StateHistory {
 		return files;
 	}
 
-	private static Set<Key> keyUnion(Map<Key, TrackedFile> before, Map<Key, TrackedFile> after) {
+	/** Only what differs is sorted: the timeline compares whole trees of which almost every file is the same. */
+	private static Set<Key> changedKeys(Map<Key, TrackedFile> before, Map<Key, TrackedFile> after) {
 		Set<Key> keys = new TreeSet<>(Key.ORDER);
-		keys.addAll(before.keySet());
-		keys.addAll(after.keySet());
+		before.forEach((key, file) -> { if (!sameContents(file, after.get(key))) keys.add(key); });
+		for (Key key : after.keySet()) {
+			if (!before.containsKey(key)) keys.add(key);
+		}
 		return keys;
 	}
 
@@ -348,10 +353,9 @@ public final class StateHistory {
 		Map<Key, TrackedFile> before = filesByKey(parent);
 		Map<Key, TrackedFile> after = filesByKey(current);
 		List<FileDiff> diffs = new ArrayList<>();
-		for (Key key : keyUnion(before, after)) {
+		for (Key key : changedKeys(before, after)) {
 			TrackedFile left = before.get(key);
 			TrackedFile right = after.get(key);
-			if (sameContents(left, right)) continue;
 			Set<String> packSha1s = packVersions.getOrDefault(key.path(), Set.of());
 			// The pack moving a path back to content it ships - over a local change or a removal - is the silent sync-back receipt.
 			boolean broughtBack = labelBroughtBack && right != null && packSha1s.contains(right.sha1())
