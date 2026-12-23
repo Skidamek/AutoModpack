@@ -66,10 +66,16 @@ For list values (such as `resourcePacks` in `options.txt`, or arrays in JSON and
 - `["file/MyPack.zip", "..."]` places yours underneath the player's entries.
 - `["file/MyPack.zip"]` (without `"..."`) replaces that list while leaving the rest of the file untouched.
 
+`"..."` stands for the entries already in the player's file. If a mod has not written its own defaults for a list yet, write them into your list too.
+
 - **Merged and `editable`:** Your keys and list entries work as presets. Players can change them or turn them off, and their change stays until you change that same key on the server, even if they turn the pack off and on again.
 - **Merged and not `editable`:** AutoModpack puts your keys and list entries back on every sync.
 
-The rest of the player's file keeps its content, comments, and formatting. A player without the file gets your partial file as it is. If the player's file is broken and cannot be read, AutoModpack leaves it as it is until it can be read again.
+The rest of the player's file keeps its content, comments, and formatting. A player without the file gets your partial file as it is. If your partial `options.txt` sets keybinds (`key_...`), copy the `version:` line from your own `options.txt` into it, so Minecraft reads them correctly for those players. If the player's file is broken and cannot be read, AutoModpack leaves it as it is until it can be read again.
+
+You can also merge a full config file. If it is also `editable`, players get each value you change and keep their own for the rest.
+
+Players need a version newer than 5.0.0-rc.10 to install a pack with merged files.
 
 When a player switches packs, disables the group, or removes the pack, AutoModpack restores their previous values for untouched keys and removes only the list entries it added.
 
