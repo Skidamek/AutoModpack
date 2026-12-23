@@ -349,7 +349,8 @@ public final class ManifestFetcher {
 		// wants - the same request the sequential chain would have issued after parsing. The head leads the wire: it is
 		// the gate whose answer decides everything else, and on a close-framed host its body ends the lane only after
 		// both requests are in flight.
-		CompletableFuture<DocumentFetch> headFetched = fetchHead(transport, storage, headConditional);
+		Path headTemp = newFetchTemp(storage.modpackContentTempFile());
+		CompletableFuture<DocumentFetch> headFetched = fetchHead(transport, headTemp, headConditional);
 		CompletableFuture<DocumentFetch> journalFetched = headExpected == null ? null
 				: fetchPipelinedJournal(transport, storage, journalConditional);
 		return headFetched
@@ -358,34 +359,31 @@ public final class ManifestFetcher {
 								storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected,
 								journalFetched, fetch, validators, signed),
 						DownloadClient.NET_EXECUTOR)
+				.whenComplete((ignored, error) -> deleteFetchTemp(headTemp))
 				.exceptionallyCompose(error -> {
 					if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
 					LOGGER.debug(
 							"The head fetch lost its lane; fetching head and journal sequentially on a fresh one",
 							error);
-					return fetchHead(transport, storage, headConditional).thenComposeAsync(
-							fetch -> applyFetchedHead(
-									storage, connectionInfo, transport, selectedModpackId, headExpected,
-									journalExpected, fetchJournal(transport, storage, journalConditional), fetch,
-									validators, signed),
-							DownloadClient.NET_EXECUTOR);
-				})
-				.whenComplete((ignored, error) -> {
-					try {
-						Files.deleteIfExists(storage.modpackContentTempFile());
-					} catch (IOException e) {
-						LOGGER.warn("Failed to remove temporary modpack content", e);
-					}
+					Path retryTemp = newFetchTemp(storage.modpackContentTempFile());
+					return fetchHead(transport, retryTemp, headConditional)
+							.thenComposeAsync(
+									fetch -> applyFetchedHead(
+											storage, connectionInfo, transport, selectedModpackId, headExpected,
+											journalExpected, fetchJournal(transport, storage, journalConditional),
+											fetch, validators, signed),
+									DownloadClient.NET_EXECUTOR)
+							.whenComplete((ignored, failure) -> deleteFetchTemp(retryTemp));
 				});
 	}
 
 	private static CompletableFuture<DocumentFetch> fetchHead(
 			PackTransport transport,
-			ClientStorage storage,
+			Path temp,
 			DocumentConditional headConditional) {
 		return transport.downloadDocument(
-				GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), storage.modpackContentTempFile(),
-				headConditional, (IntConsumer) null);
+				GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), temp, headConditional,
+				(IntConsumer) null);
 	}
 
 	/** The two independent wire verdicts a failure carries: whether the host was reachable, and whether the failed lane can be re-issued. */
@@ -420,20 +418,19 @@ public final class ManifestFetcher {
 			PackTransport transport,
 			ClientStorage storage,
 			DocumentConditional journalConditional) {
-		Path temp = newJournalTemp(storage);
+		Path temp = newFetchTemp(storage.journalTempFile());
 		return transport
 				.downloadDocument(
 						GenerationHosting.JOURNAL_KEY.getBytes(StandardCharsets.UTF_8), temp, journalConditional,
 						(IntConsumer) null)
 				.whenComplete((fetch, error) -> {
 					// A success is consumed and deleted by its caller; a failure has no consumer, so it cleans up after itself.
-					if (error != null) deleteJournalTemp(temp);
+					if (error != null) deleteFetchTemp(temp);
 				});
 	}
 
-	/** A fresh journal temp per attempt: a retried pipelined fetch never shares bytes with the attempt it replaced. */
-	private static Path newJournalTemp(ClientStorage storage) {
-		Path base = storage.journalTempFile();
+	/** A fresh temp per attempt: neither a retry nor another fetch running beside this one ever shares its bytes. */
+	private static Path newFetchTemp(Path base) {
 		return base.resolveSibling(base.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
 	}
 
@@ -454,12 +451,12 @@ public final class ManifestFetcher {
 		});
 	}
 
-	private static void deleteJournalTemp(Path file) {
+	private static void deleteFetchTemp(Path file) {
 		if (file == null) return;
 		try {
 			Files.deleteIfExists(file);
 		} catch (IOException e) {
-			LOGGER.warn("Failed to remove the temporary journal download", e);
+			LOGGER.warn("Failed to remove the temporary download {}", file, e);
 		}
 	}
 
@@ -508,18 +505,18 @@ public final class ManifestFetcher {
 			boolean vouched;
 			try {
 				Path head = fetch.unchanged() && fetch.path() == null ? storage.historyHeadFile(selectedModpackId)
-						: storage.modpackContentTempFile();
+						: fetch.path();
 				Path journalBytes = journalFetch.unchanged() && journalFetch.path() == null
 						? storage.historyJournalFile(selectedModpackId)
 						: journalFetch.path();
 				vouched = sha256Hex(head).equals(signed.signature().headSha256())
 						&& sha256Hex(journalBytes).equals(signed.signature().journalSha256());
 			} catch (IOException | RuntimeException e) {
-				deleteJournalTemp(journalFetch.path());
+				deleteFetchTemp(journalFetch.path());
 				return CompletableFuture.<GenerationJsons.HeadDocumentFields>failedFuture(e);
 			}
 			if (!vouched) {
-				deleteJournalTemp(journalFetch.path());
+				deleteFetchTemp(journalFetch.path());
 				if (signed.firstAttempt() || signed.required()) {
 					return CompletableFuture.<GenerationJsons.HeadDocumentFields>failedFuture(
 							new PackUpdatingException(AddressHelpers.formatAddress(connectionInfo.origin)));
@@ -615,20 +612,20 @@ public final class ManifestFetcher {
 			if (fetch.path() != null) validators.put(endpoint, GenerationHosting.HEAD_DOCUMENT_KEY, fetch.etag());
 		} else {
 			LOGGER.info("Fetched modpack data from the server");
-			content = ModpackContentTools.readHeadDocument(storage.modpackContentTempFile());
+			content = ModpackContentTools.readHeadDocument(fetch.path());
 			if (content != null) {
 				try {
 					// Pin the fetched policy and waiting track before the policy bytes reach the CAS or the mirror swaps.
 					pinned = new ClientGenerationCatalog(storage).pinFetchedHead(content);
 					// Write-through before the caller's temp deletion; the swap moves the temp into the mirror.
-					new PackMirror(storage).replaceHeadFrom(storage.modpackContentTempFile());
+					new PackMirror(storage).replaceHeadFrom(fetch.path());
 					// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
 					validators.put(endpoint, GenerationHosting.HEAD_DOCUMENT_KEY, fetch.etag());
 				} catch (IOException | RuntimeException e) {
 					closePin(pinned);
 					if (journalFetched != null) {
 						journalFetched.whenComplete(
-								(journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+								(journal, error) -> deleteFetchTemp(journal == null ? null : journal.path()));
 					}
 					return CompletableFuture.failedFuture(e);
 				}
@@ -639,7 +636,7 @@ public final class ManifestFetcher {
 			// The pipelined journal fetch, if any, lands with nobody to consume it: sweep its temp once it settles.
 			if (journalFetched != null) {
 				journalFetched
-						.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+						.whenComplete((journal, error) -> deleteFetchTemp(journal == null ? null : journal.path()));
 			}
 			return CompletableFuture.completedFuture(null);
 		}
@@ -648,8 +645,8 @@ public final class ManifestFetcher {
 				pinned = new ClientGenerationCatalog(storage).pinFetchedHead(content);
 			} catch (IOException | RuntimeException e) {
 				if (journalFetched != null) {
-					journalFetched.whenComplete(
-							(journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+					journalFetched
+							.whenComplete((journal, error) -> deleteFetchTemp(journal == null ? null : journal.path()));
 				}
 				return CompletableFuture.failedFuture(e);
 			}
@@ -708,7 +705,7 @@ public final class ManifestFetcher {
 		} catch (RuntimeException e) {
 			if (journalFetched != null) {
 				journalFetched
-						.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+						.whenComplete((journal, error) -> deleteFetchTemp(journal == null ? null : journal.path()));
 			}
 			return CompletableFuture.failedFuture(e);
 		}
@@ -737,7 +734,7 @@ public final class ManifestFetcher {
 				return CompletableFuture.failedFuture(e);
 			} finally {
 				// A conditional match wrote nothing; a fresh journal was moved into the mirror, so this is already gone.
-				deleteJournalTemp(fetch.path());
+				deleteFetchTemp(fetch.path());
 			}
 		}, DownloadClient.NET_EXECUTOR);
 	}
