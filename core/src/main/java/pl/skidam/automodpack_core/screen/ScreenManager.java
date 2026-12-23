@@ -2,8 +2,13 @@ package pl.skidam.automodpack_core.screen;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -15,6 +20,8 @@ import pl.skidam.automodpack_core.utils.WorkStatus;
 
 public final class ScreenManager {
 	private static final Logger LOGGER = LogManager.getLogger(ScreenManager.class);
+
+	private static final long CLIENT_TASK_REQUEUE_MILLIS = 1000;
 
 	private static volatile ScreenService instance = new ScreenService() {
 	};
@@ -171,6 +178,22 @@ public final class ScreenManager {
 	/** Runs a task on the client thread; headless adapters run it inline. */
 	public static void clientThread(Runnable task) {
 		instance.clientThread(task);
+	}
+
+	/**
+	 * Runs a task on the client thread and waits for its result. Minecraft drops every task queued there when the player
+	 * leaves a world, so the task is queued again until it has run once.
+	 */
+	public static <T> T callOnClientThread(Callable<T> task) throws InterruptedException, ExecutionException {
+		FutureTask<T> once = new FutureTask<>(task);
+		while (true) {
+			instance.clientThread(once);
+			try {
+				return once.get(CLIENT_TASK_REQUEUE_MILLIS, TimeUnit.MILLISECONDS);
+			} catch (TimeoutException queuedOrDropped) {
+				// Queueing a task that is still waiting, running or done changes nothing: it runs only once.
+			}
+		}
 	}
 
 	/** Runs a task off the player thread and answers with its handle; the headless adapter runs it inline. */

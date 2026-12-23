@@ -7,7 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 
 import org.apache.logging.log4j.LogManager;
@@ -17,6 +16,7 @@ import net.minecraft.client.Minecraft;
 
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ActivePacks;
 
 /**
@@ -100,15 +100,8 @@ public final class ClientShaderReload implements LiveReloader {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft == null) return false;
 		if (minecraft.isSameThread()) return invokeReloadLogging();
-		CompletableFuture<Boolean> done = new CompletableFuture<>();
 		try {
-			minecraft.execute(() -> done.complete(invokeReloadLogging()));
-		} catch (RuntimeException e) {
-			LOGGER.warn("Could not schedule Iris/Oculus shader reload", e);
-			return false;
-		}
-		try {
-			return Boolean.TRUE.equals(done.get());
+			return ScreenManager.callOnClientThread(this::invokeReloadLogging);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return false;

@@ -31,6 +31,7 @@ import pl.skidam.automodpack.mixin.core.MinecraftFontAccessor;
 
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ActivePacks;
 
@@ -167,21 +168,9 @@ public final class ClientOptionsReload implements LiveReloader {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft == null) return false;
 		if (minecraft.isSameThread()) return reloadNow(minecraft, reloadOptions, forceResourceReload, false).reloaded();
-		CompletableFuture<ReloadResult> reloaded = new CompletableFuture<>();
 		try {
-			minecraft.execute(() -> {
-				try {
-					reloaded.complete(reloadNow(minecraft, reloadOptions, forceResourceReload, true));
-				} catch (Throwable e) {
-					reloaded.completeExceptionally(e);
-				}
-			});
-		} catch (RuntimeException e) {
-			LOGGER.warn("Could not schedule Minecraft options/resource reload", e);
-			return false;
-		}
-		try {
-			ReloadResult result = reloaded.get();
+			ReloadResult result = ScreenManager
+					.callOnClientThread(() -> reloadNow(minecraft, reloadOptions, forceResourceReload, true));
 			if (result.resourceReload() != null) {
 				result.resourceReload().get();
 			}

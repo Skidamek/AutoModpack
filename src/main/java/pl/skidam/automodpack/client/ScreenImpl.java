@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -48,6 +49,7 @@ import pl.skidam.automodpack_core.screen.TransientAttention;
 
 public class ScreenImpl implements ScreenService {
 	private static final Logger LOGGER = LogManager.getLogger(ScreenImpl.class);
+	private static final long WORLD_POLL_MILLIS = 50;
 	private static Screen interactiveParent;
 	private static Screen connectingScreen;
 	// A Preparing/Download screen owns the player's attention from the moment one is asked for until a real screen shows again; the loading transition delays that swap, so this flag and not the live screen says when a flow is transient.
@@ -139,7 +141,10 @@ public class ScreenImpl implements ScreenService {
 		Objects.requireNonNull(prompt, "prompt");
 		ATTENTION.commitSuccessor();
 		CompletableFuture<String> answered = new CompletableFuture<>();
+		if (Minecraft.getInstance().level != null) closeWithTheWorld(answered, prompt.closeAnswer());
 		executeOnClient(() -> {
+			// Its world closed first: the close answer already went out, and nobody waits for this prompt.
+			if (answered.isDone()) return;
 			Screen rawCurrent = getScreen();
 			Screen parent = switch (prompt.returnTarget()) {
 				case MULTIPLAYER -> multiplayerScreen();
@@ -153,6 +158,18 @@ public class ScreenImpl implements ScreenService {
 			setScreen(MessageScreen.forPrompt(prompt, onAnswer));
 		});
 		return answered;
+	}
+
+	/**
+	 * Leaving a world takes its prompt off the display unanswered, so whoever waits for it gets the close answer.
+	 * Minecraft may drop the answering task too as it leaves, so it is queued again until one has run.
+	 */
+	private static void closeWithTheWorld(CompletableFuture<String> answered, String closeAnswer) {
+		CompletableFuture.delayedExecutor(WORLD_POLL_MILLIS, TimeUnit.MILLISECONDS).execute(() -> {
+			if (answered.isDone()) return;
+			if (Minecraft.getInstance().level == null) executeOnClient(() -> answered.complete(closeAnswer));
+			closeWithTheWorld(answered, closeAnswer);
+		});
 	}
 
 	@Override

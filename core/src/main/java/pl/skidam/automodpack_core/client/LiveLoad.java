@@ -244,9 +244,8 @@ final class LiveLoad {
 			String answer = answered.get();
 			if (!Prompts.HOTWIRE_ACCEPT.equals(answer)) return false;
 			prompt.accept().run();
-			CompletableFuture<Void> applied = new CompletableFuture<>();
-			ScreenManager.clientThread(() -> applied.complete(null));
-			applied.get();
+			// Hotwire takes the answer on the game thread, so an empty task behind it marks when it has.
+			ScreenManager.callOnClientThread(() -> null);
 			return true;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
