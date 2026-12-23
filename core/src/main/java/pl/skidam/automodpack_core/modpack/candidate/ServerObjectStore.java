@@ -40,6 +40,7 @@ public final class ServerObjectStore {
 
 	/** Copies one source file through the full publish discipline; never links the target to a source inode callers may still edit. */
 	public Path promoteCopy(Path source, String sha1) throws IOException {
+		FileTrees.createManagedDirectory(stagingDirectory, "staging directory");
 		Path staged = Files.createTempFile(stagingDirectory, ".staged-", null);
 		StagedObject object = new StagedObject(sha1, Files.size(source), staged);
 		try {

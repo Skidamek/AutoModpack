@@ -473,6 +473,7 @@ public class ModpackExecutor {
 			String inlineNotes) throws Exception {
 		GenerationStore.Publication publication = null;
 		CandidateState committedState = null;
+		dropStagingLeftovers();
 		try {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
 			boolean first = expectedGuardToken != null && expectedGuardToken.startsWith(FIRST_VERSION);
@@ -518,6 +519,19 @@ public class ModpackExecutor {
 					List.of("Publication committed, but candidate staging cleanup was incomplete"),
 					publication.hostingPaths());
 		}
+	}
+
+	/** A publish that was killed leaves its staged copies behind. This one holds the publication lock, so none are in use. */
+	private void dropStagingLeftovers() {
+		try {
+			FileTrees.delete(stagingDirectory());
+		} catch (IOException e) {
+			LOGGER.warn("Could not delete the staged files an interrupted publish left in {}", stagingDirectory(), e);
+		}
+	}
+
+	private Path stagingDirectory() {
+		return generationRoot.resolve(SERVER_STAGING_DIR.getFileName());
 	}
 
 	public LoadResult loadLast() {
@@ -607,9 +621,8 @@ public class ModpackExecutor {
 				modpackId, serverConfig.modpack.name, environment.modVersion(),
 				advertiseVersions ? environment.loader() : null, advertiseVersions ? environment.loaderVersion() : null,
 				advertiseVersions ? environment.mcVersion() : null, serverRoot, groupRoot, serverConfig.modpack,
-				generationRoot.resolve(SERVER_STAGING_DIR.getFileName()), creationExecutor,
-				generationStore.objectRoot(), fileCache, Identity.of(dataLayout.root()).mods, materializeMissingObjects,
-				ownedElsewhere.read());
+				stagingDirectory(), creationExecutor, generationStore.objectRoot(), fileCache,
+				Identity.of(dataLayout.root()).mods, materializeMissingObjects, ownedElsewhere.read());
 		ModpackCandidate candidate = candidateScan.scan(request);
 		for (var entry : candidate.manifest().groups().entrySet()) {
 			if (entry.getValue().files().isEmpty()) {

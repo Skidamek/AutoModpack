@@ -100,7 +100,12 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 						Files.exists(
 								generationRoot.resolve(StoragePaths.SERVER_PROJECTION_FILE.getFileName().toString())));
 				Files.writeString(notes, "pending", StandardCharsets.UTF_8);
+				Path killedPublish = generationRoot.resolve(StoragePaths.SERVER_STAGING_DIR.getFileName().toString())
+						.resolve("snapshot-1.jar");
+				Files.createDirectories(killedPublish.getParent());
+				Files.writeString(killedPublish, "half a jar");
 				assertInstanceOf(ModpackExecutor.NoChanges.class, executor.publish());
+				assertTrue(Files.notExists(killedPublish), "a killed publish leaves nothing behind for good");
 				Files.writeString(source, "two", StandardCharsets.UTF_8);
 				ModpackExecutor.Rejected mismatch = assertInstanceOf(
 						ModpackExecutor.Rejected.class, executor.publishIfContent(ready.state().guardToken(), null));
