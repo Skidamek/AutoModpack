@@ -584,6 +584,7 @@
   "automodpack.firstConnect.groupsSummary": "%s/%s optional groups selected. Use Customize to change.",
   "automodpack.stateHistory.shortDescription": "Click the selected point to see its files.",
   "automodpack.management.trustPack": "Trust modpack",
+  "automodpack.management.trustConfirm": "Click to confirm",
   "automodpack.management.untrustPack": "Untrust modpack",
   "automodpack.management.untrustPackTooltip": "Ask for confirmation again before applying updates with mods not on Modrinth or CurseForge.",
   "automodpack.stateHistory.badgeFilesGone": "Files gone",

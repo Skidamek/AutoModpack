@@ -3,7 +3,6 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Stream;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -34,6 +33,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	/** The card is the dialog's title block, so the actions sit one dialog gap under it. */
 	private static final int CARD_GAP = 16;
 	private static final String GROUPS_KEY = "automodpack.management.groups";
+	private static final String TRUST_KEY = "automodpack.management.trustPack";
 
 	private final Screen parent;
 	private final InstalledModpackController controller;
@@ -53,6 +53,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private VersionedIconButton musicButton;
 	private final WaitingMusicPlayer music;
 	private boolean launchWrites;
+	private boolean trustArmed;
 
 	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack,
 			PackWorkspace.PackFacts facts) {
@@ -71,42 +72,27 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		actionButtons.clear();
 		buildHeaderLines();
 
-		// Rows by intent, the same grid for every pack: look around, keep the pack healthy, then the ways out with
-		// Remove last. What this pack cannot do yet stays in place, disabled.
 		boolean active = pack.active();
-		boolean installed = !pack.pending();
 		String primaryKey = active ? "automodpack.management.update" : "automodpack.management.activate";
 		if (pack.pending()) primaryKey = "automodpack.management.finishInstall";
-		Action primary = new Action(primaryKey, this::primaryAction);
-		List<Action> browse = List.of(
-				new Action("automodpack.management.packFiles", this::openFiles),
-				new Action("automodpack.management.history", this::openHistory, null, installed),
-				new Action(GROUPS_KEY, this::openGroups, null, installed));
-		List<Action> maintain = List.of(
-				primary, new Action("automodpack.management.repair", this::repair, null, active),
-				launchWrites
-						? new Action(
-								"automodpack.management.untrustPack", this::toggleTrust,
-								VersionedText.text("automodpack.management.untrustPackTooltip"), installed)
-						: new Action(
-								"automodpack.management.trustPack", this::toggleTrust,
-								PackConfirmCopy.launchWritesTooltip(), installed));
-		List<Action> leave = List.of(
-				pack.detached()
-						? new Action(
-								"automodpack.management.resumeSyncing", this::resumeSyncing,
-								VersionedText.text("automodpack.management.resumeSyncingTooltip"), active)
-						: new Action(
-								"automodpack.management.stopSyncing", this::stopSyncing,
-								VersionedText.text("automodpack.management.stopSyncingTooltip"), active),
-				new Action(
-						"automodpack.management.deactivate", this::deactivate,
-						VersionedText.text("automodpack.management.deactivateTooltip"), active),
-				new Action(
-						"automodpack.management.remove", this::remove,
-						VersionedText.text("automodpack.management.removeTooltip"), true));
+		boolean replaces = !active && !pack.pending() && !facts.activePackName().isEmpty();
+		Action primary = new Action(
+				primaryKey, this::primaryAction,
+				replaces ? VersionedText.text("automodpack.stateHistory.restorePackOff", facts.activePackName()) : null,
+				true);
+		Action files = new Action("automodpack.management.packFiles", this::openFiles);
+		Action remove = new Action(
+				"automodpack.management.remove", this::remove,
+				VersionedText.text("automodpack.management.removeTooltip"), true);
+		// The active pack and an installed one share a grid. What only the active pack can do fills the last row, disabled
+		// for the other. A pack that is not installed yet gets just what it can do.
+		List<List<Action>> rows = pack.pending() ? List.of(List.of(primary, files, remove))
+				: List.of(
+						List.of(primary, trustAction(), new Action(GROUPS_KEY, this::openGroups)),
+						List.of(files, new Action("automodpack.management.history", this::openHistory), remove),
+						activeOnlyActions(active));
 
-		ActionRow[] grid = {intentRow(browse, primary), intentRow(maintain, primary), intentRow(leave, primary)};
+		ActionRow[] grid = rows.stream().map(row -> intentRow(row, primary)).toArray(ActionRow[]::new);
 		ActionRow footer = actionRow(
 				ActionAreaLayout.RowKind.FOOTER,
 				secondaryAction(VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent)));
@@ -117,7 +103,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		statusY = dialog.stackTop();
 		int gridTop = cardTop + CARD_HEIGHT + CARD_GAP;
 		actionButtons.addAll(addActionAreaAt(gridTop, grid));
-		actions = Stream.of(browse, maintain, leave).flatMap(List::stream).toList();
+		actions = rows.stream().flatMap(List::stream).toList();
 		for (int index = 0; index < actions.size(); index++) {
 			Component tooltip = actions.get(index).tooltip();
 			if (tooltip != null) setTooltip(actionButtons.get(index), tooltip);
@@ -137,21 +123,58 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		refreshFacts();
 	}
 
+	private Action trustAction() {
+		if (launchWrites) {
+			return new Action(
+					"automodpack.management.untrustPack", this::toggleTrust,
+					VersionedText.text("automodpack.management.untrustPackTooltip"), true);
+		}
+		return new Action(TRUST_KEY, this::toggleTrust, PackConfirmCopy.launchWritesTooltip(), true);
+	}
+
+	private List<Action> activeOnlyActions(boolean active) {
+		Action sync = pack.detached()
+				? new Action(
+						"automodpack.management.resumeSyncing", this::resumeSyncing,
+						VersionedText.text("automodpack.management.resumeSyncingTooltip"), active)
+				: new Action(
+						"automodpack.management.stopSyncing", this::stopSyncing,
+						VersionedText.text("automodpack.management.stopSyncingTooltip"), active);
+		return List.of(
+				new Action("automodpack.management.repair", this::repair, null, active), sync,
+				new Action(
+						"automodpack.management.deactivate", this::deactivate,
+						VersionedText.text("automodpack.management.deactivateTooltip"), active));
+	}
+
 	private ActionRow intentRow(List<Action> actions, Action primary) {
 		List<ActionDefinition> row = new ArrayList<>(actions.size());
 		for (Action action : actions) {
 			MutableComponent message = VersionedText.text(action.labelKey());
-			Button.OnPress press = button -> action.action().run();
+			Button.OnPress press = button -> {
+				// Any other button takes the half-given trust back.
+				if (!action.labelKey().equals(TRUST_KEY)) trustArmed = false;
+				updateActions();
+				action.action().run();
+			};
 			row.add(action == primary ? primaryAction(message, press) : optionalAction(message, press));
 		}
 		return actionRow(ActionAreaLayout.RowKind.AUXILIARY, row.toArray(ActionDefinition[]::new));
 	}
 
+	/** Trusting skips later warnings, so it takes a second click; taking trust back does not. */
 	private void toggleTrust() {
 		if (isBusy()) return;
+		if (!launchWrites && !trustArmed) {
+			trustArmed = true;
+			updateActions();
+			return;
+		}
+		trustArmed = false;
 		launchWrites = !launchWrites;
 		facts = new PackWorkspace.PackFacts(
-				launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin(), facts.newGroups());
+				launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin(), facts.newGroups(),
+				facts.activePackName());
 		controller.workspace().setLaunchWritesUnverified(pack, launchWrites);
 		rebuild();
 	}
@@ -275,11 +298,17 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			button.active = !isBusyVisible() && actions.get(index).available() && (!primary
 					|| !pack.active() && !pack.pending() || pack.connectionAvailable() && (!upToDate || pending));
 			if (actions.get(index).labelKey().equals(GROUPS_KEY)) button.setMessage(groupsLabel());
+			if (actions.get(index).labelKey().equals(TRUST_KEY)) button.setMessage(trustLabel());
 		}
 		if (primaryButton == null || !pack.active()) return;
 		primaryButton.setMessage(
 				VersionedText.text(
 						upToDate && !pending ? "automodpack.management.upToDate" : "automodpack.management.update"));
+	}
+
+	private MutableComponent trustLabel() {
+		if (!trustArmed) return VersionedText.text(TRUST_KEY);
+		return VersionedText.text("automodpack.management.trustConfirm").withStyle(ChatFormatting.YELLOW);
 	}
 
 	/** The groups button carries the mark until the player has looked at every new group. */

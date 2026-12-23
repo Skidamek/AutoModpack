@@ -581,6 +581,7 @@
   "automodpack.firstConnect.groupsSummary": "선택 그룹 %s/%s개 선택됨. 사용자 지정에서 변경할 수 있습니다.",
   "automodpack.stateHistory.shortDescription": "선택한 지점을 클릭하면 파일을 볼 수 있습니다.",
   "automodpack.management.trustPack": "모드팩 신뢰",
+  "automodpack.management.trustConfirm": "클릭하여 확인",
   "automodpack.management.untrustPack": "신뢰 해제",
   "automodpack.management.untrustPackTooltip": "Modrinth나 CurseForge에 없는 모드가 포함된 업데이트 전에 다시 확인을 요청합니다.",
   "automodpack.stateHistory.badgeFilesGone": "파일 없음",

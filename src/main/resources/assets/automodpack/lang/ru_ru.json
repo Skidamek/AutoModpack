@@ -641,6 +641,7 @@
   "automodpack.firstConnect.groupsSummary": "Выбрано %s/%s дополнительных групп. Измените через «Настроить».",
   "automodpack.stateHistory.shortDescription": "Нажмите на выбранную точку, чтобы увидеть её файлы.",
   "automodpack.management.trustPack": "Доверять модпаку",
+  "automodpack.management.trustConfirm": "Подтвердить",
   "automodpack.management.untrustPack": "Отозвать доверие",
   "automodpack.management.untrustPackTooltip": "Снова запрашивать подтверждение перед установкой обновлений с модами не из Modrinth или CurseForge.",
   "automodpack.stateHistory.badgeFilesGone": "Файлы утеряны",

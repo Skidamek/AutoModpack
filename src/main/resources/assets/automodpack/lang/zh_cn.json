@@ -581,6 +581,7 @@
   "automodpack.firstConnect.groupsSummary": "已选择 %s/%s 个可选分组。点击“自定义”进行更改。",
   "automodpack.stateHistory.shortDescription": "点击选中的时间点可查看其文件。",
   "automodpack.management.trustPack": "信任整合包",
+  "automodpack.management.trustConfirm": "点击确认",
   "automodpack.management.untrustPack": "取消信任",
   "automodpack.management.untrustPackTooltip": "在应用包含未在 Modrinth 或 CurseForge 上找到的模组的更新前再次请求确认。",
   "automodpack.stateHistory.badgeFilesGone": "文件已丢失",

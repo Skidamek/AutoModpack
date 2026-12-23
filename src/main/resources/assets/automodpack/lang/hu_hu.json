@@ -581,6 +581,7 @@
   "automodpack.firstConnect.groupsSummary": "%s/%s opcionális csoport kiválasztva. A Testreszabás gombbal módosítható.",
   "automodpack.stateHistory.shortDescription": "Kattints a kijelölt pontra a fájljaihoz.",
   "automodpack.management.trustPack": "Modpack megbízható",
+  "automodpack.management.trustConfirm": "Kattints újra",
   "automodpack.management.untrustPack": "Bizalom visszavonása",
   "automodpack.management.untrustPackTooltip": "Kérjen újra megerősítést a Modrinthon vagy CurseForge-on nem szereplő modokat tartalmazó frissítések előtt.",
   "automodpack.stateHistory.badgeFilesGone": "Fájlok hiányoznak",

@@ -581,6 +581,7 @@
   "automodpack.firstConnect.groupsSummary": "%s/%s optshunal groupz pickd. Hit Customiez to chang.",
   "automodpack.stateHistory.shortDescription": "click da picked point 2 c filez.",
   "automodpack.management.trustPack": "Trust modpak",
+  "automodpack.management.trustConfirm": "click 2 b sure",
   "automodpack.management.untrustPack": "Untrust modpak",
   "automodpack.management.untrustPackTooltip": "Ask again befor applyin updats wif modz not on Modrinth or CurseForge.",
   "automodpack.stateHistory.badgeFilesGone": "files gone",

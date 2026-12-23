@@ -581,6 +581,7 @@
   "automodpack.firstConnect.groupsSummary": "已選擇 %s/%s 個可選分組。點擊「自訂」進行更改。",
   "automodpack.stateHistory.shortDescription": "點擊選取的時間點可查看其檔案。",
   "automodpack.management.trustPack": "信任模組包",
+  "automodpack.management.trustConfirm": "點擊確認",
   "automodpack.management.untrustPack": "取消信任",
   "automodpack.management.untrustPackTooltip": "在套用包含未在 Modrinth 或 CurseForge 上找到的模組的更新前再次要求確認。",
   "automodpack.stateHistory.badgeFilesGone": "檔案已遺失",

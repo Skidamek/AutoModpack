@@ -17,7 +17,7 @@ from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
 from ..hmc import offline_identity
 from . import rcon_generate, scenario, wait_for_tls_fingerprint
-from .characterize import _clean_up, _object_rel, _open_clean_up
+from .characterize import _clean_up, _object_rel, _open_clean_up, _write_install_bootstrap
 from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
 from .offline import _click_first, create_singleplayer_world, host_content_token, open_server_screen, publish_from_screen, run_command, wait_until_in_world
 
@@ -567,6 +567,8 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "pack-confirm-update-unverified")
             _back_to(bridge, "ModpackSettingsScreen")
             bridge.click(Selector(role="button", key="automodpack.management.trustPack", enabled=True), timeout=15.0)
+            _shoot(bridge, "modpack-settings-trust-confirm")
+            bridge.click(Selector(role="button", key="automodpack.management.trustConfirm", enabled=True), timeout=15.0)
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.management.untrustPack")) or None, timeout=15.0, desc="pack trusted")
             _shoot(bridge, "modpack-settings-trusted")
             bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
@@ -718,6 +720,24 @@ def atlas_launch_update(case: TestCase) -> None:
             bridge.click(groups, timeout=15.0)
             bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
             assert not zoom_is_new(bridge.gui()), "a group the player has looked at stays seen"
+            atlas.collect(client.game_dir, case.target.id)
+            client.stop(force=False)
+
+        with case.step("capture a pack whose install could not finish at launch"):
+            jar = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "custom-pack-mod-01.jar"
+            _unverified_jar(jar, "waiting")
+            rcon_generate(case)
+            client = case.client("waiting")
+            _write_install_bootstrap(case, client)
+            sha1 = hashlib.sha1(jar.read_bytes()).hexdigest()
+            (case.server.server_dir / "automodpack" / "server" / "data" / "objects" / sha1[:2] / sha1[2:]).unlink()
+            jar.unlink()
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            _open_settings(bridge)
+            shown = [key for key in ("finishInstall", "packFiles", "remove", "history", "groups", "trustPack", "repair", "stopSyncing", "deactivate") if select_elements(bridge.gui(), Selector(role="button", key=f"automodpack.management.{key}"))]
+            assert shown == ["finishInstall", "packFiles", "remove"], shown
+            _shoot(bridge, "modpack-settings-waiting")
             client.stop(force=False)
     finally:
         if client is not None:

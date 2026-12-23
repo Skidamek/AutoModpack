@@ -104,7 +104,9 @@ public final class PackWorkspace {
 			boolean pendingGroupChanges,
 			SelectionIntent savedSelection,
 			String origin,
-			Set<String> newGroups) {}
+			Set<String> newGroups,
+			/** The pack that activating this one replaces, or empty. */
+			String activePackName) {}
 
 	/** What the player shares with joiners: the active pack, or with an empty id the pack made from this instance. */
 	public record SharingState(String modpackId, String name, boolean shared) {}
@@ -204,7 +206,17 @@ public final class PackWorkspace {
 	public PackFacts packFacts(InstalledPacks.Pack pack) {
 		return new PackFacts(
 				launchWritesUnverified(pack), pack.active() && pendingGroupChanges(pack),
-				savedSelection(pack.modpackId()), originFor(pack.modpackId()), unseenGroups(pack));
+				savedSelection(pack.modpackId()), originFor(pack.modpackId()), unseenGroups(pack),
+				pack.active() ? "" : activePackName());
+	}
+
+	private String activePackName() {
+		try {
+			return sharingState().name();
+		} catch (IOException e) {
+			recordDiscoveryFailure(e);
+			return "";
+		}
 	}
 
 	/** Only groups the player can still find and choose in this pack; a removed one would stay news forever. */

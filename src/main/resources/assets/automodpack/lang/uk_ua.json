@@ -641,6 +641,7 @@
   "automodpack.firstConnect.groupsSummary": "Обрано %s/%s додаткових груп. Змініть через «Налаштувати».",
   "automodpack.stateHistory.shortDescription": "Натисніть на вибрану точку, щоб побачити її файли.",
   "automodpack.management.trustPack": "Довіряти модпаку",
+  "automodpack.management.trustConfirm": "Підтвердити",
   "automodpack.management.untrustPack": "Відкликати довіру",
   "automodpack.management.untrustPackTooltip": "Знову запитувати підтвердження перед оновленнями з модами не з Modrinth чи CurseForge.",
   "automodpack.stateHistory.badgeFilesGone": "Файли втрачено",

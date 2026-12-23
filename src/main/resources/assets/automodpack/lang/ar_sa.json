@@ -581,6 +581,7 @@
   "automodpack.firstConnect.groupsSummary": "حُددت %s/%s من المجموعات الاختيارية. استخدم التخصيص للتغيير.",
   "automodpack.stateHistory.shortDescription": "انقر على النقطة المحددة لرؤية ملفاتها.",
   "automodpack.management.trustPack": "الثقة بحزمة التعديلات",
+  "automodpack.management.trustConfirm": "انقر للتأكيد",
   "automodpack.management.untrustPack": "إلغاء الثقة بحزمة التعديلات",
   "automodpack.management.untrustPackTooltip": "طلب التأكيد مرة أخرى قبل تطبيق تحديثات تحتوي على تعديلات غير موجودة في Modrinth أو CurseForge.",
   "automodpack.stateHistory.badgeFilesGone": "الملفات مفقودة",

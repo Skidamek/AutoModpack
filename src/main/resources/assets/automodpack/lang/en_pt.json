@@ -581,6 +581,7 @@
   "automodpack.firstConnect.groupsSummary": "%s/%s optional crates picked. Use Customize to swap 'em.",
   "automodpack.stateHistory.shortDescription": "Click the picked mark to see its files.",
   "automodpack.management.trustPack": "Trust modpack",
+  "automodpack.management.trustConfirm": "Click to swear it",
   "automodpack.management.untrustPack": "Distrust modpack",
   "automodpack.management.untrustPackTooltip": "Ask fer yer nod again afore hoistin' updates with cargo not on Modrinth or CurseForge.",
   "automodpack.stateHistory.badgeFilesGone": "Files gone",

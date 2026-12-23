@@ -641,6 +641,7 @@
   "automodpack.firstConnect.groupsSummary": "Wybrano %s/%s ôpcyjōnalnych grup. Użyj Dostosuj, coby zmiynić.",
   "automodpack.stateHistory.shortDescription": "Kliknij ôbrany pōnkt, coby ôbejzdrzeć jego zbiory.",
   "automodpack.management.trustPack": "Zaufej modpakowi",
+  "automodpack.management.trustConfirm": "Potwiyrdź",
   "automodpack.management.untrustPack": "Cōfnij zaufanie",
   "automodpack.management.untrustPackTooltip": "Zŏs pytej ô potwierdzynie przed aktualizacyjami z modami spoza Modrinth i CurseForge.",
   "automodpack.stateHistory.badgeFilesGone": "Brak plikōw",
