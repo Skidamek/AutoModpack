@@ -43,6 +43,17 @@ public class MergeReceipt {
 		return paths;
 	}
 
+	/** Refuses stored receipts of any pack that are missing, which only a damaged file has. */
+	public static Map<String, Map<String, MergeReceipt>> requireComplete(
+			Map<String, Map<String, MergeReceipt>> receipts) {
+		for (var pack : receipts.entrySet()) {
+			if (pack.getValue() == null || pack.getValue().containsValue(null)) {
+				throw new IllegalArgumentException("Merges of " + pack.getKey() + " are incomplete");
+			}
+		}
+		return receipts;
+	}
+
 	/** What is left once nothing of the pack is in the file: only what the player turned down. */
 	MergeReceipt declined() {
 		MergeReceipt left = new MergeReceipt();
@@ -51,6 +62,38 @@ public class MergeReceipt {
 		left.declinedSettings.putAll(declinedSettings);
 		left.declinedItems.putAll(declinedItems);
 		return left;
+	}
+
+	/** The part that describes the file, without what the player turned down. */
+	public MergeReceipt inFile() {
+		MergeReceipt file = new MergeReceipt();
+		file.format = format;
+		file.createdFile = createdFile;
+		file.settings.putAll(settings);
+		file.lists.putAll(lists);
+		file.objects.addAll(objects);
+		return file;
+	}
+
+	/**
+	 * The receipt for a file that went back to what {@code file} describes while the player still turns down what
+	 * {@code now} says, except what is in the file again. Either may be null.
+	 */
+	public static MergeReceipt returned(MergeReceipt file, MergeReceipt now) {
+		MergeReceipt back = file == null ? new MergeReceipt() : file.inFile();
+		if (now == null || back.format != null && back.format != now.format) return back;
+		back.format = now.format;
+		for (var setting : now.declinedSettings.entrySet()) {
+			if (!back.settings.containsKey(setting.getKey())) {
+				back.declinedSettings.put(setting.getKey(), setting.getValue());
+			}
+		}
+		for (var list : now.declinedItems.entrySet()) {
+			Set<String> items = new LinkedHashSet<>(list.getValue());
+			if (back.lists.containsKey(list.getKey())) items.removeAll(back.lists.get(list.getKey()).items.keySet());
+			if (!items.isEmpty()) back.declinedItems.put(list.getKey(), items);
+		}
+		return back;
 	}
 
 	@Override

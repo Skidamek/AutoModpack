@@ -30,6 +30,7 @@ import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -78,7 +79,8 @@ public final class ClientStateJournal {
 	 * One state of the instance. {@code modsFolder} says the tree holds every mod in the mods folder; older versions
 	 * recorded only the ones a pack touched. {@code replaced} is what the player had at each path this snapshot's pack
 	 * layer holds, from the snapshots before it that are forgotten now, and null when none are: removing the pack gives
-	 * those files back, so forgetting history must not forget them.
+	 * those files back, so forgetting history must not forget them. {@code merges} is what the packs had merged into the
+	 * config files of this tree, per pack and path: going back to those files goes back to knowing what is in them.
 	 */
 	public record Snapshot(
 			long seq,
@@ -88,10 +90,11 @@ public final class ClientStateJournal {
 			Instant createdAt,
 			InstanceTree tree,
 			boolean modsFolder,
-			List<TrackedFile> replaced) {
+			List<TrackedFile> replaced,
+			Map<String, Map<String, MergeReceipt>> merges) {
 		public Snapshot(long seq, Kind kind, String modpackId, String transactionId, Instant createdAt,
 				InstanceTree tree) {
-			this(seq, kind, modpackId, transactionId, createdAt, tree, true, null);
+			this(seq, kind, modpackId, transactionId, createdAt, tree, true, null, Map.of());
 		}
 
 		public Snapshot {
@@ -104,10 +107,12 @@ public final class ClientStateJournal {
 			createdAt = Objects.requireNonNull(createdAt, "createdAt");
 			Objects.requireNonNull(tree, "tree");
 			replaced = replaced == null ? null : List.copyOf(replaced);
+			MergeReceipt.requireComplete(merges);
 		}
 
 		Snapshot replacing(Collection<TrackedFile> files) {
-			return new Snapshot(seq, kind, modpackId, transactionId, createdAt, tree, modsFolder, List.copyOf(files));
+			return new Snapshot(
+					seq, kind, modpackId, transactionId, createdAt, tree, modsFolder, List.copyOf(files), merges);
 		}
 
 		/** The tree hash this snapshot records: the hash of the tree itself, proven when the line is folded. */
@@ -242,13 +247,18 @@ public final class ClientStateJournal {
 							fields.tree, fields.delta ? previous.tree().files() : List.of(),
 							fields.delta ? fields.removed : List.of(), fields.treeSha1, proven),
 					fields.modsFolder,
-					fields.replaced == null ? null : fields.replaced.stream().map(InstanceTree::tracked).toList());
+					fields.replaced == null ? null : fields.replaced.stream().map(InstanceTree::tracked).toList(),
+					fields.merges != null ? fields.merges : mergesBefore());
 			if (!proven) {
 				if (PROVEN.size() >= MAX_PROVEN) PROVEN.clear();
 				PROVEN.add(proof);
 			}
 			previous = snapshot;
 			return snapshot;
+		}
+
+		private Map<String, Map<String, MergeReceipt>> mergesBefore() {
+			return previous == null ? Map.of() : previous.merges();
 		}
 
 		private static Kind kind(String name) {
@@ -279,6 +289,7 @@ public final class ClientStateJournal {
 		fields.createdAt = entry.createdAt().toString();
 		fields.modsFolder = entry.modsFolder();
 		if (entry.replaced() != null) fields.replaced = entry.replaced().stream().map(InstanceTree::fields).toList();
+		if (!entry.merges().equals(parent == null ? Map.of() : parent.merges())) fields.merges = entry.merges();
 		if (parent == null) {
 			fields.tree = entry.tree().toFields();
 			return fields;
@@ -420,7 +431,7 @@ public final class ClientStateJournal {
 				InstanceTree tree = InstanceTree.readRc7(storage, fields.treeSha1);
 				snapshot = new Snapshot(
 						fields.seq, Fold.kind(fields.kind), fields.modpackId, fields.transactionId,
-						Fold.instant(fields.createdAt), tree, false, null);
+						Fold.instant(fields.createdAt), tree, false, null, Map.of());
 			} catch (InstanceTree.UnusableTreeException | IllegalArgumentException e) {
 				unusable.add(fields.seq + " (" + e.getMessage() + ")");
 				return;
@@ -625,8 +636,17 @@ public final class ClientStateJournal {
 
 	public synchronized Snapshot append(InstanceTree tree, Kind kind, String modpackId, String transactionId)
 			throws IOException {
+		return append(tree, Map.of(), kind, modpackId, transactionId);
+	}
+
+	synchronized Snapshot append(
+			InstanceTree tree,
+			Map<String, Map<String, MergeReceipt>> merges,
+			Kind kind,
+			String modpackId,
+			String transactionId) throws IOException {
 		long seq = entries.isEmpty() ? 1 : head().seq() + 1;
-		return append(new Snapshot(seq, kind, modpackId, transactionId, Instant.now(), tree));
+		return append(new Snapshot(seq, kind, modpackId, transactionId, Instant.now(), tree, true, null, merges));
 	}
 
 	synchronized Snapshot append(Snapshot entry) throws IOException {

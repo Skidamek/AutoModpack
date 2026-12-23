@@ -884,6 +884,21 @@ class StateJournalTest {
 	}
 
 	@Test
+	void aLineWithoutTheMergesItNamesIsCorrupt() throws Exception {
+		ClientStorage storage = storage();
+		ClientStateJournal journal = ClientStateJournal.open(storage);
+		for (int i = 1; i <= 2; i++) {
+			TrackedFile file = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-" + i), 9);
+			journal.append(InstanceTree.of(LiveIdentity.empty(), List.of(file)), Kind.LIVE, "", "txn-" + i);
+		}
+		Path journalFile = storage.stateHistoryJournalFile();
+		List<String> lines = Files.readAllLines(journalFile);
+		String damaged = lines.get(1).replaceFirst("\\{", "{\"merges\":{\"pack\":{\"options.txt\":null}},");
+		Files.writeString(journalFile, lines.get(0) + "\n" + damaged + "\n");
+		assertEquals(1, ClientStateJournal.open(storage).entries().size());
+	}
+
+	@Test
 	void aNewerTimelineSchemaFailsInPlaceAndRefusesWrites() throws Exception {
 		ClientStorage storage = storage();
 		TrackedFile file = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9);
@@ -1107,7 +1122,7 @@ class StateJournalTest {
 			migrated.add(
 					new Snapshot(
 							fields.seq, Kind.valueOf(fields.kind), fields.modpackId, fields.transactionId,
-							Instant.parse(fields.createdAt), tree, false, null));
+							Instant.parse(fields.createdAt), tree, false, null, Map.of()));
 		}
 		ClientStorage referenceStorage = TestDataRoot
 				.open(referenceRoot.resolve("game"), referenceRoot.resolve("data"));

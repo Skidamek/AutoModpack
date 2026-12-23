@@ -582,12 +582,8 @@ public final class ClientStateFiles {
 			for (ClientStorageJsons.OverlayRowFields row : pack.getValue()) row(row);
 		}
 		if (state.merges != null) {
-			for (var pack : state.merges.entrySet()) {
-				ModpackId.requireValid(pack.getKey());
-				if (pack.getValue() == null || pack.getValue().containsValue(null)) {
-					throw new IllegalArgumentException("Merges of " + pack.getKey() + " are incomplete");
-				}
-			}
+			for (String pack : state.merges.keySet()) ModpackId.requireValid(pack);
+			MergeReceipt.requireComplete(state.merges);
 		}
 		visit(state.visit);
 		return state;

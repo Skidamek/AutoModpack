@@ -2,8 +2,10 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -97,6 +99,78 @@ class MergedFileLifecycleTest {
 
 		sync(FOV);
 		assertEquals(own, read(OPTIONS), "the setting stays turned down");
+	}
+
+	// --- The timeline ---
+
+	@Test
+	void goingBackToBeforeThePackOnlySkipsPresetsThePlayerTurnedDown() throws Exception {
+		Merge presets = new Merge(OPTIONS, "fov:0.8\nguiScale:2\nresourcePacks:[\"...\",\"file/A.zip\"]\n", true);
+		sync(presets);
+		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.6"));
+		StateHistory.recordNow(storage);
+
+		restore(1);
+		assertEquals(OWN_OPTIONS, read(OPTIONS));
+		sync(presets);
+		assertEquals(
+				OWN_OPTIONS.replace("guiScale:3", "guiScale:2").replace("\"vanilla\"", "\"vanilla\",\"file/A.zip\""),
+				read(OPTIONS));
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_OPTIONS, read(OPTIONS));
+	}
+
+	@Test
+	void goingBackToWhenAPresetWasInTheFileTakesItUpAgain() throws Exception {
+		sync(FOV);
+		long untouched = ClientStateJournal.open(storage).head().seq();
+		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.6"));
+		StateHistory.recordNow(storage);
+
+		restore(untouched);
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(ModpackId.generate(), CONTROL));
+		sync(FOV);
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+	}
+
+	@Test
+	void goingBackToAPointWithThePackBringsBackWhatThePackPutThere() throws Exception {
+		sync(FOV);
+		long withPack = ClientStateJournal.open(storage).head().seq();
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		ClientStateJournal journal = ClientStateJournal.open(storage);
+		journal.replaceAll(journal.entries().stream().filter(entry -> entry.seq() >= withPack).toList());
+		restore(withPack);
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+
+		sync(FOV);
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_OPTIONS, read(OPTIONS), "the restored file must still know the player's own value");
+	}
+
+	@Test
+	void aDeletedFileBroughtBackFromTheTimelineStillKnowsThePlayersOwnValues() throws Exception {
+		sync(FOV);
+		long withPack = ClientStateJournal.open(storage).head().seq();
+		sync(FOV, CONTROL);
+		Files.delete(gameDir.resolve(OPTIONS));
+		sync(FOV, CONTROL);
+		assertEquals("fov:0.8\n", read(OPTIONS), "a deleted file starts over from the pack");
+		Files.delete(gameDir.resolve(OPTIONS));
+
+		StateHistory.restoreFile(storage, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_OPTIONS, read(OPTIONS));
+		assertEquals(OWN_FML, read(FML));
+	}
+
+	@Test
+	void aRefusedFileRestoreKeepsWhatIsKnownAboutTheFile() throws Exception {
+		sync(FOV);
+		assertThrows(IOException.class, () -> StateHistory.restoreFile(storage, 1, UpdatePlan.Root.GAME_DIR, OPTIONS));
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_OPTIONS, read(OPTIONS));
 	}
 
 	// --- Helpers ---

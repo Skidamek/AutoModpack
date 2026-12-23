@@ -171,6 +171,8 @@ public class ClientStorageJsons {
 		public boolean modsFolder = false;
 		/** On a line whose predecessors are forgotten, the player's files its pack layer replaced in them. */
 		public List<InstanceTreeFields.FileFields> replaced = null;
+		/** What the packs had merged into config files, per pack and path; null when it is the same as on the line before. */
+		public Map<String, Map<String, MergeReceipt>> merges = null;
 	}
 
 	public static class FileKeyFields {

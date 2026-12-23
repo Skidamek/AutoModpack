@@ -685,6 +685,10 @@ public final class UpdateCommit {
 			InstanceTree target = ClientStateJournal.open(storage)
 					.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			new ProjectionOwnership(storage).reconcileActiveClaim(target, true);
+			storage.stateFiles().mutate(state -> {
+				applyTransactionMergeReceipts(state, transaction);
+				return null;
+			});
 			return;
 		}
 		completeModpackState(transaction, resolved);

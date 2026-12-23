@@ -24,6 +24,8 @@ import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
+import pl.skidam.automodpack_core.config.merge.ConfigMerger;
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -380,7 +382,9 @@ public final class StateHistory {
 				: new ClientGenerationStore(storage).readActiveTargetState(active).orElse(null);
 		Map<String, Boolean> owned = new HashMap<>();
 		if (target != null && target.flatTarget().list != null) {
-			for (var item : target.flatTarget().list) owned.put(LogicalPath.normalize(item.file), item.editable);
+			for (var item : target.flatTarget().list) {
+				owned.put(LogicalPath.normalize(item.file), item.editable || item.merge);
+			}
 		}
 		for (String path : gameDirPaths) {
 			if (InstanceTree.isRunningModJar(storage.gamePath(path))) {
@@ -496,15 +500,17 @@ public final class StateHistory {
 			String modpackId,
 			String transactionId) throws IOException {
 		ClientStateJournal observed = ClientStateJournal.open(storage);
-		if (!observed.entries().isEmpty() && alreadyRecorded.test(observed.head().tree())) return;
+		Map<String, Map<String, MergeReceipt>> merges = mergedInFiles(storage);
+		Predicate<Snapshot> recorded = head -> head.merges().equals(merges) && alreadyRecorded.test(head.tree());
+		if (!observed.entries().isEmpty() && recorded.test(observed.head())) return;
 		acquireTreeBlobs(storage, live, storage.identity().files);
 		Set<String> hashes = new HashSet<>();
 		for (TrackedFile file : live.instanceFiles()) hashes.add(file.sha1());
 		ClientObjectStore.publishOwnership(storage, hashes);
 		ClientStorageMutation.run(storage, () -> {
 			ClientStateJournal journal = ClientStateJournal.open(storage);
-			if (!journal.entries().isEmpty() && alreadyRecorded.test(journal.head().tree())) return null;
-			journal.append(live, kind, modpackId, transactionId);
+			if (!journal.entries().isEmpty() && recorded.test(journal.head())) return null;
+			journal.append(live, merges, kind, modpackId, transactionId);
 			return null;
 		});
 	}
@@ -573,8 +579,14 @@ public final class StateHistory {
 				}
 			}
 		}
-		return UpdateTransaction.createTimelineRestore(plan, seq, target.sha1());
-
+		UpdateTransaction transaction = UpdateTransaction.createTimelineRestore(plan, seq, target.sha1());
+		Map<String, Map<String, MergeReceipt>> returned = returnedMerges(storage, snapshot, path -> true);
+		Map<String, Set<String>> replaced = new TreeMap<>();
+		for (var pack : storage.mergeReceipts().entrySet()) {
+			replaced.put(pack.getKey(), new TreeSet<>(pack.getValue().keySet()));
+		}
+		transaction.setMergeReceiptChanges(returned, replaced);
+		return transaction;
 	}
 
 	/** The bytes {@link #cleanUp} would free now. */
@@ -682,14 +694,75 @@ public final class StateHistory {
 			Set<Key> extra = Set.of(file.key());
 			String transactionId = "file-restore-" + seq;
 			snapshotIfDirty(storage, extra, Kind.LIVE, snapshot.modpackId(), transactionId);
+			String merged = LogicalPath.normalize(path);
+			Map<String, Map<String, MergeReceipt>> returned = returnedMerges(storage, snapshot, merged::equals);
 			copyWithoutOverwrite(
 					storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
 					cache, storage.playerRedirects());
+			restoreMergeReceipts(storage, returned, merged);
 			LiveReloaders.reloadSingle(
 					storage.gameDirectory(), LogicalPath.normalize(path), LiveReloader.ChangeKind.WRITTEN);
 			snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
 			return destination;
 		});
+	}
+
+	private static void restoreMergeReceipts(
+			ClientStorage storage,
+			Map<String, Map<String, MergeReceipt>> returned,
+			String path) throws IOException {
+		storage.stateFiles().mutate(state -> {
+			for (var pack : state.merges.values()) pack.remove(path);
+			for (var pack : returned.entrySet()) {
+				MergeReceipt receipt = pack.getValue().get(path);
+				if (receipt == null) continue;
+				state.merges.computeIfAbsent(pack.getKey(), ignored -> new TreeMap<>()).put(path, receipt);
+			}
+			return null;
+		});
+	}
+
+	/** What packs have merged into config files now. What the player turned down is about the pack, not about a file's bytes. */
+	private static Map<String, Map<String, MergeReceipt>> mergedInFiles(ClientStorage storage) throws IOException {
+		Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
+		for (var pack : storage.mergeReceipts().entrySet()) {
+			for (var file : pack.getValue().entrySet()) {
+				if (!file.getValue().isMerged()) continue;
+				merges.computeIfAbsent(pack.getKey(), ignored -> new TreeMap<>())
+						.put(file.getKey(), file.getValue().inFile());
+			}
+		}
+		return merges;
+	}
+
+	/**
+	 * The receipts that go with the config files of {@code snapshot}. The player keeps turning down what they turn down
+	 * now, like a whole editable file keeps their edit wherever they go on the timeline.
+	 */
+	private static Map<String, Map<String, MergeReceipt>> returnedMerges(
+			ClientStorage storage,
+			Snapshot snapshot,
+			Predicate<String> considered) throws IOException {
+		Map<String, Map<String, MergeReceipt>> now = storage.mergeReceipts();
+		Set<String> packs = new TreeSet<>(now.keySet());
+		packs.addAll(snapshot.merges().keySet());
+		Map<String, Map<String, MergeReceipt>> returned = new TreeMap<>();
+		for (String pack : packs) {
+			Map<String, MergeReceipt> before = snapshot.merges().getOrDefault(pack, Map.of());
+			Map<String, MergeReceipt> current = now.getOrDefault(pack, Map.of());
+			Set<String> paths = new TreeSet<>(before.keySet());
+			paths.addAll(current.keySet());
+			paths.removeIf(considered.negate());
+			for (String path : paths) {
+				MergeReceipt receipt = current.get(path);
+				Path live = storage.gamePath(path);
+				byte[] content = Files.isRegularFile(live, LinkOption.NOFOLLOW_LINKS) ? Files.readAllBytes(live) : null;
+				MergeReceipt declined = receipt == null ? null : ConfigMerger.revert(path, content, receipt).receipt();
+				MergeReceipt back = MergeReceipt.returned(before.get(path), declined);
+				if (!back.isEmpty()) returned.computeIfAbsent(pack, ignored -> new TreeMap<>()).put(path, back);
+			}
+		}
+		return returned;
 	}
 
 	public static Path saveFileCopy(ClientStorage storage, long seq, Root root, String path) throws IOException {
