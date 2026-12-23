@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
@@ -148,6 +149,69 @@ public final class ConfigMerger {
 					e.getMessage());
 			return new Merged(live, receipt.declined());
 		}
+	}
+
+	/**
+	 * Returns whether {@code live}, saved by a game that ran while the pack's settings in it changed, came from the file
+	 * as it was {@code written} rather than from the one the game had {@code launched} with. Each setting that differs
+	 * between the two votes, so one the player changed meanwhile does not decide it.
+	 */
+	public static boolean startedFromWritten(String path, byte[] live, MergeReceipt launched, MergeReceipt written) {
+		if (isBlank(live)) return false;
+		MergeReceipt before = launched == null ? new MergeReceipt() : launched;
+		MergeReceipt after = written == null ? new MergeReceipt() : written;
+		try {
+			MergeFormat.Opened opened = MergeFormat
+					.open(path, after.format == null ? before.format : after.format, List.of(live));
+			return new ConfigMerger(opened.format(), opened.documents().get(0), before, false).votesFor(after) > 0;
+		} catch (IOException unreadable) {
+			return false;
+		}
+	}
+
+	private int votesFor(MergeReceipt written) {
+		tree = doc.tree();
+		int votes = 0;
+		Set<String> settings = new HashSet<>(prior.settings.keySet());
+		settings.addAll(written.settings.keySet());
+		for (String key : settings) {
+			Setting old = prior.settings.get(key);
+			Setting now = written.settings.get(key);
+			boolean asLaunched = old == null ? holds(key, now.previous) : holdsApplied(key, old);
+			boolean asWritten = now == null ? holds(key, old.previous) : holdsApplied(key, now);
+			if (asLaunched != asWritten) votes += asWritten ? 1 : -1;
+		}
+		Set<String> lists = new HashSet<>(prior.lists.keySet());
+		lists.addAll(written.lists.keySet());
+		for (String key : lists) {
+			Set<String> old = ourItems(prior.lists.get(key));
+			Set<String> now = ourItems(written.lists.get(key));
+			List<Value> live = value(path(key)) instanceof Value.Arr list ? list.elements() : List.of();
+			Set<String> items = new HashSet<>(old);
+			items.addAll(now);
+			for (String item : items) {
+				if (old.contains(item) == now.contains(item)) continue;
+				Value value = format.items().read(item);
+				boolean present = live.stream().anyMatch(other -> isRewritten(other, value));
+				votes += present == now.contains(item) ? 1 : -1;
+			}
+		}
+		return votes;
+	}
+
+	/** Without an applied value the pack put a section there, whose settings have receipts of their own. */
+	private boolean holdsApplied(String key, Setting setting) {
+		return setting.applied == null ? value(path(key)) instanceof Value.Obj : holds(key, setting.applied);
+	}
+
+	private boolean holds(String key, String source) {
+		Value live = value(path(key));
+		return source == null ? live == null : live != null && isOurs(live, format.read(source));
+	}
+
+	private static Set<String> ourItems(ItemList list) {
+		if (list == null) return Set.of();
+		return list.items.keySet().stream().filter(list.items::get).collect(Collectors.toSet());
 	}
 
 	private static boolean isBlank(byte[] content) {

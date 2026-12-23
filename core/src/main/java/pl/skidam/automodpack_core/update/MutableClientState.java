@@ -41,6 +41,31 @@ public final class MutableClientState {
 		Active() {}
 	}
 
+	/** Records what a resolution left merged in every file it touched; either side may be null. */
+	void applyMerges(Map<String, Map<String, MergeReceipt>> puts, Map<String, Set<String>> removals) {
+		if (removals != null) {
+			for (var pack : removals.entrySet()) {
+				var known = merges.get(pack.getKey());
+				if (known != null) known.keySet().removeAll(pack.getValue());
+			}
+		}
+		if (puts != null) {
+			for (var pack : puts.entrySet()) {
+				merges.computeIfAbsent(pack.getKey(), ignored -> new TreeMap<>()).putAll(pack.getValue());
+			}
+		}
+	}
+
+	/** Makes {@code recorded} all that is known about the file at {@code path}, whose content comes from that same moment. */
+	void takeMerges(Map<String, Map<String, MergeReceipt>> recorded, String path) {
+		for (var pack : merges.values()) pack.remove(path);
+		for (var pack : recorded.entrySet()) {
+			MergeReceipt receipt = pack.getValue().get(path);
+			if (receipt == null) continue;
+			merges.computeIfAbsent(pack.getKey(), ignored -> new TreeMap<>()).put(path, receipt);
+		}
+	}
+
 	public ActivePointerView activePointer() {
 		if (active == null) return null;
 		return new ActivePointerView(

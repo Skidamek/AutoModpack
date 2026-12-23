@@ -67,6 +67,8 @@ public final class BootRecovery {
 		// Before the replay and its rebuild reconcile: a stale launched copy the game wrote back must not read as an edit.
 		InGameSession.settle(storage);
 		recoverPendingTransaction();
+		// What packs merged is only known for sure once the pending transaction recorded it.
+		InGameSession.settle(storage);
 		if (!bootAsIs) PackVisits.endAtLaunch(storage, modpackLoader);
 		relaunchIfScannedProjectionMoved();
 		recordOwnMods();

@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.config.merge.ConfigMerger;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
@@ -85,11 +86,19 @@ public final class ClientMergeResolver {
 	 */
 	public static Resolution resolve(ClientStorage storage, ModpackJsons.ModpackContentFields target)
 			throws IOException {
+		return resolve(storage, target, path -> true);
+	}
+
+	static Resolution resolve(
+			ClientStorage storage,
+			ModpackJsons.ModpackContentFields target,
+			Predicate<String> considered) throws IOException {
 		Map<String, Map<String, MergeReceipt>> receipts = storage.mergeReceipts();
 		String targetPack = target == null ? null : target.modpackId;
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = mergedItems(target);
 		Set<String> paths = new TreeSet<>(merged.keySet());
 		for (var pack : receipts.values()) paths.addAll(MergeReceipt.mergedPaths(pack));
+		paths.removeIf(considered.negate());
 
 		Map<String, ResolvedEdit> edits = new TreeMap<>();
 		Map<String, Map<String, MergeReceipt>> puts = new LinkedHashMap<>();
@@ -137,7 +146,7 @@ public final class ClientMergeResolver {
 		}
 	}
 
-	private static Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> mergedItems(
+	static Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> mergedItems(
 			ModpackJsons.ModpackContentFields target) {
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = new TreeMap<>();
 		if (target == null || target.list == null) return merged;

@@ -797,7 +797,9 @@ public final class ClientStateFiles {
 						row.path, row.deleted ? ClientOverlaySnapshot.REMOVED
 								: new UpdatePlan.FileState(row.sha1, row.size, true));
 			}
-			return SessionWrites.launched(fields.launchedModpackId, launched).plus(writes);
+			return SessionWrites
+					.launched(fields.launchedModpackId, launched, fields.merges == null ? Map.of() : fields.merges)
+					.plus(writes);
 		} catch (RuntimeException unusable) {
 			LOGGER.warn("Ignoring an unusable record of files written in game in {}", runtimeFile, unusable);
 			return SessionWrites.NONE;
@@ -830,6 +832,7 @@ public final class ClientStateFiles {
 			writes.add(row);
 		}
 		fields.writes = writes;
+		fields.merges = session.merges().isEmpty() ? null : session.merges();
 		updateRuntime(runtime -> runtime.session = fields);
 	}
 }

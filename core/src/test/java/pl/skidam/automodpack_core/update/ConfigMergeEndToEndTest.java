@@ -354,6 +354,11 @@ class ConfigMergeEndToEndTest {
 
 	static void commitUpdate(ClientStorage storage, SelectedModpackTarget target, boolean gameRunning)
 			throws Exception {
+		commitUpdate(storage, target, new UpdateCommit(storage).gameRunning(gameRunning));
+	}
+
+	static void commitUpdate(ClientStorage storage, SelectedModpackTarget target, UpdateCommit commits)
+			throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.plan(storage, target, storage.clientConfig().current());
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
@@ -367,9 +372,7 @@ class ConfigMergeEndToEndTest {
 						observed.installed() == null ? null : observed.installed().ownershipLedger,
 						observed.pending().transactionId()));
 		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
-		new UpdateCommit(storage).gameRunning(gameRunning)
-				.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(tx, target), null))
-				.requireApplied();
+		commits.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(tx, target), null)).requireApplied();
 	}
 
 	static void commitRemoval(ClientStorage storage) throws Exception {

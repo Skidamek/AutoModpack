@@ -17,6 +17,7 @@ import java.util.TreeSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.config.merge.ConfigMerger;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
@@ -33,7 +34,8 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 /**
  * The updates applied while the game keeps running on what it loaded at launch ({@link SessionWrites}): each in-game
  * commit records the editable files it wrote, and the next boot settles whatever the game wrote back over them as an
- * edit of the version it launched with.
+ * edit of the version it launched with. A config file packs merge settings into is the player's own whatever the game
+ * launched with, so what the game wrote stays and the settings are merged into it again.
  */
 public final class InGameSession {
 	private static final Logger LOGGER = LogManager.getLogger(InGameSession.class);
@@ -61,7 +63,7 @@ public final class InGameSession {
 				}
 			}
 		}
-		addMergePaths(tracked, transaction.mergeReceiptPuts);
+		for (String path : receiptPaths(transaction.mergeReceiptPuts)) tracked.add(PathFold.key(path));
 		addMergeRemovalPaths(tracked, transaction.mergeReceiptRemovals);
 		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
 		for (FileEdit operation : transaction.plan().operations()) {
@@ -96,16 +98,6 @@ public final class InGameSession {
 		storage.writeSessionWrites(kept.isEmpty() ? SessionWrites.NONE : session.retainEntries(kept));
 	}
 
-	private static void addMergePaths(Set<String> tracked, Map<String, Map<String, MergeReceipt>> puts) {
-		if (puts == null) return;
-		for (var pack : puts.values()) {
-			if (pack == null) continue;
-			for (String path : pack.keySet()) {
-				if (path != null) tracked.add(PathFold.key(LogicalPath.normalize(path)));
-			}
-		}
-	}
-
 	private static void addMergeRemovalPaths(Set<String> tracked, Map<String, Set<String>> removals) {
 		if (removals == null) return;
 		for (Set<String> paths : removals.values()) {
@@ -117,17 +109,22 @@ public final class InGameSession {
 	}
 
 	private static SessionWrites launchedSession(ClientStorage storage) throws IOException {
-		ModpackJsons.ModpackContentFields active = new ClientGenerationStore(storage).readActiveTarget()
-				.map(SelectedModpackTarget::flatTarget)
-				.orElse(null);
-		if (active == null || active.list == null) return SessionWrites.launched("", List.of());
+		ModpackJsons.ModpackContentFields active = activeTarget(storage);
+		Map<String, Map<String, MergeReceipt>> merges = storage.mergeReceipts();
+		if (active == null || active.list == null) return SessionWrites.launched("", List.of(), merges);
 		List<SessionWrites.Base> bases = new ArrayList<>();
 		for (var item : active.list) {
 			if (item != null && item.editable && !item.merge && item.file != null && item.sha1 != null) {
 				bases.add(new SessionWrites.Base(LogicalPath.normalize(item.file), item.sha1, item.size));
 			}
 		}
-		return SessionWrites.launched(active.modpackId, bases);
+		return SessionWrites.launched(active.modpackId, bases, merges);
+	}
+
+	private static ModpackJsons.ModpackContentFields activeTarget(ClientStorage storage) throws IOException {
+		return new ClientGenerationStore(storage).readActiveTarget()
+				.map(SelectedModpackTarget::flatTarget)
+				.orElse(null);
 	}
 
 	/**
@@ -135,7 +132,8 @@ public final class InGameSession {
 	 * have written its launched copy back over them. Its bytes are kept as an edit of the version it launched with, the
 	 * written bytes go back in place so this boot runs on the new version, and the record is cleared. A path the pending
 	 * transaction still owes is left to its replay; a transaction that already published its live files never writes them
-	 * again, so its paths are settled here.
+	 * again, so its paths are settled here, except for merged files: only the finished transaction says what is merged
+	 * into them, so those wait for the settle after it.
 	 */
 	public static void settle(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
@@ -144,6 +142,9 @@ public final class InGameSession {
 			SessionWrites current = storage.sessionWrites();
 			if (!current.started()) return null;
 			Set<String> owed = new HashSet<>();
+			Set<String> merged = new TreeSet<>();
+			current.merges().values().forEach(pack -> merged.addAll(MergeReceipt.mergedPaths(pack)));
+			storage.mergeReceipts().values().forEach(pack -> merged.addAll(MergeReceipt.mergedPaths(pack)));
 			UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
 			if (pending != null && !pending.published()) {
 				for (FileEdit operation : pending.transaction().plan().operations()) {
@@ -151,6 +152,10 @@ public final class InGameSession {
 						owed.add(PathFold.key(LogicalPath.normalize(operation.relativePath())));
 					}
 				}
+			}
+			if (pending != null) {
+				merged.addAll(receiptPaths(pending.transaction().mergeReceiptPuts));
+				for (String path : merged) owed.add(PathFold.key(path));
 			}
 			FileCache cache = storage.identity().files;
 			OverlayCapture captures = new OverlayCapture(storage);
@@ -174,11 +179,13 @@ public final class InGameSession {
 					keys.add(new InstanceTree.Key(Root.GAME_DIR, "", written.path()));
 				}
 				String modpackId = activeModpackId(storage);
+				Set<String> remerged = recognizeMerged(storage, current, diverged.keySet(), merged);
 				StateHistory.snapshotIfDirty(
 						storage, keys, ClientStateJournal.Kind.LIVE, modpackId, "before-session-settle");
-				int restored = 0;
+				int restored = mergeAgain(storage, cache, remerged);
 				for (SessionWrites.Entry written : diverged.keySet()) {
-					if (restoreWritten(storage, cache, written)) {
+					if (remerged.contains(written.path())) continue;
+					if (restoreWritten(storage, cache, written.path(), written.written())) {
 						restored++;
 					} else {
 						retained.add(PathFold.key(written.path()));
@@ -194,16 +201,106 @@ public final class InGameSession {
 		});
 	}
 
+	private static Set<String> receiptPaths(Map<String, Map<String, MergeReceipt>> receipts) {
+		Set<String> paths = new TreeSet<>();
+		if (receipts != null) receipts.values().forEach(pack -> paths.addAll(pack.keySet()));
+		return paths;
+	}
+
 	/**
-	 * A commit that finished while the game is stopped wrote the final bytes of its paths, so no session write over them
-	 * is owed anymore and a later boot must not put one back.
+	 * The files among {@code diverged} that the active pack merges into, or no pack does anymore, so what belongs in them
+	 * can be worked out from what the game wrote. A game that wrote its launched copy back also brought back what was
+	 * merged into that copy, and that is recorded again here.
 	 */
-	static void supersede(ClientStorage storage, UpdateTransaction transaction) throws IOException {
+	private static Set<String> recognizeMerged(
+			ClientStorage storage,
+			SessionWrites session,
+			Set<SessionWrites.Entry> diverged,
+			Set<String> merged) throws IOException {
+		ModpackJsons.ModpackContentFields target;
+		try {
+			target = activeTarget(storage);
+		} catch (MissingGenerationContentException e) {
+			return Set.of();
+		}
+		Set<String> whole = new HashSet<>();
+		if (target != null && target.list != null) {
+			for (var item : target.list) {
+				if (item != null && item.file != null && !item.merge) whole.add(LogicalPath.normalize(item.file));
+			}
+		}
+		Set<String> wanted = ClientMergeResolver.mergedItems(target).keySet();
+		Map<String, Map<String, MergeReceipt>> known = storage.mergeReceipts();
+		Set<String> recognized = new TreeSet<>();
+		Set<String> launched = new TreeSet<>();
+		for (SessionWrites.Entry written : diverged) {
+			String path = written.path();
+			MergeReceipt now = merged(known, path);
+			if (!merged.contains(path) || whole.contains(path) || now != null && !wanted.contains(path)) continue;
+			recognized.add(path);
+			Path live = storage.gamePath(path);
+			byte[] content = Files.isRegularFile(live) ? Files.readAllBytes(live) : null;
+			boolean fromWritten = ConfigMerger.startedFromWritten(path, content, merged(session.merges(), path), now);
+			if (!fromWritten) launched.add(path);
+		}
+		if (!launched.isEmpty()) {
+			storage.stateFiles().mutate(state -> {
+				for (String path : launched) state.takeMerges(session.merges(), path);
+				return null;
+			});
+		}
+		return recognized;
+	}
+
+	/** The receipt of the one pack that has settings in the file at {@code path}, or null when none has. */
+	private static MergeReceipt merged(Map<String, Map<String, MergeReceipt>> receipts, String path) {
+		for (var pack : receipts.values()) {
+			MergeReceipt receipt = pack.get(path);
+			if (receipt != null && receipt.isMerged()) return receipt;
+		}
+		return null;
+	}
+
+	/** Brings the packs' settings in {@code paths} up to date and returns how many files that changed. */
+	private static int mergeAgain(ClientStorage storage, FileCache cache, Set<String> paths) throws IOException {
+		if (paths.isEmpty()) return 0;
+		ClientMergeResolver.Resolution resolution = ClientMergeResolver
+				.resolve(storage, activeTarget(storage), paths::contains);
+		// The receipts go first: what a crash leaves is still the launched copy, which the next boot recognizes again.
+		storage.stateFiles().mutate(state -> {
+			state.applyMerges(resolution.receiptPuts(), resolution.receiptRemovals());
+			return null;
+		});
+		int changed = 0;
+		for (var entry : resolution.edits().entrySet()) {
+			ClientMergeResolver.ResolvedEdit edit = entry.getValue();
+			if (edit.action() == ClientMergeResolver.Action.NOOP) continue;
+			FileState wanted = ClientOverlaySnapshot.REMOVED;
+			if (edit.action() == ClientMergeResolver.Action.INSTALL) {
+				if (edit.content() == null) {
+					LOGGER.warn(
+							"The pack's settings for {} are unavailable locally; keeping what the game wrote",
+							entry.getKey());
+					continue;
+				}
+				ClientObjectStore.storeObject(storage, edit.sha1(), edit.content());
+				wanted = new FileState(edit.sha1(), edit.size(), true);
+			}
+			if (restoreWritten(storage, cache, entry.getKey(), wanted)) changed++;
+		}
+		return changed;
+	}
+
+	/**
+	 * A commit wrote the final bytes of {@code landed} while the game is stopped, so no session write over them is owed
+	 * anymore and a later boot must not put one back. What the commit already wrote in game is still to be settled.
+	 */
+	static void supersede(ClientStorage storage, List<FileEdit> landed) throws IOException {
 		SessionWrites session = storage.sessionWrites();
 		if (!session.started()) return;
 		Set<String> written = new HashSet<>();
-		for (FileEdit file : transaction.plan().files()) {
-			if (file.root() == Root.GAME_DIR && file.hasWork()) {
+		for (FileEdit file : landed) {
+			if (file.root() == Root.GAME_DIR) {
 				written.add(PathFold.key(LogicalPath.normalize(file.relativePath())));
 			}
 		}
@@ -261,27 +358,28 @@ public final class InGameSession {
 		return new FileState(cache.getOrComputeHashEditable(live, snapshot), snapshot.size(), true);
 	}
 
-	private static boolean restoreWritten(ClientStorage storage, FileCache cache, SessionWrites.Entry written)
+	private static boolean restoreWritten(ClientStorage storage, FileCache cache, String path, FileState written)
 			throws IOException {
-		Path live = storage.gamePath(written.path());
-		if (!written.written().regularFile()) {
+		Path live = storage.gamePath(path);
+		if (!written.regularFile()) {
 			if (Files.deleteIfExists(live)) {
-				LOGGER.info("Removed {} again: the running game wrote it back", written.path());
+				LOGGER.info("Removed {} again: the running game wrote it back", path);
 			}
 			return true;
 		}
-		Path object = storage.objectFile(written.written().sha1());
-		if (!FileIntegrity.matchesNamed(object, written.written().size(), written.written().sha1(), cache)) {
-			LOGGER.warn(
-					"The updated version of {} is unavailable locally; keeping what the game wrote", written.path());
+		Path object = storage.objectFile(written.sha1());
+		if (!FileIntegrity.matchesNamed(object, written.size(), written.sha1(), cache)) {
+			LOGGER.warn("The updated version of {} is unavailable locally; keeping what the game wrote", path);
 			return false;
 		}
-		ClientObjectStore.leaseForPlan(storage, Set.of(written.written().sha1()));
+		ClientObjectStore.leaseForPlan(storage, Set.of(written.sha1()));
 		VerifiedFileTransfer.publish(
-				VerifiedFileTransfer.Request.of(
-						object, live, written.written().size(), written.written().sha1(), VerifiedFileTransfer.How.COPY,
-						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
-		LOGGER.info("Put the updated {} back: the running game wrote its launched copy over it", written.path());
+				VerifiedFileTransfer.Request
+						.of(
+								object, live, written.size(), written.sha1(), VerifiedFileTransfer.How.COPY,
+								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE)
+						.cache(cache));
+		LOGGER.info("Put the updated {} back: the running game wrote its launched copy over it", path);
 		return true;
 	}
 

@@ -335,8 +335,14 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 
 		InGameSession.settle(storage);
 		assertInstanceOf(
-				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
+				UpdateCommit.Deferred.class,
+				HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
+						.gameRunning(false)
+						.run(new UpdateCommit.Recover(null)),
+				"another program can still hold a file after the game exits");
 		assertArrayEquals(bytes(EDITABLE, 2), Files.readAllBytes(storage.gamePath(EDITABLE)));
+		assertInstanceOf(
+				UpdateCommit.Applied.class, commits(storage).gameRunning(false).run(new UpdateCommit.Recover(null)));
 
 		InGameSession.settle(storage);
 		assertArrayEquals(

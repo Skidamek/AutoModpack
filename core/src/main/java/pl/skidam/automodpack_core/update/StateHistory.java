@@ -699,26 +699,14 @@ public final class StateHistory {
 			copyWithoutOverwrite(
 					storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(),
 					cache, storage.playerRedirects());
-			restoreMergeReceipts(storage, returned, merged);
+			storage.stateFiles().mutate(state -> {
+				state.takeMerges(returned, merged);
+				return null;
+			});
 			LiveReloaders.reloadSingle(
 					storage.gameDirectory(), LogicalPath.normalize(path), LiveReloader.ChangeKind.WRITTEN);
 			snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
 			return destination;
-		});
-	}
-
-	private static void restoreMergeReceipts(
-			ClientStorage storage,
-			Map<String, Map<String, MergeReceipt>> returned,
-			String path) throws IOException {
-		storage.stateFiles().mutate(state -> {
-			for (var pack : state.merges.values()) pack.remove(path);
-			for (var pack : returned.entrySet()) {
-				MergeReceipt receipt = pack.getValue().get(path);
-				if (receipt == null) continue;
-				state.merges.computeIfAbsent(pack.getKey(), ignored -> new TreeMap<>()).put(path, receipt);
-			}
-			return null;
 		});
 	}
 

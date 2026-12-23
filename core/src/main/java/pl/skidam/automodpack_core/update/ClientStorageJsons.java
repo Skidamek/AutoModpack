@@ -92,6 +92,8 @@ public class ClientStorageJsons {
 		public String launchedModpackId = "";
 		public List<ClientPathRefFields> launched = List.of();
 		public List<SessionWriteFields> writes = List.of();
+		/** What packs had merged into config files at launch, per pack and path; null when nothing. */
+		public Map<String, Map<String, MergeReceipt>> merges = null;
 	}
 
 	public static class ClientPathRefFields {

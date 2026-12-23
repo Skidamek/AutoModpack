@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
+import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -16,11 +17,16 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * next boot, whatever that game writes over them is an edit against the version it launched with, never against the
  * new one: the boot puts the written bytes back and keeps the game's bytes as an edit of the launched version. The
  * first in-game commit of a session saves the editable versions the game launched with, so a later commit still knows
- * them after an earlier one moved the active pack. Lives in {@code runtime.json}: losing it only means a stale write is
+ * them after an earlier one moved the active pack, and {@code merges}, what packs had merged into its config files. Lives in {@code runtime.json}: losing it only means a stale write is
  * taken for an edit, as it was before this record existed.
  */
-public record SessionWrites(boolean started, String pack, Map<String, Base> launched, Map<String, Entry> entries) {
-	public static final SessionWrites NONE = new SessionWrites(false, "", Map.of(), Map.of());
+public record SessionWrites(
+		boolean started,
+		String pack,
+		Map<String, Base> launched,
+		Map<String, Map<String, MergeReceipt>> merges,
+		Map<String, Entry> entries) {
+	public static final SessionWrites NONE = new SessionWrites(false, "", Map.of(), Map.of(), Map.of());
 
 	/** One editable version the launched game shipped. */
 	public record Base(String path, String sha1, long size) {
@@ -71,6 +77,7 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 
 	public SessionWrites {
 		pack = pack == null || pack.isEmpty() ? "" : ModpackId.requireValid(pack);
+		merges = Map.copyOf(MergeReceipt.requireComplete(merges));
 		Map<String, Base> byKey = new TreeMap<>();
 		for (Base base : launched.values()) byKey.put(PathFold.key(base.path()), base);
 		launched = Map.copyOf(byKey);
@@ -83,10 +90,13 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 	}
 
 	/** The record the first in-game commit starts: what the game launched with, and nothing written yet. */
-	public static SessionWrites launched(String pack, Collection<Base> bases) {
+	public static SessionWrites launched(
+			String pack,
+			Collection<Base> bases,
+			Map<String, Map<String, MergeReceipt>> merges) {
 		Map<String, Base> byPath = new TreeMap<>();
 		for (Base base : bases) byPath.put(base.path(), base);
-		return new SessionWrites(true, pack, byPath, Map.of());
+		return new SessionWrites(true, pack, byPath, merges, Map.of());
 	}
 
 	/** Whether the launched game shipped an editable version at {@code path}. */
@@ -107,7 +117,7 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 			String key = PathFold.key(entry.path());
 			if (foldedKeys.contains(key)) retained.put(key, entry);
 		}
-		return new SessionWrites(true, pack, launched, retained);
+		return new SessionWrites(true, pack, launched, merges, retained);
 	}
 
 	public Entry get(String path) {
@@ -134,6 +144,6 @@ public record SessionWrites(boolean started, String pack, Map<String, Base> laun
 					key, base == null ? new Entry(path, "", "", -1, write.getValue())
 							: new Entry(path, pack, base.sha1(), base.size(), write.getValue()));
 		}
-		return new SessionWrites(true, pack, launched, merged);
+		return new SessionWrites(true, pack, launched, merges, merged);
 	}
 }

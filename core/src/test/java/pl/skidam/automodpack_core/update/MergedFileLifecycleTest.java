@@ -173,6 +173,76 @@ class MergedFileLifecycleTest {
 		assertEquals(OWN_OPTIONS, read(OPTIONS));
 	}
 
+	// --- Updates while the game runs ---
+
+	@Test
+	void settingsChangedAfterAnInGameUpdateAreKept() throws Exception {
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, FOV, CONTROL), true);
+		// The game saves what it loaded at launch, with what the player changed since
+		write(OPTIONS, OWN_OPTIONS.replace("guiScale:3", "guiScale:1"));
+		write(FML, OWN_FML.replace("threads = 4", "threads = 8"));
+		InGameSession.settle(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1").replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		assertEquals(OWN_FML.replace("threads = 4", "threads = 8").replace("true", "false"), read(FML));
+		assertFalse(storage.sessionWrites().started());
+
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1"), read(OPTIONS));
+	}
+
+	@Test
+	void aGameThatReadTheNewFileKeepsThePlayersOwnValueKnown() throws Exception {
+		ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, CONTROL), true);
+		write(FML, read(FML).replace("threads = 4", "threads = 8"));
+		InGameSession.settle(storage);
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_FML.replace("threads = 4", "threads = 8"), read(FML));
+	}
+
+	@Test
+	void aPackTurnedOffInGameLeavesNothingBehindWhenTheGameSavesItsCopy() throws Exception {
+		sync(CONTROL);
+		String launched = read(FML);
+		ConfigMergeEndToEndTest.commitRemoval(storage, true);
+		write(FML, launched.replace("threads = 4", "threads = 8"));
+		InGameSession.settle(storage);
+		assertEquals(OWN_FML.replace("threads = 4", "threads = 8"), read(FML));
+	}
+
+	@Test
+	void anInGameUpdateThatFinishesAfterTheGameExitsKeepsWhatTheGameSaved() throws Exception {
+		UpdateCommit cut = new UpdateCommit(storage).gameRunning(true).beforeProjection(() -> {
+			throw new IllegalStateException("the game exits before the pack's jars are swapped");
+		});
+		SelectedModpackTarget target = target(packId, FOV);
+		new ClientGenerationCatalog(storage).record(target.document());
+		assertThrows(IllegalStateException.class, () -> ConfigMergeEndToEndTest.commitUpdate(storage, target, cut));
+		write(OPTIONS, OWN_OPTIONS.replace("guiScale:3", "guiScale:1"));
+
+		InGameSession.settle(storage);
+		new UpdateCommit(storage).gameRunning(false).run(new UpdateCommit.Recover(null)).requireApplied();
+		InGameSession.settle(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1").replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		ConfigMergeEndToEndTest.commitRemoval(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1"), read(OPTIONS));
+	}
+
+	@Test
+	void anInGameUpdateStoppedByALockedFileKeepsWhatTheGameSaved() throws Exception {
+		SelectedModpackTarget target = target(packId, FOV, CONTROL);
+		new ClientGenerationCatalog(storage).record(target.document());
+		UpdateCommit locked = HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(FML))).gameRunning(true);
+		assertThrows(Exception.class, () -> ConfigMergeEndToEndTest.commitUpdate(storage, target, locked));
+		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		write(OPTIONS, OWN_OPTIONS.replace("guiScale:3", "guiScale:1"));
+
+		InGameSession.settle(storage);
+		new UpdateCommit(storage).gameRunning(false).run(new UpdateCommit.Recover(null)).requireApplied();
+		InGameSession.settle(storage);
+		assertEquals(OWN_OPTIONS.replace("guiScale:3", "guiScale:1").replace("fov:0.5", "fov:0.8"), read(OPTIONS));
+		assertEquals(OWN_FML.replace("true", "false"), read(FML));
+	}
+
 	// --- Helpers ---
 
 	private void sync(Merge... merges) throws Exception {

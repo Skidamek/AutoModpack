@@ -207,7 +207,7 @@ class InGameEditableWritesTest {
 	@Test
 	void respelledSessionWritesFoldToOneEntry() {
 		SessionWrites session = SessionWrites
-				.launched(PACK, List.of(new SessionWrites.Base("config/Mod.cfg", sha1("a1"), 2)))
+				.launched(PACK, List.of(new SessionWrites.Base("config/Mod.cfg", sha1("a1"), 2)), Map.of())
 				.plus(Map.of("config/Mod.cfg", new UpdatePlan.FileState(sha1("a2"), 2, true)))
 				.plus(Map.of("config/mod.cfg", new UpdatePlan.FileState(sha1("a3"), 2, true)));
 		assertEquals(1, session.entries().size());

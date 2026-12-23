@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.config.merge;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -78,6 +79,16 @@ class ConfigMergerTest {
 	}
 
 	// --- Editable settings are presets, enforced ones always return ---
+
+	@Test
+	void aGameThatReadASectionInPlaceOfAValueIsRecognizedAfterAnEdit() throws IOException {
+		byte[] launched = utf8("section = 1\nother = 1\n");
+		Merged written = ConfigMerger.apply("a.toml", launched, List.of(layer("[section]\na = 2\n", EDITABLE)), null);
+		byte[] edited = utf8(str(written.bytes()).replace("a = 2", "a = 3"));
+		assertTrue(ConfigMerger.startedFromWritten("a.toml", edited, null, written.receipt()), str(edited));
+		assertFalse(
+				ConfigMerger.startedFromWritten("a.toml", utf8("section = 1\nother = 2\n"), null, written.receipt()));
+	}
 
 	@Test
 	void editableSettingsKeepThePlayersEditUntilTheServerChangesThatSetting() throws Exception {
