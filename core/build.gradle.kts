@@ -135,11 +135,13 @@ tasks.named<Test>("test") {
 	// ClientLeakTripwireTest scans the versioned targets' compiled classes. Ordering-only
 	// (mustRunAfter, not dependsOn): version projects implement :core, so depending on their
 	// tasks from here would form a project dependency cycle and break their compile classpath.
-	// Task paths, not task handles: reaching into a version project here would configure it out of order.
+	// Only the targets this build uses: naming a task of another one would configure it, which downloads its Minecraft.
 	mustRunAfter(
-		rootProject.subprojects
-			.filter { rootProject.file("versions/${it.name}").isDirectory }
-			.map { "${it.path}:compileJava" },
+		provider {
+			rootProject.subprojects
+				.filter { it.state.executed && rootProject.file("versions/${it.name}").isDirectory }
+				.map { "${it.path}:compileJava" }
+		},
 	)
 }
 
