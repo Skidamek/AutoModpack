@@ -118,9 +118,8 @@ MANAGE_EDITABLE = ["config/main.txt", "config/main-keys.txt"]
 MANAGE_MERGED = "config/main-video.properties"
 
 
-def _overrides(*, editable: list[str] | None = None, groups: tuple[str, ...] = GROUP_IDS) -> dict:
+def _overrides(*, editable: list[str] | None = None) -> dict:
     overrides = json.loads(json.dumps(GROUPS))
-    overrides["groups"] = {gid: overrides["groups"][gid] for gid in groups}
     if editable is not None:
         overrides["modpack"]["editable"] = editable
         overrides["groups"]["main"]["editable"] = [*editable, MANAGE_MERGED]
@@ -128,9 +127,9 @@ def _overrides(*, editable: list[str] | None = None, groups: tuple[str, ...] = G
     return overrides
 
 
-def _stage_pack(case: TestCase, *, editable: list[str] | None = None, groups: tuple[str, ...] = GROUP_IDS) -> None:
-    case.configure_server(connection_mode="HOLEPUNCH", overrides=_overrides(editable=editable, groups=groups))
-    for gid in groups:
+def _stage_pack(case: TestCase, *, editable: list[str] | None = None) -> None:
+    case.configure_server(connection_mode="HOLEPUNCH", overrides=_overrides(editable=editable))
+    for gid in GROUP_IDS:
         _stage_group_file(case.server.server_dir, gid, f"{gid}-content\n")
 
 
@@ -827,23 +826,10 @@ def _share_installed(case: TestCase, host) -> BridgeClient:
     return bridge
 
 
-@scenario("atlas-share-incomplete", description="Atlas: sharing an installed pack whose optional groups were never downloaded says why joiners get nothing", groups=("atlas",))
-def atlas_share_incomplete(case: TestCase) -> None:
-    _stage_pack(case)
-    host = case.client("default")
-    try:
-        bridge = _share_installed(case, host)
-        _shoot(bridge, "sharing-installed-incomplete")
-        assert not select_elements(bridge.gui(), Selector(role="button", key="automodpack.hosting.copyInvite")), "a pack nobody can get must not offer an invite"
-    finally:
-        atlas.collect(host.game_dir, case.target.id)
-        host.stop(force=True)
-
-
 @scenario("atlas-share-installed", description="Atlas: a player shares the installed pack from a LAN world and a second player installs it with the copied invite", groups=("atlas",))
 def atlas_share_installed(case: TestCase) -> None:
-    # Every group here is installed by default, so the host holds the whole pack.
-    _stage_pack(case, groups=("main", "complementary", "minimap", "zoom"))
+    # The host never picked the optional groups, so its world must offer the pack without them.
+    _stage_pack(case)
     host = case.client("default")
     joiner = None
     try:
@@ -859,12 +845,8 @@ def atlas_share_installed(case: TestCase) -> None:
                 bridge.click(Selector(role="button", text="Apply Changes", enabled=True))
             time.sleep(1.0)
             bridge.pause()
-            if _click_first(bridge, ("Modpack sharing", "World Options", "Open to LAN")) != "Modpack sharing":
-                bridge.click(Selector(role="button", text="Modpack sharing"))
-            else:
-                _back_to(bridge, "PauseScreen")
-                _shoot(bridge, "pause-sharing")
-                bridge.click(Selector(role="button", text="Modpack sharing"))
+            _click_first(bridge, ("World Options", "Open to LAN"))
+            bridge.click(Selector(role="button", text="Modpack sharing"))
             bridge.wait_screen("HostingScreen")
             bridge.click(Selector(role="button", key="automodpack.hosting.copyInvite", enabled=True), timeout=60.0)
             _shoot(bridge, "sharing-installed-on")
@@ -881,6 +863,7 @@ def atlas_share_installed(case: TestCase) -> None:
             guest.click(Selector(role="button", key="automodpack.firstConnect.download", enabled=True), timeout=30.0)
             gid = GROUP_IDS[0]
             guest.wait_until(lambda s: _has_pack_file(joiner.game_dir, f"{gid}-content") or None, timeout=120.0, use_gui=False, desc="the shared pack's files reach the second player")
+            assert not _has_pack_file(joiner.game_dir, "bsl-content"), "a group the host does not hold must not be offered"
     finally:
         for client in (host, joiner):
             if client is not None:

@@ -386,6 +386,11 @@ public final class ClientStorage {
 		return historyPackDirectory(modpackId).resolve("head.json").normalize();
 	}
 
+	/** The documents of a shared pack that leaves groups out, rewritten each time hosting starts. */
+	public Path sharedPackDirectory(String modpackId) {
+		return clientDirectory.resolve("shared").resolve(ModpackId.requireValid(modpackId)).normalize();
+	}
+
 	public Path journalTempFile() {
 		return dataLocation.stagingDirectory().resolve("incoming-journal.jsonl.temp").normalize();
 	}

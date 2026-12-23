@@ -27,6 +27,7 @@ import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -34,6 +35,7 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.Journal;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -846,7 +848,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, document);
 		writeHead(storage, FIRST_PACK, document);
 		storage.writeActiveState(new ActivePointer(document, null));
-		GenerationHosting hosting = RelayHosting.of(storage, FIRST_PACK);
+		GenerationHosting hosting = RelayHosting.of(storage, FIRST_PACK).hosting();
 		assertEquals(storage.historyHeadFile(FIRST_PACK), hosting.get(GenerationHosting.HEAD_DOCUMENT_KEY));
 		assertEquals(storage.historyJournalFile(FIRST_PACK), hosting.get(GenerationHosting.JOURNAL_KEY));
 		assertEquals(storage.objectFile(document.policySha1()), hosting.get(document.policySha1()));
@@ -880,6 +882,62 @@ class ClientGenerationStoreTest {
 		storage.writeActiveState(new ActivePointer(document, null));
 		Files.delete(storage.objectFile(hash));
 		assertThrows(IOException.class, () -> RelayHosting.of(storage, FIRST_PACK));
+	}
+
+	@Test
+	void hostingLeavesOutGroupsTheHostCannotProvideAndKeepsItsOwnRecords() throws Exception {
+		ClientStorage storage = storage();
+		String stored = store(storage, "main");
+		GroupManifest.GroupFile here = new GroupManifest.GroupFile(4, false, stored, null);
+		GroupManifest.GroupFile absent = new GroupManifest.GroupFile(6, false, sha1("absent"), null);
+		Map<String, GroupManifest.Group> groups = new TreeMap<>();
+		groups.put(
+				"main", new GroupManifest.Group(
+						"", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(), Map.of("config/a.txt", here)));
+		groups.put(
+				"vanilla",
+				new GroupManifest.Group(
+						"", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("config/c.txt", here),
+						Set.of("shader")));
+		groups.put(
+				"shader",
+				new GroupManifest.Group(
+						"", "", "looks", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(),
+						Map.of("config/shader.txt", absent)));
+		groups.put(
+				"tuned",
+				new GroupManifest.Group(
+						"", "", "", GroupSelectionMode.OPTIONAL, Set.of("shader"), Set.of(),
+						Map.of("config/b.txt", here)));
+		GroupManifest manifest = new GroupManifest(
+				FIRST_PACK, "Test", "", "", "", "",
+				Map.of("looks", new GroupManifest.Category("Looks", "", CategoryPickMode.ANY)), groups);
+		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
+		TestPacks.stageGeneration(storage, document);
+		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
+		head.journalHead = 1;
+		Durable.unique(
+				storage.historyHeadFile(FIRST_PACK), GenerationJsons.HeadDocumentFields.class,
+				"Server generation projection").write(head);
+		storage.writeActiveState(new ActivePointer(document, SelectionIntent.ofEnabled(Set.of("main"))));
+		byte[] mirroredHead = Files.readAllBytes(storage.historyHeadFile(FIRST_PACK));
+		byte[] mirroredJournal = Files.readAllBytes(storage.historyJournalFile(FIRST_PACK));
+
+		RelayHosting.Relayed relayed = RelayHosting.of(storage, FIRST_PACK);
+
+		Path servedHead = relayed.hosting().get(GenerationHosting.HEAD_DOCUMENT_KEY);
+		PackDocument served = PackDocument.fromFields(ModpackContentTools.readHeadDocument(servedHead));
+		assertEquals(relayed.trimmed(), served);
+		assertEquals(Set.of("main", "vanilla"), served.manifest().groups().keySet());
+		for (Path file : relayed.hosting().asMap().values()) assertTrue(Files.isRegularFile(file), file.toString());
+		assertEquals(served.policySha1(), HashUtils.getHash(relayed.hosting().get(served.policySha1())));
+		Journal journal = Journal.openComplete(relayed.hosting().get(GenerationHosting.JOURNAL_KEY));
+		assertEquals(served.contentToken(), journal.treeAt(journal.head().seq()).token());
+		byte[] firstHead = Files.readAllBytes(servedHead);
+		RelayHosting.of(storage, FIRST_PACK);
+		assertArrayEquals(firstHead, Files.readAllBytes(servedHead), "a restart must not look like an update");
+		assertArrayEquals(mirroredHead, Files.readAllBytes(storage.historyHeadFile(FIRST_PACK)));
+		assertArrayEquals(mirroredJournal, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 	}
 
 	@Test

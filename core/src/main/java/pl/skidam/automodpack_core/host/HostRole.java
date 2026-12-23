@@ -31,6 +31,8 @@ public final class HostRole {
 	private final ModpackExecutor executor;
 	private final ClientStorage clientStorage;
 	private final boolean integrated;
+	/** What a bound relay serves when it leaves groups out; null while it serves the active pack as it is. */
+	private volatile PackDocument trimmedRelay;
 
 	private HostRole(HostSource source, ModpackExecutor executor, ClientStorage clientStorage, boolean integrated) {
 		this.source = Objects.requireNonNull(source, "source");
@@ -105,7 +107,9 @@ public final class HostRole {
 	/** Binds what this role serves onto the host. A relay serves exactly the pack the decision named, or nothing. */
 	public void bind(NettyServer host) throws IOException {
 		if (source instanceof HostSource.Relay relay) {
-			host.replacePaths(RelayHosting.of(clientStorage, relay.modpackId()));
+			RelayHosting.Relayed relayed = RelayHosting.of(clientStorage, relay.modpackId());
+			trimmedRelay = relayed.trimmed();
+			host.replacePaths(relayed.hosting());
 			LOGGER.info("Hosting this client's shared modpack {} to joining players", relay.modpackId());
 		} else if (source instanceof HostSource.None none) {
 			host.clearAdvertisement();
@@ -166,7 +170,8 @@ public final class HostRole {
 	public Optional<PackDocument> currentDocument() throws IOException {
 		if (source instanceof HostSource.Generated) return executor.currentDocument();
 		if (source instanceof HostSource.Relay relay) {
-			return Optional.of(new ClientGenerationStore(clientStorage).activeDocument(relay.modpackId()));
+			PackDocument active = new ClientGenerationStore(clientStorage).activeDocument(relay.modpackId());
+			return Optional.of(trimmedRelay == null ? active : trimmedRelay);
 		}
 		return Optional.empty();
 	}
