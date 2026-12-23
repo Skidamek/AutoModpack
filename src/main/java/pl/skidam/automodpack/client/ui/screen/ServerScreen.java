@@ -7,13 +7,23 @@ import java.net.InetSocketAddress;
 import java.net.SocketException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+/*? if >=26.3 {*/
+import net.minecraft.client.gui.screens.WorldOptionsScreen;
+/*?} elif >=26.2 {*/
+/*import net.minecraft.client.gui.screens.MultiplayerOptionsScreen;
+*//*?} else {*/
+/*import net.minecraft.client.gui.screens.ShareToLanScreen;
+*//*?}*/
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
@@ -22,6 +32,7 @@ import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack.client.ui.widget.TextLink;
 import pl.skidam.automodpack.networking.client.ServerScreenClient;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Download;
@@ -29,11 +40,10 @@ import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Sharing;
-import pl.skidam.automodpack_core.host.ServerScreenJsons.Source;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.State;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.protocol.DnsPinResolver;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
@@ -44,6 +54,13 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
  * instance's files.
  */
 public final class ServerScreen extends WorkspaceScreen {
+
+	/** Vanilla's label for its LAN button. */
+	/*? if >=26.2 {*/
+	private static final String OPEN_TO_LAN = "menu.multiplayerOptions.button";
+	/*?} else {*/
+	/*private static final String OPEN_TO_LAN = "menu.shareToLan";
+	*//*?}*/
 	/** Matches the Verify screen, so a host can read both ends aloud to a player comparing them. */
 	private static final int SHORT_FINGERPRINT = 16;
 	private static final int ADDRESS_MAX_LENGTH = 512;
@@ -52,25 +69,27 @@ public final class ServerScreen extends WorkspaceScreen {
 	/** Often enough to watch a download move, and one small request at a time. */
 	private static final long REFRESH_MILLIS = 1000;
 	private static final int ROW_HEIGHT = 28;
-	/** The third of a three-button row, so the invite button lines up with the buttons at the bottom. */
-	private static final int INVITE_WIDTH = ActionAreaLayout.buttonWidth(3, ActionAreaLayout.RAIL);
 
 	private State state;
 	private boolean denied;
 	private boolean asking;
 	private long answeredAt;
-	private String shown = "";
+	private List<Object> shown;
 	private MutableComponent outcome;
 	private String address = "";
+	/** The LAN address of the port it was looked up for; a closed world has none. */
+	private String lanAddress = "";
+	private int lanPort = -1;
 	private EditBox addressField;
 	private RowListWidget downloads;
 	private int outcomeY;
+	private int activityY;
 	private int listTop;
 	private int listBottom;
 
 	/** From the Open to LAN screen. */
 	public ServerScreen(Screen parent) {
-		super(parent, null, VersionedText.text("automodpack.server.sharing"));
+		super(parent, null, VersionedText.text("automodpack.server.title"));
 	}
 
 	/** From the command, with the state that came with the server's permission. */
@@ -82,13 +101,13 @@ public final class ServerScreen extends WorkspaceScreen {
 	// ------------------------------------------------------------------ talking to the server
 
 	/** Runs one action and shows its outcome here, also when the player looks at another screen meanwhile. */
-	void act(Request request, String doneKey) {
+	void act(Request request, MutableComponent done) {
 		if (isBusy()) return;
 		beginBusy();
 		outcome = null;
 		ServerScreenClient.request(request, reply -> {
 			endBusy();
-			outcome = describe(reply, doneKey);
+			outcome = describe(reply, done);
 			answered(reply);
 			refresh(true);
 		});
@@ -113,9 +132,14 @@ public final class ServerScreen extends WorkspaceScreen {
 		return request;
 	}
 
-	static MutableComponent describe(Reply reply, String doneKey) {
+	static MutableComponent describe(Reply reply, MutableComponent done) {
 		return switch (reply.result) {
-			case OK -> doneKey == null ? null : VersionedText.text(doneKey).withStyle(ChatFormatting.GREEN);
+			case OK -> {
+				if (reply.restartNeeded) {
+					yield VersionedText.text("automodpack.server.reloadedRestart").withStyle(ChatFormatting.YELLOW);
+				}
+				yield done == null ? null : done.withStyle(ChatFormatting.GREEN);
+			}
 			case NO_CHANGES -> VersionedText.text("automodpack.server.noChanges").withStyle(ChatFormatting.YELLOW);
 			case CHANGED -> VersionedText.text("automodpack.server.changed").withStyle(ChatFormatting.YELLOW);
 			case BUSY -> VersionedText.text("automodpack.error.packUpdating").withStyle(ChatFormatting.YELLOW);
@@ -158,13 +182,15 @@ public final class ServerScreen extends WorkspaceScreen {
 		}
 	}
 
-	private String shape() {
-		if (state == null) return denied ? "denied" : "";
-		List<Download> list = state.downloads;
-		state.downloads = List.of();
-		String shape = ConfigTools.COMPACT.toJson(state) + worldAddress();
-		state.downloads = list;
-		return shape;
+	/** Everything the page's layout depends on; the numbers that change with each download are drawn anew anyway. */
+	private List<Object> shape() {
+		if (state == null) return List.of(denied);
+		Sharing sharing = state.sharing;
+		return Arrays.asList(
+				state.allowed, state.absence, state.absenceDetail, state.running, state.external, state.packName,
+				state.createdAt, state.files, state.bytes, state.leftOut, state.fingerprint,
+				sharing == null ? null : sharing.packName, sharing != null && sharing.shared, state.requests > 0,
+				worldAddress(), ownWorldClosed());
 	}
 
 	// ------------------------------------------------------------------ layout
@@ -178,6 +204,10 @@ public final class ServerScreen extends WorkspaceScreen {
 		List<MutableComponent> lines = lines();
 		int linesBottom = y + lines.size() * LINE_HEIGHT;
 		addCenteredBody(y, linesBottom, lines);
+		if (invites()) {
+			addFingerprint(linesBottom);
+			linesBottom += LINE_HEIGHT;
+		}
 		// One line stays free for the outcome, so the page never jumps when it appears.
 		outcomeY = linesBottom + ActionAreaLayout.SEAM;
 		y = outcomeY + LINE_HEIGHT + ActionAreaLayout.SEAM;
@@ -187,17 +217,52 @@ public final class ServerScreen extends WorkspaceScreen {
 			y += ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.GAP;
 		}
 		downloads = null;
+		activityY = y;
+		if (state != null && state.requests > 0) y += LINE_HEIGHT + ActionAreaLayout.GAP;
 		listTop = y;
 		listBottom = Math.max(y + ROW_HEIGHT, railTop(rail) - 6);
-		if (state != null && state.source != Source.NONE) showDownloads();
+		if (state != null && state.packName != null) showDownloads();
 		rail(rail);
 	}
 
+	/** Clicking the short fingerprint copies the whole one. */
+	private void addFingerprint(int y) {
+		TextLink link = new TextLink(
+				this.font,
+				truncateToWidth(
+						this.font,
+						VersionedText.str(
+								"automodpack.server.fingerprint",
+								NetUtils.shortenFingerprint(state.fingerprint, SHORT_FINGERPRINT)),
+						pageWidth()),
+				TextColors.LIGHT_GRAY, false, press -> copy(state.fingerprint, "automodpack.server.fingerprintCopied"));
+		setTooltip(link, VersionedText.text("automodpack.server.copyFingerprint"));
+		positionWidget(link, (this.width - link.getWidth()) / 2, y - 1);
+		this.addRenderableWidget(link);
+	}
+
+	private void copy(String text, String doneKey) {
+		Minecraft.getInstance().keyboardHandler.setClipboard(text);
+		outcome = VersionedText.text(doneKey).withStyle(ChatFormatting.GREEN);
+	}
+
 	private void addInviteRow(int y) {
+		if (ownWorldClosed()) {
+			this.addRenderableWidget(
+					buttonWidget(
+							(this.width - ActionAreaLayout.LONE_BUTTON) / 2, y, ActionAreaLayout.LONE_BUTTON,
+							ActionAreaLayout.BUTTON_HEIGHT, VersionedText.translatable(OPEN_TO_LAN),
+							press -> openToLan()));
+			return;
+		}
 		if (address.isBlank()) address = worldAddress();
 		int rail = Math.min(ActionAreaLayout.RAIL, pageWidth());
 		int left = (this.width - rail) / 2;
-		int fieldWidth = rail - INVITE_WIDTH - ActionAreaLayout.SEAM;
+		// A world's address is good for one session, so only a server has a use for a DNS record.
+		boolean dns = Minecraft.getInstance().getSingleplayerServer() == null;
+		int buttonWidth = ActionAreaLayout.buttonWidth(dns ? 4 : 3, ActionAreaLayout.RAIL);
+		int buttons = (dns ? 2 : 1) * (buttonWidth + ActionAreaLayout.SEAM);
+		int fieldWidth = rail - buttons;
 		addressField = fieldWidget(
 				left, y, fieldWidth, VersionedText.text("automodpack.server.address"), null, ADDRESS_MAX_LENGTH);
 		String hint = truncateToWidth(this.font, VersionedText.str("automodpack.server.address"), fieldWidth - 8);
@@ -210,47 +275,64 @@ public final class ServerScreen extends WorkspaceScreen {
 		setTooltip(addressField, VersionedText.text("automodpack.server.addressTooltip"));
 		this.addRenderableWidget(
 				buttonWidget(
-						left + fieldWidth + ActionAreaLayout.SEAM, y, INVITE_WIDTH, ActionAreaLayout.BUTTON_HEIGHT,
+						left + fieldWidth + ActionAreaLayout.SEAM, y, buttonWidth, ActionAreaLayout.BUTTON_HEIGHT,
 						VersionedText.text("automodpack.server.copyInvite"), press -> copyInvite()));
+		if (!dns) return;
+		Button record = buttonWidget(
+				left + rail - buttonWidth, y, buttonWidth, ActionAreaLayout.BUTTON_HEIGHT,
+				VersionedText.text("automodpack.server.copyDns"), press -> copyDns());
+		setTooltip(record, VersionedText.text("automodpack.server.copyDnsTooltip"));
+		this.addRenderableWidget(record);
 	}
 
 	private ActionRow[] rail() {
 		List<ActionDefinition> pack = new ArrayList<>();
 		List<ActionDefinition> footer = new ArrayList<>();
 		footer.add(backAction());
-		if (state != null) {
-			boolean generates = state.source == Source.GENERATED;
-			if (state.sharing != null) pack.add(shareAction(state.sharing));
-			if (generates) {
-				pack.add(
-						enabled(
-								"automodpack.server.publish",
-								() -> ScreenImpl.setScreen(new ServerPublishScreen(this, this, 0, null))));
-				pack.add(
-						enabled(
-								"automodpack.management.history",
-								() -> ScreenImpl.setScreen(new ServerHistoryScreen(this))));
-			}
-			if (state.source != Source.NONE && !state.external && state.packName != null) {
-				if (!state.running) {
-					footer.add(
-							enabled(
-									"automodpack.server.start",
-									() -> act(request(Action.START), "automodpack.server.started")));
-				} else if (!state.integrated) {
-					footer.add(
-							enabled(
-									"automodpack.server.restart",
-									() -> act(request(Action.RESTART), "automodpack.server.restarted")));
-					footer.add(
-							enabled(
-									"automodpack.server.stop",
-									() -> act(request(Action.STOP), "automodpack.server.stopped")));
-				}
-			}
+		if (allows(Action.PUBLISH)) {
+			pack.add(
+					enabled(
+							"automodpack.server.publishConfirm",
+							() -> ScreenImpl.setScreen(new ServerPublishScreen(this, this, 0, null))));
+		}
+		if (allows(Action.HISTORY)) {
+			pack.add(enabled("automodpack.server.history", () -> ScreenImpl.setScreen(new ServerHistoryScreen(this))));
+		}
+		if (allows(Action.GROUPS)) {
+			pack.add(enabled("automodpack.server.groups", () -> ScreenImpl.setScreen(new ServerGroupsScreen(this))));
+		}
+		if (allows(Action.RELOAD)) {
+			pack.add(
+					enabled(
+							"automodpack.server.reload",
+							() -> act(request(Action.RELOAD), VersionedText.text("automodpack.server.reloaded"))));
+		}
+		if (allows(Action.SHARE)) footer.add(shareAction(state.sharing));
+		if (allows(Action.START)) {
+			footer.add(
+					enabled(
+							"automodpack.server.start",
+							() -> act(request(Action.START), VersionedText.text("automodpack.server.started"))));
+		}
+		if (allows(Action.RESTART)) {
+			footer.add(
+					enabled(
+							"automodpack.server.restart",
+							() -> act(request(Action.RESTART), VersionedText.text("automodpack.server.restarted"))));
+		}
+		if (allows(Action.STOP)) {
+			footer.add(
+					enabled(
+							"automodpack.server.stop",
+							() -> act(request(Action.STOP), VersionedText.text("automodpack.server.stopped"))));
 		}
 		return new ActionRow[]{actionRow(ActionAreaLayout.RowKind.AUXILIARY, pack.toArray(ActionDefinition[]::new)),
 				actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
+	}
+
+	/** Whether the server offers this right now. */
+	boolean allows(Action action) {
+		return state != null && state.allowed.contains(action);
 	}
 
 	private ActionDefinition enabled(String key, Runnable press) {
@@ -277,7 +359,8 @@ public final class ServerScreen extends WorkspaceScreen {
 		if (state == null) {
 			return List.of(VersionedText.text("automodpack.server.loading").withStyle(ChatFormatting.GRAY));
 		}
-		boolean served = state.source != Source.NONE && state.packName != null;
+		// A pack nobody would get anything from stays published, but the reason is what the host needs to see.
+		boolean served = state.packName != null && state.absence == null;
 		boolean up = served && (state.running || state.external);
 		List<MutableComponent> lines = new ArrayList<>(
 				wrapParagraph(
@@ -301,12 +384,6 @@ public final class ServerScreen extends WorkspaceScreen {
 							ChatFormatting.YELLOW));
 		}
 		if (invites()) {
-			lines.add(
-					fitted(
-							VersionedText.text(
-									"automodpack.server.fingerprint",
-									NetUtils.shortenFingerprint(state.fingerprint, SHORT_FINGERPRINT)),
-							ChatFormatting.GRAY));
 			if (ownWorldClosed()) {
 				lines.add(fitted(VersionedText.text("automodpack.server.openToLan"), ChatFormatting.YELLOW));
 			}
@@ -366,7 +443,37 @@ public final class ServerScreen extends WorkspaceScreen {
 	// ------------------------------------------------------------------ invite
 
 	private boolean invites() {
-		return state != null && state.source != Source.NONE && state.fingerprint != null;
+		return state != null && state.fingerprint != null;
+	}
+
+	/** Vanilla's LAN screen, which older versions close into the game: once the world is open, the player comes back here for the invite. */
+	private void openToLan() {
+		Minecraft client = Minecraft.getInstance();
+		ScreenImpl.setScreen(
+				/*? if >=26.3 {*/
+				new WorldOptionsScreen(this, client.level) {
+				/*?} elif >=26.2 {*/
+				/*new MultiplayerOptionsScreen(this) {
+				*//*?} else {*/
+				/*new ShareToLanScreen(this) {
+				*//*?}*/
+					@Override
+					public void removed() {
+						super.removed();
+						// Vanilla leaves before it opens the world, so look again once its click is over; only a task
+						// from another thread waits that long.
+						CompletableFuture.runAsync(() -> client.execute(ServerScreen.this::reopenOnceOpened));
+					}
+				});
+	}
+
+	private void reopenOnceOpened() {
+		if (ownWorldClosed() || Minecraft.getInstance().getSingleplayerServer() == null) return;
+		if (ScreenImpl.currentScreen() != null) return;
+		// Without the parent, which may be a LAN screen that would offer to open the world again.
+		ServerScreen reopened = new ServerScreen((Screen) null);
+		reopened.state = state;
+		ScreenImpl.setScreen(reopened);
 	}
 
 	/** Whether this is the player's own world, not open to LAN yet, so nobody can join it. */
@@ -376,18 +483,26 @@ public final class ServerScreen extends WorkspaceScreen {
 	}
 
 	/** What players join with, as far as this game knows: the open world's LAN address, or how this player joined. */
-	private static String worldAddress() {
+	private String worldAddress() {
 		var world = Minecraft.getInstance().getSingleplayerServer();
 		if (world == null) {
 			var server = Minecraft.getInstance().getCurrentServer();
 			return server == null ? "" : ServerAddressPin.lenientAddress(server.ip);
 		}
 		if (!world.isPublished()) return "";
+		if (lanPort != world.getPort()) {
+			lanPort = world.getPort();
+			lanAddress = lanAddress(lanPort);
+		}
+		return lanAddress;
+	}
+
+	private static String lanAddress(int port) {
 		try (DatagramSocket route = new DatagramSocket()) {
 			route.connect(ROUTE_PROBE);
 			InetAddress local = route.getLocalAddress();
 			if (local.isAnyLocalAddress() || local.isLoopbackAddress()) return "";
-			return AddressHelpers.formatAddress(AddressHelpers.format(local.getHostAddress(), world.getPort()));
+			return AddressHelpers.formatAddress(AddressHelpers.format(local.getHostAddress(), port));
 		} catch (SocketException | UncheckedIOException e) {
 			// Offline: no route to pick an address from, so the player types it.
 			return "";
@@ -399,11 +514,18 @@ public final class ServerScreen extends WorkspaceScreen {
 		try {
 			String plain = ServerAddressPin.lenientAddress(address.strip());
 			AddressHelpers.parseOrigin(plain);
-			Minecraft.getInstance().keyboardHandler
-					.setClipboard(ServerAddressPin.formatSigning(plain, state.fingerprint));
-			outcome = VersionedText.text("automodpack.server.inviteCopied").withStyle(ChatFormatting.GREEN);
+			copy(ServerAddressPin.formatSigning(plain, state.fingerprint), "automodpack.server.inviteCopied");
 		} catch (IllegalArgumentException e) {
 			outcome = VersionedText.text("automodpack.server.addressInvalid").withStyle(ChatFormatting.RED);
+		}
+	}
+
+	private void copyDns() {
+		try {
+			String host = AddressHelpers.parseOrigin(ServerAddressPin.lenientAddress(address.strip())).getHostString();
+			copy(DnsPinResolver.formatSigningRecord(host, state.fingerprint), "automodpack.server.dnsCopied");
+		} catch (IllegalArgumentException e) {
+			outcome = VersionedText.text("automodpack.server.dnsInvalid").withStyle(ChatFormatting.RED);
 		}
 	}
 
@@ -411,28 +533,26 @@ public final class ServerScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		boolean own = state == null ? Minecraft.getInstance().hasSingleplayerServer() : state.integrated;
-		drawPageHeader(
-				matrices, VersionedText.text(own ? "automodpack.server.sharing" : "automodpack.server.title"),
-				VersionedText.text(own ? "automodpack.server.sharingDescription" : "automodpack.server.description"), 0,
-				mouseX, mouseY);
+		drawPageHeader(matrices, this.title, VersionedText.text("automodpack.server.description"), 0, mouseX, mouseY);
 		if (isBusyVisible()) {
 			drawBusyStatus(matrices, outcomeY);
 		} else if (outcome != null) {
-			String full = outcome.getString();
-			String line = truncateToWidth(this.font, full, pageWidth());
-			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.literal(line).withStyle(outcome.getStyle()), this.width / 2,
-					outcomeY, TextColors.WHITE);
-			if (!line.equals(full) && mouseY >= outcomeY && mouseY < outcomeY + LINE_HEIGHT) {
-				showComponentTooltip(
-						VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);
-			}
+			drawOutcome(matrices, outcome, outcomeY, mouseX, mouseY);
 		} else if (state != null && state.busy) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.error.packUpdating").withStyle(ChatFormatting.YELLOW),
 					this.width / 2, outcomeY, TextColors.WHITE);
+		}
+		if (downloads != null && state != null && state.requests > 0) {
+			drawCenteredTextWithShadow(
+					matrices, this.font,
+					fitted(
+							VersionedText.text(
+									"automodpack.server.activity", UiFormat.formatSize(state.sentBytes), state.requests,
+									state.refusedRequests),
+							ChatFormatting.GRAY),
+					this.width / 2, activityY, TextColors.WHITE);
 		}
 		if (downloads != null && state != null && state.downloads.isEmpty()) {
 			drawCenteredTextWithShadow(

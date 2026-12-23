@@ -33,6 +33,43 @@ public final class GroupInspector {
 
 	public record ImportResult(List<String> imported, List<String> skipped, List<String> warnings) {}
 
+	/** One group as a list shows it: its settings as declared, and only the files players get. */
+	public record Summary(GroupManifest.Group group, boolean published, boolean missingFolder) {}
+
+	/** Every declared group, then the published ones no longer declared. A pack this instance only relays has neither {@code modpack} nor {@code groupRoot}. */
+	public static Map<String, Summary> summaries(
+			ServerConfigJsons.ModpackFields modpack,
+			GroupManifest published,
+			Path groupRoot) {
+		Map<String, GroupManifest.Group> publishedGroups = publishedGroups(published);
+		Map<String, Summary> summaries = new LinkedHashMap<>();
+		if (modpack != null && modpack.groups != null) {
+			modpack.groups.forEach((id, group) -> {
+				GroupManifest.Group served = publishedGroups.get(id);
+				summaries.put(
+						id,
+						new Summary(
+								declared(group, served == null ? Map.of() : served.files()), served != null,
+								isFolderMissing(groupRoot, id)));
+			});
+		}
+		publishedGroups.forEach((id, group) -> summaries.putIfAbsent(id, new Summary(group, true, false)));
+		return summaries;
+	}
+
+	private static GroupManifest.Group declared(
+			ServerConfigJsons.GroupDeclaration group,
+			Map<String, GroupManifest.GroupFile> files) {
+		Set<ClientPlatform> platforms = new TreeSet<>();
+		if (group.compatiblePlatforms != null) {
+			for (String platform : group.compatiblePlatforms) platforms.add(ClientPlatform.parse(platform));
+		}
+		return new GroupManifest.Group(
+				group.name, group.description, group.category,
+				group.selection == null ? GroupSelectionMode.OPTIONAL : group.selection, group.requires, platforms,
+				files, group.conflicts);
+	}
+
 	/** One line per group, grouped by category; {@code published} and {@code groupRoot} may be null. */
 	public static List<String> overview(
 			ServerConfigJsons.ModpackFields modpack,
@@ -80,7 +117,25 @@ public final class GroupInspector {
 		return lines;
 	}
 
+	/** Everything about one group, down to its published files. */
 	public static Optional<List<String>> detail(
+			ServerConfigJsons.ModpackFields modpack,
+			String groupId,
+			GroupManifest published,
+			Path groupRoot) {
+		Optional<List<String>> lines = describe(modpack, groupId, published, groupRoot);
+		GroupManifest.Group group = publishedGroups(published).get(groupId);
+		if (lines.isPresent() && group != null) {
+			lines.get().add("All files:");
+			for (var file : new TreeMap<>(group.files()).entrySet()) {
+				lines.get().add("  " + file.getKey() + " - " + ByteFormat.formatSize(file.getValue().size()));
+			}
+		}
+		return lines;
+	}
+
+	/** One group's settings, rules and totals. */
+	public static Optional<List<String>> describe(
 			ServerConfigJsons.ModpackFields modpack,
 			String groupId,
 			GroupManifest published,
@@ -93,7 +148,7 @@ public final class GroupInspector {
 
 		List<String> lines = new ArrayList<>();
 		if (declaration == null) {
-			lines.add("Group " + groupId + " is published but missing from the server config");
+			lines.add("Group " + groupId + (modpack == null ? "" : " is published but missing from the server config"));
 			addField(lines, "Category", publishedGroup.category());
 			addField(lines, "Name", publishedGroup.name());
 			addField(lines, "Description", publishedGroup.description());
@@ -167,13 +222,8 @@ public final class GroupInspector {
 				imported.add(singleFolder);
 			}
 		} else {
-			List<Path> dirs;
-			try (Stream<Path> stream = Files.list(groupRoot)) {
-				dirs = stream.filter(p -> Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).sorted().toList();
-			}
-			for (Path dir : dirs) {
+			for (Path dir : undeclaredFolders(groupRoot, declared)) {
 				String name = dir.getFileName().toString();
-				if (declared.contains(name)) continue;
 				if (!GroupManifestValidator.isValidIdentifier(name)) {
 					warnings.add("Skipped invalid folder name '" + name + "'");
 					continue;
@@ -189,6 +239,26 @@ public final class GroupInspector {
 
 		if (!toInsert.isEmpty()) TomlConfigs.insertImportedGroups(serverConfigFile, toInsert);
 		return new ImportResult(List.copyOf(imported), List.copyOf(skipped), List.copyOf(warnings));
+	}
+
+	/** The folders an import would declare as groups; without a {@code groupRoot} there are none. */
+	public static List<String> newFolders(ServerConfigJsons.ModpackFields modpack, Path groupRoot) throws IOException {
+		if (groupRoot == null || !Files.isDirectory(groupRoot)) return List.of();
+		List<String> names = new ArrayList<>();
+		for (Path dir : undeclaredFolders(groupRoot, modpack.groups == null ? Set.of() : modpack.groups.keySet())) {
+			String name = dir.getFileName().toString();
+			if (GroupManifestValidator.isValidIdentifier(name) && !FileTrees.containsNoFiles(dir)) names.add(name);
+		}
+		return names;
+	}
+
+	private static List<Path> undeclaredFolders(Path groupRoot, Set<String> declared) throws IOException {
+		try (Stream<Path> stream = Files.list(groupRoot)) {
+			return stream.filter(path -> Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+					.filter(path -> !declared.contains(path.getFileName().toString()))
+					.sorted()
+					.toList();
+		}
 	}
 
 	private static boolean appendGroups(
@@ -252,10 +322,6 @@ public final class GroupInspector {
 			lines.add(
 					"  " + type.getKey() + ": " + type.getValue()[0] + " files, "
 							+ ByteFormat.formatSize(type.getValue()[1]));
-		}
-		lines.add("All files:");
-		for (var file : new TreeMap<>(group.files()).entrySet()) {
-			lines.add("  " + file.getKey() + " - " + ByteFormat.formatSize(file.getValue().size()));
 		}
 	}
 

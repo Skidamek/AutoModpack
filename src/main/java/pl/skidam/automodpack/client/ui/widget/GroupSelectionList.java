@@ -34,6 +34,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	private static final int HEADER_ICON_SIZE = 16;
 	/** Text column shared by every card, past the checkbox, radio and padlock. */
 	private static final int CARD_TEXT_INSET = 26;
+	/** Where the text starts on a card that has no checkbox, radio or padlock. */
+	private static final int PLAIN_TEXT_INSET = 8;
 	private static final int CHECKBOX_INSET = 4;
 	private static final int CHECKBOX_HIGHLIGHT = 0x26FFFFFF;
 	private static final int PADLOCK_HEIGHT = 10;
@@ -100,6 +102,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 					item.bulk() == null ? null : item.bulk() == CheckboxWidget.State.CHECKED);
 		}
 		if (item.kind() == Kind.INCLUDED_GROUP) return new RowView(text.toString(), false, null);
+		if (item.plain()) return new RowView(text.toString(), true, null);
 		return new RowView(text.toString(), item.canToggle(), item.selected());
 	}
 
@@ -193,10 +196,35 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 					Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, 0, null, false,
 					false);
 		}
+
+		/** A folder that is no group yet; pressing the card adds it. */
+		public static Item folder(String name, Component subtitle) {
+			return new Item(
+					Kind.NEW_FOLDER, name, "", VersionedText.literal(name), subtitle, null, null, false, true, 0, null,
+					false, false);
+		}
+
+		/** Whether the card has no checkbox, radio or padlock in front of its text. */
+		private boolean plain() {
+			return kind == Kind.VIEWED_GROUP || kind == Kind.NEW_FOLDER;
+		}
+
+		/** A group with nothing to choose; pressing the card shows its files. */
+		public static Item viewed(
+				String id,
+				String categoryId,
+				Component title,
+				Component subtitle,
+				Component badge,
+				Component tooltip) {
+			return new Item(
+					Kind.VIEWED_GROUP, id, categoryId, title, subtitle, badge, tooltip, false, true, 0, null, false,
+					false);
+		}
 	}
 
 	public enum Kind {
-		HEADER, CHECKBOX_GROUP, RADIO_GROUP, INCLUDED_GROUP
+		HEADER, CHECKBOX_GROUP, RADIO_GROUP, INCLUDED_GROUP, VIEWED_GROUP, NEW_FOLDER
 	}
 
 	public final class Entry extends Row<Entry> {
@@ -233,7 +261,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			this.primaryControl = card;
 			this.bulkCheckbox = null;
 			this.resetButton = null;
-			if (item.kind() != Kind.RADIO_GROUP || !item.id().isEmpty()) {
+			if (item.kind() != Kind.NEW_FOLDER && !item.id().isEmpty()) {
 				Button files = new GroupFilesButton(
 						0, 0, FILES_BUTTON_SIZE, FILES_BUTTON_SIZE, filesLabel(), button -> onInspect.accept(item));
 				VersionedScreen.setTooltip(files, filesLabel());
@@ -442,6 +470,12 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 
 			ListChrome.drawRow(
 					matrices, left, top, width, height, ListChrome.Look.of(this.active, looking, item.selected()));
+			if (item.plain()) {
+				drawRowText(
+						matrices, left, top, width, height, TextColors.WHITE, TextColors.LIGHT_GRAY,
+						TextColors.LIGHT_GRAY, false);
+				return;
+			}
 			if (item.accentColor() != 0) matrices.fill(left, top, left + 2, top + height, item.accentColor());
 
 			if (item.kind() == Kind.RADIO_GROUP) {
@@ -479,7 +513,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				int badgeColor,
 				int subtitleColor,
 				boolean marked) {
-			int textLeft = left + CARD_TEXT_INSET;
+			int textLeft = left + (item.plain() ? PLAIN_TEXT_INSET : CARD_TEXT_INSET);
 			int textRight = left + width - FILES_RESERVE - 6;
 			MutableComponent badge = VersionedText.literal("");
 			if (marked) badge.append(newLabel()).append("  ");

@@ -89,8 +89,10 @@ public class ModpackExecutor {
 
 	private final ThreadPoolExecutor creationExecutor;
 	private final OperationLocks locks = new OperationLocks();
-	/** The refusal of a guarded publish whose content changed after its preview. */
+	/** The refusal of a guarded operation when the pack changed after its preview. */
 	static final String GUARD_MISMATCH = "Fresh candidate content does not match the requested guard";
+	/** Starts the guard of a first version, which names its files: every preview of one makes up a new pack id, so the usual guard never matches again. */
+	private static final String FIRST_VERSION = "first:";
 
 	private final Path serverRoot;
 	private final Path groupRoot;
@@ -242,12 +244,28 @@ public class ModpackExecutor {
 		return publishInternal(expectedGuardToken, inlineNotes);
 	}
 
+	/** Publishes only what the preview with this {@link CandidateState#reviewGuard} showed, also when that was the first version. */
+	PublishResult publishReviewed(String reviewGuard, String inlineNotes) {
+		return publishInternal(Objects.requireNonNull(reviewGuard, "reviewGuard"), inlineNotes);
+	}
+
+	/** Whether patch-notes.md holds notes that a change without its own notes would use. */
+	boolean hasNotesFile() throws IOException {
+		return GenerationPatchNotes.resolve(null, patchNotesFile).source() == GenerationPatchNotes.Source.FILE;
+	}
+
 	public RevertResult revert(long targetSeq, String inlineNotes) {
+		return revert(targetSeq, inlineNotes, null);
+	}
+
+	/** Reverts only while {@code expectedToken} is the current content; null reverts from whatever is current. */
+	RevertResult revert(long targetSeq, String inlineNotes, String expectedToken) {
 		if (targetSeq < 1) {
 			return new Rejected(new Refusal("Rollback target must be a positive journal sequence", null));
 		}
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
+			if (changedSince(expectedToken)) return new Rejected(new Refusal(GUARD_MISMATCH, null));
 			return pruned(bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig));
 		} catch (IllegalArgumentException e) {
 			return new Rejected(new Refusal(e.getMessage() == null ? "Invalid rollback target" : e.getMessage(), e));
@@ -257,6 +275,14 @@ public class ModpackExecutor {
 			LOGGER.error("Failed to publish modpack revert", e);
 			return new Rejected(new Refusal(Throwables.detail(e), e));
 		}
+	}
+
+	/** Whether another version is current than the one a player looked at; asked inside the operation's lease. */
+	private boolean changedSince(String expectedToken) throws IOException {
+		return expectedToken != null && !generationStore.loadCurrent()
+				.map(GenerationStore.Current::contentToken)
+				.filter(expectedToken::equals)
+				.isPresent();
 	}
 
 	private RevertResult revertLocked(long targetSeq, String inlineNotes) throws Exception {
@@ -294,10 +320,16 @@ public class ModpackExecutor {
 	}
 
 	public ReplaceNotesResult replaceNotes(String inlineNotes) {
+		return replaceNotes(inlineNotes, null);
+	}
+
+	/** Replaces the notes only while {@code expectedToken} is the current content; null replaces whatever is current. */
+	ReplaceNotesResult replaceNotes(String inlineNotes, String expectedToken) {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		return under(
 				OperationLocks.Operation.PUBLICATION, "Failed to replace patch notes",
-				lease -> bindHosting(replaceNotesLocked(inlineNotes), serverConfig),
+				lease -> changedSince(expectedToken) ? new Rejected(new Refusal(GUARD_MISMATCH, null))
+						: bindHosting(replaceNotesLocked(inlineNotes), serverConfig),
 				e -> new Rejected(new Refusal(Throwables.detail(e), e)));
 	}
 
@@ -364,8 +396,15 @@ public class ModpackExecutor {
 
 	/** Deletes the files only versions older than the newest {@code keep} serve, or measures what that would delete. */
 	public GenerationStore.CollectionSummary collectOldVersions(int keep, boolean preview) throws IOException {
+		return collectOldVersions(keep, preview, null);
+	}
+
+	/** Collects only while {@code expectedToken} is the current content; null collects behind whatever is current. */
+	GenerationStore.CollectionSummary collectOldVersions(int keep, boolean preview, String expectedToken)
+			throws IOException {
 		RetentionPolicy policy = RetentionPolicy.newest(keep);
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
+			if (changedSince(expectedToken)) throw new IOException(GUARD_MISMATCH);
 			return preview ? generationStore.previewCollect(policy) : generationStore.collect(policy);
 		} catch (OperationLocks.BusyException busy) {
 			throw new IOException(OperationLocks.BUSY, busy);
@@ -436,7 +475,9 @@ public class ModpackExecutor {
 		CandidateState committedState = null;
 		try {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
-			if (expectedGuardToken != null && current == null) {
+			boolean first = expectedGuardToken != null && expectedGuardToken.startsWith(FIRST_VERSION);
+			if (first && current != null) return new Rejected(new Refusal(GUARD_MISMATCH, null));
+			if (expectedGuardToken != null && !first && current == null) {
 				return new Rejected(
 						new Refusal("A state guard is unavailable before the root generation is published", null));
 			}
@@ -451,7 +492,7 @@ public class ModpackExecutor {
 				CandidateState candidateState = candidateState(
 						current, candidate, token, diff, checkGroups(candidate, serverConfig), Optional.empty());
 				logProblems(candidateState.boot());
-				if (expectedGuardToken != null && !expectedGuardToken.equals(candidateState.guardToken())) {
+				if (expectedGuardToken != null && !expectedGuardToken.equals(candidateState.reviewGuard())) {
 					return new Rejected(new Refusal(GUARD_MISMATCH, null));
 				}
 
@@ -953,6 +994,11 @@ public class ModpackExecutor {
 			if (!HashUtils.isCanonicalSha1(guardToken)) {
 				throw new IllegalArgumentException("Invalid candidate guard token");
 			}
+		}
+
+		/** The guard for a player who reviews before publishing: it exists for the first version too. */
+		String reviewGuard() {
+			return parent.isPresent() ? guardToken : FIRST_VERSION + contentToken;
 		}
 
 		CandidateState withPatchNotesSource(GenerationPatchNotes.Source source) {

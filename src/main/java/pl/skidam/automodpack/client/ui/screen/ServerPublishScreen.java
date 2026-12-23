@@ -140,7 +140,8 @@ final class ServerPublishScreen extends VersionedScreen {
 		request.notes = notes;
 		request.notice = notice;
 		ScreenImpl.setScreen(server);
-		server.act(request, seq == 0 ? "automodpack.server.published" : "automodpack.server.reverted");
+		server.act(
+				request, VersionedText.text(seq == 0 ? "automodpack.server.published" : "automodpack.server.reverted"));
 	}
 
 	private void openFiles() {

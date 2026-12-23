@@ -3,16 +3,19 @@ package pl.skidam.automodpack_core.host;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 
@@ -23,9 +26,11 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
+import pl.skidam.automodpack_core.host.ServerScreenJsons.Group;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
+import pl.skidam.automodpack_core.host.ServerScreenJsons.State;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -41,6 +46,8 @@ class ServerScreenHostTest extends HostHarness {
 		publishTwoVersions();
 		server.start();
 		write("three");
+		addFolder("extra");
+		String config = config();
 		String token = token();
 		String journal = journal();
 		player.manages = false;
@@ -61,6 +68,8 @@ class ServerScreenHostTest extends HostHarness {
 		assertFalse(host().open(player));
 		assertEquals(token, token());
 		assertEquals(journal, journal());
+		assertEquals(config, config());
+		assertTrue(executor.restorableVersions().contains(1L));
 		assertTrue(server.isRunning());
 		assertEquals(0, sharingChanges);
 		assertEquals("", sink.text());
@@ -80,6 +89,134 @@ class ServerScreenHostTest extends HostHarness {
 	}
 
 	@Test
+	void anActionStillWaitingWhenTheRightIsLostNeverRuns() throws Exception {
+		publishTwoVersions();
+		server.start();
+		String guard = ask(Action.PREVIEW, request -> request.seq = 1).preview.guard;
+		String token = token();
+		Queue<Runnable> queued = new ArrayDeque<>();
+		worker = queued::add;
+		send(Action.STOP, request -> {});
+		send(Action.REVERT, request -> {
+			request.seq = 1;
+			request.guard = guard;
+		});
+		player.manages = false;
+		queued.forEach(Runnable::run);
+
+		assertTrue(server.isRunning());
+		assertEquals(token, token());
+	}
+
+	@Test
+	void anotherVersionInTheMeantimeStopsEveryGuardedChange() throws Exception {
+		publishTwoVersions();
+		String guard = ask(Action.HISTORY, request -> {}).history.guard;
+		write("three");
+		executor.publish("Third");
+		String journal = journal();
+
+		for (Action action : List.of(Action.REVERT, Action.NOTES, Action.CLEANUP)) {
+			assertEquals(Result.CHANGED, ask(action, request -> {
+				request.seq = 1;
+				request.guard = guard;
+				request.notes = "Mine";
+			}).result, action.name());
+			assertEquals(Result.CHANGED, ask(action, request -> request.seq = 1).result, action.name());
+		}
+		assertEquals(journal, journal());
+		assertTrue(executor.restorableVersions().contains(1L));
+	}
+
+	@Test
+	void replacesTheCurrentNotesAndDeletesOldFiles() throws Exception {
+		publishTwoVersions();
+		String guard = ask(Action.HISTORY, request -> {}).history.guard;
+		assertEquals(Result.OK, ask(Action.NOTES, request -> {
+			request.guard = guard;
+			request.notes = "Better";
+		}).result);
+		assertEquals("Better", ask(Action.HISTORY, request -> {}).history.entries.get(1).notes);
+		assertFalse(ask(Action.HISTORY, request -> {}).history.notesFromFile);
+		Files.writeString(
+				gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve(StoragePaths.PATCH_NOTES_FILE), "Next");
+		assertTrue(ask(Action.HISTORY, request -> {}).history.notesFromFile);
+
+		ServerScreenJsons.Storage storage = ask(Action.STORAGE, request -> request.seq = 1).storage;
+		assertEquals(1, storage.lostVersions);
+		assertTrue(storage.deletedFiles > 0);
+		assertTrue(executor.restorableVersions().contains(1L), "measuring deletes nothing");
+		assertEquals(Result.FAILED, ask(Action.STORAGE, request -> {}).result);
+		assertEquals(Result.OK, ask(Action.CLEANUP, request -> {
+			request.seq = 1;
+			request.guard = guard;
+		}).result);
+		assertFalse(executor.restorableVersions().contains(1L));
+	}
+
+	@Test
+	void listsAndImportsGroups() throws Exception {
+		publishTwoVersions();
+		assertEquals(Result.NO_CHANGES, ask(Action.IMPORT, request -> {}).result);
+		addFolder("extra");
+		addFolder("later");
+		assertEquals(List.of("extra", "later"), ask(Action.GROUPS, request -> {}).newFolders);
+		assertEquals(List.of("extra"), ask(Action.IMPORT, request -> request.group = "extra").imported);
+		assertEquals(List.of("later"), ask(Action.GROUPS, request -> {}).newFolders);
+		assertEquals(List.of(), ask(Action.IMPORT, request -> request.group = "../main").imported);
+
+		Reply listed = ask(Action.GROUPS, request -> {}).validated();
+		assertEquals(Set.of("main", "extra"), listed.groupManifest().groups().keySet());
+		List<ServerScreenJsons.Group> groups = listed.groups;
+		assertEquals(List.of("main", "extra"), groups.stream().map(group -> group.id).toList());
+		assertEquals(1, groups.get(0).files);
+		assertFalse(groups.get(1).published);
+
+		ServerScreenJsons.GroupDetail main = ask(Action.GROUP, request -> request.group = "main").group;
+		assertEquals(1, main.files.changes().size());
+		assertFalse(main.lines.isEmpty());
+		assertEquals(1, ask(Action.GROUP, request -> {}).group.files.changes().size());
+		assertEquals(Result.CHANGED, ask(Action.GROUP, request -> request.group = "gone").result);
+	}
+
+	@Test
+	void reloadSaysWhetherTheHostMustRestart() throws Exception {
+		publishTwoVersions();
+		assertFalse(ask(Action.RELOAD, request -> {}).restartNeeded);
+		Path file = gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE);
+		Files.writeString(file, config().replaceFirst("bind-port = -?\\d+", "bind-port = 31999"));
+		assertTrue(ask(Action.RELOAD, request -> {}).restartNeeded);
+	}
+
+	@Test
+	void offersOnlyWhatTheHostCanDo() throws Exception {
+		assertTrue(ask(Action.STATE, request -> {}).state.allowed.isEmpty());
+		publishTwoVersions();
+		Set<Action> stopped = ask(Action.STATE, request -> {}).state.allowed;
+		assertTrue(stopped.containsAll(Set.of(Action.PUBLISH, Action.HISTORY, Action.GROUPS, Action.START)));
+		assertFalse(stopped.contains(Action.STOP));
+		assertFalse(stopped.contains(Action.SHARE));
+		Set<Action> running = ask(Action.START, request -> {}).state.allowed;
+		assertTrue(running.containsAll(Set.of(Action.STOP, Action.RESTART)));
+		assertFalse(running.contains(Action.START));
+	}
+
+	@Test
+	void aReplyWithNothingLeftToCutSaysSo() {
+		Reply reply = new Reply();
+		reply.id = 9;
+		reply.preview = new ServerScreenJsons.Preview();
+		reply.preview.changes = ChangeSet.empty();
+		ServerScreenJsons.Problem problem = new ServerScreenJsons.Problem();
+		problem.headline = "p".repeat(ServerScreenJsons.MAX_REPLY_BYTES);
+		reply.preview.problems.add(problem);
+
+		Reply read = read(ServerScreenHost.encode(reply));
+		assertEquals(9, read.id);
+		assertEquals(Result.FAILED, read.result);
+	}
+
+	@Test
 	void onlyTheWorldOwnerSwitchesSharing() throws Exception {
 		TestEnvironment.swap(
 				EnvironmentType.CLIENT, ModPlatform.FABRIC, "test", "test", "test", "test", TestEnvironment.outerJar());
@@ -95,6 +232,7 @@ class ServerScreenHostTest extends HostHarness {
 		Reply off = ask(Action.SHARE, request -> request.packId = "");
 		assertEquals(Result.OK, off.result);
 		assertFalse(off.state.sharing.shared);
+		assertTrue(off.state.allowed.contains(Action.SHARE));
 		assertEquals(1, sharingChanges);
 	}
 
@@ -104,9 +242,12 @@ class ServerScreenHostTest extends HostHarness {
 		write("one");
 		Reply first = ask(Action.PREVIEW, request -> {});
 		assertEquals(1, first.preview.added);
-		assertNull(first.preview.guard);
-		assertEquals(Result.OK, ask(Action.PUBLISH, request -> request.notes = "First").result);
+		write("one more");
+		assertEquals(Result.CHANGED, ask(Action.PUBLISH, request -> request.guard = first.preview.guard).result);
 		assertEquals(Result.CHANGED, ask(Action.PUBLISH, request -> {}).result);
+		String root = ask(Action.PREVIEW, request -> {}).preview.guard;
+		assertEquals(Result.OK, ask(Action.PUBLISH, request -> request.guard = root).result);
+		assertEquals(Result.CHANGED, ask(Action.PUBLISH, request -> request.guard = root).result);
 
 		write("two");
 		String guard = ask(Action.PREVIEW, request -> {}).preview.guard;
@@ -211,6 +352,23 @@ class ServerScreenHostTest extends HostHarness {
 	}
 
 	@Test
+	void anAnswerTheScreensCannotDrawIsRefused() {
+		Reply badTime = new Reply();
+		badTime.result = Result.OK;
+		badTime.state = new State();
+		badTime.state.packName = "Pack";
+		badTime.state.createdAt = "yesterday";
+		assertThrows(DateTimeParseException.class, badTime::validated);
+
+		Reply noName = new Reply();
+		noName.result = Result.OK;
+		noName.groups = List.of(new Group());
+		assertThrows(NullPointerException.class, noName::validated);
+
+		assertThrows(NullPointerException.class, () -> new Reply().validated());
+	}
+
+	@Test
 	void repliesNameNoFolderOfTheServer() {
 		ServerScreenHost host = host();
 		String game = gameDirectory.toAbsolutePath().normalize().toString();
@@ -255,7 +413,8 @@ class ServerScreenHostTest extends HostHarness {
 	}
 
 	private ServerScreenHost host() {
-		return new ServerScreenHost(gameDirectory, task -> worker.execute(task), () -> sharingChanges++);
+		return new ServerScreenHost(
+				gameDirectory, task -> worker.execute(task), new WorldSharing(gameDirectory, () -> sharingChanges++));
 	}
 
 	private void publishTwoVersions() throws IOException {
@@ -270,6 +429,16 @@ class ServerScreenHostTest extends HostHarness {
 		Path content = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve("main/config/example.txt");
 		Files.createDirectories(content.getParent());
 		Files.writeString(content, text, StandardCharsets.UTF_8);
+	}
+
+	private void addFolder(String id) throws IOException {
+		Path file = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve(id).resolve("config/" + id + ".txt");
+		Files.createDirectories(file.getParent());
+		Files.writeString(file, id, StandardCharsets.UTF_8);
+	}
+
+	private String config() throws IOException {
+		return Files.readString(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
 	}
 
 	private String token() throws IOException {

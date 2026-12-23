@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Version;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** The versions this server published, newest first; opening one shows its files and offers to go back to it. */
 final class ServerHistoryScreen extends WorkspaceScreen {
@@ -34,6 +35,8 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 	private boolean asked;
 	private List<Entry> entries;
 	private long currentSeq;
+	private String guard;
+	private boolean notesFromFile;
 	private MutableComponent failure;
 
 	ServerHistoryScreen(ServerScreen server) {
@@ -49,7 +52,12 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 			beginBusy();
 			server.ask(ServerScreen.request(Action.HISTORY), this::loaded);
 		}
-		ActionRow[] rail = {backRow()};
+		ActionRow[] rail = {entries == null || !server.allows(Action.STORAGE) ? backRow()
+				: actionRow(
+						ActionAreaLayout.RowKind.FOOTER, backAction(),
+						optionalAction(
+								VersionedText.text("automodpack.server.storage"),
+								press -> ScreenImpl.setScreen(new ServerStorageScreen(server, this, guard))))};
 		if (entries != null) {
 			int width = RowListWidget.plainTextWidth(pageWidth());
 			List<RowListWidget.Row> rows = entries.stream().map(entry -> row(entry, width)).toList();
@@ -67,6 +75,8 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 		entries = new ArrayList<>(reply.history.entries);
 		Collections.reverse(entries);
 		currentSeq = reply.history.currentSeq;
+		guard = reply.history.guard;
+		notesFromFile = reply.history.notesFromFile;
 		if (ScreenImpl.currentScreen() == this) rebuild();
 	}
 
@@ -101,7 +111,7 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 		server.ask(request, reply -> {
 			endBusy();
 			if (ScreenImpl.currentScreen() != this) return;
-			if (reply.result == Result.OK) ScreenImpl.setScreen(browser(entry, reply.version));
+			if (reply.result == Result.OK && reply.version != null) ScreenImpl.setScreen(browser(entry, reply.version));
 			else failure = ServerScreen.describe(reply, null);
 		});
 	}
@@ -114,20 +124,27 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 		views.add(
 				new ChangeBrowserScreen.BrowserView(
 						VersionedText.text("automodpack.browser.view.changes"), description, version.changes));
-		ChangeBrowserScreen.BrowserAction restore = null;
+		ChangeBrowserScreen.BrowserAction action = null;
 		if (entry.restorable && version.restore != null) {
 			views.add(
 					new ChangeBrowserScreen.BrowserView(
 							VersionedText.text("automodpack.browser.view.restoreDiff"), ServerPublishScreen
 									.filesDescription("automodpack.server.restoreDescription", version.hiddenRestore),
 							version.restore));
-			restore = new ChangeBrowserScreen.BrowserAction(
+			action = new ChangeBrowserScreen.BrowserAction(
 					VersionedText.text("automodpack.history.restore"),
 					screen -> ScreenImpl.setScreen(new ServerPublishScreen(server, screen, entry.seq, when)), true);
 		}
+		if (entry.seq == currentSeq && server.allows(Action.NOTES)) {
+			action = new ChangeBrowserScreen.BrowserAction(
+					VersionedText.text("automodpack.server.editNotes"),
+					screen -> ScreenImpl
+							.setScreen(new ServerNotesScreen(server, screen, guard, version.notes, notesFromFile)),
+					true);
+		}
 		return new ChangeBrowserScreen(
 				this, VersionedText.text("automodpack.history.detailsTitle", when), description, version.changes,
-				Map.of(), restore, version.notes, 0, "").withViews(views).withoutLocalLookups();
+				Map.of(), action, version.notes, 0, "").withViews(views).withoutLocalLookups();
 	}
 
 	@Override
@@ -138,18 +155,9 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawPageHeader(
-				matrices, this.title, VersionedText.text("automodpack.server.historyDescription"), 0, mouseX, mouseY);
-		// Where the rail's gap leaves one free line, also while the list is on screen.
-		int statusY = entries == null ? PAGE_TOP + 24 : this.height - LINE_HEIGHT;
-		drawBusyStatus(matrices, statusY);
-		if (failure != null && !isBusy()) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.literal(truncateToWidth(this.font, failure.getString(), pageWidth()))
-							.withStyle(failure.getStyle()),
-					this.width / 2, statusY, TextColors.WHITE);
-		} else if (entries != null && entries.isEmpty()) {
+		drawStatusHeader(
+				matrices, VersionedText.text("automodpack.server.historyDescription"), failure, mouseX, mouseY);
+		if (entries != null && entries.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),
 					this.width / 2, PAGE_TOP + 24, TextColors.WHITE);

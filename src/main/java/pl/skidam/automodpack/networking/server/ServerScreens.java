@@ -22,15 +22,20 @@ import pl.skidam.automodpack.modpack.GameHelpers;
 *//*?} else {*/
 import pl.skidam.automodpack.networking.content.ServerScreenPayload;
 /*?}*/
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.host.HostCommands;
 import pl.skidam.automodpack_core.host.ServerScreenHost;
 import pl.skidam.automodpack_core.host.ServerScreenJsons;
+import pl.skidam.automodpack_core.host.SharingControl;
+import pl.skidam.automodpack_core.host.WorldSharing;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 
 /** Connects {@link ServerScreenHost} to the players in this world. */
 public final class ServerScreens {
 	private static final ServerScreenHost HOST = new ServerScreenHost(
-			GameDirectory.current(), Util.backgroundExecutor(), Common::refreshClientHost);
+			GameDirectory.current(), Util.backgroundExecutor(),
+			Environment.current().isClient() ? new WorldSharing(GameDirectory.current(), Common::refreshClientHost)
+					: SharingControl.NONE);
 
 	private ServerScreens() {}
 

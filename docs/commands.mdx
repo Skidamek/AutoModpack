@@ -4,7 +4,16 @@ All commands start with `/automodpack`, and the short form `/amp` does the same 
 
 ## Server screen
 
-In game, `/automodpack` alone opens the server screen for operators who have AutoModpack installed. It shows what joining players get and who is downloading, and has buttons to publish an update with patch notes, go back to an older version, copy an invite, and stop, start, or restart hosting. Before you publish or go back, it lists the files that change.
+In game, `/automodpack` alone opens the server screen for operators who have AutoModpack installed. It shows what joining players get and who is downloading, and lists the files that change before you publish or go back to an older version.
+
+| Button | What it does |
+| --- | --- |
+| **Publish** | Publishes the pack with optional patch notes. |
+| **History** | Shows every version. Open one to go back to it, or open the current one to edit its notes. **Storage** deletes the files of old versions. |
+| **Groups** | Shows each group's rules and files. New folders in `host-modpack` show up on top: click one to add it as a group, or press **Import folders** to add them all. |
+| **Reload config** | Reads `server.toml` again. |
+| **Copy invite**, **Copy DNS** | Copy a [pinned address](security#pinned-address) or a [DNS record](security#dns-record) for the address in the box. |
+| **Start hosting**, **Stop hosting**, **Restart hosting** | Control the download server for the pack. |
 
 For everyone else, and in the console, `/automodpack` prints the version and a short list of commands.
 

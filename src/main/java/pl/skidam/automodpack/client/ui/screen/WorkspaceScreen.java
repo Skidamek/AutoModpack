@@ -8,6 +8,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
@@ -21,6 +23,8 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
  */
 abstract class WorkspaceScreen extends VersionedScreen {
 	private static final int RAIL_BOTTOM = 28;
+	/** Half of the smallest supported page (480 wide), so the tooltip never covers it. */
+	private static final int TOOLTIP_WIDTH = 240;
 
 	private final Screen parent;
 	private final Runnable closed;
@@ -59,6 +63,36 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		next.restoreScrollAmount(scroll);
 		list = next;
 		return next;
+	}
+
+	/** One centered line saying how an action went; one too long for the page keeps its full text in a tooltip. */
+	protected final void drawOutcome(VersionedMatrices matrices, Component outcome, int y, int mouseX, int mouseY) {
+		String full = outcome.getString();
+		String line = truncateToWidth(this.font, full, pageWidth());
+		drawCenteredTextWithShadow(
+				matrices, this.font, VersionedText.literal(line).withStyle(outcome.getStyle()), this.width / 2, y,
+				TextColors.WHITE);
+		if (!line.equals(full) && mouseY >= y && mouseY < y + LINE_HEIGHT) {
+			showComponentTooltip(
+					VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, TOOLTIP_WIDTH))), mouseX,
+					mouseY);
+		}
+	}
+
+	/** The page header, whose description gives way to the running action or to how the last one went. */
+	protected final void drawStatusHeader(
+			VersionedMatrices matrices,
+			Component description,
+			Component outcome,
+			int mouseX,
+			int mouseY) {
+		boolean replaced = isBusyVisible() || outcome != null;
+		drawPageHeader(matrices, this.title, replaced ? null : description, 0, mouseX, mouseY);
+		if (isBusyVisible()) {
+			drawBusyStatus(matrices, PAGE_SUBTITLE_Y);
+		} else if (outcome != null) {
+			drawOutcome(matrices, outcome, PAGE_SUBTITLE_Y, mouseX, mouseY);
+		}
 	}
 
 	/** Where the bottom rail's top edge sits for these action rows. */

@@ -4,7 +4,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -14,18 +17,22 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.PackWorkspace;
+import pl.skidam.automodpack_core.config.ConfigUtils;
+import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.boot.BootReport;
 import pl.skidam.automodpack_core.modpack.generation.GenerationPatchNotes;
@@ -36,7 +43,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
-import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
@@ -54,11 +61,18 @@ public final class ServerScreenHost {
 	private static final int MAX_LISTED_NOTES = 1000;
 	/** Tripwire for one version's notes: more pages than anyone reads in a game, and still a small part of a reply. */
 	private static final int MAX_NOTES = 20000;
+	/** The actions whose outcome the main page shows. */
+	private static final Set<Action> SHOWS_STATE = EnumSet.of(
+			Action.STATE, Action.PUBLISH, Action.REVERT, Action.NOTES, Action.CLEANUP, Action.START, Action.STOP,
+			Action.RESTART, Action.SHARE);
 	/** An absolute path of at least two parts; a command such as "/automodpack generate" has only one. */
 	private static final Pattern ABSOLUTE_PATH = Pattern.compile(
 			"(?<![\\w./:\\\\-])(?:[A-Za-z]:[\\\\/]|\\\\\\\\|/)(?:[^\\s\\\\/:*?\"<>|']+[\\\\/])+([^\\s\\\\/:*?\"<>|']*)");
 
-	/** One player with the screen; the two questions are asked on the server thread. */
+	/**
+	 * One player with the screen. The questions are asked on the server thread, and once more on the worker right before
+	 * it acts: a wait for the server thread there could deadlock with a tick that waits for the same workers.
+	 */
 	public interface Player {
 		UUID id();
 
@@ -78,14 +92,13 @@ public final class ServerScreenHost {
 
 	private final Path gameDirectory;
 	private final Executor worker;
-	private final Runnable sharingChanged;
+	private final SharingControl sharing;
 	private final Map<UUID, Integer> inFlight = new ConcurrentHashMap<>();
 
-	/** {@code sharingChanged} makes the open world serve what its owner just chose. */
-	public ServerScreenHost(Path gameDirectory, Executor worker, Runnable sharingChanged) {
+	public ServerScreenHost(Path gameDirectory, Executor worker, SharingControl sharing) {
 		this.gameDirectory = gameDirectory.toAbsolutePath().normalize();
 		this.worker = worker;
-		this.sharingChanged = sharingChanged;
+		this.sharing = sharing;
 	}
 
 	/** Opens the screen for a player who may see it; false leaves the caller to answer in chat. Runs on the server thread. */
@@ -131,7 +144,10 @@ public final class ServerScreenHost {
 			worker.execute(() -> {
 				byte[] reply;
 				try {
-					reply = encode(perform(request, commands, owner));
+					// The rights may have gone while the request waited for this worker.
+					reply = encode(
+							player.mayManage() ? perform(request, commands, owner)
+									: answer(request, Result.DENIED, null));
 				} catch (Exception e) {
 					LOGGER.error("AutoModpack Server screen {} failed", request.action, e);
 					reply = encode(answer(request, Result.FAILED, Throwables.detail(e)));
@@ -175,7 +191,10 @@ public final class ServerScreenHost {
 			case STOP -> hosted(request, commands.stopHost());
 			case RESTART -> hosted(request, commands.restartHost());
 			case SHARE -> share(request);
-			case PREVIEW, PUBLISH, REVERT, HISTORY, VERSION -> {
+			case RELOAD -> reload(request, commands);
+			case GROUPS -> groups(request);
+			case GROUP -> group(request);
+			case PREVIEW, PUBLISH, REVERT, HISTORY, VERSION, NOTES, STORAGE, CLEANUP, IMPORT -> {
 				Optional<String> refusal = HostCommands.generationRefusal();
 				if (refusal.isPresent()) yield answer(request, Result.FAILED, refusal.get());
 				yield switch (request.action) {
@@ -183,13 +202,15 @@ public final class ServerScreenHost {
 					case PUBLISH -> publish(request, commands, notes, notice);
 					case REVERT -> revert(request, commands, notes, notice);
 					case HISTORY -> history(request);
+					case NOTES -> notes(request, commands, notes);
+					case STORAGE -> storage(request);
+					case CLEANUP -> cleanup(request);
+					case IMPORT -> importGroups(request, commands);
 					default -> version(request);
 				};
 			}
 		};
-		if (request.action != Action.PREVIEW && request.action != Action.HISTORY && request.action != Action.VERSION) {
-			reply.state = state(owner);
-		}
+		if (SHOWS_STATE.contains(request.action)) reply.state = state(owner);
 		return reply;
 	}
 
@@ -205,12 +226,6 @@ public final class ServerScreenHost {
 
 	// ------------------------------------------------------------------ state
 
-	private static ServerScreenJsons.Source source(HostRole role) {
-		if (role == null || role.source() instanceof HostSource.None) return ServerScreenJsons.Source.NONE;
-		return role.source() instanceof HostSource.Relay ? ServerScreenJsons.Source.INSTALLED
-				: ServerScreenJsons.Source.GENERATED;
-	}
-
 	private ServerScreenJsons.State state(boolean owner) throws IOException {
 		ServerScreenJsons.State state = new ServerScreenJsons.State();
 		HostRole role = Hosting.roleOrNull();
@@ -218,17 +233,19 @@ public final class ServerScreenHost {
 		PackAbsence absence = role == null
 				? new PackAbsence(PackAbsence.Kind.HOST_UNAVAILABLE, HostCommands.NOT_RUNNING)
 				: role.absence();
-		state.source = source(role);
 		if (absence != null) {
 			state.absence = absence.kind().name();
 			state.absenceDetail = withoutPaths(absence.detail());
 		}
-		state.integrated = role != null && role.integrated();
 		if (server != null) {
 			state.running = server.isRunning();
 			state.external = server.endpointOwner() == NettyServer.EndpointOwner.EXTERNAL;
-			state.fingerprint = server.signingKeys().existingFingerprint();
-			state.downloads = downloads(server.activitySnapshot());
+			if (absence == null) state.fingerprint = server.signingKeys().existingFingerprint();
+			ActivityTracker.Snapshot activity = server.activitySnapshot();
+			state.requests = activity.totalRequests();
+			state.sentBytes = activity.totalBytes();
+			state.refusedRequests = activity.unauthorized();
+			state.downloads = downloads(activity);
 		}
 		if (role != null) {
 			Optional<PackDocument> document = role.currentDocument();
@@ -236,8 +253,27 @@ public final class ServerScreenHost {
 			state.leftOut = role.leftOutGroups();
 			state.busy = role.source() instanceof HostSource.Generated && Hosting.executor().isGenerating();
 		}
-		if (owner) state.sharing = sharing(workspace().sharingState());
+		if (owner) state.sharing = sharing.current().orElse(null);
+		state.allowed = allowed(role, absence == null && !state.external, state.running);
+		if (state.sharing != null) state.allowed.add(Action.SHARE);
 		return state;
+	}
+
+	private static Set<Action> allowed(HostRole role, boolean hosts, boolean running) {
+		Set<Action> allowed = EnumSet.noneOf(Action.class);
+		if (role == null) return allowed;
+		allowed.add(Action.RELOAD);
+		if (role.generationRefusal().isEmpty()) {
+			allowed.addAll(
+					EnumSet.of(
+							Action.PUBLISH, Action.HISTORY, Action.NOTES, Action.STORAGE, Action.IMPORT,
+							Action.GROUPS));
+		}
+		if (role.absence() == null) allowed.add(Action.GROUPS);
+		if (hosts) allowed.add(running ? Action.RESTART : Action.START);
+		// A world's owner turns sharing off instead, which also lasts past this session.
+		if (hosts && running && !role.integrated()) allowed.add(Action.STOP);
+		return allowed;
 	}
 
 	private static void describe(ServerScreenJsons.State state, PackDocument document) {
@@ -289,27 +325,8 @@ public final class ServerScreenHost {
 		return new ArrayList<>(downloads.subList(0, Math.min(MAX_DOWNLOADS, downloads.size())));
 	}
 
-	// ------------------------------------------------------------------ sharing, the world owner's own client settings
-
-	private PackWorkspace workspace() {
-		return new PackWorkspace(
-				() -> ClientStorage.open(gameDirectory), address -> null, Runnable::run, failure -> {});
-	}
-
-	private static ServerScreenJsons.Sharing sharing(PackWorkspace.SharingState current) {
-		ServerScreenJsons.Sharing sharing = new ServerScreenJsons.Sharing();
-		sharing.packId = current.modpackId();
-		sharing.packName = current.name();
-		sharing.shared = current.shared();
-		return sharing;
-	}
-
 	private Reply share(Request request) throws IOException {
-		PackWorkspace workspace = workspace();
-		if (!workspace.sharingState().modpackId().equals(request.packId)) return answer(request, Result.CHANGED, null);
-		workspace.setShared(request.packId, request.share);
-		sharingChanged.run();
-		return answer(request, Result.OK, null);
+		return answer(request, sharing.set(request.packId, request.share) ? Result.OK : Result.CHANGED, null);
 	}
 
 	// ------------------------------------------------------------------ publish
@@ -321,8 +338,7 @@ public final class ServerScreenHost {
 		}
 		ModpackExecutor.CandidateState candidate = ready.state();
 		ServerScreenJsons.Preview preview = previewOf(candidate.diff().changeSet());
-		// The first version has nothing to be guarded against, so publishing it takes no guard.
-		if (candidate.parent().isPresent()) preview.guard = candidate.guardToken();
+		preview.guard = candidate.reviewGuard();
 		preview.groupNames = new HashMap<>();
 		candidate.parent().ifPresent(parent -> putGroupNames(preview.groupNames, parent.manifest()));
 		ServerConfigStore.current().modpack.groups.forEach((id, group) -> {
@@ -359,12 +375,10 @@ public final class ServerScreenHost {
 		return preview;
 	}
 
-	private Reply publish(Request request, HostCommands commands, String notes, HostCommands.Notice notice)
-			throws IOException {
-		boolean guarded = request.guard != null;
-		// The first version is published without a guard, so one that appeared since the preview is a changed pack.
-		if (!guarded && Hosting.executor().currentDocument().isPresent()) return answer(request, Result.CHANGED, null);
-		ModpackExecutor.PublishResult result = commands.publish(guarded, request.guard, notes, notice);
+	private Reply publish(Request request, HostCommands commands, String notes, HostCommands.Notice notice) {
+		if (request.guard == null) return answer(request, Result.CHANGED, null);
+		ModpackExecutor.PublishResult result = commands
+				.publish(() -> Hosting.executor().publishReviewed(request.guard, notes), notice);
 		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
 			return answer(request, Result.FAILED, nothing.absence().detail());
 		}
@@ -395,11 +409,9 @@ public final class ServerScreenHost {
 		}
 	}
 
-	private Reply revert(Request request, HostCommands commands, String notes, HostCommands.Notice notice)
-			throws IOException {
-		String current = currentToken();
-		if (current == null || !current.equals(request.guard)) return answer(request, Result.CHANGED, null);
-		ModpackExecutor.RevertResult result = commands.revertTo(request.seq, notes, notice);
+	private Reply revert(Request request, HostCommands commands, String notes, HostCommands.Notice notice) {
+		if (request.guard == null) return answer(request, Result.CHANGED, null);
+		ModpackExecutor.RevertResult result = commands.revertTo(request.seq, request.guard, notes, notice);
 		if (result instanceof ModpackExecutor.Rejected rejected) return refused(request, rejected.detail());
 		return committed(request, (ModpackExecutor.CommittedOutcome) result, Result.OK);
 	}
@@ -412,6 +424,8 @@ public final class ServerScreenHost {
 		List<JournalEntry> journal = Hosting.executor().technicalHistory(HostCommands.HISTORY_TAIL_LIMIT);
 		Set<Long> restorable = Hosting.executor().restorableVersions();
 		ServerScreenJsons.History history = new ServerScreenJsons.History();
+		history.guard = currentToken();
+		history.notesFromFile = Hosting.executor().hasNotesFile();
 		history.currentSeq = journal.isEmpty() ? 0 : journal.get(journal.size() - 1).seq();
 		for (JournalEntry version : journal) {
 			ServerScreenJsons.Entry entry = new ServerScreenJsons.Entry();
@@ -450,6 +464,133 @@ public final class ServerScreenHost {
 		return answer(request, Result.FAILED, "This version is no longer in the pack's history");
 	}
 
+	private Reply notes(Request request, HostCommands commands, String notes) {
+		if (request.guard == null) return answer(request, Result.CHANGED, null);
+		ModpackExecutor.ReplaceNotesResult result = commands.replaceNotes(notes, request.guard);
+		if (result instanceof ModpackExecutor.Rejected rejected) return refused(request, rejected.detail());
+		return committed(request, (ModpackExecutor.CommittedOutcome) result, Result.OK);
+	}
+
+	private Reply storage(Request request) throws IOException {
+		return collected(request, true);
+	}
+
+	private Reply cleanup(Request request) throws IOException {
+		if (request.guard == null) return answer(request, Result.CHANGED, null);
+		return collected(request, false);
+	}
+
+	private Reply collected(Request request, boolean preview) throws IOException {
+		if (request.seq < 1 || request.seq > Integer.MAX_VALUE) {
+			return answer(request, Result.FAILED, "Not a number of versions to keep: " + request.seq);
+		}
+		GenerationStore.CollectionSummary summary;
+		try {
+			summary = Hosting.executor().collectOldVersions((int) request.seq, preview, request.guard);
+		} catch (IOException e) {
+			return refused(request, Throwables.detail(e));
+		}
+		GenerationStore.StorageReport report = Hosting.executor().storageReport();
+		ServerScreenJsons.Storage storage = new ServerScreenJsons.Storage();
+		storage.files = report.objectCount();
+		storage.bytes = report.objectBytes();
+		storage.deletedFiles = summary.deletedObjects();
+		storage.deletedBytes = summary.deletedBytes();
+		storage.lostVersions = summary.lostVersions();
+		Reply reply = answer(request, Result.OK, null);
+		reply.storage = storage;
+		return reply;
+	}
+
+	// ------------------------------------------------------------------ groups and config
+
+	/** A pack this world only relays has groups, but this instance's server.toml says nothing about them. */
+	private static ServerConfigJsons.ModpackFields declaredGroups() {
+		return HostCommands.generationRefusal().isPresent() ? null : ServerConfigStore.current().modpack;
+	}
+
+	private static GroupManifest served() throws IOException {
+		HostRole role = Hosting.roleOrNull();
+		return role == null ? null : role.currentDocument().map(PackDocument::manifest).orElse(null);
+	}
+
+	private Path groupRoot(ServerConfigJsons.ModpackFields declared) {
+		return declared == null ? null : gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR);
+	}
+
+	private Reply groups(Request request) throws IOException {
+		ServerConfigJsons.ModpackFields declared = declaredGroups();
+		Reply reply = answer(request, Result.OK, null);
+		GroupManifest served = served();
+		reply.categories = new LinkedHashMap<>();
+		if (declared != null && declared.categories != null) reply.categories.putAll(declared.categories);
+		if (served != null) served.toFields().categories.forEach(reply.categories::putIfAbsent);
+		reply.newFolders = GroupInspector.newFolders(declared, groupRoot(declared));
+		reply.groups = new ArrayList<>();
+		GroupInspector.summaries(declared, served, groupRoot(declared)).forEach((id, summary) -> {
+			ServerScreenJsons.Group group = new ServerScreenJsons.Group();
+			group.id = id;
+			group.name = summary.group().name();
+			group.description = summary.group().description();
+			String category = summary.group().category();
+			// A category nobody declared has no section, and the group must still show somewhere.
+			group.category = reply.categories.containsKey(category) ? category : "";
+			group.selection = summary.group().selection();
+			group.requires = summary.group().requires();
+			group.conflicts = summary.group().conflicts();
+			group.platforms = summary.group()
+					.compatiblePlatforms()
+					.stream()
+					.map(ClientPlatform::id)
+					.collect(Collectors.toSet());
+			group.published = summary.published();
+			group.files = summary.group().files().size();
+			group.bytes = summary.group().files().values().stream().mapToLong(GroupManifest.GroupFile::size).sum();
+			group.missingFolder = summary.missingFolder();
+			reply.groups.add(group);
+		});
+		return reply;
+	}
+
+	private Reply group(Request request) throws IOException {
+		GroupManifest served = served();
+		ServerScreenJsons.GroupDetail detail = new ServerScreenJsons.GroupDetail();
+		detail.groupNames = new HashMap<>();
+		if (served != null) putGroupNames(detail.groupNames, served);
+		if (request.group != null) {
+			ServerConfigJsons.ModpackFields declared = declaredGroups();
+			Optional<List<String>> lines = GroupInspector
+					.describe(declared, request.group, served, groupRoot(declared));
+			if (lines.isEmpty()) return answer(request, Result.CHANGED, null);
+			for (String line : lines.get()) detail.lines.add(withoutPaths(line));
+		}
+		Set<String> only = request.group == null ? null : Set.of(request.group);
+		detail.files = served == null ? ChangeSet.empty()
+				: Hosting.executor().withKnownPages(ChangeSet.catalogue(served, ChangeSet.Kind.PRESERVED, only));
+		Reply reply = answer(request, Result.OK, null);
+		reply.group = detail;
+		return reply;
+	}
+
+	private Reply importGroups(Request request, HostCommands commands) throws IOException {
+		GroupInspector.ImportResult result = commands.importGroups(request.group);
+		List<String> left = new ArrayList<>(result.skipped());
+		left.addAll(result.warnings());
+		Reply reply = answer(
+				request, result.imported().isEmpty() ? Result.NO_CHANGES : Result.OK,
+				left.isEmpty() ? null : String.join(", ", left));
+		reply.imported = result.imported();
+		return reply;
+	}
+
+	private Reply reload(Request request, HostCommands commands) {
+		Optional<ConfigUtils.ReloadedServerConfig> reloaded = commands.reloadConfig();
+		if (reloaded.isEmpty()) return answer(request, Result.FAILED, "server.toml has a mistake, see the server log");
+		Reply reply = answer(request, Result.OK, null);
+		reply.restartNeeded = reloaded.get().connectionSettingsChanged();
+		return reply;
+	}
+
 	private static String cut(String text, int length) {
 		return text.length() <= length ? text : text.substring(0, length);
 	}
@@ -461,7 +602,13 @@ public final class ServerScreenHost {
 		byte[] encoded = json(reply);
 		while (encoded.length > ServerScreenJsons.MAX_REPLY_BYTES) {
 			// Aims under the limit, because entries are not all equally long.
-			shrink(reply, 0.9 * ServerScreenJsons.MAX_REPLY_BYTES / encoded.length);
+			if (!shrink(reply, 0.9 * ServerScreenJsons.MAX_REPLY_BYTES / encoded.length)) {
+				Reply tooLarge = new Reply();
+				tooLarge.id = reply.id;
+				tooLarge.result = Result.FAILED;
+				tooLarge.detail = "The answer is too large to show here. Use the /automodpack commands instead.";
+				return json(tooLarge);
+			}
 			encoded = json(reply);
 		}
 		return encoded;
@@ -471,22 +618,33 @@ public final class ServerScreenHost {
 		return ConfigTools.COMPACT.toJson(reply).getBytes(StandardCharsets.UTF_8);
 	}
 
-	private static void shrink(Reply reply, double share) {
-		if (reply.preview != null) {
+	/** Cuts the reply's file lists to that share; false when there is nothing left to cut. */
+	private static boolean shrink(Reply reply, double share) {
+		if (reply.preview != null && !reply.preview.changes.changes().isEmpty()) {
 			int before = reply.preview.changes.changes().size();
 			reply.preview.changes = first(reply.preview.changes, share);
 			reply.preview.hiddenChanges += before - reply.preview.changes.changes().size();
-		} else if (reply.version != null) {
-			int before = reply.version.changes.changes().size();
-			reply.version.changes = first(reply.version.changes, share);
-			reply.version.hiddenChanges += before - reply.version.changes.changes().size();
-			if (reply.version.restore == null) return;
+			return true;
+		}
+		if (reply.group != null && !reply.group.files.changes().isEmpty()) {
+			int before = reply.group.files.changes().size();
+			reply.group.files = first(reply.group.files, share);
+			reply.group.hiddenFiles += before - reply.group.files.changes().size();
+			return true;
+		}
+		if (reply.version == null) return false;
+		int before = reply.version.changes.changes().size();
+		reply.version.changes = first(reply.version.changes, share);
+		int cut = before - reply.version.changes.changes().size();
+		reply.version.hiddenChanges += cut;
+		if (reply.version.restore != null) {
 			before = reply.version.restore.changes().size();
 			reply.version.restore = first(reply.version.restore, share);
-			reply.version.hiddenRestore += before - reply.version.restore.changes().size();
-		} else {
-			throw new IllegalStateException("A Server screen reply without a file list is too large");
+			int cutRestore = before - reply.version.restore.changes().size();
+			reply.version.hiddenRestore += cutRestore;
+			cut += cutRestore;
 		}
+		return cut > 0;
 	}
 
 	private static ChangeSet first(ChangeSet changes, double share) {
@@ -496,7 +654,7 @@ public final class ServerScreenHost {
 	/** The text without this computer's folders: paths under the game folder become relative, any other keeps its last part. */
 	String withoutPaths(String text) {
 		String shown = text;
-		for (String root : List.of(
+		for (String root : Arrays.asList(
 				gameDirectory.toString(),
 				DataRootResolver.resolve(gameDirectory).layout().root().toAbsolutePath().normalize().toString(),
 				System.getProperty("user.home"))) {

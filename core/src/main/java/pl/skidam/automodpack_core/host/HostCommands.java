@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -342,10 +343,15 @@ public final class HostCommands {
 
 	/** Inline, unlike the other commands: a command issued right after it (generate) must see the new config. */
 	public int reload() {
+		return reloadConfig().isPresent() ? SUCCESS : FAILURE;
+	}
+
+	/** Reads server.toml again on the calling thread and tells the operators; empty when the file cannot be read. */
+	Optional<ConfigUtils.ReloadedServerConfig> reloadConfig() {
 		var reloaded = ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
 		if (reloaded.isEmpty()) {
 			presenter.line("Error while reloading config file!", ReplySink.Tone.RED, true);
-			return FAILURE;
+			return reloaded;
 		}
 		presenter.line("AutoModpack server config reloaded!", ReplySink.Tone.GREEN, true);
 		if (reloaded.get().connectionSettingsChanged()) {
@@ -353,7 +359,7 @@ public final class HostCommands {
 					"Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW,
 					false);
 		}
-		return SUCCESS;
+		return reloaded;
 	}
 
 	public int generate(String notes, Notice notice) {
@@ -372,7 +378,10 @@ public final class HostCommands {
 		if (refusedGeneration()) return FAILURE;
 		async(preview ? "Modpack preview" : "Modpack generation", () -> {
 			if (!preview) {
-				publish(guarded, expectedToken, notes, notice);
+				publish(
+						() -> guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
+								: Hosting.executor().publish(notes),
+						notice);
 				return;
 			}
 			presenter.generationStarting(true);
@@ -382,13 +391,12 @@ public final class HostCommands {
 		return SUCCESS;
 	}
 
-	/** Publishes on the calling worker and tells the operators and the online players; the caller already asked {@link #generationRefusal}. */
-	ModpackExecutor.PublishResult publish(boolean guarded, String expectedToken, String notes, Notice notice) {
+	/** Runs a publish on the calling worker and tells the operators and the online players; the caller already asked {@link #generationRefusal}. */
+	ModpackExecutor.PublishResult publish(Supplier<ModpackExecutor.PublishResult> publication, Notice notice) {
 		presenter.generationStarting(false);
 		long start = System.currentTimeMillis();
 		boolean hadNothingToServe = Hosting.role().absence() != null;
-		ModpackExecutor.PublishResult result = guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
-				: Hosting.executor().publish(notes);
+		ModpackExecutor.PublishResult result = publication.get();
 		presenter.publication(start, result);
 		// A forced publish that changed nothing still asks the clients that are behind to catch up.
 		if (result instanceof ModpackExecutor.Published published && published.hostingSwapFailure() == null) {
@@ -442,15 +450,18 @@ public final class HostCommands {
 		if (targetSeq < 1) return FAILURE;
 		async(
 				"Modpack revert",
-				() -> { if (resolveAndReportRevertTarget(targetSeq)) revertTo(targetSeq, notes, notice); });
+				() -> { if (resolveAndReportRevertTarget(targetSeq)) revertTo(targetSeq, null, notes, notice); });
 		return SUCCESS;
 	}
 
-	/** Goes back to a version on the calling worker and tells the operators and the online players. */
-	ModpackExecutor.RevertResult revertTo(long targetSeq, String notes, Notice notice) {
+	/**
+	 * Goes back to a version on the calling worker and tells the operators and the online players. With an
+	 * {@code expectedToken} it does so only while that content is current.
+	 */
+	ModpackExecutor.RevertResult revertTo(long targetSeq, String expectedToken, String notes, Notice notice) {
 		long start = System.currentTimeMillis();
 		presenter.revertStarting(targetSeq);
-		ModpackExecutor.RevertResult result = Hosting.executor().revert(targetSeq, notes);
+		ModpackExecutor.RevertResult result = Hosting.executor().revert(targetSeq, notes, expectedToken);
 		if (result instanceof ModpackExecutor.Reverted reverted) {
 			presenter.reverted(start, reverted);
 			if (reverted.hostingSwapFailure() == null) tellOnline(notice, reverted.current().contentToken());
@@ -521,17 +532,21 @@ public final class HostCommands {
 
 	public int replaceNotes(String notes) {
 		if (refusedGeneration()) return FAILURE;
-		async("Patch notes replacement", () -> {
-			presenter.line("Replacing patch notes...", ReplySink.Tone.YELLOW, true);
-			long start = System.currentTimeMillis();
-			ModpackExecutor.ReplaceNotesResult result = Hosting.executor().replaceNotes(notes);
-			if (result instanceof ModpackExecutor.NotesReplaced replaced) {
-				presenter.notesReplaced(start, replaced);
-			} else if (result instanceof ModpackExecutor.Rejected rejected) {
-				presenter.failure(rejected.detail(), true);
-			}
-		});
+		async("Patch notes replacement", () -> replaceNotes(notes, null));
 		return SUCCESS;
+	}
+
+	/** Replaces the current version's notes on the calling worker; with an {@code expectedToken} only while that content is current. */
+	ModpackExecutor.ReplaceNotesResult replaceNotes(String notes, String expectedToken) {
+		presenter.line("Replacing patch notes...", ReplySink.Tone.YELLOW, true);
+		long start = System.currentTimeMillis();
+		ModpackExecutor.ReplaceNotesResult result = Hosting.executor().replaceNotes(notes, expectedToken);
+		if (result instanceof ModpackExecutor.NotesReplaced replaced) {
+			presenter.notesReplaced(start, replaced);
+		} else if (result instanceof ModpackExecutor.Rejected rejected) {
+			presenter.failure(rejected.detail(), true);
+		}
+		return result;
 	}
 
 	public int history() {
@@ -581,19 +596,24 @@ public final class HostCommands {
 	public int groupsImport(String folder) {
 		async("Import groups", () -> {
 			try {
-				GroupInspector.ImportResult result = GroupInspector.importFolders(
-						gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE),
-						gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), ServerConfigStore.current().modpack,
-						folder);
-				if (!result.imported().isEmpty()) {
-					ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
-				}
-				presenter.groupImport(result);
+				importGroups(folder);
 			} catch (Exception e) {
 				presenter.line("Failed to import group folders: " + e.getMessage(), ReplySink.Tone.RED, true);
 			}
 		});
 		return SUCCESS;
+	}
+
+	/** Declares undeclared folders as groups on the calling worker; null takes every folder with files. */
+	GroupInspector.ImportResult importGroups(String folder) throws IOException {
+		GroupInspector.ImportResult result = GroupInspector.importFolders(
+				gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE),
+				gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), ServerConfigStore.current().modpack, folder);
+		if (!result.imported().isEmpty()) {
+			ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
+		}
+		presenter.groupImport(result);
+		return result;
 	}
 
 	public int storage() {

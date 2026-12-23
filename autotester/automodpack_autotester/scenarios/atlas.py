@@ -786,13 +786,13 @@ def atlas_world(case: TestCase) -> None:
             _shoot(bridge, "lan-screen", clean=False)
             bridge.click(Selector(role="button", text="Modpack sharing"))
             bridge.wait_screen("ServerScreen")
-            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) or None, timeout=60.0, desc="the world's pack")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)) or None, timeout=60.0, desc="the world's pack")
             _shoot(bridge, "server-world")
             bridge.click(Selector(role="button", key="automodpack.management.shareOn", enabled=True))
             bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.management.shareOff", enabled=True)) or None, timeout=60.0, desc="sharing the generated pack is off")
             _shoot(bridge, "server-world-off")
             bridge.click(Selector(role="button", key="automodpack.management.shareOff", enabled=True))
-            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) or None, timeout=60.0, desc="sharing the generated pack is back on")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)) or None, timeout=60.0, desc="sharing the generated pack is back on")
             client.write_game_file("automodpack/host-modpack/main/config/atlas.txt", b"changed by the atlas\n")
             publish_from_screen(bridge, client.game_dir, notes="Changed from the atlas", capture=lambda screen: _shoot(bridge, f"server-world-{screen}"))
 
@@ -801,9 +801,50 @@ def atlas_world(case: TestCase) -> None:
             _leave_to_world(bridge)
             open_server_screen(bridge)
             _shoot(bridge, "server-world-command")
+            _open_server_groups(bridge)
+            _shoot(bridge, "server-world-groups")
+            bridge.click(Selector(role="button", key="automodpack.back"))
+            bridge.click(Selector(role="button", key="automodpack.server.restart", enabled=True))
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.restart", enabled=True)) or None, timeout=60.0, desc="hosting restarted")
+
+        with case.step("open the world to LAN from the screen and come back to the invite"):
+            bridge.allow_offline_lan()
+            bridge.click(Selector(role="button", text="Open to LAN", enabled=True))
+            _open_world_to_lan(bridge)
+            bridge.wait_screen("ServerScreen", timeout=30.0)
+            bridge.click(Selector(role="button", key="automodpack.server.copyInvite", enabled=True), timeout=30.0)
+            _shoot(bridge, "server-world-open")
+            assert "#amp2=" in bridge.clipboard()
     finally:
         atlas.collect(client.game_dir, case.target.id)
         client.stop(force=True)
+
+
+def _open_server_history(bridge: BridgeClient) -> None:
+    bridge.click(Selector(role="button", key="automodpack.server.history", enabled=True), timeout=60.0)
+    bridge.wait_screen("ServerHistoryScreen")
+    bridge.wait_until(lambda g: select_elements(g, Selector(role="other", text="#1 ")) or None, timeout=30.0, desc="the published versions")
+
+
+def _open_server_groups(bridge: BridgeClient) -> None:
+    bridge.click(Selector(role="button", key="automodpack.server.groups", enabled=True), timeout=60.0)
+    bridge.wait_screen("ServerGroupsScreen")
+    bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.browser.view.allFiles", enabled=True)) or None, timeout=30.0, desc="the server's groups")
+
+
+def _reopen_server_groups(bridge: BridgeClient) -> None:
+    bridge.click(Selector(role="button", key="automodpack.back"))
+    bridge.wait_screen("ServerScreen")
+    _open_server_groups(bridge)
+
+
+def _open_world_to_lan(bridge: BridgeClient) -> None:
+    """Presses the vanilla LAN screen's own controls; since 26.2 LAN is a switch, which the bridge does not count as a button."""
+    start, switch = Selector(role="button", text="Start LAN World"), Selector(role="other", text="LAN: OFF")
+    lan = bridge.wait_until(lambda g: next((sel for sel in (start, switch) if select_elements(g, sel)), None), desc="the LAN screen")
+    bridge.click(lan)
+    if lan is switch:
+        bridge.click(Selector(role="button", text="Apply Changes", enabled=True))
 
 
 def _leave_to_world(bridge: BridgeClient) -> None:
@@ -815,7 +856,7 @@ def _leave_to_world(bridge: BridgeClient) -> None:
         time.sleep(0.5)
 
 
-@scenario("atlas-server", description="Atlas: an operator runs a dedicated server's pack from the server screen: publish, history, revert, stop, start, and nothing after losing op", groups=("atlas",))
+@scenario("atlas-server", description="Atlas: an operator runs a dedicated server's pack from the server screen: publish, history, revert, notes, cleanup, groups, stop, start, and nothing after losing op", groups=("atlas",))
 def atlas_server(case: TestCase) -> None:
     _stage_pack(case)
     client = None
@@ -845,9 +886,7 @@ def atlas_server(case: TestCase) -> None:
             _stage_group_file(server_dir, GROUP_IDS[0], "changed from the atlas\n")
             publish_from_screen(bridge, server_dir, notes="Changed from the atlas", capture=lambda screen: _shoot(bridge, f"server-{screen}"))
             _shoot(bridge, "server-published")
-            bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True))
-            bridge.wait_screen("ServerHistoryScreen")
-            bridge.wait_until(lambda g: select_elements(g, Selector(role="other", text="#1 ")) or None, timeout=30.0, desc="the published versions")
+            _open_server_history(bridge)
             _shoot(bridge, "server-history")
             bridge.click(Selector(role="other", text="#1 "))
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
@@ -861,6 +900,68 @@ def atlas_server(case: TestCase) -> None:
             bridge.wait_screen("ServerScreen")
             bridge.wait_until(lambda s: host_content_token(server_dir) == first or None, timeout=120.0, use_gui=False, desc="the first version is current again")
 
+        with case.step("rewrite the current version's notes"):
+            _open_server_history(bridge)
+            bridge.click(Selector(role="other", text="#3 "))
+            bridge.click(Selector(role="button", key="automodpack.server.editNotes", enabled=True), timeout=30.0)
+            bridge.wait_screen("ServerNotesScreen")
+            bridge.type_text(Selector(role="textfield"), "Corrected from the atlas")
+            _shoot(bridge, "server-notes")
+            bridge.click(Selector(role="button", key="automodpack.selection.save", enabled=True))
+            bridge.wait_screen("ServerScreen")
+            _open_server_history(bridge)
+            corrected = Selector(role="other", text="Corrected from the atlas")
+            bridge.wait_until(lambda g: select_elements(g, corrected) or None, timeout=30.0, desc="the corrected notes")
+
+        with case.step("delete the files of old versions"):
+            bridge.click(Selector(role="button", key="automodpack.server.storage", enabled=True))
+            bridge.wait_screen("ServerStorageScreen")
+            clean = Selector(role="button", key="automodpack.storage.cleanupShort", enabled=True)
+            bridge.wait_until(lambda g: select_elements(g, clean) or None, timeout=30.0, desc="what a cleanup frees")
+            _shoot(bridge, "server-storage")
+            bridge.click(clean)
+            bridge.wait_screen("ServerScreen")
+            _open_server_history(bridge)
+            gone = Selector(role="other", text="Files deleted")
+            bridge.wait_until(lambda g: select_elements(g, gone) or None, timeout=30.0, desc="an old version without its files")
+            _shoot(bridge, "server-history-cleaned")
+            bridge.click(Selector(role="button", key="automodpack.back"))
+            bridge.wait_screen("ServerScreen")
+
+        with case.step("look at the groups, import a new folder and reload the config"):
+            server_config = server_dir / "automodpack" / "server.toml"
+            _open_server_groups(bridge)
+            _shoot(bridge, "server-groups")
+            _stage_group_file(server_dir, "tweaks", "a folder no group names yet\n")
+            _reopen_server_groups(bridge)
+            _shoot(bridge, "server-groups-new-folder")
+            bridge.click(Selector(role="other", text="tweaks"))
+            bridge.wait_until(lambda s: "tweaks" in server_config.read_text(encoding="utf-8") or None, timeout=30.0, use_gui=False, desc="the import must reach server.toml")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="other", text="tweaks")) or None, timeout=30.0, desc="the imported group")
+            _shoot(bridge, "server-groups-imported")
+            bridge.click(Selector(role="other", text="tweaks"), timeout=30.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "server-group")
+            bridge.click(Selector(role="button", key="automodpack.back"))
+            bridge.wait_screen("ServerGroupsScreen")
+            bridge.click(Selector(role="button", key="automodpack.browser.view.allFiles", enabled=True))
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "server-all-files")
+            bridge.click(Selector(role="button", key="automodpack.back"))
+            bridge.wait_screen("ServerGroupsScreen")
+            bridge.click(Selector(role="button", key="automodpack.back"))
+            bridge.wait_screen("ServerScreen")
+            reload = Selector(role="button", key="automodpack.server.reload", enabled=True)
+            bridge.click(reload)
+            bridge.wait_until(lambda g: select_elements(g, reload) or None, timeout=30.0, desc="the config is read again")
+
+        with case.step("copy the DNS record"):
+            bridge.type_text(Selector(role="textfield"), "play.example.com")
+            bridge.click(Selector(role="button", key="automodpack.server.copyDns", enabled=True))
+            _shoot(bridge, "server-dns")
+            record = bridge.clipboard()
+            assert "play.example.com" in record and "TXT" in record, f"not a DNS record: {record!r}"
+
         with case.step("stop and start hosting"):
             bridge.click(Selector(role="button", key="automodpack.server.stop", enabled=True), timeout=30.0)
             start = Selector(role="button", key="automodpack.server.start", enabled=True)
@@ -871,7 +972,7 @@ def atlas_server(case: TestCase) -> None:
 
         with case.step("losing operator rights with the publish dialog open changes nothing"):
             _stage_group_file(server_dir, GROUP_IDS[0], "must not be published\n")
-            bridge.click(Selector(role="button", key="automodpack.server.publish", enabled=True))
+            bridge.click(Selector(role="button", key="automodpack.server.publishConfirm", enabled=True))
             confirm = Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)
             bridge.wait_until(lambda g: select_elements(g, confirm) or None, timeout=60.0, desc="the preview of the next version")
             assert case.server.rcon(f"deop {player}").returncode == 0
@@ -925,12 +1026,7 @@ def atlas_share_installed(case: TestCase) -> None:
 
         with case.step("open the world to LAN and copy the invite"):
             bridge.click(Selector(role="button", key="automodpack.back"))
-            # Since 26.2 LAN is a switch, which the bridge does not count as a button.
-            start, switch = Selector(role="button", text="Start LAN World"), Selector(role="other", text="LAN: OFF")
-            lan = bridge.wait_until(lambda g: next((sel for sel in (start, switch) if select_elements(g, sel)), None), desc="LAN screen again")
-            bridge.click(lan)
-            if lan is switch:
-                bridge.click(Selector(role="button", text="Apply Changes", enabled=True))
+            _open_world_to_lan(bridge)
             _leave_to_world(bridge)
             open_server_screen(bridge)
             bridge.click(Selector(role="button", key="automodpack.server.copyInvite", enabled=True), timeout=60.0)

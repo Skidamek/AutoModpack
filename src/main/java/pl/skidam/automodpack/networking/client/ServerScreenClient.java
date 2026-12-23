@@ -56,7 +56,7 @@ public final class ServerScreenClient {
 	public static void receive(byte[] data) {
 		Reply reply;
 		try {
-			reply = checked(ConfigTools.parse(new String(data, StandardCharsets.UTF_8), Reply.class));
+			reply = ConfigTools.parse(new String(data, StandardCharsets.UTF_8), Reply.class).validated();
 		} catch (RuntimeException e) {
 			LOGGER.warn("Ignoring an unreadable Server screen answer", e);
 			return;
@@ -70,17 +70,6 @@ public final class ServerScreenClient {
 			Consumer<Reply> answered = PENDING.remove(reply.id);
 			if (answered != null) answered.accept(reply);
 		});
-	}
-
-	/** The server's file lists are validated like any other before a screen draws them. */
-	private static Reply checked(Reply reply) {
-		if (reply == null || reply.result == null) throw new IllegalArgumentException("incomplete answer");
-		if (reply.preview != null) reply.preview.changes = reply.preview.changes.validated();
-		if (reply.version != null) {
-			reply.version.changes = reply.version.changes.validated();
-			if (reply.version.restore != null) reply.version.restore = reply.version.restore.validated();
-		}
-		return reply;
 	}
 
 	/** Forgets the open requests of a connection that ended. */

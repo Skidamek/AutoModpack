@@ -87,7 +87,7 @@ def open_server_screen(bridge) -> None:
 def publish_from_screen(bridge, game_dir: Path, *, notes: str = "", capture=lambda screen: None) -> None:
     """Publishes from the open Server screen and waits until the journal has the new version."""
     before = host_content_token(game_dir)
-    bridge.click(Selector(role="button", key="automodpack.server.publish", enabled=True), timeout=60.0)
+    bridge.click(Selector(role="button", key="automodpack.server.publishConfirm", enabled=True), timeout=60.0)
     bridge.wait_screen("ServerPublishScreen")
     confirm = Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)
     bridge.wait_until(lambda g: select_elements(g, confirm) or None, timeout=120.0, desc="the preview of the next version")
@@ -97,7 +97,7 @@ def publish_from_screen(bridge, game_dir: Path, *, notes: str = "", capture=lamb
     bridge.click(confirm)
     bridge.wait_screen("ServerScreen")
     bridge.wait_until(
-        lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) and host_content_token(game_dir) not in ("", before) or None,
+        lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)) and host_content_token(game_dir) not in ("", before) or None,
         timeout=180.0,
         desc="the new version is published",
     )
@@ -157,7 +157,7 @@ def hosting_ui(case: TestCase) -> None:
     with case.step("open the server screen and publish a change"):
         bridge.click(Selector(role="button", text="Modpack sharing"))
         bridge.wait_screen("ServerScreen")
-        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publish", enabled=True)) or None, timeout=60.0, desc="the world's pack")
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.server.publishConfirm", enabled=True)) or None, timeout=60.0, desc="the world's pack")
         bridge.screenshot("server_screen")
         bridge.assert_layout_clean()
         if not host_content_token(client.game_dir):
