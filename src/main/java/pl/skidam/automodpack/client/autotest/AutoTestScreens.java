@@ -2,6 +2,8 @@ package pl.skidam.automodpack.client.autotest;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -9,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -22,7 +26,9 @@ import pl.skidam.automodpack.client.ui.screen.LeavingScreen;
 import pl.skidam.automodpack.client.ui.screen.ManualDownloadScreen;
 import pl.skidam.automodpack.client.ui.screen.WorldModpackWarningScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.client.FileDetails;
 import pl.skidam.automodpack_core.protocol.PackUpdatingException;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.FailureCategory;
@@ -225,7 +231,61 @@ final class AutoTestScreens {
 				VersionedText.text("automodpack.browser.restoreFile"), path -> true, null, path -> {});
 		ChangeBrowserScreen.BrowserFileAction save = new ChangeBrowserScreen.BrowserFileAction(
 				VersionedText.text("automodpack.browser.saveCopy"), path -> true, null, path -> {});
-		ScreenImpl.setScreen(browser.withFileActions(restore, save));
+		ScreenImpl.setScreen(browser.withFileActions(restore, save).withReader(AutoTestScreens::sampleFile));
+	}
+
+	/** A mod and a config with their older versions, written out so the screen reads real files; every other one is missing. */
+	private static FileDetails sampleFile(ChangeBrowserProjection.FileRow file, String beforeHash) throws IOException {
+		Path folder = Files.createTempDirectory("automodpack-sample");
+		Path now = folder.resolve("now");
+		Path before = folder.resolve("before");
+		if (file.path().equals("mods/sodium-fabric-0.6.13.jar")) {
+			writeMod(now, "0.6.13", "CloudRenderer", "clouds.png");
+			writeMod(before, "0.6.12", "ChunkSorter", "old_clouds.png");
+		} else if (file.path().equals("config/sodium-options.json")) {
+			String options = """
+					{
+					  "quality": {
+					    "weather_quality": "%s",
+					    "leaves_quality": "DEFAULT",
+					    "enable_vignette": true
+					  },
+					  "performance": {
+					    "chunk_threads": %s,
+					    "use_fog_occlusion": true
+					  }
+					}
+					""";
+			Files.writeString(now, options.formatted("FAST", 4));
+			Files.writeString(before, options.formatted("FANCY", 0));
+		} else {
+			return null;
+		}
+		return FileDetails.read(file.path(), now, before);
+	}
+
+	private static void writeMod(Path jar, String version, String... changing) throws IOException {
+		String metadata = """
+				{"schemaVersion": 1, "id": "sodium", "name": "Sodium", "version": "%s", "environment": "client",
+				"authors": ["JellySquid", {"name": "IMS212"}], "depends": {"minecraft": "*", "fabric-api": "*"},
+				"description": "Sodium is a powerful rendering engine that improves frame rates and reduces stutter."}
+				""";
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+			writeEntry(zip, "fabric.mod.json", metadata.formatted(version));
+			writeEntry(
+					zip, "net/caffeinemc/mods/sodium/client/render/chunk/compile/executor/ChunkBuilder.class", version);
+			writeEntry(zip, "net/caffeinemc/mods/sodium/client/render/" + changing[0] + ".class", "");
+			writeEntry(zip, "assets/sodium/textures/" + changing[1], "");
+			for (int index = 1; index <= 24; index++) {
+				writeEntry(zip, "net/caffeinemc/mods/sodium/mixin/Mixin" + index + ".class", "");
+			}
+		}
+	}
+
+	private static void writeEntry(ZipOutputStream zip, String name, String content) throws IOException {
+		zip.putNextEntry(new ZipEntry(name));
+		zip.write(content.getBytes(StandardCharsets.UTF_8));
+		zip.closeEntry();
 	}
 
 	private static ChangeSet.Change change(
@@ -237,7 +297,7 @@ final class AutoTestScreens {
 		String hash = HashUtils.sha1(path);
 		String before = kind == ChangeSet.Kind.ADDED ? null : hash;
 		String after = kind == ChangeSet.Kind.REMOVED ? null : hash;
-		Long beforeSize = kind == ChangeSet.Kind.MODIFIED ? size + 182_000L : null;
+		Long beforeSize = kind == ChangeSet.Kind.MODIFIED ? size - size / 10 : null;
 		return new ChangeSet.Change(
 				path, kind,
 				List.of(

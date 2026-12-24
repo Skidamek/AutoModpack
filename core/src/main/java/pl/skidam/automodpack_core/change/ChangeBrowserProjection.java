@@ -22,8 +22,10 @@ import pl.skidam.automodpack_core.storage.ModpackContentType;
  * one physical occurrence.
  */
 public final class ChangeBrowserProjection {
-	/** Orders paths segment by segment, so a folder's subfolders follow it before any sibling whose name extends its own. */
-	private static final Comparator<String> PATH_ORDER = Comparator.comparing(path -> path.replace('/', '\0'));
+	/** Root files, then mods, then the rest by segment, so a folder's subfolders follow it before a sibling whose name extends its own. */
+	private static final Comparator<String> FOLDER_ORDER = Comparator.comparing((String path) -> !path.isEmpty())
+			.thenComparing(path -> !(path + "/").startsWith("mods/"))
+			.thenComparing(path -> path.replace('/', '\0'));
 
 	private ChangeBrowserProjection() {}
 
@@ -31,7 +33,7 @@ public final class ChangeBrowserProjection {
 		Objects.requireNonNull(changes, "changes");
 		Objects.requireNonNull(filter, "change filter");
 		List<FileRow> files = visibleFiles(changes, filter);
-		TreeMap<String, List<FileRow>> folders = new TreeMap<>(PATH_ORDER);
+		TreeMap<String, List<FileRow>> folders = new TreeMap<>(FOLDER_ORDER);
 		for (FileRow file : files) folders.computeIfAbsent(file.folder(), ignored -> new ArrayList<>()).add(file);
 		List<Row> rows = new ArrayList<>(visibleEffects(changes, filter));
 		folders.forEach((folder, members) -> {
@@ -169,6 +171,11 @@ public final class ChangeBrowserProjection {
 		public String writtenHash() {
 			ChangeSet.Occurrence occurrence = occurrences.get(0);
 			return occurrence.afterHash() != null ? occurrence.afterHash() : occurrence.beforeHash();
+		}
+
+		/** The hash of the file a changed one replaces, or {@code null} when this row replaces none. */
+		public String beforeHash() {
+			return kind == ChangeSet.Kind.MODIFIED ? occurrences.get(0).beforeHash() : null;
 		}
 
 		public long size() {

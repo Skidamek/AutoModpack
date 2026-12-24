@@ -30,10 +30,9 @@ public final class DropdownWidget extends VersionedControl {
 
 	private final Font font;
 	private final Minecraft minecraft;
-	private List<Component> options = List.of();
-	private int selected;
+	private List<Section> sections = List.of();
 	private int bottomLimit;
-	private IntConsumer onPick = index -> {};
+	private int menuWidth;
 	private RowListWidget menu;
 	private int panelTop;
 	private int panelBottom;
@@ -45,12 +44,27 @@ public final class DropdownWidget extends VersionedControl {
 		setPressAction(button -> toggleMenu());
 	}
 
+	/** One question the menu asks: its heading or null, the answers, which one is highlighted, and what a pick does. */
+	public record Section(Component heading, List<Component> options, int selected, IntConsumer onPick) {
+		public Section {
+			options = List.copyOf(options);
+		}
+	}
+
 	/** The options the menu lists when opened, which one is highlighted, and what a pick does; re-set whenever they change. */
 	public void setOptions(List<Component> options, int selected, int bottomLimit, IntConsumer onPick) {
-		this.options = List.copyOf(options);
-		this.selected = selected;
+		setSections(List.of(new Section(null, options, selected, onPick)), getWidth(), bottomLimit);
+	}
+
+	/** The same for several questions in one menu, {@code menuWidth} wide and ending at the button's right edge. */
+	public void setSections(List<Section> sections, int menuWidth, int bottomLimit) {
+		this.sections = List.copyOf(sections);
+		this.menuWidth = menuWidth;
 		this.bottomLimit = bottomLimit;
-		this.onPick = onPick;
+	}
+
+	private int menuLeft() {
+		return VersionedScreen.widgetX(this) + getWidth() - menuWidth;
 	}
 
 	public boolean isMenuOpen() {
@@ -71,33 +85,42 @@ public final class DropdownWidget extends VersionedControl {
 			closeMenu();
 			return;
 		}
-		if (options.isEmpty()) return;
-		List<RowListWidget.Row> rows = new ArrayList<>(options.size());
-		for (int index = 0; index < options.size(); index++) {
-			rows.add(
-					new RowListWidget.Row(
-							List.of(
-									VersionedText
-											.literal(
-													VersionedScreen.truncateToWidth(
-															font, options.get(index).getString(),
-															Math.max(1, getWidth() - 12)))
-											.withStyle(
-													index == selected ? ChatFormatting.YELLOW
-															: ChatFormatting.WHITE))));
+		List<RowListWidget.Row> rows = new ArrayList<>();
+		List<Runnable> picks = new ArrayList<>();
+		for (Section section : sections) {
+			boolean headed = section.heading() != null;
+			if (headed) {
+				rows.add(menuRow(section.heading().getString(), ChatFormatting.GRAY));
+				picks.add(null);
+			}
+			for (int index = 0; index < section.options().size(); index++) {
+				int option = index;
+				rows.add(
+						menuRow(
+								(headed ? "  " : "") + section.options().get(index).getString(),
+								index == section.selected() ? ChatFormatting.YELLOW : ChatFormatting.WHITE));
+				picks.add(() -> section.onPick().accept(option));
+			}
 		}
+		if (rows.isEmpty()) return;
 		int top = VersionedScreen.widgetY(this) + getHeight() + MENU_GAP;
 		// The caller's limit is the taste - which rail to stop above; the screen edge is the hard bound the widget
 		// enforces itself, keeping the panel sprite's soft margin on-screen. One row is the floor either way.
 		int bottom = Math.min(bottomLimit, minecraft.getWindow().getGuiScaledHeight() - SPRITE_MARGIN);
-		int visibleRows = Math.max(1, Math.min(options.size(), (bottom - top) / MENU_ROW_HEIGHT));
+		int visibleRows = Math.max(1, Math.min(rows.size(), (bottom - top) / MENU_ROW_HEIGHT));
 		menu = new RowListWidget(
-				minecraft, getWidth(), minecraft.getWindow().getGuiScaledHeight(), getWidth(),
-				VersionedScreen.widgetX(this), top, top + visibleRows * MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, rows,
-				index -> {
+				minecraft, menuWidth, minecraft.getWindow().getGuiScaledHeight(), menuWidth, menuLeft(), top,
+				top + visibleRows * MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, rows, index -> {
+					Runnable pick = picks.get(index);
+					if (pick == null) return;
 					closeMenu();
-					onPick.accept(index);
+					pick.run();
 				}) {
+			@Override
+			protected boolean pickable(int index) {
+				return picks.get(index) != null;
+			}
+
 			@Override
 			protected boolean menuRows() {
 				return true;
@@ -105,6 +128,11 @@ public final class DropdownWidget extends VersionedControl {
 		};
 		panelTop = top;
 		panelBottom = top + visibleRows * MENU_ROW_HEIGHT;
+	}
+
+	private RowListWidget.Row menuRow(String text, ChatFormatting color) {
+		String shown = VersionedScreen.truncateToWidth(font, text, Math.max(1, menuWidth - 12));
+		return new RowListWidget.Row(List.of(VersionedText.literal(shown).withStyle(color)));
 	}
 
 	/**
@@ -141,8 +169,8 @@ public final class DropdownWidget extends VersionedControl {
 	/** The same vanilla 26.1 tooltip panel the tooltips use, drawn around the menu rows. */
 	private void drawPanel(VersionedMatrices matrices) {
 		VersionedPanels.drawTooltipPanel(
-				matrices, VersionedScreen.widgetX(this) - SPRITE_MARGIN, panelTop - SPRITE_MARGIN,
-				getWidth() + 2 * SPRITE_MARGIN, (panelBottom - panelTop) + 2 * SPRITE_MARGIN);
+				matrices, menuLeft() - SPRITE_MARGIN, panelTop - SPRITE_MARGIN, menuWidth + 2 * SPRITE_MARGIN,
+				(panelBottom - panelTop) + 2 * SPRITE_MARGIN);
 	}
 
 	@Override

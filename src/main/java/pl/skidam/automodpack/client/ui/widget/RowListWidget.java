@@ -64,6 +64,11 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 		for (Row row : Objects.requireNonNull(rows, "rows")) this.addEntry(new RowEntry(row));
 	}
 
+	/** Whether a click does anything here; a heading between the rows only names them. */
+	protected boolean pickable(int index) {
+		return true;
+	}
+
 	/** For rows that are paths: a long one loses its start, since its end tells it apart, and shows whole when hovered. */
 	public void showPaths() {
 		showsPaths = true;
@@ -78,6 +83,11 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 
 		private Row row() {
 			return row;
+		}
+
+		@Override
+		protected boolean lightsUp() {
+			return pickable(RowListWidget.this.children().indexOf(this));
 		}
 
 		/** Pins the row's hit-test rectangle to its live position, so tooling can click a row that has not rendered yet. */
@@ -162,7 +172,8 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 	@Override
 	public RowView rowView(int index) {
 		Row row = this.children().get(index).row();
-		return new RowView(row.text(), true, row.state() == null ? null : row.state() == CheckboxWidget.State.CHECKED);
+		return new RowView(
+				row.text(), pickable(index), row.state() == null ? null : row.state() == CheckboxWidget.State.CHECKED);
 	}
 
 	@Override

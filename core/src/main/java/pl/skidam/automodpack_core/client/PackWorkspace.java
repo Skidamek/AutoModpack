@@ -492,11 +492,28 @@ public final class PackWorkspace {
 		return List.copyOf(mods);
 	}
 
-	public Map<String, String> fileLabels(Map<String, String> writtenHashes) throws IOException {
+	/**
+	 * Reads what the file with {@code hash} holds and how it differs from the one with {@code beforeHash}, which can be
+	 * null; null when this computer does not have the file.
+	 */
+	public FileDetails fileDetails(String path, String hash, String beforeHash) throws IOException {
+		Path file = storedFile(hash);
+		return file == null ? null : FileDetails.read(path, file, storedFile(beforeHash));
+	}
+
+	private Path storedFile(String sha1) {
+		if (sha1 == null) return null;
+		Path object = storage().objectFile(sha1);
+		return Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS) ? object : null;
+	}
+
+	/** What to call the jars of {@code writtenHashes}, by path, with the version each replaces from {@code beforeHashes}. */
+	public Map<String, String> fileLabels(Map<String, String> writtenHashes, Map<String, String> beforeHashes)
+			throws IOException {
 		ClientStorage client = storage();
 		try (PlatformCache platform = new PlatformCache(client.platformCacheFile());
 				ModFileCache mods = new ModFileCache(client.modCacheFile())) {
-			return resolveFileLabels(writtenHashes, client, mods, platform);
+			return resolveFileLabels(writtenHashes, beforeHashes, client, mods, platform);
 		}
 	}
 
@@ -607,6 +624,7 @@ public final class PackWorkspace {
 
 	private static Map<String, String> resolveFileLabels(
 			Map<String, String> writtenHashes,
+			Map<String, String> beforeHashes,
 			ClientStorage storage,
 			ModFileCache mods,
 			PlatformCache platform) {
@@ -614,22 +632,30 @@ public final class PackWorkspace {
 		Map<String, String> labels = new HashMap<>();
 		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
 			if (!JarUtils.hasJarExtension(entry.getKey())) continue;
-			String label = modLabel(mods.getCachedFactsOrNull(entry.getValue(), storage.gamePath(entry.getKey())));
+			Path gamePath = storage.gamePath(entry.getKey());
+			String beforeHash = beforeHashes.get(entry.getKey());
+			String label = modLabel(
+					mods.getCachedFactsOrNull(entry.getValue(), gamePath),
+					beforeHash == null ? null : mods.getCachedFactsOrNull(beforeHash, gamePath));
 			if (label == null) label = storefrontLabel(records.get(entry.getValue()));
 			if (label != null) labels.putIfAbsent(entry.getKey(), label);
 		}
 		return Map.copyOf(labels);
 	}
 
-	private static String modLabel(JarFacts inspection) {
+	/** "Sodium 0.6.13", or "Sodium 0.6.12 -> 0.6.13" for one that replaces another version. */
+	private static String modLabel(JarFacts inspection, JarFacts before) {
 		if (inspection == null || !inspection.hasMetadata()) return null;
-		String name = inspection.id();
+		String name = inspection.displayName();
 		if (name == null || name.isBlank()) {
 			name = inspection.ids().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
 		}
 		String version = inspection.version();
 		if (name == null || name.isBlank()) return version == null || version.isBlank() ? null : version;
-		return version == null || version.isBlank() ? name : name + " " + version;
+		if (version == null || version.isBlank()) return name;
+		String replaced = before == null ? null : before.version();
+		boolean updated = replaced != null && !replaced.isBlank() && !replaced.equals(version);
+		return name + " " + (updated ? replaced + " -> " : "") + version;
 	}
 
 	private static String storefrontLabel(PlatformCache.Record record) {

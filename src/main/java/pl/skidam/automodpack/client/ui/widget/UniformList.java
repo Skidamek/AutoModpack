@@ -437,11 +437,16 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 			return false;
 		}
 
+		/** Whether a menu row shows that a click does something. */
+		protected boolean lightsUp() {
+			return true;
+		}
+
 		/** Draws the shared row card under the row's own content; read-only lists stay completely quiet on hover. */
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
 			if (!owner.rowChrome() || !owner.interactiveRows()) return;
 			if (owner.menuRows()) {
-				if (hovered) ListChrome.drawMenuHighlight(matrices, x, y, width, owner.rowHeight());
+				if (hovered && lightsUp()) ListChrome.drawMenuHighlight(matrices, x, y, width, owner.rowHeight());
 				return;
 			}
 			int top = y + ListChrome.CARD_MARGIN;

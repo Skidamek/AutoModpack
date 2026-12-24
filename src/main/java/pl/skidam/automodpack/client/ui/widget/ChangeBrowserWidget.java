@@ -15,7 +15,6 @@ import org.jetbrains.annotations.NotNull;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -27,16 +26,15 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.storage.ModpackContentType;
 
 /**
- * The files of a change projection, one plain line each, under a header line per folder that folds away. Rows line up in
- * shared size and source columns. Only the change marker carries the diff color, so a first install is not a wall of green;
+ * The files of a change projection, one plain line each, under a header line per folder that folds away. Sizes line up
+ * at the right edge. Only the change marker carries the diff color, so a first install is not a wall of green;
  * the tooltip and the screen's details pane hold the rest of a file's facts.
  */
 public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.Entry> {
-	private static final int ROW_HEIGHT = 16;
-	private static final int TEXT_TOP = 4;
+	private static final int ROW_HEIGHT = 14;
+	private static final int TEXT_TOP = 3;
 	private static final int EDGE = 5;
 	/** The column of a folder's arrow or a file's change marker, and where the name starts after it. */
 	private static final int MARKER_WIDTH = 6;
@@ -45,23 +43,20 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	/** Kinds the marker alone tells, no marker meaning unchanged; every other kind is named in the row's notes. */
 	private static final Set<ChangeSet.Kind> MARKED_KINDS = Set
 			.of(ChangeSet.Kind.ADDED, ChangeSet.Kind.REMOVED, ChangeSet.Kind.MODIFIED, ChangeSet.Kind.PRESERVED);
-	private final boolean referencesResolved;
 	private final Consumer<ChangeBrowserProjection.FileRow> selectionChanged;
 	private final Consumer<String> folderToggle;
 	private final Map<String, String> fileLabels;
 	private final Set<String> broughtBack;
 	private final Set<String> merged;
 	private final Set<String> collapsedFolders;
-	private final int linksWidth;
+	private boolean sharedBackdrop;
 	private int sizeWidth;
 
 	public ChangeBrowserWidget(ChangeBrowserProjection.Projection projection, Map<String, String> groupNames,
 			Map<String, String> fileLabels, Set<String> broughtBack, Set<String> merged, Set<String> collapsedFolders,
-			boolean referencesResolved, Consumer<String> folderToggle,
-			Consumer<ChangeBrowserProjection.FileRow> selectionChanged, Minecraft client, int width, int height,
-			int contentWidth, int top, int bottom) {
-		super(client, width, height, 0, top, bottom, contentWidth, ROW_HEIGHT);
-		this.referencesResolved = referencesResolved;
+			Consumer<String> folderToggle, Consumer<ChangeBrowserProjection.FileRow> selectionChanged, Minecraft client,
+			int left, int width, int height, int contentWidth, int top, int bottom) {
+		super(client, width, height, left, top, bottom, contentWidth, ROW_HEIGHT);
 		this.selectionChanged = selectionChanged;
 		this.folderToggle = folderToggle;
 		this.fileLabels = Map.copyOf(fileLabels == null ? Map.of() : fileLabels);
@@ -74,9 +69,16 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			this.addEntry(entry);
 			this.sizeWidth = Math.max(sizeWidth, client.font.width(entry.size()));
 		}
-		this.linksWidth = this.children().stream().anyMatch(entry -> entry.links.shown())
-				? PlatformLinks.reserve(client.font)
-				: 0;
+	}
+
+	/** For a page that draws one band behind the list and the details beside it. */
+	public void shareBackdrop() {
+		sharedBackdrop = true;
+	}
+
+	@Override
+	protected boolean transparentBackdrop() {
+		return sharedBackdrop;
 	}
 
 	/** The rows are one plain list, so they draw their own highlight instead of a card each. */
@@ -88,6 +90,12 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	public ChangeBrowserProjection.FileRow selectedFile() {
 		Entry selected = this.getSelected();
 		return selected == null || !(selected.row instanceof ChangeBrowserProjection.FileRow file) ? null : file;
+	}
+
+	/** What the list calls the selected file. */
+	public String selectedLabel() {
+		Entry selected = this.getSelected();
+		return selected == null ? null : selected.label();
 	}
 
 	/** The selected row's fact line, or null when nothing is selected. */
@@ -132,19 +140,12 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	public final class Entry extends Row<Entry> {
 		private final ChangeBrowserProjection.Row row;
 		private final Map<String, String> groupNames;
-		private final PlatformLinks links;
 		private final boolean collapsed;
 
 		private Entry(ChangeBrowserProjection.Row row, Map<String, String> groupNames) {
 			this.row = Objects.requireNonNull(row, "browser row");
 			this.groupNames = groupNames;
-			this.links = links(row);
 			this.collapsed = collapsedFolders.contains(row.path());
-		}
-
-		@Override
-		public List<? extends GuiEventListener> children() {
-			return links.children();
 		}
 
 		@Override
@@ -167,7 +168,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 				float tickDelta) {
 			Font font = minecraft.font;
 			if (isSelected()) {
-				ListChrome.drawMenuSelection(matrices, x, y, width, ROW_HEIGHT);
+				ListChrome.drawPlainSelection(matrices, x, y, width, ROW_HEIGHT);
 			} else if (hovered) {
 				ListChrome.drawMenuHighlight(matrices, x, y, width, ROW_HEIGHT);
 			}
@@ -176,7 +177,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			boolean inFolder = row instanceof ChangeBrowserProjection.FileRow file && !file.folder().isEmpty();
 			int markerLeft = x + EDGE + (inFolder ? NAME_OFFSET : 0);
 			int nameLeft = markerLeft + NAME_OFFSET;
-			int sizeRight = x + width - EDGE - linksWidth;
+			int sizeRight = x + width - EDGE;
 			if (folder) {
 				ListChrome.drawArrow(
 						matrices, collapsed ? ListChrome.Arrow.RIGHT : ListChrome.Arrow.DOWN, markerLeft, textY + 1,
@@ -209,11 +210,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 							.withStyle(gone ? ChatFormatting.GRAY : ChatFormatting.WHITE),
 					nameLeft, textY);
 
-			links.render(matrices, x + width, y, mouseX, mouseY, tickDelta);
-			if (hovered) {
-				Component linksTooltip = links.hoveredTooltip(mouseX, mouseY);
-				VersionedScreen.showComponentTooltip(linksTooltip == null ? tooltip() : linksTooltip, mouseX, mouseY);
-			}
+			if (hovered) VersionedScreen.showComponentTooltip(tooltip(), mouseX, mouseY);
 		}
 
 		private void drawText(VersionedMatrices matrices, MutableComponent text, int x, int y) {
@@ -246,19 +243,9 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
 			List<String> notes = new ArrayList<>();
 			if (!MARKED_KINDS.contains(file.kind())) notes.add(kindName(file.kind()));
-			notes.addAll(changeNotes(file));
+			notes.addAll(packNotes(file));
 			return VersionedText.literal(String.join(" · ", notes))
 					.withStyle(file.kind() == ChangeSet.Kind.UNSAFE ? ChatFormatting.RED : ChatFormatting.GRAY);
-		}
-
-		/** The row's project page links; a mod or pack without any is marked once the platforms were asked. */
-		private PlatformLinks links(ChangeBrowserProjection.Row row) {
-			if (!(row instanceof ChangeBrowserProjection.FileRow file)) {
-				return new PlatformLinks(minecraft.font, ROW_HEIGHT, null, null, false);
-			}
-			return new PlatformLinks(
-					minecraft.font, ROW_HEIGHT, projectPage(file, "modrinth"), projectPage(file, "curseforge"),
-					referencesResolved && ModpackContentType.isPublishable(file.path()));
 		}
 
 		private Component tooltip() {
@@ -329,6 +316,13 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			if (beforeSize != null && beforeSize.longValue() != file.size()) {
 				notes.add(VersionedText.str("automodpack.browser.wasSize", UiFormat.formatSize(beforeSize)));
 			}
+			notes.addAll(packNotes(file));
+			return notes;
+		}
+
+		/** What the pack did with this file besides writing it. */
+		private List<String> packNotes(ChangeBrowserProjection.FileRow file) {
+			List<String> notes = new ArrayList<>();
 			if (broughtBack.contains(file.path())) notes.add(VersionedText.str("automodpack.browser.broughtBack"));
 			if (merged.contains(file.path())) notes.add(VersionedText.str("automodpack.browser.merged"));
 			return notes;

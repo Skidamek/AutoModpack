@@ -91,6 +91,7 @@ loader -> env
 loader -> fs
 loader -> json
 loader -> storage
+loader -> text
 loader -> utils
 modpack -> fs
 modpack -> json

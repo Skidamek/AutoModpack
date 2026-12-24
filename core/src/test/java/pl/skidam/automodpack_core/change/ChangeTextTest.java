@@ -176,7 +176,7 @@ class ChangeTextTest {
 		ChangeBrowserProjection.Projection collapsed = projection.collapse(Set.of("config"));
 		assertEquals(
 				List.of(
-						"config", "config/sub", "config/sub/changed.json", "mods", "mods/removed.jar", "resourcepacks",
+						"mods", "mods/removed.jar", "config", "config/sub", "config/sub/changed.json", "resourcepacks",
 						"resourcepacks/kept.zip"),
 				paths(collapsed));
 		assertEquals(projection.total(), collapsed.total());

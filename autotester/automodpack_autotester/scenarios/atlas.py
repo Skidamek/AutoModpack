@@ -71,18 +71,36 @@ def _shoot(bridge: BridgeClient, screen: str, *, clean: bool = True) -> None:
     atlas.capture(bridge, screen)
 
 
-def _check_hash_follows_selection(bridge: BridgeClient) -> None:
-    """The selected file's hash leaves the screen under an open menu and once a filter hides the file."""
+def _shoot_file_page(bridge: BridgeClient) -> None:
+    """Without room for the details beside the list, a click opens them on a page of their own and Back returns."""
+    atlas.resize(bridge, 427, 240)
+    # The file picked beside the list is still open.
+    bridge.click(Selector(role="button", key="automodpack.back"), timeout=15.0)
+    mod = Selector(role="other", text="mods/sodium-fabric")
+    bridge.click(mod, timeout=15.0)
+    bridge.wait_until(lambda g: select_elements(g, Selector(text="JellySquid, IMS212")), timeout=5.0, desc="the file's own page")
+    bridge.assert_layout_clean()
+    time.sleep(0.25)
+    bridge.screenshot("browser-links-page__427x240")
+    bridge.click(Selector(role="button", key="automodpack.back"), timeout=15.0)
+    bridge.wait_until(lambda g: select_elements(g, mod), timeout=5.0, desc="the list again")
+    atlas.resize(bridge, *atlas.DEFAULT_SIZE)
+
+
+def _check_details_follow_selection(bridge: BridgeClient) -> None:
+    """The details show what is inside the selected file, and leave the screen once a filter hides it."""
     sha1 = Selector(role="button", text="sha1 ")
     assert select_elements(bridge.gui(), sha1), "a selected file must show its hash"
-    # Every row with a page has a tag of the same name, so only their number tells whether the details pane links it too.
-    store = Selector(role="button", text="CurseForge")
-    links = len(select_elements(bridge.gui(), store))
-    bridge.click(Selector(role="button", key="automodpack.browser.contentFilter", enabled=True), timeout=15.0)
-    bridge.wait_until(lambda g: not select_elements(g, sha1) and len(select_elements(g, store)) == links - 1, timeout=5.0, desc="an open menu hides the file's links")
+    bridge.wait_until(lambda g: select_elements(g, Selector(text="JellySquid, IMS212")), timeout=5.0, desc="the mod's own words")
+    bridge.click(Selector(role="other", text="config/sodium-options.json"), timeout=15.0)
+    bridge.wait_until(lambda g: select_elements(g, Selector(text="weather_quality")), timeout=5.0, desc="the changed lines")
+    _shoot(bridge, "browser-links-config")
+    bridge.click(Selector(role="other", text="mods/skyward-tweaks"), timeout=15.0)
+    _shoot(bridge, "browser-links-not-here")
+    bridge.click(Selector(role="button", text="Filter", enabled=True), timeout=15.0)
     _shoot_once(bridge, "browser-menu-open")
-    bridge.click(Selector(role="other", text="Config"), timeout=15.0)
-    bridge.wait_until(lambda g: not select_elements(g, Selector(role="other", text="mods/sodium")), timeout=5.0, desc="the filter hides the selected mod")
+    bridge.click(Selector(role="other", text="From Modrinth or CurseForge", enabled=True), timeout=15.0)
+    bridge.wait_until(lambda g: not select_elements(g, Selector(role="other", text="mods/skyward-tweaks")), timeout=5.0, desc="the filter hides the mod")
     assert not select_elements(bridge.gui(), sha1), "a filtered-out file must not leave its hash behind"
     _shoot_once(bridge, "browser-filtered")
 
@@ -255,7 +273,8 @@ def atlas_fixtures(case: TestCase) -> None:
                 if fixture.startswith("browser."):
                     bridge.click(Selector(role="other", text="mods/sodium"), timeout=15.0)
                     _shoot(bridge, fixture.replace(".", "-") + "-selected")
-                    _check_hash_follows_selection(bridge)
+                    _shoot_file_page(bridge)
+                    _check_details_follow_selection(bridge)
     finally:
         atlas.collect(client.game_dir, case.target.id)
         client.stop(force=True)
@@ -310,6 +329,14 @@ def atlas_install(case: TestCase) -> None:
             _download(bridge)
             assert not (fresh.game_dir / "mods" / "player-local-mod-1.jar").exists(), "the ticked box left the player's mods in place"
             _open_timeline(bridge)
+            bridge.click(Selector(role="other", text="Skyward SMP installed"), timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            bridge.wait_until(lambda g: select_elements(g, Selector(text="AppleSkin 3.0.10")), timeout=30.0, desc="the mod goes by its name")
+            bridge.click(Selector(role="other", text="mods/appleskin"), timeout=15.0)
+            bridge.wait_until(lambda g: select_elements(g, Selector(text="squeek502")), timeout=15.0, desc="what the mod says about itself")
+            _shoot(bridge, "timeline-files-mod")
+            _back_to(bridge, "StateHistoryScreen")
             _restore_and_watch(bridge, "Before Skyward SMP")
             assert (fresh.game_dir / "mods" / "player-local-mod-1.jar").exists(), "going back lost the player's mods"
             _leave_restart(bridge)
@@ -535,7 +562,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(save_copy, timeout=15.0)
             recovered = client.game_dir / "automodpack" / "recovered"
             bridge.wait_until(lambda g: any(recovered.rglob("main-*.txt")) and bool(select_elements(g, save_copy)), timeout=20.0, desc="save copy wrote the file and freed its button")
-            bridge.click(Selector(role="button", key="automodpack.browser.viewFilter", enabled=True), timeout=15.0)
+            bridge.click(Selector(role="button", text="Filter", enabled=True), timeout=15.0)
             bridge.click(Selector(role="other", text="All files"), timeout=15.0)
             _shoot(bridge, "timeline-files-all")
             _back_to(bridge, "StateHistoryScreen")
@@ -564,7 +591,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-history-entry")
-            bridge.click(Selector(role="button", key="automodpack.browser.viewFilter", enabled=True), timeout=15.0)
+            bridge.click(Selector(role="button", text="Filter", enabled=True), timeout=15.0)
             bridge.click(Selector(role="other", text="Restore"), timeout=15.0)
             _shoot(bridge, "pack-history-entry-restore-diff")
             assert select_elements(bridge.gui(), restore), "pack history must offer restoring the kept v1 generation"

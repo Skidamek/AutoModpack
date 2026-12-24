@@ -124,9 +124,9 @@ public final class ListChrome {
 		matrices.fill(x, y, x + width, y + height, MENU_HIGHLIGHT);
 	}
 
-	/** The selected row of a menu or plain list, like vanilla's own lists: solid black in a white frame. */
-	public static void drawMenuSelection(VersionedMatrices matrices, int x, int y, int width, int height) {
-		matrices.fill(x, y, x + width, y + height, 0xFF000000);
+	/** The selected row of a plain list. */
+	public static void drawPlainSelection(VersionedMatrices matrices, int x, int y, int width, int height) {
+		drawRow(matrices, x, y, width, height, Look.SELECTED);
 		drawSelectionFrame(matrices, x, y, width, height);
 	}
 

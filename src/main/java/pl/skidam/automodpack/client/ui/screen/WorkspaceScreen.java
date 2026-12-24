@@ -77,34 +77,35 @@ abstract class WorkspaceScreen extends VersionedScreen {
 	private static final int SPLIT_PAGE_MAX = 640;
 	private static final int SPLIT_LIST_MAX = 280;
 	/** Between a list and its details: the scrollbar, the line and the room around them. */
-	private static final int SPLIT_GAP = 28;
-	private static final int DETAILS_TOP = 6;
+	protected static final int SPLIT_GAP = 28;
+	protected static final int DETAILS_TOP = 6;
 	private static final int DETAILS_WHEN = 12;
 	private static final int DETAILS_BODY = 28;
-	private static final int DETAILS_TOTAL = 22;
+	protected static final int DETAILS_TOTAL = 22;
 
-	private boolean split() {
+	/** Whether this page is wide enough for a list and its details beside it. */
+	protected final boolean split() {
 		return this.width - 20 >= SPLIT_PAGE;
 	}
 
-	private int splitWidth() {
+	protected final int splitWidth() {
 		return Math.min(this.width - 20, SPLIT_PAGE_MAX);
 	}
 
-	private int splitLeft() {
+	protected final int splitLeft() {
 		return (this.width - splitWidth()) / 2;
 	}
 
-	/** How wide a timeline's rows are on this page. */
+	/** How wide the rows of a list with details are on this page. */
 	protected final int timelineWidth() {
 		return split() ? Math.min(splitWidth() * 45 / 100, SPLIT_LIST_MAX) : pageWidth();
 	}
 
-	private int detailsLeft() {
+	protected final int detailsLeft() {
 		return splitLeft() + timelineWidth() + SPLIT_GAP;
 	}
 
-	private int detailsWidth() {
+	protected final int detailsWidth() {
 		return splitLeft() + splitWidth() - detailsLeft();
 	}
 
@@ -163,22 +164,37 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		if (shownEvent >= 0) showDetails(shownEvent);
 	}
 
-	private static MutableComponent bold(MutableComponent text) {
+	protected static MutableComponent bold(MutableComponent text) {
 		return VersionedText.literal(text.getString()).withStyle(ChatFormatting.BOLD);
 	}
 
 	@Override
 	protected void versionedRenderBehind(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		if (details == null) return;
-		ListChrome.drawBackdrop(matrices, 0, bandTop, this.width, bandBottom);
-		ListChrome.drawSeparators(matrices, 0, bandTop, this.width, bandBottom);
-		int line = splitLeft() + timelineWidth() + SPLIT_GAP * 2 / 3;
-		matrices.fill(line, PAGE_TOP + DETAILS_TOP, line + 1, detailsBottom - DETAILS_TOP, DIVIDER);
+		drawSplitFrame(matrices, bandTop, bandBottom, detailsBottom);
 		if (shownDetails == null) return;
 		int left = detailsLeft();
 		int width = detailsWidth();
 		int totalTop = detailsBottom - DETAILS_TOTAL;
 		matrices.fill(left, totalTop, left + width, totalTop + 1, DIVIDER);
+	}
+
+	/** The band behind a list and its details, and the line between them. */
+	protected final void drawSplitFrame(VersionedMatrices matrices, int top, int bottom, int linesBottom) {
+		ListChrome.drawBackdrop(matrices, 0, top, this.width, bottom);
+		ListChrome.drawSeparators(matrices, 0, top, this.width, bottom);
+		int line = splitLeft() + timelineWidth() + SPLIT_GAP * 2 / 3;
+		matrices.fill(line, PAGE_TOP + DETAILS_TOP, line + 1, linesBottom - DETAILS_TOP, DIVIDER);
+	}
+
+	/** The bold title of a details column, cut to {@code width}. */
+	protected final void drawDetailsTitle(VersionedMatrices matrices, String text, int left, int top, int width) {
+		MutableComponent title = bold(VersionedText.literal(text));
+		if (this.font.width(title) > width) {
+			// Bold letters are a pixel wider each, so the cut leaves room for them.
+			title = bold(VersionedText.literal(truncateToWidth(this.font, text, Math.max(1, width * 5 / 6))));
+		}
+		drawTextWithShadow(matrices, this.font, title, left, top, TextColors.WHITE);
 	}
 
 	/** The details' title, date and totals; a screen with a timeline draws them with its header. */
@@ -187,13 +203,7 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		int left = detailsLeft();
 		int width = detailsWidth();
 		int top = PAGE_TOP + DETAILS_TOP;
-		MutableComponent title = bold(shownDetails.title());
-		if (this.font.width(title) > width) {
-			// Bold letters are a pixel wider each, so the cut leaves room for them.
-			title = bold(
-					VersionedText.literal(truncateToWidth(this.font, title.getString(), Math.max(1, width * 5 / 6))));
-		}
-		drawTextWithShadow(matrices, this.font, title, left, top, TextColors.WHITE);
+		drawDetailsTitle(matrices, shownDetails.title().getString(), left, top, width);
 		drawTextWithShadow(matrices, this.font, shownDetails.when(), left, top + DETAILS_WHEN, TextColors.LIGHT_GRAY);
 		drawTextWithShadow(
 				matrices, this.font, shownDetails.total(), left, detailsBottom - DETAILS_TOTAL + 8, TextColors.WHITE);

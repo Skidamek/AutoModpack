@@ -41,6 +41,7 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.text.PlainText;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.cstedit.ParseResult;
 import pl.skidam.cstedit.Value;
@@ -582,6 +583,67 @@ final class FileInspection {
 
 	private static DisplayTest strictest(DisplayTest current, DisplayTest candidate) {
 		return current == null || candidate.ordinal() > current.ordinal() ? candidate : current;
+	}
+
+	/** The loaders and the game, which every mod needs. */
+	private static final Set<String> PLATFORM_IDS = Set
+			.of("minecraft", "java", "fabricloader", "fabric-loader", "forge", "neoforge", "quilt_loader");
+	/** A mod's metadata is a few KiB; more than this is not shown. */
+	private static final int MAX_DESCRIPTION_BYTES = 1024 * 1024;
+
+	/** What the archive's mod metadata tells a player, or null when it has none that can be read. */
+	static ModDescription describe(ZipFile zip) {
+		String path = getMetadataPath(zip);
+		ZipEntry entry = path == null ? null : zip.getEntry(path);
+		if (entry == null || entry.getSize() > MAX_DESCRIPTION_BYTES) return null;
+		ModMetadata metadata = getModMetadata(zip);
+		if (metadata == null || metadata.mods().isEmpty()) return null;
+		DeclaredMod mod = metadata.mods().get(0);
+		List<String> needs = mod.requirements()
+				.stream()
+				.filter(need -> need.kind() == ModRequirement.Kind.REQUIRED && !PLATFORM_IDS.contains(need.modId()))
+				.map(need -> PlainText.oneLine(need.modId()))
+				.sorted()
+				.toList();
+		List<String> authors = List.of();
+		String text = "";
+		ModEnvironment environment = ModEnvironment.UNKNOWN;
+		try (InputStream in = zip.getInputStream(entry)) {
+			byte[] bytes = in.readNBytes(MAX_DESCRIPTION_BYTES);
+			if (path.endsWith(".toml")) {
+				Value.Obj root = TomlEdit.parse(bytes).document().tree();
+				Value.Obj declared = tomlTables(root, "mods").get(0);
+				String credits = declared.getString("authors").or(() -> root.getString("authors")).orElse("");
+				authors = credits.isBlank() ? List.of() : List.of(credits);
+				text = declared.getString("description").orElse("");
+			} else {
+				JsonObject json = ConfigTools.COMPACT
+						.fromJson(new String(bytes, StandardCharsets.UTF_8), JsonObject.class);
+				authors = jsonNames(json.get("authors"));
+				JsonElement description = json.get("description");
+				if (description != null && description.isJsonPrimitive()) text = description.getAsString();
+				JsonElement side = json.get("environment");
+				boolean everywhere = side == null || side.getAsString().equals("*");
+				environment = everywhere ? ModEnvironment.UNIVERSAL : mod.environment();
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.debug("Could not read the description in {}", zip.getName(), e);
+		}
+		return new ModDescription(
+				PlainText.oneLine(mod.name()), PlainText.oneLine(mod.version()),
+				authors.stream().map(PlainText::oneLine).filter(author -> !author.isEmpty()).toList(), environment,
+				needs, PlainText.oneLine(text));
+	}
+
+	/** Fabric authors: plain names or objects with one. */
+	private static List<String> jsonNames(JsonElement people) {
+		List<String> names = new ArrayList<>();
+		if (people == null || !people.isJsonArray()) return names;
+		for (JsonElement person : people.getAsJsonArray()) {
+			JsonElement name = person.isJsonObject() ? person.getAsJsonObject().get("name") : person;
+			if (name != null && name.isJsonPrimitive()) names.add(name.getAsString());
+		}
+		return names;
 	}
 
 	private static List<Value.Obj> tomlTables(Value.Obj parent, String key) {

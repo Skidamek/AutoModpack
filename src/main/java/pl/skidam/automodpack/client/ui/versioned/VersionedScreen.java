@@ -488,6 +488,24 @@ public class VersionedScreen extends Screen {
 		}
 	}
 
+	/** The page header at the left edge, for a page with controls at the right; hovering a cut line shows it whole. */
+	protected final void drawPageHeaderAt(VersionedMatrices matrices, String title, Component subtitle, int left, int room, int mouseX, int mouseY) {
+		String titleShown = title;
+		if (this.font.width(VersionedText.literal(title).withStyle(ChatFormatting.BOLD)) > room) {
+			titleShown = truncateToWidth(this.font, title, Math.max(1, room * 5 / 6));
+		}
+		drawTextWithShadow(matrices, this.font, VersionedText.literal(titleShown).withStyle(ChatFormatting.BOLD), left, PAGE_TITLE_Y, TextColors.WHITE);
+		String full = subtitle.getString();
+		String shown = truncateToWidth(this.font, full, room);
+		drawTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY).withStyle(subtitle.getStyle()), left, PAGE_SUBTITLE_Y, TextColors.WHITE);
+		if (mouseX < left || mouseX >= left + room) return;
+		if (!titleShown.equals(title) && mouseY >= PAGE_TITLE_Y && mouseY < PAGE_TITLE_Y + LINE_HEIGHT) {
+			showComponentTooltip(VersionedText.literal(title), mouseX, mouseY);
+		} else if (!shown.equals(full) && mouseY >= PAGE_SUBTITLE_Y && mouseY < PAGE_SUBTITLE_Y + LINE_HEIGHT) {
+			showComponentTooltip(VersionedText.literal(full), mouseX, mouseY);
+		}
+	}
+
 	private void reportHeaderCut(HeaderCutListener listener, List<String> cut) {
 		if (listener != null && cut != null) listener.headerCut(this, List.copyOf(cut));
 	}
@@ -891,7 +909,7 @@ public class VersionedScreen extends Screen {
 		return Math.max(1, width - COLUMN_SCROLLBAR);
 	}
 
-	private static final int COLUMN_SCROLLBAR = 14;
+	protected static final int COLUMN_SCROLLBAR = 14;
 
 	/** Centered page lines, for a page whose body is a short status rather than text to read. */
 	protected final TextScrollWidget addCenteredBody(int topY, int bottomY, List<? extends Component> lines) {
