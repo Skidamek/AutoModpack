@@ -37,6 +37,7 @@ final class CleanUpScreen extends VersionedScreen {
 	private final List<MissingInstance> missingInstances;
 	private final Set<String> forgottenInstances = new TreeSet<>();
 	private boolean forgetsOlder;
+	/** The choice {@link #freeable} is for, or null after measuring failed. */
 	private CleanUpChoice measured = CleanUpChoice.ONLY_UNNEEDED;
 	/** What the {@link #measured} choice deletes in bytes, or null until that is known. */
 	private Long freeable;
@@ -103,7 +104,7 @@ final class CleanUpScreen extends VersionedScreen {
 		buttons = buttons.subList(buttons.size() - footer.actions().size(), buttons.size());
 		boolean frees = freeable != null && freeable > 0;
 		buttons.get(1).active = frees;
-		buttons.get(2).active = freeable != null && (frees || !measured.equals(CleanUpChoice.ONLY_UNNEEDED));
+		buttons.get(2).active = freeable != null && (frees || !choice().equals(CleanUpChoice.ONLY_UNNEEDED));
 	}
 
 	private Component freed() {
@@ -145,16 +146,20 @@ final class CleanUpScreen extends VersionedScreen {
 			if (!choice.equals(measured)) return;
 			freeable = bytes;
 			rebuild();
-		}, StateHistoryScreen::showFailure);
+		}, failure -> {
+			// Coming back from the failure measures again.
+			if (choice.equals(measured)) measured = null;
+			StateHistoryScreen.showFailure(failure);
+		});
 	}
 
 	private void seeFiles() {
-		CleanUpChoice choice = measured;
+		CleanUpChoice choice = choice();
 		timeline.openFreeable(this, () -> workspace.cleanUpFiles(choice));
 	}
 
 	private void cleanUp() {
-		CleanUpChoice choice = measured;
+		CleanUpChoice choice = choice();
 		timeline.free(() -> workspace.cleanUp(choice));
 	}
 
