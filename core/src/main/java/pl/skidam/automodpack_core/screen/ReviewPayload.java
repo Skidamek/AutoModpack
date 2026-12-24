@@ -21,7 +21,6 @@ public record ReviewPayload(
 		List<JournalEntry> patchNotes,
 		String origin,
 		List<String> unverifiedJarPaths,
-		SourceCounts sourceCounts,
 		List<String> firstInstallLocalModPaths,
 		OptionalLong uncachedTargetBytes,
 		boolean keepExistingMods,

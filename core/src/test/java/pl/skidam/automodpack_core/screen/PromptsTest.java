@@ -90,6 +90,26 @@ class PromptsTest {
 				"switching packs under a held join would break it");
 	}
 
+	@Test
+	void onlyAServerWithAFingerprintShowsAPinnedAddressAsTheExample() {
+		Prompt server = Prompts
+				.fingerprintVerification("ab".repeat(32), "ab".repeat(32), true, "play.example.com:25565");
+		assertEquals(new Prompt.Literal("play.example.com#amp2=..."), server.field().placeholder());
+
+		Prompt certificate = Prompts.fingerprintVerification("ab".repeat(32), "play.example.com:25565");
+		assertEquals(
+				Prompt.Text.of("automodpack.validation.fingerprint.field"), certificate.field().placeholder(),
+				"a pinned address never matches a bare certificate fingerprint");
+	}
+
+	@Test
+	void skippingStaysAsStrictAsBefore() {
+		Prompt skip = Prompts.skipVerification("play.example.com:25565");
+		assertEquals(10, skip.enabledAfterSeconds());
+		assertEquals(Prompt.Match.PHRASE, skip.field().match());
+		assertEquals(Prompts.BACK, skip.closeAnswer());
+	}
+
 	private static boolean hasAnswerLabelKey(Prompt prompt, String answer, String key) {
 		return prompt.rows()
 				.stream()

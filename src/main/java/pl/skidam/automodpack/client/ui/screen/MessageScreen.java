@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -52,6 +53,8 @@ public class MessageScreen extends VersionedScreen {
 	private static final int FINGERPRINT_FIELD_MAX_LENGTH = 512;
 	/** Vanilla's bordered EditBox draws its text 4px inside each edge. */
 	private static final int FIELD_TEXT_INSET = 4;
+	/** The prompts of a join, drawn as cards. */
+	private static final Set<Prompt.Kind> CARDS = Set.of(Prompt.Kind.OFFER, Prompt.Kind.VALIDATION, Prompt.Kind.SKIP);
 
 	private record Button(Component label, Runnable onPress, ActionAreaLayout.Role role) {}
 
@@ -96,6 +99,11 @@ public class MessageScreen extends VersionedScreen {
 	}
 
 	@Override
+	protected boolean card() {
+		return CARDS.contains(prompt.kind());
+	}
+
+	@Override
 	protected void init() {
 		super.init();
 		gated.clear();
@@ -133,7 +141,8 @@ public class MessageScreen extends VersionedScreen {
 		}
 		int bodyWidth = prompt.fullWidth() ? panelWidth(Math.max(1, this.width - 30)) : dialogWidth();
 		Dialog dialog = addDialogWithNotes(
-				headerLines * LINE_HEIGHT, bodyWidth, bodyLines, notesLines, stackHeight, actionRows);
+				card() ? cardHeaderHeight(!prompt.headers().isEmpty()) : headerLines * LINE_HEIGHT, bodyWidth,
+				bodyLines, notesLines, stackHeight, actionRows);
 		this.titleTop = dialog.titleTop();
 		addActionAreaAt(dialog.actionsTop(), actionRows);
 		if (countdown != null && countdown.running()) showCountdown();
@@ -141,10 +150,11 @@ public class MessageScreen extends VersionedScreen {
 			stackTop = dialog.stackTop();
 			fieldY = stackTop + stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM;
 			int fieldRail = inputRowWidth();
+			String placeholder = truncateToWidth(
+					this.font, resolve(prompt.field().placeholder()), fieldRail - 2 * FIELD_TEXT_INSET);
 			field = fieldWidget(
 					(this.width - fieldRail) / 2, fieldY, fieldRail,
-					VersionedText.literal(resolve(prompt.field().label())),
-					VersionedText.literal(resolve(prompt.field().helpHint())),
+					VersionedText.literal(resolve(prompt.field().label())), null,
 					fingerprintField() ? FINGERPRINT_FIELD_MAX_LENGTH : FIELD_MAX_LENGTH);
 			// The responder keeps fieldValue live typed text, so a resize (init runs again) restores it instead of "".
 			field.setResponder(value -> {
@@ -155,8 +165,10 @@ public class MessageScreen extends VersionedScreen {
 					return;
 				}
 				fieldValue = value;
+				field.setSuggestion(value.isEmpty() ? placeholder : null);
 				fingerprintFeedback = fingerprintFeedback(value);
 			});
+			field.setSuggestion(fieldValue.isEmpty() ? placeholder : null);
 			field.setValue(fieldValue);
 			setInitialFocus(field);
 		}
@@ -206,7 +218,7 @@ public class MessageScreen extends VersionedScreen {
 
 	private Button button(Prompt.Action action) {
 		Runnable press = switch (action.effect()) {
-			case COPY -> () -> copy(prompt.copyText());
+			case COPY -> () -> copy(resolve(prompt.copyText()));
 			case OPEN_LOGS -> MessageScreen::openLogs;
 			case OPEN_URI -> () -> UriOpener.openUri(action.value());
 			case ANSWER -> () -> {
@@ -247,12 +259,43 @@ public class MessageScreen extends VersionedScreen {
 		for (Gate gate : gated) {
 			if (gate.definition().widget() == null) continue;
 			gate.definition().widget().active = false;
-			gate.definition().widget().setMessage(countdownLabel(gate.label(), countdown.secondsRemaining()));
+			gate.definition()
+					.widget()
+					.setMessage(
+							countdownLabel(
+									this.font, gate.label(), countdown.secondsRemaining(),
+									gate.definition().widget().getWidth()));
+		}
+	}
+
+	@Override
+	protected void versionedRenderBehind(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		if (card()) drawCard(matrices, !headerComponents.isEmpty());
+	}
+
+	private void renderCard(VersionedMatrices matrices) {
+		drawCardHeader(
+				matrices, resolve(prompt.title()),
+				headerComponents.isEmpty() ? "" : headerComponents.get(0).getString(), "", 0);
+		if (prompt.field() == null) return;
+		drawLines(matrices, stackLines, stackTop);
+		int hintY = fieldY + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.SEAM;
+		drawLines(matrices, fingerprintFeedback == null ? hintLines : List.of(fingerprintFeedback), hintY);
+	}
+
+	private void drawLines(VersionedMatrices matrices, List<? extends Component> lines, int top) {
+		for (int line = 0; line < lines.size(); line++) {
+			drawTextWithShadow(
+					matrices, this.font, lines.get(line), dialogLeft(), top + line * LINE_HEIGHT, TextColors.WHITE);
 		}
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		if (card()) {
+			renderCard(matrices);
+			return;
+		}
 		drawCenteredTextWithShadow(
 				matrices, this.font, titleComponent, this.width / 2, titleTop, titleColor(prompt.titleTone()));
 		int y = titleTop;
@@ -318,13 +361,11 @@ public class MessageScreen extends VersionedScreen {
 		return false;
 	}
 
-	/**
-	 * Every dialog input row (box plus ? button) is wide enough to show a whole 64-character SHA-256 fingerprint, so a
-	 * pasted one is readable end to end and every prompt's box has the same size.
-	 */
+	/** As wide as the card, or else as a whole 64-character SHA-256 fingerprint. */
 	private int inputRowWidth() {
+		if (card()) return dialogWidth();
 		int fingerprint = this.font.width("0".repeat(64)) + 2 * FIELD_TEXT_INSET;
-		return Math.max(1, Math.min(this.width - 20, fingerprint + ActionAreaLayout.SEAM + HELP_BUTTON_SIZE));
+		return Math.max(1, Math.min(this.width - 20, fingerprint));
 	}
 
 	private boolean fingerprintField() {
@@ -366,6 +407,7 @@ public class MessageScreen extends VersionedScreen {
 	}
 
 	private List<MutableComponent> wrapped(Line line, Tone tone, int wrapWidth) {
+		if (card() && tone == Tone.WARNING) return accentParagraph(this.font, resolve(line), wrapWidth);
 		ChatFormatting formatting = formatting(tone);
 		return formatting == null ? wrapParagraph(this.font, resolve(line), wrapWidth)
 				: wrapParagraph(this.font, resolve(line), wrapWidth, formatting);

@@ -239,18 +239,13 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return false;
 	}
 
-	/** Optional 2px left accent color for {@link #panelBackdrop()} panels (0 for none). */
-	protected int panelAccentColor() {
-		return 0;
-	}
-
 	private void drawListSurface(VersionedMatrices matrices, int x0, int y0, int x1, int y1) {
 		if (transparentBackdrop()) return;
 		if (panelBackdrop()) {
 			int pad = 8;
 			int px0 = Math.max(x0, this.getRowLeft() - pad);
 			int px1 = Math.min(x1, this.getRowLeft() + this.getRowWidth() + pad);
-			ListChrome.drawPanel(matrices, px0, y0 - 4, px1, y1 + 4, panelAccentColor());
+			ListChrome.drawPanel(matrices, px0, y0 - 4, px1, y1 + 4, 0);
 		} else {
 			ListChrome.drawBackdrop(matrices, x0, y0, x1, y1);
 		}

@@ -151,7 +151,7 @@ final class AutoTestScreens {
 										new PackUpdatingException("play.skyward.net:25565"),
 										"automodpack.error.connection", FailureCategory.CONNECTION,
 										FailureDestination.CURRENT_SCREEN, () -> {}))));
-		f.put("prompt.skipVerification", () -> ScreenManager.show(Prompts.skipVerification()));
+		f.put("prompt.skipVerification", () -> ScreenManager.show(Prompts.skipVerification("play.skyward.net:25565")));
 		f.put("prompt.crossVersion.switch", () -> crossVersion(false, true, false));
 		f.put("prompt.crossVersion.installAnyway", () -> crossVersion(false, false, true));
 		f.put("prompt.crossVersion.manual", () -> crossVersion(false, false, false));

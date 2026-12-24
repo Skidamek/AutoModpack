@@ -518,7 +518,7 @@ class ConfigMigrationGoldenTest {
 			enabled = true
 			message = "Install the AutoModpack mod to get this server's modpack!"
 			clickable-message = "Click here to get the AutoModpack!"
-			clickable-link = "https://modrinth.com/project/automodpack"
+			clickable-link = "https://modrinth.com/mod/automodpack"
 
 			[export-http]
 			directory = ""

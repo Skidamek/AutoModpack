@@ -1171,8 +1171,8 @@ class HeadSigningClientTest {
 
 	/** The Verify step displays {@code expected}, in its shortened on-screen form. */
 	private static void assertShown(Prompt prompt, String expected) {
-		Prompt.Line shown = prompt.stack().get(prompt.stack().size() - 1).line();
-		assertEquals(NetUtils.shortenFingerprint(expected, 16), ((Prompt.Literal) shown).value());
+		Prompt.Segments shown = (Prompt.Segments) prompt.stack().get(0).line();
+		assertEquals(new Prompt.Literal(" " + NetUtils.shortenFingerprint(expected, 16)), shown.parts().get(1));
 	}
 
 	private static boolean acceptsPaste(Prompt prompt, String pasted) {

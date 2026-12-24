@@ -64,7 +64,12 @@ public final class ActionAreaLayout {
 
 	/** Lays rows out from top to bottom on a rail centered in {@code [left, left + width)}. */
 	public static Layout fromTop(int left, int top, int width, int rowGap, List<Row> rows) {
-		int rail = Math.max(1, Math.min(RAIL, width));
+		return fromTop(left, top, width, RAIL, rowGap, rows);
+	}
+
+	/** The same rows on a rail of at most {@code maxRail}, for a card whose buttons are as wide as its text. */
+	public static Layout fromTop(int left, int top, int width, int maxRail, int rowGap, List<Row> rows) {
+		int rail = Math.max(1, Math.min(maxRail, width));
 		int railLeft = left + (Math.max(1, width) - rail) / 2;
 		int safeGap = Math.max(0, rowGap);
 		List<Placement> placements = new ArrayList<>();

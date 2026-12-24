@@ -81,7 +81,7 @@ public final class PlatformLinks {
 		left = rowRight - EDGE - tagsWidth(font);
 		top = rowTop + EDGE;
 		if (notFound) {
-			drawTag(matrices, VersionedText.literal("!"), ListChrome.ACCENT_ERROR, left, tagsWidth(font));
+			drawTag(matrices, VersionedText.literal("!"), ListChrome.ACCENT_ATTENTION, left, tagsWidth(font));
 			return;
 		}
 		renderTag(matrices, modrinth, "MR", left, mouseX, mouseY, delta);

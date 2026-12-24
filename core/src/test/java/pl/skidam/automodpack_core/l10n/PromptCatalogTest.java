@@ -148,7 +148,7 @@ class PromptCatalogTest {
 									cause, "automodpack.error.connection", FailureCategory.CONNECTION,
 									FailureDestination.MULTIPLAYER, null)));
 		}
-		prompts.add(Prompts.skipVerification());
+		prompts.add(Prompts.skipVerification("play.example.com:25565"));
 		prompts.add(
 				Prompts.crossVersion(
 						"automodpack.crossVersion.title", List.of("first paragraph", "second paragraph"), true));

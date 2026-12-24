@@ -139,7 +139,6 @@ public final class ListChrome {
 	public static final int ACCENT_ACTIVE = 0xFF4CAF50;
 	public static final int ACCENT_ATTENTION = 0xFFE0A84B;
 	public static final int ACCENT_PENDING = 0xFFE0B84C;
-	public static final int ACCENT_ERROR = 0xFFE05252;
 	public static final int ACCENT_INACTIVE = 0xFF7A7A7A;
 
 	/** A dark panel for dialog bodies, summary cards, and read-only lists; optional 2px left accent bar when {@code accentColor != 0}. */

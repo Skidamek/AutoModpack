@@ -21,7 +21,7 @@ public class ServerConfigJsons {
 		public boolean nagUnModdedClients = true;
 		public String nagMessage = "Install the AutoModpack mod to get this server's modpack!";
 		public String nagClickableMessage = "Click here to get the AutoModpack!";
-		public String nagClickableLink = "https://modrinth.com/project/automodpack";
+		public String nagClickableLink = "https://modrinth.com/mod/automodpack";
 		public String bindAddress = "";
 		public int bindPort = -1;
 		public String advertisedEndpointHost = "";

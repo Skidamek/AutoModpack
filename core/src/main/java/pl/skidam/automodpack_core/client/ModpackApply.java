@@ -51,7 +51,6 @@ import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.ManualDownloadView;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.SourceAvailability;
-import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.ActivePointerView;
@@ -1047,18 +1046,13 @@ public final class ModpackApply implements AutoCloseable {
 		manager.fetch();
 	}
 
-	/** A sha1 counts as first-party when the running lookup confirmed it on a platform, downloadable or not, or the batch-read cache holds a resolution. */
-	private record SelectedJarBreakdown(List<String> unverifiedPaths, SourceCounts counts) {
-		private static final SelectedJarBreakdown EMPTY = new SelectedJarBreakdown(
-				List.of(), new SourceCounts(0, 0, 0));
-	}
-
-	private SelectedJarBreakdown classifySelectedJars() {
+	/** The selected jars no platform lists: neither the running lookup nor the batch-read cache confirmed them, downloadable or not. */
+	List<String> unverifiedSelectedJarPaths() {
 		SelectedModpackTarget target = selectedTarget;
 		FetchManager manager = sourceFetchManager;
 		if (target == null || target.flatTarget().list == null
 				|| manager != null && (!manager.isComplete() || manager.isCancelled())) {
-			return SelectedJarBreakdown.EMPTY;
+			return List.of();
 		}
 		Set<String> hashes = new LinkedHashSet<>();
 		for (var item : target.flatTarget().list) {
@@ -1066,33 +1060,16 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
 		List<String> unverified = new ArrayList<>();
-		int modrinth = 0, curseforge = 0, serverOnly = 0;
 		for (var item : target.flatTarget().list) {
 			if (!JarUtils.hasJarExtension(item.file)) continue;
-			boolean modrinthHit = platformHit(item.sha1, records, DownloadSource.Provider.MODRINTH);
-			boolean curseforgeHit = platformHit(item.sha1, records, DownloadSource.Provider.CURSEFORGE);
-			if (modrinthHit) modrinth++;
-			if (curseforgeHit) curseforge++;
-			if (!modrinthHit && !curseforgeHit) {
-				serverOnly++;
-				unverified.add(item.file);
-			}
+			if (!firstPartyHit(item.sha1, records)) unverified.add(item.file);
 		}
-		return new SelectedJarBreakdown(List.copyOf(unverified), new SourceCounts(modrinth, curseforge, serverOnly));
+		return List.copyOf(unverified);
 	}
 
 	private boolean firstPartyHit(String sha1, Map<String, PlatformCache.Record> records) {
 		return platformHit(sha1, records, DownloadSource.Provider.MODRINTH)
 				|| platformHit(sha1, records, DownloadSource.Provider.CURSEFORGE);
-	}
-
-	List<String> unverifiedSelectedJarPaths() {
-		return classifySelectedJars().unverifiedPaths();
-	}
-
-	/** Jar counts by lookup source over the target's selected files; the server-only count equals the unverified set. */
-	SourceCounts selectedJarSourceCounts() {
-		return classifySelectedJars().counts();
 	}
 
 	/** Same hit semantics as {@link #firstPartyHit}, narrowed to one platform: the running lookup or a persisted cache record. */

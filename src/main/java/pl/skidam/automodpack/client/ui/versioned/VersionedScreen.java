@@ -25,6 +25,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.Identifier;
 
 /*? if <1.19.4 {*/
@@ -34,6 +35,7 @@ import net.minecraft.resources.Identifier;
 *//*?}*/
 
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
+import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.TextScrollWidget;
@@ -510,6 +512,98 @@ public class VersionedScreen extends Screen {
 		return (this.width - dialogWidth()) / 2;
 	}
 
+	/** The space between a card's edge and what it holds. */
+	private static final int CARD_PADDING = 10;
+	private static final int CARD_FILL = 0x96000000;
+	private static final int CARD_DIVIDER = 0x32FFFFFF;
+	private static final int CARD_SUBTITLE_Y = 12;
+	private static final int CARD_BUTTON_GAP = 12;
+	/** What a list inside a card leaves free at its right for its scrollbar; its window is that much narrower too, so its left edge stays. */
+	protected static final int CARD_SCROLLBAR = 12;
+	/** The one accent a card uses, for a fact or a sentence the player must not miss. */
+	protected static final int CARD_ACCENT = ListChrome.ACCENT_ATTENTION;
+	private int cardTop;
+	private int cardBottom;
+
+	/** How wide text in a scrolling part of a card can be. */
+	protected final int cardScrollWidth() {
+		return dialogWidth() - CARD_SCROLLBAR;
+	}
+
+	/** Whether the dialog is a dark card: a left-aligned header over a thin line, left-aligned text, and buttons as wide as the text. */
+	protected boolean card() {
+		return false;
+	}
+
+	/** The height of a card's header, from its title to the line under it. */
+	protected static int cardHeaderHeight(boolean subtitle) {
+		return (subtitle ? CARD_SUBTITLE_Y : 0) + LINE_HEIGHT + 6;
+	}
+
+	/** The card and the line under its header; a card screen calls it from {@link #versionedRenderBehind}. */
+	protected final void drawCard(VersionedMatrices matrices, boolean subtitle) {
+		int left = dialogLeft();
+		int right = left + dialogWidth();
+		matrices.fill(left - CARD_PADDING, cardTop, right + CARD_PADDING, cardBottom, CARD_FILL);
+		int line = cardTop + CARD_PADDING + cardHeaderHeight(subtitle) - 1;
+		matrices.fill(left, line, right, line + 1, CARD_DIVIDER);
+	}
+
+	/**
+	 * A card's header: the bold title, a gray subtitle and a gray note at the right. {@code reserve} is the width of a
+	 * control at the right of the title row; the note then sits on the subtitle row.
+	 */
+	protected final void drawCardHeader(VersionedMatrices matrices, String title, String subtitle, String note, int reserve) {
+		int left = dialogLeft();
+		int width = dialogWidth();
+		int top = cardTop + CARD_PADDING;
+		int noteWidth = note.isEmpty() ? 0 : this.font.width(note) + GAP_TEXT;
+		boolean noteBelow = reserve > 0;
+		int titleRoom = Math.max(1, width - (noteBelow ? reserve + GAP_TEXT : noteWidth));
+		Component bold = VersionedText.literal(title).withStyle(ChatFormatting.BOLD);
+		if (this.font.width(bold) > titleRoom) {
+			// Bold letters are a pixel wider each, so the cut leaves room for them.
+			String cut = truncateToWidth(this.font, title, Math.max(1, titleRoom - titleRoom / 6));
+			bold = VersionedText.literal(cut).withStyle(ChatFormatting.BOLD);
+		}
+		drawTextWithShadow(matrices, this.font, bold, left, top, TextColors.WHITE);
+		if (!note.isEmpty()) {
+			drawTextWithShadow(matrices, this.font, VersionedText.literal(note).withStyle(ChatFormatting.GRAY),
+					left + width - noteWidth + GAP_TEXT, top + (noteBelow ? CARD_SUBTITLE_Y : 0), TextColors.WHITE);
+		}
+		if (subtitle.isEmpty()) return;
+		String shown = truncateToWidth(this.font, subtitle, Math.max(1, width - (noteBelow ? noteWidth : 0)));
+		drawTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY), left, top + CARD_SUBTITLE_Y, TextColors.WHITE);
+	}
+
+	/** The space between two texts on one card row. */
+	protected static final int GAP_TEXT = 8;
+
+	protected static MutableComponent accented(MutableComponent text) {
+		return text.withStyle(style -> style.withColor(TextColor.fromRgb(CARD_ACCENT & 0xFFFFFF)));
+	}
+
+	/** Wrapped lines in the card's accent color. */
+	protected static List<MutableComponent> accentParagraph(Font font, String text, int maxWidth) {
+		List<MutableComponent> lines = new ArrayList<>();
+		for (MutableComponent line : wrapParagraph(font, text, maxWidth)) lines.add(accented(line));
+		return lines;
+	}
+
+	/** How much height a dialog's own parts can share on this screen, before its body has to scroll. */
+	protected final int dialogRoom() {
+		return this.height - DIALOG_TOP - (card() ? DIALOG_TOP : DIALOG_BOTTOM);
+	}
+
+	/** Everything a dialog takes besides its header content and body: the gaps and the stack and buttons under them. */
+	protected final int dialogFrameHeight(int stackHeight, ActionRow... rows) {
+		return LINE_HEIGHT + buttonGap() + stackHeight + (stackHeight > 0 ? ActionAreaLayout.GAP : 0) + actionAreaHeight(rows);
+	}
+
+	private int buttonGap() {
+		return card() ? CARD_BUTTON_GAP : DIALOG_BUTTON_GAP;
+	}
+
 	/** Where a laid-out dialog draws its title, the body window, the stack under it and the action rows. */
 	protected record Dialog(int titleTop, int bodyTop, int bodyBottom, int stackTop, int actionsTop) {}
 
@@ -520,18 +614,25 @@ public class VersionedScreen extends Screen {
 	 * footer line, and only the body scrolls.
 	 */
 	protected final Dialog layoutDialog(int titleHeight, int bodyHeight, int stackHeight, ActionRow... rows) {
+		Dialog dialog = placeDialog(titleHeight, bodyHeight, stackHeight, rows);
+		cardTop = dialog.titleTop() - CARD_PADDING;
+		cardBottom = dialog.actionsTop() + actionAreaHeight(rows) + CARD_PADDING;
+		return dialog;
+	}
+
+	private Dialog placeDialog(int titleHeight, int bodyHeight, int stackHeight, ActionRow... rows) {
 		int header = titleHeight > 0 ? titleHeight + LINE_HEIGHT : 0;
 		int stackGap = stackHeight > 0 ? ActionAreaLayout.GAP : 0;
 		int actions = stackHeight + stackGap + actionAreaHeight(rows);
-		int block = header + bodyHeight + DIALOG_BUTTON_GAP + actions;
+		int block = header + bodyHeight + buttonGap() + actions;
 		int top = (this.height - block) / 2;
 		if (top >= DIALOG_TOP) {
 			int bodyBottom = top + header + bodyHeight;
-			int stackTop = bodyBottom + DIALOG_BUTTON_GAP;
+			int stackTop = bodyBottom + buttonGap();
 			return new Dialog(top, top + header, bodyBottom, stackTop, stackTop + stackHeight + stackGap);
 		}
-		int stackTop = this.height - DIALOG_BOTTOM - actions;
-		int bodyBottom = Math.max(DIALOG_TOP + header + LINE_HEIGHT, stackTop - DIALOG_BUTTON_GAP);
+		int stackTop = this.height - (card() ? DIALOG_TOP : DIALOG_BOTTOM) - actions;
+		int bodyBottom = Math.max(DIALOG_TOP + header + LINE_HEIGHT, stackTop - buttonGap());
 		return new Dialog(DIALOG_TOP, DIALOG_TOP + header, bodyBottom, stackTop, stackTop + stackHeight + stackGap);
 	}
 
@@ -544,11 +645,11 @@ public class VersionedScreen extends Screen {
 
 	/** Checkboxes sit on the button rail, so their boxes line up with the left edge of the buttons under them. */
 	protected final int checkboxLeft() {
-		return panelLeft(ActionAreaLayout.RAIL);
+		return card() ? dialogLeft() : panelLeft(ActionAreaLayout.RAIL);
 	}
 
 	protected final int checkboxWidth() {
-		return panelWidth(ActionAreaLayout.RAIL);
+		return card() ? dialogWidth() : panelWidth(ActionAreaLayout.RAIL);
 	}
 
 	/** Adds the checkboxes under each other on the rail's left edge. */
@@ -572,7 +673,7 @@ public class VersionedScreen extends Screen {
 		int bodyHeight = body.size() * LINE_HEIGHT;
 		if (notes.isEmpty()) {
 			Dialog dialog = layoutDialog(titleHeight, bodyHeight, stackHeight, rows);
-			addScrollBodyAt(width, dialog.bodyTop(), dialog.bodyBottom(), body, true);
+			addOwnLines(width, dialog.bodyTop(), dialog.bodyBottom(), body);
 			return dialog;
 		}
 		int notesHeight = Math.min(notes.size() * LINE_HEIGHT, Math.max(bodyHeight, NOTES_MIN_LINES * LINE_HEIGHT));
@@ -582,9 +683,26 @@ public class VersionedScreen extends Screen {
 		// Our box ends at its last line, so the notes start exactly one gap under it and take the rest.
 		int bodyWindow = Math.min(bodyHeight, Math.max(0, room - notesRoom) / LINE_HEIGHT * LINE_HEIGHT);
 		int notesTop = dialog.bodyTop() + bodyWindow + NOTES_GAP;
-		addScrollBodyAt(width, dialog.bodyTop(), dialog.bodyTop() + bodyWindow, body, true);
-		addScrollBodyAt(width, notesTop, Math.min(dialog.bodyBottom(), notesTop + notesHeight), notes, false);
+		addOwnLines(width, dialog.bodyTop(), dialog.bodyTop() + bodyWindow, body);
+		int notesBottom = Math.min(dialog.bodyBottom(), notesTop + notesHeight);
+		if (card()) {
+			addScrollBodyAt(this.width - CARD_SCROLLBAR, width - CARD_SCROLLBAR, notesTop, notesBottom, notes, false)
+					.textColumn(dialogLeft(), cardScrollWidth());
+		} else {
+			addScrollBodyAt(width, notesTop, notesBottom, notes, false);
+		}
 		return dialog;
+	}
+
+	private void addOwnLines(int width, int top, int bottom, List<? extends Component> lines) {
+		if (card()) addCardLines(0, top, bottom, lines);
+		else addScrollBodyAt(width, top, bottom, lines, true);
+	}
+
+	/** Left-aligned card lines, {@code indent} pixels in from both sides. */
+	protected final void addCardLines(int indent, int top, int bottom, List<? extends Component> lines) {
+		int room = dialogWidth() - 2 * indent;
+		addScrollBodyAt(room, top, bottom, lines, false).textColumn(dialogLeft() + indent, room);
 	}
 
 	/** The dialog body: centered lines in the dialog column, scrolling only when the window is shorter than the text. */
@@ -621,10 +739,11 @@ public class VersionedScreen extends Screen {
 			geometryRows.add(new ActionAreaLayout.Row(row.kind(), geometryActions));
 		}
 
-		int left = panelLeft(ActionAreaLayout.RAIL);
-		int width = panelWidth(ActionAreaLayout.RAIL);
+		int left = checkboxLeft();
+		int width = checkboxWidth();
+		int rail = card() ? DIALOG_WIDTH : ActionAreaLayout.RAIL;
 		ActionAreaLayout.Layout layout = fromTop
-				? ActionAreaLayout.fromTop(left, anchorY, width, ActionAreaLayout.GAP, geometryRows)
+				? ActionAreaLayout.fromTop(left, anchorY, width, rail, ActionAreaLayout.GAP, geometryRows)
 				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, ActionAreaLayout.GAP, geometryRows);
 		return new ActionArea(layout, definitions);
 	}
@@ -756,11 +875,15 @@ public class VersionedScreen extends Screen {
 	}
 
 	private TextScrollWidget addScrollBodyAt(int width, int topY, int bottomY, List<? extends Component> lines, boolean center) {
+		return addScrollBodyAt(this.width, width, topY, bottomY, lines, center);
+	}
+
+	private TextScrollWidget addScrollBodyAt(int windowWidth, int width, int topY, int bottomY, List<? extends Component> lines, boolean center) {
 		// The window shrinks to a whole number of rows: a bottom between the line-grid points would cut the last
 		// visible row mid-glyph, which reads as overlapping lines once the body overflows and starts scrolling.
 		int window = Math.max(0, bottomY - topY);
 		bottomY = topY + window / LINE_HEIGHT * LINE_HEIGHT;
-		TextScrollWidget body = new TextScrollWidget(this.minecraft, this.width, this.height, width, topY, bottomY, lines, center);
+		TextScrollWidget body = new TextScrollWidget(this.minecraft, windowWidth, this.height, width, topY, bottomY, lines, center);
 		this.addRenderableWidget(body);
 		return body;
 	}
@@ -781,9 +904,12 @@ public class VersionedScreen extends Screen {
 		return y;
 	}
 
-	/** A gated button's label while the read countdown runs: the label plus the seconds left, on every gate. */
-	protected static Component countdownLabel(Component label, int seconds) {
-		return label.copy().append(" (" + seconds + "s)");
+	/** A gated button's label while its countdown runs, in the longest form that fits; two digits are measured so the form never changes midway. */
+	protected static Component countdownLabel(Font font, Component label, int seconds, int buttonWidth) {
+		int room = buttonWidth - 4;
+		if (font.width(label.copy().append(" (00s)")) <= room) return label.copy().append(" (" + seconds + "s)");
+		if (font.width(label.copy().append(" 00s")) <= room) return label.copy().append(" " + seconds + "s");
+		return VersionedText.literal(seconds + "s");
 	}
 
 	public static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {

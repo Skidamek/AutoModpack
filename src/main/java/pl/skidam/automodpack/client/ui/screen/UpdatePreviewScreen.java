@@ -16,7 +16,6 @@ import net.minecraft.network.chat.MutableComponent;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.ChangeSummary;
 import pl.skidam.automodpack.client.ui.MarkdownText;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
@@ -55,7 +54,6 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private final boolean trustedOnOpen;
 	private final int unverifiedPlanJarCount;
 	private boolean finished;
-	private int titleTop;
 	private int historyWidth;
 	private CheckboxWidget launchWritesCheckbox;
 	private CheckboxWidget localModsCheckbox;
@@ -108,18 +106,17 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			stack.add(launchWritesCheckbox);
 		}
 		int stackHeight = checkboxStackHeight(stack);
-		int headerLines = origin.isBlank() ? 2 : 3;
-		List<MutableComponent> notes = MarkdownText.lines(this.font, preview.latestPatchNotes(), bodyWidth, true);
-		Dialog dialog = addDialogWithNotes(headerLines * LINE_HEIGHT, bodyWidth, body, notes, stackHeight, rowArray);
-		this.titleTop = dialog.titleTop();
+		List<MutableComponent> notes = MarkdownText
+				.lines(this.font, preview.latestPatchNotes(), cardScrollWidth(), true);
+		Dialog dialog = addDialogWithNotes(cardHeaderHeight(true), bodyWidth, body, notes, stackHeight, rowArray);
 		historyWidth = 0;
 		if (Changelogs.hasNotes(preview.journal())) {
 			Component historyText = VersionedText.text("automodpack.management.history");
 			historyWidth = Math.max(54, this.font.width(historyText) + 14);
 			this.addRenderableWidget(
 					ListControlButton.label(
-							this.font, bodyLeft + bodyWidth - historyWidth, titleTop - 4, historyWidth, 16, historyText,
-							button -> openHistory()));
+							this.font, bodyLeft + bodyWidth - historyWidth, dialog.titleTop() - 5, historyWidth, 16,
+							historyText, button -> openHistory()));
 		}
 		addCheckboxStack(stack, dialog.stackTop());
 		List<AbstractWidget> buttons = this.addActionAreaAt(dialog.actionsTop(), rowArray);
@@ -164,23 +161,16 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		List<MutableComponent> lines = new ArrayList<>();
 		String versionSwitch = PackConfirmCopy.versionSwitch(VersionSwitchNotice.of(preview.restartReasons()), target);
 		if (!versionSwitch.isEmpty()) {
-			lines.addAll(wrapParagraph(this.font, versionSwitch, wrapWidth, ChatFormatting.YELLOW));
+			lines.addAll(accentParagraph(this.font, versionSwitch, wrapWidth));
 			lines.add(blankLine());
 		}
 		if (mode == UpdatePreview.Mode.ROLLBACK) {
-			lines.addAll(
-					wrapParagraph(
-							this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth,
-							ChatFormatting.YELLOW));
+			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth));
 			lines.add(blankLine());
 		}
 		UpdatePreview.GroupConsequences groups = preview.groupConsequences();
 		if (!groups.staleGroups().isEmpty()) {
 			lines.add(VersionedText.text("automodpack.update.staleSelection").withStyle(ChatFormatting.RED));
-		} else if (mode == UpdatePreview.Mode.UPDATE && (target == null || target.manifest().hasChoosableGroups())) {
-			lines.add(
-					UiFormat.plural(groups.resolvedGroups().size(), "automodpack.update.groupsSelected")
-							.withStyle(ChatFormatting.GREEN));
 		}
 		if (!groups.newGroups().isEmpty()) {
 			String names = groups.newGroups()
@@ -189,8 +179,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 					.collect(Collectors.joining(", "));
 			lines.addAll(
 					wrapParagraph(
-							this.font, UiFormat.plural(groups.newGroups().size(), "automodpack.update.newGroups", names)
-									.getString(),
+							this.font,
+							VersionedText.str(
+									UiFormat.pluralKey(groups.newGroups().size(), "automodpack.update.newGroups"),
+									names),
 							wrapWidth, ChatFormatting.WHITE));
 		}
 		if (!preview.conflicts().isEmpty()) {
@@ -200,27 +192,24 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		}
 		if (unverifiedPlanJarCount > 0) {
 			lines.addAll(
-					wrapParagraph(
+					accentParagraph(
 							this.font,
 							UiFormat.plural(unverifiedPlanJarCount, "automodpack.update.unverifiedTrusted").getString(),
-							wrapWidth, ChatFormatting.YELLOW));
+							wrapWidth));
 		}
 		ChangeSet.Summary summary = changes.summary();
-		lines.addAll(
-				ChangeSummary.diffLines(
-						summary.addedFiles(), summary.modifiedFiles(), summary.removedFiles(), summary.preservedFiles(),
-						summary.unsafeFiles()));
-		long changedContentBytes = preview.addedBytes() + preview.changedBytes();
-		long downloadBytes = preview.uncachedAcquisitionBytes();
-		if (mode == UpdatePreview.Mode.UPDATE
-				&& (summary.addedFiles() > 0 || summary.modifiedFiles() > 0 || downloadBytes > 0)) {
+		List<MutableComponent> unsafe = ChangeSummary.counts(0, 0, 0, summary.unsafeFiles(), true);
+		if (unsafe.isEmpty() || summary.addedFiles() + summary.modifiedFiles() + summary.removedFiles() > 0) {
 			lines.add(
-					(downloadBytes > 0
-							? VersionedText.text(
-									"automodpack.browser.downloadSummary", UiFormat.formatSize(downloadBytes),
-									UiFormat.formatSize(changedContentBytes))
-							: VersionedText.text(
-									"automodpack.browser.changedSummary", UiFormat.formatSize(changedContentBytes)))
+					ChangeSummary.diffLine(
+							this.font, wrapWidth, summary.addedFiles(), summary.modifiedFiles(),
+							summary.removedFiles()));
+		}
+		// On its own line, because the counts above are cut when they do not fit.
+		lines.addAll(unsafe);
+		if (summary.preservedFiles() > 0) {
+			lines.add(
+					VersionedText.text("automodpack.summary.kind.kept", summary.preservedFiles())
 							.withStyle(ChatFormatting.GRAY));
 		}
 		// A pending manual switch already says what to do; restarting alone would not load the pack.
@@ -229,11 +218,9 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			lines.add(switch (preview.restartDemand()) {
 				case REQUIRED -> VersionedText.text(
 						mayLoadLive(preview) ? "automodpack.summary.restartMaybe"
-								: "automodpack.summary.restartRequired")
-						.withStyle(ChatFormatting.YELLOW);
-				case OFFERED ->
-					VersionedText.text("automodpack.summary.restartOffered").withStyle(ChatFormatting.YELLOW);
-				case NONE -> VersionedText.text("automodpack.summary.noRestart").withStyle(ChatFormatting.GREEN);
+								: "automodpack.summary.restartRequired");
+				case OFFERED -> VersionedText.text("automodpack.summary.restartOffered");
+				case NONE -> VersionedText.text("automodpack.summary.noRestart").withStyle(ChatFormatting.GRAY);
 			});
 		}
 		// The notes themselves go in their own scroll box under this label (see init).
@@ -296,33 +283,25 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	}
 
 	@Override
-	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		String title = VersionedText.str(modpackName.isBlank() ? titleKey(mode) : namedTitleKey(mode), modpackName);
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, title, titleWidth())).withStyle(ChatFormatting.BOLD),
-				this.width / 2, titleTop, TextColors.WHITE);
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, VersionedText.str(reviewKey(mode)), dialogWidth()))
-						.withStyle(ChatFormatting.GRAY),
-				this.width / 2, titleTop + LINE_HEIGHT, TextColors.WHITE);
-		if (!origin.isBlank()) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText
-							.literal(
-									truncateToWidth(
-											this.font, VersionedText.str("automodpack.packDetails.server", origin),
-											dialogWidth()))
-							.withStyle(ChatFormatting.GRAY),
-					this.width / 2, titleTop + 2 * LINE_HEIGHT, TextColors.WHITE);
-		}
+	protected boolean card() {
+		return true;
 	}
 
-	/** The title stays centered, so a History button on its row takes its width from both sides. */
-	private int titleWidth() {
-		return Math.max(1, dialogWidth() - (historyWidth > 0 ? 2 * (historyWidth + ActionAreaLayout.SEAM) : 0));
+	@Override
+	protected void versionedRenderBehind(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		drawCard(matrices, true);
+	}
+
+	@Override
+	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		String subtitle = origin.isBlank() ? VersionedText.str(reviewKey(mode)) : PackConfirmCopy.displayOrigin(origin);
+		drawCardHeader(matrices, title(mode, modpackName), subtitle, downloadSize(), historyWidth);
+	}
+
+	private String downloadSize() {
+		if (mode != UpdatePreview.Mode.UPDATE || preview.uncachedAcquisitionBytes() <= 0) return "";
+		return VersionedText
+				.str("automodpack.browser.downloadCost", UiFormat.formatSize(preview.uncachedAcquisitionBytes()));
 	}
 
 	private record ModeText(String title, String namedTitle, String review, String action) {}
@@ -354,8 +333,9 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		return text(mode).title();
 	}
 
-	private static String namedTitleKey(UpdatePreview.Mode mode) {
-		return text(mode).namedTitle();
+	static String title(UpdatePreview.Mode mode, String modpackName) {
+		return modpackName.isBlank() ? VersionedText.str(titleKey(mode))
+				: VersionedText.str(text(mode).namedTitle(), modpackName);
 	}
 
 	static String reviewKey(UpdatePreview.Mode mode) {

@@ -98,8 +98,8 @@ final class ServerPublishScreen extends VersionedScreen {
 		}
 		// The empty line is where the busy status draws itself.
 		if (preview == null) return List.of(blankLine());
-		List<MutableComponent> lines = new ArrayList<>(
-				ChangeSummary.diffLines(preview.added, preview.modified, preview.removed, 0, 0));
+		List<MutableComponent> lines = new ArrayList<>();
+		lines.add(ChangeSummary.diffLine(this.font, dialogWidth(), preview.added, preview.modified, preview.removed));
 		if (preview.refusal != null) {
 			lines.add(blankLine());
 			lines.addAll(wrapParagraph(this.font, preview.refusal, dialogWidth(), ChatFormatting.RED));

@@ -75,7 +75,8 @@ final class PackConfirmCopy {
 		return 0;
 	}
 
-	static String includedGroups(SelectedModpackTarget target) {
+	/** "3 of 5" optional groups, or "" when the pack has none. */
+	static String selectedGroups(SelectedModpackTarget target) {
 		GroupManifest manifest = target.manifest();
 		long choosable = manifest.groups().values().stream().filter(g -> g.selection().choosable()).count();
 		if (choosable == 0) return "";
@@ -84,7 +85,7 @@ final class PackConfirmCopy {
 				.stream()
 				.filter(id -> manifest.groups().containsKey(id) && manifest.groups().get(id).selection().choosable())
 				.count();
-		return VersionedText.str("automodpack.firstConnect.groupsSummary", selectedOptional, choosable);
+		return VersionedText.str("automodpack.confirm.groups.selected", selectedOptional, choosable);
 	}
 
 	static String requestedUnavailableGroups(SelectedModpackTarget target) {
@@ -120,8 +121,12 @@ final class PackConfirmCopy {
 		return VersionedText.text("automodpack.confirm.customize");
 	}
 
-	static String unverifiedCount(int unverified, int jars) {
-		return UiFormat.plural(unverified, "automodpack.confirm.unverifiedCount", jars).getString();
+	static String unlistedNotice(int unlisted) {
+		return VersionedText.str(UiFormat.pluralKey(unlisted, "automodpack.confirm.unlisted"), unlisted);
+	}
+
+	static int selectedFileCount(SelectedModpackTarget target) {
+		return target.flatTarget().list == null ? 0 : target.flatTarget().list.size();
 	}
 
 	static int selectedJarCount(SelectedModpackTarget target) {

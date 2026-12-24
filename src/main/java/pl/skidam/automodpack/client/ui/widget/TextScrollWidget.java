@@ -17,12 +17,20 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 /** One ObjectSelectionList of already-wrapped text lines for a pinned-title / pinned-footer dialog body. */
 public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> {
 	private final boolean center;
+	private int textLeft = -1;
+	private int textRoom;
 
 	public TextScrollWidget(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
 			List<? extends Component> lines, boolean center) {
 		super(client, width, height, 0, top, bottom, contentWidth, VersionedScreen.LINE_HEIGHT);
 		this.center = center;
 		for (Component line : Objects.requireNonNull(lines, "lines")) this.addEntry(new Entry(mutableLine(line)));
+	}
+
+	/** Draws every line from {@code left} on, {@code room} wide, wherever this version puts a row's edge. */
+	public void textColumn(int left, int room) {
+		this.textLeft = left;
+		this.textRoom = room;
 	}
 
 	@Override
@@ -78,13 +86,14 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 						matrices, minecraft.font, line, TextScrollWidget.this.width / 2, y, TextColors.WHITE);
 				return;
 			}
-			int maxWidth = Math.max(1, width - 4);
+			int maxWidth = Math.max(1, textLeft < 0 ? width - 4 : textRoom);
 			MutableComponent drawn = line;
 			if (minecraft.font.width(line) > maxWidth) {
 				drawn = VersionedText
 						.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), maxWidth));
 			}
-			VersionedScreen.drawTextWithShadow(matrices, minecraft.font, drawn, x + 2, y, TextColors.WHITE);
+			VersionedScreen.drawTextWithShadow(
+					matrices, minecraft.font, drawn, textLeft < 0 ? x + 2 : textLeft, y, TextColors.WHITE);
 		}
 	}
 }

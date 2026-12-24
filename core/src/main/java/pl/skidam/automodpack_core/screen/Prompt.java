@@ -29,7 +29,7 @@ public record Prompt(
 		boolean holdsLogin,
 		int enabledAfterSeconds,
 		String closeAnswer,
-		String copyText,
+		Line copyText,
 		boolean fullWidth,
 		Set<String> parentAnswers,
 		ReturnTarget returnTarget) {
@@ -201,11 +201,11 @@ public record Prompt(
 		}
 	}
 
-	/** A text field gate; the adapter checks it before accepting the primary answer. */
-	public record Field(Line label, Line helpHint, Line expected, Match match, Text failure) {
+	/** A text field gate; the adapter checks it before accepting the primary answer. The empty field shows {@code placeholder}. */
+	public record Field(Line label, Line placeholder, Line expected, Match match, Text failure) {
 		public Field {
 			Objects.requireNonNull(label, "label");
-			Objects.requireNonNull(helpHint, "help hint");
+			Objects.requireNonNull(placeholder, "placeholder");
 			Objects.requireNonNull(expected, "expected");
 			Objects.requireNonNull(match, "match");
 			Objects.requireNonNull(failure, "failure");
@@ -223,9 +223,10 @@ public record Prompt(
 		for (ActionRow row : rows) {
 			for (Action action : row.actions()) collect(action.label(), texts);
 		}
+		if (copyText != null) collect(copyText, texts);
 		if (field != null) {
 			collect(field.label(), texts);
-			collect(field.helpHint(), texts);
+			collect(field.placeholder(), texts);
 			collect(field.expected(), texts);
 			collect(field.failure(), texts);
 		}

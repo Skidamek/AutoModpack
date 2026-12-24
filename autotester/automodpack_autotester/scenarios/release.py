@@ -149,7 +149,7 @@ def unverified_countdown(case: TestCase) -> None:
         fp = wait_for_tls_fingerprint(case)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
 
-    with case.step("verify download button starts locked and unlocks after countdown"):
+    with case.step("verify install button starts locked and unlocks after countdown"):
         bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
         bridge.wait_screen("PackConfirmScreen", timeout=60.0)
         bridge.assert_layout_clean()
@@ -158,22 +158,22 @@ def unverified_countdown(case: TestCase) -> None:
             bridge.screenshot("pack_confirm_unverified")
         t0 = time.monotonic()
         g = bridge.gui()
-        download_btns = [
+        install_btns = [
             b for b in (g.get("buttons") or ())
             if "automodpack.firstConnect.download" in ({b.get("key")} | set(b.get("keys") or ()))
-            or str(b.get("text", "")).lower().startswith("download")
+            or str(b.get("text", "")).lower().startswith("install")
         ]
-        assert download_btns, f"Expected Download button on PackConfirmScreen; buttons={g.get('buttons')}"
-        assert download_btns[0].get("enabled") is False, "Download button must start locked while countdown runs"
+        assert install_btns, f"Expected Install button on PackConfirmScreen; buttons={g.get('buttons')}"
+        assert install_btns[0].get("enabled") is False, "Install button must start locked while countdown runs"
         bridge.wait_until(
             lambda s: any(
                 ("automodpack.firstConnect.download" in ({b.get("key")} | set(b.get("keys") or ()))
-                 or str(b.get("text", "")).lower().startswith("download"))
+                 or str(b.get("text", "")).lower().startswith("install"))
                 and b.get("enabled")
                 for b in (s.get("buttons") or ())
             ),
             timeout=20.0,
-            desc="download button unlock after countdown",
+            desc="install button unlock after countdown",
         )
         elapsed = time.monotonic() - t0
         assert elapsed >= 7.0, f"Countdown unlocked too quickly ({elapsed:.1f}s)"

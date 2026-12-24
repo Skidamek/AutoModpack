@@ -4,6 +4,8 @@ Drop AutoModpack into your server's `mods` folder and your friends' `mods` folde
 
 No custom launcher. No extra port to open. No pack hosting account. Just Minecraft.
 
+This page describes AutoModpack v5.
+
 <p align="center">
     <img src="https://raw.githubusercontent.com/Skidamek/AutoModpack/main/.github/assets/first-join.gif" alt="AutoModpack first-join flow: verify server certificate, review modpack, download, and restart" width="760">
 </p>
@@ -42,20 +44,23 @@ Zero config gets you running in two minutes, and when you want to get fancy, you
 1. Download AutoModpack from [Modrinth](https://modrinth.com/mod/automodpack), [CurseForge](https://www.curseforge.com/minecraft/mc-mods/automodpack), or [GitHub Releases](https://github.com/Skidamek/AutoModpack/releases).
 2. Drop the jar into `mods/` on your server and your client. (Just in case, backup first or use a fresh launcher instance.)
 3. Start the server. It generates the pack automatically.
-4. Join from your client. On first join, AutoModpack asks to verify the server's certificate fingerprint (look for `fingerprint` in logs or run `/amp host fingerprint` on the server to get it), then shows the pack to download. Restart once, and play.
+4. Run `/automodpack invite <your-server-address>` on the server and share the address it prints. Players who use it never see the verification screen.
+5. They add it as the server address, join, and press **Install**. Restart once, and play.
 
-Everything beyond the defaults (removing the fingerprint prompt, custom files, optional groups, proxies, static hosting) is in the [documentation](https://moddedmc.wiki/en/project/automodpack/docs).
+Want it even easier for your friends? `/automodpack host bootstrap pin <your-server-address>` makes [starter packs](https://moddedmc.wiki/en/project/automodpack/latest/docs/hosting#bootstrap-files) they import into their launcher, with AutoModpack included. Put the address in quotes if it has a port.
+
+Everything beyond the defaults (custom files, optional groups, proxies, static hosting) is in the [documentation](https://moddedmc.wiki/en/project/automodpack/docs).
 
 ## Is it safe?
 
 Letting a server send you mods should make you suspicious. AutoModpack pushes security as far as a Minecraft mod possibly can:
 
-- Connections are encrypted and the server's certificate is verified on first join, so an impostor server gets caught. Verification can be manual, pinned in the server address, backed by DNSSEC or a CA certificate, or pre-seeded with an admin-supplied bootstrap file.
+- Connections are encrypted and the server's certificate is verified on first join, so AutoModpack notices when someone else answers on your address. Verification can be manual, pinned in the server address, backed by DNSSEC or a CA certificate, or pre-seeded with an admin-supplied bootstrap file.
 - Your modpack is only downloadable by people who can join your server in the first place, so whitelists and bans are respected by the modpack host.
 - Every file is hash-checked before it touches your game.
-- Any mod jar that is not listed on Modrinth or CurseForge is blocked during startup updates and called out in red in-game with a file list and a 10-second pause before you can accept it.
+- Any mod jar that is not listed on Modrinth or CurseForge waits for the player's approval. The game lists those files and unlocks the button after 10 seconds.
 
-Still, be realistic: mods are code running on your PC. AutoModpack proves you are talking to the real server, not that the server owner is trustworthy or unhacked. **Only use it on servers you trust.** For real isolation, run Minecraft inside a sandboxed launcher like [Pandora](https://pandora.moulberry.com/), the [Modrinth App](https://modrinth.com/app), or a Flatpak launcher on Linux. Full details in [Security](https://moddedmc.wiki/en/project/automodpack/latest/docs/security).
+Still, be realistic: mods are code running on your PC. AutoModpack checks which server you download from. It cannot check whether the owner is trustworthy or was hacked. **Only use it on servers you trust.** For real isolation, run Minecraft inside a sandboxed launcher like [Pandora](https://pandora.moulberry.com/), the [Modrinth App](https://modrinth.com/app), or a Flatpak launcher on Linux. Full details in [Security](https://moddedmc.wiki/en/project/automodpack/latest/docs/security).
 
 ## Community & support
 

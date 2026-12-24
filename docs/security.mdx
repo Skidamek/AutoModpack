@@ -8,9 +8,9 @@ This proves where the pack comes from. Whether the pack is safe is up to its own
 
 ## On the verification screen
 
-**Server verification** appears the first time you join a server that nothing vouches for yet. That is normal for a new server and does not mean it is fake. Server owners can use any setup below so players never see it.
+**Server verification** appears the first time you join a server that nothing vouches for yet. That is normal for a new server and does not mean anything is wrong. Server owners can use any setup below so players never see it.
 
-- **Verify**: ask the owner for the full fingerprint (`/automodpack host fingerprint`), paste it into **Full fingerprint**, and press **Verify**. Get it from a place you trust, like the server's Discord. A fingerprint grants no access, so it is safe to share.
+- **Verify**: get the full fingerprint from the server operator (`/automodpack host fingerprint`), paste it, and press **Verify**. A [pinned address](#pinned-address) works too. Get it from a place you trust, like the server's Discord. Neither grants access, so both are safe to share.
 - **Skip**: asks you to type `I accept the risk` after 10 seconds and trusts whatever answered without checking it.
 
 Both choices save a pin for that address across all your instances, so the screen does not return. To remove it, select the server in the multiplayer menu, press **Edit**, and press **Server pin (click twice)** twice.
@@ -95,13 +95,13 @@ Server owners: back up `automodpack/credentials/signing-key`. Losing it gives yo
 
 When your game has no Server fingerprint for the address, as with a server on AutoModpack rc.8 or older, its certificate pin is the only check. When that pin does not match, AutoModpack shows **Certificate mismatch** with both fingerprints and downloads nothing. Either the certificate changed (a renewal, a new host, a new proxy) or someone else answers on that address, and only the owner can tell you which, so ask through a channel you trust. If the change is real, use the owner's new pinned address, or remove the old pin as described [above](#on-the-verification-screen) and check again.
 
-When an installed pack is offered from a different address, **New server address** asks first. Press **Refuse** unless you expected the move, because a fake server looks the same. **Allow** remembers the address for this pack, and the identity check still runs on every connection.
+When an installed pack is offered from a different address, **New server address** asks first. Press **Refuse** unless you expected the move, because someone else could be offering that pack. **Allow** remembers the address for this pack, and the identity check still runs on every connection.
 
 ## Mods not on Modrinth or CurseForge
 
 AutoModpack looks up every mod jar on Modrinth and CurseForge and downloads the ones it finds from there. Those sites scan uploads for malware but can miss some, and configs, scripts, and other files always come from the server unchecked.
 
-A mod found on neither site can be a private mod, an edited mod, or malware. Before installing one, AutoModpack shows a red warning with the list and locks **Download** or **Update** for 10 seconds. The warning also appears when Modrinth or CurseForge cannot be reached, with a line saying so, so try again later if you expected a clean pack.
+A mod found on neither site is usually a custom mod or a small patch, but AutoModpack cannot check that. A bad mod can also be on Modrinth or CurseForge. Before installing mods found on neither, AutoModpack lists them and locks **Install** or **Update** for 10 seconds. The list also appears when Modrinth or CurseForge cannot be reached, with a line saying so, so try again later if you expected a clean pack.
 
 **Trust this modpack from now on** lets later updates of that pack install at game start without the warning. Trust covers only that pack and never skips the server identity checks, and it ends 90 days after the last update this computer installed, or sooner with **Untrust modpack** in [Modpack settings](managing-modpacks#modpack-settings). For extra safety, run the game in the sandbox that Pandora and the Modrinth App offer (see [launchers](compatibility/launchers)).
 

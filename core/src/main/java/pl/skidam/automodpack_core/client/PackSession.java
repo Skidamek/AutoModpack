@@ -1131,8 +1131,8 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		int unverifiedPlanJarCount = updateOrRollback ? apply.planUnverifiedJarCount(preview.plan()) : 0;
 		return PreviewPayload.review(
 				preview, modpackName, apply.joinOrigin(), unverifiedPlanJarCount, plan.target(),
-				apply.unverifiedSelectedJarPaths(), apply.selectedJarSourceCounts(), launchWritesUnverified(),
-				apply.unreachableProviders(), actions, continueAction, cancelAction);
+				apply.unverifiedSelectedJarPaths(), launchWritesUnverified(), apply.unreachableProviders(), actions,
+				continueAction, cancelAction);
 	}
 
 	boolean confirm(ModpackApply.Prepared prepared, String modpackName, Runnable onConfirm, Runnable onCancel)
@@ -1247,10 +1247,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		SelectedModpackTarget target = apply.target();
 		return new ReviewPayload(
 				target, catalogue(target), patchNotes(target), apply.joinOrigin(), apply.unverifiedSelectedJarPaths(),
-				apply.selectedJarSourceCounts(), List.copyOf(firstInstallLocalModPaths),
-				uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(),
-				launchConsent != null ? launchConsent : launchWritesUnverified(), apply.unreachableProviders(),
-				firstInstallVersionSwitch(target), reviewConsent());
+				List.copyOf(firstInstallLocalModPaths), uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached),
+				existingMods.keepExisting(), launchConsent != null ? launchConsent : launchWritesUnverified(),
+				apply.unreachableProviders(), firstInstallVersionSwitch(target), reviewConsent());
 	}
 
 	/**

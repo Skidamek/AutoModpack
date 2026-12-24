@@ -1655,8 +1655,8 @@ class LaunchSyncTest {
 
 	private static PreviewPayload payload(boolean writesUnverifiedJar, boolean launchWritesUnverified) {
 		return new PreviewPayload(
-				null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), null, launchWritesUnverified, Set.of(),
-				null, () -> {}, () -> {});
+				null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), launchWritesUnverified, Set.of(), null,
+				() -> {}, () -> {});
 	}
 
 	private record Harness(ModpackUpdater updater, ReviewConsent actions, ClientStorage storage, String modpackId) {}

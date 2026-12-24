@@ -38,6 +38,7 @@ import pl.skidam.automodpack_core.protocol.HostAdvertisement;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.protocol.netty.ServerHolepunchBridge;
+import pl.skidam.automodpack_core.screen.InstallReason;
 import pl.skidam.automodpack_core.utils.Threads;
 
 public class ConnectS2CPacket {
@@ -278,7 +279,7 @@ public class ConnectS2CPacket {
 				}
 				LOGGER.warn("{} has not installed AutoModpack.", playerName);
 				if (modpackRequired()) {
-					addon.disconnect(VersionedText.literal(ServerConfigStore.current().nagMessage));
+					addon.disconnect(VersionedText.literal(installReason()));
 				}
 				return;
 			}
@@ -296,6 +297,14 @@ public class ConnectS2CPacket {
 					VersionedText.literal(
 							"[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
 		}
+	}
+
+	private static String installReason() {
+		var config = ServerConfigStore.current();
+		Set<String> loaders = ConfigUtils.acceptedLoaders(config);
+		return InstallReason.of(
+				config.nagMessage, Environment.current().mcVersion(),
+				loaders == null ? null : loaders.iterator().next(), config.nagClickableLink);
 	}
 
 	private static Component versionMismatchReason() {

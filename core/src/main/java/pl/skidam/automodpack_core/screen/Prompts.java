@@ -205,7 +205,7 @@ public final class Prompts {
 										Action.copy(Text.of("automodpack.error.copyDetails"))),
 								ActionRow.footer(footer.toArray(Action[]::new))))
 				.closeAnswer(BACK)
-				.copyText(request.diagnosticText())
+				.copyText(new Prompt.Literal(request.diagnosticText()))
 				.fullWidth(true)
 				.parentAnswers(request.retryAction() == null ? Set.of(BACK) : Set.of(BACK, RETRY))
 				.returnTarget(returnTarget(request.returnDestination()))
@@ -284,7 +284,7 @@ public final class Prompts {
 												Text.of("automodpack.learnmore"), SECURITY_DOCS_URL + docsAnchor)),
 								ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK))))
 				.closeAnswer(BACK)
-				.copyText(copy)
+				.copyText(new Prompt.Literal(copy))
 				.parentAnswers(Set.of(BACK))
 				.returnTarget(returnTarget(destination))
 				.build();
@@ -310,30 +310,36 @@ public final class Prompts {
 		String title = serverFingerprint ? "automodpack.validation.server.title" : "automodpack.validation.title";
 		String label = serverFingerprint ? "automodpack.validation.fingerprint.label"
 				: "automodpack.validation.certificate.label";
-		String hint = serverFingerprint ? "automodpack.validation.server.methodHint"
-				: "automodpack.validation.identity.methodHint";
+		Line fieldLabel = Text.of("automodpack.validation.fingerprint.field");
+		// A pinned address carries the Server fingerprint, so only a server that proved one can be checked with it.
+		Line placeholder = serverFingerprint ? new Prompt.Literal(originDisplay + "#amp2=...") : fieldLabel;
 		return base(Kind.VALIDATION, Text.of(title), Tone.NORMAL)
 				.headers(List.of(new Header(new Prompt.Literal(originDisplay), Tone.MUTED, false)))
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.validation.identity.purpose"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.validation.identity.paste"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.validation.identity.notPack"), Tone.NORMAL)))
+								Paragraph.block(Text.of("automodpack.validation.identity.paste"), Tone.NORMAL)))
 				.stack(
 						List.of(
-								Paragraph.line(Text.of(label), Tone.MUTED),
 								Paragraph.line(
-										new Prompt.Literal(NetUtils.shortenFingerprint(expected, 16)), Tone.MUTED)))
-				.fieldHint(List.of(Paragraph.line(Text.of(hint), Tone.MUTED)))
+										new Segments(
+												List.of(
+														Text.of(label),
+														new Prompt.Literal(
+																" " + NetUtils.shortenFingerprint(expected, 16)))),
+										Tone.MUTED)))
+				.fieldHint(List.of(Paragraph.line(Text.of("automodpack.validation.identity.automatic"), Tone.MUTED)))
 				.field(
 						new Field(
-								Text.of("automodpack.validation.fingerprint.field"), Text.of("automodpack.learnmore"),
-								new Prompt.Literal(acceptable), Match.FINGERPRINT,
+								fieldLabel, placeholder, new Prompt.Literal(acceptable), Match.FINGERPRINT,
 								Text.of("automodpack.validation.failed")))
 				.rows(
 						List.of(
 								ActionRow.footer(
 										Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL),
+										Action.openUri(
+												Text.of("automodpack.learnmore"),
+												SECURITY_DOCS_URL + "#make-the-screen-never-appear"),
 										Action.answer(Text.of("automodpack.skip"), Role.OPTIONAL, SKIP),
 										Action.answer(Text.of("automodpack.validation.verify"), Role.PRIMARY, VERIFY))))
 				.holdsLogin(true)
@@ -343,24 +349,19 @@ public final class Prompts {
 				.build();
 	}
 
-	public static Prompt skipVerification() {
+	public static Prompt skipVerification(String origin) {
 		Line phrase = Text.of("automodpack.validation.skip.requiredText");
-		return base(Kind.SKIP, Text.of("automodpack.validation.skip.title"), Tone.CRITICAL)
+		return base(Kind.SKIP, Text.of("automodpack.validation.skip.title"), Tone.NORMAL)
+				.headers(List.of(new Header(new Prompt.Literal(displayOrigin(origin)), Tone.MUTED, false)))
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.validation.skip.warning1"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.validation.skip.warning2"), Tone.DANGER),
-								Paragraph.block(Text.of("automodpack.validation.skip.instruction"), Tone.NORMAL)))
-				.stack(
-						List.of(
-								Paragraph.line(Text.of("automodpack.validation.skip.confirm.text"), Tone.MUTED),
-								Paragraph.line(
-										new Segments(
-												List.of(new Prompt.Literal("\""), phrase, new Prompt.Literal("\""))),
-										Tone.MUTED)))
+								Paragraph.block(Text.of("automodpack.validation.skip.warning2"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.validation.skip.instruction"), Tone.WARNING)))
+				.stack(List.of(Paragraph.line(Text.of("automodpack.validation.skip.confirm.text", phrase), Tone.MUTED)))
 				.field(
 						new Field(
-								phrase, Text.of("automodpack.learnmore"), phrase, Match.PHRASE,
+								phrase, new Prompt.Literal(""), phrase, Match.PHRASE,
 								Text.of("automodpack.validation.skip.failed")))
 				.rows(
 						List.of(
@@ -593,7 +594,7 @@ public final class Prompts {
 		private boolean holdsLogin;
 		private int enabledAfterSeconds;
 		private String closeAnswer;
-		private String copyText;
+		private Line copyText;
 		private boolean fullWidth;
 		private Set<String> parentAnswers = Set.of();
 		private ReturnTarget returnTarget = ReturnTarget.CURRENT;
@@ -649,7 +650,7 @@ public final class Prompts {
 			return this;
 		}
 
-		private Builder copyText(String copyText) {
+		private Builder copyText(Line copyText) {
 			this.copyText = copyText;
 			return this;
 		}

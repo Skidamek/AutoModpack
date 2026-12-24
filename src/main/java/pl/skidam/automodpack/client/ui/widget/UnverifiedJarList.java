@@ -38,13 +38,8 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 	}
 
 	@Override
-	protected boolean panelBackdrop() {
+	protected boolean transparentBackdrop() {
 		return true;
-	}
-
-	@Override
-	protected int panelAccentColor() {
-		return ListChrome.ACCENT_ERROR;
 	}
 
 	@Override

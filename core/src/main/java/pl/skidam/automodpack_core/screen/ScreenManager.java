@@ -112,7 +112,7 @@ public final class ScreenManager {
 	}
 
 	private static void presentSkip(ManualVerify verify, String origin, Runnable validated, Runnable canceled) {
-		instance.show(Prompts.skipVerification()).thenAccept(answer -> {
+		instance.show(Prompts.skipVerification(origin)).thenAccept(answer -> {
 			if (Prompts.CONFIRM_SKIP.equals(answer)) {
 				waiting();
 				validated.run();

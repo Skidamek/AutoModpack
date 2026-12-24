@@ -21,7 +21,6 @@ public record PreviewPayload(
 		int unverifiedPlanJarCount,
 		SelectedModpackTarget target,
 		List<String> unverifiedJarPaths,
-		SourceCounts sourceCounts,
 		boolean launchWritesUnverified,
 		Set<DownloadSource.Provider> unreachableProviders,
 		ReviewConsent actions,
@@ -41,14 +40,13 @@ public record PreviewPayload(
 			int unverifiedPlanJarCount,
 			SelectedModpackTarget target,
 			List<String> unverifiedJarPaths,
-			SourceCounts sourceCounts,
 			boolean launchWritesUnverified,
 			Set<DownloadSource.Provider> unreachableProviders,
 			ReviewConsent actions,
 			Runnable continueAction,
 			Runnable cancelAction) {
 		return new PreviewPayload(
-				preview, modpackName, origin, unverifiedPlanJarCount, target, unverifiedJarPaths, sourceCounts,
+				preview, modpackName, origin, unverifiedPlanJarCount, target, unverifiedJarPaths,
 				launchWritesUnverified, unreachableProviders, actions, continueAction, cancelAction);
 	}
 
@@ -61,7 +59,7 @@ public record PreviewPayload(
 			Runnable continueAction,
 			Runnable cancelAction) {
 		return new PreviewPayload(
-				preview, modpackName, origin, 0, null, List.of(), null, false, Set.of(), actions, continueAction,
+				preview, modpackName, origin, 0, null, List.of(), false, Set.of(), actions, continueAction,
 				cancelAction);
 	}
 }
