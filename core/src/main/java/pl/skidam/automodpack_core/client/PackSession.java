@@ -864,7 +864,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		Outcome outcome = commit(
 				review, null, new ModpackApply.Consent(reviewed && archiveLocalMods, reviewed ? launchConsent : null),
 				reviewed ? Confirmation.ACCEPT_UNVERIFIED : Confirmation.ACCEPT,
-				approved -> commitApproved(approved, UpdateType.SELECT, e -> apply.isCancelled()));
+				approved -> commitApproved(approved, UpdateType.SELECT, this::abortedByPlayer));
 		if (outcome == null) {
 			closeAndRelease(released);
 			return;
@@ -1153,7 +1153,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			} catch (Exception e) {
 				close();
 				if (released != null) ScreenManager.clientThread(released);
-				if (!apply.isCancelled()) showUpdateFailure(e);
+				if (!abortedByPlayer(e)) showUpdateFailure(e);
 			}
 		});
 	}

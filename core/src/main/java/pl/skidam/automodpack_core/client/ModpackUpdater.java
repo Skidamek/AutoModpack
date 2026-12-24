@@ -107,7 +107,7 @@ public class ModpackUpdater extends PackSession {
 			} catch (Exception e) {
 				if (updater != null) updater.close();
 				ScreenManager.clientThread(released);
-				showUpdateFailure(e);
+				if (updater == null || !updater.abortedByPlayer(e)) showUpdateFailure(e);
 			}
 		});
 	}
