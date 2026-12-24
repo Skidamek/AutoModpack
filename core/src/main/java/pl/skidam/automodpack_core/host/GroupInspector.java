@@ -135,7 +135,7 @@ public final class GroupInspector {
 	}
 
 	/** One group's settings, rules and totals. */
-	public static Optional<List<String>> describe(
+	private static Optional<List<String>> describe(
 			ServerConfigJsons.ModpackFields modpack,
 			String groupId,
 			GroupManifest published,

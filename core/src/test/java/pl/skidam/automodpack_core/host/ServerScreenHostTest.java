@@ -178,7 +178,9 @@ class ServerScreenHostTest extends HostHarness {
 
 		ServerScreenJsons.GroupDetail main = ask(Action.GROUP, request -> request.group = "main").group;
 		assertEquals(1, main.files.changes().size());
-		assertFalse(main.lines.isEmpty());
+		assertTrue(main.rules.leavesOutServerMods);
+		assertTrue(main.rules.editable.contains("options.txt"), "the pack's own rules apply to every group");
+		assertFalse(main.undeclared);
 		assertEquals(1, ask(Action.GROUP, request -> {}).group.files.changes().size());
 		assertEquals(Result.CHANGED, ask(Action.GROUP, request -> request.group = "gone").result);
 	}

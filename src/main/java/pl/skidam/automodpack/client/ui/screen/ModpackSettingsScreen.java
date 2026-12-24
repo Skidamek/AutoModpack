@@ -78,11 +78,14 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		String primaryKey = active ? "automodpack.management.update" : "automodpack.management.activate";
 		if (pack.pending()) primaryKey = "automodpack.management.finishInstall";
 		boolean replaces = !active && !pack.pending() && !facts.activePackName().isEmpty();
-		Action primary = new Action(
-				primaryKey, this::primaryAction,
-				replaces ? VersionedText.text("automodpack.stateHistory.restorePackOff", facts.activePackName()) : null,
-				true);
-		Action files = new Action("automodpack.management.packFiles", this::openFiles);
+		Component primaryTooltip = null;
+		if (active) {
+			primaryTooltip = VersionedText.text("automodpack.management.updateTooltip");
+		} else if (replaces) {
+			primaryTooltip = VersionedText.text("automodpack.stateHistory.restorePackOff", facts.activePackName());
+		}
+		Action primary = new Action(primaryKey, this::primaryAction, primaryTooltip, true);
+		Action files = explained("automodpack.management.packFiles", this::openFiles, true);
 		Action remove = new Action(
 				"automodpack.management.remove", this::remove,
 				VersionedText.text("automodpack.management.removeTooltip"), true);
@@ -90,8 +93,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		// for the other. A pack that is not installed yet gets just what it can do.
 		List<List<Action>> rows = pack.pending() ? List.of(List.of(primary, files, remove))
 				: List.of(
-						List.of(primary, trustAction(), new Action(GROUPS_KEY, this::openGroups)),
-						List.of(files, new Action("automodpack.management.history", this::openHistory), remove),
+						List.of(primary, trustAction(), explained(GROUPS_KEY, this::openGroups, true)),
+						List.of(files, explained("automodpack.management.history", this::openHistory, true), remove),
 						activeOnlyActions(active));
 
 		ActionRow[] grid = rows.stream().map(row -> intentRow(row, primary)).toArray(ActionRow[]::new);
@@ -143,7 +146,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 						"automodpack.management.stopSyncing", this::stopSyncing,
 						VersionedText.text("automodpack.management.stopSyncingTooltip"), active);
 		return List.of(
-				new Action("automodpack.management.repair", this::repair, null, active), sync,
+				explained("automodpack.management.repair", this::repair, active), sync,
 				new Action(
 						"automodpack.management.deactivate", this::deactivate,
 						VersionedText.text("automodpack.management.deactivateTooltip"), active));
@@ -188,10 +191,11 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		tickBusy(this::updateActions);
 	}
 
-	private record Action(String labelKey, Runnable action, Component tooltip, boolean available) {
-		Action(String labelKey, Runnable action) {
-			this(labelKey, action, null, true);
-		}
+	private record Action(String labelKey, Runnable action, Component tooltip, boolean available) {}
+
+	/** An action whose tooltip has the label's key plus "Tooltip". */
+	private static Action explained(String labelKey, Runnable action, boolean available) {
+		return new Action(labelKey, action, VersionedText.text(labelKey + "Tooltip"), available);
 	}
 
 	private void primaryAction() {

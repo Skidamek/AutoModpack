@@ -132,7 +132,7 @@ public final class ServerScreenJsons {
 			}
 			if (group != null) {
 				group.files = group.files.validated();
-				group.lines = List.copyOf(group.lines);
+				if (group.rules != null) group.rules.validate();
 				group.groupNames = Map.copyOf(group.groupNames);
 			}
 			if (imported != null) imported = List.copyOf(imported);
@@ -304,11 +304,29 @@ public final class ServerScreenJsons {
 	}
 
 	public static final class GroupDetail {
-		/** The group's settings and rules as the groups command words them. */
-		public List<String> lines = new ArrayList<>();
+		/** What server.toml says about the group, or null when it does not name it. */
+		public GroupRules rules;
+		/** Whether players still get the group although server.toml no longer names it. */
+		public boolean undeclared;
 		public ChangeSet files;
 		public int hiddenFiles;
 		public Map<String, String> groupNames;
+	}
+
+	/** Which files a group is made of, and what players may do with them; the pack's own rules are part of the group's. */
+	public static final class GroupRules {
+		public boolean leavesOutServerMods;
+		public Set<String> fromServer = Set.of();
+		public Set<String> exclude = Set.of();
+		public Set<String> editable = Set.of();
+		public Set<String> merge = Set.of();
+
+		private void validate() {
+			fromServer = Set.copyOf(fromServer);
+			exclude = Set.copyOf(exclude);
+			editable = Set.copyOf(editable);
+			merge = Set.copyOf(merge);
+		}
 	}
 
 	public static final class Version {

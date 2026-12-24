@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -17,6 +19,7 @@ import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Group;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.GroupDetail;
+import pl.skidam.automodpack_core.host.ServerScreenJsons.GroupRules;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -201,15 +204,52 @@ final class ServerGroupsScreen extends WorkspaceScreen {
 	private ChangeBrowserScreen browser(String groupId, GroupDetail detail) {
 		String heading = groupId == null ? VersionedText.str("automodpack.browser.view.allFiles")
 				: manifest.displayName(groupId);
-		// Rules are globs, whose asterisks mean something else in Markdown.
-		String rules = detail.lines.isEmpty() ? "" : "```\n" + String.join("\n", detail.lines) + "\n```";
 		String about = groupId == null ? "automodpack.history.allFilesDescription"
 				: "automodpack.browser.groupDescription";
 		String warning = groupId == null ? null : warning(groups.get(groupId));
 		return new ChangeBrowserScreen(
 				this, VersionedText.literal(heading),
 				ServerPublishScreen.filesDescription(warning == null ? about : warning, detail.hiddenFiles),
-				detail.files, detail.groupNames, null, rules, 0, "").withoutLocalLookups();
+				detail.files, detail.groupNames, null, groupId == null ? "" : settings(groupId, detail), 0, "")
+				.withoutLocalLookups();
+	}
+
+	/** What server.toml says about one group, as Markdown. */
+	private String settings(String groupId, GroupDetail detail) {
+		String selection = switch (manifest.groups().get(groupId).selection()) {
+			case REQUIRED -> "required";
+			case RECOMMENDED -> "recommended";
+			case OPTIONAL -> "optional";
+			case AUTOMATIC -> "automatic";
+		};
+		List<String> lines = new ArrayList<>();
+		lines.add(VersionedText.str("automodpack.server.group." + selection));
+		lines.addAll(GroupCards.facts(manifest, groupId));
+		GroupRules rules = detail.rules;
+		if (rules != null) {
+			lines.add("");
+			lines.add(
+					VersionedText.str(
+							rules.leavesOutServerMods ? "automodpack.server.group.serverModsLeftOut"
+									: "automodpack.server.group.serverModsIncluded"));
+			lines.add(VersionedText.str("automodpack.server.group.fromServer", patterns(rules.fromServer)));
+			lines.add(VersionedText.str("automodpack.server.group.exclude", patterns(rules.exclude)));
+			lines.add(VersionedText.str("automodpack.server.group.editable", patterns(rules.editable)));
+			lines.add(VersionedText.str("automodpack.server.group.merge", patterns(rules.merge)));
+			lines.add("");
+			lines.add(
+					VersionedText.str("automodpack.server.group.changeIn", "`[groups." + groupId + "]` / `[modpack]`"));
+		} else if (detail.undeclared) {
+			lines.add("");
+			lines.add(VersionedText.str("automodpack.server.group.undeclared"));
+		}
+		return String.join("\n", lines);
+	}
+
+	/** As code, because an asterisk means something else in Markdown. */
+	private static String patterns(Set<String> patterns) {
+		if (patterns.isEmpty()) return VersionedText.str("automodpack.ui.none");
+		return patterns.stream().sorted().map(pattern -> "`" + pattern + "`").collect(Collectors.joining(", "));
 	}
 
 	// ------------------------------------------------------------------ frame

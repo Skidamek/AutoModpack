@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -19,6 +20,7 @@ import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -41,6 +43,7 @@ import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.protocol.netty.ActivityTracker;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
@@ -574,10 +577,13 @@ public final class ServerScreenHost {
 		if (served != null) putGroupNames(detail.groupNames, served);
 		if (request.group != null) {
 			ServerConfigJsons.ModpackFields declared = declaredGroups();
-			Optional<List<String>> lines = GroupInspector
-					.describe(declared, request.group, served, groupRoot(declared));
-			if (lines.isEmpty()) return answer(request, Result.CHANGED, null);
-			for (String line : lines.get()) detail.lines.add(withoutPaths(line));
+			ServerConfigJsons.GroupDeclaration group = declared == null || declared.groups == null ? null
+					: declared.groups.get(request.group);
+			if (group == null && (served == null || !served.groups().containsKey(request.group))) {
+				return answer(request, Result.CHANGED, null);
+			}
+			if (group == null) detail.undeclared = declared != null;
+			else detail.rules = rules(declared, group);
 		}
 		Set<String> only = request.group == null ? null : Set.of(request.group);
 		detail.files = served == null ? ChangeSet.empty()
@@ -585,6 +591,29 @@ public final class ServerScreenHost {
 		Reply reply = answer(request, Result.OK, null);
 		reply.group = detail;
 		return reply;
+	}
+
+	private ServerScreenJsons.GroupRules rules(
+			ServerConfigJsons.ModpackFields declared,
+			ServerConfigJsons.GroupDeclaration group) {
+		ServerScreenJsons.GroupRules rules = new ServerScreenJsons.GroupRules();
+		ServerSideModExclusion exclusion = group.autoExcludeServerSideMods == null ? declared.autoExcludeServerSideMods
+				: group.autoExcludeServerSideMods;
+		rules.leavesOutServerMods = exclusion != ServerSideModExclusion.DISABLED;
+		rules.fromServer = withoutPaths(group.fromServer);
+		rules.exclude = withoutPaths(declared.exclude, group.exclude);
+		rules.editable = withoutPaths(declared.editable, group.editable);
+		rules.merge = withoutPaths(declared.merge, group.merge);
+		return rules;
+	}
+
+	@SafeVarargs
+	private Set<String> withoutPaths(Set<String>... patterns) {
+		return Stream.of(patterns)
+				.filter(Objects::nonNull)
+				.flatMap(Set::stream)
+				.map(this::withoutPaths)
+				.collect(Collectors.toSet());
 	}
 
 	private Reply importGroups(Request request, HostCommands commands) throws IOException {
