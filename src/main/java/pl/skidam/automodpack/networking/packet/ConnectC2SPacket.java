@@ -36,7 +36,7 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
-import pl.skidam.automodpack_core.protocol.PeerLinks;
+import pl.skidam.automodpack_core.protocol.PeerHosts;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -292,7 +292,7 @@ public class ConnectC2SPacket {
 		if (OneClientLink.isLink(handler.automodpack$connection().getRemoteAddress())
 				&& (connect.route.host == null || connect.route.host.isBlank())
 				&& (connect.route.mode != ModpackConnectionMode.HOLEPUNCH
-						|| !PeerLinks.isPeer(connectionAttempt.origin()))) {
+						|| !PeerHosts.isPeer(connectionAttempt.origin()))) {
 			ClientLoginDisconnect.disconnect(handler);
 			ScreenManager.failure(
 					FailureRequest.of(

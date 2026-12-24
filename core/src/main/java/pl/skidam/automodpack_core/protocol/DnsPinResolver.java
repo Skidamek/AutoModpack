@@ -118,7 +118,7 @@ public final class DnsPinResolver {
 
 		public CompletableFuture<LookupResult> resolvePinAsync(String minecraftHost) {
 			Optional<String> normalizedHost = AddressHelpers.normalizeDnsHost(minecraftHost);
-			if (normalizedHost.isPresent() && PeerLinks.isPeerHost(normalizedHost.get())) {
+			if (normalizedHost.isPresent() && PeerHosts.isPeerHost(normalizedHost.get())) {
 				return CompletableFuture.completedFuture(new NoPolicy(NoPolicyReason.PEER_LINK));
 			}
 			if (normalizedHost.isEmpty()) {

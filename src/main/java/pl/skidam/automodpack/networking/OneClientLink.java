@@ -12,6 +12,7 @@ import org.apache.logging.log4j.Logger;
 
 import io.netty.channel.Channel;
 
+import pl.skidam.automodpack_core.protocol.PeerHosts;
 import pl.skidam.automodpack_core.protocol.PeerLinks;
 import pl.skidam.automodpack_core.protocol.netty.SharedBacklog;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -49,7 +50,7 @@ public final class OneClientLink {
 			Constructor<?> newChannel = Class.forName(CHANNEL_CLASS, true, loader).getConstructor();
 			AtomicInteger tails = new AtomicInteger(ThreadLocalRandom.current().nextInt());
 
-			InetSocketAddress origin = PeerLinks.origin(HashUtils.sha1((String) call(user, "getRaw")));
+			InetSocketAddress origin = PeerHosts.origin(HashUtils.sha1((String) call(user, "getRaw")));
 			PeerLinks.open(origin, new PeerLinks.Link(() -> (Channel) create(newChannel), () -> {
 				String tail;
 				do {

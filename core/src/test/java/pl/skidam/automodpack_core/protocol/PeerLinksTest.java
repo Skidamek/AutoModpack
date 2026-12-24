@@ -41,7 +41,7 @@ import pl.skidam.mcholepunch.server.netty.NettyLoginClaimHandler;
 
 /** The loopback stand-in for a host only another mod's channel can reach; a plain Netty socket plays that link. */
 class PeerLinksTest {
-	private static final InetSocketAddress HOST = PeerLinks.origin("0123abcd");
+	private static final InetSocketAddress HOST = PeerHosts.origin("0123abcd");
 
 	private final NioEventLoopGroup group = new NioEventLoopGroup(2);
 
@@ -142,7 +142,7 @@ class PeerLinksTest {
 		link(listen(channel -> {}));
 		LaneConnector.resolveRouteAsync(connection(ModpackConnectionMode.HOLEPUNCH)).get(5, TimeUnit.SECONDS);
 		assertRouteFails(ModpackConnectionMode.HTTP);
-		PeerLinks.open(PeerLinks.origin("another"), new PeerLinks.Link(NioSocketChannel::new, () -> HOST));
+		PeerLinks.open(PeerHosts.origin("another"), new PeerLinks.Link(NioSocketChannel::new, () -> HOST));
 		assertRouteFails(ModpackConnectionMode.HOLEPUNCH);
 	}
 

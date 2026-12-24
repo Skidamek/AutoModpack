@@ -116,7 +116,7 @@ final class LaneConnector {
 		String host = endpoint.getHostString();
 		int port = endpoint.getPort();
 		Deadline dnsDeadline = deadline.phase(NetworkTimings.DIRECT_DNS_TIMEOUT);
-		if (PeerLinks.isPeerHost(host)) {
+		if (PeerHosts.isPeerHost(host)) {
 			if (connectionInfo.connectionMode != ModpackConnectionMode.HOLEPUNCH) {
 				return CompletableFuture.failedFuture(
 						new IOException("A peer link carries only HOLEPUNCH, not " + connectionInfo.connectionMode));

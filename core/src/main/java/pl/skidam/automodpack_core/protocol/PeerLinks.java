@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.util.Locale;
 import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
@@ -25,18 +24,15 @@ import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.util.ReferenceCountUtil;
 
-import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.utils.Threads;
 
 /**
  * Lanes to a host the game reached through another mod's peer-to-peer link, which has no address a socket can dial.
- * Such a host is named {@code <id>.p2p-link}: a stable identity for trust, secrets and saved connections. While the
+ * Such a host is named by {@link PeerHosts}: a stable identity for trust, secrets and saved connections. While the
  * link is live, a loopback listener stands in for the host and carries every accepted socket over a link of its own.
  */
 public final class PeerLinks {
 	private static final Logger LOGGER = LogManager.getLogger(PeerLinks.class);
-	private static final String HOST_SUFFIX = ".p2p-link";
-	private static final int PORT = 25565;
 	// Tripwire: a client never has more than PIPELINE_WINDOW_BYTES requested on a lane, and a link cannot be told to pause.
 	private static final long MAX_PENDING_BYTES = 4 * NetUtils.PIPELINE_WINDOW_BYTES;
 
@@ -53,19 +49,6 @@ public final class PeerLinks {
 	private static Channel listener;
 
 	private PeerLinks() {}
-
-	/** The origin of the peer {@code id}, which must be a valid DNS label. */
-	public static InetSocketAddress origin(String id) {
-		return AddressHelpers.format(id + HOST_SUFFIX, PORT);
-	}
-
-	public static boolean isPeer(InetSocketAddress address) {
-		return address != null && isPeerHost(address.getHostString());
-	}
-
-	public static boolean isPeerHost(String host) {
-		return host != null && host.toLowerCase(Locale.ROOT).endsWith(HOST_SUFFIX);
-	}
 
 	/** Makes {@code origin} reachable until another peer replaces it or {@link #close()}. */
 	public static synchronized void open(InetSocketAddress origin, Link newLink) {
