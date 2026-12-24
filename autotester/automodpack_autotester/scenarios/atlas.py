@@ -798,12 +798,9 @@ def atlas_launch_update(case: TestCase) -> None:
             bridge.wait_screen("JoinMultiplayerScreen", timeout=15.0)
             _shoot(bridge, "multiplayer", clean=False)
             edit = Selector(role="button", text="Edit", enabled=True)
-            # The bridge sees no rows in Minecraft's own list, so Tab and Down select the only server.
-            for key in (258, 264) * 10:
-                bridge.key(key)
-                time.sleep(0.1)
-                if select_elements(bridge.gui(), edit):
-                    break
+            # The bridge sees no rows in Minecraft's own list, so this clicks where the only server is.
+            gui = bridge.gui()
+            bridge.call("click", x=gui["screenWidth"] // 2, y=50, screenRevision=gui["screenRevision"])
             bridge.click(edit, timeout=5.0)
             pinned = Selector(role="button", key="automodpack.pin.active", enabled=True)
             confirm = Selector(role="button", key="automodpack.pin.removeConfirm", enabled=True)

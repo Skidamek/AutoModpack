@@ -20,6 +20,15 @@ public final class VersionedToasts {
 		shownListener = listener;
 	}
 
+	/** Whether the game still draws its loading screen over everything, toasts included. */
+	public static boolean loadingScreenVisible() {
+		/*? if >=26.2 {*/
+		return Minecraft.getInstance().gui.overlay() != null;
+		/*?} else {*/
+		/*return Minecraft.getInstance().getOverlay() != null;
+		*//*?}*/
+	}
+
 	/** The mod's one failure toast shape. */
 	public static void add(Component title, Component description) {
 		ShownListener listener = shownListener;
