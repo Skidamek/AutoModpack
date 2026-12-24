@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -165,7 +167,7 @@ public final class DataRootResolver {
 			createLocalDataDirectory(gameRoot, automodpackDirectory);
 			Path root = selectRoot(gameRoot, automodpackDirectory, server);
 			sweepLegacyCacheDirectories(new Layout(root));
-			return new Location(root, computeOwnerIdentity(gameRoot), gameRoot);
+			return new Location(root, establishOwnerIdentity(gameRoot), gameRoot);
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot resolve AutoModpack data storage for " + requestedRoot, e);
 		}
@@ -189,7 +191,7 @@ public final class DataRootResolver {
 			Path gameRoot = location.ownerPath();
 			createLocalDataDirectory(gameRoot, gameRoot.resolve(StoragePaths.AUTOMODPACK_DIR).normalize());
 			if (!Files.isDirectory(location.root(), LinkOption.NOFOLLOW_LINKS)) return false;
-			return location.ownerId().equals(computeOwnerIdentity(gameRoot));
+			return location.ownerId().equals(ownerIdentity(gameRoot));
 		} catch (IOException | RuntimeException e) {
 			return false;
 		}
@@ -305,8 +307,41 @@ public final class DataRootResolver {
 		return (configured.isAbsolute() ? configured : gameRoot.resolve(configured)).toAbsolutePath().normalize();
 	}
 
-	/** Identifies a game installation across symlink aliases without trusting a user-controlled path string. */
-	private static String computeOwnerIdentity(Path gameRoot) throws IOException {
+	/**
+	 * Identifies the instance in this folder by a random ID it keeps and by its real path, or null when it never started.
+	 * The path tells a copied instance from its original, and the random ID tells an instance from another one that was in
+	 * this folder before or that another container calls by the same path. Nothing comes from the disk: btrfs changes its
+	 * device number after a reboot (59 to 67 seen on one machine), and mounted disks share the inode of their root folder.
+	 */
+	static String ownerIdentity(Path gameRoot) throws IOException {
+		UUID instance = readInstanceId(gameRoot.resolve(StoragePaths.INSTANCE_ID_FILE));
+		return instance == null ? null : HashUtils.sha1("instance\n" + instance + "\n" + gameRoot);
+	}
+
+	/** {@link #ownerIdentity}, for the instance that is starting. */
+	private static synchronized String establishOwnerIdentity(Path gameRoot) throws IOException {
+		String known = ownerIdentity(gameRoot);
+		if (known != null) return known;
+		Path file = gameRoot.resolve(StoragePaths.INSTANCE_ID_FILE);
+		if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+			DurableFiles.setAside(file, "Instance ID", new IOException("not a UUID"));
+		}
+		DurableFiles.writeAtomic(file, UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8));
+		return ownerIdentity(gameRoot);
+	}
+
+	/** Null when the file is missing or unusable; trouble reading it throws, or the instance would change its ID over it. */
+	private static UUID readInstanceId(Path file) throws IOException {
+		try {
+			return UUID.fromString(new String(Files.readAllBytes(file), StandardCharsets.UTF_8).strip());
+		} catch (NoSuchFileException | IllegalArgumentException unusable) {
+			return null;
+		}
+	}
+
+	/** The ID builds up to rc.10 gave this folder during this boot, or null when it is gone. */
+	static String legacyOwnerIdentity(Path gameRoot) throws IOException {
+		if (!Files.isDirectory(gameRoot, LinkOption.NOFOLLOW_LINKS)) return null;
 		Object fileKey = Files.readAttributes(gameRoot, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
 		return HashUtils.sha1(fileKey == null ? "real-path\n" + gameRoot : "file-key\n" + fileKey);
 	}

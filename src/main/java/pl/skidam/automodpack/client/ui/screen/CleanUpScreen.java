@@ -19,6 +19,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership.MissingInstance;
 import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 
 /**
@@ -33,7 +34,7 @@ final class CleanUpScreen extends VersionedScreen {
 	private final StateHistoryScreen timeline;
 	private final PackWorkspace workspace;
 	private final Cutoff cutoff;
-	private final List<String> missingInstances;
+	private final List<MissingInstance> missingInstances;
 	private final Set<String> forgottenInstances = new TreeSet<>();
 	private boolean forgetsOlder;
 	private CleanUpChoice measured = CleanUpChoice.ONLY_UNNEEDED;
@@ -120,8 +121,15 @@ final class CleanUpScreen extends VersionedScreen {
 		ScreenImpl.setScreen(
 				new KeepListScreen(
 						this, VersionedText.text("automodpack.storage.missingInstances"),
-						VersionedText.text("automodpack.storage.missingInstancesHint"), missingInstances,
+						VersionedText.text("automodpack.storage.missingInstancesHint"),
+						missingInstances.stream().map(MissingInstance::folder).toList(), this::instanceNote,
 						forgottenInstances, VersionedText.text("automodpack.storage.badgeDeleted")));
+	}
+
+	private Component instanceNote(String folder) {
+		boolean replaced = missingInstances.stream()
+				.anyMatch(missing -> missing.folder().equals(folder) && missing.replaced());
+		return replaced ? VersionedText.text("automodpack.storage.replacedInstance") : null;
 	}
 
 	private CleanUpChoice choice() {

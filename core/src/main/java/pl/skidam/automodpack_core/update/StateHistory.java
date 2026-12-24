@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership.MissingInstance;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
@@ -628,9 +629,9 @@ public final class StateHistory {
 		}
 	}
 
-	/** The folders of the instances that share this storage and are not there now: deleted, moved, or on a drive that is gone. */
-	public static List<String> missingInstances(ClientStorage storage) throws IOException {
-		return List.copyOf(SharedObjectOwnership.missingInstances(storage.dataLocation()).keySet());
+	/** The instances that share this storage and are not there now: deleted, moved, or on a drive that is gone. */
+	public static List<MissingInstance> missingInstances(ClientStorage storage) throws IOException {
+		return SharedObjectOwnership.missingInstances(storage.dataLocation());
 	}
 
 	/** The bytes {@link #cleanUp} would free now. */
@@ -663,9 +664,10 @@ public final class StateHistory {
 
 	private static Set<String> ownersOf(ClientStorage storage, CleanUpChoice choice) throws IOException {
 		if (choice.missingInstances().isEmpty()) return Set.of();
-		Map<String, Set<String>> missing = SharedObjectOwnership.missingInstances(storage.dataLocation());
 		Set<String> owners = new HashSet<>();
-		for (String folder : choice.missingInstances()) owners.addAll(missing.getOrDefault(folder, Set.of()));
+		for (MissingInstance missing : missingInstances(storage)) {
+			if (choice.missingInstances().contains(missing.folder())) owners.addAll(missing.ownerIds());
+		}
 		return owners;
 	}
 

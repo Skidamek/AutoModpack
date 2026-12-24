@@ -72,6 +72,28 @@ class DataRootResolverTest {
 	}
 
 	@Test
+	void anInstanceKeepsItsIdentityAndItsCopyGetsAnother() throws Exception {
+		Path data = Files.createDirectory(temporaryDirectory.resolve("identity-data"));
+		Path game = Files.createDirectory(temporaryDirectory.resolve("original"));
+		String original = identity(game, data);
+
+		// A restored backup: the same instance in a folder the disk knows by another number.
+		Path backup = Files.move(game, temporaryDirectory.resolve("backup"));
+		Files.createDirectories(game.resolve("automodpack"));
+		Files.copy(backup.resolve(StoragePaths.INSTANCE_ID_FILE), game.resolve(StoragePaths.INSTANCE_ID_FILE));
+		assertEquals(original, identity(game, data));
+		assertNotEquals(original, identity(backup, data), "a copy never answers for its original");
+
+		// A new instance in the same folder, or the one another container has at this path.
+		Files.delete(game.resolve(StoragePaths.INSTANCE_ID_FILE));
+		assertNotEquals(original, identity(game, data));
+	}
+
+	private static String identity(Path game, Path data) throws Exception {
+		return TestDataRoot.with(data, () -> DataRootResolver.resolve(game, false).ownerId());
+	}
+
+	@Test
 	void installationsOnOneDataRootStageInTheirOwnSubtree() throws Exception {
 		Path data = Files.createDirectory(temporaryDirectory.resolve("staging-data"));
 		ClientStorage original = TestDataRoot.open(temporaryDirectory.resolve("staging-game-a"), data);

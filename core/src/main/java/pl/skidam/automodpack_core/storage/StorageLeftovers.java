@@ -28,10 +28,10 @@ public final class StorageLeftovers {
 	private static final Set<String> OWNED_ENTRIES = Set.of(
 			name(StoragePaths.CLIENT_DIR), name(StoragePaths.RECOVERED_DIR), name(StoragePaths.EXPORTS_DIR),
 			name(StoragePaths.HELPER_DIR), name(StoragePaths.SERVER_DIR), name(StoragePaths.CREDENTIALS_DIR),
-			name(StoragePaths.HOST_MODPACK_DIR), name(StoragePaths.SELF_UPDATE_FILE),
-			name(StoragePaths.SELF_UPDATE_LOCK_FILE), name(StoragePaths.SERVER_CONFIG_FILE),
-			name(StoragePaths.CLIENT_CONFIG_FILE), name(StoragePaths.BOOTSTRAP_FILE),
-			name(StoragePaths.BOOTSTRAP_EXPORT_FILE));
+			name(StoragePaths.HOST_MODPACK_DIR), name(StoragePaths.INSTANCE_ID_FILE),
+			name(StoragePaths.SELF_UPDATE_FILE), name(StoragePaths.SELF_UPDATE_LOCK_FILE),
+			name(StoragePaths.SERVER_CONFIG_FILE), name(StoragePaths.CLIENT_CONFIG_FILE),
+			name(StoragePaths.BOOTSTRAP_FILE), name(StoragePaths.BOOTSTRAP_EXPORT_FILE));
 
 	// Shared data-root entries are owned when the configured data root is co-located with the automodpack directory.
 	private static final Set<String> DATA_ROOT_ENTRIES = Set.of(

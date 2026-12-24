@@ -3,10 +3,12 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -20,15 +22,18 @@ final class KeepListScreen extends WorkspaceScreen {
 
 	private final Component hint;
 	private final List<String> paths;
+	private final Function<String, Component> note;
 	private final Set<String> notKept;
 	private final Component notKeptBadge;
 
-	/** {@code notKept} is the parent screen's live set of paths that do not stay; ticking a row removes its path. */
-	KeepListScreen(Screen parent, Component title, Component hint, List<String> paths, Set<String> notKept,
-			Component notKeptBadge) {
+	/** {@code notKept} is the parent screen's live set of paths that do not stay; ticking a row removes its path. {@code note} gives
+	 * a path's second line, or null. */
+	KeepListScreen(Screen parent, Component title, Component hint, List<String> paths, Function<String, Component> note,
+			Set<String> notKept, Component notKeptBadge) {
 		super(parent, null, title);
 		this.hint = hint;
 		this.paths = List.copyOf(paths);
+		this.note = note;
 		this.notKept = notKept;
 		this.notKeptBadge = notKeptBadge;
 	}
@@ -48,10 +53,12 @@ final class KeepListScreen extends WorkspaceScreen {
 		List<RowListWidget.Row> rows = new ArrayList<>(paths.size());
 		for (String path : paths) {
 			boolean kept = !notKept.contains(path);
+			List<MutableComponent> lines = new ArrayList<>(List.of(VersionedText.literal(path)));
+			Component noted = note.apply(path);
+			if (noted != null) lines.add(noted.copy().withStyle(ChatFormatting.GRAY));
 			rows.add(
 					new RowListWidget.Row(
-							List.of(VersionedText.literal(path)), null,
-							kept ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED,
+							lines, null, kept ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED,
 							kept ? null : notKeptBadge.copy().withStyle(ChatFormatting.YELLOW), 0));
 		}
 		buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 6, rows, index -> {

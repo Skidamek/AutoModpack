@@ -47,6 +47,7 @@ import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership.MissingInstance;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -406,7 +407,7 @@ public final class PackWorkspace {
 	public record StorageUse(
 			ClientObjectStore.StorageReport report,
 			long freeableBytes,
-			List<String> missingInstances) {}
+			List<MissingInstance> missingInstances) {}
 
 	public StorageUse inspectStorage() throws IOException {
 		return new StorageUse(

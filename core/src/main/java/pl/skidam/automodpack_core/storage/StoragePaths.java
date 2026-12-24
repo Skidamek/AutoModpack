@@ -52,6 +52,9 @@ public final class StoragePaths {
 	/** The client's extracted nested impl jars, mounted by loaders that cannot open nested zips in place. */
 	public static final Path CLIENT_IMPL_CACHE_DIR = CLIENT_DIR.resolve("impl-cache");
 
+	/** The random half of the instance's owner ID, see {@link DataRootResolver#ownerIdentity}. */
+	public static final Path INSTANCE_ID_FILE = AUTOMODPACK_DIR.resolve("instance-id");
+
 	/** The instance-level pending self-update swap; consumed at boot before any role machinery wakes up. */
 	public static final Path SELF_UPDATE_FILE = AUTOMODPACK_DIR.resolve("self-update.json");
 	/** Serializes the game process and the detached helper while they recover the pending swap. */

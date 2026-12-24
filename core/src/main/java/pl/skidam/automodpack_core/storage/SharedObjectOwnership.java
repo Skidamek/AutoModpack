@@ -12,7 +12,6 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -169,22 +168,28 @@ public final class SharedObjectOwnership {
 	}
 
 	/**
-	 * Every instance whose folder is gone, by the folder it was last seen in, with the owner IDs it left receipts under.
-	 * A deleted, a moved, and an unplugged instance all look like this, so nothing here is safe to drop unasked. A moved
-	 * one leaves the list by itself when it starts, because opening an instance republishes its receipt.
+	 * An instance nobody can find any more, by the folder it was last seen in, with the owner IDs it left receipts under.
+	 * {@code replaced} means another instance is in that folder now.
 	 */
-	public static Map<String, Set<String>> missingInstances(DataRootResolver.Location location) throws IOException {
+	public record MissingInstance(String folder, boolean replaced, Set<String> ownerIds) {}
+
+	/**
+	 * Every missing instance, sorted by folder. A deleted, a moved, and an unplugged instance all look the same, so nothing
+	 * here is safe to drop unasked. A moved one that started again is safe too, because it published receipts of its own.
+	 */
+	public static List<MissingInstance> missingInstances(DataRootResolver.Location location) throws IOException {
 		return withLock(location, () -> readMissingInstances(location));
 	}
 
-	/** Deletes the receipts of those {@code instances} still missing and returns the owner IDs that are gone. */
-	public static Set<String> forgetInstances(DataRootResolver.Location location, Set<String> instances)
+	/** Deletes the receipts of the instances still missing from {@code folders} and returns their owner IDs. */
+	public static Set<String> forgetInstances(DataRootResolver.Location location, Set<String> folders)
 			throws IOException {
-		if (instances.isEmpty()) return Set.of();
+		if (folders.isEmpty()) return Set.of();
 		return withLock(location, () -> {
 			Set<String> forgotten = new TreeSet<>();
-			readMissingInstances(location)
-					.forEach((folder, owners) -> { if (instances.contains(folder)) forgotten.addAll(owners); });
+			for (MissingInstance missing : readMissingInstances(location)) {
+				if (folders.contains(missing.folder())) forgotten.addAll(missing.ownerIds());
+			}
 			for (Path receipt : receipts(location.layout())) {
 				if (forgotten.contains(ownerOf(receipt))) Files.deleteIfExists(receipt);
 			}
@@ -192,40 +197,69 @@ public final class SharedObjectOwnership {
 		});
 	}
 
-	private static Map<String, Set<String>> readMissingInstances(DataRootResolver.Location location)
-			throws IOException {
-		Map<String, String> folders = new HashMap<>();
-		Map<String, FileTime> written = new HashMap<>();
-		Set<String> present = new HashSet<>();
-		present.add(location.ownerId());
-		for (Path receipt : receipts(location.layout())) {
-			String owner = ownerOf(receipt);
-			String folder;
-			FileTime time;
+	/** What one owner's readable receipts say: where it was last seen, and which components hold objects. */
+	private static final class Owner {
+		private String folder;
+		private FileTime seen;
+		private boolean somewhere;
+		private final Set<String> components = new HashSet<>();
+	}
+
+	private static List<MissingInstance> readMissingInstances(DataRootResolver.Location location) throws IOException {
+		Map<String, Owner> owners = new TreeMap<>();
+		Set<String> unknown = new HashSet<>();
+		for (Path path : receipts(location.layout())) {
+			StorageJsons.ObjectOwnershipFields receipt;
+			FileTime written;
 			try {
-				folder = readReceipt(receipt).ownerPath;
-				time = Files.getLastModifiedTime(receipt, LinkOption.NOFOLLOW_LINKS);
+				receipt = readReceipt(path);
+				written = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS);
 			} catch (IOException | RuntimeException unusable) {
 				// The next collection sets it aside; until then nobody can tell where this instance is.
-				present.add(owner);
+				unknown.add(ownerOf(path));
 				continue;
 			}
-			// An instance that moved updates one receipt at its next start, and the others may name the old folder for long.
-			if (!isMissing(folder)) present.add(owner);
-			FileTime newest = written.get(owner);
-			if (newest != null && newest.compareTo(time) >= 0) continue;
-			written.put(owner, time);
-			folders.put(owner, folder);
+			Owner owner = owners.computeIfAbsent(receipt.ownerId, ignored -> new Owner());
+			if (!receipt.objectHashes.isEmpty()) owner.components.add(receipt.component);
+			// Builds up to rc.10 kept the ID of a moved instance, so its receipts can name both folders.
+			if (!isGone(receipt.ownerPath)) owner.somewhere = true;
+			if (owner.seen != null && owner.seen.compareTo(written) >= 0) continue;
+			owner.seen = written;
+			owner.folder = receipt.ownerPath;
 		}
-		Map<String, Set<String>> missing = new TreeMap<>();
-		folders.forEach((owner, folder) -> {
-			if (!present.contains(owner)) missing.computeIfAbsent(folder, ignored -> new TreeSet<>()).add(owner);
-		});
-		return missing;
+		Map<String, MissingInstance> missing = new TreeMap<>();
+		for (Map.Entry<String, Owner> entry : owners.entrySet()) {
+			String id = entry.getKey();
+			Owner owner = entry.getValue();
+			if (unknown.contains(id) || id.equals(location.ownerId())) continue;
+			if (owner.somewhere && !isReplaced(id, owner, owners)) continue;
+			missing.computeIfAbsent(
+					owner.folder, folder -> new MissingInstance(folder, owner.somewhere, new TreeSet<>()))
+					.ownerIds()
+					.add(id);
+		}
+		return List.copyOf(missing.values());
+	}
+
+	/**
+	 * Whether the instance that is in the folder now has its own receipt for everything this one holds. Without them this
+	 * may be the same instance under an older ID, which nothing else protects until it starts.
+	 */
+	private static boolean isReplaced(String id, Owner owner, Map<String, Owner> owners) {
+		String current;
+		try {
+			current = DataRootResolver.ownerIdentity(Path.of(owner.folder));
+		} catch (IOException | InvalidPathException unreadable) {
+			return false;
+		}
+		if (current == null) return false;
+		Owner successor = owners.get(current);
+		return !current.equals(id) && successor != null && owner.folder.equals(successor.folder)
+				&& successor.components.containsAll(owner.components);
 	}
 
 	/** Only a definite no counts: a folder that cannot be checked is there. */
-	private static boolean isMissing(String folder) {
+	private static boolean isGone(String folder) {
 		try {
 			Path path = Path.of(folder);
 			return path.isAbsolute() && Files.notExists(path);
@@ -244,8 +278,7 @@ public final class SharedObjectOwnership {
 
 	/** The owner ID a receipt is named after. */
 	private static String ownerOf(Path receipt) {
-		String name = receipt.getFileName().toString();
-		return name.substring(0, name.indexOf('.'));
+		return receipt.getFileName().toString().split("\\.", 2)[0];
 	}
 
 	/** Updates this owner and runs one collection decision against one locked global snapshot. */
@@ -319,11 +352,16 @@ public final class SharedObjectOwnership {
 		fields.objectHashes = List.copyOf(hashes);
 		Path target = owners.resolve(receiptName(location, canonicalComponent));
 		byte[] serialized = ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8);
-		if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == serialized.length
-				&& Arrays.equals(Files.readAllBytes(target), serialized)) {
-			return;
+		if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.size(target) != serialized.length
+				|| !Arrays.equals(Files.readAllBytes(target), serialized)) {
+			DurableFiles.writeAtomic(target, serialized);
 		}
-		DurableFiles.writeAtomic(target, serialized);
+		// Only now that this receipt names everything can the one this instance wrote under its old ID go.
+		String legacy = DataRootResolver.legacyOwnerIdentity(location.ownerPath());
+		if (legacy == null || legacy.equals(location.ownerId())) return;
+		if (Files.deleteIfExists(owners.resolve(legacy + "." + canonicalComponent + ".json"))) {
+			FileTrees.delete(location.layout().stagingDirectory().resolve(legacy));
+		}
 	}
 
 	/** Collects every trusted pin from durable receipts and live leases. An unreadable receipt is set aside and blocks deletion until its owner republishes a valid receipt. */

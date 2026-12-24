@@ -191,8 +191,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		presentingFiles = true;
 		ScreenImpl.setScreen(
 				new KeepListScreen(
-						this, decision.filesTitle(), decision.filesHint(), decision.paths(), decision.changed(),
-						decision.changedBadge()));
+						this, decision.filesTitle(), decision.filesHint(), decision.paths(), path -> null,
+						decision.changed(), decision.changedBadge()));
 	}
 
 	/** File names only: the card line is a reminder of which files, the Choose files page shows full paths. */

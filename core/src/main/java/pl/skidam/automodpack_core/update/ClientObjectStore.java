@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -330,10 +331,10 @@ public final class ClientObjectStore {
 		long stagingBytes = staging.deletedBytes();
 		for (String owner : forgottenOwners) {
 			Path abandoned = ownerStaging(storage, owner);
-			ObjectStoreMaintenance.DeletionReceipt slices = PartialResume.wipeSliceDirectories(abandoned, Set.of());
+			ObjectStoreMaintenance.FileTotals totals = ObjectStoreMaintenance.fileTotals(filesUnder(abandoned));
 			FileTrees.delete(abandoned);
-			stagingCount += slices.deletedCount();
-			stagingBytes += slices.deletedBytes();
+			stagingCount += totals.count();
+			stagingBytes += totals.bytes();
 		}
 		return new PruneResult(deletion.deletedCount(), deletion.deletedBytes(), stagingCount, stagingBytes);
 	}
@@ -346,9 +347,16 @@ public final class ClientObjectStore {
 				.bytes();
 		bytes += PartialResume.staleSliceBytes(storage.stagingDirectory(), globallyReferenced);
 		for (String owner : forgottenOwners) {
-			bytes += PartialResume.staleSliceBytes(ownerStaging(storage, owner), Set.of());
+			bytes += ObjectStoreMaintenance.fileTotals(filesUnder(ownerStaging(storage, owner))).bytes();
 		}
 		return bytes;
+	}
+
+	private static List<Path> filesUnder(Path directory) throws IOException {
+		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		try (Stream<Path> files = Files.walk(directory)) {
+			return files.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)).toList();
+		}
 	}
 
 	private static Path ownerStaging(ClientStorage storage, String ownerId) {
