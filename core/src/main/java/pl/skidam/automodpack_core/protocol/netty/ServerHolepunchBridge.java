@@ -11,7 +11,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.LongSupplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -104,7 +103,7 @@ public final class ServerHolepunchBridge {
 		channels.add(channel);
 		channel.closeFuture().addListener(future -> channels.remove(channel));
 		ChannelPipeline pipeline = channel.pipeline();
-		LongSupplier backlog = channel.attr(BacklogPacer.BACKLOG).get();
+		SharedBacklog backlog = channel.attr(BacklogPacer.BACKLOG).get();
 		if (backlog != null) pipeline.addFirst("backlog-pacer", new BacklogPacer(backlog));
 		TlsRecordCamouflage.Pair camouflage = TlsRecordCamouflage.create(connection.transportSecret(), false);
 		// Wire-side of TLS: inbound records decamouflage before decrypt, outbound camouflage after encrypt.

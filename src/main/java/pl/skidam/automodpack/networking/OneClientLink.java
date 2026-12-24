@@ -6,7 +6,6 @@ import java.net.SocketAddress;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.LongSupplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -14,6 +13,7 @@ import org.apache.logging.log4j.Logger;
 import io.netty.channel.Channel;
 
 import pl.skidam.automodpack_core.protocol.PeerLinks;
+import pl.skidam.automodpack_core.protocol.netty.SharedBacklog;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -27,6 +27,10 @@ public final class OneClientLink {
 	private static final String CHANNEL_CLASS = NETWORK_PACKAGE + "p2p.EosP2PChannel";
 	// A host accepts any socket named like its session up to these last hex digits, which tell a guest's connections apart.
 	private static final int SOCKET_TAIL = 4;
+
+	/** Every link of this game sends through PolyPlus' one queue, so all lanes share one budget. */
+	private static final SharedBacklog BACKLOG = new SharedBacklog(OneClientLink::queuedBytes);
+	private static volatile ClassLoader polyPlus;
 
 	private OneClientLink() {}
 
@@ -60,18 +64,20 @@ public final class OneClientLink {
 		}
 	}
 
-	/** PolyPlus' send queue when {@code channel} is one of its links, else null. */
-	public static LongSupplier backlog(Channel channel) {
+	/** The send budget {@code channel} shares with the other links when it is one of PolyPlus', else null. */
+	public static SharedBacklog backlog(Channel channel) {
 		if (!channel.getClass().getName().equals(CHANNEL_CLASS)) return null;
-		ClassLoader loader = channel.getClass().getClassLoader();
-		return () -> {
-			try {
-				Object holder = Class.forName(CHANNEL_CLASS + "$Holder", true, loader).getField("INSTANCE").get(null);
-				return (long) call(call(holder, "getBridge"), "outboundQueueBytes");
-			} catch (ReflectiveOperationException e) {
-				throw new IllegalStateException("Cannot read PolyPlus' send queue", e);
-			}
-		};
+		polyPlus = channel.getClass().getClassLoader();
+		return BACKLOG;
+	}
+
+	private static long queuedBytes() {
+		try {
+			Object holder = Class.forName(CHANNEL_CLASS + "$Holder", true, polyPlus).getField("INSTANCE").get(null);
+			return (long) call(call(holder, "getBridge"), "outboundQueueBytes");
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException("Cannot read PolyPlus' send queue", e);
+		}
 	}
 
 	/** Accepts the invite to the last OneClient world again, the only way back into one; false when PolyPlus cannot. */

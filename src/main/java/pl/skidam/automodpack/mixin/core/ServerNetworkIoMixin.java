@@ -1,7 +1,6 @@
 package pl.skidam.automodpack.mixin.core;
 
 import java.security.KeyPair;
-import java.util.function.LongSupplier;
 
 import org.spongepowered.asm.mixin.Mixin;
 
@@ -18,6 +17,7 @@ import pl.skidam.automodpack_core.protocol.netty.AmmhGateHandler;
 import pl.skidam.automodpack_core.protocol.netty.BacklogPacer;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.protocol.netty.ServerHolepunchBridge;
+import pl.skidam.automodpack_core.protocol.netty.SharedBacklog;
 import pl.skidam.mcholepunch.server.netty.NettyLoginClaimHandler;
 
 @Mixin(targets = "net/minecraft/server/network/ServerConnectionListener$1", priority = 2137)
@@ -30,7 +30,7 @@ public abstract class ServerNetworkIoMixin {
 		if (hostServer != null && hostServer.isSharedMagicEnabled()) {
 			channel.pipeline().addFirst(AutoModpack.ID + "-magic-gate", new AmmhGateHandler(hostServer, true));
 		}
-		LongSupplier backlog = OneClientLink.backlog(channel);
+		SharedBacklog backlog = OneClientLink.backlog(channel);
 		if (backlog != null) channel.attr(BacklogPacer.BACKLOG).set(backlog);
 		if (Common.server != null && ServerHolepunchBridge.isRegistered()) {
 			/*? if >=26.4 {*/
