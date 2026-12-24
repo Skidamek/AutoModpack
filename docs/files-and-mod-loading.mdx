@@ -52,10 +52,21 @@ A few files still end up in `mods`: the AutoModpack jar you put there, mod jars 
 
 Many Fabric mods carry other mods inside them, and Fabric reads the player's own mods first. When one of them needs a mod that only the pack has, or carries an older copy of a library the pack has in a newer version, AutoModpack copies the needed jars into `mods/automodpack-generated.jar`. AutoModpack makes, updates, and deletes this file itself, and only when a mod needs it, so leave it in place. A pack cannot ship a file with this name, and if a file with this name that AutoModpack did not make is already there, AutoModpack leaves it alone and says so in the log.
 
-## Early service mods
-
-Some Forge and NeoForge mods change how other mods load, like Sinytra Connector and mixin-booster. When they come from the pack, AutoModpack runs them from its own folder and passes every loading step to them, so they work as if they were in `mods`. A launch option such a mod reads is given as `--automodpack_early_services.<service>.<option>`, or `--automodpack_early_services_neoforge.<service>.<option>` on NeoForge before Minecraft 1.21.10, while newer NeoForge passes its normal launch options. Keep such mods in the pack, because a copy in the player's own `mods` folder cannot work together with one from the pack.
-
 ## No restart on newer NeoForge
 
-On NeoForge for Minecraft 1.21.10 and newer, AutoModpack runs before NeoForge reads the `mods` folder, so changes to `mods` at game start need no restart, except changes to early window and early service mods. On other loaders and versions they do, as [restarts](players#restarts) explains.
+On NeoForge for Minecraft 1.21.10 and newer, AutoModpack runs before NeoForge reads the `mods` folder, so changes to `mods` at game start need no restart, except for early window mods and mods like Sinytra Connector that change how others load. On other loaders and versions they do, as [restarts](players#restarts) explains.
+
+## Hotwire
+
+[Hotwire](https://modrinth.com/mod/irenehotwire) is a separate Fabric mod for Minecraft 1.21.1 and newer that loads mods into a running game. With Hotwire 0.9.8.2-beta.2 or newer, AutoModpack can install an update, switch or remove a pack, or go back on the [timeline](managing-modpacks#timeline-and-storage) without a restart.
+
+You can add it in either place:
+
+- **In the pack**, so every player gets it: put it in `automodpack/host-modpack/main/mods/` and [publish](publishing).
+- **In your own game**: put it in your `mods` folder. If the pack has another version of Hotwire, [pin](managing-modpacks#pinned-mods) `hotwire` to keep yours.
+
+Hotwire shows a warning on the first change. Accept it once to turn live loading on.
+
+You still need a restart when Hotwire refuses a change, such as going back to an older version of a mod, or when something else that cannot reload changed too. The restart screen says why.
+
+To keep Hotwire installed without AutoModpack using it, add `-Dautomodpack.hotwire=false` to the game's JVM arguments.

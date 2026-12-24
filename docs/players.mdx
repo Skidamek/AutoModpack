@@ -45,8 +45,8 @@ If an update needs your browser while the game starts, the game opens with the p
 
 Minecraft cannot load new mods while it runs. After a download, **Close game** closes Minecraft so you can start it again from your launcher, while **Back to game** returns to the server list without loading the new mods. If only configs or other files changed, the restart is optional. AutoModpack reloads updated `options.txt`, active resource packs, Iris or Oculus shaders, and Forge or NeoForge TOML mod configs into the running game, so they do not need a restart.
 
-- At game start, updates install before mods load, so most need no restart. A restart is needed when the Minecraft version or mod loader changes, or when mods in `mods` change (rare, because pack mods load from AutoModpack's own folder). On NeoForge for Minecraft 1.21.10 and newer, `mods` changes need no restart either, except early window and early service mods.
-- In game, any mod change needs a restart, and a change to other files, like configs, only recommends one.
+- At game start, updates install before mods load, so most need no restart. A restart is needed when the Minecraft version or mod loader changes, or when mods in `mods` change (rare, because pack mods load from AutoModpack's own folder). On NeoForge for Minecraft 1.21.10 and newer, `mods` changes need no restart either, except for early window mods and mods like Sinytra Connector that change how others load.
+- In game, any mod change needs a restart unless [Hotwire](files-and-mod-loading#hotwire) loads it, and a change to other files, like configs, only recommends one.
 
 You can make more changes before you restart, like updating, switching packs, or going back on the [timeline](managing-modpacks#timeline-and-storage). The result is the same as restarting after each one.
 
@@ -132,7 +132,7 @@ The check is a best guess, so back up worlds you care about.
 
 ## Playing on more than one server
 
-One instance can hold several packs, but only one is active. Joining a second server installs and switches to its pack. [Managing modpacks](managing-modpacks) shows how to switch, turn off, or remove packs. With a mod such as Hotwire, a pack can also load [only while you are on its server](compatibility/mods#packs-only-on-their-server).
+One instance can hold several packs, but only one is active. Joining a second server installs and switches to its pack. [Managing modpacks](managing-modpacks) shows how to switch, turn off, or remove packs. With a mod such as Hotwire, a pack can also load [only while you are on its server](managing-modpacks#load-packs-only-on-their-server).
 
 ## Stop using AutoModpack
 

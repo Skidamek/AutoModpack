@@ -84,6 +84,17 @@ Old history is also deleted after each update. The newest 10 points stay, along 
 
 Your own files that the pack replaced are always kept, so removing the pack puts them back even after a cleanup. AutoModpack shares this cache between your instances when it can, see [the shared cache](files-and-mod-loading#the-shared-cache).
 
+## Load packs only on their server
+
+With **Load packs only while on their server** on, a pack loads when you join its server and unloads when you leave. Your game then goes back to how it was before, including the pack that was active, and mods you added while playing stay. Turn it on in **Modpacks**, then **Client settings**.
+
+This is experimental and needs a mod that loads mods into a running game, such as [Hotwire](files-and-mod-loading#hotwire). Put that mod in your own `mods` folder, because it has to run before the pack loads. Some packs cannot do this:
+
+- When a pack cannot load into the running game, you restart as usual and the pack stays active.
+- When a pack cannot unload, which is common for packs that add blocks or items, it stays loaded until you next start the game.
+
+The first join and every update show the usual review. Joining again with the same version skips it, unless you added mods since then. A pack with mods that are not on Modrinth or CurseForge asks each time until you tick **Trust this modpack from now on**.
+
 ## Pinned mods
 
 Pin a mod to always use your own copy instead of the pack's, for example a newer version of a performance mod.
