@@ -515,7 +515,8 @@ public class VersionedScreen extends Screen {
 	/** The space between a card's edge and what it holds. */
 	private static final int CARD_PADDING = 10;
 	private static final int CARD_FILL = 0x96000000;
-	private static final int CARD_DIVIDER = 0x32FFFFFF;
+	/** A thin line between the parts of a card or a page. */
+	protected static final int DIVIDER = 0x32FFFFFF;
 	private static final int CARD_SUBTITLE_Y = 12;
 	private static final int CARD_BUTTON_GAP = 12;
 	/** What a list inside a card leaves free at its right for its scrollbar; its window is that much narrower too, so its left edge stays. */
@@ -546,7 +547,7 @@ public class VersionedScreen extends Screen {
 		int right = left + dialogWidth();
 		matrices.fill(left - CARD_PADDING, cardTop, right + CARD_PADDING, cardBottom, CARD_FILL);
 		int line = cardTop + CARD_PADDING + cardHeaderHeight(subtitle) - 1;
-		matrices.fill(left, line, right, line + 1, CARD_DIVIDER);
+		matrices.fill(left, line, right, line + 1, DIVIDER);
 	}
 
 	/**
@@ -710,6 +711,11 @@ public class VersionedScreen extends Screen {
 		return addScrollBodyAt(dialogWidth(), dialog.bodyTop(), dialog.bodyBottom(), lines, true);
 	}
 
+	/** The widest a button row gets; a page with four long labels widens it. */
+	protected int actionRail() {
+		return card() ? DIALOG_WIDTH : ActionAreaLayout.RAIL;
+	}
+
 	private List<AbstractWidget> addActionArea(int anchorY, boolean fromTop, ActionRow... rows) {
 		ActionArea area = buildActionArea(anchorY, fromTop, rows);
 		List<AbstractWidget> widgets = new ArrayList<>(area.layout().placements().size());
@@ -739,12 +745,12 @@ public class VersionedScreen extends Screen {
 			geometryRows.add(new ActionAreaLayout.Row(row.kind(), geometryActions));
 		}
 
-		int left = checkboxLeft();
-		int width = checkboxWidth();
-		int rail = card() ? DIALOG_WIDTH : ActionAreaLayout.RAIL;
+		int rail = actionRail();
+		int left = card() ? dialogLeft() : panelLeft(rail);
+		int width = card() ? dialogWidth() : panelWidth(rail);
 		ActionAreaLayout.Layout layout = fromTop
 				? ActionAreaLayout.fromTop(left, anchorY, width, rail, ActionAreaLayout.GAP, geometryRows)
-				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, ActionAreaLayout.GAP, geometryRows);
+				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, rail, ActionAreaLayout.GAP, geometryRows);
 		return new ActionArea(layout, definitions);
 	}
 
@@ -868,6 +874,23 @@ public class VersionedScreen extends Screen {
 	protected final TextScrollWidget addPageBody(int topY, int bottomY, List<? extends Component> lines) {
 		return addScrollBodyAt(pageWidth(), topY, bottomY, lines, false);
 	}
+
+	/** Left-aligned lines in a column of their own, with room for a scrollbar inside its right edge. */
+	protected final TextScrollWidget addColumnBody(int left, int width, int topY, int bottomY, List<? extends Component> lines) {
+		int window = Math.max(0, bottomY - topY) / LINE_HEIGHT * LINE_HEIGHT;
+		int text = columnTextWidth(width);
+		TextScrollWidget body = new TextScrollWidget(this.minecraft, left - COLUMN_SCROLLBAR, text + 2 * COLUMN_SCROLLBAR, this.height, text, topY, topY + window, lines);
+		body.textColumn(left, text);
+		this.addRenderableWidget(body);
+		return body;
+	}
+
+	/** How wide text in {@link #addColumnBody} can be. */
+	protected static int columnTextWidth(int width) {
+		return Math.max(1, width - COLUMN_SCROLLBAR);
+	}
+
+	private static final int COLUMN_SCROLLBAR = 14;
 
 	/** Centered page lines, for a page whose body is a short status rather than text to read. */
 	protected final TextScrollWidget addCenteredBody(int topY, int bottomY, List<? extends Component> lines) {

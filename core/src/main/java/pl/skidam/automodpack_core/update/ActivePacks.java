@@ -38,7 +38,12 @@ public record ActivePacks(Set<String> resourcePacks, Set<String> shaderPacks, bo
 
 	/** Whether {@code logicalPath} lives under {@code resourcepacks/}. */
 	public static boolean isResourcePackPath(String logicalPath) {
-		return packName(logicalPath, RESOURCE_PACKS) != null;
+		return resourcePackName(logicalPath) != null;
+	}
+
+	/** The resource pack a path under {@code resourcepacks/} belongs to, or null for any other path. */
+	public static String resourcePackName(String logicalPath) {
+		return packName(logicalPath, RESOURCE_PACKS);
 	}
 
 	/** Whether {@code logicalPath} lives under {@code shaderpacks/}. */
@@ -57,7 +62,7 @@ public record ActivePacks(Set<String> resourcePacks, Set<String> shaderPacks, bo
 	 */
 	public boolean unnoticed(String logicalPath) {
 		if (!known) return false;
-		String pack = packName(logicalPath, RESOURCE_PACKS);
+		String pack = resourcePackName(logicalPath);
 		if (pack != null) return !resourcePacks.contains(pack);
 		pack = shaderPackName(logicalPath);
 		if (pack != null) return !shaderPacks.contains(pack);
@@ -66,7 +71,7 @@ public record ActivePacks(Set<String> resourcePacks, Set<String> shaderPacks, bo
 
 	/** Whether {@code logicalPath} belongs to a resource pack currently enabled in {@code options.txt}. */
 	public boolean isActiveResourcePack(String logicalPath) {
-		String pack = packName(logicalPath, RESOURCE_PACKS);
+		String pack = resourcePackName(logicalPath);
 		return pack != null && (!known || resourcePacks.contains(pack));
 	}
 
@@ -87,9 +92,9 @@ public record ActivePacks(Set<String> resourcePacks, Set<String> shaderPacks, bo
 
 	/**
 	 * The shader pack a path under {@code shaderpacks/} belongs to: Iris and Oculus store per-pack settings at
-	 * {@code shaderpacks/<pack>.txt} alongside the zip or folder {@code shaderpacks/<pack>}.
+	 * {@code shaderpacks/<pack>.txt} alongside the zip or folder {@code shaderpacks/<pack>}. Null for any other path.
 	 */
-	private static String shaderPackName(String logicalPath) {
+	public static String shaderPackName(String logicalPath) {
 		String entry = packName(logicalPath, SHADER_PACKS);
 		if (entry == null) return null;
 		if (logicalPath.indexOf('/', SHADER_PACKS.length()) < 0 && entry.endsWith(".txt") && entry.length() > 4) {

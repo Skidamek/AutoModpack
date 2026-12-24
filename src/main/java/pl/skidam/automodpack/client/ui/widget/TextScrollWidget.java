@@ -22,7 +22,18 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 
 	public TextScrollWidget(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
 			List<? extends Component> lines, boolean center) {
-		super(client, width, height, 0, top, bottom, contentWidth, VersionedScreen.LINE_HEIGHT);
+		this(client, 0, width, height, contentWidth, top, bottom, lines, center);
+	}
+
+	/** Left-aligned lines in a window that starts at {@code left}. */
+	public TextScrollWidget(Minecraft client, int left, int width, int height, int contentWidth, int top, int bottom,
+			List<? extends Component> lines) {
+		this(client, left, width, height, contentWidth, top, bottom, lines, false);
+	}
+
+	private TextScrollWidget(Minecraft client, int left, int width, int height, int contentWidth, int top, int bottom,
+			List<? extends Component> lines, boolean center) {
+		super(client, width, height, left, top, bottom, contentWidth, VersionedScreen.LINE_HEIGHT);
 		this.center = center;
 		for (Component line : Objects.requireNonNull(lines, "lines")) this.addEntry(new Entry(mutableLine(line)));
 	}

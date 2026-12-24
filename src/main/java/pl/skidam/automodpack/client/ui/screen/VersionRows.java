@@ -44,6 +44,13 @@ final class VersionRows {
 		return VersionedText.text("automodpack.stateHistory.badgeFilesGone").withStyle(ChatFormatting.RED);
 	}
 
+	/** {@code version}'s title on its own, for the details beside the list. */
+	static MutableComponent title(String prefix, String notes) {
+		String headline = headline(notes);
+		return VersionedText.literal(
+				prefix + (headline.isEmpty() ? VersionedText.str("automodpack.history.noPatchNotes") : headline));
+	}
+
 	private static String headline(String notes) {
 		for (Markdown.Block block : Markdown.parse(notes)) {
 			String line = block.plain().strip();

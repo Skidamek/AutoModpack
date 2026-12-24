@@ -2,7 +2,9 @@ package pl.skidam.automodpack.client.ui.screen;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -17,6 +19,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
+import pl.skidam.automodpack_core.update.ActivePacks;
 
 /** Shared copy and catalogue helpers for the pack confirm screen. */
 final class PackConfirmCopy {
@@ -125,10 +128,6 @@ final class PackConfirmCopy {
 		return VersionedText.str(UiFormat.pluralKey(unlisted, "automodpack.confirm.unlisted"), unlisted);
 	}
 
-	static int selectedFileCount(SelectedModpackTarget target) {
-		return target.flatTarget().list == null ? 0 : target.flatTarget().list.size();
-	}
-
 	static int selectedJarCount(SelectedModpackTarget target) {
 		if (target.flatTarget().list == null) return 0;
 		int count = 0;
@@ -136,6 +135,25 @@ final class PackConfirmCopy {
 			if (JarUtils.hasJarExtension(item.file)) count++;
 		}
 		return count;
+	}
+
+	/** How many packs {@code packName} finds; a pack kept as a folder of loose files counts once. */
+	static int selectedPackCount(SelectedModpackTarget target, UnaryOperator<String> packName) {
+		if (target.flatTarget().list == null) return 0;
+		return (int) target.flatTarget().list.stream()
+				.map(item -> packName.apply(item.file))
+				.filter(Objects::nonNull)
+				.distinct()
+				.count();
+	}
+
+	/** The selected files that are neither mods, resource packs nor shaders. */
+	static int selectedOtherCount(SelectedModpackTarget target) {
+		if (target.flatTarget().list == null) return 0;
+		return (int) target.flatTarget().list.stream()
+				.filter(item -> !JarUtils.hasJarExtension(item.file))
+				.filter(item -> !ActivePacks.isResourcePackPath(item.file) && !ActivePacks.isShaderPackPath(item.file))
+				.count();
 	}
 
 	static boolean canCustomize(GroupManifest manifest) {

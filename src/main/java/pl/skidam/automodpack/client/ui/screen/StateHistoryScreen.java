@@ -46,11 +46,13 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
  * Going back never moves a row, only the marker that says where the player is.
  */
 public final class StateHistoryScreen extends WorkspaceScreen {
+	private static final int WIDE_RAIL = 412;
 	private final InstalledModpackController controller;
 	private List<TimelinePoint> points;
 	private Long selectedSeq;
 	private AbstractWidget goBackButton;
 	private AbstractWidget cleanUpButton;
+	private AbstractWidget seeChangesButton;
 	private boolean loading = true;
 	private boolean revealSelection;
 	private PackWorkspace.StorageUse storage;
@@ -68,12 +70,14 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		super.init();
 		ActionRow page = actionRow(
 				ActionAreaLayout.RowKind.FOOTER, backAction(),
-				primaryAction(VersionedText.text("automodpack.stateHistory.restore"), press -> askToGoBack()),
-				optionalAction(VersionedText.text("automodpack.storage.cleanupShort"), press -> askToCleanUp()));
+				optionalAction(VersionedText.text("automodpack.storage.cleanupShort"), press -> askToCleanUp()),
+				seeChangesAction(this::openSelected),
+				primaryAction(VersionedText.text("automodpack.stateHistory.restore"), press -> askToGoBack()));
 		buildTimeline(page);
 		List<AbstractWidget> buttons = rail(page);
-		this.goBackButton = buttons.get(1);
-		this.cleanUpButton = buttons.get(2);
+		this.cleanUpButton = buttons.get(1);
+		this.seeChangesButton = buttons.get(2);
+		this.goBackButton = buttons.get(3);
 		updateButtons();
 		if (loading && load == null) load();
 	}
@@ -87,8 +91,15 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				events.add(event(point));
 			}
 		}
-		showTimeline(events, page, selected, revealSelection, this::select, this::open);
+		showTimeline(
+				events, page, selected, revealSelection, this::select, this::open, index -> details(points.get(index)));
 		if (selected >= 0) revealSelection = false;
+	}
+
+	/** Four buttons, the longest of them "Go back to this". */
+	@Override
+	protected int actionRail() {
+		return WIDE_RAIL;
 	}
 
 	// ---- freeing space ----
@@ -199,20 +210,32 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	// ---- rows ----
 
+	/** The oldest point has nothing before it, so its details list what the game held then. */
+	private EventDetails details(TimelinePoint point) {
+		ChangeSet changes = point.start() ? point.view().allFiles() : point.state().origin().changes();
+		ChangeSet.Summary counts = changes.summary();
+		MutableComponent total = point.start() ? VersionedText.literal(subtitle(point)).withStyle(ChatFormatting.GRAY)
+				: total(counts.addedFiles(), counts.modifiedFiles(), counts.removedFiles());
+		MutableComponent when = when(point.event().createdAt(), badge(point));
+		return new EventDetails(title(point), when, "", changes.changes(), changes.changes().size(), total);
+	}
+
+	private static MutableComponent badge(TimelinePoint point) {
+		return switch (point.view().restorability()) {
+			case CURRENT -> VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
+			case NOT_KEPT ->
+				VersionedText.text("automodpack.stateHistory.badgeFilesGone").withStyle(ChatFormatting.RED);
+			case READY -> null;
+		};
+	}
+
 	private TimelineList.Event event(TimelinePoint point) {
-		StateHistory.SnapshotView view = point.view();
-		boolean here = view.restorability() == Restorability.CURRENT;
+		boolean here = point.view().restorability() == Restorability.CURRENT;
 		MutableComponent title = title(point);
-		MutableComponent badge = null;
-		if (here) {
-			title.withStyle(ChatFormatting.GREEN);
-			badge = VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
-		} else if (view.restorability() == Restorability.NOT_KEPT) {
-			badge = VersionedText.text("automodpack.stateHistory.badgeFilesGone").withStyle(ChatFormatting.RED);
-		}
+		if (here) title.withStyle(ChatFormatting.GREEN);
 		return new TimelineList.Event(
 				UiFormat.formatDay(point.event().createdAt()), UiFormat.formatTime(point.event().createdAt()), title,
-				VersionedText.literal(subtitle(point) + startedFrom(point)), badge, here);
+				VersionedText.literal(subtitle(point) + startedFrom(point)), badge(point), here);
 	}
 
 	private MutableComponent title(TimelinePoint point) {
@@ -317,6 +340,11 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		updateButtons();
 	}
 
+	private void openSelected() {
+		TimelinePoint point = selected();
+		if (point != null && !isBusy()) openFiles(point);
+	}
+
 	private void open(int index) {
 		if (!isBusy()) openFiles(points.get(index));
 	}
@@ -348,6 +376,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			case NOT_KEPT -> "automodpack.stateHistory.restoreNotKept";
 		}));
 		cleanUpButton.active = idle;
+		seeChangesButton.active = idle;
 	}
 
 	private void askToGoBack() {
@@ -509,6 +538,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		drawPageHeader(matrices, this.title, statusLine(), 0, mouseX, mouseY);
+		drawDetails(matrices);
 		if (points != null && points.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
@@ -521,10 +551,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private MutableComponent statusLine() {
 		if (isBusyVisible()) return busyStatus();
 		if (result != null) return result.copy().withStyle(ChatFormatting.GREEN);
-		MutableComponent line = VersionedText.text("automodpack.stateHistory.shortDescription");
-		if (storage == null) return line;
-		return line.append(
-				" " + VersionedText
-						.str("automodpack.storage.used", UiFormat.formatSize(storage.report().objectBytes())));
+		if (storage == null) return null;
+		return VersionedText.text("automodpack.storage.used", UiFormat.formatSize(storage.report().objectBytes()));
 	}
 }

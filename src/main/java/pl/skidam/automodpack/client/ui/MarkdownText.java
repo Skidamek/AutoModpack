@@ -23,11 +23,16 @@ public final class MarkdownText {
 	 * only push a centered line off center.
 	 */
 	public static List<MutableComponent> lines(Font font, String markdown, int width, boolean hanging) {
+		return lines(font, Markdown.parse(markdown), width, hanging);
+	}
+
+	/** The same for notes already split into blocks. */
+	public static List<MutableComponent> lines(Font font, List<Markdown.Block> blocks, int width, boolean hanging) {
 		if (width <= 0) return List.of();
 		List<List<Piece>> lines = new ArrayList<>();
 		Wrapper wrapper = new Wrapper(font, width, lines);
 		int levelSpaces = spacesFor(font, font.width(Markdown.BULLET + " "));
-		for (Markdown.Block block : Markdown.parse(markdown)) wrapper.block(block, hanging ? levelSpaces : 0, hanging);
+		for (Markdown.Block block : blocks) wrapper.block(block, hanging ? levelSpaces : 0, hanging);
 		return new ArrayList<>(lines.stream().map(MarkdownText::toComponent).toList());
 	}
 

@@ -29,6 +29,8 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 	private static final int DOT_COLOR = 0xFFC8C8C8;
 	private static final int DOT_HOLE = 0xFF1E1C1A;
 	private static final int DOT_HERE = 0xFF55FF55;
+	private static final int BADGE_ROW = 240;
+	private static final long DOUBLE_CLICK_MILLIS = 500;
 	private static final int HEADING_LINE = 0x28FFFFFF;
 
 	/** One event; {@code here} marks the state the player is in. */
@@ -63,10 +65,14 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 	private int drawn = -1;
 	/** The event the screen last heard of. Losing focus sets the selection again, even on a list already replaced. */
 	private int reported = -1;
+	private int clicked = -1;
+	private long clickedAt;
+	/** Whether the page draws the band behind this list, which then shares it with what stands beside the list. */
+	private boolean sharedBackdrop;
 
-	public TimelineList(Minecraft client, int width, int screenHeight, int contentWidth, int top, int bottom,
+	public TimelineList(Minecraft client, int left, int width, int screenHeight, int contentWidth, int top, int bottom,
 			List<Event> events, IntConsumer selected, IntConsumer opened) {
-		super(client, width, screenHeight, 0, top, bottom, contentWidth, ENTRY_HEIGHT);
+		super(client, width, screenHeight, left, top, bottom, contentWidth, ENTRY_HEIGHT);
 		this.events = List.copyOf(events);
 		this.selected = Objects.requireNonNull(selected, "event selection");
 		this.opened = Objects.requireNonNull(opened, "event opening");
@@ -83,7 +89,22 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 
 	/** How wide an event's title and subtitle can be in a row this wide, next to {@code badge}. */
 	public static int textWidth(Font font, int rowWidth, Component badge) {
-		return rowWidth - TEXT_X - 8 - (badge == null ? 0 : font.width(badge) + 8);
+		return rowWidth - TEXT_X - 8 - (showsBadge(rowWidth, badge) ? font.width(badge) + 8 : 0);
+	}
+
+	/** A narrow row keeps its room for the title; the details beside the list say what the badge says. */
+	private static boolean showsBadge(int rowWidth, Component badge) {
+		return badge != null && rowWidth >= BADGE_ROW;
+	}
+
+	public TimelineList shareBackdrop() {
+		sharedBackdrop = true;
+		return this;
+	}
+
+	@Override
+	protected boolean transparentBackdrop() {
+		return sharedBackdrop;
 	}
 
 	/** The entry that stands for {@code event}, or -1. */
@@ -165,10 +186,18 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 		@Override
 		protected boolean onRowClicked(boolean primaryButton) {
 			if (part == Part.HEADING) return false;
-			Entry before = TimelineList.this.getSelected();
 			TimelineList.this.setSelected(this);
-			// The first click selects, so the buttons act on it; the next one opens it.
-			if (before != null && before.event == event) opened.accept(event);
+			long now = System.currentTimeMillis();
+			boolean again = clicked == event && now - clickedAt < DOUBLE_CLICK_MILLIS;
+			clicked = again ? -1 : event;
+			clickedAt = now;
+			if (again) opened.accept(event);
+			return true;
+		}
+
+		@Override
+		protected boolean onRowPicked() {
+			opened.accept(event);
 			return true;
 		}
 
@@ -221,7 +250,7 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 			VersionedScreen.drawTextWithShadow(
 					matrices, minecraft.font, VersionedText.literal(shown.time()), x + 8, y + 5, TextColors.LIGHT_GRAY);
 			int textWidth = textWidth(minecraft.font, width, shown.badge());
-			if (shown.badge() != null) {
+			if (showsBadge(width, shown.badge())) {
 				int badgeWidth = minecraft.font.width(shown.badge());
 				VersionedScreen.drawTextWithShadow(
 						matrices, minecraft.font, shown.badge().copy(), x + width - 8 - badgeWidth, y + 10,

@@ -76,7 +76,7 @@ class PromptCatalogTest {
 
 	@Test
 	void aCloseAnswerThatIsNotAnActionIsRejected() {
-		Prompt valid = Prompts.offer();
+		Prompt valid = Prompts.offer("origin.example:25565");
 		assertThrows(
 				IllegalArgumentException.class,
 				() -> new Prompt(
@@ -122,7 +122,7 @@ class PromptCatalogTest {
 	private static List<Prompt> samplePrompts() {
 		Changelogs changelogs = sampleChangelogs();
 		List<Prompt> prompts = new ArrayList<>();
-		prompts.add(Prompts.offer());
+		prompts.add(Prompts.offer("origin.example:25565"));
 		prompts.add(Prompts.versionOffer("5.0.1", "5.0.0", true));
 		prompts.add(Prompts.versionOffer("5.0.1", "5.0.0", false));
 		prompts.add(Prompts.originChange("pack", "old.example:25565", "new.example:25565"));

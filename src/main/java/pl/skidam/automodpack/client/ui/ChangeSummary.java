@@ -28,11 +28,15 @@ public final class ChangeSummary {
 		return parts;
 	}
 
-	/** "+1 added · ~4 changed · -6 removed" fitted to {@code maxWidth}; gray "No content changes." when nothing changed. */
+	/** "+1 added · ~4 changed · -6 removed", without the words when they do not fit {@code maxWidth}; gray "No content changes." when nothing changed. */
 	public static MutableComponent diffLine(Font font, int maxWidth, int added, int modified, int removed) {
 		List<MutableComponent> parts = counts(added, modified, removed, 0, true);
 		if (parts.isEmpty()) {
 			parts.add(VersionedText.text("automodpack.summary.noChanges").withStyle(ChatFormatting.GRAY));
+		}
+		String words = String.join(" · ", parts.stream().map(MutableComponent::getString).toList());
+		if (font.width(words) > maxWidth && added + modified + removed > 0) {
+			return VersionedScreen.joinToWidth(font, counts(added, modified, removed, 0, false), " ", maxWidth);
 		}
 		return VersionedScreen.joinToWidth(font, parts, " · ", maxWidth);
 	}

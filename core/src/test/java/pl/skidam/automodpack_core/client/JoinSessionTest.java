@@ -668,7 +668,7 @@ class JoinSessionTest {
 		}
 
 		@Override
-		public void modpackOffer(Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
+		public void modpackOffer(String origin, Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
 			offers++;
 			offerSync = syncModpack;
 			offerJoinWithout = joinWithout;

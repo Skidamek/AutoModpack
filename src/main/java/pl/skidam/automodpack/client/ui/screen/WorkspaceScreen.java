@@ -1,18 +1,26 @@
 package pl.skidam.automodpack.client.ui.screen;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.ChangeSummary;
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack.client.ui.widget.TextScrollWidget;
 import pl.skidam.automodpack.client.ui.widget.TimelineList;
 import pl.skidam.automodpack.client.ui.widget.UniformList;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
@@ -31,6 +39,13 @@ abstract class WorkspaceScreen extends VersionedScreen {
 	private final Runnable closed;
 	private UniformList<?> list;
 	private boolean closedRan;
+	private IntFunction<EventDetails> details;
+	private EventDetails shownDetails;
+	private TextScrollWidget detailsBody;
+	private int shownEvent = -1;
+	private int bandTop;
+	private int bandBottom;
+	private int detailsBottom;
 
 	protected WorkspaceScreen(Screen parent, Runnable closed, Component title) {
 		super(title);
@@ -57,21 +72,146 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		return built;
 	}
 
-	/** Lays a timeline from the header to {@code rail}, with {@code selected} picked; -1 picks nothing. */
+	/** From this page width on, a timeline shares it with the details of its selected event. */
+	private static final int SPLIT_PAGE = 460;
+	private static final int SPLIT_PAGE_MAX = 640;
+	private static final int SPLIT_LIST_MAX = 280;
+	/** Between a list and its details: the scrollbar, the line and the room around them. */
+	private static final int SPLIT_GAP = 28;
+	private static final int DETAILS_TOP = 6;
+	private static final int DETAILS_WHEN = 12;
+	private static final int DETAILS_BODY = 28;
+	private static final int DETAILS_TOTAL = 22;
+
+	private boolean split() {
+		return this.width - 20 >= SPLIT_PAGE;
+	}
+
+	private int splitWidth() {
+		return Math.min(this.width - 20, SPLIT_PAGE_MAX);
+	}
+
+	private int splitLeft() {
+		return (this.width - splitWidth()) / 2;
+	}
+
+	/** How wide a timeline's rows are on this page. */
+	protected final int timelineWidth() {
+		return split() ? Math.min(splitWidth() * 45 / 100, SPLIT_LIST_MAX) : pageWidth();
+	}
+
+	private int detailsLeft() {
+		return splitLeft() + timelineWidth() + SPLIT_GAP;
+	}
+
+	private int detailsWidth() {
+		return splitLeft() + splitWidth() - detailsLeft();
+	}
+
+	/**
+	 * Lays a timeline from the header to {@code rail}, with {@code selected} picked; -1 picks nothing. A wide page shows
+	 * {@code details} of the picked event beside it.
+	 */
 	protected final void showTimeline(
 			List<TimelineList.Event> events,
 			ActionRow rail,
 			int selected,
 			boolean reveal,
 			IntConsumer picked,
-			IntConsumer opened) {
-		TimelineList timeline = showList(
-				new TimelineList(
-						this.minecraft, this.width, this.height, pageWidth(), PAGE_TOP, railTop(rail) - 4, events,
-						picked, opened));
+			IntConsumer opened,
+			IntFunction<EventDetails> details) {
+		boolean split = split();
+		int bottom = railTop(rail) - 4;
+		this.details = split ? details : null;
+		shownDetails = null;
+		detailsBody = null;
+		shownEvent = -1;
+		// Rows are centered in the list's window, which also has to hold the scrollbar beside them.
+		int left = split ? splitLeft() - SPLIT_GAP / 2 : 0;
+		int window = split ? timelineWidth() + SPLIT_GAP : this.width;
+		TimelineList timeline = new TimelineList(
+				this.minecraft, left, window, this.height, timelineWidth(), PAGE_TOP, bottom, events, index -> {
+					picked.accept(index);
+					showDetails(index);
+				}, opened);
+		if (split) timeline.shareBackdrop();
+		showList(timeline);
+		bandTop = timeline.viewportTop();
+		bandBottom = timeline.viewportBottom();
+		detailsBottom = bottom;
 		if (selected < 0) return;
 		timeline.setSelected(timeline.children().get(timeline.entryOf(selected)));
 		if (reveal) timeline.revealEvent(selected);
+	}
+
+	private void showDetails(int event) {
+		if (details == null) return;
+		shownEvent = event;
+		shownDetails = details.apply(event);
+		if (detailsBody != null) this.removeWidget(detailsBody);
+		int top = PAGE_TOP + DETAILS_TOP + DETAILS_BODY;
+		int bottom = detailsBottom - DETAILS_TOTAL - 4;
+		int room = Math.max(0, bottom - top) / LINE_HEIGHT;
+		boolean cut = this.font.width(bold(shownDetails.title())) > detailsWidth();
+		detailsBody = addColumnBody(
+				detailsLeft(), detailsWidth(), top, bottom,
+				shownDetails.lines(this.font, columnTextWidth(detailsWidth()), room, cut));
+	}
+
+	/** Shows the selected event's details again after they changed. */
+	protected final void refreshDetails() {
+		if (shownEvent >= 0) showDetails(shownEvent);
+	}
+
+	private static MutableComponent bold(MutableComponent text) {
+		return VersionedText.literal(text.getString()).withStyle(ChatFormatting.BOLD);
+	}
+
+	@Override
+	protected void versionedRenderBehind(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		if (details == null) return;
+		ListChrome.drawBackdrop(matrices, 0, bandTop, this.width, bandBottom);
+		ListChrome.drawSeparators(matrices, 0, bandTop, this.width, bandBottom);
+		int line = splitLeft() + timelineWidth() + SPLIT_GAP * 2 / 3;
+		matrices.fill(line, PAGE_TOP + DETAILS_TOP, line + 1, detailsBottom - DETAILS_TOP, DIVIDER);
+		if (shownDetails == null) return;
+		int left = detailsLeft();
+		int width = detailsWidth();
+		int totalTop = detailsBottom - DETAILS_TOTAL;
+		matrices.fill(left, totalTop, left + width, totalTop + 1, DIVIDER);
+	}
+
+	/** The details' title, date and totals; a screen with a timeline draws them with its header. */
+	protected final void drawDetails(VersionedMatrices matrices) {
+		if (shownDetails == null) return;
+		int left = detailsLeft();
+		int width = detailsWidth();
+		int top = PAGE_TOP + DETAILS_TOP;
+		MutableComponent title = bold(shownDetails.title());
+		if (this.font.width(title) > width) {
+			// Bold letters are a pixel wider each, so the cut leaves room for them.
+			title = bold(
+					VersionedText.literal(truncateToWidth(this.font, title.getString(), Math.max(1, width * 5 / 6))));
+		}
+		drawTextWithShadow(matrices, this.font, title, left, top, TextColors.WHITE);
+		drawTextWithShadow(matrices, this.font, shownDetails.when(), left, top + DETAILS_WHEN, TextColors.LIGHT_GRAY);
+		drawTextWithShadow(
+				matrices, this.font, shownDetails.total(), left, detailsBottom - DETAILS_TOTAL + 8, TextColors.WHITE);
+	}
+
+	/** The line under a details title: when it was, then its badge. */
+	protected static MutableComponent when(Instant at, Component badge) {
+		MutableComponent line = VersionedText.literal(UiFormat.formatDay(at) + " " + UiFormat.formatTime(at));
+		return badge == null ? line : line.append(VersionedText.literal("   ")).append(badge);
+	}
+
+	/** The change counts under the details, as wide as they can be. */
+	protected final MutableComponent total(int added, int changed, int removed) {
+		return ChangeSummary.diffLine(this.font, Math.max(1, detailsWidth()), added, changed, removed);
+	}
+
+	protected final ActionDefinition seeChangesAction(Runnable open) {
+		return optionalAction(VersionedText.text("automodpack.history.seeChanges"), press -> open.run());
 	}
 
 	/** Adds the page's list with the scroll of the one it replaces. */

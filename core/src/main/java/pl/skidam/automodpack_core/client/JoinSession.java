@@ -222,7 +222,8 @@ public final class JoinSession {
 				attempt.prompts.multiplayer();
 			});
 		};
-		attempt.prompts.modpackOffer(syncModpack, joinWithout, cancel);
+		attempt.prompts
+				.modpackOffer(AddressHelpers.formatAddress(connectionInfo.origin), syncModpack, joinWithout, cancel);
 		return answered;
 	}
 

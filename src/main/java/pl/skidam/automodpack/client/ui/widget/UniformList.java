@@ -119,7 +119,7 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 
 	/** Does what a click on the selected row does; false when no row is selected. */
 	public final boolean pickSelected() {
-		return this.getSelected() instanceof Row<?> row && row.onRowClicked(true);
+		return this.getSelected() instanceof Row<?> row && row.onRowPicked();
 	}
 
 	/** Binds every row to this list, so the shared entry chrome can find the selection. */
@@ -361,6 +361,11 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		 */
 		protected boolean onRowClicked(boolean primaryButton) {
 			return false;
+		}
+
+		/** Enter on the selected row; a list whose second click means more than its first answers differently. */
+		protected boolean onRowPicked() {
+			return onRowClicked(true);
 		}
 
 		/** Pins this row's hit-test rectangle; before 1.21.9 vanilla positions entries from the list's scroll instead. */

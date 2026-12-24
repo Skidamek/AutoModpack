@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import shutil
 import ssl
 import threading
 import time
@@ -16,6 +17,7 @@ from .. import atlas
 from ..bridge import BridgeClient, Selector, select_elements
 from ..harness import TestCase
 from ..hmc import offline_identity
+from ..mods import resolve_mod
 from . import rcon_generate, scenario, wait_for_tls_fingerprint
 from .characterize import _clean_up, _object_rel, _open_clean_up, _write_install_bootstrap
 from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
@@ -37,6 +39,11 @@ GROUPS = {
     },
 }
 GROUP_IDS = ("main", "complementary", "bsl", "minimap", "zoom", "audio")
+# A mod Modrinth has. It is only reviewed, never loaded, so one build serves every target.
+_LISTED_MOD = {
+    "url": "https://cdn.modrinth.com/data/EsAfCjCV/versions/PHjDtQay/appleskin-fabric-mc26.3-3.0.10.jar",
+    "sha512": "17d257af419b7530aa8617c2e8c0e4bbfabcf888f26655790e0188e7957e0bcd931f85f9a4c69fd27e889dee5082cf7b2b8741a14a6ed4425e9ef4bfe13a8b8c",
+}
 _LEFTOVER = "a cached file no timeline point needs\n"
 
 
@@ -260,6 +267,11 @@ def atlas_install(case: TestCase) -> None:
     try:
         with case.step("stage pack without jars"):
             _stage_pack(case)
+            main = case.server.server_dir / "automodpack" / "host-modpack" / "main"
+            # A zipped pack, a pack kept as a folder, and a shader with its settings file: two resource packs and one shader.
+            for loose in ("resourcepacks/SkywardIcons.zip", "resourcepacks/Winter/pack.mcmeta", "resourcepacks/Winter/pack.png", "shaderpacks/Glow.zip", "shaderpacks/Glow.zip.txt"):
+                (main / loose).parent.mkdir(parents=True, exist_ok=True)
+                (main / loose).write_text(f"{loose}\n", encoding="utf-8")
         with case.step("connect and capture the verified first-install confirm and its customize page"):
             client, bridge, fp = _boot_with_server(case)
             clients.append(client)
@@ -279,6 +291,7 @@ def atlas_install(case: TestCase) -> None:
             mods = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods"
             for idx in range(1, 9):
                 _unverified_jar(mods / f"custom-pack-mod-{idx:02d}.jar", f"pack-{idx}")
+            shutil.copy2(resolve_mod(_LISTED_MOD), mods)
             rcon_generate(case)
             fresh = case.client("unverified")
             clients.append(fresh)
@@ -513,7 +526,7 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "timeline-restore-preview")
             bridge.click(Selector(role="button", key="automodpack.cancel", enabled=True), timeout=15.0)
             bridge.wait_screen("StateHistoryScreen", timeout=30.0)
-            bridge.click(point, timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             bridge.click(Selector(role="other", text="config/main.txt"), timeout=15.0)
             _shoot(bridge, "timeline-files")
@@ -536,8 +549,8 @@ def atlas_manage(case: TestCase) -> None:
             bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
             bridge.wait_until(lambda g: len(_timeline_events(g)) >= 2, timeout=20.0, desc="two pack generations listed")
             _shoot(bridge, "pack-history-two-generations")
-            # The version in use starts selected, so one click opens it.
-            bridge.click(Selector(role="other", text="You are here"), timeout=15.0)
+            # The version in use starts selected.
+            bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-history-entry-notes")
             _shoot_scrolled(bridge, "pack-history-entry-notes", "Skyward SMP 1.4")
@@ -547,7 +560,7 @@ def atlas_manage(case: TestCase) -> None:
             restore = Selector(role="button", key="automodpack.history.restore", enabled=True)
             bridge.wait_until(lambda g: select_elements(g, restore), timeout=15.0, desc="the button follows the selected version")
             _shoot(bridge, "pack-history-selected")
-            bridge.click(Selector(role="other", text="You had this"), timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-history-entry")
             bridge.click(Selector(role="button", key="automodpack.browser.viewFilter", enabled=True), timeout=15.0)
@@ -991,6 +1004,7 @@ def atlas_server(case: TestCase) -> None:
         with case.step("rewrite the current version's notes"):
             _open_server_history(bridge)
             bridge.click(Selector(role="other", text="#3 "))
+            bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
             bridge.click(Selector(role="button", key="automodpack.server.editNotes", enabled=True), timeout=30.0)
             bridge.wait_screen("ServerNotesScreen")
             bridge.type_text(Selector(role="textfield"), "Corrected from the atlas")

@@ -39,6 +39,7 @@ import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
+import pl.skidam.automodpack_core.update.ActivePacks;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
 /** Confirm before an update starts; unverified jars show a list and gate the primary button behind a read countdown. */
@@ -226,14 +227,15 @@ public final class PackConfirmScreen extends VersionedScreen {
 		return VersionedText.str("automodpack.browser.downloadCost", UiFormat.formatSize(download.getAsLong()));
 	}
 
-	/** The pack in numbers, the most important rows first; a short screen drops rows from the end. */
+	/** The pack in numbers, the most important rows first; a short screen joins the rows after the mods into one line. */
 	private List<Fact> buildFacts() {
 		List<Fact> rows = new ArrayList<>();
 		int mods = PackConfirmCopy.selectedJarCount(target());
 		int unlisted = unverifiedFiles.size();
+		boolean lookedUp = unreachableProviders().isEmpty();
+		rows.add(fact("automodpack.confirm.mods", mods));
 		if (mods > 0) {
-			rows.add(fact("automodpack.confirm.mods", mods));
-			if (mods > unlisted) {
+			if (mods > unlisted || lookedUp) {
 				Fact listed = fact("automodpack.confirm.mods.listed", mods - unlisted);
 				rows.add(
 						new Fact(
@@ -243,18 +245,42 @@ public final class PackConfirmScreen extends VersionedScreen {
 			if (unlisted > 0) {
 				// Only a finished lookup says that a file is nowhere else.
 				Fact row = fact(
-						unreachableProviders().isEmpty() ? "automodpack.confirm.mods.unlisted"
-								: "automodpack.confirm.mods.unchecked",
+						lookedUp ? "automodpack.confirm.mods.unlisted" : "automodpack.confirm.mods.unchecked",
 						unlisted);
 				rows.add(new Fact(accented(row.label()), accented(row.value()), GAP_TEXT));
 			}
 		}
 		modFacts = rows.size();
-		int others = PackConfirmCopy.selectedFileCount(target()) - mods;
+		int resourcePacks = resourcePacks();
+		if (resourcePacks > 0) rows.add(fact("automodpack.confirm.resourcePacks", resourcePacks));
+		int shaders = shaderPacks();
+		if (shaders > 0) rows.add(fact("automodpack.confirm.shaders", shaders));
+		int others = PackConfirmCopy.selectedOtherCount(target());
 		if (others > 0) rows.add(fact("automodpack.confirm.otherFiles", others));
 		String groups = PackConfirmCopy.selectedGroups(target());
 		if (!groups.isEmpty()) rows.add(fact("automodpack.confirm.groups", groups));
 		return rows;
+	}
+
+	/** "2 resource packs, 1 shader pack, 4 other files", for a screen without room for a row each. */
+	private String otherContents() {
+		List<String> parts = new ArrayList<>();
+		addCount(parts, resourcePacks(), "automodpack.confirm.count.resourcePacks");
+		addCount(parts, shaderPacks(), "automodpack.confirm.count.shaders");
+		addCount(parts, PackConfirmCopy.selectedOtherCount(target()), "automodpack.stateHistory.otherFiles");
+		return String.join(", ", parts);
+	}
+
+	private static void addCount(List<String> parts, int count, String key) {
+		if (count > 0) parts.add(UiFormat.plural(count, key).getString());
+	}
+
+	private int resourcePacks() {
+		return PackConfirmCopy.selectedPackCount(target(), ActivePacks::resourcePackName);
+	}
+
+	private int shaderPacks() {
+		return PackConfirmCopy.selectedPackCount(target(), ActivePacks::shaderPackName);
 	}
 
 	private static Fact fact(String key, Object value) {
@@ -288,8 +314,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 	/**
 	 * One card: header, the pack in numbers, the unlisted jars in a list box, the notice with its bar, the checkboxes
-	 * and the buttons. A short screen gives the notice its room first: the list shrinks and scrolls, then the least
-	 * important numbers go. The mod counts always stay.
+	 * and the buttons. A short screen gives the notice its room first: the list shrinks and scrolls, then the
+	 * numbers after the mods share one line. The mod counts always stay.
 	 */
 	private void layoutBody(ActionRow footer, boolean notes) {
 		int bodyLeft = dialogLeft();
@@ -309,8 +335,18 @@ public final class PackConfirmScreen extends VersionedScreen {
 			room += adviceHeight();
 			existingModsLines = List.of();
 		}
-		while (contentHeight(jarRows) > room && facts.size() > modFacts) facts.remove(facts.size() - 1);
+		if (contentHeight(jarRows) > room && facts.size() > modFacts + 1) {
+			// The rows after the mods say the same on one line.
+			facts.subList(modFacts, facts.size()).clear();
+			String line = otherContents();
+			if (!line.isEmpty()) {
+				MutableComponent label = VersionedText.literal(truncateToWidth(this.font, line, bodyWidth))
+						.withStyle(ChatFormatting.GRAY);
+				facts.add(new Fact(label, VersionedText.literal(""), 0));
+			}
+		}
 		while (contentHeight(jarRows) > room && jarRows > 1) jarRows--;
+		if (contentHeight(jarRows) > room && facts.size() > modFacts) facts.remove(facts.size() - 1);
 
 		Dialog dialog = layoutDialog(contentHeight(jarRows), noticeHeight, stackHeight(stack), footer);
 		int titleTop = dialog.titleTop();
@@ -371,7 +407,9 @@ public final class PackConfirmScreen extends VersionedScreen {
 		appendGroupLines(lines, wrapWidth);
 		if (lines.size() > before) lines.add(blankLine());
 		if (unverifiedFiles.isEmpty()) {
-			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.listed"), wrapWidth));
+			String notice = PackConfirmCopy.selectedJarCount(target()) > 0 ? "automodpack.confirm.listed"
+					: "automodpack.confirm.noMods";
+			lines.addAll(wrapParagraph(this.font, VersionedText.str(notice), wrapWidth));
 			return lines;
 		}
 		lines.addAll(

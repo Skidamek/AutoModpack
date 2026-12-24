@@ -109,7 +109,7 @@ final class AutoTestScreens {
 
 	private static Map<String, Runnable> fixtures() {
 		Map<String, Runnable> f = new LinkedHashMap<>();
-		f.put("prompt.offer", () -> ScreenManager.show(Prompts.offer()));
+		f.put("prompt.offer", () -> ScreenManager.show(Prompts.offer("play.skyward.net:25565")));
 		f.put("prompt.versionOffer.update", () -> ScreenManager.show(Prompts.versionOffer("5.0.0", "4.0.2", true)));
 		f.put(
 				"prompt.versionOffer.cannotUpdate",

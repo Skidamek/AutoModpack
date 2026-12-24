@@ -145,8 +145,8 @@ public final class ScreenManager {
 		});
 	}
 
-	public static void modpackOffer(Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
-		instance.show(Prompts.offer()).thenAccept(answer -> {
+	public static void modpackOffer(String origin, Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
+		instance.show(Prompts.offer(origin)).thenAccept(answer -> {
 			switch (answer) {
 				case Prompts.JOIN_WITHOUT -> joinWithout.run();
 				case Prompts.SYNC_MODPACK -> syncModpack.run();

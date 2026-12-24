@@ -18,8 +18,8 @@ public interface JoinPrompts {
 		return ScreenManager.hasScreen();
 	}
 
-	default void modpackOffer(Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
-		ScreenManager.modpackOffer(syncModpack, joinWithout, cancel);
+	default void modpackOffer(String origin, Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
+		ScreenManager.modpackOffer(origin, syncModpack, joinWithout, cancel);
 	}
 
 	default void originChange(
@@ -69,9 +69,9 @@ public interface JoinPrompts {
 			}
 
 			@Override
-			public void modpackOffer(Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
+			public void modpackOffer(String origin, Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
 				work();
-				delegate.modpackOffer(syncModpack, joinWithout, cancel);
+				delegate.modpackOffer(origin, syncModpack, joinWithout, cancel);
 			}
 
 			@Override

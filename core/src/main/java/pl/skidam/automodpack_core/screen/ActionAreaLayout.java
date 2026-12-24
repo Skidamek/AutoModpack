@@ -85,7 +85,12 @@ public final class ActionAreaLayout {
 
 	/** Lays rows out above a fixed bottom edge, preserving the supplied top-to-bottom row order. */
 	public static Layout fromBottom(int left, int bottom, int width, int rowGap, List<Row> rows) {
-		Layout unanchored = fromTop(left, 0, width, rowGap, rows);
+		return fromBottom(left, bottom, width, RAIL, rowGap, rows);
+	}
+
+	/** The same rows on a rail of at most {@code maxRail}, for a page whose four labels need more room. */
+	public static Layout fromBottom(int left, int bottom, int width, int maxRail, int rowGap, List<Row> rows) {
+		Layout unanchored = fromTop(left, 0, width, maxRail, rowGap, rows);
 		int shift = bottom - unanchored.bottom();
 		List<Placement> placements = new ArrayList<>(unanchored.placements().size());
 		for (Placement placement : unanchored.placements()) {

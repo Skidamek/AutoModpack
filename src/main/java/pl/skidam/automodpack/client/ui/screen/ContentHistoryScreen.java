@@ -56,32 +56,45 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		ActionRow page = restore == null ? backRow()
+		ActionDefinition seeChanges = seeChangesAction(() -> openEntry(entries.get(selected)));
+		ActionRow page = restore == null ? actionRow(ActionAreaLayout.RowKind.FOOTER, backAction(), seeChanges)
 				: actionRow(
-						ActionAreaLayout.RowKind.FOOTER, backAction(),
+						ActionAreaLayout.RowKind.FOOTER, backAction(), seeChanges,
 						primaryAction(
 								VersionedText.text("automodpack.history.restore"),
 								press -> restore(entries.get(selected))));
 		showTimeline(
 				entries.stream().map(this::event).toList(), page, selected, revealSelection, this::select,
-				index -> openEntry(entries.get(index)));
+				index -> openEntry(entries.get(index)), index -> details(entries.get(index)));
 		revealSelection = false;
 		List<AbstractWidget> buttons = rail(page);
-		useButton = restore == null ? null : buttons.get(1);
+		seeChanges.widget().active = selected >= 0;
+		useButton = restore == null ? null : buttons.get(2);
 		updateButton();
 	}
 
 	private TimelineList.Event event(JournalEntry entry) {
-		MutableComponent badge = null;
-		if (isCurrent(entry)) {
-			badge = VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
-		} else if (canRestore(entry)) {
-			badge = VersionedText.text("automodpack.history.hadThis").withStyle(ChatFormatting.YELLOW);
-		} else if (restore != null) {
-			badge = VersionRows.filesGone();
-		}
 		return VersionRows.event(
-				this.font, pageWidth(), entry.createdAt(), "", entry.notes(), entry.summary(), badge, isCurrent(entry));
+				this.font, timelineWidth(), entry.createdAt(), "", entry.notes(), entry.summary(), badge(entry),
+				isCurrent(entry));
+	}
+
+	private MutableComponent badge(JournalEntry entry) {
+		if (isCurrent(entry)) {
+			return VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
+		}
+		if (canRestore(entry)) {
+			return VersionedText.text("automodpack.history.hadThis").withStyle(ChatFormatting.YELLOW);
+		}
+		return restore == null ? null : VersionRows.filesGone();
+	}
+
+	private EventDetails details(JournalEntry entry) {
+		JournalEntry.Summary changes = entry.summary();
+		return new EventDetails(
+				VersionRows.title("", entry.notes()), when(entry.createdAt(), badge(entry)), entry.notes(),
+				PackWorkspace.journalChangeSet(entry.changes()).changes(), EventDetails.count(changes),
+				total(changes.added(), changes.changed(), changes.removed()));
 	}
 
 	private void select(int index) {
@@ -181,8 +194,9 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		String title = VersionedText.str(
 				modpackName.isBlank() ? "automodpack.history.title" : "automodpack.history.titleNamed", modpackName);
 		drawPageHeader(
-				matrices, VersionedText.literal(title), VersionedText.text("automodpack.history.description"), 0,
-				mouseX, mouseY);
+				matrices, VersionedText.literal(title), UiFormat.plural(entries.size(), "automodpack.history.versions"),
+				0, mouseX, mouseY);
+		drawDetails(matrices);
 		if (entries.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),

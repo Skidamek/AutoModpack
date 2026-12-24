@@ -56,12 +56,13 @@ public final class Prompts {
 
 	private Prompts() {}
 
-	public static Prompt offer() {
+	public static Prompt offer(String origin) {
 		return base(Kind.OFFER, Text.of("automodpack.offer.title"), Tone.NORMAL)
+				.headers(List.of(new Header(new Prompt.Literal(displayOrigin(origin)), Tone.MUTED, false)))
 				.body(
 						List.of(
 								Paragraph.block(Text.of("automodpack.offer.serverModpack"), Tone.NORMAL),
-								Paragraph.block(Text.of("automodpack.offer.syncAnytime"), Tone.NORMAL)))
+								Paragraph.block(Text.of("automodpack.offer.syncAnytime"), Tone.MUTED)))
 				.rows(
 						List.of(
 								ActionRow.footer(
