@@ -77,7 +77,7 @@ public final class DnsPinResolver {
 	public record Misconfigured(String reason, boolean dnssec) implements LookupResult {}
 
 	public enum NoPolicyReason {
-		IP_LITERAL, ABSENT, UNAVAILABLE
+		IP_LITERAL, PEER_LINK, ABSENT, UNAVAILABLE
 	}
 
 	public record Attempt(LookupResult result, long ttlSeconds) {}
@@ -118,6 +118,9 @@ public final class DnsPinResolver {
 
 		public CompletableFuture<LookupResult> resolvePinAsync(String minecraftHost) {
 			Optional<String> normalizedHost = AddressHelpers.normalizeDnsHost(minecraftHost);
+			if (normalizedHost.isPresent() && PeerLinks.isPeerHost(normalizedHost.get())) {
+				return CompletableFuture.completedFuture(new NoPolicy(NoPolicyReason.PEER_LINK));
+			}
 			if (normalizedHost.isEmpty()) {
 				return CompletableFuture.completedFuture(new NoPolicy(NoPolicyReason.IP_LITERAL));
 			}

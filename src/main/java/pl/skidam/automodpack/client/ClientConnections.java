@@ -1,5 +1,7 @@
 package pl.skidam.automodpack.client;
 
+import java.net.SocketAddress;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
 /*? if >=1.21.6 {*/
@@ -15,6 +17,7 @@ import net.minecraft.client.multiplayer.TransferState;
 /*?}*/
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.networking.OneClientLink;
 
 /** Leaving the world and joining a server, the one way on every version. */
 public final class ClientConnections {
@@ -58,7 +61,10 @@ public final class ClientConnections {
 		ServerData server = minecraft.getCurrentServer();
 		if (server == null || minecraft.level == null) return false;
 		Screen parent = new JoinMultiplayerScreen(new TitleScreen());
+		SocketAddress remote = minecraft.getConnection() == null ? null
+				: minecraft.getConnection().getConnection().getRemoteAddress();
 		leaveWorld(parent);
+		if (OneClientLink.isLink(remote)) return OneClientLink.rejoin(remote);
 		connect(server, parent);
 		return true;
 	}

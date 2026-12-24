@@ -540,6 +540,7 @@
   "automodpack.crossVersion.loaderMismatch": "This server requires its modpack, and the modpack is made for a different mod loader.",
   "automodpack.crossVersion.manualInstall": "Your launcher cannot be switched automatically. You can install the pack now, then switch this instance to %s in your launcher before you play it.",
   "automodpack.error.essentialRelay": "This world uses Essential's relay, which does not allow AutoModpack to open a download lane. Ask the host to advertise an external endpoint or share with e4mc / World Host.",
+  "automodpack.error.oneClient": "AutoModpack could not open a download lane to this OneClient world. Ask the host to share it with e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "This server requires an AutoModpack login secret, but its login queries never reached your client (a proxy may be blocking custom login packets). Ask the admin to forward login queries or disable validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

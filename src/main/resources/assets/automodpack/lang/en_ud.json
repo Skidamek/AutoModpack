@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "˙ɹǝpɐoן poɯ ʇuǝɹǝɟɟᴉp ɐ ɹoɟ ǝpɐɯ sᴉ ʞɔɐdpoɯ ǝɥʇ puɐ 'ʞɔɐdpoɯ sʇᴉ sǝɹᴉnbǝɹ ɹǝʌɹǝs sᴉɥ⊥",
   "automodpack.crossVersion.manualInstall": "˙ʇᴉ ʎɐןd noʎ ǝɹoɟǝq ɹǝɥɔunɐן ɹnoʎ uᴉ %s oʇ ǝɔuɐʇsuᴉ sᴉɥʇ ɥɔʇᴉʍs uǝɥʇ 'ʍou ʞɔɐd ǝɥʇ ןןɐʇsuᴉ uɐɔ no⅄ ˙ʎןןɐɔᴉʇɐɯoʇnɐ pǝɥɔʇᴉʍs ǝq ʇouuɐɔ ɹǝɥɔunɐן ɹno⅄",
   "automodpack.error.essentialRelay": "˙ʇsoH pןɹoM / ɔɯㄣǝ ɥʇᴉʍ ǝɹɐɥs ɹo ʇuᴉodpuǝ ןɐuɹǝʇxǝ uɐ ǝsᴉʇɹǝʌpɐ oʇ ʇsoɥ ǝɥʇ ʞs∀ ˙ǝuɐן pɐoןuʍop ɐ uǝdo oʇ ʞɔɐdpoWoʇn∀ ʍoןןɐ ʇou sǝop ɥɔᴉɥʍ 'ʎɐןǝɹ s,ןɐᴉʇuǝssƎ sǝsn pןɹoʍ sᴉɥ⊥",
+  "automodpack.error.oneClient": "˙ʇsoH pןɹoM / ɔɯㄣǝ ɥʇᴉʍ ʇᴉ ǝɹɐɥs oʇ ʇsoɥ ǝɥʇ ʞs∀ ˙pןɹoʍ ʇuǝᴉןƆǝuO sᴉɥʇ oʇ ǝuɐן pɐoןuʍop ɐ uǝdo ʇou pןnoɔ ʞɔɐdpoWoʇn∀",
   "automodpack.error.proxySwallowedQueries": "˙sʇǝɹɔǝs-ǝʇɐpᴉןɐʌ ǝןqɐsᴉp ɹo sǝᴉɹǝnb uᴉƃoן pɹɐʍɹoɟ oʇ uᴉɯpɐ ǝɥʇ ʞs∀ ˙(sʇǝʞɔɐd uᴉƃoן ɯoʇsnɔ ƃuᴉʞɔoןq ǝq ʎɐɯ ʎxoɹd ɐ) ʇuǝᴉןɔ ɹnoʎ pǝɥɔɐǝɹ ɹǝʌǝu sǝᴉɹǝnb uᴉƃoן sʇᴉ ʇnq 'ʇǝɹɔǝs uᴉƃoן ʞɔɐdpoWoʇn∀ uɐ sǝɹᴉnbǝɹ ɹǝʌɹǝs sᴉɥ⊥",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

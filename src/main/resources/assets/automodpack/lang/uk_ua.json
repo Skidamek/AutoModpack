@@ -595,6 +595,7 @@
   "automodpack.crossVersion.loaderMismatch": "Цей сервер вимагає свій модпак, а модпак зроблено для іншого завантажувача модів.",
   "automodpack.crossVersion.manualInstall": "Ваш лаунчер не можна перемкнути автоматично. Можна встановити пак зараз, а перед грою перемкнути цей екземпляр на %s у лаунчері.",
   "automodpack.error.essentialRelay": "Цей світ використовує ретранслятор Essential, який не дозволяє AutoModpack відкрити канал завантаження. Попросіть хоста оголосити зовнішню кінцеву точку або поділитися через e4mc / World Host.",
+  "automodpack.error.oneClient": "AutoModpack не зміг відкрити канал завантаження до цього світу OneClient. Попросіть хоста поділитися ним через e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "Цей сервер вимагає секрет входу AutoModpack, але його запити входу не дійшли до вашого клієнта (можливо, проксі блокує користувацькі пакети входу). Попросіть адміністратора пересилати запити входу або вимкнути validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "dis servr needz itz modpak, n teh modpak iz made 4 a diferent mod loadr.",
   "automodpack.crossVersion.manualInstall": "ur launchr cant be switchd automaticly. u can instal teh pak nao, den switch dis instans 2 %s in ur launchr before u plai.",
   "automodpack.error.essentialRelay": "dis world usez Essential relay, wich duz not allow AutoModpak 2 open a downlode lane. ask da hoast 2 advertise an external endpoint or share wif e4mc / World Host.",
+  "automodpack.error.oneClient": "AutoModpak cud not open a downlode lane 2 dis OneClient world. ask da hoast 2 share it wif e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "dis servr requirez an AutoModpak login secret, but its login quereez never reachd ur client (a proxy may be blockin custom login packetz). ask da admin 2 forward login quereez or disable validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

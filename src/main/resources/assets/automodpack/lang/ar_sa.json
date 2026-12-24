@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "يتطلب هذا الخادم حزمة التعديلات الخاصة به، وهي مصممة لمحمّل تعديلات مختلف.",
   "automodpack.crossVersion.manualInstall": "لا يمكن تبديل مشغّلك تلقائيًا. يمكنك تثبيت الحزمة الآن، ثم تبديل هذه النسخة إلى %s في مشغّلك قبل اللعب بها.",
   "automodpack.error.essentialRelay": "يستخدم هذا العالم مرحّل Essential، الذي لا يسمح لـ AutoModpack بفتح مسار للتنزيل. اطلب من المضيف الإعلان عن نقطة وصول خارجية أو المشاركة عبر e4mc / World Host.",
+  "automodpack.error.oneClient": "تعذر على AutoModpack فتح مسار للتنزيل إلى عالم OneClient هذا. اطلب من المضيف مشاركته عبر e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "يتطلب هذا الخادم سرّ دخول لـ AutoModpack، لكن استعلامات الدخول الخاصة به لم تصل أبدًا إلى عميلك (قد يكون وكيل ما يحجب حزم الدخول المخصصة). اطلب من المشرف تمرير استعلامات الدخول أو تعطيل validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "حسنًا",

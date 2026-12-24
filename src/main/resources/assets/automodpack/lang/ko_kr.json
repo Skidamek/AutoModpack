@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "이 서버는 모드팩이 필수이며, 이 모드팩은 다른 모드 로더용으로 만들어졌습니다.",
   "automodpack.crossVersion.manualInstall": "런처를 자동으로 전환할 수 없습니다. 지금 팩을 설치한 다음, 플레이하기 전에 런처에서 이 인스턴스를 %s(으)로 전환할 수 있습니다.",
   "automodpack.error.essentialRelay": "이 월드는 AutoModpack이 다운로드 경로를 열 수 없는 Essential 릴레이를 사용합니다. 호스트에게 외부 엔드포인트를 알리거나 e4mc / World Host로 공유해 달라고 하세요.",
+  "automodpack.error.oneClient": "AutoModpack이 이 OneClient 월드로 다운로드 경로를 열 수 없습니다. 호스트에게 e4mc / World Host로 공유해 달라고 하세요.",
   "automodpack.error.proxySwallowedQueries": "이 서버는 AutoModpack 로그인 비밀을 요구하지만 로그인 쿼리가 클라이언트에 도달하지 않았습니다(프록시가 사용자 지정 로그인 패킷을 차단하고 있을 수 있음). 관리자에게 로그인 쿼리를 전달하거나 validate-secrets를 끄라고 하세요.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

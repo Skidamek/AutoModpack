@@ -595,6 +595,7 @@
   "automodpack.crossVersion.loaderMismatch": "Этот сервер требует свой модпак, а модпак сделан для другого загрузчика модов.",
   "automodpack.crossVersion.manualInstall": "Ваш лаунчер нельзя переключить автоматически. Можно установить пак сейчас, а перед игрой переключить этот экземпляр на %s в лаунчере.",
   "automodpack.error.essentialRelay": "Этот мир использует ретранслятор Essential, который не позволяет AutoModpack открыть канал загрузки. Попросите хоста объявить внешнюю конечную точку или поделиться через e4mc / World Host.",
+  "automodpack.error.oneClient": "AutoModpack не смог открыть канал загрузки к этому миру OneClient. Попросите хоста поделиться им через e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "Этот сервер требует секрет входа AutoModpack, но его запросы входа не дошли до вашего клиента (возможно, прокси блокирует пользовательские пакеты входа). Попросите администратора пересылать запросы входа или отключить validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

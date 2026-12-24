@@ -595,6 +595,7 @@
   "automodpack.crossVersion.loaderMismatch": "Ten serwer wymaga swojego modpacka, a modpack jest zrobiony dla innego mod loadera.",
   "automodpack.crossVersion.manualInstall": "Nie można automatycznie przełączyć launchera. Możesz zainstalować paczkę teraz, a potem przed grą przełączyć tę instancję na %s w launcherze.",
   "automodpack.error.essentialRelay": "Ten świat używa przekaźnika Essential, który nie pozwala AutoModpackowi otworzyć ścieżki pobierania. Poproś hosta o ogłoszenie zewnętrznego punktu końcowego lub udostępnienie przez e4mc / World Host.",
+  "automodpack.error.oneClient": "AutoModpack nie mógł otworzyć ścieżki pobierania do tego świata OneClient. Poproś hosta o udostępnienie go przez e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "Ten serwer wymaga sekretu logowania AutoModpacka, ale jego zapytania logowania nigdy nie dotarły do twojego klienta (proxy może blokować niestandardowe pakiety logowania). Poproś administratora o przekazywanie zapytań logowania lub wyłączenie validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

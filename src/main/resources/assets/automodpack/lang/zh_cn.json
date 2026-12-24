@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "此服务器要求使用它的整合包，而该整合包是为另一个模组加载器制作的。",
   "automodpack.crossVersion.manualInstall": "你的启动器无法自动切换。你可以现在安装此包，然后在游玩前于启动器中将此实例切换到 %s。",
   "automodpack.error.essentialRelay": "此世界使用 Essential 的中继，它不允许 AutoModpack 打开下载通道。请让主机公布外部端点，或通过 e4mc / World Host 共享。",
+  "automodpack.error.oneClient": "AutoModpack 无法打开通往此 OneClient 世界的下载通道。请让主机通过 e4mc / World Host 共享。",
   "automodpack.error.proxySwallowedQueries": "此服务器需要 AutoModpack 登录密钥，但它的登录查询从未到达你的客户端（代理可能阻止了自定义登录数据包）。请让管理员转发登录查询或关闭 validate-secrets。",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

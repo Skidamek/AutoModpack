@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "Este servidor exige su modpack, y el modpack está hecho para otro cargador de mods.",
   "automodpack.crossVersion.manualInstall": "Tu lanzador no puede cambiarse automáticamente. Podés instalar el pack ahora y después cambiar esta instancia a %s en tu lanzador antes de jugar.",
   "automodpack.error.essentialRelay": "Este mundo usa el relé de Essential, que no permite a AutoModpack abrir una vía de descarga. Pedile al host que anuncie un punto de conexión externo o que comparta con e4mc / World Host.",
+  "automodpack.error.oneClient": "AutoModpack no pudo abrir una vía de descarga hacia este mundo de OneClient. Pedile al host que lo comparta con e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "Este servidor requiere un secreto de inicio de sesión de AutoModpack, pero sus consultas de inicio de sesión nunca llegaron a tu cliente (puede que un proxy esté bloqueando paquetes de inicio de sesión personalizados). Pedile al administrador que reenvíe las consultas de inicio de sesión o que desactive validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

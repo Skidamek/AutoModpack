@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "Ez a szerver megköveteli a modpackjét, és a modpack egy másik modbetöltőhöz készült.",
   "automodpack.crossVersion.manualInstall": "A launcher nem váltható automatikusan. A csomagot most telepítheted, majd játék előtt állítsd ezt a példányt a launcherben erre: %s.",
   "automodpack.error.essentialRelay": "Ez a világ az Essential reléjét használja, amely nem engedi, hogy az AutoModpack letöltési útvonalat nyisson. Kérd meg a hostot, hogy hirdessen külső végpontot, vagy osszon meg e4mc-vel / World Hosttal.",
+  "automodpack.error.oneClient": "Az AutoModpack nem tudott letöltési útvonalat nyitni ehhez a OneClient világhoz. Kérd meg a hostot, hogy ossza meg e4mc-vel / World Hosttal.",
   "automodpack.error.proxySwallowedQueries": "Ez a szerver AutoModpack bejelentkezési titkot kér, de a bejelentkezési lekérdezései soha nem érkeztek meg a kliensedhez (lehet, hogy egy proxy blokkolja az egyéni bejelentkezési csomagokat). Kérd meg az admint, hogy továbbítsa a bejelentkezési lekérdezéseket, vagy kapcsolja ki a validate-secrets beállítást.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

@@ -18,6 +18,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.networking.ModPackets;
+import pl.skidam.automodpack.networking.OneClientLink;
 import pl.skidam.automodpack.networking.client.ClientLoginDisconnect;
 import pl.skidam.automodpack.networking.client.JoinListener;
 import pl.skidam.automodpack.networking.content.HandshakePacket;
@@ -31,9 +32,11 @@ import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.host.ServerScreenJsons;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
+import pl.skidam.automodpack_core.protocol.PeerLinks;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -65,7 +68,8 @@ public class ConnectC2SPacket {
 		if (header.probe()) return respond(JoinOutcome.CONTINUE);
 		ModPackets.markLoginQueryArrived();
 
-		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();
+		ModPackets.ConnectionAttempt attempt = ModPackets
+				.identifyPeer(handler.automodpack$connection().getRemoteAddress());
 		return CompletableFuture
 				.supplyAsync(() -> handleConnect(handler, json, header, attempt), ModpackUpdater.executor())
 				.thenCompose(Function.identity());
@@ -282,6 +286,20 @@ public class ConnectC2SPacket {
 									"Essential world hosting relay does not expose a reachable AutoModpack endpoint"),
 							"automodpack.error.essentialRelay", FailureCategory.CONNECTION,
 							FailureDestination.MULTIPLAYER, null));
+			return respond(JoinOutcome.HOST_ERROR);
+		}
+
+		if (OneClientLink.isLink(handler.automodpack$connection().getRemoteAddress())
+				&& (connect.route.host == null || connect.route.host.isBlank())
+				&& (connect.route.mode != ModpackConnectionMode.HOLEPUNCH
+						|| !PeerLinks.isPeer(connectionAttempt.origin()))) {
+			ClientLoginDisconnect.disconnect(handler);
+			ScreenManager.failure(
+					FailureRequest.of(
+							new IllegalStateException(
+									"No AutoModpack lane fits this OneClient world: mode " + connect.route.mode),
+							"automodpack.error.oneClient", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER,
+							null));
 			return respond(JoinOutcome.HOST_ERROR);
 		}
 

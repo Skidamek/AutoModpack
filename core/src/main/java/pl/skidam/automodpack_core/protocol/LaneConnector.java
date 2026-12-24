@@ -116,6 +116,19 @@ final class LaneConnector {
 		String host = endpoint.getHostString();
 		int port = endpoint.getPort();
 		Deadline dnsDeadline = deadline.phase(NetworkTimings.DIRECT_DNS_TIMEOUT);
+		if (PeerLinks.isPeerHost(host)) {
+			if (connectionInfo.connectionMode != ModpackConnectionMode.HOLEPUNCH) {
+				return CompletableFuture.failedFuture(
+						new IOException("A peer link carries only HOLEPUNCH, not " + connectionInfo.connectionMode));
+			}
+			return CompletableFuture.supplyAsync(() -> {
+				try {
+					return HolepunchRoute.at(host, port, PeerLinks.transportAddress(host));
+				} catch (IOException e) {
+					throw new CompletionException(e);
+				}
+			}, DownloadClient.NET_EXECUTOR);
+		}
 		if (connectionInfo.connectionMode == ModpackConnectionMode.HOLEPUNCH) {
 			CompletableFuture<HolepunchRoute> resolved = HolepunchClient.resolve(host, port).toCompletableFuture();
 			return NetworkDeadlines.within(

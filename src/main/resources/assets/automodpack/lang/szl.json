@@ -595,6 +595,7 @@
   "automodpack.crossVersion.loaderMismatch": "Tyn serwer wymŏgŏ swojigo modpaka, a modpak je zrobiōny do inkszego mod loadera.",
   "automodpack.crossVersion.manualInstall": "Niy idzie autōmatycznie przełōnczyć launchera. Możesz zainstalować paka terŏz, a potym przed graniym przełōnczyć ta instancyjŏ na %s we launcherze.",
   "automodpack.error.essentialRelay": "Tyn świat używŏ przekaźnika Essential, kery niy pozwŏlŏ AutoModpackowi ôtworzyć ścieżki sćiōnganiŏ. Poproś hosta ô ôgłoszenie zewnyntrznego punktu kōńcowego abo udostympnie przez e4mc / World Host.",
+  "automodpack.error.oneClient": "AutoModpack niy poradziōł ôtworzyć ścieżki sćiōnganiŏ do tego świata OneClient. Poproś hosta ô udostympnienie go bez e4mc / World Host.",
   "automodpack.error.proxySwallowedQueries": "Tyn serwer wymŏgŏ sekretu logowaniŏ AutoModpacka, ale jego zapytania logowaniŏ nigdy niy dotarły do twojigo klijynta (proxy może blokować niestandardowe pakety logowaniŏ). Poproś admina ô przekazywanie zapytań logowaniŏ abo wyłōnczynie validate-secrets.",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

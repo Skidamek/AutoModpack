@@ -35,6 +35,7 @@ import pl.skidam.automodpack.networking.client.ServerScreenClient;
 import pl.skidam.automodpack.networking.content.ConfigConnectPayload;
 import pl.skidam.automodpack.networking.content.LiveSyncPayload;
 import pl.skidam.automodpack.networking.content.ServerScreenPayload;
+import pl.skidam.automodpack_core.protocol.PeerLinks;
 /*?} else {*/
 /*import net.minecraft.network.FriendlyByteBuf;
 import org.spongepowered.asm.mixin.Final;
@@ -52,6 +53,7 @@ import pl.skidam.automodpack.client.ClientOptionsReload;
 import pl.skidam.automodpack.networking.LiveSyncChannels;
 import pl.skidam.automodpack.networking.client.ClientLiveSync;
 import pl.skidam.automodpack.networking.client.ServerScreenClient;
+import pl.skidam.automodpack_core.protocol.PeerLinks;
 *//*?}*/
 
 /*? if >=1.20.2 {*/
@@ -86,6 +88,7 @@ public abstract class ClientCommonPacketListenerMixin implements JoinListener {
 	@Inject(method = "onDisconnect", at = @At("HEAD"))
 	private void automodpack$optionsConnectionClosed(CallbackInfo ci) {
 		ClientOptionsReload.connectionClosed();
+		if ((Object) this instanceof ClientPacketListener) PeerLinks.close();
 	}
 
 	@WrapOperation(method = "onDisconnect", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientCommonPacketListenerImpl;createDisconnectScreen(Lnet/minecraft/network/DisconnectionDetails;)Lnet/minecraft/client/gui/screens/Screen;"))
@@ -133,6 +136,7 @@ public abstract class ClientCommonPacketListenerMixin {
 	@Inject(method = "onDisconnect", at = @At("HEAD"))
 	private void automodpack$optionsConnectionClosed(CallbackInfo ci) {
 		ClientOptionsReload.connectionClosed();
+		PeerLinks.close();
 	}
 
 	@WrapMethod(method = "onDisconnect")

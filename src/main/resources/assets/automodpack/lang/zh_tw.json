@@ -537,6 +537,7 @@
   "automodpack.crossVersion.loaderMismatch": "此伺服器要求使用它的模組包，而該模組包是為另一個模組載入器製作的。",
   "automodpack.crossVersion.manualInstall": "你的啟動器無法自動切換。你可以現在安裝此包，然後在遊玩前於啟動器中將此執行個體切換到 %s。",
   "automodpack.error.essentialRelay": "此世界使用 Essential 的中繼，它不允許 AutoModpack 開啟下載通道。請讓主機公布外部端點，或透過 e4mc / World Host 共用。",
+  "automodpack.error.oneClient": "AutoModpack 無法開啟通往此 OneClient 世界的下載通道。請讓主機透過 e4mc / World Host 共用。",
   "automodpack.error.proxySwallowedQueries": "此伺服器需要 AutoModpack 登入密鑰，但它的登入查詢從未到達你的用戶端（代理可能封鎖了自訂登入封包）。請讓管理員轉送登入查詢或關閉 validate-secrets。",
   "automodpack.preload.windowTitle": "AutoModpack",
   "automodpack.preload.ok": "OK",

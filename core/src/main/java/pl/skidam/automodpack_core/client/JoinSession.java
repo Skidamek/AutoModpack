@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.protocol.PeerLinks;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -405,8 +406,10 @@ public final class JoinSession {
 			Throwable failure,
 			ConnectionJsons.ConnectionInfo connectionInfo) {
 		FailureRequest request = FailureRequest.of(
-				failure, "automodpack.error.connection", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER,
-				null);
+				failure,
+				connectionInfo != null && PeerLinks.isPeer(connectionInfo.endpoint) ? "automodpack.error.oneClient"
+						: "automodpack.error.connection",
+				FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null);
 		if (connectionInfo != null && connectionInfo.origin != null && connectionInfo.endpoint != null) {
 			request = request.withDiagnosticDetails(
 					"Origin: " + AddressHelpers.formatAddress(connectionInfo.origin),
