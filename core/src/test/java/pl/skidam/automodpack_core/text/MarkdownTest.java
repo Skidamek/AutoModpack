@@ -17,15 +17,15 @@ class MarkdownTest {
 	@Test
 	void aTypicalModpackChangelogKeepsItsShape() {
 		String notes = String.join(
-				"\r\n", "# Skyward SMP 1.4", "", "## Added", "- **Create** 6.0 with the new trains", "- Sodium *Extra*",
-				"  - config tweaks", "", "## Removed", "1. ~~OptiFine~~, see [the FAQ](https://example.com/faq)", "",
-				"Restart once after updating.");
+				"\r\n", "# All The Chaos 1.4", "", "## Added", "- **Create** 6.0 with the new trains",
+				"- Sodium *Extra*", "  - config tweaks", "", "## Removed",
+				"1. ~~OptiFine~~, see [the FAQ](https://example.com/faq)", "", "Restart once after updating.");
 
 		List<Block> blocks = Markdown.parse(notes);
 
 		assertEquals(
 				List.of(
-						"HEADING 0 |Skyward SMP 1.4", "BLANK 0 |", "HEADING 0 |Added",
+						"HEADING 0 |All The Chaos 1.4", "BLANK 0 |", "HEADING 0 |Added",
 						"ITEM 0 •|Create 6.0 with the new trains", "ITEM 0 •|Sodium Extra", "ITEM 1 •|config tweaks",
 						"BLANK 0 |", "HEADING 0 |Removed", "ITEM 0 1.|OptiFine, see the FAQ (https://example.com/faq)",
 						"BLANK 0 |", "TEXT 0 |Restart once after updating."),

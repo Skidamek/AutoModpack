@@ -115,49 +115,49 @@ final class AutoTestScreens {
 
 	private static Map<String, Runnable> fixtures() {
 		Map<String, Runnable> f = new LinkedHashMap<>();
-		f.put("prompt.offer", () -> ScreenManager.show(Prompts.offer("play.skyward.net:25565")));
+		f.put("prompt.offer", () -> ScreenManager.show(Prompts.offer("play.example.com:25565")));
 		f.put("prompt.versionOffer.update", () -> ScreenManager.show(Prompts.versionOffer("5.0.0", "4.0.2", true)));
 		f.put(
 				"prompt.versionOffer.cannotUpdate",
 				() -> ScreenManager.show(Prompts.versionOffer("5.0.0", "4.0.2", false)));
 		f.put(
 				"prompt.originChange", () -> ScreenManager.show(
-						Prompts.originChange("Skyward SMP", "play.skyward.net:25565", "mc.skyward-backup.org:25565")));
-		f.put("prompt.detachedJoin.same", () -> ScreenManager.show(Prompts.detachedJoin("Skyward SMP", true)));
-		f.put("prompt.detachedJoin.risk", () -> ScreenManager.show(Prompts.detachedJoin("Skyward SMP", false)));
+						Prompts.originChange("All The Chaos", "play.example.com:25565", "backup.example.org:25565")));
+		f.put("prompt.detachedJoin.same", () -> ScreenManager.show(Prompts.detachedJoin("All The Chaos", true)));
+		f.put("prompt.detachedJoin.risk", () -> ScreenManager.show(Prompts.detachedJoin("All The Chaos", false)));
 		f.put("prompt.error.noRetry", () -> ScreenManager.show(Prompts.failure(failure(null))));
 		f.put("prompt.error.retry", () -> ScreenManager.show(Prompts.failure(failure(() -> {}))));
 		f.put(
 				"prompt.pinMismatch", () -> ScreenManager
-						.show(Prompts.pinMismatch("play.skyward.net:25565", FINGERPRINT, OTHER_FINGERPRINT)));
+						.show(Prompts.pinMismatch("play.example.com:25565", FINGERPRINT, OTHER_FINGERPRINT)));
 		f.put(
 				"prompt.identityMismatch",
 				() -> ScreenManager.show(
 						Prompts.identityMismatch(
-								"play.skyward.net:25565", FINGERPRINT, OTHER_FINGERPRINT,
+								"play.example.com:25565", FINGERPRINT, OTHER_FINGERPRINT,
 								FailureDestination.CURRENT_SCREEN)));
 		f.put(
 				"prompt.identityMismatch.unsigned",
 				() -> ScreenManager.show(
 						Prompts.identityMismatch(
-								"play.skyward.net:25565", FINGERPRINT, null, FailureDestination.CURRENT_SCREEN)));
+								"play.example.com:25565", FINGERPRINT, null, FailureDestination.CURRENT_SCREEN)));
 		f.put(
 				"prompt.fingerprint",
-				() -> ScreenManager.show(Prompts.fingerprintVerification(FINGERPRINT, "play.skyward.net:25565")));
+				() -> ScreenManager.show(Prompts.fingerprintVerification(FINGERPRINT, "play.example.com:25565")));
 		f.put(
 				"prompt.fingerprint.server",
 				() -> ScreenManager.show(
 						Prompts.fingerprintVerification(
-								FINGERPRINT, FINGERPRINT + "\n" + OTHER_FINGERPRINT, true, "play.skyward.net:25565")));
+								FINGERPRINT, FINGERPRINT + "\n" + OTHER_FINGERPRINT, true, "play.example.com:25565")));
 		f.put(
 				"prompt.error.packUpdating",
 				() -> ScreenManager.show(
 						Prompts.failure(
 								FailureRequest.of(
-										new PackUpdatingException("play.skyward.net:25565"),
+										new PackUpdatingException("play.example.com:25565"),
 										"automodpack.error.connection", FailureCategory.CONNECTION,
 										FailureDestination.CURRENT_SCREEN, () -> {}))));
-		f.put("prompt.skipVerification", () -> ScreenManager.show(Prompts.skipVerification("play.skyward.net:25565")));
+		f.put("prompt.skipVerification", () -> ScreenManager.show(Prompts.skipVerification("play.example.com:25565")));
 		f.put("prompt.crossVersion.switch", () -> crossVersion(false, true, false));
 		f.put("prompt.crossVersion.installAnyway", () -> crossVersion(false, false, true));
 		f.put("prompt.crossVersion.manual", () -> crossVersion(false, false, false));
@@ -175,10 +175,10 @@ final class AutoTestScreens {
 		}
 		f.put(
 				"download.progress",
-				() -> ScreenImpl.setScreen(new DownloadScreen(new FakeDownload(), "Skyward SMP", () -> {})));
+				() -> ScreenImpl.setScreen(new DownloadScreen(new FakeDownload(), "All The Chaos", () -> {})));
 		f.put(
 				"leaving",
-				() -> ScreenImpl.setScreen(new LeavingScreen(ScreenImpl.currentScreen(), "Skyward SMP", () -> true)));
+				() -> ScreenImpl.setScreen(new LeavingScreen(ScreenImpl.currentScreen(), "All The Chaos", () -> true)));
 		f.put("download.waiting", ScreenManager::waiting);
 		f.put("manualDownload", () -> manualDownload(new FakeManualDownload(3, 1, true)));
 		f.put("manualDownload.many", () -> manualDownload(new FakeManualDownload(24, 5, true)));
@@ -206,7 +206,7 @@ final class AutoTestScreens {
 				change(
 						"mods/jei-19.21.0.247.jar", ChangeSet.Kind.ADDED, 1_502_377L, "extras",
 						"https://www.curseforge.com/minecraft/mc-mods/jei"),
-				change("mods/skyward-tweaks-1.0.jar", ChangeSet.Kind.ADDED, 48_211L, "main"),
+				change("mods/chaos-tweaks-1.0.jar", ChangeSet.Kind.ADDED, 48_211L, "main"),
 				change(
 						"mods/lithium-0.14.3.jar", ChangeSet.Kind.REMOVED, 702_118L, "main",
 						"https://modrinth.com/mod/lithium", "https://www.curseforge.com/minecraft/mc-mods/lithium"),
@@ -220,11 +220,11 @@ final class AutoTestScreens {
 				change(
 						"resourcepacks/FreshAnimations.zip", ChangeSet.Kind.ADDED, 9_806_441L, "extras",
 						"https://modrinth.com/resourcepack/fresh-animations"),
-				change("resourcepacks/SkywardIcons.zip", ChangeSet.Kind.ADDED, 512_004L, "main"));
+				change("resourcepacks/ChaosIcons.zip", ChangeSet.Kind.ADDED, 512_004L, "main"));
 		Map<String, String> groups = Map
 				.of("main", "main", "complementary", "Complementary Reimagined", "extras", "Extras");
 		ChangeBrowserScreen browser = new ChangeBrowserScreen(
-				ScreenImpl.currentScreen(), VersionedText.literal("Skyward SMP files at #12"),
+				ScreenImpl.currentScreen(), VersionedText.literal("All The Chaos files at #12"),
 				VersionedText.text("automodpack.stateHistory.filesDescription"), ChangeSet.of(changes), groups, null,
 				"", 0, "");
 		ChangeBrowserScreen.BrowserFileAction restore = new ChangeBrowserScreen.BrowserFileAction(
@@ -320,7 +320,7 @@ final class AutoTestScreens {
 		if (loader) {
 			paragraphs.add(VersionedText.str("automodpack.crossVersion.loaderMismatch"));
 		} else {
-			paragraphs.add(VersionedText.str("automodpack.crossVersion.pack", "Skyward SMP", "214", "1.2 GiB"));
+			paragraphs.add(VersionedText.str("automodpack.crossVersion.pack", "All The Chaos", "214", "1.2 GiB"));
 		}
 		paragraphs.add(VersionedText.str("automodpack.crossVersion.versions", target, current));
 		if (canSwitch) {
@@ -335,8 +335,8 @@ final class AutoTestScreens {
 	}
 
 	private static void worldGuard(WorldModpackWarningScreen.Reason reason, boolean switchAvailable) {
-		String current = reason == WorldModpackWarningScreen.Reason.NO_ACTIVE_PACK ? "" : "Skyward SMP";
-		String expected = reason == WorldModpackWarningScreen.Reason.DIFFERENT_PACK ? "Alpha Pack" : "Skyward SMP";
+		String current = reason == WorldModpackWarningScreen.Reason.NO_ACTIVE_PACK ? "" : "All The Chaos";
+		String expected = reason == WorldModpackWarningScreen.Reason.DIFFERENT_PACK ? "Alpha Pack" : "All The Chaos";
 		WorldModpackWarningScreen.Model model = new WorldModpackWarningScreen.Model(
 				"New World", expected, "2026-12-08 19:53", current, reason, switchAvailable);
 		ScreenImpl.setScreen(
@@ -345,7 +345,7 @@ final class AutoTestScreens {
 	}
 
 	private static void manualDownload(ManualDownloadView view) {
-		ScreenImpl.setScreen(new ManualDownloadScreen(ScreenImpl.currentScreen(), view, "Skyward SMP", () -> {}));
+		ScreenImpl.setScreen(new ManualDownloadScreen(ScreenImpl.currentScreen(), view, "All The Chaos", () -> {}));
 	}
 
 	/** Browser downloads of which the first {@code ready} have arrived; one name is longer than any row. */

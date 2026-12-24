@@ -55,7 +55,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * version under the player's kept selection, so groups the player never picked are not needed on this computer.
  */
 class PackHistoryRestoreTest {
-	private static final String PACK = "skyward";
+	private static final String PACK = "chaos01";
 
 	private static Environment previousEnvironment;
 
@@ -324,7 +324,7 @@ class PackHistoryRestoreTest {
 		groups.put("main", mainGroup);
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = PACK;
-		fields.modpackName = "Skyward SMP";
+		fields.modpackName = "All The Chaos";
 		fields.loader = "";
 		fields.loaderVersion = "";
 		fields.mcVersion = "";
@@ -444,7 +444,7 @@ class PackHistoryRestoreTest {
 		}
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = PACK;
-		fields.modpackName = "Skyward SMP";
+		fields.modpackName = "All The Chaos";
 		fields.loader = "";
 		fields.loaderVersion = "";
 		fields.mcVersion = "";

@@ -60,7 +60,7 @@ def _scroll_row_into_view(bridge: BridgeClient, needle: str, *, max_steps: int =
 )
 def groups_ui(case: TestCase) -> None:
     rich_overrides = {
-        "modpack": {"name": "Skyward SMP", "auto-exclude-server-side-mods": "METADATA"},
+        "modpack": {"name": "All The Chaos", "auto-exclude-server-side-mods": "METADATA"},
         "categories": {
             "shaders": {"name": "Shaders", "description": "Pick one shader pack or leave disabled", "pick": "AT_MOST_ONE"},
             "lighting": {"name": "Lighting Style", "pick": "EXACTLY_ONE"},

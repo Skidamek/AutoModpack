@@ -7,7 +7,7 @@ No custom launcher. No extra port to open. No pack hosting account. Just Minecra
 This page describes AutoModpack v5.
 
 <p align="center">
-    <img src="https://raw.githubusercontent.com/Skidamek/AutoModpack/main/.github/assets/first-join.gif" alt="AutoModpack first-join flow: verify server certificate, review modpack, download, and restart" width="760">
+    <img src="https://raw.githubusercontent.com/Skidamek/AutoModpack/main/.github/assets/first-join.gif" alt="Joining a server for the first time: check the server, review the modpack, pick optional groups, download, and restart" width="760">
 </p>
 
 ## Why AutoModpack
@@ -28,7 +28,7 @@ Other modpack syncing setups tie you to one launcher, require publishing every t
 - **One instance, multiple servers.** Hop between different modded servers from the Multiplayer screen, read patch notes, roll back if an update breaks something, or remove a pack and get your previous files back. Shared mods are cached once on disk, so you never download the same file twice.
 
 <p align="center">
-    <img src="https://raw.githubusercontent.com/Skidamek/AutoModpack/main/.github/assets/group-selection.png" alt="AutoModpack in-game group selection screen showing Distant Rendering, optional client mods, and per-OS compatibility" width="760">
+    <img src="https://raw.githubusercontent.com/Skidamek/AutoModpack/main/.github/assets/group-selection.png" alt="The group selection screen: one of two shader packs, and optional mods like a minimap and Distant Horizons" width="760">
 </p>
 
 ## Full control for server owners

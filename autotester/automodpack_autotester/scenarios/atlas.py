@@ -24,7 +24,7 @@ from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
 from .offline import _click_first, create_singleplayer_world, host_content_token, open_server_screen, publish_from_screen, run_command, wait_until_in_world
 
 GROUPS = {
-    "modpack": {"name": "Skyward SMP", "auto-exclude-server-side-mods": "METADATA"},
+    "modpack": {"name": "All The Chaos", "auto-exclude-server-side-mods": "METADATA"},
     "categories": {
         "shaders": {"name": "Shaders", "description": "Pick one shader pack or leave disabled", "pick": "AT_MOST_ONE"},
         "extras": {"name": "Extras", "description": "Optional client-side enhancements", "pick": "ANY"},
@@ -95,12 +95,12 @@ def _check_details_follow_selection(bridge: BridgeClient) -> None:
     bridge.click(Selector(role="other", text="config/sodium-options.json"), timeout=15.0)
     bridge.wait_until(lambda g: select_elements(g, Selector(text="weather_quality")), timeout=5.0, desc="the changed lines")
     _shoot(bridge, "browser-links-config")
-    bridge.click(Selector(role="other", text="mods/skyward-tweaks"), timeout=15.0)
+    bridge.click(Selector(role="other", text="mods/chaos-tweaks"), timeout=15.0)
     _shoot(bridge, "browser-links-not-here")
     bridge.click(Selector(role="button", text="Filter", enabled=True), timeout=15.0)
     _shoot_once(bridge, "browser-menu-open")
     bridge.click(Selector(role="other", text="From Modrinth or CurseForge", enabled=True), timeout=15.0)
-    bridge.wait_until(lambda g: not select_elements(g, Selector(role="other", text="mods/skyward-tweaks")), timeout=5.0, desc="the filter hides the mod")
+    bridge.wait_until(lambda g: not select_elements(g, Selector(role="other", text="mods/chaos-tweaks")), timeout=5.0, desc="the filter hides the mod")
     assert not select_elements(bridge.gui(), sha1), "a filtered-out file must not leave its hash behind"
     _shoot_once(bridge, "browser-filtered")
 
@@ -121,9 +121,9 @@ def _shoot_once(bridge: BridgeClient, screen: str) -> None:
 
 
 # Markdown patch notes, long enough (about 80 lines) to wrap and to scroll every surface that shows them.
-PATCH_NOTES = """# Skyward SMP 1.4
+PATCH_NOTES = """# All The Chaos 1.4
 ## Added
-- **Sky Tweaks** group with *brighter* sunsets, see [the wiki](https://example.com/skyward/sky_tweaks)
+- **Sky Tweaks** group with *brighter* sunsets, see [the wiki](https://example.com/chaos/sky_tweaks)
 - Faster chunk loading in `config/atlas.txt` for players on slow connections who join during peak hours
   - nested detail under the item
 1. ~~Old lighting fix~~ removed
@@ -244,8 +244,8 @@ def _to_installed_modpacks(bridge: BridgeClient) -> None:
 
 def _open_settings(bridge: BridgeClient) -> None:
     _to_installed_modpacks(bridge)
-    bridge.wait_until(lambda g: any("Skyward SMP" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack listed")
-    bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+    bridge.wait_until(lambda g: any("All The Chaos" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack listed")
+    bridge.click(Selector(role="other", text="All The Chaos"), timeout=15.0)
     bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
 
 
@@ -288,7 +288,7 @@ def atlas_install(case: TestCase) -> None:
             _stage_pack(case)
             main = case.server.server_dir / "automodpack" / "host-modpack" / "main"
             # A zipped pack, a pack kept as a folder, and a shader with its settings file: two resource packs and one shader.
-            for loose in ("resourcepacks/SkywardIcons.zip", "resourcepacks/Winter/pack.mcmeta", "resourcepacks/Winter/pack.png", "shaderpacks/Glow.zip", "shaderpacks/Glow.zip.txt"):
+            for loose in ("resourcepacks/ChaosIcons.zip", "resourcepacks/Winter/pack.mcmeta", "resourcepacks/Winter/pack.png", "shaderpacks/Glow.zip", "shaderpacks/Glow.zip.txt"):
                 (main / loose).parent.mkdir(parents=True, exist_ok=True)
                 (main / loose).write_text(f"{loose}\n", encoding="utf-8")
             (main / "mods").mkdir(exist_ok=True)
@@ -329,7 +329,7 @@ def atlas_install(case: TestCase) -> None:
             _download(bridge)
             assert not (fresh.game_dir / "mods" / "player-local-mod-1.jar").exists(), "the ticked box left the player's mods in place"
             _open_timeline(bridge)
-            bridge.click(Selector(role="other", text="Skyward SMP installed"), timeout=15.0)
+            bridge.click(Selector(role="other", text="All The Chaos installed"), timeout=15.0)
             bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             bridge.wait_until(lambda g: select_elements(g, Selector(text="AppleSkin 3.0.10")), timeout=30.0, desc="the mod goes by its name")
@@ -337,7 +337,7 @@ def atlas_install(case: TestCase) -> None:
             bridge.wait_until(lambda g: select_elements(g, Selector(text="squeek502")), timeout=15.0, desc="what the mod says about itself")
             _shoot(bridge, "timeline-files-mod")
             _back_to(bridge, "StateHistoryScreen")
-            _restore_and_watch(bridge, "Before Skyward SMP")
+            _restore_and_watch(bridge, "Before All The Chaos")
             assert (fresh.game_dir / "mods" / "player-local-mod-1.jar").exists(), "going back lost the player's mods"
             _leave_restart(bridge)
             _join(case, bridge, fp)
@@ -398,7 +398,7 @@ def atlas_timeline_restore(case: TestCase) -> None:
             _install(case, bridge, fp)
 
         with case.step("go back and forth between the two states: only the marker moves"):
-            titles = ["Skyward SMP installed", "Before Skyward SMP"]
+            titles = ["All The Chaos installed", "Before All The Chaos"]
             for turn in range(4):
                 _open_timeline(bridge)
                 rows = _timeline_events(bridge.gui())
@@ -450,7 +450,7 @@ def atlas_manage(case: TestCase) -> None:
 
         with case.step("capture the management pages"):
             _to_installed_modpacks(bridge)
-            bridge.wait_until(lambda g: any("Skyward SMP" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack listed")
+            bridge.wait_until(lambda g: any("All The Chaos" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack listed")
             _shoot(bridge, "installed-modpacks")
             bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
             bridge.wait_screen("StateHistoryScreen", timeout=30.0)
@@ -467,7 +467,7 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "pinned-mods")
             _back_to(bridge, "ClientSettingsScreen")
             _back_to(bridge, "InstalledModpacksScreen")
-            bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+            bridge.click(Selector(role="other", text="All The Chaos"), timeout=15.0)
             bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
             _shoot(bridge, "modpack-settings-active")
             bridge.click(Selector(role="button", key="automodpack.management.groups", enabled=True), timeout=15.0)
@@ -490,7 +490,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-files")
             bridge.click(Selector(role="button", key="automodpack.management.export", enabled=True), timeout=15.0)
-            archive = client.game_dir / "automodpack" / "exports" / "Skyward SMP.mrpack"
+            archive = client.game_dir / "automodpack" / "exports" / "All The Chaos.mrpack"
             bridge.wait_until(lambda _: archive.exists(), timeout=60.0, use_gui=False, desc="pack exported")
             bridge.wait_until(lambda g: any(archive.name in t["description"] for t in g["toasts"]), timeout=10.0, desc="export toast shown")
             # The toast slides out after a few seconds, so one size is all it gets. 1.18.2 draws it after the capture.
@@ -519,7 +519,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
             _after_fingerprint(bridge, fp, ("UpdatePreviewScreen",))
             _shoot(bridge, "update-preview")
-            _shoot_scrolled(bridge, "update-preview", "Skyward SMP 1.4")
+            _shoot_scrolled(bridge, "update-preview", "All The Chaos 1.4")
             bridge.click(Selector(role="button", key="automodpack.browser.reviewFiles", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "update-preview-files")
@@ -534,7 +534,7 @@ def atlas_manage(case: TestCase) -> None:
             )
             if bridge.state().get("screenName") == "Restart":
                 _shoot(bridge, "prompt-restart-update-with-changes")
-                _shoot_scrolled(bridge, "prompt-restart-update-with-changes", "Skyward SMP 1.4")
+                _shoot_scrolled(bridge, "prompt-restart-update-with-changes", "All The Chaos 1.4")
                 if select_elements(bridge.gui(), Selector(role="button", key="automodpack.changelog.view", enabled=True)):
                     bridge.click(Selector(role="button", key="automodpack.changelog.view", enabled=True), timeout=15.0)
                     bridge.wait_screen("ChangelogScreen", timeout=30.0)
@@ -544,9 +544,9 @@ def atlas_manage(case: TestCase) -> None:
 
         with case.step("capture the timeline, a point's files, and the question before going back to it"):
             _open_timeline(bridge)
-            bridge.wait_until(lambda g: sum(1 for t in _row_texts(g) if "Skyward SMP" in t) >= 2, timeout=20.0, desc="timeline has the update")
+            bridge.wait_until(lambda g: sum(1 for t in _row_texts(g) if "All The Chaos" in t) >= 2, timeout=20.0, desc="timeline has the update")
             _shoot(bridge, "timeline")
-            point = Selector(role="other", text="Skyward SMP installed")
+            point = Selector(role="other", text="All The Chaos installed")
             bridge.click(point, timeout=15.0)
             _shoot(bridge, "timeline-selected")
             bridge.click(Selector(role="button", key="automodpack.stateHistory.restore", enabled=True), timeout=15.0)
@@ -566,7 +566,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="other", text="All files"), timeout=15.0)
             _shoot(bridge, "timeline-files-all")
             _back_to(bridge, "StateHistoryScreen")
-            bridge.click(Selector(role="other", text="Before Skyward SMP"), timeout=15.0)
+            bridge.click(Selector(role="other", text="Before All The Chaos"), timeout=15.0)
             bridge.key(257)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _back_to(bridge, "StateHistoryScreen")
@@ -581,7 +581,7 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="button", key="automodpack.history.seeChanges", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-history-entry-notes")
-            _shoot_scrolled(bridge, "pack-history-entry-notes", "Skyward SMP 1.4")
+            _shoot_scrolled(bridge, "pack-history-entry-notes", "All The Chaos 1.4")
             _back_to(bridge, "ContentHistoryScreen")
             bridge.click(Selector(role="other", text="You had this"), timeout=15.0)
             # v1's selected files are kept (the timeline says so), so pack history must offer the restore.
@@ -795,7 +795,7 @@ def atlas_launch_update(case: TestCase) -> None:
             bridge.wait_until(lambda g: not zoom_is_new(g), timeout=5.0, desc="a group the player has looked at is no longer new")
             _back_to(bridge, "ModpackSettingsScreen")
             _back_to(bridge, "InstalledModpacksScreen")
-            bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+            bridge.click(Selector(role="other", text="All The Chaos"), timeout=15.0)
             bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
             assert not select_elements(bridge.gui(), marked_groups), "nothing is new any more"
             bridge.click(groups, timeout=15.0)
