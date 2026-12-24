@@ -265,13 +265,15 @@ def atlas_fixtures(case: TestCase) -> None:
 def atlas_install(case: TestCase) -> None:
     clients = []
     try:
-        with case.step("stage pack without jars"):
+        with case.step("stage a pack with one mod from Modrinth"):
             _stage_pack(case)
             main = case.server.server_dir / "automodpack" / "host-modpack" / "main"
             # A zipped pack, a pack kept as a folder, and a shader with its settings file: two resource packs and one shader.
             for loose in ("resourcepacks/SkywardIcons.zip", "resourcepacks/Winter/pack.mcmeta", "resourcepacks/Winter/pack.png", "shaderpacks/Glow.zip", "shaderpacks/Glow.zip.txt"):
                 (main / loose).parent.mkdir(parents=True, exist_ok=True)
                 (main / loose).write_text(f"{loose}\n", encoding="utf-8")
+            (main / "mods").mkdir(exist_ok=True)
+            shutil.copy2(resolve_mod(_LISTED_MOD), main / "mods")
         with case.step("connect and capture the verified first-install confirm and its customize page"):
             client, bridge, fp = _boot_with_server(case)
             clients.append(client)
@@ -291,7 +293,6 @@ def atlas_install(case: TestCase) -> None:
             mods = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods"
             for idx in range(1, 9):
                 _unverified_jar(mods / f"custom-pack-mod-{idx:02d}.jar", f"pack-{idx}")
-            shutil.copy2(resolve_mod(_LISTED_MOD), mods)
             rcon_generate(case)
             fresh = case.client("unverified")
             clients.append(fresh)

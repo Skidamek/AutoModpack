@@ -601,7 +601,8 @@ public class VersionedScreen extends Screen {
 		return LINE_HEIGHT + buttonGap() + stackHeight + (stackHeight > 0 ? ActionAreaLayout.GAP : 0) + actionAreaHeight(rows);
 	}
 
-	private int buttonGap() {
+	/** The space between a dialog's body and the checkboxes or buttons under it. */
+	protected int buttonGap() {
 		return card() ? CARD_BUTTON_GAP : DIALOG_BUTTON_GAP;
 	}
 

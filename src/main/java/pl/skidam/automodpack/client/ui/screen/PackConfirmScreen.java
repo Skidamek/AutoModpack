@@ -54,6 +54,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private static final int LIST_PADDING = 3;
 	/** The notice text starts this far from its bar. */
 	private static final int NOTICE_INDENT = 8;
+	private static final int TIGHT_BUTTON_GAP = 6;
 	private final ReviewPayload welcome;
 	private final PreviewPayload later;
 	private final ReviewConsent actions;
@@ -80,6 +81,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private String headerSize = "";
 	private List<Fact> facts = List.of();
 	private int factsTop;
+	/** Whether the notice would not fit between the usual gaps, so the card closes them up. */
+	private boolean tight;
 	private int modFacts;
 	private int listTop;
 	private int listBottom;
@@ -213,6 +216,16 @@ public final class PackConfirmScreen extends VersionedScreen {
 		return true;
 	}
 
+	@Override
+	protected int buttonGap() {
+		return tight ? TIGHT_BUTTON_GAP : super.buttonGap();
+	}
+
+	/** The space between the line under the header and the first number. */
+	private int factsGap() {
+		return tight ? ActionAreaLayout.SEAM : LINE_HEIGHT;
+	}
+
 	private String buildTitle() {
 		String packName = target().manifest().modpackName();
 		if (firstInstall) return packName.isBlank() ? this.title.getString() : packName;
@@ -320,7 +333,8 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private void layoutBody(ActionRow footer, boolean notes) {
 		int bodyLeft = dialogLeft();
 		int bodyWidth = dialogWidth();
-		List<MutableComponent> lines = noticeLines(bodyWidth - 2 * NOTICE_INDENT);
+		tight = false;
+		List<MutableComponent> lines = noticeLines(bodyWidth - 2 * NOTICE_INDENT, false);
 		List<CheckboxWidget> stack = new ArrayList<>();
 		if (leftoverCheckbox != null) stack.add(leftoverCheckbox);
 		if (launchWritesCheckbox != null) stack.add(launchWritesCheckbox);
@@ -347,6 +361,11 @@ public final class PackConfirmScreen extends VersionedScreen {
 		}
 		while (contentHeight(jarRows) > room && jarRows > 1) jarRows--;
 		if (contentHeight(jarRows) > room && facts.size() > modFacts) facts.remove(facts.size() - 1);
+		if (contentHeight(jarRows) > room) {
+			tight = true;
+			lines.removeIf(line -> line.getString().isEmpty());
+			noticeHeight = lines.size() * LINE_HEIGHT;
+		}
 
 		Dialog dialog = layoutDialog(contentHeight(jarRows), noticeHeight, stackHeight(stack), footer);
 		int titleTop = dialog.titleTop();
@@ -359,7 +378,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 							this.font, bodyLeft + bodyWidth - historyWidth, titleTop - 5, historyWidth, 16, historyText,
 							button -> openHistory()));
 		}
-		factsTop = titleTop + cardHeaderHeight(!headerSubtitle.isEmpty()) + LINE_HEIGHT;
+		factsTop = titleTop + cardHeaderHeight(!headerSubtitle.isEmpty()) + factsGap();
 		listTop = factsTop + facts.size() * FACT_HEIGHT + LIST_GAP;
 		listBottom = listTop;
 		if (jarRows > 0) {
@@ -372,6 +391,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 		}
 		noticeTop = dialog.bodyTop();
 		noticeBottom = noticeTop + Math.max(0, dialog.bodyBottom() - noticeTop) / LINE_HEIGHT * LINE_HEIGHT;
+		if (noticeHeight > noticeBottom - noticeTop && !unverifiedFiles.isEmpty()) {
+			lines = noticeLines(bodyWidth - 2 * NOTICE_INDENT, true);
+			lines.removeIf(line -> line.getString().isEmpty());
+		}
 		addCardLines(NOTICE_INDENT, noticeTop, noticeBottom, lines);
 		existingModsTop = dialog.stackTop();
 		addCheckboxStack(stack, dialog.stackTop() + adviceHeight());
@@ -379,7 +402,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 	}
 
 	private int contentHeight(int jarRows) {
-		int height = cardHeaderHeight(!headerSubtitle.isEmpty()) + LINE_HEIGHT + facts.size() * FACT_HEIGHT;
+		int height = cardHeaderHeight(!headerSubtitle.isEmpty()) + factsGap() + facts.size() * FACT_HEIGHT;
 		return jarRows > 0 ? height + LIST_GAP + listHeight(jarRows) : height - (FACT_HEIGHT - LINE_HEIGHT);
 	}
 
@@ -395,9 +418,16 @@ public final class PackConfirmScreen extends VersionedScreen {
 		return adviceHeight() + checkboxStackHeight(stack);
 	}
 
-	/** What the player has to know before they press Install, next to the bar. */
-	private List<MutableComponent> noticeLines(int wrapWidth) {
+	/**
+	 * What the player has to know before they press Install, next to the bar. The malware warning comes last, or first
+	 * when the rest has to scroll.
+	 */
+	private List<MutableComponent> noticeLines(int wrapWidth, boolean malwareFirst) {
 		List<MutableComponent> lines = new ArrayList<>();
+		if (malwareFirst) {
+			lines.addAll(malwareLines(wrapWidth));
+			lines.add(blankLine());
+		}
 		appendVersionSwitchLines(lines, wrapWidth);
 		if (laterPreview != null && laterPreview.mode() == UpdatePreview.Mode.ROLLBACK) {
 			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth));
@@ -407,9 +437,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 		appendGroupLines(lines, wrapWidth);
 		if (lines.size() > before) lines.add(blankLine());
 		if (unverifiedFiles.isEmpty()) {
-			String notice = PackConfirmCopy.selectedJarCount(target()) > 0 ? "automodpack.confirm.listed"
-					: "automodpack.confirm.noMods";
-			lines.addAll(wrapParagraph(this.font, VersionedText.str(notice), wrapWidth));
+			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.listed"), wrapWidth));
 			return lines;
 		}
 		lines.addAll(
@@ -418,9 +446,15 @@ public final class PackConfirmScreen extends VersionedScreen {
 						unreachableProviders().isEmpty() ? PackConfirmCopy.unlistedNotice(unverifiedFiles.size())
 								: PackConfirmCopy.unreachableNotice(unreachableProviders()),
 						wrapWidth));
-		lines.add(blankLine());
-		lines.addAll(accentParagraph(this.font, VersionedText.str("automodpack.confirm.malware"), wrapWidth));
+		if (!malwareFirst) {
+			lines.add(blankLine());
+			lines.addAll(malwareLines(wrapWidth));
+		}
 		return lines;
+	}
+
+	private List<MutableComponent> malwareLines(int wrapWidth) {
+		return accentParagraph(this.font, VersionedText.str("automodpack.confirm.malware"), wrapWidth);
 	}
 
 	private void appendVersionSwitchLines(List<MutableComponent> lines, int wrapWidth) {
