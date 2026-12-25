@@ -61,10 +61,9 @@ class ClientHeadAndJournalMirrorTest {
 		PackMirror mirror = new PackMirror(storage);
 		String headToken = sha1("head-content");
 		Path fetched = fetchedJournal(storage, headToken, sha1("older-content"));
-		assertTrue(mirror.lastJournalToken(FIRST_PACK).isEmpty());
 		assertTrue(mirror.journalEntries(FIRST_PACK).isEmpty());
 		mirror.replaceJournalFrom(FIRST_PACK, fetched);
-		assertEquals(headToken, mirror.lastJournalToken(FIRST_PACK).orElseThrow());
+		assertEquals(headToken, newestToken(mirror));
 		assertEquals(2, mirror.journalEntries(FIRST_PACK).size());
 		assertFalse(Files.exists(fetched));
 	}
@@ -112,7 +111,7 @@ class ClientHeadAndJournalMirrorTest {
 		Assumptions.assumeTrue(
 				before.fileKey() != null,
 				"This filesystem reports no file key; the Windows fallback keys on size and modification time");
-		assertEquals(firstHead, mirror.lastJournalToken(FIRST_PACK).orElseThrow());
+		assertEquals(firstHead, newestToken(mirror));
 
 		Path replacement = fetchedJournal(storage, secondHead, older);
 		assertEquals(before.size(), Files.size(replacement), "the replacement must keep the exact byte length");
@@ -121,8 +120,13 @@ class ClientHeadAndJournalMirrorTest {
 		assertEquals(before.lastModifiedTime(), Files.getLastModifiedTime(journal));
 
 		assertEquals(
-				secondHead, mirror.lastJournalToken(FIRST_PACK).orElseThrow(),
+				secondHead, newestToken(mirror),
 				"a replaced mirror with the old size and modification time must be parsed again");
+	}
+
+	private static String newestToken(PackMirror mirror) throws Exception {
+		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
+		return entries.get(entries.size() - 1).contentToken();
 	}
 
 	private ClientStorage storage() throws Exception {

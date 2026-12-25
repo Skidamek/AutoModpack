@@ -424,28 +424,32 @@ public final class ModpackApply implements AutoCloseable {
 
 	UpdatePreview preview(Prepared plan) throws IOException {
 		if (plan.target == null) return removalPreview(plan);
-		UpdatePreview preview = previewFor(plan, true).withReferences(sources.pagesOf(plan.planned));
+		UpdatePreview preview = previewFor(plan).withReferences(sources.pagesOf(plan.planned));
 		return plan.mode == UpdatePreview.Mode.ROLLBACK ? preview.withMode(UpdatePreview.Mode.ROLLBACK) : preview;
 	}
 
-	private UpdatePreview previewFor(Prepared plan, boolean mirrorHeadFallback) throws IOException {
+	private UpdatePreview previewFor(Prepared plan) throws IOException {
 		SelectedModpackTarget target = plan.target;
 		String modpackId = target.manifest().modpackId();
-		List<JournalEntry> journal = new PackMirror(storage).journalEntries(modpackId);
-		return UpdatePreview
-				.forUpdate(
-						plan.planned.plan(), target.selection(), journal, installedToken(modpackId, mirrorHeadFallback))
+		// Going back installs nothing the server published since, so there is no news to show.
+		List<JournalEntry> journal = plan.mode == UpdatePreview.Mode.ROLLBACK ? List.of()
+				: new PackMirror(storage).journalEntries(modpackId);
+		return UpdatePreview.forUpdate(plan.planned.plan(), target.selection(), journal, installedToken(modpackId))
 				.withFeatureManifest(target.manifest())
 				.withNewGroups(newlyAddedChoosableGroups(target))
 				.withUnownedLocalMods(plan.planned.unownedLocalMods().keySet().stream().sorted().toList())
 				.withRemainingWireBytes(plan.remainingBytes);
 	}
 
-	/** The installed bookmark that cuts a preview's journal tail, or the mirror's last entry as the switch flow's fallback. */
-	private String installedToken(String modpackId, boolean mirrorHeadFallback) throws IOException {
-		ActivePointerView state = storage.activePointer();
-		if (state != null && modpackId.equals(state.modpackId())) return state.contentToken();
-		return mirrorHeadFallback ? new PackMirror(storage).lastJournalToken(modpackId).orElse("") : "";
+	/**
+	 * The version of the pack this instance has, or had last while another pack is active; what the server published
+	 * after it is news. Empty for a pack that never ran here. The mirror cannot answer: fetching the target already made
+	 * it the newest entry there.
+	 */
+	private String installedToken(String modpackId) throws IOException {
+		ActivePointerView active = storage.activePointer();
+		if (active != null && modpackId.equals(active.modpackId())) return active.contentToken();
+		return StateHistory.lastContentToken(storage, modpackId).orElse("");
 	}
 
 	/**
@@ -484,7 +488,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private void recordUpdateChangelogs(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
-		UpdatePreview applied = previewFor(plan, false).withReferences(sources.pagesOf(update));
+		UpdatePreview applied = previewFor(plan).withReferences(sources.pagesOf(update));
 		plan.changelogs.replaceWith(applied);
 		if (update.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) {
 			ModpackContentFields pack = plan.target.flatTarget();

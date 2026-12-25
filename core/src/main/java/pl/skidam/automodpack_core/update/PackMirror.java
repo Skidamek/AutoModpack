@@ -131,11 +131,6 @@ public final class PackMirror {
 		}
 	}
 
-	public Optional<String> lastJournalToken(String modpackId) throws IOException {
-		List<JournalEntry> entries = journalEntries(modpackId);
-		return entries.isEmpty() ? Optional.empty() : Optional.of(entries.get(entries.size() - 1).contentToken());
-	}
-
 	public void replaceJournalFrom(String modpackId, Path fetchedFile) throws IOException {
 		ModpackId.requireValid(modpackId);
 		StatSnapshot beforeParse = FileCache.statSnapshot(fetchedFile);

@@ -58,6 +58,7 @@ import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -288,6 +289,38 @@ class LaunchSyncTest {
 				next, world.storage(), PackSession.Source.offline(), world.loader())) {
 			ModpackApply.Prepared preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			assertEquals("v2 is longer".length(), apply.preview(preview).uncachedAcquisitionBytes());
+		}
+	}
+
+	/** The review lists what the server published after the version the player has, also while another pack is active. */
+	@Test
+	void anUpdateReviewListsWhatIsNewSinceTheVersionThisInstanceHadLast() throws Exception {
+		World world = world();
+		SelectedModpackTarget first = target(world, null, files(CONFIG, "v1"), "1.20.1");
+		assertEquals(List.of(first.document().contentToken()), news(world, first), "a first install is all new");
+
+		world.client().apply(first);
+		SelectedModpackTarget second = target(world, first, files(CONFIG, "v2"), "1.20.1");
+		List<String> update = List.of(second.document().contentToken());
+		assertEquals(update, news(world, second), "an update of the active pack");
+
+		world.client().apply(world.client().pack("another", files(CONFIG, "another")));
+		assertEquals(update, news(world, second), "an update of a pack that is not the active one");
+
+		world.client().apply(second);
+		target(world, second, files(CONFIG, "v3"), "1.20.1");
+		try (ModpackApply apply = new ModpackApply(
+				first, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared rollback = apply.planRollback(AcquisitionView.SILENT).orElseThrow();
+			assertEquals(List.of(), apply.preview(rollback).journal(), "going back brings nothing new");
+		}
+	}
+
+	private static List<String> news(World world, SelectedModpackTarget target) throws Exception {
+		try (ModpackApply apply = new ModpackApply(
+				target, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			return apply.preview(preview).journal().stream().map(JournalEntry::contentToken).toList();
 		}
 	}
 
