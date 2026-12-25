@@ -35,6 +35,8 @@ import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.GroupFileFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidate;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
@@ -441,12 +443,10 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		tampered.publish(candidate(tamperedState, "two", "content-two"), "Second", null);
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
-		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		ModpackGroupFields group = new ModpackGroupFields();
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = "one";
-		group.files = Map.of(
-				"config/example.txt",
-				new ModpackJsons.CompleteModpackContentFields.GroupFileFields("8", false, sha1("tampered"), null));
+		group.files = Map.of("config/example.txt", new GroupFileFields("8", false, sha1("tampered"), null));
 		fields.groups = Map.of("main", group);
 		Files.write(
 				DataRootResolver.objectFile(tamperedObjects, tamperedRoot.entry().policySha1()),

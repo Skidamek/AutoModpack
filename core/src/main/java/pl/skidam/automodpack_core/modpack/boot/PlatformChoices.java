@@ -16,6 +16,7 @@ import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
+import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver.SelectionUpdate;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 
 /** The group choices players of one platform have, each answered by the resolver the client itself uses. */
@@ -74,8 +75,7 @@ final class PlatformChoices {
 	private Optional<Set<String>> resolve(Set<String> picks) {
 		SelectionIntent intent = least;
 		for (String pick : picks) {
-			GroupSelectionResolver.SelectionUpdate update = GroupSelectionResolver
-					.activateGroup(manifest, intent, pick, platform);
+			SelectionUpdate update = GroupSelectionResolver.activateGroup(manifest, intent, pick, platform);
 			if (!update.ok()) return Optional.empty();
 			intent = update.intent();
 		}

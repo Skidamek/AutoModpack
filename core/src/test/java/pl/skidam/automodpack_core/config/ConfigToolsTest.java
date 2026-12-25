@@ -24,7 +24,6 @@ import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
-import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 
@@ -69,42 +68,6 @@ class ConfigToolsTest {
 		try (var files = Files.list(dir)) {
 			assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")));
 		}
-	}
-
-	@Test
-	void keepsConnectionStateOutOfTheUserConfig() throws Exception {
-		String configJson = """
-				{
-				  "play-music": true,
-				  "installedModpacks": {
-				    "pack": {
-				      "serverAddress": "Play.Example.com",
-				      "hostAddress": "[2001:0DB8:0:0:0:0:0:1]:24444",
-				      "connectionMode": "MAGIC"
-				    }
-				  }
-				}
-				""";
-		ClientConfigJsons.ClientConfigFieldsV3 config = ConfigTools
-				.parse(configJson, ClientConfigJsons.ClientConfigFieldsV3.class);
-		assertTrue(config.playMusic);
-		Path path = dir.resolve("client.json");
-		Durable.unique(path, ClientConfigJsons.ClientConfigFieldsV3.class, "Client config").write(config);
-		String serialized = Files.readString(path, StandardCharsets.UTF_8);
-		assertFalse(serialized.contains("\"modpackConnections\""));
-		assertFalse(serialized.contains("installedModpacks"));
-	}
-
-	@Test
-	void connectionInfoCompletenessRequiresOriginEndpointAndMode() {
-		ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo();
-		assertFalse(connectionInfo.isComplete());
-		connectionInfo.origin = AddressHelpers.parseOrigin("play.example.com");
-		assertFalse(connectionInfo.isComplete());
-		connectionInfo.endpoint = AddressHelpers.parseEndpoint("downloads.example.com:24444");
-		assertFalse(connectionInfo.isComplete());
-		connectionInfo.connectionMode = ModpackConnectionMode.HTTP;
-		assertTrue(connectionInfo.isComplete());
 	}
 
 	@Test

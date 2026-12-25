@@ -79,21 +79,7 @@ class HashUtilsTest {
 					bytes[position] = whitespace[random.nextInt(whitespace.length)];
 				}
 			}
-			long nonWhitespaceLength = 0;
-			for (byte value : bytes) {
-				if (!isCurseForgeWhitespace(value)) nonWhitespaceLength++;
-			}
-			String expected = naiveCurseForgeMurmur(bytes);
-			Path file = temporaryDirectory.resolve("murmur-" + size + ".bin");
-			Files.write(file, bytes);
-			try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
-				assertEquals(expected, CurseForgeMurmur2.hash(channel, nonWhitespaceLength), "size " + size);
-			}
-			assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file, nonWhitespaceLength), "size " + size);
-			assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file), "size " + size);
-			assertEquals(
-					new HashUtils.CopiedContent(HashUtils.sha1(bytes), size, nonWhitespaceLength),
-					HashUtils.digestFile(file), "size " + size);
+			assertMurmurVector(temporaryDirectory.resolve("murmur-" + size + ".bin"), bytes);
 		}
 	}
 

@@ -28,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,6 +41,8 @@ import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModEnvironment;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.boot.BootRules;
 import pl.skidam.automodpack_core.modpack.boot.ShippedMods;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
@@ -84,26 +87,20 @@ public final class ModpackCandidateScanner {
 			throw new CandidateBuildException(
 					"server.toml declares no [groups.*] tables, so the pack would ship nothing; declare at least [groups.main] or run '/automodpack groups import <folder>'");
 		}
-		if (modpack.categories != null) {
-			for (var categoryEntry : modpack.categories.entrySet()) {
-				try {
-					GroupManifestValidator.requireIdentifier(categoryEntry.getKey());
-				} catch (IllegalArgumentException e) {
-					throw new CandidateBuildException("Invalid category ID: " + categoryEntry.getKey(), e);
-				}
-				if (categoryEntry.getValue() == null) {
-					throw new CandidateBuildException("Category '" + categoryEntry.getKey() + "' has no declaration");
-				}
-			}
-		}
-		for (var entry : modpack.groups.entrySet()) {
+		if (modpack.categories != null) requireDeclared("Category", modpack.categories);
+		requireDeclared("Group", modpack.groups);
+	}
+
+	private static void requireDeclared(String kind, Map<String, ?> declarations) throws CandidateBuildException {
+		for (var entry : declarations.entrySet()) {
 			try {
 				GroupManifestValidator.requireIdentifier(entry.getKey());
 			} catch (IllegalArgumentException e) {
-				throw new CandidateBuildException("Invalid group ID: " + entry.getKey(), e);
+				throw new CandidateBuildException(
+						"Invalid " + kind.toLowerCase(Locale.ROOT) + " ID: " + entry.getKey(), e);
 			}
 			if (entry.getValue() == null) {
-				throw new CandidateBuildException("Group '" + entry.getKey() + "' has no declaration");
+				throw new CandidateBuildException(kind + " '" + entry.getKey() + "' has no declaration");
 			}
 		}
 	}
@@ -112,9 +109,7 @@ public final class ModpackCandidateScanner {
 		Objects.requireNonNull(request);
 		ServerConfigJsons.ModpackFields modpack = request.modpack();
 		validateDeclarations(modpack);
-		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = modpack.categories == null
-				? Map.of()
-				: modpack.categories;
+		Map<String, CategoryFields> categories = modpack.categories == null ? Map.of() : modpack.categories;
 		Map<String, GroupRules> rulesByGroup = new LinkedHashMap<>();
 		ServerSideModExclusion packExclusion = ServerSideModExclusion.orDefault(modpack.autoExcludeServerSideMods);
 		for (var entry : modpack.groups.entrySet()) {
@@ -131,23 +126,17 @@ public final class ModpackCandidateScanner {
 				throw new CandidateBuildException("Group directory escapes host-modpack: " + groupId);
 			}
 			for (var file : walk(
-					groupDirectory, logicalDirectory -> recordGroupTreeExclusion(
+					groupDirectory, groupDirectory, logicalDirectory -> recordGroupTreeExclusion(
 							groupRules, groupId, groupDirectory, logicalDirectory, ruleExclusions))
 					.entrySet()) {
 				// The group directory is included in full; exclude is the only way to leave content out of it.
-				PathRuleSet.Decision excluded = groupRules.excluded(file.getKey());
-				if (excluded.matched()) {
-					ruleExclusions.add(
-							new ExcludedCandidate(
-									new CandidateSource(
-											groupId, file.getKey(), CandidateSource.SourceKind.GROUP_DIRECTORY,
-											file.getValue(), null),
-									ExcludedCandidate.Reason.EXCLUDED_BY_RULE,
-									"excluded by " + excluded.decisiveRule()));
-					continue;
-				}
 				CandidateSource source = new CandidateSource(
 						groupId, file.getKey(), CandidateSource.SourceKind.GROUP_DIRECTORY, file.getValue(), null);
+				PathRuleSet.Decision excluded = groupRules.exclude().evaluate(file.getKey());
+				if (excluded.matched()) {
+					ruleExclusions.add(excludedBy(source, excluded.decisiveRule()));
+					continue;
+				}
 				sources.computeIfAbsent(
 						sourceKey(groupId, file.getKey()), ignored -> new SourcePair()).explicit = source;
 			}
@@ -176,22 +165,16 @@ public final class ModpackCandidateScanner {
 						.entrySet()) {
 					for (String groupId : groupsByScanRoot.get(scanRoot)) {
 						GroupRules groupRules = rulesByGroup.get(groupId);
-						PathRuleSet.Decision included = groupRules.synced(file.getKey());
+						PathRuleSet.Decision included = groupRules.fromServer().evaluate(file.getKey());
 						if (!included.matched()) continue;
-						PathRuleSet.Decision excluded = groupRules.excluded(file.getKey());
-						if (excluded.matched()) {
-							ruleExclusions.add(
-									new ExcludedCandidate(
-											new CandidateSource(
-													groupId, file.getKey(), CandidateSource.SourceKind.SYNCED_ROOT,
-													file.getValue(), included.decisiveRule()),
-											ExcludedCandidate.Reason.EXCLUDED_BY_RULE,
-											"excluded by " + excluded.decisiveRule()));
-							continue;
-						}
 						CandidateSource source = new CandidateSource(
 								groupId, file.getKey(), CandidateSource.SourceKind.SYNCED_ROOT, file.getValue(),
 								included.decisiveRule());
+						PathRuleSet.Decision excluded = groupRules.exclude().evaluate(file.getKey());
+						if (excluded.matched()) {
+							ruleExclusions.add(excludedBy(source, excluded.decisiveRule()));
+							continue;
+						}
 						SourcePair pair = sources
 								.computeIfAbsent(sourceKey(groupId, file.getKey()), ignored -> new SourcePair());
 						if (pair.synced != null && !pair.synced.sourcePath().equals(source.sourcePath())) {
@@ -211,8 +194,8 @@ public final class ModpackCandidateScanner {
 				futures.add(CompletableFuture.supplyAsync(() -> {
 					try {
 						return process(
-								pair, rulesByGroup.get(pair.groupId()),
-								exclusionMode(modpack.groups.get(pair.groupId()), packExclusion), request);
+								pair, rulesByGroup.get(pair.source().groupId()),
+								exclusionMode(modpack.groups.get(pair.source().groupId()), packExclusion), request);
 					} catch (CandidateBuildException e) {
 						throw new CompletionException(e);
 					}
@@ -234,8 +217,7 @@ public final class ModpackCandidateScanner {
 			cleanup(results, taskFailure);
 			throw taskFailure;
 		}
-		results.sort(
-				Comparator.comparing(result -> result.selected == null ? result.sourceForOrdering() : result.selected));
+		results.sort(Comparator.comparing(PathResult::source));
 		applyPlatformSideVerdicts(results);
 
 		Map<String, Map<String, GroupManifest.GroupFile>> filesByGroup = new TreeMap<>();
@@ -246,9 +228,9 @@ public final class ModpackCandidateScanner {
 			requireMergeableTogether(modpack.groups.keySet(), results);
 			for (PathResult result : results) {
 				exclusions.addAll(result.exclusions);
-				if (result.selected == null || result.file == null) continue;
+				if (result.file == null) continue;
 				GroupManifest.GroupFile file = result.file;
-				filesByGroup.get(result.selected.groupId()).put(result.selected.logicalPath(), file);
+				filesByGroup.get(result.source.groupId()).put(result.source.logicalPath(), file);
 				if (result.object != null) {
 					StagedObject redundant = objects.putIfAbsent(file.sha1().toLowerCase(Locale.ROOT), result.object);
 					if (redundant != null) result.object.delete();
@@ -263,10 +245,10 @@ public final class ModpackCandidateScanner {
 			fields.loaderVersion = request.loaderVersion();
 			fields.mcVersion = request.mcVersion();
 			fields.categories = new LinkedHashMap<>(categories);
-			Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groupFields = new LinkedHashMap<>();
+			Map<String, ModpackGroupFields> groupFields = new LinkedHashMap<>();
 			for (var entry : modpack.groups.entrySet()) {
 				ServerConfigJsons.GroupDeclaration declaration = entry.getValue();
-				ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+				ModpackGroupFields group = new ModpackGroupFields();
 				group.name = declaration.name;
 				group.description = declaration.description;
 				group.category = declaration.category;
@@ -298,13 +280,13 @@ public final class ModpackCandidateScanner {
 		Map<String, List<JarFacts>> jars = new LinkedHashMap<>();
 		Map<String, Map<String, ShippedMods.OverrideFile>> overrides = new LinkedHashMap<>();
 		for (PathResult result : results) {
-			if (result.selected == null || result.file == null) continue;
-			String group = result.selected.groupId();
-			String path = result.selected.logicalPath();
+			if (result.file == null) continue;
+			String group = result.source.groupId();
+			String path = result.source.logicalPath();
 			if (result.facts != null && ModpackPathPolicy.isActiveCanonicalMod(path)) {
 				jars.computeIfAbsent(group, ignored -> new ArrayList<>()).add(result.facts);
 			} else if (BootRules.isOverrideFile(path)) {
-				byte[] content = content(result.selected, result.object);
+				byte[] content = content(result.source, result.object);
 				overrides.computeIfAbsent(path, ignored -> new LinkedHashMap<>())
 						.put(group, new ShippedMods.OverrideFile(content, result.file.merge()));
 			}
@@ -320,51 +302,46 @@ public final class ModpackCandidateScanner {
 
 	private PathResult process(SourcePair pair, GroupRules rules, ServerSideModExclusion exclusion, Request request)
 			throws CandidateBuildException {
-		List<ExcludedCandidate> exclusions = new ArrayList<>();
-		CandidateSource candidate = pair.explicit != null ? pair.explicit : pair.synced;
-		CandidateSource selected = null;
-		GroupManifest.GroupFile file = null;
-		StagedObject object = null;
-		StableSourceSnapshotter.Snapshot snapshot = null;
-		if (candidate != null) {
-			snapshot = sourceSnapshotter.snapshot(
-					candidate, exclusion.dropsJarMetadata(), request.stagingDirectory(), request.fileCache(),
-					request.modFileCache(), request.objectStoreDirectory(), request.materializeMissingObjects());
-			if (snapshot.exclusion() != null) {
-				exclusions.add(excluded(candidate, snapshot.exclusion()));
-			} else if (ownedByInstalledPack(candidate, snapshot, request)) {
-				deleteStaged(snapshot.object(), candidate);
-				exclusions.add(
-						new ExcludedCandidate(
-								candidate, ExcludedCandidate.Reason.INSTALLED_PACK_FILE,
-								"belongs to a modpack installed on this instance"));
-			} else if (snapshot.file() != null) {
-				selected = candidate;
-				file = snapshot.file();
-				object = snapshot.object();
-			}
+		CandidateSource source = pair.source();
+		StableSourceSnapshotter.Snapshot snapshot = sourceSnapshotter.snapshot(
+				source, exclusion.dropsJarMetadata(), request.stagingDirectory(), request.fileCache(),
+				request.modFileCache(), request.objectStoreDirectory(), request.materializeMissingObjects());
+		GroupManifest.GroupFile file = snapshot.file();
+		StagedObject object = snapshot.object();
+		if (snapshot.exclusion() != null) {
+			return PathResult.excluded(
+					source,
+					new ExcludedCandidate(source, snapshot.exclusion().reason(), snapshot.exclusion().message()),
+					snapshot.facts(), exclusion);
 		}
-		if (selected != null && file != null) {
-			PathRuleSet.Decision editable = rules.editable(selected.logicalPath());
-			PathRuleSet.Decision merge = rules.merge(selected.logicalPath());
-			if (merge.matched()) {
-				try {
-					ConfigMerger.requireMergeable(selected.logicalPath(), List.of(content(selected, object)));
-				} catch (IOException e) {
-					deleteStaged(object, selected);
-					throw new CandidateBuildException(
-							"Group '" + rules.groupId() + "' cannot merge " + selected.logicalPath() + ": "
-									+ e.getMessage() + ". Fix the file, or leave it out of 'merge' to ship it whole",
-							e);
-				}
+		if (ownedByInstalledPack(source, snapshot, request)) {
+			deleteStaged(object, source);
+			return PathResult.excluded(
+					source,
+					new ExcludedCandidate(
+							source, ExcludedCandidate.Reason.INSTALLED_PACK_FILE,
+							"belongs to a modpack installed on this instance"),
+					snapshot.facts(), exclusion);
+		}
+		if (file == null) return new PathResult(source, null, null, List.of(), snapshot.facts(), null, exclusion);
+		boolean merge = rules.merge().matches(source.logicalPath());
+		if (merge) {
+			try {
+				ConfigMerger.requireMergeable(source.logicalPath(), List.of(content(source, object)));
+			} catch (IOException e) {
+				deleteStaged(object, source);
+				throw new CandidateBuildException(
+						"Group '" + rules.groupId() + "' cannot merge " + source.logicalPath() + ": " + e.getMessage()
+								+ ". Fix the file, or leave it out of 'merge' to ship it whole",
+						e);
 			}
-			file = new GroupManifest.GroupFile(
-					file.size(), editable.matched(), merge.matched(), file.sha1(), file.murmur());
 		}
 		return new PathResult(
-				selected, file, object, exclusions, pair.explicit != null ? pair.explicit : pair.synced,
-				snapshot == null ? null : snapshot.facts(),
-				file != null && HashUtils.isSha1(file.sha1()) ? HashUtils.normalizeSha1(file.sha1()) : null, exclusion);
+				source,
+				new GroupManifest.GroupFile(
+						file.size(), rules.editable().matches(source.logicalPath()), merge, file.sha1(), file.murmur()),
+				object, List.of(), snapshot.facts(),
+				HashUtils.isSha1(file.sha1()) ? HashUtils.normalizeSha1(file.sha1()) : null, exclusion);
 	}
 
 	/** Refuses merge files that are fine alone but cannot be combined when a player enables all their groups. */
@@ -372,9 +349,9 @@ public final class ModpackCandidateScanner {
 			throws CandidateBuildException {
 		Map<String, Map<String, PathResult>> merged = new TreeMap<>();
 		for (PathResult result : results) {
-			if (result.selected == null || result.file == null || !result.file.merge()) continue;
-			merged.computeIfAbsent(result.selected.logicalPath(), ignored -> new LinkedHashMap<>())
-					.put(result.selected.groupId(), result);
+			if (result.file == null || !result.file.merge()) continue;
+			merged.computeIfAbsent(result.source.logicalPath(), ignored -> new LinkedHashMap<>())
+					.put(result.source.groupId(), result);
 		}
 		for (var entry : merged.entrySet()) {
 			if (entry.getValue().size() < 2) continue;
@@ -383,7 +360,7 @@ public final class ModpackCandidateScanner {
 				List<byte[]> contents = new ArrayList<>();
 				for (String group : groups) {
 					PathResult result = entry.getValue().get(group);
-					contents.add(content(result.selected, result.object));
+					contents.add(content(result.source, result.object));
 				}
 				ConfigMerger.requireMergeable(entry.getKey(), contents);
 			} catch (IOException e) {
@@ -453,22 +430,13 @@ public final class ModpackCandidateScanner {
 		for (int i : dropped) {
 			PathResult result = results.get(i);
 			String reason = "modrinth environment " + environments.get(result.normalizedSha1);
-			List<ExcludedCandidate> exclusions = new ArrayList<>(result.exclusions);
-			exclusions.add(new ExcludedCandidate(result.selected, ExcludedCandidate.Reason.SERVER_SIDE_MOD, reason));
-			if (result.object != null) {
-				try {
-					result.object.delete();
-				} catch (IOException e) {
-					LOGGER.error(
-							"Could not delete the staged object of the platform-excluded {}",
-							result.selected.logicalPath(), e);
-				}
-			}
+			deleteStaged(result.object, result.source);
 			results.set(
 					i,
-					new PathResult(
-							null, null, null, exclusions, result.sourceForOrdering, result.facts, null,
-							result.exclusionMode));
+					PathResult.excluded(
+							result.source,
+							new ExcludedCandidate(result.source, ExcludedCandidate.Reason.SERVER_SIDE_MOD, reason),
+							result.facts, result.exclusionMode));
 		}
 	}
 
@@ -484,14 +452,11 @@ public final class ModpackCandidateScanner {
 			String groupId,
 			ServerConfigJsons.ModpackFields modpack,
 			ServerConfigJsons.GroupDeclaration declaration) throws CandidateBuildException {
-		List<String> fromServer = declaration.fromServer == null ? List.of() : List.copyOf(declaration.fromServer);
-		List<String> exclude = mergeRules(modpack.exclude, declaration.exclude);
-		PathRuleSet fromServerRules = compileRuleSet(fromServer, groupId, "from-server");
-		PathRuleSet excludeRules = compileRuleSet(exclude, groupId, "exclude");
-		PathRuleSet editableRules = compileRuleSet(
-				mergeRules(modpack.editable, declaration.editable), groupId, "editable");
-		PathRuleSet mergeRules = compileRuleSet(mergeRules(modpack.merge, declaration.merge), groupId, "merge");
-		return new GroupRules(groupId, fromServerRules, excludeRules, editableRules, mergeRules);
+		return new GroupRules(
+				groupId, compileRuleSet(mergeRules(null, declaration.fromServer), groupId, "from-server"),
+				compileRuleSet(mergeRules(modpack.exclude, declaration.exclude), groupId, "exclude"),
+				compileRuleSet(mergeRules(modpack.editable, declaration.editable), groupId, "editable"),
+				compileRuleSet(mergeRules(modpack.merge, declaration.merge), groupId, "merge"));
 	}
 
 	private static List<String> mergeRules(Set<String> packRules, Set<String> groupRules) {
@@ -558,8 +523,8 @@ public final class ModpackCandidateScanner {
 		return taskFailure;
 	}
 
-	private static ExcludedCandidate excluded(CandidateSource source, StableSourceSnapshotter.Exclusion exclusion) {
-		return new ExcludedCandidate(source, exclusion.reason(), exclusion.message());
+	private static ExcludedCandidate excludedBy(CandidateSource source, String rule) {
+		return new ExcludedCandidate(source, ExcludedCandidate.Reason.EXCLUDED_BY_RULE, "excluded by " + rule);
 	}
 
 	private static void cleanup(List<PathResult> results, Exception failure) {
@@ -609,15 +574,6 @@ public final class ModpackCandidateScanner {
 	}
 
 	/**
-	 * Decides whether every file beneath a logical directory is certainly dropped, so visiting it cannot change the
-	 * candidate.
-	 */
-	@FunctionalInterface
-	private interface SubtreePruner {
-		boolean prunes(String logicalDirectory);
-	}
-
-	/**
 	 * A synced walk visits a directory only while some group listening to this scan root could still take a file from
 	 * beneath it. AutoModpack's own server tree is never pack content, and the group folders inside it are reached by the
 	 * group directory walk instead, so the sync walk skips that whole tree outright. A tree the exclude rules cover is
@@ -636,11 +592,11 @@ public final class ModpackCandidateScanner {
 			String rule = rules.syncedExcludedTreeRule(logicalDirectory);
 			if (rule == null) continue;
 			exclusions.add(
-					new ExcludedCandidate(
+					excludedBy(
 							new CandidateSource(
 									rules.groupId(), logicalDirectory, CandidateSource.SourceKind.SYNCED_ROOT,
 									serverRoot.resolve(logicalDirectory), rule),
-							ExcludedCandidate.Reason.EXCLUDED_BY_RULE, "excluded by " + rule));
+							rule));
 		}
 		return true;
 	}
@@ -655,19 +611,16 @@ public final class ModpackCandidateScanner {
 		String rule = rules.excludedTreeRule(logicalDirectory);
 		if (rule == null) return false;
 		exclusions.add(
-				new ExcludedCandidate(
+				excludedBy(
 						new CandidateSource(
 								groupId, logicalDirectory, CandidateSource.SourceKind.GROUP_DIRECTORY,
 								groupDirectory.resolve(logicalDirectory), rule),
-						ExcludedCandidate.Reason.EXCLUDED_BY_RULE, "excluded by " + rule));
+						rule));
 		return true;
 	}
 
-	private static NavigableMap<String, Path> walk(Path root, SubtreePruner pruner) throws CandidateBuildException {
-		return walk(root, root, pruner);
-	}
-
-	private static NavigableMap<String, Path> walk(Path root, Path logicalRoot, SubtreePruner pruner)
+	/** Every file under {@code root}, except beneath the logical directories {@code pruned} rules out. */
+	private static NavigableMap<String, Path> walk(Path root, Path logicalRoot, Predicate<String> pruned)
 			throws CandidateBuildException {
 		TreeMap<String, Path> files = new TreeMap<>();
 		if (root == null || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return files;
@@ -692,7 +645,7 @@ public final class ModpackCandidateScanner {
 							}
 							String logicalDirectory = LogicalPath
 									.normalize(normalizedLogicalRoot.relativize(normalizedDirectory).toString());
-							return pruner.prunes(logicalDirectory) ? FileVisitResult.SKIP_SUBTREE
+							return pruned.test(logicalDirectory) ? FileVisitResult.SKIP_SUBTREE
 									: FileVisitResult.CONTINUE;
 						}
 
@@ -726,24 +679,8 @@ public final class ModpackCandidateScanner {
 			String groupId,
 			PathRuleSet fromServer,
 			PathRuleSet exclude,
-			PathRuleSet editableRules,
-			PathRuleSet mergeRules) {
-		private PathRuleSet.Decision synced(String path) {
-			return fromServer.evaluate(path);
-		}
-
-		private PathRuleSet.Decision excluded(String path) {
-			return exclude.evaluate(path);
-		}
-
-		private PathRuleSet.Decision editable(String path) {
-			return editableRules.evaluate(path);
-		}
-
-		private PathRuleSet.Decision merge(String path) {
-			return mergeRules.evaluate(path);
-		}
-
+			PathRuleSet editable,
+			PathRuleSet merge) {
 		/** The exclude rule that closes a whole tree, or null when some descendant survives the negated rules. */
 		private String excludedTreeRule(String logicalDirectory) {
 			return exclude.coversEveryPathBelow(logicalDirectory) ? exclude.coveringRule(logicalDirectory) : null;
@@ -772,20 +709,29 @@ public final class ModpackCandidateScanner {
 		private CandidateSource explicit;
 		private CandidateSource synced;
 
-		private String groupId() {
-			return explicit != null ? explicit.groupId() : synced.groupId();
+		/** A file in the group's own folder wins over the synced one. */
+		private CandidateSource source() {
+			return explicit != null ? explicit : synced;
 		}
 	}
 
+	/** One processed source; {@code file} is null when the pack leaves it out. */
 	private record PathResult(
-			CandidateSource selected,
+			CandidateSource source,
 			GroupManifest.GroupFile file,
 			StagedObject object,
 			List<ExcludedCandidate> exclusions,
-			CandidateSource sourceForOrdering,
 			JarFacts facts,
 			String normalizedSha1,
-			ServerSideModExclusion exclusionMode) {}
+			ServerSideModExclusion exclusionMode) {
+		private static PathResult excluded(
+				CandidateSource source,
+				ExcludedCandidate exclusion,
+				JarFacts facts,
+				ServerSideModExclusion mode) {
+			return new PathResult(source, null, null, List.of(exclusion), facts, null, mode);
+		}
+	}
 
 	public record Request(
 			String modpackId,

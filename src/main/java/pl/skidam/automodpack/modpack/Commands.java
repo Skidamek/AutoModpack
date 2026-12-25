@@ -3,11 +3,14 @@ package pl.skidam.automodpack.modpack;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Predicate;
+import java.util.function.ToIntBiFunction;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 /*? if >= 26.4 {*/
@@ -48,8 +51,7 @@ public class Commands {
 				.then(publishTail(argument("guard-token", StringArgument.word()), (context, notes, notice) -> host(context)
 						.generateIfContent(arg(context, "guard-token"), notes, notice)));
 		var generateRevertNode = literal("revert")
-				.then(argument("seq", StringArgument.word())
-						.executes(context -> host(context).previewRevert(arg(context, "seq")))
+				.then(value("seq", StringArgument.word(), HostCommands::previewRevert)
 						.then(publishTail(literal("confirm"), (context, notes, notice) -> host(context)
 								.revert(arg(context, "seq"), notes, notice))));
 		var generateStorageNode = literal("storage")
@@ -66,22 +68,18 @@ public class Commands {
 				.then(literal("preview")
 						.executes(context -> host(context).preview(null))
 						.then(literal("notes")
-								.then(argument("notes", StringArgument.greedyString())
-										.executes(context -> host(context).preview(arg(context, "notes"))))))
+								.then(value("notes", StringArgument.greedyString(), HostCommands::preview))))
 				.then(generateIfContentNode)
 				.then(generateRevertNode)
 				.then(literal("history").executes(context -> host(context).history()))
 				.then(literal("replace-notes")
 						.executes(context -> host(context).replaceNotes(null))
-						.then(argument("notes", StringArgument.greedyString())
-								.executes(context -> host(context).replaceNotes(arg(context, "notes")))))
+						.then(value("notes", StringArgument.greedyString(), HostCommands::replaceNotes)))
 				.then(generateStorageNode)
 				.then(literal("export-http")
-						.then(argument("directory", StringArgument.greedyString())
-								.executes(context -> host(context).exportHttp(arg(context, "directory"), false)))
+						.then(value("directory", StringArgument.greedyString(), (host, directory) -> host.exportHttp(directory, false)))
 						.then(literal("all")
-								.then(argument("directory", StringArgument.greedyString())
-										.executes(context -> host(context).exportHttp(arg(context, "directory"), true)))))
+								.then(value("directory", StringArgument.greedyString(), (host, directory) -> host.exportHttp(directory, true)))))
 				.then(literal("export-packs")
 						.executes(context -> host(context).exportPacks(false))
 						.then(literal("all").executes(context -> host(context).exportPacks(true))));
@@ -99,8 +97,7 @@ public class Commands {
 						.then(literal("invite")
 								.requires(OPERATOR)
 								.executes(context -> host(context).inviteUsage())
-								.then(argument("minecraft-address", StringArgument.greedyString())
-										.executes(context -> host(context).invite(arg(context, "minecraft-address")))))
+								.then(value("minecraft-address", StringArgument.greedyString(), HostCommands::invite)))
 						.then(literal("host")
 								.requires(OPERATOR)
 								.executes(context -> host(context).hostAbout())
@@ -142,15 +139,21 @@ public class Commands {
 								.executes(context -> host(context).groups())
 								.then(literal("import")
 										.executes(context -> host(context).groupsImport(null))
-										.then(argument("folder", StringArgument.word())
-												.executes(context -> host(context).groupsImport(arg(context, "folder")))))
-								.then(argument("group-id", StringArgument.word())
-										.executes(context -> host(context).groupDetail(arg(context, "group-id"))))));
+										.then(value("folder", StringArgument.word(), HostCommands::groupsImport)))
+								.then(value("group-id", StringArgument.word(), HostCommands::groupDetail))));
 
 		dispatcher.register(
 				literal("amp")
 						.executes(Commands::openScreen)
 						.redirect(automodpackNode));
+	}
+
+	/** One text argument handed to a host command. */
+	private static RequiredArgumentBuilder<CommandSourceStack, String> value(
+			String name,
+			ArgumentType<String> type,
+			ToIntBiFunction<HostCommands, String> command) {
+		return argument(name, type).executes(context -> command.applyAsInt(host(context), arg(context, name)));
 	}
 
 	private static LiteralArgumentBuilder<CommandSourceStack> fingerprintNode(String name) {
@@ -159,8 +162,7 @@ public class Commands {
 				.executes(context -> host(context).fingerprint())
 				.then(literal("dns")
 						.executes(context -> host(context).fingerprintDnsUsage())
-						.then(argument("minecraft-hostname", StringArgument.word())
-								.executes(context -> host(context).fingerprintDns(arg(context, "minecraft-hostname")))));
+						.then(value("minecraft-hostname", StringArgument.word(), HostCommands::fingerprintDns)));
 	}
 
 	/** The chat line's Update button: a forced notice to this player alone, so its client takes the update stage now. */

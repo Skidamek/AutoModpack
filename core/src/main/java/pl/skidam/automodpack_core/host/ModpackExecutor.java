@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -93,6 +94,8 @@ public class ModpackExecutor {
 	static final String GUARD_MISMATCH = "Fresh candidate content does not match the requested guard";
 	/** Starts the guard of a first version, which names its files: every preview of one makes up a new pack id, so the usual guard never matches again. */
 	private static final String FIRST_VERSION = "first:";
+
+	private static final String NEVER_PUBLISHED = "No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.";
 
 	private final Path serverRoot;
 	private final Path groupRoot;
@@ -210,9 +213,10 @@ public class ModpackExecutor {
 
 	public PreviewResult preview(String inlineNotes) {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		return under(OperationLocks.Operation.SCAN, "Failed to preview modpack generation", lease -> {
+		return under(OperationLocks.Operation.SCAN, "Failed to preview modpack generation", () -> {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
-			try (ModpackCandidate candidate = buildCandidate(serverConfig, current, false)) {
+			try (ModpackCandidate candidate = buildCandidate(
+					serverConfig, current, false, Identity.of(dataLayout.root()).files)) {
 				warnUnusableSelectedGroups(candidate.manifest());
 				PackAbsence absence = refuse(candidate);
 				GenerationDiff diff = GenerationDiff
@@ -225,7 +229,7 @@ public class ModpackExecutor {
 								Optional.of(notes.source())),
 						Optional.ofNullable(absence));
 			}
-		}, e -> new Rejected(new Refusal(Throwables.detail(e), e)));
+		}, Rejected::of);
 	}
 
 	public PublishResult publish() {
@@ -239,7 +243,7 @@ public class ModpackExecutor {
 	/** Publishes only when the fresh candidate's {@link CandidateState#guardToken} equals the one a preview printed. */
 	public PublishResult publishIfContent(String expectedGuardToken, String inlineNotes) {
 		if (!HashUtils.isCanonicalSha1(expectedGuardToken)) {
-			return new Rejected(new Refusal("Guard token must be a canonical 40-character lowercase SHA-1", null));
+			return Rejected.of("Guard token must be a canonical 40-character lowercase SHA-1");
 		}
 		return publishInternal(expectedGuardToken, inlineNotes);
 	}
@@ -261,20 +265,18 @@ public class ModpackExecutor {
 	/** Reverts only while {@code expectedToken} is the current content; null reverts from whatever is current. */
 	RevertResult revert(long targetSeq, String inlineNotes, String expectedToken) {
 		if (targetSeq < 1) {
-			return new Rejected(new Refusal("Rollback target must be a positive journal sequence", null));
+			return Rejected.of("Rollback target must be a positive journal sequence");
 		}
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
-			if (changedSince(expectedToken)) return new Rejected(new Refusal(GUARD_MISMATCH, null));
-			return pruned(bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig));
-		} catch (IllegalArgumentException e) {
-			return new Rejected(new Refusal(e.getMessage() == null ? "Invalid rollback target" : e.getMessage(), e));
-		} catch (OperationLocks.BusyException busy) {
-			return new Rejected(new Refusal(OperationLocks.BUSY, busy));
-		} catch (Exception e) {
-			LOGGER.error("Failed to publish modpack revert", e);
-			return new Rejected(new Refusal(Throwables.detail(e), e));
-		}
+		return under(OperationLocks.Operation.PUBLICATION, "Failed to publish modpack revert", () -> {
+			if (changedSince(expectedToken)) return Rejected.of(GUARD_MISMATCH);
+			try {
+				return pruned(bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig));
+			} catch (IllegalArgumentException e) {
+				return new Rejected(
+						new Refusal(e.getMessage() == null ? "Invalid rollback target" : e.getMessage(), e));
+			}
+		}, Rejected::of);
 	}
 
 	/** Whether another version is current than the one a player looked at; asked inside the operation's lease. */
@@ -291,17 +293,12 @@ public class ModpackExecutor {
 			GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
 			publication = generationStore.publishRestore(targetSeq, notes.text());
 			consumePatchNotes(notes);
-			PackDocument document = new PackDocument(
-					publication.manifest(), publication.entry().contentToken(), publication.entry().policySha1(),
-					publication.entry().createdAt(), publication.ledger(), "");
-			return new Reverted(document, targetSeq, List.of(), publication.hostingPaths());
+			return new Reverted(targetSeq, commit(publication));
 		} catch (Exception e) {
 			if (publication == null) throw e;
 			LOGGER.error("Modpack revert committed, but post-publication cleanup was incomplete", e);
 			return new Reverted(
-					currentDocument(publication), targetSeq,
-					List.of("Revert published, but post-publication cleanup was incomplete"),
-					publication.hostingPaths());
+					targetSeq, commit(publication, "Revert published, but post-publication cleanup was incomplete"));
 		}
 	}
 
@@ -328,24 +325,21 @@ public class ModpackExecutor {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		return under(
 				OperationLocks.Operation.PUBLICATION, "Failed to replace patch notes",
-				lease -> changedSince(expectedToken) ? new Rejected(new Refusal(GUARD_MISMATCH, null))
+				() -> changedSince(expectedToken) ? Rejected.of(GUARD_MISMATCH)
 						: bindHosting(replaceNotesLocked(inlineNotes), serverConfig),
-				e -> new Rejected(new Refusal(Throwables.detail(e), e)));
+				Rejected::of);
 	}
 
 	private ReplaceNotesResult replaceNotesLocked(String inlineNotes) throws Exception {
 		GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
 		if (current == null) {
-			return new Rejected(
-					new Refusal(
-							"No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.",
-							null));
+			return Rejected.of(NEVER_PUBLISHED);
 		}
 		GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
-		if (notes.text().isBlank()) return new Rejected(new Refusal("Patch notes are empty", null));
+		if (notes.text().isBlank()) return Rejected.of("Patch notes are empty");
 		JournalEntry entry = generationStore.replaceHeadNotes(notes.text());
 		consumePatchNotes(notes);
-		return new NotesReplaced(entry, currentDocument(current), List.of(), generationStore.hosting());
+		return new NotesReplaced(entry, new Commit(currentDocument(current), generationStore.hosting()));
 	}
 
 	public HttpExporter.Result exportHttp(Path targetDirectory, boolean includeAll) throws IOException {
@@ -363,7 +357,7 @@ public class ModpackExecutor {
 	 * the files a platform would serve.
 	 */
 	public PacksResult exportPacks(Path gameDirectory, boolean includeAll) {
-		return under(OperationLocks.Operation.SCAN, "Failed to export the modpack", lease -> {
+		return under(OperationLocks.Operation.SCAN, "Failed to export the modpack", () -> {
 			GenerationHosting hosting = generationStore.hosting();
 			GroupManifest manifest = hosting.catalogue().manifest();
 			ModpackJsons.ModpackContentFields target = SelectedModpackTarget.composeDefault(manifest, null);
@@ -378,7 +372,7 @@ public class ModpackExecutor {
 					.filter(group -> !target.selectedGroups.contains(group))
 					.toList();
 			return new PacksExported(packs, leftOut);
-		}, e -> new Rejected(new Refusal(Throwables.detail(e), e)));
+		}, Rejected::of);
 	}
 
 	PlatformSourceLookup platforms() {
@@ -433,9 +427,9 @@ public class ModpackExecutor {
 		for (int attempt = 1; attempt <= SOURCE_CHANGE_ATTEMPTS; attempt++) {
 			result = under(
 					OperationLocks.Operation.PUBLICATION, "Failed to publish modpack generation",
-					lease -> pruned(
+					() -> pruned(
 							bindHosting(publishLocked(serverConfig, expectedGuardToken, inlineNotes), serverConfig)),
-					e -> new Rejected(new Refusal(Throwables.detail(e), e)));
+					Rejected::of);
 			// Mods write their configs while the server starts; a file caught mid-write settles quickly.
 			SourceChangedException changed = result instanceof Rejected rejected ? sourceChange(rejected.cause())
 					: null;
@@ -477,10 +471,9 @@ public class ModpackExecutor {
 		try {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
 			boolean first = expectedGuardToken != null && expectedGuardToken.startsWith(FIRST_VERSION);
-			if (first && current != null) return new Rejected(new Refusal(GUARD_MISMATCH, null));
+			if (first && current != null) return Rejected.of(GUARD_MISMATCH);
 			if (expectedGuardToken != null && !first && current == null) {
-				return new Rejected(
-						new Refusal("A state guard is unavailable before the root generation is published", null));
+				return Rejected.of("A state guard is unavailable before the root generation is published");
 			}
 			FileCache fileCache = Identity.of(dataLayout.root()).files;
 			try (ModpackCandidate candidate = buildCandidate(serverConfig, current, true, fileCache)) {
@@ -494,30 +487,26 @@ public class ModpackExecutor {
 						current, candidate, token, diff, checkGroups(candidate, serverConfig), Optional.empty());
 				logProblems(candidateState.boot());
 				if (expectedGuardToken != null && !expectedGuardToken.equals(candidateState.reviewGuard())) {
-					return new Rejected(new Refusal(GUARD_MISMATCH, null));
+					return Rejected.of(GUARD_MISMATCH);
 				}
 
 				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
 				publication = generationStore.publish(candidate, notes.text(), fileCache);
 				if (current != null && publication.entry().seq() == current.seq()) {
-					return new NoChanges(
-							candidateState.withoutPatchNotesSource(), currentDocument(publication), List.of(),
-							publication.hostingPaths());
+					return new NoChanges(candidateState, commit(publication));
 				}
 
 				candidateState = candidateState.withPatchNotesSource(notes.source());
 				committedState = candidateState;
 				consumePatchNotes(notes);
-				return new Published(
-						candidateState, currentDocument(publication), List.of(), publication.hostingPaths());
+				return new Published(candidateState, commit(publication));
 			}
 		} catch (Exception e) {
 			if (publication == null || committedState == null) throw e;
 			LOGGER.error("Modpack publication committed, but candidate staging cleanup was incomplete", e);
 			return new Published(
-					committedState, currentDocument(publication),
-					List.of("Publication committed, but candidate staging cleanup was incomplete"),
-					publication.hostingPaths());
+					committedState,
+					commit(publication, "Publication committed, but candidate staging cleanup was incomplete"));
 		}
 	}
 
@@ -536,22 +525,20 @@ public class ModpackExecutor {
 
 	public LoadResult loadLast() {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		return under(OperationLocks.Operation.SCAN, "Failed to load the current modpack generation", lease -> {
+		return under(OperationLocks.Operation.SCAN, "Failed to load the current modpack generation", () -> {
 			GenerationStore.Current current = generationStore.loadPinned().orElse(null);
 			if (current == null) {
-				PackAbsence absence = new PackAbsence(
-						Kind.NEVER_PUBLISHED,
-						"No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.");
+				PackAbsence absence = new PackAbsence(Kind.NEVER_PUBLISHED, NEVER_PUBLISHED);
 				packAbsence = absence;
 				return new LoadResult.NothingPublished(absence);
 			}
 			PackDocument document = currentDocument(current);
 			warnUnusableSelectedGroups(document.manifest());
-			LoadResult loaded = bindHosting(new Loaded(document, generationStore.hosting()), serverConfig);
+			LoadResult loaded = bindHosting(new Loaded(new Commit(document, generationStore.hosting())), serverConfig);
 			// The bind clears the absence; the loaded generation's own emptiness sets it right back when it serves nobody.
 			packAbsence = absenceOf(document.manifest());
 			return loaded;
-		}, e -> new Rejected(new Refusal(Throwables.detail(e), e)));
+		}, Rejected::of);
 	}
 
 	public Optional<PackDocument> currentDocument() throws IOException {
@@ -572,10 +559,11 @@ public class ModpackExecutor {
 				"");
 	}
 
-	private PackDocument currentDocument(GenerationStore.Publication publication) {
-		return new PackDocument(
+	private static Commit commit(GenerationStore.Publication publication, String... warnings) {
+		PackDocument document = new PackDocument(
 				publication.manifest(), publication.entry().contentToken(), publication.entry().policySha1(),
 				publication.entry().createdAt(), publication.ledger(), "");
+		return new Commit(document, publication.hostingPaths(), warnings);
 	}
 
 	private CandidateState candidateState(
@@ -597,16 +585,10 @@ public class ModpackExecutor {
 	private ModpackCandidate buildCandidate(
 			ServerConfigJsons.ServerConfigFieldsV3 serverConfig,
 			GenerationStore.Current previous,
-			boolean materializeMissingObjects) throws IOException, CandidateBuildException {
-		return buildCandidate(serverConfig, previous, materializeMissingObjects, Identity.of(dataLayout.root()).files);
-	}
-
-	private ModpackCandidate buildCandidate(
-			ServerConfigJsons.ServerConfigFieldsV3 serverConfig,
-			GenerationStore.Current previous,
 			boolean materializeMissingObjects,
 			FileCache fileCache) throws IOException, CandidateBuildException {
-		validateConfiguration(serverConfig);
+		if (serverConfig == null) throw new CandidateBuildException("Server configuration is missing");
+		ModpackCandidateScanner.validateDeclarations(serverConfig.modpack);
 		prepareDirectories(serverConfig);
 		warnUndeclaredGroupFolders(serverConfig);
 		String modpackId = previous == null ? ModpackId.generate()
@@ -765,18 +747,13 @@ public class ModpackExecutor {
 		return manifest.groups().values().stream().mapToInt(group -> group.files().size()).sum();
 	}
 
-	@FunctionalInterface
-	private interface OperationBody<R> {
-		R run(OperationLocks.Lease lease) throws Exception;
-	}
-
 	private <R> R under(
 			OperationLocks.Operation operation,
 			String failureLog,
-			OperationBody<R> body,
-			Function<Exception, R> rejected) {
+			Callable<R> body,
+			Function<Exception, ? extends R> rejected) {
 		try (OperationLocks.Lease lease = locks.acquire(operation)) {
-			return body.run(lease);
+			return body.call();
 		} catch (OperationLocks.BusyException busy) {
 			return rejected.apply(busy);
 		} catch (Exception e) {
@@ -798,7 +775,7 @@ public class ModpackExecutor {
 		} catch (Exception e) {
 			LOGGER.error("The generation committed, but the hosting swap failed", e);
 			@SuppressWarnings("unchecked")
-			R failed = (R) committed.withHostingFailure(e);
+			R failed = (R) committed.with(committed.commit().unserved(e));
 			bound = failed;
 		}
 		autoExportHttp(committed.hosting(), serverConfig);
@@ -916,12 +893,6 @@ public class ModpackExecutor {
 		}
 	}
 
-	private void validateConfiguration(ServerConfigJsons.ServerConfigFieldsV3 serverConfig)
-			throws CandidateBuildException {
-		if (serverConfig == null) throw new CandidateBuildException("Server configuration is missing");
-		ModpackCandidateScanner.validateDeclarations(serverConfig.modpack);
-	}
-
 	private void prepareDirectories(ServerConfigJsons.ServerConfigFieldsV3 serverConfig)
 			throws IOException, CandidateBuildException {
 		Map<String, Path> groupDirectories = new TreeMap<>();
@@ -1017,15 +988,19 @@ public class ModpackExecutor {
 		CandidateState withPatchNotesSource(GenerationPatchNotes.Source source) {
 			return new CandidateState(parent, contentToken, guardToken, diff, summary, boot, Optional.of(source));
 		}
-
-		CandidateState withoutPatchNotesSource() {
-			return new CandidateState(parent, contentToken, guardToken, diff, summary, boot, Optional.empty());
-		}
 	}
 
 	/** The refusal every outcome shares; each result family stays a separate sealed type so a publication result cannot pass for a preview. */
 	public record Rejected(Refusal refusal)
 			implements PreviewResult, RevertResult, PublishResult, LoadResult, ReplaceNotesResult, PacksResult {
+		static Rejected of(String detail) {
+			return new Rejected(new Refusal(detail, null));
+		}
+
+		static Rejected of(Exception failure) {
+			return new Rejected(new Refusal(Throwables.detail(failure), failure));
+		}
+
 		public String detail() {
 			return refusal.detail();
 		}
@@ -1036,21 +1011,47 @@ public class ModpackExecutor {
 	}
 
 	/**
-	 * An outcome that committed a generation: the host must serve its hosting view, and a failed live swap of that view
-	 * is reported on the commit itself instead of failing the durable commit.
+	 * What every outcome that committed a generation carries. A failed live swap of its hosting view is reported here
+	 * instead of failing the durable commit.
 	 */
-	public interface CommittedOutcome {
-
-		GenerationHosting hosting();
-
-		Throwable hostingSwapFailure();
-
-		default Optional<Throwable> hostingFailure() {
-			return Optional.ofNullable(hostingSwapFailure());
+	public record Commit(
+			PackDocument current,
+			List<String> warnings,
+			GenerationHosting hosting,
+			Throwable hostingSwapFailure) {
+		Commit(PackDocument current, GenerationHosting hosting, String... warnings) {
+			this(current, List.of(warnings), hosting, null);
 		}
 
 		/** The same commit carrying its failed hosting swap; the swap failure never changes what was committed. */
-		CommittedOutcome withHostingFailure(Throwable failure);
+		Commit unserved(Throwable failure) {
+			return new Commit(current, warnings, hosting, failure);
+		}
+
+		private void requireContent(CandidateState state) {
+			if (!current.contentToken().equals(state.contentToken())) {
+				throw new IllegalArgumentException("Committed generation content does not match the candidate");
+			}
+		}
+	}
+
+	/** An outcome that committed a generation, whose hosting view the host must serve. */
+	public interface CommittedOutcome {
+		Commit commit();
+
+		CommittedOutcome with(Commit commit);
+
+		default PackDocument current() {
+			return commit().current();
+		}
+
+		default GenerationHosting hosting() {
+			return commit().hosting();
+		}
+
+		default Throwable hostingSwapFailure() {
+			return commit().hostingSwapFailure();
+		}
 	}
 
 	public sealed interface PreviewResult permits PreviewReady, Rejected {}
@@ -1066,24 +1067,14 @@ public class ModpackExecutor {
 
 	public sealed interface RevertResult permits Reverted, Rejected {}
 
-	public record Reverted(
-			PackDocument current,
-			long targetSeq,
-			List<String> warnings,
-			GenerationHosting hosting,
-			Throwable hostingSwapFailure) implements RevertResult, CommittedOutcome {
+	public record Reverted(long targetSeq, Commit commit) implements RevertResult, CommittedOutcome {
 		public Reverted {
 			if (targetSeq < 1) throw new IllegalArgumentException("Invalid rollback target sequence");
-			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-		}
-
-		public Reverted(PackDocument current, long targetSeq, List<String> warnings, GenerationHosting hosting) {
-			this(current, targetSeq, warnings, hosting, null);
 		}
 
 		@Override
-		public Reverted withHostingFailure(Throwable failure) {
-			return new Reverted(current, targetSeq, warnings, hosting, failure);
+		public Reverted with(Commit commit) {
+			return new Reverted(targetSeq, commit);
 		}
 	}
 
@@ -1093,55 +1084,31 @@ public class ModpackExecutor {
 		record NothingToPublish(PackAbsence absence) implements PublishResult {}
 	}
 
-	public record Published(
-			CandidateState state,
-			PackDocument current,
-			List<String> warnings,
-			GenerationHosting hosting,
-			Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
+	public record Published(CandidateState state, Commit commit) implements PublishResult, CommittedOutcome {
 		public Published {
-			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			if (!current.contentToken().equals(state.contentToken())) {
-				throw new IllegalArgumentException("Published generation content does not match the candidate");
-			}
+			commit.requireContent(state);
 			if (state.patchNotesSource().isEmpty()) {
 				throw new IllegalArgumentException("Published generation requires a resolved patch-note source");
 			}
 		}
 
-		public Published(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting) {
-			this(state, current, warnings, hosting, null);
-		}
-
 		@Override
-		public Published withHostingFailure(Throwable failure) {
-			return new Published(state, current, warnings, hosting, failure);
+		public Published with(Commit commit) {
+			return new Published(state, commit);
 		}
 	}
 
-	public record NoChanges(
-			CandidateState state,
-			PackDocument current,
-			List<String> warnings,
-			GenerationHosting hosting,
-			Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
+	public record NoChanges(CandidateState state, Commit commit) implements PublishResult, CommittedOutcome {
 		public NoChanges {
-			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			if (!current.contentToken().equals(state.contentToken())) {
-				throw new IllegalArgumentException("Current generation content does not match the unchanged candidate");
-			}
+			commit.requireContent(state);
 			if (state.patchNotesSource().isPresent()) {
 				throw new IllegalArgumentException("No-change result cannot resolve patch notes");
 			}
 		}
 
-		public NoChanges(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting) {
-			this(state, current, warnings, hosting, null);
-		}
-
 		@Override
-		public NoChanges withHostingFailure(Throwable failure) {
-			return new NoChanges(state, current, warnings, hosting, failure);
+		public NoChanges with(Commit commit) {
+			return new NoChanges(state, commit);
 		}
 	}
 
@@ -1151,18 +1118,10 @@ public class ModpackExecutor {
 		record NothingPublished(PackAbsence absence) implements LoadResult {}
 	}
 
-	public record Loaded(PackDocument current, GenerationHosting hosting, Throwable hostingSwapFailure)
-			implements LoadResult, CommittedOutcome {
-		public Loaded {
-		}
-
-		public Loaded(PackDocument current, GenerationHosting hosting) {
-			this(current, hosting, null);
-		}
-
+	public record Loaded(Commit commit) implements LoadResult, CommittedOutcome {
 		@Override
-		public Loaded withHostingFailure(Throwable failure) {
-			return new Loaded(current, hosting, failure);
+		public Loaded with(Commit commit) {
+			return new Loaded(commit);
 		}
 	}
 
@@ -1173,25 +1132,14 @@ public class ModpackExecutor {
 
 	public sealed interface ReplaceNotesResult permits NotesReplaced, Rejected {}
 
-	public record NotesReplaced(
-			JournalEntry entry,
-			PackDocument current,
-			List<String> warnings,
-			GenerationHosting hosting,
-			Throwable hostingSwapFailure) implements ReplaceNotesResult, CommittedOutcome {
+	public record NotesReplaced(JournalEntry entry, Commit commit) implements ReplaceNotesResult, CommittedOutcome {
 		public NotesReplaced {
-			warnings = warnings == null ? List.of() : List.copyOf(warnings);
 			if (entry.notes().isBlank()) throw new IllegalArgumentException("Replaced patch notes are empty");
 		}
 
-		public NotesReplaced(JournalEntry entry, PackDocument current, List<String> warnings,
-				GenerationHosting hosting) {
-			this(entry, current, warnings, hosting, null);
-		}
-
 		@Override
-		public NotesReplaced withHostingFailure(Throwable failure) {
-			return new NotesReplaced(entry, current, warnings, hosting, failure);
+		public NotesReplaced with(Commit commit) {
+			return new NotesReplaced(entry, commit);
 		}
 	}
 }

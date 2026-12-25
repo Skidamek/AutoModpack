@@ -20,6 +20,8 @@ import org.junit.jupiter.api.io.TempDir;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.GroupFileFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
@@ -65,9 +67,9 @@ class StorageSafetyTest {
 				.open(temporaryDirectory.resolve("copy-game"), temporaryDirectory.resolve("copy-data"));
 		String modpackId = "abc1234";
 		byte[] content = "core-file".getBytes(StandardCharsets.UTF_8);
-		ModpackJsons.CompleteModpackContentFields.GroupFileFields file = new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+		GroupFileFields file = new GroupFileFields(
 				String.valueOf(content.length), false, HashUtils.sha1(content), null);
-		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		ModpackGroupFields group = new ModpackGroupFields();
 		group.name = "Core";
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.files = new TreeMap<>(Map.of("config/core.txt", file));

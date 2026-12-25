@@ -17,6 +17,8 @@ import pl.skidam.automodpack_core.loader.ModRequirement;
 import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -38,21 +40,21 @@ final class BootFixtures {
 	}
 
 	BootFixtures category(String id, CategoryPickMode pick) {
-		var category = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+		var category = new CategoryFields();
 		category.pick = pick;
 		fields.categories.put(id, category);
 		return this;
 	}
 
 	BootFixtures group(String id, GroupSelectionMode selection, JarFacts... shipped) {
-		var group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		var group = new ModpackGroupFields();
 		group.selection = selection;
 		fields.groups.put(id, group);
 		jars.put(id, List.of(shipped));
 		return this;
 	}
 
-	ModpackJsons.CompleteModpackContentFields.ModpackGroupFields fieldsOf(String group) {
+	ModpackGroupFields fieldsOf(String group) {
 		return fields.groups.get(group);
 	}
 

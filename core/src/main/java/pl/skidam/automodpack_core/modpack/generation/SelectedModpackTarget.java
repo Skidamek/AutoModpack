@@ -205,11 +205,6 @@ public record SelectedModpackTarget(
 			error = error == null ? "" : error;
 		}
 
-		public SelectionUpdate(SelectionIntent intent, GroupSelection resolution, NavigableSet<String> turnedOff,
-				String error) {
-			this(intent, resolution, turnedOff, error, false);
-		}
-
 		public boolean ok() {
 			return error.isEmpty() && resolution != null;
 		}

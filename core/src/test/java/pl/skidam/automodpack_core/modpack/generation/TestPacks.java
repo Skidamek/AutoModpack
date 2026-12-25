@@ -15,6 +15,8 @@ import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.GroupFileFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
@@ -32,14 +34,12 @@ public final class TestPacks {
 	public static GroupManifest manifest(String description, String path, String content) {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
-		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		ModpackGroupFields group = new ModpackGroupFields();
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = description;
 		String sha1 = HashUtils.sha1(content.getBytes(StandardCharsets.UTF_8));
 		group.files = new TreeMap<>(
-				Map.of(
-						path, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
-								String.valueOf(content.length()), false, sha1, null)));
+				Map.of(path, new GroupFileFields(String.valueOf(content.length()), false, sha1, null)));
 		fields.groups = Map.of("main", group);
 		return GroupManifestValidator.validate(fields);
 	}
@@ -151,14 +151,14 @@ public final class TestPacks {
 			SelectedModpackTarget parent,
 			Instant created,
 			String description) throws Exception {
-		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
-		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> merges = new LinkedHashMap<>();
+		Map<String, GroupFileFields> groupFiles = new LinkedHashMap<>();
+		Map<String, GroupFileFields> merges = new LinkedHashMap<>();
 		for (var entry : files.entrySet()) {
 			byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
 			ClientObjectStore.storeObject(storage, HashUtils.sha1(content), content);
 			(merged.contains(entry.getKey()) ? merges : groupFiles).put(
 					entry.getKey(),
-					new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+					new GroupFileFields(
 							String.valueOf(content.length), editable.contains(entry.getKey()), HashUtils.sha1(content),
 							"0"));
 		}
@@ -168,7 +168,7 @@ public final class TestPacks {
 		fields.loader = loader;
 		fields.loaderVersion = loaderVersion;
 		fields.mcVersion = mcVersion;
-		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		ModpackGroupFields group = new ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.files = groupFiles;
 		if (!merges.isEmpty()) group.merges = merges;

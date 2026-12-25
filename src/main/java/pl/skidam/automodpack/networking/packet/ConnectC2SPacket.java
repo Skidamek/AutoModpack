@@ -200,10 +200,7 @@ public class ConnectC2SPacket {
 			if (cause instanceof CertificatePinMismatchException) {
 				return answerThenDisconnect(
 						handler, JoinOutcome.CLIENT_REJECTED,
-						() -> ScreenManager.failure(
-								FailureRequest.of(
-										cause, "automodpack.pin.mismatch", FailureCategory.SECURITY,
-										FailureDestination.MULTIPLAYER, null)));
+						() -> failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY));
 			}
 			return unavailable.apply(cause);
 		}, ModpackUpdater.executor()).thenCompose(Function.identity());
@@ -274,33 +271,21 @@ public class ConnectC2SPacket {
 			return leave(handler);
 		}
 
-		if (AdvertiseFetcher.isEssentialRelayHost(connectionAttempt.origin())
-				&& (connect.route.host == null || connect.route.host.isBlank())) {
+		if (AdvertiseFetcher.isEssentialRelayHost(connectionAttempt.origin()) && !namesHost(connect.route)) {
 			LOGGER.warn(
 					"Essential world hosting relay ({}) does not expose a reachable AutoModpack endpoint; ask the host for an external endpoint or use e4mc/World Host",
 					connectionAttempt.origin().getHostString());
-			ClientLoginDisconnect.disconnect(handler);
-			ScreenManager.failure(
-					FailureRequest.of(
-							new IllegalStateException(
-									"Essential world hosting relay does not expose a reachable AutoModpack endpoint"),
-							"automodpack.error.essentialRelay", FailureCategory.CONNECTION,
-							FailureDestination.MULTIPLAYER, null));
-			return respond(JoinOutcome.HOST_ERROR);
+			return unreachable(
+					handler, "Essential world hosting relay does not expose a reachable AutoModpack endpoint",
+					"automodpack.error.essentialRelay");
 		}
 
-		if (OneClientLink.isLink(handler.automodpack$connection().getRemoteAddress())
-				&& (connect.route.host == null || connect.route.host.isBlank())
+		if (OneClientLink.isLink(handler.automodpack$connection().getRemoteAddress()) && !namesHost(connect.route)
 				&& (connect.route.mode != ModpackConnectionMode.HOLEPUNCH
 						|| !PeerHosts.isPeer(connectionAttempt.origin()))) {
-			ClientLoginDisconnect.disconnect(handler);
-			ScreenManager.failure(
-					FailureRequest.of(
-							new IllegalStateException(
-									"No AutoModpack lane fits this OneClient world: mode " + connect.route.mode),
-							"automodpack.error.oneClient", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER,
-							null));
-			return respond(JoinOutcome.HOST_ERROR);
+			return unreachable(
+					handler, "No AutoModpack lane fits this OneClient world: mode " + connect.route.mode,
+					"automodpack.error.oneClient");
 		}
 
 		ConnectionJsons.ConnectionInfo connectionInfo;
@@ -316,6 +301,23 @@ public class ConnectC2SPacket {
 
 		return JoinAdapter.reconcile(handler, connectionInfo, connect.secret, storage, connect.required, versionSync)
 				.thenApply(ConnectC2SPacket::buildResponse);
+	}
+
+	private static boolean namesHost(WireJsons.RouteFields route) {
+		return route.host != null && !route.host.isBlank();
+	}
+
+	private static CompletableFuture<FriendlyByteBuf> unreachable(
+			JoinListener handler,
+			String reason,
+			String messageKey) {
+		ClientLoginDisconnect.disconnect(handler);
+		failure(new IllegalStateException(reason), messageKey, FailureCategory.CONNECTION);
+		return respond(JoinOutcome.HOST_ERROR);
+	}
+
+	private static void failure(Throwable cause, String messageKey, FailureCategory category) {
+		ScreenManager.failure(FailureRequest.of(cause, messageKey, category, FailureDestination.MULTIPLAYER, null));
 	}
 
 	private static ConnectionJsons.ConnectionInfo resolveConnection(
@@ -353,10 +355,7 @@ public class ConnectC2SPacket {
 			WireJsons.ConnectFields connect,
 			ModPackets.ConnectionAttempt attempt) {
 		if (!hasOrigin(attempt) || connect.route == null || connect.route.mode == null) return null;
-		if (AdvertiseFetcher.isEssentialRelayHost(attempt.origin())
-				&& (connect.route.host == null || connect.route.host.isBlank())) {
-			return null;
-		}
+		if (AdvertiseFetcher.isEssentialRelayHost(attempt.origin()) && !namesHost(connect.route)) return null;
 		try {
 			return resolveConnection(handler, connect.route, attempt);
 		} catch (Exception e) {
@@ -385,10 +384,7 @@ public class ConnectC2SPacket {
 		ClientLoginDisconnect.disconnect(handler);
 		SelfUpdater.InstallOutcome outcome = SelfUpdater.installModVersion(build);
 		if (outcome instanceof SelfUpdater.InstallOutcome.Failed failed) {
-			ScreenManager.failure(
-					FailureRequest.of(
-							failed.cause(), "automodpack.error.update", FailureCategory.UPDATE,
-							FailureDestination.MULTIPLAYER, null));
+			failure(failed.cause(), "automodpack.error.update", FailureCategory.UPDATE);
 			return;
 		}
 		new ReLauncher(UpdateType.AUTOMODPACK).restart(true);
@@ -408,37 +404,32 @@ public class ConnectC2SPacket {
 		Optional<ModrinthAPI> build = findServerBuild(ad.version, ad.mcVersion, true);
 		CompletableFuture<FriendlyByteBuf> answered = new CompletableFuture<>();
 		AtomicBoolean claimed = new AtomicBoolean();
-		Runnable update = () -> {
-			if (!claimed.compareAndSet(false, true)) return;
-			ModpackUpdater.executor().execute(() -> {
-				try {
-					if (build.isEmpty()) {
-						answered.complete(buildResponse(JoinOutcome.CONTRACT_MISMATCH));
-						return;
-					}
-					installServerBuild(handler, build.get());
-					answered.complete(buildResponse(JoinOutcome.UPDATE_REQUIRED));
-				} catch (Throwable t) {
-					answered.completeExceptionally(t);
+		// The player answers once: a second button press finds the offer already claimed.
+		Function<Runnable, Runnable> once = work -> () -> {
+			if (claimed.compareAndSet(false, true)) ModpackUpdater.executor().execute(work);
+		};
+		Runnable update = once.apply(() -> {
+			try {
+				if (build.isEmpty()) {
+					answered.complete(buildResponse(JoinOutcome.CONTRACT_MISMATCH));
+					return;
 				}
-			});
-		};
-		Runnable joinWithout = () -> {
-			if (!claimed.compareAndSet(false, true)) return;
-			ModpackUpdater.executor().execute(() -> {
-				LOGGER.info("Joining without the pack across the AutoModpack version mismatch");
-				answered.complete(buildResponse(JoinOutcome.CONTRACT_MISMATCH));
-			});
-		};
-		Runnable cancel = () -> {
-			if (!claimed.compareAndSet(false, true)) return;
-			ModpackUpdater.executor().execute(() -> {
-				// The answer must flush before the channel closes, or the server never records the cancellation.
-				answered.complete(buildResponse(JoinOutcome.JOIN_CANCELLED));
-				ClientLoginDisconnect.disconnect(handler);
-				ScreenImpl.multiplayer();
-			});
-		};
+				installServerBuild(handler, build.get());
+				answered.complete(buildResponse(JoinOutcome.UPDATE_REQUIRED));
+			} catch (Throwable t) {
+				answered.completeExceptionally(t);
+			}
+		});
+		Runnable joinWithout = once.apply(() -> {
+			LOGGER.info("Joining without the pack across the AutoModpack version mismatch");
+			answered.complete(buildResponse(JoinOutcome.CONTRACT_MISMATCH));
+		});
+		Runnable cancel = once.apply(() -> {
+			// The answer must flush before the channel closes, or the server never records the cancellation.
+			answered.complete(buildResponse(JoinOutcome.JOIN_CANCELLED));
+			ClientLoginDisconnect.disconnect(handler);
+			ScreenImpl.multiplayer();
+		});
 		ScreenManager.versionOffer(
 				ad.version, Environment.current().modVersion(), build.isPresent(), update, joinWithout, cancel);
 		return answered;

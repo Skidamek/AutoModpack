@@ -67,12 +67,7 @@ public final class StableSourceSnapshotter {
 			boolean lookup = ModpackContentType.needsPlatformLookup(source.logicalPath());
 			// A changed file is read once cold per need: the identity hash first, then the staging copy; the murmur
 			// rides the staged bytes - page-warm and proven equal by the copy's own SHA-1 - instead of re-reading the source.
-			if (!materializeMissing) {
-				return new Snapshot(
-						groupFile(before, sha1, lookup ? sourceMurmur(source, fileCache) : null), null, null,
-						inspection);
-			}
-			if (trustedObject(objectStoreDirectory, sha1, before.size(), fileCache)) {
+			if (!materializeMissing || trustedObject(objectStoreDirectory, sha1, before.size(), fileCache)) {
 				return new Snapshot(
 						groupFile(before, sha1, lookup ? sourceMurmur(source, fileCache) : null), null, null,
 						inspection);

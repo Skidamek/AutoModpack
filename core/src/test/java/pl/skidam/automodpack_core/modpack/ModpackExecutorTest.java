@@ -37,6 +37,9 @@ import pl.skidam.automodpack_core.host.ModpackExecutor;
 import pl.skidam.automodpack_core.host.OperationLocks;
 import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.identity.Identity;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.GroupFileFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
 import pl.skidam.automodpack_core.modpack.candidate.ExcludedCandidate;
 import pl.skidam.automodpack_core.modpack.candidate.SourceChangedException;
@@ -360,24 +363,21 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			try {
 				ModpackExecutor.Published published = assertInstanceOf(
 						ModpackExecutor.Published.class, failing.publish());
-				assertEquals("swap boom", published.hostingFailure().orElseThrow().getMessage());
+				assertEquals("swap boom", published.hostingSwapFailure().getMessage());
 				assertEquals(
 						published.current().contentToken(), failing.currentDocument().orElseThrow().contentToken());
 				Files.writeString(source, "changed", StandardCharsets.UTF_8);
 				assertEquals(
 						"swap boom",
-						assertInstanceOf(ModpackExecutor.Published.class, failing.publish()).hostingFailure()
-								.orElseThrow()
+						assertInstanceOf(ModpackExecutor.Published.class, failing.publish()).hostingSwapFailure()
 								.getMessage());
 				assertEquals(
 						"swap boom",
-						assertInstanceOf(ModpackExecutor.NoChanges.class, failing.publish()).hostingFailure()
-								.orElseThrow()
+						assertInstanceOf(ModpackExecutor.NoChanges.class, failing.publish()).hostingSwapFailure()
 								.getMessage());
 				assertEquals(
 						"swap boom",
-						assertInstanceOf(ModpackExecutor.Reverted.class, failing.revert(1, null)).hostingFailure()
-								.orElseThrow()
+						assertInstanceOf(ModpackExecutor.Reverted.class, failing.revert(1, null)).hostingSwapFailure()
 								.getMessage());
 			} finally {
 				failing.stop();
@@ -414,7 +414,7 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			try {
 				ModpackExecutor.Published published = assertInstanceOf(
 						ModpackExecutor.Published.class, clean.publish());
-				assertTrue(published.hostingFailure().isEmpty());
+				assertNull(published.hostingSwapFailure());
 				assertEquals(1, bound.size());
 				assertEquals(
 						"Guard token must be a canonical 40-character lowercase SHA-1",
@@ -504,15 +504,13 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 								Map.of("main", Map.of("config/a.txt", "a")))));
 		ModpackJsons.CompleteModpackContentFields exclusiveFields = new ModpackJsons.CompleteModpackContentFields();
 		exclusiveFields.modpackId = "abc1234";
-		var shaders = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+		var shaders = new CategoryFields();
 		shaders.pick = CategoryPickMode.EXACTLY_ONE;
 		exclusiveFields.categories = Map.of("shaders", shaders);
-		var shaderA = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		var shaderA = new ModpackGroupFields();
 		shaderA.category = "shaders";
 		shaderA.selection = GroupSelectionMode.OPTIONAL;
-		shaderA.files = Map.of(
-				"shaderpacks/a.zip",
-				new ModpackJsons.CompleteModpackContentFields.GroupFileFields("1", false, sha1("s"), null));
+		shaderA.files = Map.of("shaderpacks/a.zip", new GroupFileFields("1", false, sha1("s"), null));
 		exclusiveFields.groups = Map.of("shader-a", shaderA);
 		assertNull(ModpackExecutor.absenceOf(GroupManifestValidator.validate(exclusiveFields)));
 	}

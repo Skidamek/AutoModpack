@@ -2,7 +2,9 @@ package pl.skidam.automodpack.modpack;
 
 import com.mojang.authlib.GameProfile;
 import java.net.SocketAddress;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -26,7 +28,6 @@ import net.minecraft.server.players.StoredUserList;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.mixin.core.StoredUserEntryAccessor;
-import pl.skidam.automodpack_core.auth.AccessVerdict;
 import pl.skidam.automodpack_core.auth.PlayerAccessSnapshot;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.host.Hosting;
@@ -99,12 +100,7 @@ public class GameHelpers {
 	}
 
 	private static void collectUsers(StoredUserList<?, ?> list, Set<UUID> ids, Set<String> names) {
-		if (list == null) return;
-		for (Object entry : list.getEntries()) {
-			StoredUserEntryAccessor accessor = (StoredUserEntryAccessor) (Object) entry;
-			if (accessor.automodpack$hasExpired()) continue;
-			Object user = accessor.automodpack$getUser();
-			if (user == null) continue;
+		for (Object user : activeUsers(list)) {
 			/*? if >= 1.21.9 {*/
 			if (user instanceof NameAndId nameAndId) {
 				if (nameAndId.id() != null) ids.add(nameAndId.id());
@@ -121,12 +117,20 @@ public class GameHelpers {
 		}
 	}
 
-	private static void collectIpBans(StoredUserList<?, ?> list, Set<String> bannedIps) {
-		if (list == null) return;
+	/** Whom the list's unexpired entries name. */
+	private static List<Object> activeUsers(StoredUserList<?, ?> list) {
+		List<Object> users = new ArrayList<>();
+		if (list == null) return users;
 		for (Object entry : list.getEntries()) {
 			StoredUserEntryAccessor accessor = (StoredUserEntryAccessor) (Object) entry;
-			if (accessor.automodpack$hasExpired()) continue;
-			Object user = accessor.automodpack$getUser();
+			Object user = accessor.automodpack$hasExpired() ? null : accessor.automodpack$getUser();
+			if (user != null) users.add(user);
+		}
+		return users;
+	}
+
+	private static void collectIpBans(StoredUserList<?, ?> list, Set<String> bannedIps) {
+		for (Object user : activeUsers(list)) {
 			if (user instanceof String ip && !ip.isBlank()) bannedIps.add(ip);
 		}
 	}

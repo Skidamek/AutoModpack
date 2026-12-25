@@ -16,6 +16,9 @@ import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.GroupFileFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 
 /** The groups of one generation, with optional categories they reference by id. Insertion order is the declared order. */
 public record GroupManifest(
@@ -126,10 +129,10 @@ public record GroupManifest(
 		fields.loaderVersion = loaderVersion;
 		fields.mcVersion = mcVersion;
 
-		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> serializedCategories = new LinkedHashMap<>();
+		Map<String, CategoryFields> serializedCategories = new LinkedHashMap<>();
 		for (var entry : categories.entrySet()) {
 			Category category = entry.getValue();
-			ModpackJsons.CompleteModpackContentFields.CategoryFields serialized = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+			CategoryFields serialized = new CategoryFields();
 			serialized.name = category.name();
 			serialized.description = category.description();
 			serialized.pick = category.pick();
@@ -137,10 +140,10 @@ public record GroupManifest(
 		}
 		fields.categories = serializedCategories;
 
-		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> serializedGroups = new LinkedHashMap<>();
+		Map<String, ModpackGroupFields> serializedGroups = new LinkedHashMap<>();
 		for (var entry : groups.entrySet()) {
 			Group group = entry.getValue();
-			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields serialized = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+			ModpackGroupFields serialized = new ModpackGroupFields();
 			serialized.name = group.name();
 			serialized.description = group.description();
 			serialized.category = group.category();
@@ -159,17 +162,15 @@ public record GroupManifest(
 		return fields;
 	}
 
-	public static void writeFiles(
-			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group,
-			Map<String, GroupFile> files) {
+	public static void writeFiles(ModpackGroupFields group, Map<String, GroupFile> files) {
 		group.files = new LinkedHashMap<>();
 		group.merges = null;
 		for (var entry : files.entrySet()) {
 			GroupFile file = entry.getValue();
 			if (file.merge() && group.merges == null) group.merges = new LinkedHashMap<>();
 			(file.merge() ? group.merges : group.files).put(
-					entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
-							String.valueOf(file.size()), file.editable(), file.sha1(), file.murmur()));
+					entry.getKey(),
+					new GroupFileFields(String.valueOf(file.size()), file.editable(), file.sha1(), file.murmur()));
 		}
 	}
 

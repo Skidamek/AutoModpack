@@ -20,7 +20,7 @@ public record ResolvedSelection(
 		NavigableSet<String> dependencyGroups,
 		NavigableSet<String> unavailableGroups,
 		NavigableSet<String> requestedUnavailableGroups,
-		NavigableMap<String, GroupResolution> groupResolutions) implements GroupSelection {
+		NavigableMap<String, Explanation> explanations) implements GroupSelection {
 	public ResolvedSelection(SelectionIntent intent, Collection<String> selectedGroups,
 			Collection<String> staleGroups) {
 		this(intent, immutableSet(selectedGroups), immutableSet(staleGroups), immutableSet(Set.of()),
@@ -35,18 +35,12 @@ public record ResolvedSelection(
 		dependencyGroups = immutableSet(dependencyGroups);
 		unavailableGroups = immutableSet(unavailableGroups);
 		requestedUnavailableGroups = immutableSet(requestedUnavailableGroups);
-		groupResolutions = immutableMap(groupResolutions);
-	}
-
-	GroupResolution resolution(String groupId) {
-		return groupResolutions.get(groupId);
+		explanations = immutableMap(explanations);
 	}
 
 	@Override
 	public Explanation explanation(String groupId) {
-		GroupResolution resolution = groupResolutions.get(groupId);
-		if (resolution == null) return null;
-		return new Explanation(resolution.status(), resolution.reasons(), resolution.relatedGroups());
+		return explanations.get(groupId);
 	}
 
 	private static NavigableSet<String> immutableSet(Collection<String> values) {
@@ -55,8 +49,8 @@ public record ResolvedSelection(
 		return Collections.unmodifiableNavigableSet(sorted);
 	}
 
-	private static NavigableMap<String, GroupResolution> immutableMap(Map<String, GroupResolution> values) {
-		TreeMap<String, GroupResolution> sorted = new TreeMap<>();
+	private static NavigableMap<String, Explanation> immutableMap(Map<String, Explanation> values) {
+		TreeMap<String, Explanation> sorted = new TreeMap<>();
 		if (values != null) sorted.putAll(values);
 		return Collections.unmodifiableNavigableMap(sorted);
 	}

@@ -202,13 +202,12 @@ public final class ServerScreenHost {
 				Optional<String> refusal = HostCommands.generationRefusal();
 				if (refusal.isPresent()) yield answer(request, Result.FAILED, refusal.get());
 				yield switch (request.action) {
+					case PUBLISH, REVERT, NOTES, CLEANUP ->
+						request.guard == null ? answer(request, Result.CHANGED, null)
+								: guarded(request, commands, notes, notice);
 					case PREVIEW -> request.seq == 0 ? preview(request) : previewRevert(request);
-					case PUBLISH -> publish(request, commands, notes, notice);
-					case REVERT -> revert(request, commands, notes, notice);
 					case HISTORY -> history(request);
-					case NOTES -> notes(request, commands, notes);
-					case STORAGE -> storage(request);
-					case CLEANUP -> cleanup(request);
+					case STORAGE -> collected(request, true);
 					case IMPORT -> importGroups(request, commands);
 					default -> version(request);
 				};
@@ -216,6 +215,18 @@ public final class ServerScreenHost {
 		};
 		if (SHOWS_STATE.contains(request.action)) reply.state = state(owner, request.range);
 		return reply;
+	}
+
+	/** The actions that change only the pack their guard names. */
+	private Reply guarded(Request request, HostCommands commands, String notes, HostCommands.Notice notice)
+			throws IOException {
+		return switch (request.action) {
+			case PUBLISH -> committed(
+					request, commands.publish(() -> Hosting.executor().publishReviewed(request.guard, notes), notice));
+			case REVERT -> committed(request, commands.revertTo(request.seq, request.guard, notes, notice));
+			case NOTES -> committed(request, commands.replaceNotes(notes, request.guard));
+			default -> collected(request, false);
+		};
 	}
 
 	private Reply hosted(Request request, Optional<String> refusal) {
@@ -360,10 +371,9 @@ public final class ServerScreenHost {
 		preview.guard = candidate.reviewGuard();
 		preview.groupNames = new HashMap<>();
 		candidate.parent().ifPresent(parent -> putGroupNames(preview.groupNames, parent.manifest()));
-		ServerConfigStore.current().modpack.groups.forEach((id, group) -> {
-			if (group.name != null && !group.name.isBlank()) preview.groupNames.put(id, group.name);
-			else preview.groupNames.put(id, id);
-		});
+		ServerConfigStore.current().modpack.groups.forEach(
+				(id, group) -> preview.groupNames
+						.put(id, group.name == null || group.name.isBlank() ? id : group.name));
 		preview.notesFromFile = candidate.patchNotesSource()
 				.filter(GenerationPatchNotes.Source.FILE::equals)
 				.isPresent();
@@ -394,23 +404,14 @@ public final class ServerScreenHost {
 		return preview;
 	}
 
-	private Reply publish(Request request, HostCommands commands, String notes, HostCommands.Notice notice) {
-		if (request.guard == null) return answer(request, Result.CHANGED, null);
-		ModpackExecutor.PublishResult result = commands
-				.publish(() -> Hosting.executor().publishReviewed(request.guard, notes), notice);
+	private Reply committed(Request request, Object result) {
 		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
 			return answer(request, Result.FAILED, nothing.absence().detail());
 		}
 		if (result instanceof ModpackExecutor.Rejected rejected) return refused(request, rejected.detail());
-		return committed(
-				request, (ModpackExecutor.CommittedOutcome) result,
-				result instanceof ModpackExecutor.NoChanges ? Result.NO_CHANGES : Result.OK);
-	}
-
-	private Reply committed(Request request, ModpackExecutor.CommittedOutcome outcome, Result result) {
-		Throwable failure = outcome.hostingSwapFailure();
-		return failure == null ? answer(request, result, null)
-				: answer(request, Result.FAILED, Throwables.detail(failure));
+		Throwable failure = ((ModpackExecutor.CommittedOutcome) result).hostingSwapFailure();
+		if (failure != null) return answer(request, Result.FAILED, Throwables.detail(failure));
+		return answer(request, result instanceof ModpackExecutor.NoChanges ? Result.NO_CHANGES : Result.OK, null);
 	}
 
 	// ------------------------------------------------------------------ history
@@ -426,13 +427,6 @@ public final class ServerScreenHost {
 		} catch (GenerationStore.MissingVersionFilesException | IllegalArgumentException e) {
 			return answer(request, Result.FAILED, e.getMessage());
 		}
-	}
-
-	private Reply revert(Request request, HostCommands commands, String notes, HostCommands.Notice notice) {
-		if (request.guard == null) return answer(request, Result.CHANGED, null);
-		ModpackExecutor.RevertResult result = commands.revertTo(request.seq, request.guard, notes, notice);
-		if (result instanceof ModpackExecutor.Rejected rejected) return refused(request, rejected.detail());
-		return committed(request, (ModpackExecutor.CommittedOutcome) result, Result.OK);
 	}
 
 	private static String currentToken() throws IOException {
@@ -481,22 +475,6 @@ public final class ServerScreenHost {
 			return reply;
 		}
 		return answer(request, Result.FAILED, "This version is no longer in the pack's history");
-	}
-
-	private Reply notes(Request request, HostCommands commands, String notes) {
-		if (request.guard == null) return answer(request, Result.CHANGED, null);
-		ModpackExecutor.ReplaceNotesResult result = commands.replaceNotes(notes, request.guard);
-		if (result instanceof ModpackExecutor.Rejected rejected) return refused(request, rejected.detail());
-		return committed(request, (ModpackExecutor.CommittedOutcome) result, Result.OK);
-	}
-
-	private Reply storage(Request request) throws IOException {
-		return collected(request, true);
-	}
-
-	private Reply cleanup(Request request) throws IOException {
-		if (request.guard == null) return answer(request, Result.CHANGED, null);
-		return collected(request, false);
 	}
 
 	private Reply collected(Request request, boolean preview) throws IOException {

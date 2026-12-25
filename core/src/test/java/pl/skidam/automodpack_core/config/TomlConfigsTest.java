@@ -23,7 +23,7 @@ import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 
@@ -305,7 +305,7 @@ class TomlConfigsTest {
 	@Test
 	void categoryAndGroupTablesRoundTripSparselyAndConflictsStayOmittedWhenEmpty() throws IOException {
 		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
-		ModpackJsons.CompleteModpackContentFields.CategoryFields shaders = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+		CategoryFields shaders = new CategoryFields();
 		shaders.name = "Shaders";
 		shaders.pick = CategoryPickMode.AT_MOST_ONE;
 		config.modpack.categories.put("shaders", shaders);
@@ -371,7 +371,7 @@ class TomlConfigsTest {
 		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
 		config.modpack.categories.remove("obsolete");
 		config.modpack.groups.remove("legacy");
-		ModpackJsons.CompleteModpackContentFields.CategoryFields lighting = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+		CategoryFields lighting = new CategoryFields();
 		lighting.name = "Lighting";
 		lighting.pick = CategoryPickMode.EXACTLY_ONE;
 		config.modpack.categories.put("lighting", lighting);

@@ -145,9 +145,7 @@ public class ConnectS2CPacket {
 			playerName = GameHelpers.getPlayerName(profile);
 		} catch (RuntimeException e) {
 			LOGGER.error("Failed to resolve the joining player", e);
-			addon.disconnect(
-					VersionedText.literal(
-							"[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
+			handshakeFailed(addon);
 			return;
 		}
 
@@ -168,17 +166,19 @@ public class ConnectS2CPacket {
 									sendConnect(handler, server, addon, profile, playerName);
 								} catch (Exception e) {
 									LOGGER.error("Failed to build AutoModpack connect packet", e);
-									addon.disconnect(
-											VersionedText.literal(
-													"[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
+									handshakeFailed(addon);
 								}
 							}, LOGIN_WORK));
 		} catch (RuntimeException e) {
 			LOGGER.error("Could not schedule the AutoModpack login check", e);
-			addon.disconnect(
-					VersionedText.literal(
-							"[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
+			handshakeFailed(addon);
 		}
+	}
+
+	private static void handshakeFailed(ServerLoginNetworkAddon addon) {
+		addon.disconnect(
+				VersionedText.literal(
+						"[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
 	}
 
 	private static void sendConnect(
@@ -293,9 +293,7 @@ public class ConnectS2CPacket {
 			}
 		} catch (Exception e) {
 			LOGGER.error("Error while handling legacy AutoModpack handshake", e);
-			addon.disconnect(
-					VersionedText.literal(
-							"[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
+			handshakeFailed(addon);
 		}
 	}
 

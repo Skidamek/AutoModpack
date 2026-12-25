@@ -48,6 +48,9 @@ import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.GroupFileFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -935,7 +938,7 @@ class ScannerTest {
 	}
 
 	private static GroupManifest exclusive(String first, String second) {
-		ModpackJsons.CompleteModpackContentFields.CategoryFields category = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+		CategoryFields category = new CategoryFields();
 		category.name = "Variant";
 		category.pick = CategoryPickMode.AT_MOST_ONE;
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
@@ -945,13 +948,13 @@ class ScannerTest {
 		return GroupManifestValidator.validate(fields);
 	}
 
-	private static ModpackJsons.CompleteModpackContentFields.ModpackGroupFields exclusiveGroup(String content) {
-		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+	private static ModpackGroupFields exclusiveGroup(String content) {
+		ModpackGroupFields group = new ModpackGroupFields();
 		group.category = "variant";
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.files = Map.of(
-				"config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
-						String.valueOf(content.length()), false, sha1(content), null));
+				"config/example.txt",
+				new GroupFileFields(String.valueOf(content.length()), false, sha1(content), null));
 		return group;
 	}
 

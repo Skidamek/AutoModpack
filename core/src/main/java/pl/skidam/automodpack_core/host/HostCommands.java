@@ -22,6 +22,7 @@ import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
@@ -42,6 +43,8 @@ public final class HostCommands {
 
 	/** Newest journal entries the operator-facing history command prints; the journal file itself is the authority beyond this window. */
 	static final int HISTORY_TAIL_LIMIT = 100;
+
+	private static final String UNREADABLE_PACK = "Failed to read the published modpack: ";
 
 	static final String NOT_RUNNING = "The modpack host is not running";
 
@@ -84,8 +87,7 @@ public final class HostCommands {
 	}
 
 	public int fingerprint() {
-		async("Fingerprint", () -> presenter.fingerprint(Hosting.server().signingFingerprint()));
-		return SUCCESS;
+		return async("Fingerprint", () -> presenter.fingerprint(Hosting.server().signingFingerprint()));
 	}
 
 	public int fingerprintDnsUsage() {
@@ -94,14 +96,9 @@ public final class HostCommands {
 	}
 
 	public int fingerprintDns(String hostname) {
-		async("DNS record", () -> {
-			try {
-				presenter.dnsRecord(pins.dnsRecord(hostname, Hosting.server().signingFingerprint()));
-			} catch (IllegalArgumentException e) {
-				presenter.error(e.getMessage());
-			}
-		});
-		return SUCCESS;
+		return withArgument(
+				"DNS record",
+				() -> presenter.dnsRecord(pins.dnsRecord(hostname, Hosting.server().signingFingerprint())));
 	}
 
 	public int inviteUsage() {
@@ -110,22 +107,22 @@ public final class HostCommands {
 	}
 
 	public int invite(String addressArgument) {
-		final InetSocketAddress origin;
+		InetSocketAddress origin = parseOrigin(addressArgument);
+		if (origin == null) return FAILURE;
+		String address = AddressHelpers.formatAddress(origin);
+		return withArgument(
+				"Invite",
+				() -> presenter.invite(pins.pinnedAddress(address, Hosting.server().signingFingerprint()), address));
+	}
+
+	/** The Minecraft address a command names, or null after telling the sender what is wrong with it. */
+	private InetSocketAddress parseOrigin(String argument) {
 		try {
-			origin = AddressHelpers.parseOrigin(addressArgument);
+			return AddressHelpers.parseOrigin(argument);
 		} catch (IllegalArgumentException e) {
 			presenter.error(e.getMessage());
-			return FAILURE;
+			return null;
 		}
-		String address = AddressHelpers.formatAddress(origin);
-		async("Invite", () -> {
-			try {
-				presenter.invite(pins.pinnedAddress(address, Hosting.server().signingFingerprint()), address);
-			} catch (IllegalArgumentException e) {
-				presenter.error(e.getMessage());
-			}
-		});
-		return SUCCESS;
 	}
 
 	/** Whether players meet this host's own certificate, which its signed head then names. */
@@ -135,25 +132,22 @@ public final class HostCommands {
 	}
 
 	public int bootstrapPin(String originArgument, String serverName) {
-		final InetSocketAddress origin;
-		try {
-			origin = AddressHelpers.parseOrigin(originArgument);
-		} catch (IllegalArgumentException e) {
-			presenter.error(e.getMessage());
-			return FAILURE;
-		}
-		async("Bootstrap export", () -> {
-			try {
-				writeBootstrap(
+		InetSocketAddress origin = parseOrigin(originArgument);
+		if (origin == null) return FAILURE;
+		return exportBootstrap(
+				() -> writeBootstrap(
 						BootstrapConfig.pin(origin, Hosting.server().signingFingerprint(), serverName), origin,
-						packName(serverName, Hosting.role().currentDocument().orElse(null), origin), false);
-			} catch (IllegalArgumentException e) {
-				presenter.error(e.getMessage());
+						packName(serverName, Hosting.role().currentDocument().orElse(null), origin), false));
+	}
+
+	private int exportBootstrap(Work export) {
+		return withArgument("Bootstrap export", () -> {
+			try {
+				export.run();
 			} catch (IOException e) {
 				presenter.error("The published modpack is invalid; check the server logs");
 			}
 		});
-		return SUCCESS;
 	}
 
 	public int bootstrapInstall(String originArgument, String serverName) {
@@ -161,38 +155,31 @@ public final class HostCommands {
 	}
 
 	public int bootstrapInstall(String originArgument, String endpoint, String connectionMode, String serverName) {
-		final InetSocketAddress origin;
+		InetSocketAddress origin = parseOrigin(originArgument);
+		if (origin == null) return FAILURE;
 		final ModpackConnectionMode mode;
 		try {
-			origin = AddressHelpers.parseOrigin(originArgument);
 			mode = connectionMode == null ? null : HostPresenter.parseConnectionMode(connectionMode);
 		} catch (IllegalArgumentException e) {
 			presenter.error(e.getMessage());
 			return FAILURE;
 		}
-		async("Bootstrap export", () -> {
-			try {
-				ModpackConnectionMode resolvedMode = mode == null ? ServerConfigStore.current().connectionMode : mode;
-				InetSocketAddress resolvedEndpoint = BootstrapConfig
-						.resolveEndpoint(origin, ServerConfigStore.current(), endpoint, resolvedMode);
-				PackDocument current = Hosting.role()
-						.currentDocument()
-						.orElseThrow(
-								() -> new IllegalArgumentException(
-										"No published modpack is available; generate the modpack first"));
-				String modpackId = ModpackId.requireValid(current.manifest().modpackId());
-				writeBootstrap(
-						BootstrapConfig.install(
-								origin, Hosting.server().signingFingerprint(), modpackId, resolvedEndpoint,
-								resolvedMode, pins.provisioningSecret(gameDirectory), serverName),
-						origin, packName(serverName, current, origin), true);
-			} catch (IllegalArgumentException e) {
-				presenter.error(e.getMessage());
-			} catch (IOException e) {
-				presenter.error("The published modpack is invalid; check the server logs");
-			}
+		return exportBootstrap(() -> {
+			ModpackConnectionMode resolvedMode = mode == null ? ServerConfigStore.current().connectionMode : mode;
+			InetSocketAddress resolvedEndpoint = BootstrapConfig
+					.resolveEndpoint(origin, ServerConfigStore.current(), endpoint, resolvedMode);
+			PackDocument current = Hosting.role()
+					.currentDocument()
+					.orElseThrow(
+							() -> new IllegalArgumentException(
+									"No published modpack is available; generate the modpack first"));
+			String modpackId = ModpackId.requireValid(current.manifest().modpackId());
+			writeBootstrap(
+					BootstrapConfig.install(
+							origin, Hosting.server().signingFingerprint(), modpackId, resolvedEndpoint, resolvedMode,
+							pins.provisioningSecret(gameDirectory), serverName),
+					origin, packName(serverName, current, origin), true);
 		});
-		return SUCCESS;
 	}
 
 	private void writeBootstrap(
@@ -239,18 +226,15 @@ public final class HostCommands {
 	}
 
 	public int hostStart() {
-		async("Host start", this::startHost);
-		return SUCCESS;
+		return async("Host start", this::startHost);
 	}
 
 	public int hostStop() {
-		async("Host stop", this::stopHost);
-		return SUCCESS;
+		return async("Host stop", this::stopHost);
 	}
 
 	public int hostRestart() {
-		async("Host restart", this::restartHost);
-		return SUCCESS;
+		return async("Host restart", this::restartHost);
 	}
 
 	/** Starts the host on the calling worker; says why it did not, or empty when it runs. */
@@ -312,7 +296,7 @@ public final class HostCommands {
 			if (withheld > 0) {
 				presenter.line(
 						withheld + " files stay off this host until Modrinth and CurseForge can be reached to check them.",
-						ReplySink.Tone.YELLOW, false);
+						ReplySink.Tone.YELLOW);
 			}
 			return Optional.empty();
 		} catch (IOException e) {
@@ -330,15 +314,7 @@ public final class HostCommands {
 	}
 
 	public int activity() {
-		async("Activity collection", () -> {
-			try {
-				presenter.activity(Hosting.server().activitySnapshot());
-			} catch (Exception e) {
-				LOGGER.error("Failed to collect modpack activity", e);
-				presenter.error("Failed to collect modpack activity: " + e.getMessage());
-			}
-		});
-		return SUCCESS;
+		return async("Activity collection", () -> presenter.activity(Hosting.server().activitySnapshot()));
 	}
 
 	/** Inline, unlike the other commands: a command issued right after it (generate) must see the new config. */
@@ -356,8 +332,7 @@ public final class HostCommands {
 		presenter.line("AutoModpack server config reloaded!", ReplySink.Tone.GREEN, true);
 		if (reloaded.get().connectionSettingsChanged()) {
 			presenter.line(
-					"Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW,
-					false);
+					"Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW);
 		}
 		return reloaded;
 	}
@@ -375,8 +350,7 @@ public final class HostCommands {
 	}
 
 	private int runGeneration(boolean preview, boolean guarded, String expectedToken, String notes, Notice notice) {
-		if (refusedGeneration()) return FAILURE;
-		async(preview ? "Modpack preview" : "Modpack generation", () -> {
+		return generation(preview ? "Modpack preview" : "Modpack generation", () -> {
 			if (!preview) {
 				publish(
 						() -> guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
@@ -388,7 +362,6 @@ public final class HostCommands {
 			long start = System.currentTimeMillis();
 			presenter.preview(start, Hosting.executor().preview(notes));
 		});
-		return SUCCESS;
 	}
 
 	/** Runs a publish on the calling worker and tells the operators and the online players; the caller already asked {@link #generationRefusal}. */
@@ -431,13 +404,12 @@ public final class HostCommands {
 		if (refusedGeneration()) return FAILURE;
 		long targetSeq = parseSeq(seq);
 		if (targetSeq < 1) return FAILURE;
-		async("Modpack revert preview", () -> {
+		return async("Modpack revert preview", () -> {
 			if (!resolveAndReportRevertTarget(targetSeq)) return;
 			presenter.line(
 					"Confirmation required: /automodpack generate revert " + targetSeq + " confirm",
-					ReplySink.Tone.YELLOW, false);
+					ReplySink.Tone.YELLOW);
 		});
-		return SUCCESS;
 	}
 
 	private void tellOnline(Notice notice, String contentToken) {
@@ -448,10 +420,9 @@ public final class HostCommands {
 		if (refusedGeneration()) return FAILURE;
 		long targetSeq = parseSeq(seq);
 		if (targetSeq < 1) return FAILURE;
-		async(
-				"Modpack revert",
-				() -> { if (resolveAndReportRevertTarget(targetSeq)) revertTo(targetSeq, null, notes, notice); });
-		return SUCCESS;
+		return async("Modpack revert", () -> {
+			if (resolveAndReportRevertTarget(targetSeq)) revertTo(targetSeq, null, notes, notice);
+		});
 	}
 
 	/**
@@ -486,39 +457,29 @@ public final class HostCommands {
 		try {
 			presenter.revertTarget(Hosting.executor().revertPreview(targetSeq));
 			return true;
-		} catch (GenerationStore.MissingVersionFilesException e) {
+		} catch (GenerationStore.MissingVersionFilesException | IllegalArgumentException e) {
 			presenter.failure(e.getMessage(), true);
-			return false;
 		} catch (IOException e) {
 			presenter.failure("could not read the modpack journal: " + e.getMessage(), true);
-			return false;
-		} catch (IllegalArgumentException e) {
-			presenter.failure(e.getMessage(), true);
-			return false;
 		}
+		return false;
 	}
 
 	public int exportHttp(String directory, boolean includeAll) {
 		if (refusedGeneration()) return FAILURE;
-		async("HTTP export", () -> {
+		return async("HTTP export", "FAILED: could not export the HTTP contract tree: ", true, () -> {
 			presenter.line("Exporting the HTTP contract tree...", ReplySink.Tone.YELLOW, true);
-			try {
-				HttpExporter.Result result = Hosting.executor().exportHttp(Path.of(directory), includeAll);
-				if (result instanceof HttpExporter.Result.Exported exported) {
-					presenter.line(exported.receipt(directory), ReplySink.Tone.GREEN, true);
-				} else if (result instanceof HttpExporter.Result.Refused refused) {
-					presenter.failure(refused.refusal().detail(), true);
-				}
-			} catch (IOException e) {
-				presenter.failure("could not export the HTTP contract tree: " + e.getMessage(), true);
+			HttpExporter.Result result = Hosting.executor().exportHttp(Path.of(directory), includeAll);
+			if (result instanceof HttpExporter.Result.Exported exported) {
+				presenter.line(exported.receipt(directory), ReplySink.Tone.GREEN, true);
+			} else if (result instanceof HttpExporter.Result.Refused refused) {
+				presenter.failure(refused.refusal().detail(), true);
 			}
 		});
-		return SUCCESS;
 	}
 
 	public int exportPacks(boolean includeAll) {
-		if (refusedGeneration()) return FAILURE;
-		async("Modpack export", () -> {
+		return generation("Modpack export", () -> {
 			presenter.line("Exporting the modpack...", ReplySink.Tone.YELLOW, true);
 			ModpackExecutor.PacksResult result = Hosting.executor().exportPacks(gameDirectory, includeAll);
 			if (result instanceof ModpackExecutor.PacksExported exported) {
@@ -527,13 +488,10 @@ public final class HostCommands {
 				presenter.failure(rejected.detail(), true);
 			}
 		});
-		return SUCCESS;
 	}
 
 	public int replaceNotes(String notes) {
-		if (refusedGeneration()) return FAILURE;
-		async("Patch notes replacement", () -> replaceNotes(notes, null));
-		return SUCCESS;
+		return generation("Patch notes replacement", () -> replaceNotes(notes, null));
 	}
 
 	/** Replaces the current version's notes on the calling worker; with an {@code expectedToken} only while that content is current. */
@@ -550,81 +508,55 @@ public final class HostCommands {
 	}
 
 	public int history() {
-		async("Generation history", () -> {
-			try {
-				ModpackExecutor executor = Hosting.executor();
-				presenter.history(executor.technicalHistory(HISTORY_TAIL_LIMIT), executor.restorableVersions());
-			} catch (IOException e) {
-				presenter.error("Failed to read the modpack journal: " + e.getMessage());
-			}
+		return async("Generation history", "Failed to read the modpack journal: ", false, () -> {
+			ModpackExecutor executor = Hosting.executor();
+			presenter.history(executor.technicalHistory(HISTORY_TAIL_LIMIT), executor.restorableVersions());
 		});
-		return SUCCESS;
 	}
 
 	public int groups() {
-		async("Group overview", () -> {
-			try {
-				Optional<PackDocument> published = Hosting.role().currentDocument();
-				presenter.groupOverview(
-						GroupInspector.overview(
-								ServerConfigStore.current().modpack, published.map(PackDocument::manifest).orElse(null),
-								gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR)));
-			} catch (IOException e) {
-				presenter.line("Failed to read the published modpack: " + e.getMessage(), ReplySink.Tone.RED, true);
-			}
-		});
-		return SUCCESS;
+		return async(
+				"Group overview", UNREADABLE_PACK, true,
+				() -> presenter.groupOverview(
+						GroupInspector
+								.overview(ServerConfigStore.current().modpack, publishedManifest(), groupRoot())));
 	}
 
 	public int groupDetail(String groupId) {
-		async("Group detail", () -> {
-			try {
-				Optional<PackDocument> published = Hosting.role().currentDocument();
-				Optional<List<String>> lines = GroupInspector.detail(
-						ServerConfigStore.current().modpack, groupId,
-						published.map(PackDocument::manifest).orElse(null),
-						gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR));
-				if (lines.isEmpty()) presenter.groupUnknown(groupId);
-				else presenter.groupOverview(lines.get());
-			} catch (IOException e) {
-				presenter.line("Failed to read the published modpack: " + e.getMessage(), ReplySink.Tone.RED, true);
-			}
+		return async("Group detail", UNREADABLE_PACK, true, () -> {
+			Optional<List<String>> lines = GroupInspector
+					.detail(ServerConfigStore.current().modpack, groupId, publishedManifest(), groupRoot());
+			if (lines.isEmpty()) presenter.groupUnknown(groupId);
+			else presenter.groupOverview(lines.get());
 		});
-		return SUCCESS;
+	}
+
+	private static GroupManifest publishedManifest() throws IOException {
+		return Hosting.role().currentDocument().map(PackDocument::manifest).orElse(null);
+	}
+
+	private Path groupRoot() {
+		return gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR);
 	}
 
 	public int groupsImport(String folder) {
-		async("Import groups", () -> {
-			try {
-				importGroups(folder);
-			} catch (Exception e) {
-				presenter.line("Failed to import group folders: " + e.getMessage(), ReplySink.Tone.RED, true);
-			}
-		});
-		return SUCCESS;
+		return async("Import groups", "Failed to import group folders: ", true, () -> importGroups(folder));
 	}
 
 	/** Declares undeclared folders as groups on the calling worker; null takes every folder with files. */
 	GroupInspector.ImportResult importGroups(String folder) throws IOException {
-		GroupInspector.ImportResult result = GroupInspector.importFolders(
-				gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE),
-				gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), ServerConfigStore.current().modpack, folder);
-		if (!result.imported().isEmpty()) {
-			ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
-		}
+		Path configFile = gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE);
+		GroupInspector.ImportResult result = GroupInspector
+				.importFolders(configFile, groupRoot(), ServerConfigStore.current().modpack, folder);
+		if (!result.imported().isEmpty()) ConfigUtils.reloadServerConfig(configFile);
 		presenter.groupImport(result);
 		return result;
 	}
 
 	public int storage() {
-		async("Modpack storage", () -> {
-			try {
-				presenter.storage(Hosting.executor().storageReport());
-			} catch (IOException e) {
-				presenter.error("Failed to measure modpack storage: " + e.getMessage());
-			}
-		});
-		return SUCCESS;
+		return async(
+				"Modpack storage", "Failed to measure modpack storage: ", false,
+				() -> presenter.storage(Hosting.executor().storageReport()));
 	}
 
 	/** Deletes the files of every version older than the newest {@code keep}; without {@code confirm} it only shows what would go. */
@@ -636,29 +568,56 @@ public final class HostCommands {
 			keep = 0;
 		}
 		if (keep < 1) {
-			presenter.line("Not a number of versions to keep: " + keepArgument, ReplySink.Tone.RED, false);
+			presenter.line("Not a number of versions to keep: " + keepArgument, ReplySink.Tone.RED);
 			return FAILURE;
 		}
 		int newest = keep;
-		async("Modpack storage collection", () -> {
-			try {
-				presenter.storageCollected(Hosting.executor().collectOldVersions(newest, !confirm), newest, confirm);
-			} catch (IOException e) {
-				presenter.error("Failed to collect modpack objects: " + e.getMessage());
-			}
-		});
-		return SUCCESS;
+		return async(
+				"Modpack storage collection", "Failed to collect modpack objects: ", false, () -> presenter
+						.storageCollected(Hosting.executor().collectOldVersions(newest, !confirm), newest, confirm));
 	}
 
-	/** Runs command work off the caller's thread; an escaping exception would otherwise surface as a delayed command crash. */
-	private void async(String action, Runnable task) {
+	@FunctionalInterface
+	private interface Work {
+		void run() throws Exception;
+	}
+
+	/** Runs work that touches this world's own generation, unless this session may not. */
+	private int generation(String action, Work work) {
+		return refusedGeneration() ? FAILURE : async(action, work);
+	}
+
+	private int async(String action, Work work) {
+		return async(action, action + " failed: ", true, work);
+	}
+
+	/** Work that may find its argument wrong, which the sender hears in the refusal's own words. */
+	private int withArgument(String action, Work work) {
+		return async(action, () -> {
+			try {
+				work.run();
+			} catch (IllegalArgumentException e) {
+				presenter.error(e.getMessage());
+			}
+		});
+	}
+
+	/**
+	 * Runs command work off the caller's thread; an escaping exception would otherwise surface as a delayed command
+	 * crash. {@code ioFailure} opens the answer to a failed read or write.
+	 */
+	private int async(String action, String ioFailure, boolean broadcast, Work work) {
 		async.execute(() -> {
 			try {
-				task.run();
+				work.run();
+			} catch (IOException e) {
+				LOGGER.error("AutoModpack {} failed", action, e);
+				presenter.line(ioFailure + Throwables.detail(e), ReplySink.Tone.RED, broadcast);
 			} catch (Exception e) {
 				LOGGER.error("AutoModpack {} failed", action, e);
 				presenter.line(action + " failed: " + Throwables.detail(e), ReplySink.Tone.RED, true);
 			}
 		});
+		return SUCCESS;
 	}
 }

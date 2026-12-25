@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.modpack.group;
 import static pl.skidam.automodpack_core.storage.StoragePaths.MODPACK_CONTENT_FILE;
 
 import java.text.Normalizer;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -21,7 +20,11 @@ import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.GroupFileFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.ModpackGroupFields;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver.SelectionUpdate;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -59,7 +62,7 @@ public final class GroupManifestValidator {
 					errors.add("Invalid category ID: " + catId);
 					continue;
 				}
-				ModpackJsons.CompleteModpackContentFields.CategoryFields category = categoryEntry.getValue();
+				CategoryFields category = categoryEntry.getValue();
 				if (category == null) {
 					errors.add("Category '" + catId + "' is missing its declaration");
 					continue;
@@ -87,7 +90,7 @@ public final class GroupManifestValidator {
 					errors.add("Invalid group ID: " + id);
 					continue;
 				}
-				ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = entry.getValue();
+				ModpackGroupFields group = entry.getValue();
 				if (group == null) {
 					errors.add("Group '" + id + "' is missing its declaration");
 					continue;
@@ -163,14 +166,14 @@ public final class GroupManifestValidator {
 
 	private static void validateFiles(
 			String groupId,
-			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> input,
+			Map<String, GroupFileFields> input,
 			boolean merge,
 			Map<String, GroupManifest.GroupFile> files,
 			List<String> errors) {
 		for (var entry : input.entrySet()) {
 			String path = entry.getKey();
 			if (!isCanonicalPublishedPath(path, groupId, errors)) continue;
-			ModpackJsons.CompleteModpackContentFields.GroupFileFields file = entry.getValue();
+			GroupFileFields file = entry.getValue();
 			if (file == null) {
 				errors.add("Group '" + groupId + "' file '" + path + "' is missing metadata");
 				continue;
@@ -389,9 +392,9 @@ public final class GroupManifestValidator {
 			for (var entry : manifest.groups().entrySet()) {
 				GroupManifest.Group group = entry.getValue();
 				if (!group.supports(platform) || !group.selection().choosable()) continue;
-				GroupSelectionResolver.SelectionUpdate update = GroupSelectionResolver
+				SelectionUpdate update = GroupSelectionResolver
 						.activateGroup(manifest, SelectionIntent.DEFAULTS, entry.getKey(), platform);
-				ResolvedSelection resolution = update.resolution();
+				GroupSelection resolution = update.resolution();
 				boolean selectable = update.ok() && resolution != null
 						&& resolution.selectedGroups().contains(entry.getKey());
 				if (!selectable
@@ -403,10 +406,10 @@ public final class GroupManifestValidator {
 		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
 	}
 
-	private static boolean isOptionalUnavailable(GroupManifest manifest, String groupId, ResolvedSelection selection) {
+	private static boolean isOptionalUnavailable(GroupManifest manifest, String groupId, GroupSelection selection) {
 		GroupManifest.Group group = manifest.groups().get(groupId);
 		if (group == null || group.alwaysInstalled()) return false;
-		GroupResolution resolution = selection.resolution(groupId);
+		GroupSelection.Explanation resolution = selection.explanation(groupId);
 		return resolution != null && (resolution.status() == GroupSelection.Status.BLOCKED
 				|| resolution.status() == GroupSelection.Status.UNAVAILABLE);
 	}
@@ -501,8 +504,7 @@ public final class GroupManifestValidator {
 			SelectionIntent intent = SelectionIntent.DEFAULTS;
 			for (String trigger : new LinkedHashSet<>(List.of(firstTrigger, secondTrigger))) {
 				if (!manifest.groups().get(trigger).selection().choosable()) continue;
-				GroupSelectionResolver.SelectionUpdate update = GroupSelectionResolver
-						.activateGroup(manifest, intent, trigger, platform);
+				SelectionUpdate update = GroupSelectionResolver.activateGroup(manifest, intent, trigger, platform);
 				if (!update.ok()) return null;
 				intent = update.intent();
 			}
@@ -516,15 +518,9 @@ public final class GroupManifestValidator {
 				String root = entry.getKey();
 				if (entry.getValue().selection().automatic()) continue;
 				activators.get(root).add(root);
-				ArrayDeque<String> queue = new ArrayDeque<>(entry.getValue().requires());
-				Set<String> seen = new HashSet<>();
-				while (!queue.isEmpty()) {
-					String dep = queue.removeFirst();
-					if (!seen.add(dep)) continue;
-					GroupManifest.Group depGroup = manifest.groups().get(dep);
-					if (depGroup == null) continue;
-					if (depGroup.selection().automatic()) activators.get(dep).add(root);
-					queue.addAll(depGroup.requires());
+				for (String id : manifest.activationClosure(root)) {
+					GroupManifest.Group dependency = manifest.groups().get(id);
+					if (dependency != null && dependency.selection().automatic()) activators.get(id).add(root);
 				}
 			}
 			return activators;
