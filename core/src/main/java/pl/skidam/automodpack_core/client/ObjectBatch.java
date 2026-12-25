@@ -17,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -301,6 +302,11 @@ final class ObjectBatch {
 		synchronized (flushLock) {
 			releaseLease();
 		}
+	}
+
+	/** Waits for the background thread of a closed batch; false when it is still at the disk after {@code nanos}. */
+	boolean awaitBackground(long nanos) throws InterruptedException {
+		return backgroundForce == null || backgroundForce.awaitTermination(nanos, TimeUnit.NANOSECONDS);
 	}
 
 	/**

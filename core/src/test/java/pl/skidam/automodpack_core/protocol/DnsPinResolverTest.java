@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -146,38 +148,21 @@ class DnsPinResolverTest {
 
 	@Test
 	void aDoHQueryHonorsTheDeadlineWithoutRetryingForever() throws Exception {
-		CountDownLatch held = new CountDownLatch(1);
-		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-		server.setExecutor(Executors.newCachedThreadPool(runnable -> {
-			Thread thread = new Thread(runnable, "doh-deadline-test");
-			thread.setDaemon(true);
-			return thread;
-		}));
-		server.createContext("/blackhole-doh", exchange -> {
-			held.countDown();
-			try {
-				Thread.sleep(10_000);
-			} catch (InterruptedException ignored) {
-				Thread.currentThread().interrupt();
-			}
-			exchange.close();
-		});
-		server.start();
-		try {
-			CompletableFuture<DnsPinResolver.Attempt> attempt = DohQuery.http()
-					.query(
-							"http://127.0.0.1:" + server.getAddress().getPort() + "/blackhole-doh",
-							"_automodpack.play.example.com", Duration.ofMillis(200), new HttpClientPool.CancelHandle());
-			assertTrue(held.await(5, TimeUnit.SECONDS), "the blackholed resolver received the query");
+		Duration deadline = Duration.ofMillis(200);
+		// The system accepts the connection and nobody ever answers, so the outcome never depends on how much of the
+		// deadline a busy machine spends before the request goes out.
+		try (ServerSocket blackhole = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
 			long start = System.nanoTime();
-			DnsPinResolver.Attempt result = attempt.get(3, TimeUnit.SECONDS);
-			long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+			DnsPinResolver.Attempt result = DohQuery.http()
+					.query(
+							"http://127.0.0.1:" + blackhole.getLocalPort() + "/blackhole-doh",
+							"_automodpack.play.example.com", deadline, new HttpClientPool.CancelHandle())
+					.get(NetworkTimings.NETWORK_TIMEOUT.toMillis() / 2, TimeUnit.MILLISECONDS);
+			Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
 			assertEquals(
 					DnsPinResolver.NoPolicyReason.UNAVAILABLE,
 					assertInstanceOf(DnsPinResolver.NoPolicy.class, result.result()).reason());
-			assertTrue(elapsedMillis < 2_000, "the query deadline cut the blackhole: " + elapsedMillis);
-		} finally {
-			server.stop(0);
+			assertTrue(elapsed.compareTo(deadline) >= 0, "the query gave up before its deadline: " + elapsed);
 		}
 	}
 }

@@ -857,17 +857,16 @@ public class DownloadManager implements DownloadView {
 	}
 
 	/**
-	 * Waits until no worker of a finished or cancelled run is left, so none can still write a slice or hold a file open. A
-	 * worker is never interrupted; one whose request ignored the cancel ends with its own network timeout.
+	 * Waits until no thread of a finished or cancelled run is left, so none can still write to staging or hold a file open.
+	 * None is ever interrupted; a worker whose request ignored the cancel ends with its own network timeout.
 	 */
 	void awaitWorkers() {
 		long deadline = System.nanoTime() + WORKER_EXIT_TIMEOUT.toNanos();
 		try {
-			for (ExecutorService pool : List.of(downloadExecutor, hostExecutor)) {
-				if (!pool.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
-					LOGGER.warn("A stopped download still has running workers");
-					return;
-				}
+			if (!downloadExecutor.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+					|| !hostExecutor.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+					|| !batch.awaitBackground(deadline - System.nanoTime())) {
+				LOGGER.warn("A stopped download still has running workers");
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
