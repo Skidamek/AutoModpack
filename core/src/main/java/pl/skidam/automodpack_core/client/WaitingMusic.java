@@ -281,18 +281,15 @@ public final class WaitingMusic {
 				}
 				publish(object, temp);
 			} catch (Exception e) {
-				fetchAlive = false;
 				Throwable cause = Throwables.unwrap(e);
-				if (HttpStatusException.verdictOf(cause) == HttpStatusException.Verdict.MISSING) {
-					completeKind(Kind.BUNDLED);
-					deleteQuietly(temp);
-					return;
-				}
 				fetchError = cause instanceof IOException io ? io : new IOException(cause);
 				completeKind(Kind.BUNDLED);
-				LOGGER.warn("The custom waiting music fetch failed", e);
+				if (HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.MISSING) {
+					LOGGER.warn("The custom waiting music fetch failed", e);
+				}
 				deleteQuietly(temp);
 			} finally {
+				// Last, so a listener that finds the fetch over also finds why instead of taking it for the track's end.
 				fetchAlive = false;
 			}
 		}

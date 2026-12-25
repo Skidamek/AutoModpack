@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.client;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -165,6 +167,34 @@ class WaitingMusicTest {
 		assertNull(session.loopFile(), "a broken body never becomes the loop file");
 		awaitObject(storage, TRACK_SHA1, false);
 		WaitingMusic.endRun();
+	}
+
+	@Test
+	void aStreamThatBreaksFailsItsListenerInsteadOfEnding() throws Exception {
+		FakeTransport transport = new FakeTransport(TRACK);
+		transport.failure = new SlowToExplain(new IOException("connection reset"));
+		WaitingMusic.Session session = WaitingMusic.start(transport, storage(), TRACK_SHA1);
+		assertEquals(WaitingMusic.Kind.STREAM, session.kind(() -> false));
+		InputStream audio = session.audio(() -> false);
+		assertEquals(TRACK.length, audio.read(new byte[TRACK.length]));
+		assertThrows(IOException.class, audio::read);
+	}
+
+	/** Leaves the listener time to look between the fetch's end and its reason, longer than the 100 ms it polls at. */
+	private static final class SlowToExplain extends CompletionException {
+		SlowToExplain(Throwable cause) {
+			super(cause);
+		}
+
+		@Override
+		public synchronized Throwable getCause() {
+			try {
+				Thread.sleep(300);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+			return super.getCause();
+		}
 	}
 
 	@Test
@@ -360,6 +390,7 @@ class WaitingMusicTest {
 		private final byte[] track;
 		private volatile boolean serverHasTrack = true;
 		private volatile boolean corrupt;
+		private volatile RuntimeException failure;
 		private final AtomicInteger fetches = new AtomicInteger();
 		private volatile long lastLimit = -1;
 		private volatile boolean done;
@@ -409,6 +440,7 @@ class WaitingMusicTest {
 				try {
 					if (tap != null) tap.write(served);
 					released.await();
+					if (failure != null) throw failure;
 					Files.write(destination, served);
 					done = true;
 				} catch (IOException e) {
