@@ -30,6 +30,7 @@ import pl.skidam.automodpack_core.net.UriOpener;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.Changelogs;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.Prompt.Line;
 import pl.skidam.automodpack_core.screen.Prompt.Literal;
@@ -121,7 +122,7 @@ public class MessageScreen extends VersionedScreen {
 		}
 		ActionRow[] actionRows = rows().toArray(ActionRow[]::new);
 		int bodyWidth = prompt.fullWidth() ? panelWidth(Math.max(1, this.width - 30)) : dialogWidth();
-		Dialog dialog = addDialogWithNotes(
+		DialogLayout dialog = addDialogWithNotes(
 				card() ? cardHeaderHeight(!prompt.headers().isEmpty()) : (1 + headerComponents.size()) * LINE_HEIGHT,
 				bodyWidth, bodyLines, notesLines, stackHeight, actionRows);
 		this.titleTop = dialog.titleTop();

@@ -56,6 +56,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.net.UriOpener;
 
@@ -493,8 +494,6 @@ public class VersionedScreen extends Screen {
 	/** Vanilla ConfirmScreen pads its buttons 16px under the message. */
 	private static final int DIALOG_BUTTON_GAP = 16;
 	/** Vanilla header title line, and the footer button line 28px above the bottom edge. */
-	private static final int DIALOG_TOP = 12;
-	private static final int DIALOG_BOTTOM = 8;
 	/** The space between our own body lines and the server notes box under them. */
 	private static final int NOTES_GAP = 6;
 	/** The notes box is never shorter than this while the screen has room, however short our own lines are. */
@@ -582,7 +581,7 @@ public class VersionedScreen extends Screen {
 
 	/** How much height a dialog's own parts can share on this screen, before its body has to scroll. */
 	protected final int dialogRoom() {
-		return this.height - DIALOG_TOP - (card() ? DIALOG_TOP : DIALOG_BOTTOM);
+		return this.height - DialogLayout.TOP - (card() ? DialogLayout.TOP : DialogLayout.BOTTOM);
 	}
 
 	/** Everything a dialog takes besides its header content and body: the gaps and the stack and buttons under them. */
@@ -595,36 +594,14 @@ public class VersionedScreen extends Screen {
 		return card() ? CARD_BUTTON_GAP : DIALOG_BUTTON_GAP;
 	}
 
-	/** Where a laid-out dialog draws its title, the body window, the stack under it and the action rows. */
-	protected record Dialog(int titleTop, int bodyTop, int bodyBottom, int stackTop, int actionsTop) {}
-
-	/**
-	 * The dialog rule, after vanilla ConfirmScreen: title, body, an optional stack (checkboxes, a field) and the
-	 * action rows form one block centered on the screen, 16px under the body. The stack belongs to the buttons, one
-	 * row gap above them. A block too tall for the screen pins the title to the header line and the buttons to the
-	 * footer line, and only the body scrolls.
-	 */
-	protected final Dialog layoutDialog(int titleHeight, int bodyHeight, int stackHeight, ActionRow... rows) {
-		Dialog dialog = placeDialog(titleHeight, bodyHeight, stackHeight, rows);
+	/** Places the dialog by the rule of {@link DialogLayout} and remembers where its card goes. */
+	protected final DialogLayout layoutDialog(int titleHeight, int bodyHeight, int stackHeight, ActionRow... rows) {
+		DialogLayout dialog = DialogLayout.place(
+				this.height, card() ? DialogLayout.TOP : DialogLayout.BOTTOM, titleHeight > 0 ? titleHeight + LINE_HEIGHT : 0,
+				bodyHeight, LINE_HEIGHT, buttonGap(), stackHeight, actionAreaHeight(rows));
 		cardTop = dialog.titleTop() - CARD_PADDING;
 		cardBottom = dialog.actionsTop() + actionAreaHeight(rows) + CARD_PADDING;
 		return dialog;
-	}
-
-	private Dialog placeDialog(int titleHeight, int bodyHeight, int stackHeight, ActionRow... rows) {
-		int header = titleHeight > 0 ? titleHeight + LINE_HEIGHT : 0;
-		int stackGap = stackHeight > 0 ? ActionAreaLayout.GAP : 0;
-		int actions = stackHeight + stackGap + actionAreaHeight(rows);
-		int block = header + bodyHeight + buttonGap() + actions;
-		int top = (this.height - block) / 2;
-		if (top >= DIALOG_TOP) {
-			int bodyBottom = top + header + bodyHeight;
-			int stackTop = bodyBottom + buttonGap();
-			return new Dialog(top, top + header, bodyBottom, stackTop, stackTop + stackHeight + stackGap);
-		}
-		int stackTop = this.height - (card() ? DIALOG_TOP : DIALOG_BOTTOM) - actions;
-		int bodyBottom = Math.max(DIALOG_TOP + header + LINE_HEIGHT, stackTop - buttonGap());
-		return new Dialog(DIALOG_TOP, DIALOG_TOP + header, bodyBottom, stackTop, stackTop + stackHeight + stackGap);
 	}
 
 	/** The height a stack of checkboxes takes, 4px apart. */
@@ -659,16 +636,16 @@ public class VersionedScreen extends Screen {
 	 * under {@link #NOTES_MIN_LINES}) and scrolls past that, so long notes never grow the dialog and push our lines off
 	 * center. On a short screen our lines take the height they need first, but the notes keep 40% of the body room.
 	 */
-	protected final Dialog addDialogWithNotes(int titleHeight, int width, List<? extends Component> body,
+	protected final DialogLayout addDialogWithNotes(int titleHeight, int width, List<? extends Component> body,
 			List<? extends Component> notes, int stackHeight, ActionRow... rows) {
 		int bodyHeight = body.size() * LINE_HEIGHT;
 		if (notes.isEmpty()) {
-			Dialog dialog = layoutDialog(titleHeight, bodyHeight, stackHeight, rows);
+			DialogLayout dialog = layoutDialog(titleHeight, bodyHeight, stackHeight, rows);
 			addOwnLines(width, dialog.bodyTop(), dialog.bodyBottom(), body);
 			return dialog;
 		}
 		int notesHeight = Math.min(notes.size() * LINE_HEIGHT, Math.max(bodyHeight, NOTES_MIN_LINES * LINE_HEIGHT));
-		Dialog dialog = layoutDialog(titleHeight, bodyHeight + NOTES_GAP + notesHeight, stackHeight, rows);
+		DialogLayout dialog = layoutDialog(titleHeight, bodyHeight + NOTES_GAP + notesHeight, stackHeight, rows);
 		int room = Math.max(0, dialog.bodyBottom() - dialog.bodyTop() - NOTES_GAP);
 		int notesRoom = Math.max(LINE_HEIGHT, Math.min(notesHeight, Math.max(room - bodyHeight, room * 2 / 5)));
 		// Our box ends at its last line, so the notes start exactly one gap under it and take the rest.
@@ -697,7 +674,7 @@ public class VersionedScreen extends Screen {
 	}
 
 	/** The dialog body: centered lines in the dialog column, scrolling only when the window is shorter than the text. */
-	protected final TextScrollWidget addDialogBody(Dialog dialog, List<? extends Component> lines) {
+	protected final TextScrollWidget addDialogBody(DialogLayout dialog, List<? extends Component> lines) {
 		return addScrollBodyAt(dialogWidth(), dialog.bodyTop(), dialog.bodyBottom(), lines, true);
 	}
 

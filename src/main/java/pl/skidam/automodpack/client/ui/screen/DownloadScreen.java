@@ -21,6 +21,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.client.WaitingMusic;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.WorkStatus;
@@ -42,8 +43,8 @@ public class DownloadScreen extends VersionedScreen {
 	// Title line to failed count of a running download, and header line to progress bar of the work status.
 	private static final int DOWNLOAD_BLOCK = 141;
 	private static final int STATUS_BLOCK = 73;
-	private Dialog downloadDialog;
-	private Dialog statusDialog;
+	private DialogLayout downloadDialog;
+	private DialogLayout statusDialog;
 	private VersionedIconButton musicButton;
 
 	private String cachedStage = "0/0";
@@ -87,7 +88,7 @@ public class DownloadScreen extends VersionedScreen {
 	}
 
 	/** The running download and the work status are different blocks, so the buttons follow whichever one shows. */
-	private void placeButtons(Dialog dialog) {
+	private void placeButtons(DialogLayout dialog) {
 		positionWidget(cancelButton, widgetX(cancelButton), dialog.actionsTop());
 		positionWidget(
 				musicButton, widgetX(cancelButton) + cancelButton.getWidth() + ActionAreaLayout.SEAM,

@@ -17,6 +17,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 
 /** A small question over another screen: a bold title, centered words, and the buttons under them. */
 abstract class DialogScreen extends VersionedScreen {
@@ -68,7 +69,7 @@ abstract class DialogScreen extends VersionedScreen {
 	/** Lays the dialog out; {@code stack} adds what sits between the words and the buttons, from the top edge it gets. */
 	protected final void show(int stackHeight, IntConsumer stack, ActionRow... rows) {
 		int header = (1 + subtitles().size()) * LINE_HEIGHT;
-		Dialog dialog = layoutDialog(header, body.size() * LINE_HEIGHT, stackHeight, rows);
+		DialogLayout dialog = layoutDialog(header, body.size() * LINE_HEIGHT, stackHeight, rows);
 		titleTop = dialog.titleTop();
 		addDialogBody(dialog, body);
 		stack.accept(dialog.stackTop());

@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
@@ -289,7 +290,7 @@ public final class PackConfirmScreen extends ReviewScreen {
 			noticeHeight = lines.size() * LINE_HEIGHT;
 		}
 
-		Dialog dialog = layoutDialog(contentHeight(jarRows), noticeHeight, stackHeight(stack), footer);
+		DialogLayout dialog = layoutDialog(contentHeight(jarRows), noticeHeight, stackHeight(stack), footer);
 		int titleTop = dialog.titleTop();
 		addHistoryButton(
 				titleTop, firstInstall ? welcome.patchNotes() : laterPreview.journal(),

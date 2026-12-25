@@ -21,6 +21,7 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
@@ -73,7 +74,7 @@ public final class UpdatePreviewScreen extends ReviewScreen {
 		if (showsLaunchWritesCheckbox()) stack.add(launchWritesBox());
 		List<MutableComponent> notes = MarkdownText
 				.lines(this.font, preview.latestPatchNotes(), cardScrollWidth(), true);
-		Dialog dialog = addDialogWithNotes(
+		DialogLayout dialog = addDialogWithNotes(
 				cardHeaderHeight(true), dialogWidth(), buildBodyLines(), notes, checkboxStackHeight(stack), footer);
 		addHistoryButton(dialog.titleTop(), preview.journal(), modpackName);
 		addCheckboxStack(stack, dialog.stackTop());

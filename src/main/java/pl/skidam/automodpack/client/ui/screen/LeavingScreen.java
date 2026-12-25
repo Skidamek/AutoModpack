@@ -12,6 +12,7 @@ import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 
 /** The wait while a visited pack unloads; it closes by itself, and hiding it leaves the unload running. */
 public class LeavingScreen extends VersionedScreen {
@@ -20,7 +21,7 @@ public class LeavingScreen extends VersionedScreen {
 	private final Screen parent;
 	private final BooleanSupplier unloading;
 	private List<MutableComponent> lines = List.of();
-	private Dialog dialog;
+	private DialogLayout dialog;
 
 	public LeavingScreen(Screen parent, String modpackName, BooleanSupplier unloading) {
 		super(VersionedText.text("automodpack.visit.leaving.title", modpackName));

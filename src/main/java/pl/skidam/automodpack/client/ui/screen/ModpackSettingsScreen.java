@@ -24,6 +24,7 @@ import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.DialogLayout;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 
 /** A single, calm entry point for all actions on one installed modpack. */
@@ -94,7 +95,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		ActionRow footer = row(action("automodpack.back", () -> ScreenImpl.setScreen(parent)));
 		int gridHeight = actionAreaHeight(grid);
 		// The busy line gets its own stack slot, the hosting dialog's idiom, so Back never moves while work runs.
-		Dialog dialog = layoutDialog(0, CARD_HEIGHT + CARD_GAP + gridHeight, LINE_HEIGHT, footer);
+		DialogLayout dialog = layoutDialog(0, CARD_HEIGHT + CARD_GAP + gridHeight, LINE_HEIGHT, footer);
 		cardTop = dialog.bodyTop();
 		statusY = dialog.stackTop();
 		int gridTop = cardTop + CARD_HEIGHT + CARD_GAP;
