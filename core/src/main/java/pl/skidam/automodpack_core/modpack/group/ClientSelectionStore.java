@@ -65,8 +65,7 @@ public final class ClientSelectionStore {
 		}
 		SelectionJsons.ClientSelectionStoreFields fields = read();
 		fields.selections.put(modpackId, SelectionJsons.SelectionFields.from(target));
-		fields.selections = new LinkedHashMap<>(new TreeMap<>(fields.selections));
-		document.write(fields);
+		write(fields);
 	}
 
 	/** Clears the desire: the player asked for the pack to go. */
@@ -78,6 +77,10 @@ public final class ClientSelectionStore {
 		}
 		SelectionJsons.ClientSelectionStoreFields fields = read();
 		if (fields.selections.remove(modpackId) == null) return;
+		write(fields);
+	}
+
+	private void write(SelectionJsons.ClientSelectionStoreFields fields) throws IOException {
 		fields.selections = new LinkedHashMap<>(new TreeMap<>(fields.selections));
 		document.write(fields);
 	}

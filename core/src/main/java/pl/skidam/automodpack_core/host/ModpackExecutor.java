@@ -219,14 +219,9 @@ public class ModpackExecutor {
 					serverConfig, current, false, Identity.of(dataLayout.root()).files)) {
 				warnUnusableSelectedGroups(candidate.manifest());
 				PackAbsence absence = refuse(candidate);
-				GenerationDiff diff = GenerationDiff
-						.between(current == null ? null : current.manifest(), candidate.manifest());
-				String token = ContentTree.tokenOf(candidate.manifest());
 				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
 				return new PreviewReady(
-						candidateState(
-								current, candidate, token, diff, checkGroups(candidate, serverConfig),
-								Optional.of(notes.source())),
+						candidateState(current, candidate, serverConfig, Optional.of(notes.source())),
 						Optional.ofNullable(absence));
 			}
 		}, Rejected::of);
@@ -480,11 +475,7 @@ public class ModpackExecutor {
 				warnUnusableSelectedGroups(candidate.manifest());
 				PackAbsence absence = refuse(candidate);
 				if (absence != null) return new PublishResult.NothingToPublish(absence);
-				GenerationDiff diff = GenerationDiff
-						.between(current == null ? null : current.manifest(), candidate.manifest());
-				String token = ContentTree.tokenOf(candidate.manifest());
-				CandidateState candidateState = candidateState(
-						current, candidate, token, diff, checkGroups(candidate, serverConfig), Optional.empty());
+				CandidateState candidateState = candidateState(current, candidate, serverConfig, Optional.empty());
 				logProblems(candidateState.boot());
 				if (expectedGuardToken != null && !expectedGuardToken.equals(candidateState.reviewGuard())) {
 					return Rejected.of(GUARD_MISMATCH);
@@ -569,13 +560,14 @@ public class ModpackExecutor {
 	private CandidateState candidateState(
 			GenerationStore.Current current,
 			ModpackCandidate candidate,
-			String token,
-			GenerationDiff diff,
-			BootReport boot,
+			ServerConfigJsons.ServerConfigFieldsV3 serverConfig,
 			Optional<GenerationPatchNotes.Source> source) {
+		GroupManifest manifest = candidate.manifest();
 		return new CandidateState(
-				Optional.ofNullable(current).map(this::currentDocument), token,
-				GenerationStore.policySha1(candidate.manifest()), diff, CandidateSummary.from(candidate), boot, source);
+				Optional.ofNullable(current).map(this::currentDocument), ContentTree.tokenOf(manifest),
+				GenerationStore.policySha1(manifest),
+				GenerationDiff.between(current == null ? null : current.manifest(), manifest),
+				CandidateSummary.from(candidate), checkGroups(candidate, serverConfig), source);
 	}
 
 	private static boolean present(String value) {

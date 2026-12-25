@@ -36,15 +36,18 @@ public record JarFacts(
 		List<DeclaredMod> mods) {
 
 	public JarFacts {
-		ids = ids == null || ids.isEmpty() ? Set.of() : Set.copyOf(ids);
-		deps = deps == null || deps.isEmpty() ? Set.of() : Set.copyOf(deps);
-		nestedMods = nestedMods == null || nestedMods.isEmpty() ? Set.of() : Set.copyOf(nestedMods);
+		ids = copy(ids);
+		deps = copy(deps);
+		nestedMods = copy(nestedMods);
 		environment = environment == null ? ModEnvironment.UNIVERSAL : environment;
 		clientPresence = clientPresence == null ? ClientPresence.OPTIONAL : clientPresence;
-		services = services == null || services.isEmpty() ? Set.of() : Set.copyOf(services);
-		compatibleLoaders = compatibleLoaders == null || compatibleLoaders.isEmpty() ? Set.of()
-				: Set.copyOf(compatibleLoaders);
+		services = copy(services);
+		compatibleLoaders = copy(compatibleLoaders);
 		mods = mods == null ? List.of() : List.copyOf(mods);
+	}
+
+	private static <T> Set<T> copy(Set<T> values) {
+		return values == null ? Set.of() : Set.copyOf(values);
 	}
 
 	/** A declared jar without the outer jar's incoming facts; used for nested trees and synthetic values. */

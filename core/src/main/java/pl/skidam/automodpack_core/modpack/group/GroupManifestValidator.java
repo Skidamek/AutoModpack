@@ -69,9 +69,7 @@ public final class GroupManifestValidator {
 				}
 				String name = validateCategoryDisplayName(catId, category.name, seenCategoryLabels, errors);
 				String description = value(category.description);
-				if (CONTROL_CHARACTER.matcher(description).find()) {
-					errors.add("Category '" + catId + "' description contains control characters");
-				}
+				rejectControlCharacters("Category '" + catId + "' description", description, errors);
 				if (category.pick == null) {
 					errors.add("Category '" + catId + "' is missing its pick mode");
 					continue;
@@ -100,13 +98,9 @@ public final class GroupManifestValidator {
 					continue;
 				}
 				String name = value(group.name);
-				if (CONTROL_CHARACTER.matcher(name).find()) {
-					errors.add("Group '" + id + "' name contains control characters");
-				}
+				rejectControlCharacters("Group '" + id + "' name", name, errors);
 				String description = value(group.description);
-				if (CONTROL_CHARACTER.matcher(description).find()) {
-					errors.add("Group '" + id + "' description contains control characters");
-				}
+				rejectControlCharacters("Group '" + id + "' description", description, errors);
 
 				String category = value(group.category);
 				if (!category.isEmpty()) {
@@ -141,7 +135,7 @@ public final class GroupManifestValidator {
 
 		validateGraph(groups, errors);
 
-		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
+		throwIfAny(errors);
 		GroupManifest manifest = new GroupManifest(
 				fields.modpackId, value(fields.modpackName), value(fields.automodpackVersion), value(fields.loader),
 				value(fields.loaderVersion), value(fields.mcVersion), categories, groups);
@@ -160,7 +154,7 @@ public final class GroupManifestValidator {
 		validatePlatformPaths(manifest, publishing, errors, pairs);
 		validateDefaultAndIndividualSelections(manifest, errors);
 		validateOverlaps(manifest, errors, pairs);
-		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
+		throwIfAny(errors);
 		return manifest;
 	}
 
@@ -403,7 +397,7 @@ public final class GroupManifestValidator {
 				}
 			}
 		}
-		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
+		throwIfAny(errors);
 	}
 
 	private static boolean isOptionalUnavailable(GroupManifest manifest, String groupId, GroupSelection selection) {
@@ -575,9 +569,7 @@ public final class GroupManifestValidator {
 			Map<String, String> seenLabels,
 			List<String> errors) {
 		String name = value(rawName);
-		if (CONTROL_CHARACTER.matcher(name).find()) {
-			errors.add("Category '" + catId + "' name contains control characters");
-		}
+		rejectControlCharacters("Category '" + catId + "' name", name, errors);
 		if (!name.isEmpty()) {
 			if (!name.equals(name.strip())) {
 				errors.add("Category '" + catId + "' name has leading or trailing whitespace");
@@ -593,6 +585,14 @@ public final class GroupManifestValidator {
 			errors.add("Category '" + catId + "' label '" + effectiveLabel + "' duplicates category '" + first + "'");
 		}
 		return name;
+	}
+
+	private static void rejectControlCharacters(String owner, String text, List<String> errors) {
+		if (CONTROL_CHARACTER.matcher(text).find()) errors.add(owner + " contains control characters");
+	}
+
+	private static void throwIfAny(List<String> errors) {
+		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
 	}
 
 	private static String value(String value) {

@@ -143,20 +143,6 @@ public final class FileTrees {
 	}
 
 	/**
-	 * Resolves {@code relativePath} beneath {@code root} and requires the whole walk from the root down to the resolved
-	 * target to stay confined and free of redirects. Named player-owned directories may redirect; everything below them
-	 * stays strict. This is the canonical rooted resolve for every managed root; do not re-implement it locally.
-	 */
-	public static Path resolveConfined(
-			Path root,
-			String relativePath,
-			String description,
-			RootTrust trust,
-			Collection<Path> trustedRedirects) throws IOException {
-		return Confinement.under(root, trust, trustedRedirects).resolve(relativePath, description);
-	}
-
-	/**
 	 * Requires every component from {@code root} down to and including {@code target} to be real
 	 * directories or a real file, never a symbolic link. This is the canonical confinement check
 	 * for every managed root; do not re-implement it locally.

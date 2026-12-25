@@ -3,8 +3,11 @@ package pl.skidam.automodpack_core.launchers;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,12 +43,12 @@ final class MultiMCMeta implements LauncherAdapter {
 		if (!isSupported(json)) return null;
 		String mcVersion = componentVersion(json, LauncherVersionSwapper.MC_UID);
 		String uid = loaderUid(json);
-		String loader = null;
-		if (uid != null) {
-			for (var entry : LauncherVersionSwapper.LOADER_UIDS.entrySet()) {
-				if (entry.getValue().equals(uid)) loader = entry.getKey();
-			}
-		}
+		String loader = LauncherVersionSwapper.LOADER_UIDS.entrySet()
+				.stream()
+				.filter(entry -> entry.getValue().equals(uid))
+				.map(Map.Entry::getKey)
+				.findFirst()
+				.orElse(null);
 		String loaderVersion = uid == null ? null : componentVersion(json, uid);
 		return LauncherVersionSwapper.Versions.of(loader, loaderVersion, mcVersion);
 	}
@@ -54,11 +57,7 @@ final class MultiMCMeta implements LauncherAdapter {
 	public EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion)
 			throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
-		if (!isSupported(json)) throw new IOException("Unsupported MultiMC/Prism launcher metadata at: " + mmcPackPath);
-		String targetUid = componentUid(targetLoader);
-		if (targetUid == null) {
-			throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
-		}
+		String targetUid = requireTarget(json, targetLoader);
 		EnumSet<Axis> axes = EnumSet.noneOf(Axis.class);
 		String mcVersion = componentVersion(json, LauncherVersionSwapper.MC_UID);
 		if (mcVersion != null && !mcVersion.equals(targetMcVersion)) axes.add(Axis.GAME_VERSION);
@@ -75,11 +74,7 @@ final class MultiMCMeta implements LauncherAdapter {
 	public boolean apply(EnumSet<Axis> axes, String targetLoader, String targetLoaderVersion, String targetMcVersion)
 			throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
-		if (!isSupported(json)) throw new IOException("Unsupported MultiMC/Prism launcher metadata at: " + mmcPackPath);
-		String targetUid = componentUid(targetLoader);
-		if (targetUid == null) {
-			throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
-		}
+		String targetUid = requireTarget(json, targetLoader);
 		boolean changed = false;
 		if (axes.contains(Axis.GAME_VERSION)) {
 			changed |= setComponentVersion(json, LauncherVersionSwapper.MC_UID, targetMcVersion);
@@ -120,8 +115,12 @@ final class MultiMCMeta implements LauncherAdapter {
 		};
 	}
 
-	private static String componentUid(String loaderType) {
-		return loaderType == null ? null : LauncherVersionSwapper.LOADER_UIDS.get(loaderType.toLowerCase(Locale.ROOT));
+	/** The component uid of a loader this metadata can be switched to. */
+	private String requireTarget(JsonObject json, String loader) throws IOException {
+		if (!isSupported(json)) throw new IOException("Unsupported MultiMC/Prism launcher metadata at: " + mmcPackPath);
+		String uid = loader == null ? null : LauncherVersionSwapper.LOADER_UIDS.get(loader.toLowerCase(Locale.ROOT));
+		if (uid == null) throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + loader);
+		return uid;
 	}
 
 	/** The uid of the loader component this instance currently runs, or null when the instance has none of the known loaders. */
@@ -135,29 +134,33 @@ final class MultiMCMeta implements LauncherAdapter {
 		return null;
 	}
 
-	private static String componentVersion(JsonObject json, String uid) {
+	/** The components with this uid that name a version. */
+	private static List<JsonObject> versioned(JsonObject json, String uid) {
+		List<JsonObject> found = new ArrayList<>();
 		for (JsonElement element : json.getAsJsonArray("components")) {
 			JsonObject component = element.getAsJsonObject();
 			if (component.has("uid") && uid.equals(component.get("uid").getAsString()) && component.has("version")) {
-				return component.get("version").getAsString();
+				found.add(component);
 			}
 		}
-		return null;
+		return found;
+	}
+
+	private static String componentVersion(JsonObject json, String uid) {
+		List<JsonObject> components = versioned(json, uid);
+		return components.isEmpty() ? null : components.get(0).get("version").getAsString();
+	}
+
+	private static boolean outdated(JsonObject component, String field, String version) {
+		return component.has(field) && !version.equals(component.get(field).getAsString());
 	}
 
 	private static boolean setComponentVersion(JsonObject json, String uid, String version) {
 		boolean changed = false;
-		for (JsonElement element : json.getAsJsonArray("components")) {
-			JsonObject component = element.getAsJsonObject();
-			if (!component.has("uid") || !uid.equals(component.get("uid").getAsString()) || !component.has("version")) {
-				continue;
-			}
-			if (!version.equals(component.get("version").getAsString())) {
-				component.addProperty("version", version);
-				changed = true;
-			}
-			if (component.has("cachedVersion") && !version.equals(component.get("cachedVersion").getAsString())) {
-				component.addProperty("cachedVersion", version);
+		for (JsonObject component : versioned(json, uid)) {
+			for (String field : List.of("version", "cachedVersion")) {
+				if (!outdated(component, field, version)) continue;
+				component.addProperty(field, version);
 				changed = true;
 			}
 		}
@@ -210,18 +213,10 @@ final class MultiMCMeta implements LauncherAdapter {
 	}
 
 	private static boolean needsVersionUpdate(JsonObject json, String targetUid, String newVersion) {
-		for (JsonElement element : json.getAsJsonArray("components")) {
-			JsonObject component = element.getAsJsonObject();
-			if (!component.has("uid") || !targetUid.equals(component.get("uid").getAsString())
-					|| !component.has("version")) {
-				continue;
-			}
-			if (!newVersion.equals(component.get("version").getAsString())) return true;
-			if (component.has("cachedVersion") && !newVersion.equals(component.get("cachedVersion").getAsString())) {
-				return true;
-			}
-		}
-		return false;
+		return versioned(json, targetUid).stream()
+				.anyMatch(
+						component -> outdated(component, "version", newVersion)
+								|| outdated(component, "cachedVersion", newVersion));
 	}
 
 	private static boolean isSupported(JsonObject json) {

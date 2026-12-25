@@ -100,11 +100,8 @@ public final class AppendLog {
 
 	/** Never writes and never locks. Ignores a torn tail. Corruption throws UnusableContentException. */
 	public <V> List<V> observe(Function<String, V> parser) throws IOException {
-		Objects.requireNonNull(parser, "parser");
 		List<V> values = new ArrayList<>();
-		Scan scan = scan(parser, values::add, false);
-		if (scan.missing()) return List.of();
-		reject(scan);
+		observeEach(parser, values::add);
 		return List.copyOf(values);
 	}
 
@@ -256,13 +253,8 @@ public final class AppendLog {
 					String line = decode(current.toByteArray());
 					if (line == null) return new Scan(intactEnd, lineStart, Kind.CORRUPT, null, false);
 					if (!line.isBlank()) {
-						try {
-							sink.accept(parser.apply(line));
-						} catch (SchemaAheadException ahead) {
-							return new Scan(intactEnd, lineStart, Kind.SCHEMA_AHEAD, ahead, false);
-						} catch (IllegalArgumentException | JsonParseException corrupt) {
-							return new Scan(intactEnd, lineStart, Kind.CORRUPT, corrupt, false);
-						}
+						Scan refused = accept(line, parser, sink, intactEnd, lineStart);
+						if (refused != null) return refused;
 					}
 					current.reset();
 					position += newline - offset + 1;
@@ -280,14 +272,25 @@ public final class AppendLog {
 		if (text == null) return torn(completeOnly, intactEnd, lineStart);
 		if (text.isBlank()) return new Scan(intactEnd, -1, Kind.NONE, null, false);
 		if (!isJsonObject(text)) return torn(completeOnly, intactEnd, lineStart);
+		Scan refused = accept(text, parser, sink, intactEnd, lineStart);
+		return refused != null ? refused : new Scan(position, -1, Kind.UNTERMINATED_ENTRY, null, false);
+	}
+
+	/** Hands one line to {@code sink}, or answers why the log cannot be read past it. */
+	private static <V> Scan accept(
+			String line,
+			Function<String, V> parser,
+			LineConsumer<V> sink,
+			long intactEnd,
+			long lineStart) throws IOException {
 		try {
-			sink.accept(parser.apply(text));
+			sink.accept(parser.apply(line));
+			return null;
 		} catch (SchemaAheadException ahead) {
 			return new Scan(intactEnd, lineStart, Kind.SCHEMA_AHEAD, ahead, false);
 		} catch (IllegalArgumentException | JsonParseException corrupt) {
 			return new Scan(intactEnd, lineStart, Kind.CORRUPT, corrupt, false);
 		}
-		return new Scan(position, -1, Kind.UNTERMINATED_ENTRY, null, false);
 	}
 
 	private Scan torn(boolean completeOnly, long intactEnd, long tailStart) throws UnusableContentException {
@@ -334,15 +337,9 @@ public final class AppendLog {
 		if (size <= tailStart) return;
 		byte[] tail = readRange(file, tailStart, size);
 		String text = decode(tail);
-		if (text != null) {
-			try {
-				if (JsonParser.parseString(text).isJsonObject()) {
-					appendNewline();
-					return;
-				}
-			} catch (JsonParseException | IllegalStateException notComplete) {
-				// fall through: the tail is not a complete entry
-			}
+		if (text != null && isJsonObject(text)) {
+			appendNewline();
+			return;
 		}
 		LOGGER.warn("{} {} ends in a torn line; dropping the last bytes before the next append", description, file);
 		truncate(file, tailStart);
@@ -429,7 +426,7 @@ public final class AppendLog {
 
 	private void appendNewline() throws IOException {
 		Files.writeString(file, "\n", StandardCharsets.UTF_8, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
-		force(file);
+		FileTrees.forceFile(file);
 	}
 
 	/** Appends one line durably: the bytes reach stable storage before the call returns, so a crash never corrupts the journal head. */
@@ -446,11 +443,5 @@ public final class AppendLog {
 		}
 		// A newly created log's name lives in its directory entry, so that entry needs its own barrier.
 		if (!existedBefore) FileTrees.forceDirectory(file.getParent());
-	}
-
-	private static void force(Path file) throws IOException {
-		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
-			channel.force(true);
-		}
 	}
 }

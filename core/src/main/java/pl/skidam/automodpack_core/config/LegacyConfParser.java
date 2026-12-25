@@ -135,7 +135,7 @@ final class LegacyConfParser {
 		if (bare.equals("true")) return new JsonPrimitive(true);
 		if (bare.equals("false")) return new JsonPrimitive(false);
 		if (bare.equals("null")) return JsonNull.INSTANCE;
-		if (isNumberLiteral(bare)) return JsonParser.parseString(bare);
+		if (NUMBER_LITERAL.matcher(bare).matches()) return JsonParser.parseString(bare);
 		return new JsonPrimitive(bare);
 	}
 
@@ -144,7 +144,7 @@ final class LegacyConfParser {
 		int start = pos;
 		while (pos < len) {
 			int cp = s.codePointAt(pos);
-			if (!canStartBare(cp)) break;
+			if (!allowed(cp, START_EXCLUDED)) break;
 			pos += Character.charCount(cp);
 		}
 		if (pos == start) throw error(fileName, "expected key");
@@ -153,10 +153,12 @@ final class LegacyConfParser {
 
 	private String parseBareValue(String fileName) {
 		int start = pos;
-		if (!canStartBare(s.codePointAt(pos))) throw error(fileName, "unexpected token '" + s.charAt(pos) + "'");
+		if (!allowed(s.codePointAt(pos), START_EXCLUDED)) {
+			throw error(fileName, "unexpected token '" + s.charAt(pos) + "'");
+		}
 		while (pos < len) {
 			int cp = s.codePointAt(pos);
-			if (!canContinueValue(cp)) break;
+			if (!allowed(cp, VALUE_EXCLUDED)) break;
 			pos += Character.charCount(cp);
 		}
 		return s.substring(start, pos);
@@ -176,9 +178,7 @@ final class LegacyConfParser {
 			if (pos >= len) throw error(fileName, "unterminated string escape");
 			char e = s.charAt(pos++);
 			switch (e) {
-				case '"' -> out.append('"');
-				case '\\' -> out.append('\\');
-				case '/' -> out.append('/');
+				case '"', '\\', '/' -> out.append(e);
 				case 'b' -> out.append('\b');
 				case 'f' -> out.append('\f');
 				case 'n' -> out.append('\n');
@@ -257,18 +257,9 @@ final class LegacyConfParser {
 		return cp == 0x7F || cp == 0x2028 || cp == 0x2029 || (cp >= 0x80 && cp <= 0x9F);
 	}
 
-	private static boolean canStartBare(int cp) {
+	private static boolean allowed(int cp, boolean[] excluded) {
 		if (forbiddenOutsideStrings(cp) || cp == 0xFEFF) return false;
-		return cp >= 128 || !START_EXCLUDED[cp];
-	}
-
-	private static boolean canContinueValue(int cp) {
-		if (forbiddenOutsideStrings(cp) || cp == 0xFEFF) return false;
-		return cp >= 128 || !VALUE_EXCLUDED[cp];
-	}
-
-	private static boolean isNumberLiteral(String s) {
-		return NUMBER_LITERAL.matcher(s).matches();
+		return cp >= 128 || !excluded[cp];
 	}
 
 	private static boolean[] asciiSet(char... chars) {

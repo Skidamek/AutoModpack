@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -128,17 +129,14 @@ public final class NestedConflicts {
 		}
 		List<Node> nested = new ArrayList<>();
 		for (Node root : roots) collectNested(root, nested);
-		Set<String> coveredIds = new HashSet<>();
-		for (String id : packRootIds) coveredIds.add(id.toLowerCase(Locale.ROOT));
-		Set<String> forceCopy = new HashSet<>();
-		for (String path : forceCopyPaths) forceCopy.add(path.toLowerCase(Locale.ROOT));
+		Set<String> coveredIds = lowerCased(packRootIds);
 		Emission emission = new Emission(
 				roots, nested, coveredIds, providedByStandards(standardRoots, previouslyCopiedPaths),
-				providedByForceCopy(roots, forceCopy));
+				providedByForceCopy(roots, lowerCased(forceCopyPaths)));
 		Map<String, Node> winnerById = new HashMap<>();
 		for (Node node : nested) {
 			JarFacts mod = node.mod;
-			if (mod.ids().stream().anyMatch(id -> coveredIds.contains(id.toLowerCase(Locale.ROOT)))) continue;
+			if (sharesId(mod, coveredIds)) continue;
 			for (String id : mod.ids()) {
 				winnerById.merge(
 						id.toLowerCase(Locale.ROOT), node,
@@ -157,9 +155,7 @@ public final class NestedConflicts {
 				}
 			}
 			if (colliders.isEmpty()) continue;
-			if (winnerMod.ids().stream().anyMatch(id -> emission.claimed.contains(id.toLowerCase(Locale.ROOT)))) {
-				continue;
-			}
+			if (sharesId(winnerMod, emission.claimed)) continue;
 			emission.emit(winner, colliders);
 			emission.dragDependencies(winner, colliders);
 		}
@@ -201,7 +197,6 @@ public final class NestedConflicts {
 	 */
 	private static final class Emission {
 		private final List<Node> pool = new ArrayList<>();
-		private final Set<String> coveredIds;
 		private final Set<String> providedByStandards;
 		private final Set<String> providedByForceCopy;
 		private final Set<String> claimed;
@@ -213,7 +208,6 @@ public final class NestedConflicts {
 				Set<String> providedByForceCopy) {
 			pool.addAll(packRootNodes);
 			pool.addAll(nested);
-			this.coveredIds = coveredIds;
 			this.providedByStandards = providedByStandards;
 			this.providedByForceCopy = providedByForceCopy;
 			claimed = new HashSet<>(coveredIds);
@@ -227,11 +221,9 @@ public final class NestedConflicts {
 		private void emit(Node node, List<Collider> colliders) {
 			JarFacts mod = node.mod;
 			candidates.add(new Candidate(mod, node.entryName, source(node), colliders));
-			for (String id : mod.ids()) {
-				String normalized = id.toLowerCase(Locale.ROOT);
-				claimed.add(normalized);
-				emittedIds.add(normalized);
-			}
+			Set<String> ids = lowerCased(mod.ids());
+			claimed.addAll(ids);
+			emittedIds.addAll(ids);
 			emitted.add(node);
 		}
 
@@ -244,9 +236,7 @@ public final class NestedConflicts {
 		 */
 		private void dragDependencies(Node node, List<Collider> colliders) {
 			for (Node member : subtree(node)) {
-				Set<String> dependencyIds = new TreeSet<>();
-				for (String dependency : member.mod.deps()) dependencyIds.add(dependency.toLowerCase(Locale.ROOT));
-				for (String dependencyId : dependencyIds) {
+				for (String dependencyId : new TreeSet<>(lowerCased(member.mod.deps()))) {
 					if (provided(dependencyId)) continue;
 					Node provider = provider(dependencyId);
 					if (provider == null) continue;
@@ -282,11 +272,8 @@ public final class NestedConflicts {
 				JarFacts mod = node.mod;
 				if (emitted.contains(node)) continue;
 				// A jar sharing an id an emission already took never serves again; a nested jar sharing any covered pack id never serves either.
-				if (mod.ids().stream().anyMatch(id -> emittedIds.contains(id.toLowerCase(Locale.ROOT)))) continue;
-				if (node.parent != null
-						&& mod.ids().stream().anyMatch(id -> claimed.contains(id.toLowerCase(Locale.ROOT)))) {
-					continue;
-				}
+				if (sharesId(mod, emittedIds)) continue;
+				if (node.parent != null && sharesId(mod, claimed)) continue;
 				if (!provides(mod, dependencyId)) continue;
 				if (provider == null || beatsProvider(node, provider)) provider = node;
 			}
@@ -330,7 +317,7 @@ public final class NestedConflicts {
 			if (root.mod().hash() == null) return;
 			for (int index = 0; index < candidates.size(); index++) {
 				Candidate candidate = candidates.get(index);
-				if (candidate.mod().ids().stream().noneMatch(candidateId -> candidateId.equalsIgnoreCase(id))) continue;
+				if (!provides(candidate.mod(), id)) continue;
 				List<Collider> colliders = new ArrayList<>(candidate.colliders());
 				Collider collider = new Collider(root.logicalPath(), root.mod().hash());
 				if (colliders.stream().noneMatch(existing -> existing.logicalPath().equals(collider.logicalPath()))) {
@@ -353,7 +340,6 @@ public final class NestedConflicts {
 		Set<String> provided = new HashSet<>();
 		for (StandardRoot root : standardRoots) {
 			if (previouslyCopiedPaths.contains(root.logicalPath())) continue;
-			for (String id : root.mod().ids()) provided.add(id.toLowerCase(Locale.ROOT));
 			collectIds(root.mod(), provided);
 		}
 		return provided;
@@ -364,9 +350,7 @@ public final class NestedConflicts {
 		Set<String> provided = new HashSet<>();
 		for (Node packRoot : packRootNodes) {
 			if (!forceCopyPaths.contains(packRoot.entryName.toLowerCase(Locale.ROOT))) continue;
-			JarFacts mod = packRoot.mod;
-			for (String id : mod.ids()) provided.add(id.toLowerCase(Locale.ROOT));
-			collectIds(mod, provided);
+			collectIds(packRoot.mod, provided);
 		}
 		return provided;
 	}
@@ -394,11 +378,18 @@ public final class NestedConflicts {
 		return colliders;
 	}
 
+	/** Adds the ids of {@code mod} and of every jar nested inside it. */
 	private static void collectIds(JarFacts mod, Set<String> into) {
-		for (JarFacts nested : mod.nestedMods()) {
-			for (String id : nested.ids()) into.add(id.toLowerCase(Locale.ROOT));
-			collectIds(nested, into);
-		}
+		into.addAll(lowerCased(mod.ids()));
+		for (JarFacts nested : mod.nestedMods()) collectIds(nested, into);
+	}
+
+	private static Set<String> lowerCased(Set<String> values) {
+		return values.stream().map(value -> value.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+	}
+
+	private static boolean sharesId(JarFacts mod, Set<String> lowerCasedIds) {
+		return mod.ids().stream().anyMatch(id -> lowerCasedIds.contains(id.toLowerCase(Locale.ROOT)));
 	}
 
 	/**
@@ -412,7 +403,7 @@ public final class NestedConflicts {
 			SemanticVersion newest = null;
 			boolean unparseable = false;
 			for (JarFacts nested : root.nestedMods()) {
-				if (nested.ids().stream().noneMatch(candidate -> candidate.equalsIgnoreCase(id))) continue;
+				if (!provides(nested, id)) continue;
 				SemanticVersion parsed = SemanticVersion.parseOrNull(nested.version());
 				if (parsed == null) {
 					unparseable = true;

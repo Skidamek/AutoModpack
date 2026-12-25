@@ -176,18 +176,15 @@ public final class DurableFiles {
 
 	/** Copies one file to a durable target: content forced before publication, then the parent directory entry. */
 	public static void copy(Path source, Path target) throws IOException {
-		Path parent = target.toAbsolutePath().normalize().getParent();
-		if (parent == null) throw new IOException("Path has no parent: " + target);
-		Files.createDirectories(parent);
-		Path temporary = parent.resolve("." + target.getFileName() + "." + UUID.randomUUID() + TEMPORARY_SUFFIX);
-		try {
-			Files.copy(source, temporary);
+		writeAtomic(target, temporary -> Files.copy(source, temporary));
+	}
+
+	/** {@link #writeAtomic(Path, byte[])} for content {@code writer} puts into the temporary itself. */
+	public static void writeAtomic(Path target, TemporaryWriter writer) throws IOException {
+		FileTrees.forceDirectory(publish(target, temporary -> {
+			writer.write(temporary);
 			FileTrees.forceFile(temporary);
-			replace(temporary, target);
-			FileTrees.forceDirectory(parent);
-		} finally {
-			Files.deleteIfExists(temporary);
-		}
+		}));
 	}
 
 	/**
@@ -200,16 +197,11 @@ public final class DurableFiles {
 	}
 
 	private static void writeAtomic(Path target, byte[] bytes, boolean ownerOnly) throws IOException {
-		Path parent = target.toAbsolutePath().normalize().getParent();
-		if (parent == null) throw new IOException("Path has no parent: " + target);
-		Files.createDirectories(parent);
-
-		Path temporary = parent.resolve("." + target.getFileName() + "." + UUID.randomUUID() + TEMPORARY_SUFFIX);
-		boolean posix = Files.getFileAttributeView(parent, PosixFileAttributeView.class) != null;
-		FileAttribute<?>[] attributes = ownerOnly && posix
-				? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(OWNER_ONLY)}
-				: new FileAttribute<?>[0];
-		try {
+		FileTrees.forceDirectory(publish(target, temporary -> {
+			boolean posix = Files.getFileAttributeView(temporary.getParent(), PosixFileAttributeView.class) != null;
+			FileAttribute<?>[] attributes = ownerOnly && posix
+					? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(OWNER_ONLY)}
+					: new FileAttribute<?>[0];
 			try (FileChannel channel = FileChannel
 					.open(temporary, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), attributes)) {
 				if (ownerOnly && !posix) restrictAclToOwner(temporary);
@@ -217,8 +209,24 @@ public final class DurableFiles {
 				while (buffer.hasRemaining()) channel.write(buffer);
 				channel.force(true);
 			}
+		}));
+	}
+
+	@FunctionalInterface
+	public interface TemporaryWriter {
+		void write(Path temporary) throws IOException;
+	}
+
+	/** Fills a fresh temporary beside {@code target}, publishes it with {@link #replace} and answers the parent directory. */
+	private static Path publish(Path target, TemporaryWriter writer) throws IOException {
+		Path parent = target.toAbsolutePath().normalize().getParent();
+		if (parent == null) throw new IOException("Path has no parent: " + target);
+		Files.createDirectories(parent);
+		Path temporary = parent.resolve("." + target.getFileName() + "." + UUID.randomUUID() + TEMPORARY_SUFFIX);
+		try {
+			writer.write(temporary);
 			replace(temporary, target);
-			FileTrees.forceDirectory(parent);
+			return parent;
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
@@ -248,16 +256,6 @@ public final class DurableFiles {
 	 * costs a recompute.
 	 */
 	public static void writeVolatile(Path target, byte[] bytes) throws IOException {
-		Path parent = target.toAbsolutePath().normalize().getParent();
-		if (parent == null) throw new IOException("Path has no parent: " + target);
-		Files.createDirectories(parent);
-
-		Path temporary = parent.resolve("." + target.getFileName() + "." + UUID.randomUUID() + TEMPORARY_SUFFIX);
-		try {
-			Files.write(temporary, bytes);
-			replace(temporary, target);
-		} finally {
-			Files.deleteIfExists(temporary);
-		}
+		publish(target, temporary -> Files.write(temporary, bytes));
 	}
 }

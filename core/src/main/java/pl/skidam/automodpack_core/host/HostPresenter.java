@@ -432,12 +432,11 @@ final class HostPresenter {
 			String token,
 			Tone statusTone,
 			boolean broadcast) {
-		List<Segment> segments = new ArrayList<>();
-		segments.add(Segment.text(status + elapsed(start), statusTone));
-		segments.add(Segment.text(" - ", WHITE));
-		segments.add(Segment.text(tokenLabel, WHITE));
-		segments.add(Segment.copyable(shortToken(token), WHITE, token));
-		sink.send(segments, broadcast);
+		sink.send(
+				List.of(
+						Segment.text(status + elapsed(start), statusTone), Segment.text(" - ", WHITE),
+						Segment.text(tokenLabel, WHITE), Segment.copyable(shortToken(token), WHITE, token)),
+				broadcast);
 	}
 
 	/** The diff line always; the per-file and exclusion detail only on explicit inspection (preview), which stays sender-only. */

@@ -70,7 +70,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			if (cached != null) return cached.at(absPath);
 
 			// A service-only jar is a verdict too, so it is recorded like any other: without it every scan reopened it.
-			ModRecord record = new ModRecord(loader, hash, FileInspection.inspect(absPath, hash, cache));
+			ModRecord record = new ModRecord(loader, hash, FileInspection.inspect(absPath, hash, cache), null);
 			writeRecord(key, record);
 			return record.at(absPath);
 		}
@@ -98,9 +98,9 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	/** Incomplete metadata records and records without cached nested entry paths are rebuilt rather than answered. */
 	@Override
 	protected boolean isCurrent(ModRecord record) {
-		return record.services != null && clientPresenceOf(record.clientPresence) != null
-				&& record.environmentFromJarKnown && (record.id == null
-						|| (record.isMod && environmentOf(record.environment) != null && nestedPathsCurrent(record)));
+		return record.services != null && enumOrNull(ClientPresence.class, record.clientPresence) != null
+				&& record.environmentFromJarKnown && (record.id == null || (record.isMod
+						&& enumOrNull(ModEnvironment.class, record.environment) != null && nestedPathsCurrent(record)));
 	}
 
 	private static boolean nestedPathsCurrent(ModRecord record) {
@@ -180,11 +180,11 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		String name = readString(in);
 		String version = readString(in);
 		Set<String> provides = readStringSet(in);
-		ModEnvironment environment = environmentOf(readString(in));
+		ModEnvironment environment = enumOrNull(ModEnvironment.class, readString(in));
 		boolean nested = in.readBoolean();
 		List<ModRequirement> requirements = new ArrayList<>();
 		for (int left = readCount(in); left > 0; left--) {
-			ModRequirement.Kind kind = kindOf(readString(in));
+			ModRequirement.Kind kind = readRequirementKind(in);
 			String modId = readString(in);
 			List<String> ranges = new ArrayList<>();
 			for (int count = readCount(in); count > 0; count--) ranges.add(readString(in));
@@ -241,14 +241,6 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 
 		private ModRecord() {}
 
-		private ModRecord(String loader, String contentHash, JarFacts facts) {
-			this(loader, contentHash, facts, null);
-		}
-
-		private ModRecord(String contentHash, JarFacts facts, String entryPath) {
-			this(null, contentHash, facts, entryPath);
-		}
-
 		private ModRecord(String loader, String contentHash, JarFacts facts, String entryPath) {
 			hash = contentHash;
 			this.loader = loader;
@@ -268,7 +260,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 					.stream()
 					.map(
 							nested -> new ModRecord(
-									nested.hash(), nested,
+									null, nested.hash(), nested,
 									nested.path() == null ? null : LogicalPath.normalize(nested.path().toString())))
 					.collect(Collectors.toSet());
 			environment = facts.environment().name();
@@ -287,28 +279,22 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 						.collect(Collectors.toSet());
 			}
 			return new JarFacts(
-					true, modIds, hash, version, path, modDeps, nested, id, environmentOf(environment),
-					clientPresenceOf(clientPresence), shipped, loaders, mods);
+					true, modIds, hash, version, path, modDeps, nested, id,
+					enumOrNull(ModEnvironment.class, environment), enumOrNull(ClientPresence.class, clientPresence),
+					shipped, loaders, mods);
 		}
 	}
 
-	private static ModEnvironment environmentOf(String name) {
-		for (ModEnvironment environment : ModEnvironment.values()) {
-			if (environment.name().equals(name)) return environment;
-		}
-		return null;
+	private static ModRequirement.Kind readRequirementKind(DataInputStream in) throws IOException {
+		String name = readString(in);
+		ModRequirement.Kind kind = enumOrNull(ModRequirement.Kind.class, name);
+		if (kind == null) throw new IOException("Unknown requirement kind: " + name);
+		return kind;
 	}
 
-	private static ModRequirement.Kind kindOf(String name) throws IOException {
-		for (ModRequirement.Kind kind : ModRequirement.Kind.values()) {
-			if (kind.name().equals(name)) return kind;
-		}
-		throw new IOException("Unknown requirement kind: " + name);
-	}
-
-	private static ClientPresence clientPresenceOf(String name) {
-		for (ClientPresence presence : ClientPresence.values()) {
-			if (presence.name().equals(name)) return presence;
+	private static <E extends Enum<E>> E enumOrNull(Class<E> type, String name) {
+		for (E constant : type.getEnumConstants()) {
+			if (constant.name().equals(name)) return constant;
 		}
 		return null;
 	}

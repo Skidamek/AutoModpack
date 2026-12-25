@@ -75,36 +75,25 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 	/** Splits into maximal numeric and alphabetical runs; every other character separates runs. */
 	private static List<Part> runs(String version) {
 		List<Part> parts = new ArrayList<>();
-		Long number = null;
-		StringBuilder alpha = null;
-		for (int index = 0; index <= version.length(); index++) {
+		int index = 0;
+		while (index < version.length()) {
 			// ASCII only: Character.isDigit also answers Unicode decimal digits, whose subtraction from '0' would silently produce a garbage numeric run.
-			boolean digit = index < version.length() && isAsciiDigit(version.charAt(index));
-			boolean letter = index < version.length() && Character.isLetter(version.charAt(index));
-			if (digit) {
-				if (alpha != null) {
-					parts.add(new Part(0, alpha.toString()));
-					alpha = null;
+			if (isAsciiDigit(version.charAt(index))) {
+				long number = 0;
+				for (; index < version.length() && isAsciiDigit(version.charAt(index)); index++) {
+					number = number * 10 + (version.charAt(index) - '0');
+					// Once the accumulation overflows it stays negative until it is flushed, so clamping here keeps every longer run at the ceiling instead of letting it wrap back into range.
+					if (number < 0) number = Long.MAX_VALUE;
 				}
-				number = (number == null ? 0 : number) * 10 + (version.charAt(index) - '0');
-				// Once the accumulation overflows it stays negative until it is flushed, so clamping here keeps every longer run at the ceiling instead of letting it wrap back into range.
-				if (number < 0) number = Long.MAX_VALUE;
-			} else if (letter) {
-				if (number != null) {
-					parts.add(new Part(number, null));
-					number = null;
+				parts.add(new Part(number, null));
+			} else if (Character.isLetter(version.charAt(index))) {
+				StringBuilder alpha = new StringBuilder();
+				for (; index < version.length() && Character.isLetter(version.charAt(index)); index++) {
+					alpha.append(Character.toLowerCase(version.charAt(index)));
 				}
-				if (alpha == null) alpha = new StringBuilder();
-				alpha.append(Character.toLowerCase(version.charAt(index)));
+				parts.add(new Part(0, alpha.toString()));
 			} else {
-				if (number != null) {
-					parts.add(new Part(number, null));
-					number = null;
-				}
-				if (alpha != null) {
-					parts.add(new Part(0, alpha.toString()));
-					alpha = null;
-				}
+				index++;
 			}
 		}
 		return parts;

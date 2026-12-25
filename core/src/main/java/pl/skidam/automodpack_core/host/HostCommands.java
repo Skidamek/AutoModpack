@@ -338,30 +338,21 @@ public final class HostCommands {
 	}
 
 	public int generate(String notes, Notice notice) {
-		return runGeneration(false, false, null, notes, notice);
+		return generation("Modpack generation", () -> publish(() -> Hosting.executor().publish(notes), notice));
 	}
 
 	public int preview(String notes) {
-		return runGeneration(true, false, null, notes, Notice.QUIET);
-	}
-
-	public int generateIfContent(String guardToken, String notes, Notice notice) {
-		return runGeneration(false, true, guardToken, notes, notice);
-	}
-
-	private int runGeneration(boolean preview, boolean guarded, String expectedToken, String notes, Notice notice) {
-		return generation(preview ? "Modpack preview" : "Modpack generation", () -> {
-			if (!preview) {
-				publish(
-						() -> guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
-								: Hosting.executor().publish(notes),
-						notice);
-				return;
-			}
+		return generation("Modpack preview", () -> {
 			presenter.generationStarting(true);
 			long start = System.currentTimeMillis();
 			presenter.preview(start, Hosting.executor().preview(notes));
 		});
+	}
+
+	public int generateIfContent(String guardToken, String notes, Notice notice) {
+		return generation(
+				"Modpack generation",
+				() -> publish(() -> Hosting.executor().publishIfContent(guardToken, notes), notice));
 	}
 
 	/** Runs a publish on the calling worker and tells the operators and the online players; the caller already asked {@link #generationRefusal}. */

@@ -39,28 +39,22 @@ public final class ConfigTools {
 			int.class, StrictIntegralDeserializer.INT, Integer.class, StrictIntegralDeserializer.INT, long.class,
 			StrictIntegralDeserializer.LONG, Long.class, StrictIntegralDeserializer.LONG);
 
-	public static final Gson GSON = buildGson();
+	public static final Gson GSON = builder().setPrettyPrinting().create();
 
 	/** Strict-enums Gson without pretty printing, for JSON-lines documents where one line is one record. */
-	public static final Gson COMPACT = strictIntegral(strictEnums(new GsonBuilder().disableHtmlEscaping())).create();
+	public static final Gson COMPACT = builder().create();
 
 	private ConfigTools() {}
 
-	private static Gson buildGson() {
-		GsonBuilder builder = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting();
-		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
-		return strictEnums(builder).create();
-	}
-
-	/** Registers the strict integral adapters every durable-state Gson must carry, so 1.5 or an out-of-range literal never truncates. */
-	private static GsonBuilder strictIntegral(GsonBuilder builder) {
+	/**
+	 * The strict adapters every durable-state Gson must carry: 1.5 or an out-of-range literal never truncates, and an
+	 * unknown enum name fails loudly instead of deserializing to null.
+	 */
+	private static GsonBuilder builder() {
+		GsonBuilder builder = new GsonBuilder().disableHtmlEscaping()
+				.registerTypeHierarchyAdapter(Enum.class, new StrictEnumTypeAdapter());
 		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
 		return builder;
-	}
-
-	/** Registers the strict enum adapter every durable-state Gson must carry, so unknown enum names fail loudly instead of deserializing to null. */
-	private static GsonBuilder strictEnums(GsonBuilder builder) {
-		return builder.registerTypeHierarchyAdapter(Enum.class, new StrictEnumTypeAdapter());
 	}
 
 	public static <T> Optional<T> read(Path path, Class<T> type) {
@@ -80,26 +74,31 @@ public final class ConfigTools {
 		} catch (IOException e) {
 			throw new ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
 		}
-		return Optional.of(deserialize(legacyShapes(parseTree(json, type), legacyShapes), type, GSON));
-	}
-
-	private static JsonElement legacyShapes(JsonElement tree, Consumer<JsonObject> legacyShapes) {
-		if (tree.isJsonObject()) legacyShapes.accept(tree.getAsJsonObject());
-		return tree;
+		return Optional.of(parse(json, type, legacyShapes));
 	}
 
 	public static <T> T parse(String json, Class<T> type) {
-		return deserialize(parseTree(json, type), type, GSON);
+		return parse(parseTree(json, type), type);
 	}
 
 	/** Binds an already parsed tree, for a reader that inspected the document itself before deciding which shape to bind. */
 	public static <T> T parse(JsonElement tree, Class<T> type) {
-		return deserialize(tree, type, GSON);
+		try {
+			T value = GSON.fromJson(tree, type);
+			if (value == null) {
+				throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());
+			}
+			return value;
+		} catch (JsonParseException | ClassCastException e) {
+			throw new ConfigParseException("Invalid JSON for " + type.getSimpleName(), e);
+		}
 	}
 
 	/** Parses like {@link #parse}, with the same reader-supplied rewrite of older persisted shapes as {@link #read(Path, Class, Consumer)}. */
 	public static <T> T parse(String json, Class<T> type, Consumer<JsonObject> legacyShapes) {
-		return deserialize(legacyShapes(parseTree(json, type), legacyShapes), type, GSON);
+		JsonElement tree = parseTree(json, type);
+		if (tree.isJsonObject()) legacyShapes.accept(tree.getAsJsonObject());
+		return parse(tree, type);
 	}
 
 	private static JsonElement parseTree(String json, Class<?> type) {
@@ -107,18 +106,6 @@ public final class ConfigTools {
 		try {
 			return JsonParser.parseString(json);
 		} catch (JsonParseException e) {
-			throw new ConfigParseException("Invalid JSON for " + type.getSimpleName(), e);
-		}
-	}
-
-	private static <T> T deserialize(JsonElement tree, Class<T> type, Gson gson) {
-		try {
-			T value = gson.fromJson(tree, type);
-			if (value == null) {
-				throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());
-			}
-			return value;
-		} catch (JsonParseException | ClassCastException e) {
 			throw new ConfigParseException("Invalid JSON for " + type.getSimpleName(), e);
 		}
 	}
@@ -226,7 +213,7 @@ public final class ConfigTools {
 				if (constant.name().equalsIgnoreCase(name)) return constant;
 				SerializedName serializedName = serializedAnnotation(type, constant.name());
 				if (serializedName != null && (serializedName.value().equalsIgnoreCase(name)
-						|| containsIgnoreCase(serializedName.alternate(), name))) {
+						|| Arrays.stream(serializedName.alternate()).anyMatch(name::equalsIgnoreCase))) {
 					return constant;
 				}
 			}
@@ -275,13 +262,6 @@ public final class ConfigTools {
 		} catch (NoSuchFieldException e) {
 			return null;
 		}
-	}
-
-	private static boolean containsIgnoreCase(String[] values, String name) {
-		for (String value : values) {
-			if (value.equalsIgnoreCase(name)) return true;
-		}
-		return false;
 	}
 
 	public static class ConfigException extends RuntimeException {

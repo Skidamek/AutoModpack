@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -70,10 +71,11 @@ final class FileInspection {
 	private enum DisplayTest {
 		IGNORE_SERVER_VERSION, IGNORE_ALL_VERSION, MATCH_VERSION, NONE;
 
-		static DisplayTest byName(String name) {
-			if (name == null) return null;
-			String trimmed = name.trim().toUpperCase(Locale.ROOT);
-			return Arrays.stream(values()).filter(test -> test.name().equals(trimmed)).findFirst().orElse(null);
+		/** What a mod entry declares: an absent key means {@link #MATCH_VERSION}, an unknown value {@link #NONE}. */
+		static DisplayTest of(String declared) {
+			if (declared == null) return MATCH_VERSION;
+			String name = declared.trim().toUpperCase(Locale.ROOT);
+			return Arrays.stream(values()).filter(test -> test.name().equals(name)).findFirst().orElse(NONE);
 		}
 
 		boolean permitsClientAbsence() {
@@ -93,6 +95,13 @@ final class FileInspection {
 			List<DeclaredMod> mods) {
 		ModMetadata {
 			declaredJars = declaredJars == null ? Set.of() : Set.copyOf(declaredJars);
+		}
+
+		/** The mod's own id and every id it provides. */
+		Set<String> ids() {
+			Set<String> ids = new HashSet<>(provides);
+			ids.add(modId);
+			return ids;
 		}
 	}
 
@@ -164,16 +173,12 @@ final class FileInspection {
 			Map<String, NestedJar> loaded = declaredJars(zip, jarJarPaths(zip, jarJar.keySet()));
 			loaded.putAll(jarJar);
 			List<DeclaredMod> mods = modsOf(meta, declared, loaded.values());
+			boolean discoverable = !services.isEmpty() || loaderArtifact || !nested.isEmpty();
+			Set<String> loaders = compatibleLoaders(zip, discoverable);
 			JarFacts described = meta == null ? null : completeMod(zip, meta, declared, hash, file);
-			if (described != null) {
-				return described.withIncomingFacts(
-						services, compatibleLoaders(zip, !services.isEmpty(), loaderArtifact, !nested.isEmpty()), mods);
-			}
-
-			JarFacts single = singleCompleteJarJarMod(nested, hash, file);
-			Set<String> loaders = compatibleLoaders(zip, !services.isEmpty(), loaderArtifact, !nested.isEmpty());
-			if (single != null) return single.withIncomingFacts(services, loaders, mods);
-			return JarFacts.absent(!services.isEmpty() || loaderArtifact || !nested.isEmpty(), services, loaders, mods);
+			if (described == null) described = singleCompleteJarJarMod(nested, hash, file);
+			return described != null ? described.withIncomingFacts(services, loaders, mods)
+					: JarFacts.absent(discoverable, services, loaders, mods);
 		} catch (IOException e) {
 			LOGGER.debug("Failed to inspect mod file: {}", file);
 			return JarFacts.absent();
@@ -191,16 +196,16 @@ final class FileInspection {
 			LOGGER.error("Incomplete mod info for file: {} (ID: {}, Ver: {})", file, meta.modId(), meta.version());
 			return null;
 		}
-		Set<String> ids = new HashSet<>(meta.provides());
-		ids.add(meta.modId());
 		// Only a client-optional display test can be overruled by nested jars; every other answer is final without listing them.
 		boolean nested = meta.displayTest() != null && meta.displayTest().permitsClientAbsence()
 				&& !jarJarEntries(zip).isEmpty();
 		return new JarFacts(
-				true, ids, hash, meta.version(), file, meta.deps(),
-				declared.stream().map(NestedJar::facts).filter(Objects::nonNull).collect(Collectors.toSet()),
-				meta.modId(), meta.environment(), clientPresence(meta.displayTest(), nested), Set.of(), Set.of(),
-				List.of());
+				true, meta.ids(), hash, meta.version(), file, meta.deps(), factsOf(declared), meta.modId(),
+				meta.environment(), clientPresence(meta.displayTest(), nested), Set.of(), Set.of(), List.of());
+	}
+
+	private static Set<JarFacts> factsOf(List<NestedJar> jars) {
+		return jars.stream().map(NestedJar::facts).filter(Objects::nonNull).collect(Collectors.toSet());
 	}
 
 	/** The direct {@code META-INF/jarjar} jar entries, as the zipfs directory stream used to list them. */
@@ -248,16 +253,12 @@ final class FileInspection {
 	 * The one definition of which loaders take a jar: the loader whose metadata file it ships, and Forge and NeoForge for any jar they discover without one of their own (loader services, an FMLModType loader artifact,
 	 * or a JarJar nested mod).
 	 */
-	private static Set<String> compatibleLoaders(
-			ZipFile zip,
-			boolean shipsServices,
-			boolean loaderArtifact,
-			boolean jarJarMod) {
+	private static Set<String> compatibleLoaders(ZipFile zip, boolean discoverable) {
 		Set<String> loaders = new HashSet<>();
 		for (LoaderMetadata location : METADATA_LOCATIONS) {
 			if (zip.getEntry(location.path()) != null) loaders.add(location.loader());
 		}
-		if (shipsServices || loaderArtifact || jarJarMod) {
+		if (discoverable) {
 			loaders.add("forge");
 			loaders.add("neoforge");
 		}
@@ -396,17 +397,10 @@ final class FileInspection {
 		List<DeclaredMod> mods = modsOf(metadata, declared, jarJar);
 		if (metadata == null || metadata.modId() == null) return new NestedJar(null, mods);
 
-		Set<String> ids = new HashSet<>(metadata.provides());
-		ids.add(metadata.modId());
-		Set<JarFacts> nestedMods = nestedChildren.entrySet()
-				.stream()
-				.filter(child -> declaredJars.contains(child.getKey()))
-				.map(child -> child.getValue().facts())
-				.filter(Objects::nonNull)
-				.collect(Collectors.toSet());
 		JarFacts facts = new JarFacts(
-				true, ids, null, metadata.version(), virtualPath, metadata.deps(), nestedMods, metadata.modId(),
-				metadata.environment(), clientPresence(metadata.displayTest(), false), Set.of(), Set.of(), List.of());
+				true, metadata.ids(), null, metadata.version(), virtualPath, metadata.deps(), factsOf(declared),
+				metadata.modId(), metadata.environment(), clientPresence(metadata.displayTest(), false), Set.of(),
+				Set.of(), List.of());
 		return new NestedJar(facts, mods);
 	}
 
@@ -415,8 +409,7 @@ final class FileInspection {
 		ModMetadata metadata = getModMetadata(zip);
 		if (metadata == null || metadata.modId() == null) return false;
 
-		Set<String> rootIds = new HashSet<>(metadata.provides());
-		rootIds.add(metadata.modId());
+		Set<String> rootIds = metadata.ids();
 		return zip.stream()
 				.filter(entry -> !entry.isDirectory() && JarUtils.hasJarExtension(entry.getName()))
 				.map(entry -> readNested(zip, entry).facts())
@@ -483,7 +476,7 @@ final class FileInspection {
 				// Legacy Forge reads displayTest per mod entry and refuses unknown values; NeoForge dropped the key
 				// entirely, so only mods.toml promises anything by it. A multi-mod jar keeps its strictest entry.
 				if (!neoforgeSemantics) {
-					displayTest = strictest(displayTest, displayTestOf(mod.getString("displayTest").orElse(null)));
+					displayTest = strictest(displayTest, DisplayTest.of(mod.getString("displayTest").orElse(null)));
 				}
 			}
 
@@ -656,12 +649,6 @@ final class FileInspection {
 		return out;
 	}
 
-	private static DisplayTest displayTestOf(String value) {
-		if (value == null) return DisplayTest.MATCH_VERSION;
-		DisplayTest test = DisplayTest.byName(value);
-		return test == null ? DisplayTest.NONE : test;
-	}
-
 	private static ClientPresence clientPresence(DisplayTest displayTest, boolean shipsNestedJars) {
 		if (displayTest == null) return ClientPresence.OPTIONAL;
 		if (shipsNestedJars) return ClientPresence.REQUIRED;
@@ -743,21 +730,11 @@ final class FileInspection {
 	}
 
 	private static String getMetadataPath(ZipFile zip) {
-		String loader = getLoader();
-		String preferredEntry = null;
-		for (LoaderMetadata location : METADATA_LOCATIONS) {
-			if (location.loader().equals(loader)) {
-				preferredEntry = location.path();
-				break;
-			}
-		}
-		if (preferredEntry != null && zip.getEntry(preferredEntry) != null) return preferredEntry;
-		for (LoaderMetadata location : METADATA_LOCATIONS) {
-			if (!location.path().equals(preferredEntry) && zip.getEntry(location.path()) != null) {
-				return location.path();
-			}
-		}
-		return null;
+		return METADATA_LOCATIONS.stream()
+				.map(LoaderMetadata::path)
+				.filter(path -> zip.getEntry(path) != null)
+				.min(Comparator.comparingInt(FileInspection::metadataRank))
+				.orElse(null);
 	}
 
 	/** Zip entry names never carry a leading slash; a caller's service path may. */
@@ -780,12 +757,7 @@ final class FileInspection {
 	}
 
 	private static boolean isMetadataFilename(String name) {
-		if (name == null) return false;
-		String path = entryName(name);
-		for (LoaderMetadata location : METADATA_LOCATIONS) {
-			if (location.path().equals(path)) return true;
-		}
-		return false;
+		return metadataRank(name) < METADATA_LOCATIONS.size();
 	}
 
 	/**

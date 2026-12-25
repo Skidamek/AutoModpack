@@ -1,11 +1,13 @@
 package pl.skidam.automodpack_core.config;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -14,9 +16,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
+import pl.skidam.automodpack_core.config.ServerConfigJsons.GroupDeclaration;
+import pl.skidam.automodpack_core.config.ServerConfigJsons.ModpackFields;
+import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
 import pl.skidam.automodpack_core.modpack.group.CategoryIds;
 import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
@@ -35,16 +40,15 @@ public final class HumanConfigMigration {
 	private static final List<String> DROPPED_CLIENT = List
 			.of("selectedModpack", "installedModpacks", "allowRemoteNonModpackDeletions");
 
-	public static ServerConfigJsons.ServerConfigFieldsV3 mapServer(JsonObject json) {
-		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
+	public static ServerConfigFieldsV3 mapServer(JsonObject json) {
+		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
 		TomlConfigs.copyLegacyServer(json, config);
-		ServerConfigJsons.ServerConfigFieldsV3 mapped = isV4Server(json) ? mapV4Server(json, config)
-				: mapV5Server(json, config);
+		ServerConfigFieldsV3 mapped = isV4Server(json) ? mapV4Server(json, config) : mapV5Server(json, config);
 		applyTopLevelExclusion(mapped, json);
 		return mapped;
 	}
 
-	private static void applyTopLevelExclusion(ServerConfigJsons.ServerConfigFieldsV3 config, JsonObject json) {
+	private static void applyTopLevelExclusion(ServerConfigFieldsV3 config, JsonObject json) {
 		JsonElement element = TomlConfigs
 				.first(json, List.of("auto-exclude-server-side-mods", "autoExcludeServerSideMods"));
 		if (element == null) return;
@@ -70,9 +74,7 @@ public final class HumanConfigMigration {
 		} else if (json.has("sync-loader-version")) {
 			config.syncVersions = bool(json, "sync-loader-version", config.syncVersions);
 		}
-		for (String key : DROPPED_CLIENT) {
-			if (json.has(key)) LOGGER.info("Dropping obsolete client config key {}", key);
-		}
+		logDropped(json, DROPPED_CLIENT, "client");
 		return config;
 	}
 
@@ -81,9 +83,7 @@ public final class HumanConfigMigration {
 		return json.has("modpackName") || json.has("syncedFiles") || json.has("requireAutoModpackOnClient");
 	}
 
-	private static ServerConfigJsons.ServerConfigFieldsV3 mapV4Server(
-			JsonObject json,
-			ServerConfigJsons.ServerConfigFieldsV3 config) {
+	private static ServerConfigFieldsV3 mapV4Server(JsonObject json, ServerConfigFieldsV3 config) {
 		String name = string(json.get("modpackName"));
 		if (name != null) config.modpack.name = name;
 		config.requireAutoModpack = bool(json, "requireAutoModpackOnClient", config.requireAutoModpack);
@@ -91,17 +91,14 @@ public final class HumanConfigMigration {
 		if (address != null) config.advertisedEndpointHost = address;
 		config.advertisedEndpointPort = integer(json, "portToSend", config.advertisedEndpointPort);
 		config.connectionMode = mapV4ConnectionMode(json, config.bindPort);
-		ServerConfigJsons.GroupDeclaration main = config.modpack.groups
-				.computeIfAbsent("main", ignored -> new ServerConfigJsons.GroupDeclaration());
+		GroupDeclaration main = config.modpack.groups.computeIfAbsent("main", ignored -> new GroupDeclaration());
 		main.selection = GroupSelectionMode.REQUIRED;
-		List<String> synced = TomlConfigs.stringList(json.get("syncedFiles"));
-		if (synced != null) main.fromServer = new LinkedHashSet<>(synced);
-		List<String> editable = TomlConfigs.stringList(json.get("allowEditsInFiles"));
-		if (editable != null) config.modpack.editable = new LinkedHashSet<>(editable);
+		copySet(json, values -> main.fromServer = values, "syncedFiles");
+		copySet(json, values -> config.modpack.editable = values, "allowEditsInFiles");
 		boolean skipJunk = !bool(json, "autoExcludeUnnecessaryFiles", true);
 		config.modpack.exclude = skipJunk ? new LinkedHashSet<>()
 				: new LinkedHashSet<>(ServerConfigJsons.FACTORY_JUNK_EXCLUDE);
-		logDropped(json, DROPPED_SERVER);
+		logDropped(json, DROPPED_SERVER, "server");
 		return config;
 	}
 
@@ -115,9 +112,7 @@ public final class HumanConfigMigration {
 		return ModpackConnectionMode.HOLEPUNCH;
 	}
 
-	private static ServerConfigJsons.ServerConfigFieldsV3 mapV5Server(
-			JsonObject json,
-			ServerConfigJsons.ServerConfigFieldsV3 config) {
+	private static ServerConfigFieldsV3 mapV5Server(JsonObject json, ServerConfigFieldsV3 config) {
 		if (json.has("syncLoaderVersion") && !json.has("advertiseVersionsToSync")
 				&& !json.has("advertise-versions-to-sync")) {
 			config.advertiseVersionsToSync = bool(json, "syncLoaderVersion", config.advertiseVersionsToSync);
@@ -136,26 +131,26 @@ public final class HumanConfigMigration {
 		}
 		ModpackConnectionMode mode = connectionMode(json);
 		if (mode != null) config.connectionMode = mode;
-		logDropped(json, DROPPED_SERVER);
+		logDropped(json, DROPPED_SERVER, "server");
 		return config;
 	}
 
-	private static ServerConfigJsons.ModpackFields mapModpack(JsonObject json, String existingName) {
-		ServerConfigJsons.ModpackFields fields = new ServerConfigJsons.ModpackFields();
+	private static ModpackFields mapModpack(JsonObject json, String existingName) {
+		ModpackFields fields = new ModpackFields();
 		fields.exclude = Set.of();
 		fields.editable = Set.of();
 		String name = string(json.get("name"));
 		fields.name = name != null ? name : existingName;
 
-		Map<String, Map<String, ServerConfigJsons.GroupDeclaration>> legacyCategories = new LinkedHashMap<>();
-		Map<String, ServerConfigJsons.GroupDeclaration> uncategorized = new LinkedHashMap<>();
+		Map<String, Map<String, GroupDeclaration>> legacyCategories = new LinkedHashMap<>();
+		Map<String, GroupDeclaration> uncategorized = new LinkedHashMap<>();
 		for (var entry : json.entrySet()) {
 			if (entry.getKey().equals("name") || !entry.getValue().isJsonObject()) continue;
 			JsonObject object = entry.getValue().getAsJsonObject();
 			if (looksLikeGroup(object)) {
 				uncategorized.put(entry.getKey(), mapGroup(object, entry.getKey()));
 			} else {
-				Map<String, ServerConfigJsons.GroupDeclaration> groups = new LinkedHashMap<>();
+				Map<String, GroupDeclaration> groups = new LinkedHashMap<>();
 				for (var group : object.entrySet()) {
 					if (group.getValue().isJsonObject()) {
 						groups.put(group.getKey(), mapGroup(group.getValue().getAsJsonObject(), group.getKey()));
@@ -171,19 +166,19 @@ public final class HumanConfigMigration {
 		Set<String> usedCategoryIds = new HashSet<>();
 		for (var catEntry : legacyCategories.entrySet()) {
 			String rawCategory = catEntry.getKey();
-			Map<String, ServerConfigJsons.GroupDeclaration> groups = catEntry.getValue();
+			Map<String, GroupDeclaration> groups = catEntry.getValue();
 			// A category of nothing but REQUIRED groups is flattened away: every one of them is always installed, so the legacy section had no pick to offer and the groups belong under Included automatically.
 			boolean flatten = (rawCategory.equals(DEFAULT_LEGACY_CATEGORY) && !hasCustomCategory)
 					|| groups.values().stream().noneMatch(g -> g.selection != GroupSelectionMode.REQUIRED);
 			String categoryId = "";
 			if (!flatten) {
 				categoryId = CategoryIds.slugify(rawCategory, usedCategoryIds);
-				ModpackJsons.CompleteModpackContentFields.CategoryFields cat = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+				CategoryFields cat = new CategoryFields();
 				cat.name = rawCategory;
 				fields.categories.put(categoryId, cat);
 			}
 			for (var grpEntry : groups.entrySet()) {
-				ServerConfigJsons.GroupDeclaration g = grpEntry.getValue();
+				GroupDeclaration g = grpEntry.getValue();
 				if (!categoryId.isEmpty() && g.selection != GroupSelectionMode.REQUIRED) g.category = categoryId;
 				if (fields.groups.containsKey(grpEntry.getKey())) {
 					LOGGER.warn(
@@ -196,24 +191,23 @@ public final class HumanConfigMigration {
 		fields.groups.putAll(uncategorized);
 
 		if (fields.groups.isEmpty()) {
-			fields.groups.put("main", new ServerConfigJsons.GroupDeclaration());
+			fields.groups.put("main", new GroupDeclaration());
 		}
 		return fields;
 	}
 
+	private static final Set<String> GROUP_KEYS = Set.of(
+			"from-server", "fromServer", "syncedFiles", "exclude", "excludedFiles", "editable", "allowEditsInFiles",
+			"displayName", "display-name", "required", "defaultSelected", "default-selected", "selection", "breaksWith",
+			"breaks-with", "requires", "compatiblePlatforms", "compatible-platforms", "description",
+			"auto-exclude-server-side-mods", "autoExcludeServerSideMods");
+
 	private static boolean looksLikeGroup(JsonObject object) {
-		return object.has("from-server") || object.has("fromServer") || object.has("syncedFiles")
-				|| object.has("exclude") || object.has("excludedFiles") || object.has("editable")
-				|| object.has("allowEditsInFiles") || object.has("displayName") || object.has("display-name")
-				|| object.has("required") || object.has("defaultSelected") || object.has("default-selected")
-				|| object.has("selection") || object.has("breaksWith") || object.has("breaks-with")
-				|| object.has("requires") || object.has("compatiblePlatforms") || object.has("compatible-platforms")
-				|| object.has("description") || object.has("auto-exclude-server-side-mods")
-				|| object.has("autoExcludeServerSideMods");
+		return !Collections.disjoint(object.keySet(), GROUP_KEYS);
 	}
 
-	private static ServerConfigJsons.GroupDeclaration mapGroup(JsonObject json, String groupId) {
-		ServerConfigJsons.GroupDeclaration group = new ServerConfigJsons.GroupDeclaration();
+	private static GroupDeclaration mapGroup(JsonObject json, String groupId) {
+		GroupDeclaration group = new GroupDeclaration();
 		String displayName = string(TomlConfigs.first(json, List.of("displayName", "display-name", "name")));
 		if (displayName != null) group.name = displayName;
 		String description = string(json.get("description"));
@@ -229,22 +223,19 @@ public final class HumanConfigMigration {
 			group.autoExcludeServerSideMods = enumValue(
 					exclusion, ServerSideModExclusion.class, "auto-exclude-server-side-mods");
 		}
-		List<String> conflicts = TomlConfigs.stringList(TomlConfigs.first(json, List.of("breaksWith", "breaks-with")));
-		if (conflicts != null) group.conflicts = new LinkedHashSet<>(conflicts);
-		List<String> requires = TomlConfigs.stringList(json.get("requires"));
-		if (requires != null) group.requires = new LinkedHashSet<>(requires);
-		List<String> platforms = TomlConfigs
-				.stringList(TomlConfigs.first(json, List.of("compatiblePlatforms", "compatible-platforms")));
-		if (platforms != null) group.compatiblePlatforms = new LinkedHashSet<>(platforms);
-		List<String> fromServer = TomlConfigs
-				.stringList(TomlConfigs.first(json, List.of("from-server", "fromServer", "syncedFiles")));
-		if (fromServer != null) group.fromServer = new LinkedHashSet<>(fromServer);
-		List<String> exclude = TomlConfigs.stringList(TomlConfigs.first(json, List.of("exclude", "excludedFiles")));
-		if (exclude != null) group.exclude = new LinkedHashSet<>(exclude);
-		List<String> editable = TomlConfigs
-				.stringList(TomlConfigs.first(json, List.of("editable", "allowEditsInFiles")));
-		if (editable != null) group.editable = new LinkedHashSet<>(editable);
+		copySet(json, values -> group.conflicts = values, "breaksWith", "breaks-with");
+		copySet(json, values -> group.requires = values, "requires");
+		copySet(json, values -> group.compatiblePlatforms = values, "compatiblePlatforms", "compatible-platforms");
+		copySet(json, values -> group.fromServer = values, "from-server", "fromServer", "syncedFiles");
+		copySet(json, values -> group.exclude = values, "exclude", "excludedFiles");
+		copySet(json, values -> group.editable = values, "editable", "allowEditsInFiles");
 		return group;
+	}
+
+	/** Copies the list under the first of {@code names} the object has; anything that is not a list is left out. */
+	private static void copySet(JsonObject json, Consumer<Set<String>> setter, String... names) {
+		List<String> values = TomlConfigs.stringList(TomlConfigs.first(json, List.of(names)));
+		if (values != null) setter.accept(new LinkedHashSet<>(values));
 	}
 
 	/** The value must be a string naming a mode - Gson would otherwise hand a null or an object to a raw runtime exception instead of the parse failure. */
@@ -281,9 +272,9 @@ public final class HumanConfigMigration {
 		return element != null && element.isJsonPrimitive() ? element.getAsString() : null;
 	}
 
-	private static void logDropped(JsonObject json, List<String> keys) {
+	private static void logDropped(JsonObject json, List<String> keys, String side) {
 		for (String key : keys) {
-			if (json.has(key)) LOGGER.info("Dropping obsolete server config key {}", key);
+			if (json.has(key)) LOGGER.info("Dropping obsolete {} config key {}", side, key);
 		}
 	}
 }

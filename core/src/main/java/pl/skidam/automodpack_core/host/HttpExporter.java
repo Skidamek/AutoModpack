@@ -154,7 +154,9 @@ public final class HttpExporter {
 				written++;
 				continue;
 			}
-			copyAtomically(entry.getValue(), destination);
+			publish(
+					destination,
+					temporary -> Files.copy(entry.getValue(), temporary, StandardCopyOption.REPLACE_EXISTING));
 			written++;
 		}
 		// Documents land after every object, journal before head. They are the opposite of objects: fixed-shape
@@ -168,15 +170,16 @@ public final class HttpExporter {
 		byte[] journal = journalSource == null ? null : Files.readAllBytes(journalSource);
 		byte[] head = headSource == null ? null : Files.readAllBytes(headSource);
 		if (journal != null) {
-			writeAtomically(journal, target.resolve(GenerationHosting.JOURNAL_KEY));
+			publish(target.resolve(GenerationHosting.JOURNAL_KEY), temporary -> Files.write(temporary, journal));
 			written++;
 		}
 		if (journal != null && head != null) {
-			writeAtomically(sign(head, journal), target.resolve(ContractRoutes.HEAD_SIGNATURE_KEY));
+			byte[] signature = sign(head, journal);
+			publish(target.resolve(ContractRoutes.HEAD_SIGNATURE_KEY), temporary -> Files.write(temporary, signature));
 			written++;
 		}
 		if (head != null) {
-			writeAtomically(head, target.resolve(GenerationHosting.HEAD_DOCUMENT_KEY));
+			publish(target.resolve(GenerationHosting.HEAD_DOCUMENT_KEY), temporary -> Files.write(temporary, head));
 			written++;
 		}
 		return new Result.Exported(written, omitted, unresolvable);
@@ -191,28 +194,14 @@ public final class HttpExporter {
 	}
 
 	/** Publishes one exported file through a same-directory temporary and an atomic move, so a static host never serves a half-written copy. */
-	private static void copyAtomically(Path source, Path destination) throws IOException {
+	private static void publish(Path destination, DurableFiles.TemporaryWriter writer) throws IOException {
 		Path temporary = Files.createTempFile(destination.getParent(), ".export-", null);
 		try {
-			Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-			publish(temporary, destination);
+			writer.write(temporary);
+			DurableFiles.replace(temporary, destination);
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
-	}
-
-	private static void writeAtomically(byte[] bytes, Path destination) throws IOException {
-		Path temporary = Files.createTempFile(destination.getParent(), ".export-", null);
-		try {
-			Files.write(temporary, bytes);
-			publish(temporary, destination);
-		} finally {
-			Files.deleteIfExists(temporary);
-		}
-	}
-
-	private static void publish(Path temporary, Path destination) throws IOException {
-		DurableFiles.replace(temporary, destination);
 	}
 
 	/** head/journal: served beside the content-addressed objects, exported to the target root, never pruned. The waiting track is an object like any other. */

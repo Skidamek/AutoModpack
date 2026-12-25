@@ -36,6 +36,15 @@ class LegacyConfigMigrationTest {
 	Path dir;
 
 	@Test
+	void refusesAV4JsonThatIsNotUtf8InsteadOfMigratingReplacedCharacters() throws Exception {
+		Path json = dir.resolve("automodpack-server.json");
+		Files.write(json, "{\"modpackName\": \"Pi\u00f1ata\"}".getBytes(StandardCharsets.ISO_8859_1));
+		assertThrows(ConfigTools.ConfigException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));
+		assertTrue(Files.isRegularFile(json));
+		assertFalse(Files.exists(server()));
+	}
+
+	@Test
 	void migratesV4ServerJsonOnReadAndStopsUsingTheBackup() throws Exception {
 		Path toml = server();
 		Path json = dir.resolve("automodpack-server.json");

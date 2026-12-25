@@ -63,80 +63,22 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		COMPUTED_HASHES.set(0);
 	}
 
-	public static final class CachedFile {
-		private String path;
-		private String contentHash;
-		private String murmur;
-		private long nonWhitespaceLength;
-		private long lastModifiedNanos;
-		private long creationTimeNanos;
-		private long changeTimeNanos;
-		private long size;
-		private String fileKey;
-		private long validatedAtNanos;
-
-		public CachedFile() {}
-
+	/** {@code nonWhitespaceLength} is the CurseForge byte count computed beside the hash, or -1 when unknown. */
+	public record CachedFile(
+			String path,
+			String contentHash,
+			long lastModifiedNanos,
+			long creationTimeNanos,
+			long changeTimeNanos,
+			long size,
+			String fileKey,
+			long validatedAtNanos,
+			String murmur,
+			long nonWhitespaceLength) {
 		public CachedFile(String path, String contentHash, long lastModifiedNanos, long creationTimeNanos,
 				long changeTimeNanos, long size, String fileKey, long validatedAtNanos, String murmur) {
 			this(path, contentHash, lastModifiedNanos, creationTimeNanos, changeTimeNanos, size, fileKey,
 					validatedAtNanos, murmur, -1L);
-		}
-
-		public CachedFile(String path, String contentHash, long lastModifiedNanos, long creationTimeNanos,
-				long changeTimeNanos, long size, String fileKey, long validatedAtNanos, String murmur,
-				long nonWhitespaceLength) {
-			this.path = path;
-			this.contentHash = contentHash;
-			this.murmur = murmur;
-			this.nonWhitespaceLength = nonWhitespaceLength;
-			this.lastModifiedNanos = lastModifiedNanos;
-			this.creationTimeNanos = creationTimeNanos;
-			this.changeTimeNanos = changeTimeNanos;
-			this.size = size;
-			this.fileKey = fileKey;
-			this.validatedAtNanos = validatedAtNanos;
-		}
-
-		public String path() {
-			return path;
-		}
-
-		public String contentHash() {
-			return contentHash;
-		}
-
-		public String murmur() {
-			return murmur;
-		}
-
-		/** CurseForge non-whitespace byte count computed beside the hash, or -1 when unknown. */
-		public long nonWhitespaceLength() {
-			return nonWhitespaceLength;
-		}
-
-		public long lastModifiedNanos() {
-			return lastModifiedNanos;
-		}
-
-		public long creationTimeNanos() {
-			return creationTimeNanos;
-		}
-
-		public long changeTimeNanos() {
-			return changeTimeNanos;
-		}
-
-		public long size() {
-			return size;
-		}
-
-		public String fileKey() {
-			return fileKey;
-		}
-
-		public long validatedAtNanos() {
-			return validatedAtNanos;
 		}
 	}
 
@@ -209,10 +151,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	/** Full-read identity for explicit fsck. Hot paths use {@link #getOrComputeHash(Path)}. */
 	public String hash(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
-		StatSnapshot snapshot = statSnapshot(absPath);
-		if (!snapshot.isTrackedRegularFile()) {
-			throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
-		}
+		StatSnapshot snapshot = requireRegular(absPath);
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			ComputedHash computed = computeStableHash(absPath, snapshot.fingerprint());
@@ -223,11 +162,16 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	public String getOrComputeHashImmutable(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
-		StatSnapshot snapshot = statSnapshot(absPath);
-		if (!snapshot.isTrackedRegularFile()) {
-			throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
-		}
+		StatSnapshot snapshot = requireRegular(absPath);
 		return requireStable(absPath, resolve(absPath, snapshot, Policy.IMMUTABLE));
+	}
+
+	private static StatSnapshot requireRegular(Path file) throws IOException {
+		StatSnapshot snapshot = statSnapshot(file);
+		if (!snapshot.isTrackedRegularFile()) {
+			throw new IOException("Cannot hash a non-regular file without following links: " + file);
+		}
+		return snapshot;
 	}
 
 	private static String requireStable(Path file, String hash) throws IOException {
@@ -325,11 +269,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			CachedFile cached = readRecord(pathKey);
-			if (cached == null || cached.murmur() == null || cached.contentHash() == null
-					|| !expectedSha1.equalsIgnoreCase(cached.contentHash())) {
-				return null;
-			}
-			return cached.murmur();
+			return cached != null && expectedSha1.equalsIgnoreCase(cached.contentHash()) ? cached.murmur() : null;
 		}
 	}
 
@@ -347,11 +287,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			CachedFile cached = readRecord(pathKey);
-			if (cached == null || cached.contentHash() == null) {
-				throw new IOException("Cannot attach a computed murmur without a stable hash record: " + absPath);
-			}
-			if (!expectedSha1.equalsIgnoreCase(cached.contentHash())) return;
-			if (!statsMatch(cached, statSnapshot(absPath).fingerprint())) {
+			boolean recorded = cached != null && cached.contentHash() != null;
+			if (recorded && !expectedSha1.equalsIgnoreCase(cached.contentHash())) return;
+			if (!recorded || !statsMatch(cached, statSnapshot(absPath).fingerprint())) {
 				throw new IOException("Cannot attach a computed murmur without a stable hash record: " + absPath);
 			}
 			long length = nonWhitespaceLength >= 0 ? nonWhitespaceLength : cached.nonWhitespaceLength();
@@ -372,12 +310,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 				throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
 			}
 			if (cached.murmur() != null) return cached.murmur();
-			String murmur;
-			if (cached.nonWhitespaceLength() >= 0) {
-				murmur = computeMurmur(absPath, cached.nonWhitespaceLength());
-			} else {
-				murmur = HashUtils.getCurseforgeMurmurHash(absPath);
-			}
+			String murmur = cached.nonWhitespaceLength() >= 0 ? computeMurmur(absPath, cached.nonWhitespaceLength())
+					: HashUtils.getCurseforgeMurmurHash(absPath);
 			if (murmur == null) throw new IOException("CurseForge murmur calculation returned null: " + absPath);
 			writeRecord(pathKey, withMurmur(cached, murmur, cached.nonWhitespaceLength()));
 			return murmur;
@@ -427,7 +361,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		FileFingerprint fp = snapshot.fingerprint();
 		synchronized (lock(pathKey)) {
-			writeRecord(pathKey, record(pathKey, HashUtils.normalizeSha1(sha1), fp, fp.lastModifiedNanos(), null, -1L));
+			writeRecord(pathKey, proven(pathKey, HashUtils.normalizeSha1(sha1), fp, null));
 		}
 	}
 
@@ -792,11 +726,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	/** Git {@code ce_match_stat}: size, mtime, ctime, creation time, and inode/file key. An unknown key (null) matches only another unknown. */
 	static boolean statsMatch(CachedFile cached, FileFingerprint fingerprint) {
-		return cached != null && cached.contentHash() != null && cached.size() == fingerprint.size()
-				&& cached.lastModifiedNanos() == fingerprint.lastModifiedNanos()
-				&& cached.creationTimeNanos() == fingerprint.creationTimeNanos()
-				&& cached.changeTimeNanos() == fingerprint.changeTimeNanos()
-				&& Objects.equals(cached.fileKey(), fingerprint.fileKey());
+		return immutableStatsMatch(cached, fingerprint) && cached.creationTimeNanos() == fingerprint.creationTimeNanos()
+				&& cached.changeTimeNanos() == fingerprint.changeTimeNanos();
 	}
 
 	/** Named-object tripwire: only what a content write changes; ctime moves on our own {@code link()} and {@code chmod()} publication. */
@@ -807,12 +738,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	/** Git {@code is_racy_timestamp} for the named-object tripwire: a same-size rewrite in the proof's tick pays one rehash. */
-	private static boolean isRacyTimestamp(FileFingerprint fingerprint, long validatedAtNanos) {
-		return fingerprint.lastModifiedNanos() >= validatedAtNanos;
-	}
-
 	private static boolean isRacyTimestamp(CachedFile cached, FileFingerprint fingerprint) {
-		return isRacyTimestamp(fingerprint, cached.validatedAtNanos());
+		return fingerprint.lastModifiedNanos() >= cached.validatedAtNanos();
 	}
 
 	/**
@@ -851,14 +778,16 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		FileFingerprint fingerprint = statSnapshot(absPath).fingerprint();
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
-			CachedFile previous = readRecord(pathKey);
-			boolean sameHash = previous != null && Objects.equals(previous.contentHash(), hash);
-			String storedMurmur = sameHash ? previous.murmur() : null;
-			long storedLength = sameHash ? previous.nonWhitespaceLength() : -1L;
-			writeRecord(
-					pathKey,
-					record(pathKey, hash, fingerprint, fingerprint.lastModifiedNanos(), storedMurmur, storedLength));
+			writeRecord(pathKey, proven(pathKey, hash, fingerprint, readRecord(pathKey)));
 		}
+	}
+
+	/** A record of bytes the caller proved; it keeps the previous record's murmur while the hash is the same. */
+	private CachedFile proven(String pathKey, String hash, FileFingerprint fingerprint, CachedFile previous) {
+		boolean sameHash = previous != null && Objects.equals(previous.contentHash(), hash);
+		return record(
+				pathKey, hash, fingerprint, fingerprint.lastModifiedNanos(), sameHash ? previous.murmur() : null,
+				sameHash ? previous.nonWhitespaceLength() : -1L);
 	}
 
 	/**
@@ -883,14 +812,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 			String pathKey = absPath.toString();
 			synchronized (lock(pathKey)) {
 				CachedFile previous = noPreviousRecord.contains(absPath) ? null : readRecord(pathKey);
-				boolean sameHash = previous != null && Objects.equals(previous.contentHash(), entry.getValue());
-				String storedMurmur = sameHash ? previous.murmur() : null;
-				long storedLength = sameHash ? previous.nonWhitespaceLength() : -1L;
-				records.put(
-						pathKey,
-						record(
-								pathKey, entry.getValue(), fingerprint, fingerprint.lastModifiedNanos(), storedMurmur,
-								storedLength));
+				records.put(pathKey, proven(pathKey, entry.getValue(), fingerprint, previous));
 			}
 		}
 		writeRecords(records);

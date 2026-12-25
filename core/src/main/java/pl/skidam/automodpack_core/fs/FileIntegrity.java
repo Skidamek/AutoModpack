@@ -237,14 +237,9 @@ public final class FileIntegrity {
 		}
 		Path object = objectLookup.apply(HashUtils.normalizeSha1(hash));
 		if (object == null) return Optional.empty();
-		FileCache.StatSnapshot objectSnapshot;
-		try {
-			objectSnapshot = FileCache.statSnapshot(object);
-		} catch (NoSuchFileException missing) {
-			return Optional.empty();
-		}
-		if (!objectSnapshot.isTrackedRegularFile()) return Optional.empty();
-		return sameInode(file, object, snapshot, objectSnapshot) ? Optional.of(object) : Optional.empty();
+		FileCache.StatSnapshot objectSnapshot = regularFileSnapshot(object);
+		return objectSnapshot != null && sameInode(file, object, snapshot, objectSnapshot) ? Optional.of(object)
+				: Optional.empty();
 	}
 
 	/** Whether two regular non-symlink paths share an inode (Unix file key / NTFS file index). */

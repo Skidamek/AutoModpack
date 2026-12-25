@@ -63,12 +63,7 @@ public final class ImplManifest {
 	/** Parses the manifest bytes; throws {@link IllegalStateException} on anything that is not exactly one well-formed manifest. */
 	public static ImplManifest parse(byte[] bytes) {
 		JsonObject root = root(bytes, "manifest");
-		int format = integer(root.get("format"), "format");
-		if (format != FORMAT) throw new IllegalStateException("Impl manifest format " + format + " is not " + FORMAT);
-		String digest = string(root, "digest");
-		if (!SHA1_HEX.matcher(digest).matches()) {
-			throw new IllegalStateException("Impl manifest digest " + digest + " is not a SHA-1 hash");
-		}
+		String digest = digest(root, "manifest");
 		int[] blobs = blobLengths(root);
 		List<String> paths = pathTable(root);
 		JsonArray impls = array(root, "impls");
@@ -77,19 +72,13 @@ public final class ImplManifest {
 		Set<String> seenIds = new HashSet<>(impls.size() * 2);
 		List<Entry> entries = new ArrayList<>(impls.size());
 		for (JsonElement element : impls) {
-			entries.add(entry(element, paths.size(), blobs.length, seenIds, usedPaths, usedBlobs));
+			JsonObject impl = object(element, "impl");
+			String id = implId(impl, seenIds);
+			entries.add(entry(impl, id, List.of(refs(impl, id, usedPaths, usedBlobs))));
 		}
-		for (int index = 0; index < usedPaths.length; index++) {
-			if (!usedPaths[index]) {
-				throw new IllegalStateException("Impl manifest path " + index + " is referenced by no impl");
-			}
-		}
-		for (int index = 0; index < usedBlobs.length; index++) {
-			if (!usedBlobs[index]) {
-				throw new IllegalStateException("Impl manifest blob " + index + " is referenced by no impl");
-			}
-		}
-		return new ImplManifest(format, digest, blobs, paths, List.copyOf(entries));
+		requireUsed(usedPaths, "path");
+		requireUsed(usedBlobs, "blob");
+		return new ImplManifest(FORMAT, digest, blobs, paths, List.copyOf(entries));
 	}
 
 	/**
@@ -99,17 +88,15 @@ public final class ImplManifest {
 	 */
 	public static ImplManifest parseHeader(byte[] bytes) {
 		JsonObject root = root(bytes, "header");
-		int format = integer(root.get("format"), "format");
-		if (format != FORMAT) throw new IllegalStateException("Impl header format " + format + " is not " + FORMAT);
-		String digest = string(root, "digest");
-		if (!SHA1_HEX.matcher(digest).matches()) {
-			throw new IllegalStateException("Impl header digest " + digest + " is not a SHA-1 hash");
-		}
+		String digest = digest(root, "header");
 		JsonArray impls = array(root, "impls");
 		Set<String> seenIds = new HashSet<>(impls.size() * 2);
 		List<Entry> entries = new ArrayList<>(impls.size());
-		for (JsonElement element : impls) entries.add(headerEntry(element, seenIds));
-		return new ImplManifest(format, digest, new int[0], List.of(), List.copyOf(entries));
+		for (JsonElement element : impls) {
+			JsonObject impl = object(element, "impl");
+			entries.add(entry(impl, implId(impl, seenIds), List.of()));
+		}
+		return new ImplManifest(FORMAT, digest, new int[0], List.of(), List.copyOf(entries));
 	}
 
 	/** The manifest schema this jar was packed with. */
@@ -234,61 +221,59 @@ public final class ImplManifest {
 		return List.copyOf(paths);
 	}
 
-	private static Entry headerEntry(JsonElement element, Set<String> seenIds) {
-		JsonObject impl = object(element, "impl");
+	/** The digest of a root whose format this build reads; {@code what} names the document in a refusal. */
+	private static String digest(JsonObject root, String what) {
+		int format = integer(root.get("format"), "format");
+		if (format != FORMAT) {
+			throw new IllegalStateException("Impl " + what + " format " + format + " is not " + FORMAT);
+		}
+		String digest = string(root, "digest");
+		if (!SHA1_HEX.matcher(digest).matches()) {
+			throw new IllegalStateException("Impl " + what + " digest " + digest + " is not a SHA-1 hash");
+		}
+		return digest;
+	}
+
+	private static void requireUsed(boolean[] used, String what) {
+		for (int index = 0; index < used.length; index++) {
+			if (!used[index]) {
+				throw new IllegalStateException("Impl manifest " + what + " " + index + " is referenced by no impl");
+			}
+		}
+	}
+
+	private static String implId(JsonObject impl, Set<String> seenIds) {
 		String id = string(impl, "id");
 		if (id.isEmpty()) throw new IllegalStateException("Impl manifest carries an empty impl id");
 		if (!seenIds.add(id)) throw new IllegalStateException("Impl manifest id " + id + " is duplicated");
-		return new Entry(id, coveredBy(impl), sha1(impl), nonNegativeLong(impl, "length"), List.of());
+		return id;
 	}
 
-	private static Entry entry(
-			JsonElement element,
-			int pathCount,
-			int blobCount,
-			Set<String> seenIds,
-			boolean[] usedPaths,
-			boolean[] usedBlobs) {
-		JsonObject impl = object(element, "impl");
-		String id = string(impl, "id");
-		if (id.isEmpty()) throw new IllegalStateException("Impl manifest carries an empty impl id");
-		if (!seenIds.add(id)) throw new IllegalStateException("Impl manifest id " + id + " is duplicated");
-		EntryRef[] refs = refs(impl, id, pathCount, blobCount, usedPaths, usedBlobs);
-		return new Entry(id, coveredBy(impl), sha1(impl), nonNegativeLong(impl, "length"), List.of(refs));
+	private static Entry entry(JsonObject impl, String id, List<EntryRef> refs) {
+		return new Entry(id, coveredBy(impl), sha1(impl), nonNegativeLong(impl, "length"), refs);
 	}
 
-	private static EntryRef[] refs(
-			JsonObject impl,
-			String id,
-			int pathCount,
-			int blobCount,
-			boolean[] usedPaths,
-			boolean[] usedBlobs) {
+	private static EntryRef[] refs(JsonObject impl, String id, boolean[] usedPaths, boolean[] usedBlobs) {
 		JsonArray array = array(impl, "entries");
 		EntryRef[] refs = new EntryRef[array.size()];
 		int previousPathIndex = -1;
 		for (int position = 0; position < array.size(); position++) {
 			JsonElement element = array.get(position);
-			if (!element.isJsonArray()) {
-				throw new IllegalStateException(
-						"Impl manifest entry " + position + " of " + id + " is not a [pathIndex, blobIndex] pair");
-			}
-			JsonArray pair = element.getAsJsonArray();
-			if (pair.size() != 2) {
+			if (!(element instanceof JsonArray pair) || pair.size() != 2) {
 				throw new IllegalStateException(
 						"Impl manifest entry " + position + " of " + id + " is not a [pathIndex, blobIndex] pair");
 			}
 			int pathIndex = integer(pair.get(0), "impl " + id + " entry " + position + " path index");
 			int blobIndex = integer(pair.get(1), "impl " + id + " entry " + position + " blob index");
-			if (pathIndex >= pathCount) {
+			if (pathIndex >= usedPaths.length) {
 				throw new IllegalStateException(
 						"Impl manifest entry " + position + " of " + id + " path index " + pathIndex
-								+ " is outside the " + pathCount + "-path table");
+								+ " is outside the " + usedPaths.length + "-path table");
 			}
-			if (blobIndex >= blobCount) {
+			if (blobIndex >= usedBlobs.length) {
 				throw new IllegalStateException(
 						"Impl manifest entry " + position + " of " + id + " blob index " + blobIndex
-								+ " is outside the " + blobCount + "-blob table");
+								+ " is outside the " + usedBlobs.length + "-blob table");
 			}
 			if (pathIndex <= previousPathIndex) {
 				throw new IllegalStateException("Impl manifest entries of " + id + " are not sorted by path");

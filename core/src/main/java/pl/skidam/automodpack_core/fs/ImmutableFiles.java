@@ -18,6 +18,7 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -92,19 +93,17 @@ public final class ImmutableFiles {
 
 	/** One-stat sealed check for a regular file; false whenever a slower path must decide or report the failure. */
 	private static boolean isSealedByAttributes(Path normalized) {
-		PosixFileAttributeView posix = Files
-				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = posixView(normalized);
 		if (posix != null) {
 			try {
 				PosixFileAttributes attributes = posix.readAttributes();
 				return attributes.isRegularFile() && !attributes.isSymbolicLink()
-						&& disjoint(attributes.permissions(), WRITE_PERMISSIONS);
+						&& Collections.disjoint(attributes.permissions(), WRITE_PERMISSIONS);
 			} catch (UnsupportedOperationException | IllegalArgumentException | IOException e) {
 				return false; // let the slow path surface the real error (missing file, sharing violation)
 			}
 		}
-		DosFileAttributeView dos = Files
-				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = dosView(normalized);
 		if (dos != null) {
 			try {
 				DosFileAttributes attributes = dos.readAttributes();
@@ -225,23 +224,21 @@ public final class ImmutableFiles {
 	 * durability barrier use {@link #protectAndForce(Path)}, which holds one writable channel across this call.
 	 */
 	private static void applyReadOnly(Path normalized) throws IOException {
-		PosixFileAttributeView posix = Files
-				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = posixView(normalized);
 		if (posix != null) {
 			Set<PosixFilePermission> current = posix.readAttributes().permissions();
-			if (disjoint(current, WRITE_PERMISSIONS)) return;
+			if (Collections.disjoint(current, WRITE_PERMISSIONS)) return;
 			Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
 			permissions.addAll(current);
 			permissions.removeAll(WRITE_PERMISSIONS);
 			posix.setPermissions(permissions);
-			if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) {
+			if (!Collections.disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) {
 				throw new UnenforceableReadOnlyException(
 						"Filesystem did not make immutable file read-only: " + normalized);
 			}
 			return;
 		}
-		DosFileAttributeView dos = Files
-				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = dosView(normalized);
 		if (dos != null) {
 			if (dos.readAttributes().isReadOnly()) return;
 			dos.setReadOnly(true);
@@ -282,15 +279,13 @@ public final class ImmutableFiles {
 		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized)) {
 			return false;
 		}
-		PosixFileAttributeView posix = Files
-				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = posixView(normalized);
 		if (posix != null) {
-			if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return false;
+			if (!Collections.disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return false;
 			grantOwnerWrite(posix);
 			return false;
 		}
-		DosFileAttributeView dos = Files
-				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = dosView(normalized);
 		if (dos != null && dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
 		return true;
 	}
@@ -308,11 +303,9 @@ public final class ImmutableFiles {
 
 	public static boolean isProtected(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		PosixFileAttributeView posix = Files
-				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-		if (posix != null) return disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS);
-		DosFileAttributeView dos = Files
-				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = posixView(normalized);
+		if (posix != null) return Collections.disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS);
+		DosFileAttributeView dos = dosView(normalized);
 		if (dos != null) return dos.readAttributes().isReadOnly();
 		return blocksWrites(normalized);
 	}
@@ -341,14 +334,12 @@ public final class ImmutableFiles {
 	/** Makes a newly copied private temporary writable before it is forced and published. */
 	static void allowOwnerWrite(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		PosixFileAttributeView posix = Files
-				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = posixView(normalized);
 		if (posix != null) {
 			grantOwnerWrite(posix);
 			return;
 		}
-		DosFileAttributeView dos = Files
-				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = dosView(normalized);
 		if (dos != null) {
 			if (dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
 			return;
@@ -358,18 +349,19 @@ public final class ImmutableFiles {
 		}
 	}
 
+	private static PosixFileAttributeView posixView(Path file) {
+		return Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+	}
+
+	private static DosFileAttributeView dosView(Path file) {
+		return Files.getFileAttributeView(file, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+	}
+
 	private static void grantOwnerWrite(PosixFileAttributeView posix) throws IOException {
 		Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
 		permissions.addAll(posix.readAttributes().permissions());
 		permissions.add(PosixFilePermission.OWNER_WRITE);
 		posix.setPermissions(permissions);
-	}
-
-	private static boolean disjoint(Set<PosixFilePermission> left, Set<PosixFilePermission> right) {
-		for (PosixFilePermission permission : right) {
-			if (left.contains(permission)) return false;
-		}
-		return true;
 	}
 
 	private static boolean blocksWrites(Path file) throws IOException {

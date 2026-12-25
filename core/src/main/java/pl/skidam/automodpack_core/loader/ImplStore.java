@@ -18,7 +18,6 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
@@ -163,10 +162,8 @@ public final class ImplStore {
 			return false;
 		}
 		Path jar = jarPath(cacheDir, digest, entry.id());
-		if (!Files.exists(jar, LinkOption.NOFOLLOW_LINKS)) return false;
-		BasicFileAttributes attrs = Files.readAttributes(jar, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-		return attrs.isRegularFile() && !attrs.isSymbolicLink() && attrs.size() == entry.length()
-				&& attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS) == stamp.lastModifiedNanos;
+		BasicFileAttributes attrs = publishedOrNull(jar, entry);
+		return attrs != null && attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS) == stamp.lastModifiedNanos;
 	}
 
 	/** Content-keyed published jar name: a new solid or impl never collides with the file a sibling JVM may hold open. */
@@ -232,10 +229,14 @@ public final class ImplStore {
 
 	/** A complete published jar is reusable even when the stamp was lost before publication; its content-keyed name promises these bytes. */
 	private static boolean reusable(Path target, ImplManifest.Entry entry) throws IOException {
-		if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return false;
-		BasicFileAttributes attrs = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-		return attrs.isRegularFile() && !attrs.isSymbolicLink() && attrs.size() == entry.length()
-				&& HashUtils.hashFile(target).equalsIgnoreCase(entry.sha1());
+		return publishedOrNull(target, entry) != null && HashUtils.hashFile(target).equalsIgnoreCase(entry.sha1());
+	}
+
+	/** The attributes of a published jar, or null when nothing of the entry's length is there as a plain file. */
+	private static BasicFileAttributes publishedOrNull(Path jar, ImplManifest.Entry entry) throws IOException {
+		if (!Files.exists(jar, LinkOption.NOFOLLOW_LINKS)) return null;
+		BasicFileAttributes attrs = Files.readAttributes(jar, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+		return attrs.isRegularFile() && attrs.size() == entry.length() ? attrs : null;
 	}
 
 	private static void reconstruct(
@@ -249,9 +250,7 @@ public final class ImplStore {
 		if (solidEntry == null) {
 			throw new IllegalStateException("Outer jar " + outerJar + " carries no solid impl blob at " + SOLID_ENTRY);
 		}
-		Path temporary = target
-				.resolveSibling("." + target.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
-		try {
+		DurableFiles.writeAtomic(target, temporary -> {
 			try (InputStream zstd = new ZstdInputStream(zip.getInputStream(solidEntry))) {
 				String sha1 = reconstructJar(zstd, manifest, entry, temporary);
 				if (!sha1.equalsIgnoreCase(entry.sha1())) {
@@ -260,12 +259,7 @@ public final class ImplStore {
 									+ " does not match its manifest SHA-1 - the outer jar is corrupt");
 				}
 			}
-			FileTrees.forceFile(temporary);
-			DurableFiles.replace(temporary, target);
-			FileTrees.forceDirectory(cacheDir);
-		} finally {
-			Files.deleteIfExists(temporary);
-		}
+		});
 	}
 
 	private static void publishStamp(Path cacheDir, String digest, ImplManifest.Entry entry, Path jar)

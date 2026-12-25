@@ -51,6 +51,14 @@ public class LauncherVersionSwapper {
 			axes = axes == null ? EnumSet.noneOf(Axis.class) : EnumSet.copyOf(axes);
 		}
 
+		static SwitchPlan none() {
+			return new SwitchPlan(null, false, null);
+		}
+
+		static SwitchPlan refuse(String reason) {
+			return new SwitchPlan(null, false, reason);
+		}
+
 		public boolean required() {
 			return !axes.isEmpty();
 		}
@@ -181,10 +189,9 @@ public class LauncherVersionSwapper {
 		try {
 			if (coverage.covers(loader, mcVersion)) return plan;
 		} catch (IOException e) {
-			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, e.getMessage());
+			return SwitchPlan.refuse(e.getMessage());
 		}
-		return new SwitchPlan(
-				EnumSet.noneOf(Axis.class), false,
+		return SwitchPlan.refuse(
 				"This AutoModpack build cannot start Minecraft " + mcVersion + " on " + loader
 						+ ", so this switch refuses rather than leave a game that crashes on launch; update AutoModpack first");
 	}
@@ -201,20 +208,17 @@ public class LauncherVersionSwapper {
 		if (blank(serverLoader) && blank(serverLoaderVersion) && blank(serverMcVersion)) {
 			// The pack publishes no version metadata (advertise-versions-to-sync: false): the pack syncs as files and
 			// the launcher's own versions stand. The unsupported-loader refusal below needs a named loader to judge.
-			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
+			return SwitchPlan.none();
 		}
 		if (instance == null) {
 			// Launchers without metadata manage their own loader, so a bare loader-version bump is theirs to handle
 			// (the established behavior). A version/loader-type change cannot be applied here either, but the pack
 			// may still sync: the plan goes manual, and the player sets the versions in the launcher by hand.
 			EnumSet<Axis> axes = fatalAxes(serverLoader, serverMcVersion, clientLoader, clientMcVersion);
-			if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
-			return new SwitchPlan(axes, true, null);
+			return new SwitchPlan(axes, !axes.isEmpty(), null);
 		}
 		if (serverLoader == null || !SWITCHABLE_LOADERS.contains(serverLoader.toLowerCase(Locale.ROOT))) {
-			return new SwitchPlan(
-					EnumSet.noneOf(Axis.class), false,
-					"This pack uses the unsupported modloader '" + serverLoader + "'");
+			return SwitchPlan.refuse("This pack uses the unsupported modloader '" + serverLoader + "'");
 		}
 		EnumSet<Axis> axes;
 		try {
@@ -222,22 +226,21 @@ public class LauncherVersionSwapper {
 			axes = instance.requiredAxes(
 					serverLoader, serverLoaderVersion == null ? "" : serverLoaderVersion, serverMcVersion);
 		} catch (IOException e) {
-			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, e.getMessage());
+			return SwitchPlan.refuse(e.getMessage());
 		}
-		if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
+		if (axes.isEmpty()) return SwitchPlan.none();
 		if (!syncVersions) {
 			// Disabled version syncing behaves like a launcher without metadata: a loader-version bump is the
 			// launcher's own business, while a game version or loader type change cannot be applied here and goes
 			// manual so the player sets it by hand instead of running the pack on the wrong versions.
 			EnumSet<Axis> fatalAxes = EnumSet.copyOf(axes);
 			fatalAxes.retainAll(EnumSet.of(Axis.GAME_VERSION, Axis.LOADER_TYPE));
-			if (fatalAxes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
-			return new SwitchPlan(fatalAxes, true, null);
+			return new SwitchPlan(fatalAxes, !fatalAxes.isEmpty(), null);
 		}
-		if (serverLoaderVersion == null || serverLoaderVersion.isBlank()) {
+		if (blank(serverLoaderVersion)) {
 			axes.remove(Axis.LOADER_TYPE);
 			axes.remove(Axis.LOADER_VERSION);
-			if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
+			if (axes.isEmpty()) return SwitchPlan.none();
 		}
 		String loaderUid = LOADER_UIDS.get(serverLoader.toLowerCase(Locale.ROOT));
 		Iterator<Axis> iterator = axes.iterator();
@@ -254,7 +257,6 @@ public class LauncherVersionSwapper {
 			LOGGER.warn("Skipping launcher {} switch; meta.prismlauncher.org does not know {} {}", axis, uid, version);
 			iterator.remove();
 		}
-		if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 		return new SwitchPlan(axes, false, null);
 	}
 
@@ -309,21 +311,13 @@ public class LauncherVersionSwapper {
 			String runningLoader,
 			String runningMcVersion) {
 		EnumSet<Axis> axes = EnumSet.noneOf(Axis.class);
-		if (differs(targetMcVersion, runningMcVersion)) axes.add(Axis.GAME_VERSION);
-		if (differsIgnoreCase(targetLoader, runningLoader)) axes.add(Axis.LOADER_TYPE);
+		if (!blank(targetMcVersion) && !targetMcVersion.equals(runningMcVersion)) axes.add(Axis.GAME_VERSION);
+		if (!blank(targetLoader) && !targetLoader.equalsIgnoreCase(runningLoader)) axes.add(Axis.LOADER_TYPE);
 		return axes;
-	}
-
-	private static boolean differs(String target, String current) {
-		return target != null && !target.isBlank() && !target.equals(current);
 	}
 
 	private static boolean blank(String value) {
 		return value == null || value.isBlank();
-	}
-
-	private static boolean differsIgnoreCase(String target, String current) {
-		return target != null && !target.isBlank() && !target.equalsIgnoreCase(current);
 	}
 
 	static JsonObject readJsonStrict(Path path) throws IOException {

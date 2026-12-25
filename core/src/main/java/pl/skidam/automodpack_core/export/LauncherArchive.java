@@ -11,13 +11,11 @@ import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -47,12 +45,7 @@ public final class LauncherArchive {
 			Object index,
 			List<ModpackContentItem> embedded,
 			Function<String, Path> objects) throws IOException {
-		Path parent = archive.toAbsolutePath().normalize().getParent();
-		if (parent == null) throw new IOException("Not a file path: " + archive);
-		Files.createDirectories(parent);
-		Path temporary = parent
-				.resolve("." + archive.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
-		try {
+		DurableFiles.writeAtomic(archive, temporary -> {
 			try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temporary))) {
 				putEntry(zip, indexName);
 				zip.write(ConfigTools.GSON.toJson(index).getBytes(StandardCharsets.UTF_8));
@@ -63,12 +56,7 @@ public final class LauncherArchive {
 					zip.closeEntry();
 				}
 			}
-			FileTrees.forceFile(temporary);
-			DurableFiles.replace(temporary, archive);
-			FileTrees.forceDirectory(parent);
-		} finally {
-			Files.deleteIfExists(temporary);
-		}
+		});
 	}
 
 	private static void putEntry(ZipOutputStream zip, String name) throws IOException {

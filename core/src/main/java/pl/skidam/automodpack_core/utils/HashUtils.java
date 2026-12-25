@@ -39,11 +39,7 @@ public final class HashUtils {
 
 	/** Returns a SHA-1 digest encoded as lowercase hexadecimal. */
 	public static String sha1(byte[] bytes) {
-		try {
-			return HexFormat.of().formatHex(MessageDigest.getInstance(SHA_1).digest(bytes));
-		} catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException("SHA-1 is unavailable", e);
-		}
+		return HexFormat.of().formatHex(newSha1Digest().digest(bytes));
 	}
 
 	/** Returns the SHA-1 digest of the UTF-8 representation of {@code value}. */
@@ -53,49 +49,47 @@ public final class HashUtils {
 
 	/** Creates a SHA-1 digest for callers that need to update it incrementally. */
 	public static MessageDigest newSha1Digest() {
-		try {
-			return MessageDigest.getInstance(SHA_1);
-		} catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException("SHA-1 is unavailable", e);
-		}
+		return digest(SHA_1);
 	}
 
 	/** Creates a SHA-512 digest for callers that need to update it incrementally. */
 	public static MessageDigest newSha512Digest() {
+		return digest("SHA-512");
+	}
+
+	private static MessageDigest digest(String algorithm) {
 		try {
-			return MessageDigest.getInstance("SHA-512");
+			return MessageDigest.getInstance(algorithm);
 		} catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException("SHA-512 is unavailable", e);
+			throw new IllegalStateException(algorithm + " is unavailable", e);
 		}
 	}
 
 	/** Returns whether {@code value} is a 40-character hexadecimal SHA-1 digest. */
 	public static boolean isSha1(String value) {
+		return isSha1(value, true);
+	}
+
+	/** Returns whether {@code value} is a lowercase 40-character hexadecimal SHA-1 digest. */
+	public static boolean isCanonicalSha1(String value) {
+		return isSha1(value, false);
+	}
+
+	private static boolean isSha1(String value, boolean uppercaseAllowed) {
 		if (value == null || value.length() != SHA1_HEX_LENGTH) return false;
 		for (int index = 0; index < value.length(); index++) {
 			char character = value.charAt(index);
 			if (!(character >= '0' && character <= '9') && !(character >= 'a' && character <= 'f')
-					&& !(character >= 'A' && character <= 'F')) {
+					&& !(uppercaseAllowed && character >= 'A' && character <= 'F')) {
 				return false;
 			}
 		}
 		return true;
 	}
 
-	/** Returns whether {@code value} is a lowercase 40-character hexadecimal SHA-1 digest. */
-	public static boolean isCanonicalSha1(String value) {
-		if (value == null || value.length() != SHA1_HEX_LENGTH) return false;
-		for (int index = 0; index < value.length(); index++) {
-			char character = value.charAt(index);
-			if (!(character >= '0' && character <= '9') && !(character >= 'a' && character <= 'f')) return false;
-		}
-		return true;
-	}
-
 	/** Validates and returns the lowercase canonical representation of a SHA-1 digest. */
 	public static String normalizeSha1(String value) {
-		if (!isSha1(value)) throw new IllegalArgumentException("Invalid SHA-1 digest");
-		return value.toLowerCase(Locale.ROOT);
+		return requireDigest(value, "SHA-1 digest");
 	}
 
 	/** Validates and returns the lowercase canonical representation of a required SHA-1 digest, described by {@code description} in the failure message. */
