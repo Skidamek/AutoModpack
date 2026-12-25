@@ -66,20 +66,19 @@ final class ApplyPolicy {
 
 	/** A switch previews for a fatal version switch, a jar it would write without the stored launch consent, or a local mod it would leave behind. */
 	static boolean switchNeedsPreview(
-			boolean updatePresent,
 			boolean fatalVersionSwitch,
 			boolean writesUnverifiedJar,
 			boolean storedLaunchConsent,
 			boolean unownedLocalMods) {
-		return updatePresent && (unownedLocalMods || fatalVersionSwitch
-				|| !allowsUnverifiedJarWrite(writesUnverifiedJar, false, storedLaunchConsent));
+		return unownedLocalMods || fatalVersionSwitch
+				|| !allowsUnverifiedJarWrite(writesUnverifiedJar, false, storedLaunchConsent);
 	}
 
 	/**
 	 * The planned launch gate: a manual version switch cannot be applied here, local mods the pack never ran with wait for
-	 * the join to ask about them, an unverified jar is written only with stored launch consent or a trusted bootstrap, an installed pack whose plan needs no review reuses the active
-	 * projection, and everything else applies. A first install whose plan needs review waits for the welcome screen
-	 * through the caller, never here.
+	 * the join to ask about them, an unverified jar is written only with stored launch consent or a trusted bootstrap, an
+	 * installed pack whose plan needs no review reuses the active projection, and everything else applies. A first install
+	 * whose plan needs review waits for the welcome screen through the caller, never here.
 	 */
 	static LaunchAction launchDecision(
 			InstallKind installKind,

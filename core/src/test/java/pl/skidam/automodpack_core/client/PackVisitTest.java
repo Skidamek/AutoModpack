@@ -38,6 +38,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.loader.LiveModService;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -465,7 +466,7 @@ class PackVisitTest {
 		holdUndo(storage.gamePath(CONFIG));
 		LoaderServices.setLiveReloaders(List.of(new ReloadsEverything()));
 
-		PackSession.InPlay update = new ModpackUpdater(
+		PackSession.InPlay update = new PackSession(
 				storage, client.loader, pack(SERVER_PACK, "newer", theirs, "zoomify"),
 				PackSession.Source.live(connection(), offline())).applyInPlay();
 
@@ -485,11 +486,11 @@ class PackVisitTest {
 		else client.deactivate();
 		storage.writePendingInstall(SERVER_PACK);
 
-		try (ModpackUpdater updater = new ModpackUpdater(
-				storage, client.loader, theirs, PackSession.Source.offline())) {
+		try (LaunchApply launch = new LaunchApply(
+				storage, client.loader, theirs, PackSession.Source.offline(), PreloadProgress.NOOP)) {
 			assertEquals(
 					undone ? ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW : ApplyPolicy.LaunchAction.APPLY,
-					updater.decideLaunch(false, true, () -> true).action());
+					launch.decide(false, true, () -> true).action());
 		}
 	}
 
@@ -541,7 +542,7 @@ class PackVisitTest {
 		SelectedModpackTarget resolved = SelectedModpackTarget
 				.prepare(target.document(), prior, target.selection().intent(), ClientPlatform.current());
 		CompletableFuture<JoinOutcome> join = PackVisits.join(
-				() -> new ModpackUpdater(
+				() -> new PackSession(
 						storage, client.loader, resolved, PackSession.Source.live(connection(), offline()))
 						.processJoinUpdate(() -> disconnected.set(true)));
 		JoinOutcome outcome = join.get(30, TimeUnit.SECONDS);
@@ -563,7 +564,7 @@ class PackVisitTest {
 
 	private void launch() throws Exception {
 		RunningMods.reset();
-		new BootRecovery(storage, client.loader).recover();
+		new BootRecovery(storage, client.loader, PreloadProgress.NOOP).recover();
 	}
 
 	private SelectedModpackTarget install(SelectedModpackTarget target) throws Exception {

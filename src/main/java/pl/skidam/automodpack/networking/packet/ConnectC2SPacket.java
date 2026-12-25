@@ -26,7 +26,7 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.client.JoinVersionPolicy;
-import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.PackSession;
 import pl.skidam.automodpack_core.client.ReLauncher;
 import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.env.Environment;
@@ -71,7 +71,7 @@ public class ConnectC2SPacket {
 		ModPackets.ConnectionAttempt attempt = ModPackets
 				.identifyPeer(handler.automodpack$connection().getRemoteAddress());
 		return CompletableFuture
-				.supplyAsync(() -> handleConnect(handler, json, header, attempt), ModpackUpdater.executor())
+				.supplyAsync(() -> handleConnect(handler, json, header, attempt), PackSession.executor())
 				.thenCompose(Function.identity());
 	}
 
@@ -203,7 +203,7 @@ public class ConnectC2SPacket {
 						() -> failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY));
 			}
 			return unavailable.apply(cause);
-		}, ModpackUpdater.executor()).thenCompose(Function.identity());
+		}, PackSession.executor()).thenCompose(Function.identity());
 	}
 
 	private static CompletableFuture<FriendlyByteBuf> answerThenDisconnect(
@@ -211,7 +211,7 @@ public class ConnectC2SPacket {
 			JoinOutcome outcome,
 			Runnable afterDisconnect) {
 		CompletableFuture<FriendlyByteBuf> answered = new CompletableFuture<>();
-		ModpackUpdater.executor().execute(() -> {
+		PackSession.executor().execute(() -> {
 			// The answer must flush before the channel closes, or the server never records the outcome.
 			answered.complete(buildResponse(outcome));
 			ClientLoginDisconnect.disconnect(handler);
@@ -345,7 +345,7 @@ public class ConnectC2SPacket {
 		// The offer replaces the connecting screen, so the join ends here without a disconnect screen.
 		ClientLoginDisconnect.closeKeepingScreen(handler);
 		ScreenManager.waiting();
-		ModpackUpdater.executor()
+		PackSession.executor()
 				.execute(() -> CrossVersionProbe.presentLoaderMismatchOffer(attempt, connect.secret, connectionInfo));
 		return respond(JoinOutcome.JOIN_CANCELLED);
 	}
@@ -406,7 +406,7 @@ public class ConnectC2SPacket {
 		AtomicBoolean claimed = new AtomicBoolean();
 		// The player answers once: a second button press finds the offer already claimed.
 		Function<Runnable, Runnable> once = work -> () -> {
-			if (claimed.compareAndSet(false, true)) ModpackUpdater.executor().execute(work);
+			if (claimed.compareAndSet(false, true)) PackSession.executor().execute(work);
 		};
 		Runnable update = once.apply(() -> {
 			try {

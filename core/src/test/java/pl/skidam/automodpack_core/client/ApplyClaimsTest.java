@@ -43,7 +43,7 @@ class ApplyClaimsTest {
 	void aRefusedInstallClaimsNothing() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		try (ModpackApply apply = open(client, client.pack(PACK, Map.of(FILE, "v1")))) {
-			ModpackApply.Prepared plan = apply.planReturn(false);
+			ModpackApply.Prepared plan = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			Files.createDirectories(client.storage.gamePath(FILE));
 			assertThrows(IOException.class, () -> apply.apply(plan));
 		}
@@ -137,7 +137,7 @@ class ApplyClaimsTest {
 		try (ModpackApply apply = open(client, wanted)) {
 			apply.requestAttach();
 			apply.apply(
-					apply.planReturn(false),
+					apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT),
 					() -> assertFalse(assertDoesNotThrow(() -> client.storage.isDetached(PACK))));
 		}
 		assertEquals("v3", client.read(FILE));

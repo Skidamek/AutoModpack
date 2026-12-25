@@ -37,7 +37,7 @@ import pl.skidam.automodpack_core.update.ExistingMods;
 
 /**
  * The review gate invariants: a replaced review cannot commit, a started commit refuses a late cancel, a cancel before
- * the gate always restores the screen and closes the transport, a second confirm commits once, and the session itself
+ * the gate always restores the screen and closes the transport, a second confirm commits once, and the gate itself
  * refuses an unverified jar without the explicit acknowledgement.
  */
 @ExtendWith(FabricEnvironment.class)
@@ -56,17 +56,13 @@ class ReviewTest {
 		ClientScenario.awaitSessions();
 	}
 
-	private record World(
-			ClientScenario client,
-			SelectedModpackTarget target,
-			ModpackApply apply,
-			PackSession session) {}
+	private record World(ClientScenario client, SelectedModpackTarget target, ModpackApply apply, ReviewGate gate) {}
 
 	private World world(Map<String, String> files) throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory.resolve("world" + worlds++));
 		SelectedModpackTarget target = client.pack(PACK, files);
 		ModpackApply apply = new ModpackApply(target, client.storage, PackSession.Source.offline(), client.loader);
-		return new World(client, target, apply, new PackSession(apply));
+		return new World(client, target, apply, new ReviewGate(apply));
 	}
 
 	private static ModpackApply.Prepared plan(World world) throws Exception {
@@ -78,43 +74,43 @@ class ReviewTest {
 		World world = world(Map.of(CONFIG, "base"));
 		ModpackApply.Prepared first = plan(world);
 		ModpackApply.Prepared second = plan(world);
-		PackSession.Review stale = world.session().review(first);
-		PackSession.Review current = world.session().review(second);
+		ReviewGate.Review stale = world.gate().open(first);
+		ReviewGate.Review current = world.gate().open(second);
 		AtomicInteger commits = new AtomicInteger();
 
-		Object refused = world.session()
+		Object refused = world.gate()
 				.commit(
-						stale, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+						stale, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT,
 						approved -> commits.incrementAndGet());
 
 		assertNull(refused, "a review replaced by another review never commits");
 		assertEquals(0, commits.get());
 		assertNotNull(
-				world.session()
+				world.gate()
 						.commit(
-								current, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+								current, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT,
 								approved -> commits.incrementAndGet()));
 		assertEquals(1, commits.get());
-		world.session().close();
+		world.apply().close();
 	}
 
 	@Test
 	void cancelAfterCommitStartedIsIgnoredAndLogged() throws Exception {
 		World world = world(Map.of(CONFIG, "base"));
-		PackSession.Review review = world.session().review(plan(world));
+		ReviewGate.Review review = world.gate().open(plan(world));
 		AtomicBoolean cancelledInsideCommit = new AtomicBoolean();
 
-		try (LogCapture logs = LogCapture.attach(PackSession.class, Level.INFO)) {
-			Boolean committed = world.session()
-					.commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT, approved -> {
-						assertEquals(PackSession.CancelOutcome.IGNORED, world.session().cancel());
+		try (LogCapture logs = LogCapture.attach(ReviewGate.class, Level.INFO)) {
+			Boolean committed = world.gate()
+					.commit(review, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT, approved -> {
+						assertEquals(ReviewGate.CancelOutcome.IGNORED, world.gate().cancel());
 						cancelledInsideCommit.set(true);
 						return Boolean.TRUE;
 					});
 
 			assertTrue(committed);
 			assertTrue(cancelledInsideCommit.get());
-			assertTrue(world.session().isStarted());
+			assertTrue(world.gate().isStarted());
 			assertTrue(
 					logs.messages()
 							.stream()
@@ -123,51 +119,51 @@ class ReviewTest {
 											"Ignoring modpack update cancellation because the commit already began")),
 					"the refused cancel is logged: " + logs.messages());
 		}
-		world.session().close();
+		world.apply().close();
 	}
 
 	@Test
 	void aSecondConfirmCommitsOnce() throws Exception {
 		World world = world(Map.of(CONFIG, "base"));
-		PackSession.Review review = world.session().review(plan(world));
+		ReviewGate.Review review = world.gate().open(plan(world));
 		AtomicInteger commits = new AtomicInteger();
 
-		Integer first = world.session()
+		Integer first = world.gate()
 				.commit(
-						review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+						review, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT,
 						approved -> commits.incrementAndGet());
-		Integer second = world.session()
+		Integer second = world.gate()
 				.commit(
-						review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+						review, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT,
 						approved -> commits.incrementAndGet());
 
 		assertNotNull(first);
 		assertNull(second, "a second confirm click is refused");
 		assertEquals(1, commits.get(), "the action runs exactly once");
-		world.session().close();
+		world.apply().close();
 	}
 
 	@Test
 	void unverifiedJarsNeedTheExplicitConfirmation() throws Exception {
 		World world = world(Map.of(JAR, "jar bytes"));
-		PackSession.Review review = world.session().review(plan(world));
+		ReviewGate.Review review = world.gate().open(plan(world));
 		AtomicInteger commits = new AtomicInteger();
 
 		assertThrows(
 				IllegalStateException.class,
-				() -> world.session()
+				() -> world.gate()
 						.commit(
-								review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+								review, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT,
 								approved -> commits.incrementAndGet()),
-				"the session refuses an unverified jar without the explicit confirmation");
+				"the gate refuses an unverified jar without the explicit confirmation");
 		assertEquals(0, commits.get());
 		assertNotNull(
-				world.session()
+				world.gate()
 						.commit(
-								review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT_UNVERIFIED,
+								review, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT_UNVERIFIED,
 								approved -> commits.incrementAndGet()));
 		assertEquals(1, commits.get());
-		world.session().close();
+		world.apply().close();
 	}
 
 	@Test
@@ -182,8 +178,8 @@ class ReviewTest {
 		ScreenManager.install(screens);
 
 		try {
-			ModpackUpdater updater = new ModpackUpdater(
-					storage, loader, target, ModpackUpdater.Source.live(connection(), transport));
+			PackSession updater = new PackSession(
+					storage, loader, target, PackSession.Source.live(connection(), transport));
 			updater.beginFirstInstallReview();
 			updater.startConfirmedUpdate();
 			assertTrue(

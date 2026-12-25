@@ -11,16 +11,9 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.GenerationHistory;
 
-/**
- * The public client entry type over {@link PackSession}: it keeps the static lifecycle factories the loader and screens
- * already name, while every reviewed flow runs in the session gate.
- */
-public class ModpackUpdater extends PackSession {
-
-	public ModpackUpdater(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target,
-			Source source) {
-		super(storage, modpackLoader, target, source);
-	}
+/** The screens' way to another version of an installed pack; each one runs its own {@link PackSession} in the background. */
+public final class PackSwitches {
+	private PackSwitches() {}
 
 	public static void switchInstalled(
 			ClientStorage storage,
@@ -33,10 +26,8 @@ public class ModpackUpdater extends PackSession {
 		background(
 				() -> SelectedModpackTarget
 						.prepare(record, expectedSelection, targetSelection, ClientPlatform.effective(targetSelection)),
-				storage, modpackLoader, new Source(null, null, record.manifest().modpackId(), true),
-				updater -> updater
-						.select(() -> updater.apply.planSwitch(updater.screens()), modpackName, released, false),
-				released);
+				storage, modpackLoader, new PackSession.Source(null, null, record.manifest().modpackId(), true),
+				session -> session.switchPack(modpackName, released), released);
 	}
 
 	/**
@@ -80,10 +71,8 @@ public class ModpackUpdater extends PackSession {
 			Runnable released,
 			ModpackLoaderService modpackLoader) {
 		background(
-				target, storage, modpackLoader, Source.offline(),
-				updater -> updater
-						.select(() -> updater.apply.planRollback(updater.screens()), modpackName, released, true),
-				released);
+				target, storage, modpackLoader, PackSession.Source.offline(),
+				session -> session.rollBack(modpackName, released), released);
 	}
 
 	private interface TargetSource {
@@ -92,26 +81,26 @@ public class ModpackUpdater extends PackSession {
 
 	@FunctionalInterface
 	private interface Flow {
-		void run(ModpackUpdater updater) throws Exception;
+		void run(PackSession session) throws Exception;
 	}
 
 	private static void background(
 			TargetSource target,
 			ClientStorage storage,
 			ModpackLoaderService modpackLoader,
-			Source source,
+			PackSession.Source source,
 			Flow flow,
 			Runnable released) {
-		executor().execute(() -> {
-			ModpackUpdater updater = null;
+		PackSession.executor().execute(() -> {
+			PackSession session = null;
 			try {
 				PackVisits.awaitLeave();
-				updater = new ModpackUpdater(storage, modpackLoader, target.get(), source);
-				flow.run(updater);
+				session = new PackSession(storage, modpackLoader, target.get(), source);
+				flow.run(session);
 			} catch (Exception e) {
-				if (updater != null) updater.close();
+				if (session != null) session.close();
 				ScreenManager.clientThread(released);
-				if (updater == null || !updater.abortedByPlayer(e)) showUpdateFailure(e);
+				if (session == null || !session.abortedByPlayer(e)) PackSession.showUpdateFailure(e);
 			}
 		});
 	}

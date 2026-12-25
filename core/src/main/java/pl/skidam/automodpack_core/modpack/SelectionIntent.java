@@ -45,7 +45,7 @@ public record SelectionIntent(NavigableSet<String> enabled, NavigableSet<String>
 		return new SelectionIntent(enabled, disabled, platform);
 	}
 
-	// Equality ignores the platform: recovery flows rebuild intents without it, and ModpackUpdater compares the override separately.
+	// Equality ignores the platform: recovery flows rebuild intents without it, and ModpackApply compares the override separately.
 	@Override
 	public boolean equals(Object other) {
 		if (this == other) return true;

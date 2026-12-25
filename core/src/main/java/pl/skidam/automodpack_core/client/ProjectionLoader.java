@@ -27,10 +27,12 @@ import pl.skidam.automodpack_core.loader.ModpackLoadSelection;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.ServiceJarIndex;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ActivePointerView;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 
@@ -43,24 +45,12 @@ final class ProjectionLoader {
 	private static final String UPDATED_DESCRIPTION = "automodpack.preload.updated.toast.description";
 	private static final String UPDATED_GROUPS_DESCRIPTION = "automodpack.preload.updated.toast.newGroups";
 
-	/**
-	 * The installed projection view of the owning updater; reading it may observe the pending transaction. It must be
-	 * called per read and never captured: a commit between two reads retires the journal an observed view would
-	 * otherwise keep answering from.
-	 */
-	@FunctionalInterface
-	interface StoredTarget {
-		ModpackContentFields get() throws IOException;
-	}
-
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
-	private final StoredTarget storedTarget;
 
-	ProjectionLoader(ClientStorage storage, StoredTarget storedTarget, ModpackLoaderService modpackLoader) {
+	ProjectionLoader(ClientStorage storage, ModpackLoaderService modpackLoader) {
 		this.modpackLoader = modpackLoader;
 		this.storage = storage;
-		this.storedTarget = storedTarget;
 	}
 
 	// Load the already-installed modpack without contacting the server or
@@ -169,7 +159,10 @@ final class ProjectionLoader {
 		Set<String> liveModPaths = live.paths();
 
 		Set<String> editableActiveModPaths = new HashSet<>();
-		ModpackContentFields target = storedTarget.get();
+		// Read here and never kept: a commit in between retires the journal an earlier view would keep answering from.
+		ModpackContentFields target = new ClientGenerationStore(storage).readActiveTarget()
+				.map(SelectedModpackTarget::flatTarget)
+				.orElse(null);
 		if (target != null && target.list != null) {
 			for (var item : target.list) {
 				if (!item.editable) continue;

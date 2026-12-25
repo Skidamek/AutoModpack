@@ -39,6 +39,7 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
@@ -339,7 +340,8 @@ class StackedInGameUpdateTest {
 
 		for (int boot = 0; boot < 2; boot++) {
 			assertFalse(
-					new BootRecovery(instance.storage(), TestEnvironment.noopLoader()).recover().bootAsIs(),
+					new BootRecovery(instance.storage(), TestEnvironment.noopLoader(), PreloadProgress.NOOP).recover()
+							.bootAsIs(),
 					"the boot goes on to sync");
 			assertTrue(Files.exists(instance.storage().transactionFile()), "the started journal stays owed");
 		}
@@ -365,7 +367,9 @@ class StackedInGameUpdateTest {
 				1, UpdateRecovery.deferredGuard(instance.storage()).evaluateAndRecord(transactionId).restarts(),
 				"one deferred restart is on record");
 
-		assertFalse(new BootRecovery(instance.storage(), TestEnvironment.noopLoader()).recover().bootAsIs());
+		assertFalse(
+				new BootRecovery(instance.storage(), TestEnvironment.noopLoader(), PreloadProgress.NOOP).recover()
+						.bootAsIs());
 
 		assertFalse(Files.exists(instance.storage().transactionFile()));
 		assertEquals(first.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
@@ -383,7 +387,9 @@ class StackedInGameUpdateTest {
 		Files.delete(mmcPack(instance.storage()));
 
 		for (int boot = 0; boot < 2; boot++) {
-			assertFalse(new BootRecovery(instance.storage(), TestEnvironment.noopLoader()).recover().bootAsIs());
+			assertFalse(
+					new BootRecovery(instance.storage(), TestEnvironment.noopLoader(), PreloadProgress.NOOP).recover()
+							.bootAsIs());
 			assertTrue(Files.exists(instance.storage().transactionFile()), "the started journal stays owed");
 		}
 		assertArrayEquals(

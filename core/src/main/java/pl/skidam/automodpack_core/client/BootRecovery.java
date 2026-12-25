@@ -9,6 +9,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InGameSession;
@@ -30,10 +31,12 @@ public final class BootRecovery {
 
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
+	private final PreloadProgress progress;
 	private boolean trustedBootstrapApply;
 	private boolean bootAsIs;
 
-	public BootRecovery(ClientStorage storage, ModpackLoaderService modpackLoader) {
+	public BootRecovery(ClientStorage storage, ModpackLoaderService modpackLoader, PreloadProgress progress) {
+		this.progress = progress;
 		this.storage = storage;
 		this.modpackLoader = modpackLoader;
 	}
@@ -54,7 +57,7 @@ public final class BootRecovery {
 		recoverPendingTransaction();
 		// What packs merged is only known for sure once the pending transaction recorded it.
 		InGameSession.settle(storage);
-		if (!bootAsIs) PackVisits.endAtLaunch(storage, modpackLoader);
+		if (!bootAsIs) PackVisits.endAtLaunch(storage, modpackLoader, progress);
 		relaunchIfScannedProjectionMoved();
 		recordOwnMods();
 		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {

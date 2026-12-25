@@ -10,6 +10,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -105,7 +106,9 @@ public final class PackVisits {
 		String name = name(storage);
 		unloading = name;
 		LOGGER.info("Left the server of modpack {}; going back to {}", visit.modpackId(), describe(visit));
-		if (!session(storage, modpackLoader, visit).leaveVisit(visit)) {
+		PackSession session = new PackSession(
+				storage, modpackLoader, previousTarget(storage, visit), PackSession.Source.offline());
+		if (!session.leaveVisit(visit)) {
 			LOGGER.info("The running game cannot unload modpack {}; the next launch does", visit.modpackId());
 			SessionNotices.postKey(STAYS_TITLE, STAYS_DESCRIPTION, name);
 		}
@@ -115,7 +118,8 @@ public final class PackVisits {
 	 * Ends a visit the last session left open, before this launch loads any mod. A visit that cannot be ended is
 	 * forgotten: the pack then loads like any active one, and the player turns it off themselves.
 	 */
-	static void endAtLaunch(ClientStorage storage, ModpackLoaderService modpackLoader) throws IOException {
+	static void endAtLaunch(ClientStorage storage, ModpackLoaderService modpackLoader, PreloadProgress progress)
+			throws IOException {
 		PackVisit visit = storage.openVisit();
 		if (visit == null || !enabled(storage)) {
 			storage.forgetVisit();
@@ -123,16 +127,14 @@ public final class PackVisits {
 		}
 		LOGGER.info("Ending the last session's visit to modpack {}: {}", visit.modpackId(), describe(visit));
 		try {
-			session(storage, modpackLoader, visit).endVisitAtLaunch(visit);
+			try (LaunchApply launch = new LaunchApply(
+					storage, modpackLoader, previousTarget(storage, visit), PackSession.Source.offline(), progress)) {
+				launch.endVisit(visit);
+			}
 		} catch (Exception e) {
 			PreloadErrors.error(LOGGER, "Could not unload the visited modpack; it stays active", e);
 			storage.forgetVisit();
 		}
-	}
-
-	private static PackSession session(ClientStorage storage, ModpackLoaderService modpackLoader, PackVisit visit)
-			throws IOException {
-		return new PackSession(storage, modpackLoader, previousTarget(storage, visit), PackSession.Source.offline());
 	}
 
 	/** The version that was active before the visit, or null for none; one the player removed meanwhile reads as none. */

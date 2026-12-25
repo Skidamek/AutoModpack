@@ -16,7 +16,7 @@ import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.JoinOutcome;
 import pl.skidam.automodpack_core.client.JoinPrompts;
 import pl.skidam.automodpack_core.client.JoinSession;
-import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.PackSession;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -44,7 +44,7 @@ public final class JoinAdapter {
 	public static void selfCheck(JoinListener handler) {
 		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();
 		if (attempt == null) return;
-		ModpackUpdater.executor().execute(() -> {
+		PackSession.executor().execute(() -> {
 			try {
 				ClientStorage storage = ClientStorage.open(GameDirectory.current());
 				new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler))

@@ -59,7 +59,8 @@ public class Preload {
 			recoverPendingSelfUpdate();
 			if (Environment.current().isClient()) {
 				storage = ClientStorage.open(GameDirectory.current());
-				BootRecovery.BootDecision decision = new BootRecovery(storage, modpackLoader).recover();
+				BootRecovery.BootDecision decision = new BootRecovery(
+						storage, modpackLoader, LoaderServices.preloadProgress()).recover();
 				DetachedUpdateHelper.mirrorRecentRuns(GameDirectory.current());
 				trustedBootstrapApply = decision.trustedBootstrapApply();
 				bootAsIs = decision.bootAsIs();

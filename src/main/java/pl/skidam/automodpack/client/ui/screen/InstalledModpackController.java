@@ -23,7 +23,8 @@ import pl.skidam.automodpack_core.client.ClientOfflineRepair;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.ModpackApply;
 import pl.skidam.automodpack_core.client.ModpackSync;
-import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.PackSession;
+import pl.skidam.automodpack_core.client.PackSwitches;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -121,7 +122,7 @@ final class InstalledModpackController {
 			// The prior is read before the desire lands: legacy pointers fall back to this store for their applied selection.
 			SelectionIntent applied = workspace.appliedSelection(record.manifest().modpackId());
 			workspace.saveSelection(record.manifest().modpackId(), target);
-			ModpackUpdater.switchInstalled(
+			PackSwitches.switchInstalled(
 					storage(), record, applied, target, modpackName, released, LoaderServices.modpackLoader());
 		});
 	}
@@ -132,7 +133,7 @@ final class InstalledModpackController {
 			return;
 		}
 		VersionedScreen.backgroundTask(() -> {
-			ModpackUpdater updater = null;
+			PackSession updater = null;
 			try {
 				ModpackSync sync = new ModpackSync(storage(), LoaderServices.modpackLoader());
 				SelectedModpackTarget target;
@@ -151,15 +152,15 @@ final class InstalledModpackController {
 						releaseOnClient(() -> completed.accept(true));
 						return;
 					}
-					updater = new ModpackUpdater(
+					updater = new PackSession(
 							storage(), LoaderServices.modpackLoader(), target,
-							ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()));
+							PackSession.Source.live(fetched.connection(), fetched.takeTransport()));
 				}
 				// An explicitly requested sync ends attached whatever it had to do; for an attached pack both clears are no-ops.
 				updater.requestAttach();
 				// The outcome is honest: APPLIED only when the update ran inline; a review owns the screen, a restart was deferred, or the flow failed otherwise.
-				ModpackUpdater.UpdateOutcome outcome = updater.processModpackUpdate(false);
-				releaseOnClient(() -> completed.accept(outcome == ModpackUpdater.UpdateOutcome.APPLIED));
+				PackSession.UpdateOutcome outcome = updater.processModpackUpdate(false);
+				releaseOnClient(() -> completed.accept(outcome == PackSession.UpdateOutcome.APPLIED));
 			} catch (ModpackSync.FetchFailure e) {
 				if (updater != null) updater.close();
 				if (!e.serverUnreachable()) {
@@ -233,7 +234,7 @@ final class InstalledModpackController {
 	void activate(InstalledPacks.Pack pack, Runnable released) {
 		storageFlow("automodpack.error.corruptState", FailureCategory.CORRUPT_STATE, released, () -> {
 			SelectionIntent desired = workspace.selection(pack.modpackId());
-			ModpackUpdater.switchInstalled(
+			PackSwitches.switchInstalled(
 					storage(), pack.record(), workspace.appliedSelection(pack.modpackId()),
 					desired == null ? SelectionIntent.DEFAULTS : desired, pack.name(), released,
 					LoaderServices.modpackLoader());
@@ -258,11 +259,12 @@ final class InstalledModpackController {
 		String modpackId = pack.modpackId();
 		storageFlow(released, () -> {
 			PackWorkspace.HistoryView view = workspace.history(modpackId);
-			BiConsumer<JournalEntry, Runnable> restore = view.activePack() ? (entry, done) -> ModpackUpdater
-					.rollbackInstalled(storage(), modpackId, entry, pack.name(), () -> {
+			BiConsumer<JournalEntry, Runnable> restore = view.activePack()
+					? (entry, done) -> PackSwitches.rollbackInstalled(storage(), modpackId, entry, pack.name(), () -> {
 						done.run();
 						released.run();
-					}, LoaderServices.modpackLoader()) : null;
+					}, LoaderServices.modpackLoader())
+					: null;
 			ScreenManager.history(
 					new HistoryViewRequest(
 							view.journal(), view.currentSeq(), pack.name(), released, view.restorableSeqs(), restore));
@@ -315,8 +317,7 @@ final class InstalledModpackController {
 		WorkStatus.phase(WorkStatus.Phase.APPLYING);
 		storageFlow(
 				() -> {},
-				() -> new ModpackUpdater(
-						storage(), LoaderServices.modpackLoader(), null, ModpackUpdater.Source.offline())
+				() -> new PackSession(storage(), LoaderServices.modpackLoader(), null, PackSession.Source.offline())
 						.restoreState(snapshot.seq(), restoredLive));
 	}
 
@@ -338,8 +339,7 @@ final class InstalledModpackController {
 	private void removeActive(InstalledPacks.Pack pack, boolean deactivation, Runnable released, Runnable removed) {
 		storageFlow(
 				released,
-				() -> new ModpackUpdater(
-						storage(), LoaderServices.modpackLoader(), null, ModpackUpdater.Source.offline())
+				() -> new PackSession(storage(), LoaderServices.modpackLoader(), null, PackSession.Source.offline())
 						.removeOrDeactivate(deactivation, pack.name(), released, removed));
 	}
 

@@ -145,7 +145,7 @@ public final class JoinSession {
 
 	public JoinSession(ClientStorage storage, ModpackLoaderService loader, JoinPrompts prompts) {
 		this(storage, loader, prompts, new ModpackSync(storage, loader)::fetchLive,
-				(target, connection, transport) -> new ModpackUpdater(
+				(target, connection, transport) -> new PackSession(
 						storage, loader, target, PackSession.Source.live(connection, transport)));
 	}
 

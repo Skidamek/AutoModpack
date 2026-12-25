@@ -33,6 +33,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.OwedFiles;
 import pl.skidam.automodpack_core.update.PackMirror;
+import pl.skidam.automodpack_core.update.PackVisit;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
@@ -262,10 +263,14 @@ public final class ModpackApply implements AutoCloseable {
 		return Optional.of(planUpdate(ExistingMods.NONE, view));
 	}
 
-	/** Plans the way back to a pack that was active before; its files are on this computer, so nothing is asked or shown. */
-	Prepared planReturn(boolean wasDetached) throws Exception {
-		if (wasDetached) detached = true;
-		return planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+	/**
+	 * Plans and approves the way back to what was active before a visit: the target, or no pack without one. Its files
+	 * are on this computer and it was active before, so nothing is asked or shown.
+	 */
+	Prepared planVisitEnd(PackVisit visit) throws Exception {
+		if (selectedTarget == null) return consent(planRemoval(RemovalKind.DEACTIVATION), Consent.APPROVE);
+		if (visit.previousDetached()) detached = true;
+		return consent(planUpdate(ExistingMods.NONE, AcquisitionView.SILENT), Consent.APPROVE);
 	}
 
 	/**
@@ -305,6 +310,18 @@ public final class ModpackApply implements AutoCloseable {
 				&& target.document().contentToken().equals(active.contentToken())
 				&& Objects.equals(applied, target.selection().intent())
 				&& Objects.equals(ClientPlatform.effective(applied), target.platform());
+	}
+
+	/** Whether the player lets this pack write jars no platform lists without asking again. */
+	boolean launchWritesUnverified() {
+		SelectedModpackTarget target = selectedTarget;
+		return target != null && LaunchApplyState.allowsUnverifiedLaunchWrites(storage, target.manifest().modpackId());
+	}
+
+	/** Whether the plan leaves local mods beside the pack that were not there when it last ran, so only the player can say. */
+	boolean leavesNewLocalMods(Prepared prepared) throws IOException {
+		return !StateHistory
+				.lastRanWith(storage, prepared.target.manifest().modpackId(), prepared.planned.unownedLocalMods());
 	}
 
 	Changelogs lastChangelogs() {
@@ -500,6 +517,10 @@ public final class ModpackApply implements AutoCloseable {
 		acquisition.close();
 		connection.close();
 		if (!closed.compareAndSet(false, true)) return;
+		saveCaches(storage);
+	}
+
+	static void saveCaches(ClientStorage storage) {
 		try {
 			storage.identity().checkpoint();
 		} catch (IOException e) {

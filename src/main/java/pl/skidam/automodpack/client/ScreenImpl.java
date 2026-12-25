@@ -29,7 +29,7 @@ import pl.skidam.automodpack.client.ui.screen.UpdatePreviewScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
 import pl.skidam.automodpack_core.screen.Changelogs;
-import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.PackSession;
 import pl.skidam.automodpack_core.client.SessionUpdateState;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -179,7 +179,7 @@ public class ScreenImpl implements ScreenService {
 
 	@Override
 	public Future<?> background(Runnable task) {
-		return ModpackUpdater.executor().submit(task);
+		return PackSession.executor().submit(task);
 	}
 
 	@Override

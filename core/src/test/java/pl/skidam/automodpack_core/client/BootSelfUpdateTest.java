@@ -36,6 +36,7 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -82,7 +83,8 @@ class BootSelfUpdateTest {
 		Path guardFile = storage.runtimeFile();
 		assertTrue(Files.exists(guardFile));
 
-		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+		BootRecovery.BootDecision decision = new BootRecovery(
+				storage, TestEnvironment.noopLoader(), PreloadProgress.NOOP).recover();
 
 		assertNotNull(storage.clientConfig().current());
 		assertTrue(storage.activeModpackId().isBlank());
@@ -104,7 +106,8 @@ class BootSelfUpdateTest {
 				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
 				.write(fields);
 
-		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+		BootRecovery.BootDecision decision = new BootRecovery(
+				storage, TestEnvironment.noopLoader(), PreloadProgress.NOOP).recover();
 
 		assertTrue(decision.trustedBootstrapApply());
 		assertEquals("abc1234", storage.pendingInstallId());
@@ -122,7 +125,8 @@ class BootSelfUpdateTest {
 				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
 				.write(fields);
 
-		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+		BootRecovery.BootDecision decision = new BootRecovery(
+				storage, TestEnvironment.noopLoader(), PreloadProgress.NOOP).recover();
 
 		assertFalse(decision.trustedBootstrapApply());
 		assertTrue(storage.pendingInstallId().isBlank());
@@ -162,7 +166,8 @@ class BootSelfUpdateTest {
 					UpdateTransaction.Phase.PREPARING);
 
 			storage.selections().remove(modpackId);
-			BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
+			BootRecovery.BootDecision decision = new BootRecovery(
+					storage, TestEnvironment.noopLoader(), PreloadProgress.NOOP).recover();
 
 			assertFalse(decision.bootAsIs());
 			assertFalse(Files.exists(storage.transactionFile()));

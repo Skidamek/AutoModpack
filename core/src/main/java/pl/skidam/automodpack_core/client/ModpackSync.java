@@ -283,7 +283,7 @@ public final class ModpackSync {
 		if (Environment.isPrelaunching()) RunningMods.booted(List.of());
 		if (bootAsIs) {
 			LOGGER.info("Booting the installed modpack without contacting the server");
-			loadLocalModpack(null);
+			loadLocalModpack();
 			return;
 		}
 
@@ -295,18 +295,18 @@ public final class ModpackSync {
 		String followId = followId();
 		Seeded route = resolveStoredRoute(followId, pendingInstall);
 		if (route == null) {
-			bootLocalOrSelfUpdate(null);
+			bootLocalOrSelfUpdate();
 			return;
 		}
 
 		if (!trustedBootstrapApply && !pendingInstall) {
 			if (!storage.clientConfig().current().updateSelectedModpackOnLaunch) {
-				bootLocalOrSelfUpdate(route);
+				bootLocalOrSelfUpdate();
 				return;
 			}
 			if (storage.isDetached(followId)) {
 				LOGGER.info("Selected modpack is detached; booting the local pack without server sync");
-				bootLocalOrSelfUpdate(route);
+				bootLocalOrSelfUpdate();
 				return;
 			}
 		}
@@ -360,32 +360,32 @@ public final class ModpackSync {
 				selectedTarget = resolve(fetched, null);
 			} catch (RuntimeException | IOException e) {
 				LOGGER.error("Failed to resolve the downloaded modpack catalogue and group selection", e);
-				loadLocalModpack(route);
+				loadLocalModpack();
 				return;
 			}
 			if (SelfUpdater.update(selectedTarget.flatTarget())) return;
-			try (ModpackUpdater updater = new ModpackUpdater(
+			try (LaunchApply launch = new LaunchApply(
 					storage, modpackLoader, selectedTarget,
-					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()))) {
-				updater.applyLaunch(trustedBootstrapApply, false, () -> verdict(selectedTarget).needsWork());
+					PackSession.Source.live(fetched.connection(), fetched.takeTransport()), preloadProgress)) {
+				launch.run(trustedBootstrapApply, false, () -> verdict(selectedTarget).needsWork());
 			}
 		}
 	}
 
-	private void bootLocalOrSelfUpdate(Seeded route) throws Exception {
+	private void bootLocalOrSelfUpdate() throws Exception {
 		boolean projectionActive = hasActiveProjection();
-		if (projectionActive) loadLocalModpack(route);
+		if (projectionActive) loadLocalModpack();
 		if (storage.activeModpackId().isBlank() || !projectionActive) SelfUpdater.update();
 	}
 
-	private void loadLocalModpack(Seeded route) throws Exception {
+	private void loadLocalModpack() throws Exception {
 		if (!hasActiveProjection()) return;
-		ModpackUpdater.Source source = route == null ? ModpackUpdater.Source.offline()
-				: ModpackUpdater.Source.live(route.connection(), null);
-		try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, null, source)) {
-			updater.loadModpack();
+		try {
+			new ProjectionLoader(storage, modpackLoader).loadModpack();
 		} catch (MissingGenerationContentException e) {
 			BootRecovery.forgetUnresolvableModpack(storage, e);
+		} finally {
+			ModpackApply.saveCaches(storage);
 		}
 	}
 
@@ -401,12 +401,13 @@ public final class ModpackSync {
 		try (fetched) {
 			SelectedModpackTarget target = resolve(fetched, null);
 			if (target == null) {
-				loadLocalModpack(route);
+				loadLocalModpack();
 				return;
 			}
-			try (ModpackUpdater updater = new ModpackUpdater(
-					storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null))) {
-				updater.applyLaunch(false, true, () -> verdict(target).needsWork());
+			try (LaunchApply launch = new LaunchApply(
+					storage, modpackLoader, target, PackSession.Source.live(route.connection(), null),
+					preloadProgress)) {
+				launch.run(false, true, () -> verdict(target).needsWork());
 			}
 		}
 	}

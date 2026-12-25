@@ -15,7 +15,7 @@ import net.minecraft.world.level.storage.LevelSummary;
 
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.screen.WorldModpackWarningScreen;
-import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.PackSwitches;
 import pl.skidam.automodpack_core.client.WorldModpackGuard;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -91,7 +91,7 @@ public final class WorldLoadGuard {
 
 	private static void switchPack(ClientStorage storage, WorldModpackGuard.SwitchTarget target, Runnable onBack) {
 		if (target == null) return;
-		ModpackUpdater.switchInstalledDetached(
+		PackSwitches.switchInstalledDetached(
 				storage, target.document(), target.selection(), target.modpackName(), onBack,
 				LoaderServices.modpackLoader());
 	}

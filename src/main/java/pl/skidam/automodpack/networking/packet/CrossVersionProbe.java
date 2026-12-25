@@ -23,8 +23,8 @@ import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.ConnectionStore;
 import pl.skidam.automodpack_core.client.JoinOutcome;
-import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.OriginApproval;
+import pl.skidam.automodpack_core.client.PackSession;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
@@ -70,7 +70,7 @@ public final class CrossVersionProbe {
 
 		String originKey = AddressHelpers.formatAddress(attempt.origin());
 		String screenText = disconnectScreen.getNarrationMessage().getString().toLowerCase(Locale.ROOT);
-		ModpackUpdater.executor().execute(() -> checkAndProbe(attempt, originKey, screenText, disconnectScreen));
+		PackSession.executor().execute(() -> checkAndProbe(attempt, originKey, screenText, disconnectScreen));
 	}
 
 	private static void checkAndProbe(
@@ -97,7 +97,7 @@ public final class CrossVersionProbe {
 		ScreenManager.clientThread(() -> {
 			if (ScreenImpl.currentScreen() != originalDisconnectScreen) return;
 			ScreenManager.waiting();
-			ModpackUpdater.executor().execute(() -> runProbe(attempt, originKey, originalDisconnectScreen));
+			PackSession.executor().execute(() -> runProbe(attempt, originKey, originalDisconnectScreen));
 		});
 	}
 
@@ -366,7 +366,7 @@ public final class CrossVersionProbe {
 
 	private static void inBackground(String messageKey, FailureCategory category, Work work) {
 		ScreenManager.waiting();
-		ModpackUpdater.executor().execute(() -> {
+		PackSession.executor().execute(() -> {
 			try {
 				work.run();
 			} catch (Exception e) {

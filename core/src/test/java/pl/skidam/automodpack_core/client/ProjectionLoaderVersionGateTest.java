@@ -52,7 +52,7 @@ class ProjectionLoaderVersionGateTest {
 	void anIncompatibleActivePackSkipsTheLoadAndPostsOneTranslatedNotice() throws Exception {
 		ClientStorage storage = storageWithActive("1.21.1", "fabric", "0.16.0");
 		AtomicInteger loads = new AtomicInteger();
-		ProjectionLoader loader = new ProjectionLoader(storage, () -> null, request -> loads.incrementAndGet());
+		ProjectionLoader loader = new ProjectionLoader(storage, request -> loads.incrementAndGet());
 
 		try (LogCapture logs = LogCapture.attach(ProjectionLoader.class, Level.INFO)) {
 			loader.loadModpack();
@@ -83,7 +83,7 @@ class ProjectionLoaderVersionGateTest {
 	@Test
 	void aCompatibleActivePackStillReachesTheLoadPath() throws Exception {
 		ClientStorage storage = storageWithActive("1.20.1", "FABRIC", "9.9.9");
-		ProjectionLoader loader = new ProjectionLoader(storage, () -> null, request -> {
+		ProjectionLoader loader = new ProjectionLoader(storage, request -> {
 			throw new AssertionError("the projection must not load while the game is not prelaunching");
 		});
 
@@ -99,7 +99,7 @@ class ProjectionLoaderVersionGateTest {
 	@Test
 	void anUpdateAppliedAtLaunchIsToldOnceByTheBootThatLoadsIt() throws Exception {
 		ClientStorage storage = storageWithActive("1.20.1", "fabric", "0.16.0");
-		ProjectionLoader loader = new ProjectionLoader(storage, () -> null, request -> {});
+		ProjectionLoader loader = new ProjectionLoader(storage, request -> {});
 
 		loader.loadSelectedActiveProjection();
 		assertTrue(SessionNotices.take().isEmpty(), "a boot that updated nothing says nothing");
@@ -124,7 +124,7 @@ class ProjectionLoaderVersionGateTest {
 		LaunchApplyState.recordNewGroups(storage, PACK, Set.of(group));
 		LaunchApplyState.recordNewGroups(storage, PACK, Set.of("removed-since"));
 		LaunchApplyState.recordUnseenApply(storage, PACK, Set.of(group));
-		new ProjectionLoader(storage, () -> null, request -> {}).loadSelectedActiveProjection();
+		new ProjectionLoader(storage, request -> {}).loadSelectedActiveProjection();
 
 		SessionNotices.Notice notice = SessionNotices.take().get(0);
 		assertEquals("automodpack.preload.updated.toast.newGroups", notice.message());
@@ -135,7 +135,7 @@ class ProjectionLoaderVersionGateTest {
 		assertEquals(Set.of("removed-since"), LaunchApplyState.newGroups(storage, PACK));
 
 		LaunchApplyState.recordUnseenApply(storage, PACK, Set.of());
-		new ProjectionLoader(storage, () -> null, request -> {}).loadSelectedActiveProjection();
+		new ProjectionLoader(storage, request -> {}).loadSelectedActiveProjection();
 		assertEquals("automodpack.preload.updated.toast.description", SessionNotices.take().get(0).message());
 	}
 
@@ -144,7 +144,7 @@ class ProjectionLoaderVersionGateTest {
 		ClientStorage storage = storageWithActive("1.21.1", "fabric", "0.16.0");
 		LaunchApplyState.recordUnseenApply(storage, PACK, Set.of());
 
-		new ProjectionLoader(storage, () -> null, request -> {}).loadSelectedActiveProjection();
+		new ProjectionLoader(storage, request -> {}).loadSelectedActiveProjection();
 
 		List<SessionNotices.Notice> notices = SessionNotices.take();
 		assertEquals(1, notices.size());

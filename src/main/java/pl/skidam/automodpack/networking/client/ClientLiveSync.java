@@ -30,7 +30,7 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.LiveSyncSession;
-import pl.skidam.automodpack_core.client.ModpackUpdater;
+import pl.skidam.automodpack_core.client.PackSession;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.storage.GameDirectory;
@@ -67,7 +67,7 @@ public final class ClientLiveSync {
 		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();
 		if (attempt == null || attempt.origin() == null) return;
 
-		ModpackUpdater.executor().execute(() -> {
+		PackSession.executor().execute(() -> {
 			try {
 				WireJsons.LiveSyncFields live = WireJsons.LiveSyncFields.fromJson(json);
 				if (live == null || live.connect == null || live.connect.route == null

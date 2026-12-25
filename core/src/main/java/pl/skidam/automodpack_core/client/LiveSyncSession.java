@@ -59,7 +59,7 @@ public final class LiveSyncSession {
 
 	public LiveSyncSession(ClientStorage storage, ModpackLoaderService loader) {
 		this(storage, loader, new ModpackSync(storage, loader)::fetchLive,
-				(target, connection, transport) -> new ModpackUpdater(
+				(target, connection, transport) -> new PackSession(
 						storage, loader, target, PackSession.Source.live(connection, transport)).applyInPlay());
 	}
 
