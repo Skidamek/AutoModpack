@@ -132,7 +132,7 @@ public final class PackVisits {
 
 	private static PackSession session(ClientStorage storage, ModpackLoaderService modpackLoader, PackVisit visit)
 			throws IOException {
-		return new PackSession(storage, modpackLoader, previousTarget(storage, visit), null, null, null, false);
+		return new PackSession(storage, modpackLoader, previousTarget(storage, visit), PackSession.Source.offline());
 	}
 
 	/** The version that was active before the visit, or null for none; one the player removed meanwhile reads as none. */

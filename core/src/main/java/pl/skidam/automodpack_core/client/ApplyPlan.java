@@ -50,17 +50,9 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdatePlanner;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
-import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, removal, and replan. */
 final class ApplyPlan {
-	/** The engine's acquisition seam. */
-	interface Acquisition {
-		void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception;
-
-		void awaitSourceLookup() throws InterruptedException;
-	}
-
 	/**
 	 * The built plan plus the observed state and ownership proofs the commit needs; {@code installed} is the review's
 	 * input. A plan that leaves the active pack has no {@code target}: {@code removed} is the selection it lets go of, and
@@ -84,41 +76,33 @@ final class ApplyPlan {
 	}
 
 	private final ClientStorage storage;
-	final ModpackLoaderService loader;
+	private final ModpackLoaderService loader;
 	private final String loaderType;
-	private final Acquisition acquisition;
 
-	ApplyPlan(ClientStorage storage, ModpackLoaderService loader, String loaderType, Acquisition acquisition) {
+	ApplyPlan(ClientStorage storage, ModpackLoaderService loader, String loaderType) {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.loader = Objects.requireNonNull(loader, "loader");
 		this.loaderType = Objects.requireNonNull(loaderType, "loaderType");
-		this.acquisition = acquisition;
 	}
 
-	PreparedPlan observe(
+	/**
+	 * Plans the move to {@code target} from what {@code observed} found on disk. {@code acquired} says every object the
+	 * target needs is in the store, so its jars can be read.
+	 */
+	PreparedPlan plan(
 			SelectedModpackTarget target,
 			ExistingMods localMods,
-			boolean acquire,
-			boolean playerFacing,
+			ClientGenerationDiff.Result observed,
+			boolean acquired,
 			BiPredicate<String, String> launcherVersionKnown) throws Exception {
-		FileCache cache = storage.identity().files;
-		ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(storage, target);
-		if (acquire) {
-			Objects.requireNonNull(acquisition, "acquisition").acquire(observed.objects(), cache, playerFacing);
-			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
-			if (playerFacing) acquisition.awaitSourceLookup();
-		} else if (playerFacing && acquisition != null) {
-			acquisition.awaitSourceLookup();
-		}
-		observed = ClientGenerationReconcile.reconcile(storage, observed);
-		if (acquire) {
-			observed = ClientGenerationMods.afterAcquisition(storage, observed, loader);
-			if (playerFacing) WorkStatus.phase(WorkStatus.Phase.PREPARING);
-		}
-		return planFrom(target, localMods, observed, launcherVersionKnown);
+		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
+		return planFrom(
+				target, localMods,
+				acquired ? ClientGenerationMods.afterAcquisition(storage, reconciled, loader) : reconciled,
+				launcherVersionKnown);
 	}
 
-	PreparedPlan planFrom(
+	private PreparedPlan planFrom(
 			SelectedModpackTarget target,
 			ExistingMods localMods,
 			ClientGenerationDiff.Result observed,
@@ -178,7 +162,7 @@ final class ApplyPlan {
 	 * marks the manual switches. A switch an earlier change still owes counts as made: this one is planned on top of the
 	 * versions it leads to, and whatever this one does not switch stays with it.
 	 */
-	UpdatePlan withSwitchConsequences(
+	private UpdatePlan withSwitchConsequences(
 			UpdatePlan plan,
 			LauncherVersionSwapper.Versions advertised,
 			LauncherVersionSwapper.Switch owed,
@@ -212,7 +196,7 @@ final class ApplyPlan {
 	 * Every game-directory path the plan names must hold a file or nothing, reached without a symbolic link, exactly as the
 	 * commit will require: anything else refuses the plan before a single byte moves.
 	 */
-	void requireFileSlots(UpdatePlan plan) throws IOException {
+	private void requireFileSlots(UpdatePlan plan) throws IOException {
 		FileTrees.Confinement confinement = storage.confinement(Root.GAME_DIR);
 		for (FileEdit file : plan.files()) {
 			if (file.root() != Root.GAME_DIR) continue;
@@ -225,11 +209,10 @@ final class ApplyPlan {
 		}
 	}
 
-	/** The switch/timeline prebuild: every planned destination's object must already be in CAS or a verified live source. */
-	void preparePlanObjects(
-			UpdatePlan plan,
-			ModpackContentFields targetManifest,
-			ClientMergeResolver.Resolution mergeResolution) throws IOException {
+	/** Refuses a plan whose objects are not all at hand; one that is only in a verified live file enters the store here. */
+	void requireObjects(PreparedPlan prepared) throws IOException {
+		UpdatePlan plan = prepared.plan();
+		ClientMergeResolver.Resolution mergeResolution = prepared.mergeResolution();
 		FileCache cache = storage.identity().files;
 		Map<String, ModpackContentItem> itemsByHash = null;
 		for (FileEdit operation : plan.files()) {
@@ -242,7 +225,7 @@ final class ApplyPlan {
 				continue;
 			}
 			if (itemsByHash == null) {
-				itemsByHash = targetManifest.list.stream()
+				itemsByHash = prepared.target().flatTarget().list.stream()
 						.collect(
 								Collectors.toMap(
 										item -> item.sha1.toLowerCase(Locale.ROOT), item -> item,
@@ -267,7 +250,9 @@ final class ApplyPlan {
 		PreparedPlan rebuilt;
 		try {
 			rebuilt = approved.target() == null ? prepareRemoval()
-					: observe(approved.target(), localMods, false, false, PrismMeta::isVersionResolvable);
+					: plan(
+							approved.target(), localMods, ClientGenerationDiff.plan(storage, approved.target()), false,
+							PrismMeta::isVersionResolvable);
 		} catch (IOException e) {
 			throw e;
 		} catch (Exception e) {

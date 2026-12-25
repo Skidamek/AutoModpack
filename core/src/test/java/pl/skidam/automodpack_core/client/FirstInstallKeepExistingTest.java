@@ -35,9 +35,8 @@ class FirstInstallKeepExistingTest {
 				"packbb1", Map.of("mods/b-managed.jar", "b-managed-mod", "config/b.toml", "b-config"),
 				"mods/b-managed.jar");
 
-		try (ModpackApply apply = new ModpackApply(b, client.storage, null, null, null, false, client.loader)) {
-			ModpackApply.Prepared prepared = apply
-					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.keep(), false, false);
+		try (ModpackApply apply = new ModpackApply(b, client.storage, PackSession.Source.offline(), client.loader)) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.keep(), AcquisitionView.SILENT);
 			assertEquals(
 					Set.of("mods/user.jar"), ExistingMods.scan(client.storage),
 					"the first-install review lists only the player's own mods, not pack A's managed files");

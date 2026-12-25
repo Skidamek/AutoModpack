@@ -65,12 +65,12 @@ class ReviewTest {
 	private World world(Map<String, String> files) throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory.resolve("world" + worlds++));
 		SelectedModpackTarget target = client.pack(PACK, files);
-		ModpackApply apply = new ModpackApply(target, client.storage, null, null, null, false, client.loader);
+		ModpackApply apply = new ModpackApply(target, client.storage, PackSession.Source.offline(), client.loader);
 		return new World(client, target, apply, new PackSession(apply));
 	}
 
 	private static ModpackApply.Prepared plan(World world) throws Exception {
-		return world.apply().planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, true, false);
+		return world.apply().planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 	}
 
 	@Test

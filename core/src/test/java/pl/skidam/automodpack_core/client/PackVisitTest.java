@@ -567,10 +567,10 @@ class PackVisitTest {
 	}
 
 	private SelectedModpackTarget install(SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = new ModpackApply(target, storage, null, null, null, false, client.loader)) {
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), client.loader)) {
 			apply.apply(
 					apply.consent(
-							apply.planUpdate(null, ExistingMods.NONE, false, false), ModpackApply.Consent.APPROVE));
+							apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT), ModpackApply.Consent.APPROVE));
 		}
 		return target;
 	}

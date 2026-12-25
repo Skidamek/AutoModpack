@@ -442,8 +442,9 @@ class PackHistoryRestoreTest {
 	private static Optional<ModpackApply.Prepared> planRollback(ClientScenario client, JournalEntry entry)
 			throws Exception {
 		SelectedModpackTarget target = GenerationHistory.load(client.storage, PACK).rollbackTarget(entry);
-		try (ModpackApply apply = new ModpackApply(target, client.storage, null, null, null, false, client.loader)) {
-			return apply.planRollback();
+		try (ModpackApply apply = new ModpackApply(
+				target, client.storage, PackSession.Source.offline(), client.loader)) {
+			return apply.planRollback(AcquisitionView.SILENT);
 		}
 	}
 

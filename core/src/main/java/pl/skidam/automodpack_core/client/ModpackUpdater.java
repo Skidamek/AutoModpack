@@ -19,8 +19,7 @@ public class ModpackUpdater extends PackSession {
 
 	public ModpackUpdater(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target,
 			Source source) {
-		super(storage, modpackLoader, target, source.connection(), source.transport(), source.storedModpackId(),
-				source.storedMayAskUser());
+		super(storage, modpackLoader, target, source);
 	}
 
 	public static void switchInstalled(
@@ -35,7 +34,9 @@ public class ModpackUpdater extends PackSession {
 				() -> SelectedModpackTarget
 						.prepare(record, expectedSelection, targetSelection, ClientPlatform.effective(targetSelection)),
 				storage, modpackLoader, new Source(null, null, record.manifest().modpackId(), true),
-				updater -> updater.select(updater.apply::planSwitch, modpackName, released, false), released);
+				updater -> updater
+						.select(() -> updater.apply.planSwitch(updater.screens()), modpackName, released, false),
+				released);
 	}
 
 	/**
@@ -80,7 +81,9 @@ public class ModpackUpdater extends PackSession {
 			ModpackLoaderService modpackLoader) {
 		background(
 				target, storage, modpackLoader, Source.offline(),
-				updater -> updater.select(updater.apply::planRollback, modpackName, released, true), released);
+				updater -> updater
+						.select(() -> updater.apply.planRollback(updater.screens()), modpackName, released, true),
+				released);
 	}
 
 	private interface TargetSource {

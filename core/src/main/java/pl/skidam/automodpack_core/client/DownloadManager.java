@@ -25,6 +25,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -93,6 +94,9 @@ public class DownloadManager implements DownloadView {
 	// Host-routed setup and promotion are local disk/hash work; a small fixed pool saturates it without spawning hundreds
 	// of OS threads on large config/asset waves.
 	private static final int HOST_WORKERS = Math.max(4, Math.min(Runtime.getRuntime().availableProcessors() * 2, 16));
+
+	/** Twice the network timeout: a request that hears nothing gives up within one, and what it does next is local. */
+	private static final Duration WORKER_EXIT_TIMEOUT = NetworkTimings.NETWORK_TIMEOUT.multipliedBy(2);
 
 	private final ExecutorService downloadExecutor;
 	private final ExecutorService hostExecutor;
@@ -850,6 +854,24 @@ public class DownloadManager implements DownloadView {
 		batch.close();
 		downloadExecutor.shutdown();
 		hostExecutor.shutdown();
+	}
+
+	/**
+	 * Waits until no worker of a finished or cancelled run is left, so none can still write a slice or hold a file open. A
+	 * worker is never interrupted; one whose request ignored the cancel ends with its own network timeout.
+	 */
+	void awaitWorkers() {
+		long deadline = System.nanoTime() + WORKER_EXIT_TIMEOUT.toNanos();
+		try {
+			for (ExecutorService pool : List.of(downloadExecutor, hostExecutor)) {
+				if (!pool.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+					LOGGER.warn("A stopped download still has running workers");
+					return;
+				}
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	public void cancelAllAndShutdown() {

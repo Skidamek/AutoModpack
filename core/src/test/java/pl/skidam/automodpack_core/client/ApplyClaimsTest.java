@@ -56,7 +56,7 @@ class ApplyClaimsTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget installed = client.apply(client.pack(PACK, Map.of(FILE, "v1")));
 		try (ModpackApply apply = open(client, null)) {
-			ModpackApply.Prepared plan = apply.planRemoval(ModpackApply.RemovalKind.REMOVAL, "test");
+			ModpackApply.Prepared plan = apply.planRemoval(ModpackApply.RemovalKind.REMOVAL);
 			client.write(FILE, "changed after the review");
 			FileTrees.delete(client.storage.historyPackDirectory(PACK));
 			FileTrees.delete(client.storage.objectsDirectory());
@@ -75,14 +75,14 @@ class ApplyClaimsTest {
 				.rollbackTarget(new PackMirror(client.storage).journalEntries(PACK).get(0));
 
 		try (ModpackApply apply = open(client, back)) {
-			ModpackApply.Prepared plan = apply.planRollback().orElseThrow();
+			ModpackApply.Prepared plan = apply.planRollback(AcquisitionView.SILENT).orElseThrow();
 			client.delete(FILE);
 			Files.createDirectories(client.storage.gamePath(FILE));
 			assertThrows(IOException.class, () -> apply.apply(plan));
 			assertFalse(client.storage.isDetached(PACK), "a rollback that was refused leaves the pack syncing");
 			Files.delete(client.storage.gamePath(FILE));
 			client.write(FILE, "v2");
-			apply.apply(apply.planRollback().orElseThrow());
+			apply.apply(apply.planRollback(AcquisitionView.SILENT).orElseThrow());
 		}
 		assertEquals("v1", client.read(FILE));
 		assertTrue(client.storage.isDetached(PACK));
@@ -96,7 +96,7 @@ class ApplyClaimsTest {
 		SelectionIntent saved = new SelectionIntent(Set.of(), Set.of("later"));
 		client.storage.selections().put(PACK, saved);
 		try (ModpackApply apply = open(client, null)) {
-			apply.apply(apply.planRemoval(ModpackApply.RemovalKind.DEACTIVATION, "test"));
+			apply.apply(apply.planRemoval(ModpackApply.RemovalKind.DEACTIVATION));
 		}
 		assertNull(client.storage.activePointer());
 		assertEquals(Optional.of(saved), client.storage.selections().get(PACK));
@@ -145,6 +145,6 @@ class ApplyClaimsTest {
 	}
 
 	private static ModpackApply open(ClientScenario client, SelectedModpackTarget target) {
-		return new ModpackApply(target, client.storage, null, null, null, false, client.loader);
+		return new ModpackApply(target, client.storage, PackSession.Source.offline(), client.loader);
 	}
 }

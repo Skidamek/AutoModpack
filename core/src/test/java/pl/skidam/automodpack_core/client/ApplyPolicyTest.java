@@ -103,8 +103,9 @@ class ApplyPolicyTest {
 	}
 
 	private static void install(World world, SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+		try (ModpackApply apply = new ModpackApply(
+				target, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 	}
@@ -203,8 +204,8 @@ class ApplyPolicyTest {
 		SelectedModpackTarget installed = installAndReturn(world, files(CONFIG, "base"));
 		if (row.scenario() == SwitchScenario.REMOVAL) {
 			try (ModpackApply apply = new ModpackApply(
-					installed, world.storage(), null, null, null, false, world.loader())) {
-				ModpackApply.Prepared prepared = apply.planRemoval(ModpackApply.RemovalKind.REMOVAL, "test");
+					installed, world.storage(), PackSession.Source.offline(), world.loader())) {
+				ModpackApply.Prepared prepared = apply.planRemoval(ModpackApply.RemovalKind.REMOVAL);
 				try (ModpackUpdater updater = new ModpackUpdater(
 						world.storage(), world.loader(), installed, ModpackUpdater.Source.offline())) {
 					assertEquals(row.expected(), updater.switchNeedsPreview(prepared), row.name());

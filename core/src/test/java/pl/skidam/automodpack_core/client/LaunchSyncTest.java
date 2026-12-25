@@ -139,8 +139,9 @@ class LaunchSyncTest {
 	}
 
 	private static SelectedModpackTarget install(World world, SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+		try (ModpackApply apply = new ModpackApply(
+				target, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;
@@ -293,13 +294,28 @@ class LaunchSyncTest {
 		}
 	}
 
+	/** The preview shows the download size, and nothing is downloaded while it is planned. */
+	@Test
+	void aPreviewSaysWhatTheUpdateStillHasToDownload() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, null, files(CONFIG, "v1"), "1.20.1");
+		world.client().apply(installed);
+		SelectedModpackTarget next = target(world, installed, files(CONFIG, "v2 is longer"), "1.20.1");
+		Files.delete(world.storage().objectFile(next.flatTarget().list.iterator().next().sha1));
+		try (ModpackApply apply = new ModpackApply(
+				next, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			assertEquals("v2 is longer".length(), apply.preview(preview).uncachedAcquisitionBytes());
+		}
+	}
+
 	@Test
 	void launchConsentIsWrittenOnlyByTheCommit() throws Exception {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
-		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
-			ModpackApply.Prepared prepared = apply
-					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
+		try (ModpackApply apply = new ModpackApply(
+				target, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, true));
 			assertFalse(
 					LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK),
@@ -315,9 +331,9 @@ class LaunchSyncTest {
 	void trustLapsesNinetyDaysAfterTheLastUpdateUntilTheNextCommitRenewsIt() throws Exception {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
-		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
-			ModpackApply.Prepared prepared = apply
-					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
+		try (ModpackApply apply = new ModpackApply(
+				target, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			long before = System.currentTimeMillis();
 			apply.apply(apply.consent(prepared, new ModpackApply.Consent(false, true)));
 			long until = ConnectionStore.read(world.storage(), PACK).trustedUntilMillis;
@@ -347,9 +363,8 @@ class LaunchSyncTest {
 		World world = world();
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
 		try (ModpackApply apply = new ModpackApply(
-				installed, world.storage(), null, null, null, false, world.loader())) {
-			ModpackApply.Prepared prepared = apply
-					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
+				installed, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, new ModpackApply.Consent(false, true)));
 		}
 		ConnectionStore
@@ -417,8 +432,9 @@ class LaunchSyncTest {
 		SelectedModpackTarget next = withOptionalGroup(
 				world, install(world, target(world, null, files(CONFIG, "base"), "1.20.1")));
 
-		try (ModpackApply apply = new ModpackApply(next, world.storage(), null, null, null, false, world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+		try (ModpackApply apply = new ModpackApply(
+				next, world.storage(), PackSession.Source.offline(), world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			assertEquals(Set.of("extras"), apply.preview(prepared).groupConsequences().newGroups());
 		}
 	}
@@ -818,7 +834,8 @@ class LaunchSyncTest {
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
 			assertFalse(
-					updater.select(updater.apply::planSwitch, "Flow", () -> released[0] = true, false),
+					updater.select(
+							() -> updater.apply.planSwitch(updater.screens()), "Flow", () -> released[0] = true, false),
 					"the stored launch consent skips the unverified preview");
 		}
 
@@ -840,7 +857,7 @@ class LaunchSyncTest {
 
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), next, ModpackUpdater.Source.offline())) {
-			PackSession.Review review = updater.review(updater.apply.planSwitch().orElseThrow());
+			PackSession.Review review = updater.review(updater.apply.planSwitch(updater.screens()).orElseThrow());
 
 			assertThrows(
 					IllegalStateException.class, () -> updater.applySwitch(review, false, () -> releases[0]++),
@@ -1330,8 +1347,8 @@ class LaunchSyncTest {
 			throws Exception {
 		SelectedModpackTarget target = target(storage, null, content, 0, mods);
 		try (ModpackApply apply = new ModpackApply(
-				target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+				target, storage, PackSession.Source.offline(), TestEnvironment.noopLoader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;
@@ -1340,8 +1357,8 @@ class LaunchSyncTest {
 	private static SelectedModpackTarget installTarget(ClientStorage storage, String content) throws Exception {
 		SelectedModpackTarget target = target(storage, null, content, 0);
 		try (ModpackApply apply = new ModpackApply(
-				target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+				target, storage, PackSession.Source.offline(), TestEnvironment.noopLoader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;
@@ -1496,11 +1513,12 @@ class LaunchSyncTest {
 		var missing = new ClientGenerationDiff.ObjectCensus(
 				Set.of(sha1), Set.of(), Set.of(sha1), Map.of(), Map.of(sha1, item), List.of(item));
 		try (ModpackApply apply = new ModpackApply(
-				target, world.storage(), connection(), new OfflineTransport(), null, false, world.loader())) {
+				target, world.storage(), PackSession.Source.live(connection(), new OfflineTransport()),
+				world.loader())) {
 			assertThrows(
 					InterruptedException.class,
-					() -> apply.acquire(missing, world.storage().identity().files, false, new AtomicBoolean(true)));
-			assertFalse(apply.sourceAvailability().cancelled());
+					() -> apply.acquisition.acquire(missing, AcquisitionView.SILENT, new AtomicBoolean(true)));
+			assertFalse(apply.sources.availability().cancelled());
 		}
 	}
 
