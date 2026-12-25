@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -110,6 +111,113 @@ class ZipDeltaTest {
 
 		assertTrue(rebuild.reused > 0);
 		assertArrayEquals(target, rebuild.output);
+	}
+
+	@Test
+	void theOldDirectorySizesTheOneRequestThatCarriesALargeNewDirectory() throws Exception {
+		Random random = new Random(17);
+		Map<String, byte[]> files = new LinkedHashMap<>();
+		for (int i = 0; i < 6000; i++) {
+			byte[] asset = new byte[512];
+			random.nextBytes(asset);
+			files.put("assets/minecraft/textures/block/generated/" + i + ".png", asset);
+		}
+		Map<String, byte[]> bumped = new LinkedHashMap<>(files);
+		bumped.put("assets/minecraft/textures/block/generated/0.png", new byte[]{1});
+		byte[] target = archive(bumped, false, null);
+		assertTrue(target.length - directoryOffset(target) > 512 * 1024, "past any small fixed tail");
+
+		Rebuild rebuild = rebuild(archive(files, false, null), target);
+
+		assertArrayEquals(target, rebuild.output);
+		assertEquals(2, rebuild.requests.size(), "one tail request, then the one changed entry");
+		assertTrue(rebuild.requests.get(0)[0] <= directoryOffset(target));
+	}
+
+	@Test
+	void aDirectoryThatOutgrewTheOldOneIsFetchedInASecondTailRequest() throws Exception {
+		Random random = new Random(23);
+		Map<String, byte[]> files = new LinkedHashMap<>();
+		for (int i = 0; i < 40; i++) {
+			byte[] asset = new byte[64 * 1024];
+			random.nextBytes(asset);
+			files.put("assets/" + i + ".ogg", asset);
+		}
+		Map<String, byte[]> bumped = new LinkedHashMap<>(files);
+		for (int i = 0; i < 2000; i++) bumped.put("data/" + i + ".json", new byte[]{(byte) i, (byte) (i >> 8)});
+		byte[] target = archive(bumped, false, null);
+
+		Rebuild rebuild = rebuild(archive(files, false, null), target);
+
+		assertTrue(rebuild.reused > target.length / 2);
+		assertArrayEquals(target, rebuild.output);
+		assertTrue(rebuild.requests.get(0)[0] > directoryOffset(target), "the first request missed the grown part");
+		assertEquals(directoryOffset(target), rebuild.requests.get(1)[0], "the second request starts at the directory");
+		assertEquals(rebuild.requests.get(0)[0], rebuild.requests.get(1)[1], "and fetches no byte twice");
+	}
+
+	@Test
+	void aFarLargerOldDirectoryNeverAsksForMoreThanAThirdOfTheTarget() {
+		assertEquals(1_000_000, ZipDelta.tailProbe(50_000_000, 3_000_000));
+		assertEquals(80_000 + 10_000 + ZipDelta.TAIL_HEADROOM_BYTES, ZipDelta.tailProbe(80_000, 3_000_000));
+		assertEquals(
+				4_600_000 + ZipDelta.MAX_TAIL_GROWTH_BYTES + ZipDelta.TAIL_HEADROOM_BYTES,
+				ZipDelta.tailProbe(4_600_000, 140_000_000), "cobblemon's directory");
+	}
+
+	@Test
+	void anOldFileThatIsNoArchiveSendsNoRequest() throws Exception {
+		Path base = directory.resolve("not-an-archive.jar");
+		Files.write(base, new byte[2 * 1024 * 1024]);
+		assertThrows(
+				IOException.class,
+				() -> ZipDelta.build(base, directory.resolve("never-built"), 2 * 1024 * 1024, "", ranges -> {
+					throw new AssertionError("nothing can be reused, so nothing may be fetched for it");
+				}));
+	}
+
+	@Test
+	void onlyAPayloadCopiedWithoutItsHeaderAsksWhereItStarts() throws Exception {
+		Map<String, byte[]> files = randomFiles(new Random(29), 50);
+		Map<String, byte[]> renamed = new LinkedHashMap<>();
+		files.forEach((name, content) -> {
+			// The fixture picks the method by name, so a rename that keeps the payload keeps that pick.
+			String moved = "moved/" + name;
+			while (stored(moved) != stored(name)) moved += "_";
+			renamed.put(renamed.size() < 3 ? moved : name, content);
+		});
+
+		assertEquals(0, payloadStartsAsked(archive(files, false, null), archive(files, false, "rebuilt")));
+		assertEquals(3, payloadStartsAsked(archive(files, false, null), archive(renamed, false, null)));
+	}
+
+	/** How many old local headers planning {@code target} from {@code base} reads. */
+	private int payloadStartsAsked(byte[] base, byte[] target) throws IOException {
+		List<ZipDirectory.Entry> old = entries(base);
+		List<ZipDirectory.Entry> entries = entries(target);
+		AtomicInteger asked = new AtomicInteger();
+		long offset = directoryOffset(target);
+		ZipDeltaPlan.plan(entries, offset, offset, ZipDelta.baseData(old, directoryOffset(base), entries), entry -> {
+			asked.incrementAndGet();
+			return entry.localOffset() + ZipDirectory.LOCAL_HEADER_BYTES + entry.name().length;
+		});
+		return asked.get();
+	}
+
+	private List<ZipDirectory.Entry> entries(byte[] archive) throws IOException {
+		try (FileChannel channel = FileChannel.open(written(archive), StandardOpenOption.READ)) {
+			return ZipDirectory.entries(channel, ZipDirectory.locate(channel, archive.length, 0));
+		}
+	}
+
+	private long directoryOffset(byte[] archive) throws IOException {
+		try (FileChannel channel = FileChannel.open(written(archive), StandardOpenOption.READ)) {
+			return ZipDirectory.locate(channel, archive.length, 0).offset();
+		}
+	}
+
+	private Path written(byte[] archive) throws IOException {
+		return Files.write(directory.resolve("archive-" + System.nanoTime()), archive);
 	}
 
 	@Test
@@ -323,6 +431,10 @@ class ZipDeltaTest {
 		return out.toByteArray();
 	}
 
+	private static boolean stored(String name) {
+		return Math.floorMod(name.hashCode(), 5) == 0;
+	}
+
 	/** About a fifth of the files STORED (no data descriptor), chosen by name as a real build does, the rest DEFLATED with ZipOutputStream's signed descriptor. */
 	private static byte[] archive(Map<String, byte[]> files, boolean timestamps, String comment) throws IOException {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -332,7 +444,7 @@ class ZipDeltaTest {
 				ZipEntry entry = new ZipEntry(file.getKey());
 				entry.setTime(1_700_000_000_000L);
 				if (timestamps) entry.setLastModifiedTime(FileTime.fromMillis(1_700_000_000_000L));
-				if (Math.floorMod(file.getKey().hashCode(), 5) == 0) {
+				if (stored(file.getKey())) {
 					CRC32 crc = new CRC32();
 					crc.update(file.getValue());
 					entry.setMethod(ZipEntry.STORED);

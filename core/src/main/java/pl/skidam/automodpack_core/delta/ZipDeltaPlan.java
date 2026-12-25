@@ -29,20 +29,23 @@ final class ZipDeltaPlan {
 		}
 	}
 
-	/** One reusable entry in the old archive: both its payload start and its exact local header+payload+descriptor span. */
-	record BaseEntry(
-			long dataOffset,
-			long localOffset,
-			long localSpan,
-			int versionNeeded,
-			int flags,
-			int time,
-			int date,
-			byte[] name) {
+	/** One reusable entry in the old archive and its exact local header+payload+descriptor span. */
+	record BaseEntry(ZipDirectory.Entry entry, long localSpan) {
 		boolean matchesExactLocal(ZipDirectory.Entry target, long targetSpan) {
-			return localSpan == targetSpan && versionNeeded == target.versionNeeded() && flags == target.flags()
-					&& time == target.time() && date == target.date() && Arrays.equals(name, target.name());
+			return localSpan == targetSpan && entry.versionNeeded() == target.versionNeeded()
+					&& entry.flags() == target.flags() && entry.time() == target.time() && entry.date() == target.date()
+					&& Arrays.equals(entry.name(), target.name());
 		}
+	}
+
+	/**
+	 * Where an old entry's payload starts, which only its local header on disk knows. Asked only for payloads copied
+	 * without that header. Receipt: cobblemon reuses 45_692 entries, and reading every header held its range wave back
+	 * about 550 ms on a cold HDD.
+	 */
+	@FunctionalInterface
+	interface PayloadStart {
+		long of(ZipDirectory.Entry entry) throws IOException;
 	}
 
 	/** {@code length} bytes copied from the old archive's {@code baseOffset} to the target's {@code targetOffset}. */
@@ -71,14 +74,15 @@ final class ZipDeltaPlan {
 
 	/**
 	 * Plans the bytes {@code [0, knownFrom)} of the target archive whose entries end at {@code directoryOffset}.
-	 * {@code baseData} maps a payload to where the old archive holds its compressed bytes. Entries out of order or
-	 * overlapping throw: such an archive is refused, never guessed.
+	 * {@code baseData} maps a payload to the old archive's entry holding the same compressed bytes. Entries out of order
+	 * or overlapping throw: such an archive is refused, never guessed.
 	 */
 	static ZipDeltaPlan plan(
 			List<ZipDirectory.Entry> target,
 			long directoryOffset,
 			long knownFrom,
-			Map<Payload, BaseEntry> baseData) throws IOException {
+			Map<Payload, BaseEntry> baseData,
+			PayloadStart payloadStart) throws IOException {
 		List<ZipDirectory.Entry> entries = new ArrayList<>(target);
 		entries.sort(Comparator.comparingLong(ZipDirectory.Entry::localOffset));
 		List<Literal> literals = new ArrayList<>();
@@ -96,18 +100,18 @@ final class ZipDeltaPlan {
 			if (base != null && base.matchesExactLocal(entry, span)) {
 				// Exact local block reuse: preserves tool-specific LFH extra fields (e.g. 0x5455 / 0xCAFE) and data
 				// descriptors byte for byte without synthesizing headers.
-				copies.add(new Copy(start, base.localOffset(), span));
+				copies.add(new Copy(start, base.entry().localOffset(), span));
 			} else {
 				int descriptor = descriptorBytes(entry, span);
 				if (base == null || descriptor < 0) {
 					fetches.add(new long[]{start, next});
 				} else {
 					byte[] header = localHeader(entry);
-					long payloadStart = start + header.length;
+					long payloadAt = start + header.length;
 					literals.add(new Literal(start, header));
-					copies.add(new Copy(payloadStart, base.dataOffset(), entry.compressedSize()));
+					copies.add(new Copy(payloadAt, payloadStart.of(base.entry()), entry.compressedSize()));
 					if (descriptor > 0) {
-						literals.add(new Literal(payloadStart + entry.compressedSize(), descriptor(entry, descriptor)));
+						literals.add(new Literal(payloadAt + entry.compressedSize(), descriptor(entry, descriptor)));
 					}
 				}
 			}

@@ -40,9 +40,12 @@ public final class ZipDelta {
 
 	/** Below this a whole download is one round trip of a few hundred kilobytes; the delta pays at least two round trips. */
 	public static final long MIN_BYTES = 1024 * 1024;
-	// Receipt: the central directory of 10 of 13 sampled Modrinth jars fits in 256 KiB, so one tail request usually
-	// carries all of it; an eighth of the object bounds what a refused attempt wastes on a small jar.
-	static final long TAIL_PROBE_BYTES = 256 * 1024;
+	// Receipt (430 live Modrinth updates, 2026-12-25): the target's directory outgrew the old one plus this headroom, an
+	// eighth of it up to 64 KiB and 16 KiB more, in 12 updates, each costing one more round trip. A fixed 256 KiB tail
+	// missed 102 and fetched twice the spare bytes. The largest directory of 207 jars was 28% of its archive, so a third
+	// bounds what an old archive with a far larger directory can waste.
+	static final long TAIL_HEADROOM_BYTES = 16 * 1024;
+	static final long MAX_TAIL_GROWTH_BYTES = 64 * 1024;
 	// A rebuild pulling 70% of the object saves too little to pay its extra round trips; past it the plan is refused
 	// before any body range is sent.
 	static final double MAX_WIRE_FRACTION = 0.7;
@@ -87,18 +90,24 @@ public final class ZipDelta {
 	public static long build(Path base, Path output, long size, String sha1, RangeFetcher fetcher)
 			throws IOException, InterruptedException {
 		Files.deleteIfExists(output);
-		long knownFrom = size - Math.min(TAIL_PROBE_BYTES, size / 8);
-		fetcher.fetch(List.of(new long[]{knownFrom, size}));
+		long knownFrom;
 		ZipDeltaPlan plan;
-		try (FileChannel rebuilt = FileChannel.open(output, StandardOpenOption.READ);
-				FileChannel old = FileChannel.open(base, StandardOpenOption.READ)) {
-			ZipDirectory.Location location = ZipDirectory.locate(rebuilt, size, knownFrom);
-			if (location.offset() < knownFrom) {
-				fetcher.fetch(List.of(new long[]{location.offset(), knownFrom}));
-				knownFrom = location.offset();
+		try (FileChannel old = FileChannel.open(base, StandardOpenOption.READ)) {
+			ZipDirectory.Location oldLocation = ZipDirectory.locate(old, old.size(), 0);
+			List<ZipDirectory.Entry> oldEntries = ZipDirectory.entries(old, oldLocation);
+			knownFrom = size - tailProbe(old.size() - oldLocation.offset(), size);
+			fetcher.fetch(List.of(new long[]{knownFrom, size}));
+			try (FileChannel rebuilt = FileChannel.open(output, StandardOpenOption.READ)) {
+				ZipDirectory.Location location = ZipDirectory.locate(rebuilt, size, knownFrom);
+				if (location.offset() < knownFrom) {
+					fetcher.fetch(List.of(new long[]{location.offset(), knownFrom}));
+					knownFrom = location.offset();
+				}
+				List<ZipDirectory.Entry> entries = ZipDirectory.entries(rebuilt, location);
+				plan = ZipDeltaPlan.plan(
+						entries, location.offset(), knownFrom, baseData(oldEntries, oldLocation.offset(), entries),
+						entry -> ZipDirectory.dataOffset(old, entry));
 			}
-			List<ZipDirectory.Entry> entries = ZipDirectory.entries(rebuilt, location);
-			plan = ZipDeltaPlan.plan(entries, location.offset(), knownFrom, baseData(old, entries));
 		}
 		long wire = plan.wireBytes(size, knownFrom);
 		Path label = output.getParent() != null ? output.getParent().getFileName() : output.getFileName();
@@ -135,30 +144,28 @@ public final class ZipDelta {
 		return size - wire;
 	}
 
-	/** Where the old archive holds each payload the target names, read from its real local headers. */
-	private static Map<ZipDeltaPlan.Payload, ZipDeltaPlan.BaseEntry> baseData(
-			FileChannel old,
-			List<ZipDirectory.Entry> target) throws IOException {
+	/** How much of the target's end to ask for first: the old archive's directory and end records, plus room to grow. */
+	static long tailProbe(long oldTailBytes, long size) {
+		long growth = Math.min(oldTailBytes / 8, MAX_TAIL_GROWTH_BYTES);
+		return Math.min(oldTailBytes + growth + TAIL_HEADROOM_BYTES, size / 3);
+	}
+
+	/** The old archive's entry behind each payload the target names; {@code oldDirectoryOffset} ends the last one. */
+	static Map<ZipDeltaPlan.Payload, ZipDeltaPlan.BaseEntry> baseData(
+			List<ZipDirectory.Entry> oldEntries,
+			long oldDirectoryOffset,
+			List<ZipDirectory.Entry> target) {
 		Set<ZipDeltaPlan.Payload> wanted = new HashSet<>();
 		for (ZipDirectory.Entry entry : target) wanted.add(ZipDeltaPlan.Payload.of(entry));
 		Map<ZipDeltaPlan.Payload, ZipDeltaPlan.BaseEntry> data = new HashMap<>();
-		long oldSize = old.size();
-		ZipDirectory.Location oldLocation = ZipDirectory.locate(old, oldSize, 0);
-		List<ZipDirectory.Entry> oldEntries = new ArrayList<>(ZipDirectory.entries(old, oldLocation));
-		oldEntries.sort(Comparator.comparingLong(ZipDirectory.Entry::localOffset));
-		for (int i = 0; i < oldEntries.size(); i++) {
-			ZipDirectory.Entry entry = oldEntries.get(i);
+		List<ZipDirectory.Entry> ordered = new ArrayList<>(oldEntries);
+		ordered.sort(Comparator.comparingLong(ZipDirectory.Entry::localOffset));
+		for (int i = 0; i < ordered.size(); i++) {
+			ZipDirectory.Entry entry = ordered.get(i);
 			ZipDeltaPlan.Payload payload = ZipDeltaPlan.Payload.of(entry);
 			if (!wanted.contains(payload) || data.containsKey(payload)) continue;
-			long start = ZipDirectory.dataOffset(old, entry);
-			if (start + entry.compressedSize() > oldSize) throw new IOException("Old archive entry past its end");
-			long next = i + 1 < oldEntries.size() ? oldEntries.get(i + 1).localOffset() : oldLocation.offset();
-			long localSpan = next >= entry.localOffset() ? next - entry.localOffset() : -1;
-			data.put(
-					payload,
-					new ZipDeltaPlan.BaseEntry(
-							start, entry.localOffset(), localSpan, entry.versionNeeded(), entry.flags(), entry.time(),
-							entry.date(), entry.name()));
+			long next = i + 1 < ordered.size() ? ordered.get(i + 1).localOffset() : oldDirectoryOffset;
+			data.put(payload, new ZipDeltaPlan.BaseEntry(entry, next - entry.localOffset()));
 		}
 		return data;
 	}
