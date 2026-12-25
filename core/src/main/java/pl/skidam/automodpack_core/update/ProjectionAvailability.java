@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
@@ -34,6 +33,8 @@ public final class ProjectionAvailability {
 
 	/** Why a load may not happen, with the failure behind it when there is one. */
 	public record Refusal(String reason, IOException cause) {
+		private static final Refusal NONE = new Refusal(null, null);
+
 		public boolean none() {
 			return reason == null;
 		}
@@ -80,13 +81,8 @@ public final class ProjectionAvailability {
 			ModpackJsons.CompleteModpackContentFields manifest,
 			String runningMcVersion,
 			String runningLoader) {
-		if (manifest == null) return true;
-		boolean mcBlank = blank(manifest.mcVersion);
-		boolean loaderBlank = blank(manifest.loader);
-		if (mcBlank && loaderBlank) return true;
-		if (!mcBlank && differs(manifest.mcVersion, runningMcVersion)) return false;
-		if (!loaderBlank && differsIgnoringCase(manifest.loader, runningLoader)) return false;
-		return true;
+		return manifest == null
+				|| allows(manifest.mcVersion, runningMcVersion) && allows(manifest.loader, runningLoader);
 	}
 
 	/** What the gate decided this process, or null when no directory-scanning loader asked. */
@@ -116,7 +112,7 @@ public final class ProjectionAvailability {
 		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) {
 			return new Refusal("the client active projection is missing", null);
 		}
-		return new Refusal(null, null);
+		return Refusal.NONE;
 	}
 
 	public static Refusal loadRefusal(ClientStorage storage) throws IOException {
@@ -128,9 +124,9 @@ public final class ProjectionAvailability {
 	/** What the scan-time gate withheld from a load through the loader API, or none. */
 	public static Refusal loaderApiWithholding(Path gameDirectory) {
 		ProjectionAvailability availability = of(gameDirectory);
-		if (availability.versionGated) return new Refusal(null, null);
+		if (availability.versionGated) return Refusal.NONE;
 		Scan current = availability.scan;
-		if (current == null) return new Refusal(null, null);
+		if (current == null) return Refusal.NONE;
 		if (current.failure() != null) {
 			return new Refusal(
 					"the scan-time projection gate could not read the client projection, so directory-scanning loaders did not receive it",
@@ -141,7 +137,7 @@ public final class ProjectionAvailability {
 					"directory-scanning loaders were refused the projection at scan time and this boot did not relaunch into it",
 					null);
 		}
-		return new Refusal(null, null);
+		return Refusal.NONE;
 	}
 
 	/**
@@ -202,18 +198,17 @@ public final class ProjectionAvailability {
 	}
 
 	private Path expose(String runningMcVersion, String runningLoader) {
+		versionGated = false;
+		scan = new Scan(null, false, null);
 		Path activeDirectory = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();
 		Path activeModsDirectory = activeDirectory.resolve(ModpackPathPolicy.MODS_ROOT);
-		versionGated = false;
 		if (UpdateCommit.transactionPending(gameDirectory)) {
 			LOGGER.warn(
 					"An update transaction is still pending; not exposing the half-converged projection to directory-scanning loaders");
-			scan = new Scan(null, false, null);
 			return null;
 		}
 		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS)
 				|| !Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
-			scan = new Scan(null, false, null);
 			return null;
 		}
 		ClientStorageJsons.ClientGenerationStateFields state;
@@ -228,46 +223,29 @@ public final class ProjectionAvailability {
 			scan = new Scan(null, false, e);
 			return null;
 		}
-		if (state == null) {
-			scan = new Scan(null, false, null);
-			return null;
-		}
+		if (state == null) return null;
 		if ((runningMcVersion != null || runningLoader != null)
 				&& !isVersionCompatible(state.manifest, runningMcVersion, runningLoader)) {
 			versionGated = true;
 			LOGGER.warn(
 					"Active modpack {} requires {} ({}); running {} ({}) - skipping modpack load for this boot",
 					state.modpackId, state.manifest.mcVersion, state.manifest.loader, runningMcVersion, runningLoader);
-			scan = new Scan(null, false, null);
 			return null;
 		}
 		scan = new Scan(identity(state), true, null);
 		return activeModsDirectory;
 	}
 
-	private static boolean blank(String value) {
-		return value == null || value.isBlank();
-	}
-
-	private static boolean differs(String required, String running) {
-		return running == null || !required.trim().equals(running.trim());
-	}
-
-	private static boolean differsIgnoringCase(String required, String running) {
-		return running == null
-				|| !required.trim().toLowerCase(Locale.ROOT).equals(running.trim().toLowerCase(Locale.ROOT));
+	private static boolean allows(String required, String running) {
+		return required == null || required.isBlank()
+				|| running != null && required.trim().equalsIgnoreCase(running.trim());
 	}
 
 	public static boolean isVersionCompatibleManifest(
 			GroupManifest manifest,
 			String runningMcVersion,
 			String runningLoader) {
-		if (manifest == null) return true;
-		boolean mcBlank = blank(manifest.mcVersion());
-		boolean loaderBlank = blank(manifest.loader());
-		if (mcBlank && loaderBlank) return true;
-		if (!mcBlank && differs(manifest.mcVersion(), runningMcVersion)) return false;
-		if (!loaderBlank && differsIgnoringCase(manifest.loader(), runningLoader)) return false;
-		return true;
+		return manifest == null
+				|| allows(manifest.mcVersion(), runningMcVersion) && allows(manifest.loader(), runningLoader);
 	}
 }

@@ -39,7 +39,6 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
-import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
@@ -458,9 +457,9 @@ class StackedInGameUpdateTest {
 		}
 
 		UpdateCommit.Outcome remove() throws Exception {
-			ApplyPlan.Removal prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric");
-			UpdateTransaction transaction = UpdateTransaction.createRemoval(
-					prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
+			ApplyPlan.PreparedPlan prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric");
+			UpdateTransaction transaction = UpdateTransaction.createLeave(UpdateTransaction.Purpose.MODPACK_REMOVAL, 
+					prepared.plan(),  prepared.expectedPriorIntent(),
 					storage().overlayDigest(PACK), prepared.plannedAgainst());
 			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 		}

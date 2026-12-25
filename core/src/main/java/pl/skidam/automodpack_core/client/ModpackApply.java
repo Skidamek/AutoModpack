@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -110,8 +111,8 @@ public final class ModpackApply implements AutoCloseable {
 
 	static final class Prepared {
 		private final SelectedModpackTarget target;
-		private final ApplyPlan.PreparedPlan update;
-		private final ApplyPlan.Removal removal;
+		/** The planned update, or the planned way out of the active pack when there is no {@link #target}; null for a restore. */
+		private final ApplyPlan.PreparedPlan planned;
 		private final UpdateTransaction restore;
 		private final boolean objectsPrepared;
 		private final boolean acquired;
@@ -124,25 +125,12 @@ public final class ModpackApply implements AutoCloseable {
 		private Boolean launchWritesUnverified;
 		private boolean touchedStandardEarlyServiceMod;
 
-		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal,
-				boolean objectsPrepared, boolean acquired, UpdatePreview.Mode mode, boolean mirrorHeadFallback,
-				InstallKind installKind, ExistingMods localMods, String modpackName) {
-			this(target, update, removal, null, objectsPrepared, acquired, mode, mirrorHeadFallback, installKind,
-					localMods, modpackName);
-		}
-
-		/** A timeline restore: no preview mode, because the timeline's own screen already asked the player. */
-		private Prepared(UpdateTransaction restore) {
-			this(null, null, null, restore, true, true, null, false, InstallKind.INSTALLED, ExistingMods.NONE, "");
-		}
-
-		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal,
-				UpdateTransaction restore, boolean objectsPrepared, boolean acquired, UpdatePreview.Mode mode,
-				boolean mirrorHeadFallback, InstallKind installKind, ExistingMods localMods, String modpackName) {
-			this.target = target;
-			this.update = update;
-			this.removal = removal;
-			this.restore = restore;
+		private Prepared(ApplyPlan.PreparedPlan planned, boolean objectsPrepared, boolean acquired,
+				UpdatePreview.Mode mode, boolean mirrorHeadFallback, InstallKind installKind, ExistingMods localMods,
+				String modpackName) {
+			this.target = planned.target();
+			this.planned = planned;
+			this.restore = null;
 			this.objectsPrepared = objectsPrepared;
 			this.acquired = acquired;
 			this.mode = mode;
@@ -152,18 +140,31 @@ public final class ModpackApply implements AutoCloseable {
 			this.modpackName = modpackName == null ? "" : modpackName;
 		}
 
-		UpdatePlan plan() {
-			if (restore != null) return restore.plan();
-			return update != null ? update.plan() : removal.plan();
+		/** A timeline restore: no preview mode, because the timeline's own screen already asked the player. */
+		private Prepared(UpdateTransaction restore) {
+			this.target = null;
+			this.planned = null;
+			this.restore = restore;
+			this.objectsPrepared = true;
+			this.acquired = true;
+			this.mode = null;
+			this.mirrorHeadFallback = false;
+			this.installKind = InstallKind.INSTALLED;
+			this.localMods = ExistingMods.NONE;
+			this.modpackName = "";
 		}
 
+		UpdatePlan plan() {
+			return restore != null ? restore.plan() : planned.plan();
+		}
+
+		/** The planned update to {@link #target}; null when this leaves a pack or goes back on the timeline. */
 		ApplyPlan.PreparedPlan update() {
-			return update;
+			return target == null ? null : planned;
 		}
 
 		ModpackContentFields installed() {
-			if (restore != null) return null;
-			return update != null ? update.installed() : removal.installed();
+			return planned == null ? null : planned.installed();
 		}
 
 		SelectedModpackTarget target() {
@@ -340,8 +341,7 @@ public final class ModpackApply implements AutoCloseable {
 					: InstallKind.FIRST_INSTALL;
 		}
 		return new Prepared(
-				target, observed, null, prepareObjects, acquire, mode, mirrorHeadFallback, kind, localMods,
-				modpackName);
+				observed, prepareObjects, acquire, mode, mirrorHeadFallback, kind, localMods, modpackName);
 	}
 
 	private Prepared track(Prepared next) {
@@ -483,12 +483,11 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	Prepared planRemoval(RemovalKind kind, String modpackName) throws Exception {
-		ApplyPlan.Removal removal = plans.prepareRemoval();
 		UpdatePreview.Mode mode = kind == RemovalKind.REMOVAL ? UpdatePreview.Mode.REMOVAL
 				: UpdatePreview.Mode.DEACTIVATION;
 		return track(
 				new Prepared(
-						null, null, removal, true, true, mode, false, InstallKind.INSTALLED, ExistingMods.NONE,
+						plans.prepareRemoval(), true, true, mode, false, InstallKind.INSTALLED, ExistingMods.NONE,
 						modpackName));
 	}
 
@@ -521,8 +520,8 @@ public final class ModpackApply implements AutoCloseable {
 	 */
 	Prepared consent(Prepared plan, Consent consent) throws Exception {
 		Prepared approved = plan;
-		if (consent.archiveLocalMods() && plan.update != null && !plan.update.unownedLocalMods().isEmpty()) {
-			ExistingMods archived = ExistingMods.archive(plan.update.unownedLocalMods().keySet());
+		if (consent.archiveLocalMods() && plan.target != null && !plan.planned.unownedLocalMods().isEmpty()) {
+			ExistingMods archived = ExistingMods.archive(plan.planned.unownedLocalMods().keySet());
 			approved = track(
 					prepare(
 							plan.target, archived, true, plan.objectsPrepared, true, plan.mode, plan.mirrorHeadFallback,
@@ -554,10 +553,10 @@ public final class ModpackApply implements AutoCloseable {
 		UpdateCommit.Applied applied = deferred == null ? outcome.requireApplied() : null;
 		// The change counts as done, even while files of it wait for a restart, so these are bookkeeping tails: a failure
 		// must warn, not invert a durable commit into a reported failure.
-		if (plan.update != null) recordConnection(plan.target.manifest().modpackId());
+		if (plan.target != null) recordConnection(plan.target.manifest().modpackId());
 		// Going back stores nothing new, so there is nothing to make room for.
 		if (plan.restore == null) prune();
-		if (plan.update != null) recordUpdate(plan, newGroups);
+		if (plan.target != null) recordUpdate(plan, newGroups);
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		if (deferred != null) throw deferred.exception();
 		UpdatePlan landed = applied.transaction().plan();
@@ -569,11 +568,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	private UpdateCommit.Built build(Prepared plan) throws IOException {
 		if (plan.restore != null) return UpdateCommit.Built.of(plan.restore);
-		if (plan.update != null) return commitPlanObjects(plan, plan.update);
-		return UpdateCommit.Built.of(
-				plans.transactionOf(
-						plan.removal, plan.mode == UpdatePreview.Mode.REMOVAL,
-						storage.overlayDigest(plan.removal.installed().modpackId)));
+		return commitPlanObjects(plan, plan.planned);
 	}
 
 	/** Builds the move again from what is on disk now; one the player reviewed must come out the same. */
@@ -584,15 +579,8 @@ public final class ModpackApply implements AutoCloseable {
 			return UpdateCommit.Built.of(rebuilt);
 		}
 		try {
-			if (plan.removal != null) {
-				return plans.replanRemoval(
-						plan.plan(), plan.mode == UpdatePreview.Mode.REMOVAL, cause.blockedPath(),
-						"Mutable input changed the reviewed removal consequences");
-			}
-			ApplyPlan.PreparedPlan observed = plans.replanUpdate(
-					plan.target, plan.localMods, plan.plan(), cause.blockedPath(),
-					"Mutable input changed the reviewed update consequences", PrismMeta::isVersionResolvable);
-			recordUpdateChangelogs(plan, observed);
+			ApplyPlan.PreparedPlan observed = plans.replan(plan.planned, plan.localMods, cause.blockedPath());
+			if (plan.target != null) recordUpdateChangelogs(plan, observed);
 			return commitPlanObjects(plan, observed);
 		} catch (UpdateReplanRequiredException e) {
 			LOGGER.error(
@@ -638,9 +626,9 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	UpdatePreview preview(Prepared plan) throws IOException {
-		if (plan.removal != null) return removalPreview(plan);
+		if (plan.target == null) return removalPreview(plan);
 		UpdatePreview preview = previewFor(plan, plan.mirrorHeadFallback)
-				.withReferences(resolveMainPageReferences(plan.update));
+				.withReferences(resolveMainPageReferences(plan.planned));
 		return plan.mode == UpdatePreview.Mode.ROLLBACK ? preview.withMode(UpdatePreview.Mode.ROLLBACK) : preview;
 	}
 
@@ -651,10 +639,10 @@ public final class ModpackApply implements AutoCloseable {
 		// Acquisition's completion check has already thrown unless every target object is locally present.
 		return UpdatePreview
 				.forUpdate(
-						plan.update.plan(), target.selection(), journal, installedToken(modpackId, mirrorHeadFallback))
+						plan.planned.plan(), target.selection(), journal, installedToken(modpackId, mirrorHeadFallback))
 				.withFeatureManifest(target.manifest())
 				.withNewGroups(newlyAddedChoosableGroups(target))
-				.withUnownedLocalMods(plan.update.unownedLocalMods().keySet().stream().sorted().toList())
+				.withUnownedLocalMods(plan.planned.unownedLocalMods().keySet().stream().sorted().toList())
 				.withRemainingWireBytes(0);
 	}
 
@@ -683,9 +671,9 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private void recordChangelogs(Prepared plan) throws IOException {
-		if (plan.update != null) {
-			recordUpdateChangelogs(plan, plan.update);
-		} else if (plan.removal != null) {
+		if (plan.target != null) {
+			recordUpdateChangelogs(plan, plan.planned);
+		} else if (plan.planned != null) {
 			plan.changelogs.replaceWith(removalPreview(plan));
 		} else {
 			plan.changelogs.replaceWith(plan.plan().consequences());
@@ -706,21 +694,22 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private UpdateCommit.Built commitPlanObjects(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
+		if (plan.target == null) return plans.transaction(update, plan.mode == UpdatePreview.Mode.REMOVAL, null);
 		// A retried commit re-reads the journal on purpose: the plan's ownership proofs ride on the ledger it recorded.
 		if (!plan.objectsPrepared) {
 			plans.preparePlanObjects(update.plan(), plan.target.flatTarget(), update.mergeResolution());
 		}
 		plan.touchedStandardEarlyServiceMod = plans.touchesStandardEarlyServiceMod(update.plan());
 		UpdateCommit.Built built = plans.transaction(
-				update, plan.target,
-				plan.mode == UpdatePreview.Mode.ROLLBACK ? ClientStateJournal.Kind.ROLLBACK.name() : "");
+				update, false,
+				plan.mode == UpdatePreview.Mode.ROLLBACK ? ClientStateJournal.Kind.ROLLBACK.name() : null);
 		built.transaction().detached = detached;
 		return built;
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {
-		return UpdatePreview.create(plan.removal.plan(), plan.removal.selection(), plan.mode)
-				.withFeatureManifest(new PackMirror(storage).policyDocument(plan.removal.installed().policySha1));
+		return UpdatePreview.create(plan.planned.plan(), plan.planned.removed(), plan.mode)
+				.withFeatureManifest(new PackMirror(storage).policyDocument(plan.planned.installed().policySha1));
 	}
 
 	/** The selected target's remaining wire cost: missing objects minus finished staging slices. */
@@ -1052,55 +1041,39 @@ public final class ModpackApply implements AutoCloseable {
 				|| manager != null && (!manager.isComplete() || manager.isCancelled())) {
 			return List.of();
 		}
+		return List.copyOf(unlisted(target.flatTarget().list, item -> item.file, item -> item.sha1));
+	}
+
+	/** The paths of the jars in {@code rows} no platform lists: neither the running lookup nor a persisted cache record. */
+	private <T> List<String> unlisted(Collection<T> rows, Function<T, String> path, Function<T, String> sha1) {
+		List<T> jars = rows.stream().filter(row -> JarUtils.hasJarExtension(path.apply(row))).toList();
 		Set<String> hashes = new LinkedHashSet<>();
-		for (var item : target.flatTarget().list) {
-			if (JarUtils.hasJarExtension(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
+		for (T jar : jars) {
+			if (sha1.apply(jar) != null && !sha1.apply(jar).isBlank()) hashes.add(sha1.apply(jar));
 		}
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
-		List<String> unverified = new ArrayList<>();
-		for (var item : target.flatTarget().list) {
-			if (!JarUtils.hasJarExtension(item.file)) continue;
-			if (!firstPartyHit(item.sha1, records)) unverified.add(item.file);
-		}
-		return List.copyOf(unverified);
-	}
-
-	private boolean firstPartyHit(String sha1, Map<String, PlatformCache.Record> records) {
-		return platformHit(sha1, records, DownloadSource.Provider.MODRINTH)
-				|| platformHit(sha1, records, DownloadSource.Provider.CURSEFORGE);
-	}
-
-	/** Same hit semantics as {@link #firstPartyHit}, narrowed to one platform: the running lookup or a persisted cache record. */
-	private boolean platformHit(
-			String sha1,
-			Map<String, PlatformCache.Record> records,
-			DownloadSource.Provider provider) {
-		if (sha1 == null || sha1.isBlank()) return false;
 		FetchManager manager = sourceFetchManager;
-		if (manager != null && manager.listedOn(sha1, provider)) return true;
-		PlatformCache.Record record = records.get(sha1.toLowerCase(Locale.ROOT));
-		return record != null && (provider == DownloadSource.Provider.MODRINTH ? record.modrinth() != null
-				: record.curseforge() != null);
+		List<String> unlisted = new ArrayList<>();
+		for (T jar : jars) {
+			String hash = sha1.apply(jar);
+			boolean known = hashes.contains(hash);
+			PlatformCache.Record record = known ? records.get(hash.toLowerCase(Locale.ROOT)) : null;
+			boolean listed = record != null && (record.modrinth() != null || record.curseforge() != null)
+					|| known && manager != null && (manager.listedOn(hash, DownloadSource.Provider.MODRINTH)
+							|| manager.listedOn(hash, DownloadSource.Provider.CURSEFORGE));
+			if (!listed) unlisted.add(path.apply(jar));
+		}
+		return unlisted;
 	}
 
 	int planUnverifiedJarCount(UpdatePlan plan) {
 		if (plan == null) return 0;
-		List<FileEdit> jarEdits = new ArrayList<>();
-		Set<String> hashes = new LinkedHashSet<>();
-		for (FileEdit operation : plan.files()) {
-			if (operation.after() == null || !operation.hasWork() || operation.landed()) continue;
-			if (!JarUtils.hasJarExtension(operation.relativePath())) continue;
-			jarEdits.add(operation);
-			if (operation.expectedHash() != null && !operation.expectedHash().isBlank()) {
-				hashes.add(operation.expectedHash());
-			}
-		}
-		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
-		int count = 0;
-		for (FileEdit operation : jarEdits) {
-			if (!firstPartyHit(operation.expectedHash(), records)) count++;
-		}
-		return count;
+		return unlisted(
+				plan.files()
+						.stream()
+						.filter(edit -> edit.after() != null && edit.hasWork() && !edit.landed())
+						.toList(),
+				FileEdit::relativePath, FileEdit::expectedHash).size();
 	}
 
 	boolean planWritesUnverifiedJar(UpdatePlan plan) {
@@ -1126,7 +1099,12 @@ public final class ModpackApply implements AutoCloseable {
 
 	private static List<FetchManager.FetchData> fetchData(Collection<ModpackContentItem> items) {
 		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
-		for (var item : items) addSourceFetchData(unique, item.file, item.sha1, item.murmur);
+		for (var item : items) {
+			if (!ModpackContentType.needsPlatformLookup(item.file) || item.sha1 == null || item.sha1.isBlank()) continue;
+			unique.putIfAbsent(
+					item.sha1, new FetchManager.FetchData(item.file, item.sha1, item.murmur,
+							ModpackContentType.platformProjectKind(item.file)));
+		}
 		return new ArrayList<>(unique.values());
 	}
 
@@ -1134,16 +1112,6 @@ public final class ModpackApply implements AutoCloseable {
 		sourceFetchManager = new FetchManager(fetchData, platformCache);
 		sourceFetchManager.fetchAsync();
 		return sourceFetchManager;
-	}
-
-	private static void addSourceFetchData(
-			Map<String, FetchManager.FetchData> unique,
-			String file,
-			String sha1,
-			String murmur) {
-		if (!ModpackContentType.needsPlatformLookup(file) || sha1 == null || sha1.isBlank()) return;
-		unique.putIfAbsent(
-				sha1, new FetchManager.FetchData(file, sha1, murmur, ModpackContentType.platformProjectKind(file)));
 	}
 
 	ChangeSet.ReferenceProvider resolveMainPageReferences(ApplyPlan.PreparedPlan prepared) {

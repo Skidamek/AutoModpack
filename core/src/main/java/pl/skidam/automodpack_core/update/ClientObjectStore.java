@@ -107,6 +107,19 @@ public final class ClientObjectStore {
 		return new Acquisition(Acquisition.Outcome.MISSING_SOURCE, null);
 	}
 
+	/** Keeps a copy of {@code source}, whose bytes are {@code sha1}, in the store. An object that is already there stays. */
+	static void storeCopy(ClientStorage storage, Path source, String sha1, long size) throws IOException {
+		Path object = storage.objectFile(sha1);
+		FileCache cache = storage.identity().files;
+		if (FileIntegrity.matchesNamed(object, size, sha1, cache)) return;
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request
+						.of(
+								source, object, size, sha1, VerifiedFileTransfer.How.COPY,
+								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+						.cache(cache));
+	}
+
 	/**
 	 * Stores one immutable byte sequence in the client CAS under its content hash, keeping any already valid object.
 	 * Used for the policy documents every fetched head carries: the mirror's entries name them, so offline generation

@@ -27,7 +27,6 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.JarUtils;
-import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.loader.GeneratedBundle;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
@@ -192,15 +191,8 @@ public final class ClientGenerationMods {
 			}
 			hash = HexFormat.of().formatHex(digest.digest());
 			size = Files.size(staging);
-			Path storeFile = storage.objectFile(hash);
 			ClientObjectStore.leaseForPlan(storage, Set.of(hash));
-			if (!FileIntegrity.matchesNamed(storeFile, size, hash, cache)) {
-				VerifiedFileTransfer.publish(
-						VerifiedFileTransfer.Request.of(
-								staging, storeFile, size, hash, VerifiedFileTransfer.How.COPY,
-								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-								.cache(cache));
-			}
+			ClientObjectStore.storeCopy(storage, staging, hash, size);
 		} finally {
 			Files.deleteIfExists(staging);
 		}

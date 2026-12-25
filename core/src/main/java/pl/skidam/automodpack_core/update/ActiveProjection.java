@@ -130,24 +130,26 @@ final class ActiveProjection {
 	static volatile boolean resealSharedObjectsOnDelete = PlatformUtils
 			.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS;
 
+	/** One entry of the live tree; {@code snapshot} is null for anything but a regular file. */
 	private record Observed(Path path, String relative, StatSnapshot snapshot) {}
-	private record Removal(Path path, String relative, StatSnapshot snapshot, boolean junk) {}
-	private record Install(Row row, Path destination) {}
-	private record InstallOutcome(
-			Row row,
-			Path destination,
-			Path parent,
-			FileCache.FileFingerprint fingerprint,
-			IOException held) {}
+
+	private record Installed(Row row, Path destination, FileCache.FileFingerprint fingerprint, IOException held) {}
 
 	private final ClientStorage storage;
 	private final FileCache cache;
 	private final ValidatedSources sources;
+	private final Path active;
+	/** The paths this convergence could not mutate, with the first reason for each. */
+	private final Map<Path, IOException> held = new LinkedHashMap<>();
+	private final Set<Path> touchedDirectories = new LinkedHashSet<>();
+	private final Map<String, FileCache.FileFingerprint> objectFingerprints = new HashMap<>();
+	private boolean changed;
 
 	ActiveProjection(ClientStorage storage, FileCache cache, ValidatedSources sources) {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.cache = Objects.requireNonNull(cache, "cache");
 		this.sources = sources;
+		this.active = storage.activeDirectory();
 	}
 
 	/** Whether {@code active/} already holds the exact target tree, so a plan with no projection work needs no walk. */
@@ -205,50 +207,71 @@ final class ActiveProjection {
 	}
 
 	Result converge(List<Row> target, Collection<String> only, Hooks hooks, Linker linker) throws IOException {
-		Objects.requireNonNull(target, "target");
-		Objects.requireNonNull(hooks, "hooks");
-		Objects.requireNonNull(linker, "linker");
-		Path active = storage.activeDirectory();
+		held.clear();
+		touchedDirectories.clear();
+		objectFingerprints.clear();
+		changed = false;
 		Map<String, Row> expected = rowsByPath(target);
-		List<Row> rows = List.copyOf(expected.values());
-		for (Row row : rows) {
-			Path destination = active.resolve(row.path()).normalize();
+		for (Row row : expected.values()) {
+			Path destination = destination(row);
 			if (!destination.startsWith(active) || destination.equals(active)) {
 				throw new IOException("Projection path escapes the active directory: " + row.path());
 			}
 			OsPaths.requirePublishableFile(destination);
 		}
+		if (prepareRoot(expected.values())) convergeTree(expected, only, hooks, linker);
+		return new Result(changed, held.entrySet().stream().map(e -> new Held(e.getKey(), e.getValue())).toList());
+	}
+
+	private Path destination(Row row) {
+		return active.resolve(row.path()).normalize();
+	}
+
+	/** Runs one mutation; a path another process holds is recorded and the rest of the tree still converges. */
+	private boolean attempt(Path path, Mutation mutation) throws IOException {
+		try {
+			mutation.run();
+			return true;
+		} catch (IOException e) {
+			if (!StorageConditions.isLockFailure(e)) throw e;
+			held.putIfAbsent(path, e);
+			return false;
+		}
+	}
+
+	@FunctionalInterface
+	private interface Mutation {
+		void run() throws IOException;
+	}
+
+	/** Makes {@code active/} a directory of its own when the target needs one; false when there is no tree to converge. */
+	private boolean prepareRoot(Collection<Row> rows) throws IOException {
 		Path client = active.getParent();
-		boolean changed = false;
-		List<Held> held = new ArrayList<>();
-		Map<Path, IOException> heldPaths = new LinkedHashMap<>();
-		Set<Path> touchedDirectories = new LinkedHashSet<>();
-		if (client != null) Files.createDirectories(client);
+		Files.createDirectories(client);
 		if (Files.exists(active, LinkOption.NOFOLLOW_LINKS)
 				&& (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS) || FileTrees.isRedirectingLink(active))) {
-			try {
+			attempt(active, () -> {
 				ImmutableFiles.deleteIfExists(active);
 				changed = true;
-				if (client != null) touchedDirectories.add(client);
-			} catch (IOException e) {
-				if (!StorageConditions.isLockFailure(e)) throw e;
-				recordHeld(held, heldPaths, active, e);
-			}
+				touchedDirectories.add(client);
+			});
 		}
-		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) {
-			if (heldPaths.containsKey(active)) {
-				for (Row row : rows) {
-					recordHeld(held, heldPaths, active.resolve(row.path()).normalize(), heldPaths.get(active));
-				}
-				return new Result(changed, held);
-			}
-			if (rows.isEmpty()) return new Result(changed, held);
-			FileTrees.createManagedDirectory(active, "client active projection");
-			changed = true;
-			if (client != null) touchedDirectories.add(client);
+		if (Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) return true;
+		IOException blocked = held.get(active);
+		if (blocked != null) {
+			for (Row row : rows) held.putIfAbsent(destination(row), blocked);
+			return false;
 		}
-		List<Observed> files = new ArrayList<>();
-		List<Path> otherEntries = new ArrayList<>();
+		if (rows.isEmpty()) return false;
+		FileTrees.createManagedDirectory(active, "client active projection");
+		changed = true;
+		touchedDirectories.add(client);
+		return true;
+	}
+
+	private void convergeTree(Map<String, Row> expected, Collection<String> only, Hooks hooks, Linker linker)
+			throws IOException {
+		List<Observed> entries = new ArrayList<>();
 		Set<Path> directories = new LinkedHashSet<>();
 		FileCache.walkTree(active, new FileCache.TreeVisitor() {
 			@Override
@@ -258,80 +281,58 @@ final class ActiveProjection {
 
 			@Override
 			public void regularFile(Path file, StatSnapshot snapshot) {
-				files.add(new Observed(file, LogicalPath.normalize(active.relativize(file).toString()), snapshot));
+				entries.add(new Observed(file, relativePath(active, file), snapshot));
 			}
 
 			@Override
 			public void other(Path path, StatSnapshot snapshot) {
-				otherEntries.add(path);
+				entries.add(new Observed(path, relativePath(active, path), null));
 			}
 		});
-		if (only != null) keepOnly(active, only, files, otherEntries, directories);
-		files.sort(Comparator.comparing(Observed::relative));
-		Set<String> converged = new HashSet<>();
-		List<Removal> removals = new ArrayList<>();
-		for (Observed observed : files) {
-			Row row = expected.get(observed.relative());
-			if (row != null && row.size() == observed.snapshot().size()
+		if (only != null) keepOnly(only, entries, directories);
+		entries.sort(Comparator.comparing(Observed::relative));
+
+		Map<String, Row> missing = new LinkedHashMap<>(expected);
+		List<Observed> removals = new ArrayList<>();
+		for (Observed entry : entries) {
+			Row row = expected.get(entry.relative());
+			if (row != null && entry.snapshot() != null && row.size() == entry.snapshot().size()
 					&& FileIntegrity.matchesObject(
-							observed.path(), observed.snapshot(), storage.objectFile(row.sha1()), row.size(),
-							row.sha1(), cache)) {
-				converged.add(observed.relative());
+							entry.path(), entry.snapshot(), storage.objectFile(row.sha1()), row.size(), row.sha1(),
+							cache)) {
+				missing.remove(entry.relative());
 			} else {
-				boolean junk = row == null && isJunk(observed.path());
-				removals.add(new Removal(observed.path(), observed.relative(), observed.snapshot(), junk));
+				removals.add(entry);
 			}
 		}
-		for (Path other : otherEntries) {
-			String relative = relativePath(active, other);
-			removals.add(new Removal(other, relative, null, !expected.containsKey(relative) && isJunk(other)));
-		}
-		removals.sort(Comparator.comparing(Removal::relative));
 		// Verify and promote any missing CAS objects before removals run, so a live copy in active/ can still be
 		// recovered into CAS before the old path is deleted.
-		Map<String, FileCache.FileFingerprint> objectFingerprints = new HashMap<>();
-		for (Row row : rows) {
-			if (converged.contains(row.path())) continue;
-			if (!objectFingerprints.containsKey(row.sha1())) {
-				objectFingerprints.put(row.sha1(), ensureObject(row));
-			}
+		for (Row row : missing.values()) {
+			if (!objectFingerprints.containsKey(row.sha1())) objectFingerprints.put(row.sha1(), ensureObject(row));
 		}
-		changed |= removeAll(removals, hooks, held, heldPaths, touchedDirectories);
-		changed |= pruneDirectories(active, directories, expected.values(), held, heldPaths, touchedDirectories);
-		List<Install> installs = new ArrayList<>();
-		for (Row row : rows) {
-			if (converged.contains(row.path())) continue;
-			Path destination = active.resolve(row.path()).normalize();
-			IOException heldCause = heldCause(destination, heldPaths);
-			if (heldCause != null) {
-				recordHeld(held, heldPaths, destination, heldCause);
-				continue;
-			}
-			installs.add(new Install(row, destination));
+
+		for (Observed removal : removals) remove(removal, !expected.containsKey(removal.relative()), hooks);
+		pruneDirectories(directories, expected.values());
+		List<Row> installs = new ArrayList<>();
+		for (Row row : missing.values()) {
+			Path destination = destination(row);
+			IOException blocked = held.entrySet()
+					.stream()
+					.filter(entry -> destination.startsWith(entry.getKey()))
+					.map(Map.Entry::getValue)
+					.findFirst()
+					.orElse(null);
+			if (blocked != null) held.putIfAbsent(destination, blocked);
+			else if (attempt(destination, () -> createParents(destination))) installs.add(row);
 		}
-		if (!installs.isEmpty()) {
-			List<Install> runnable = new ArrayList<>(installs.size());
-			for (Install install : installs) {
-				if (createParents(install.destination(), active, touchedDirectories, held, heldPaths)) {
-					runnable.add(install);
-				}
-			}
-			changed |= installAll(
-					runnable, hooks, linker, objectFingerprints, held, heldPaths, touchedDirectories, client);
-		}
+		installAll(installs, hooks, linker);
 		for (Path directory : touchedDirectories) {
 			if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
 		}
-		if (rows.isEmpty()) changed |= deleteEmpty(active, held, heldPaths, touchedDirectories);
-		return new Result(changed, held);
+		if (expected.isEmpty()) deleteEmptyRoot();
 	}
 
-	private static void keepOnly(
-			Path active,
-			Collection<String> only,
-			List<Observed> files,
-			List<Path> otherEntries,
-			Set<Path> directories) throws IOException {
+	private void keepOnly(Collection<String> only, List<Observed> entries, Set<Path> directories) throws IOException {
 		Map<String, List<String>> spellings = new HashMap<>();
 		Set<Path> parents = new HashSet<>();
 		for (String path : only) {
@@ -339,16 +340,19 @@ final class ActiveProjection {
 			for (Path at = active.resolve(path); at.startsWith(active); at = at.getParent()) parents.add(at);
 		}
 		List<Observed> kept = new ArrayList<>();
-		for (Observed observed : files) {
-			for (String path : spellings.getOrDefault(PathFold.key(observed.relative()), List.of())) {
-				if (!PathFold.sameFile(active, observed.relative(), path)) continue;
-				kept.add(observed);
+		for (Observed entry : entries) {
+			if (entry.snapshot() == null) {
+				if (parents.contains(entry.path())) kept.add(entry);
+				continue;
+			}
+			for (String path : spellings.getOrDefault(PathFold.key(entry.relative()), List.of())) {
+				if (!PathFold.sameFile(active, entry.relative(), path)) continue;
+				kept.add(entry);
 				break;
 			}
 		}
-		files.clear();
-		files.addAll(kept);
-		otherEntries.retainAll(parents);
+		entries.clear();
+		entries.addAll(kept);
 		directories.retainAll(parents);
 	}
 
@@ -361,43 +365,27 @@ final class ActiveProjection {
 		return expected;
 	}
 
-	private boolean removeAll(
-			List<Removal> removals,
-			Hooks hooks,
-			List<Held> held,
-			Map<Path, IOException> heldPaths,
-			Set<Path> touchedDirectories) throws IOException {
-		boolean changed = false;
-		for (Removal removal : removals) {
-			Path path = removal.path();
-			if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) continue;
-			if (removal.junk()) {
-				removeJunk(path);
-				continue;
-			}
+	private void remove(Observed entry, boolean unexpected, Hooks hooks) throws IOException {
+		Path path = entry.path();
+		if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return;
+		if (unexpected && isJunk(path)) {
 			try {
-				hooks.beforeWrite(path);
-				if (removal.snapshot() != null && removal.snapshot().isTrackedRegularFile()) {
-					deleteRegular(path, removal.snapshot());
-				} else {
-					FileTrees.delete(path);
-				}
-				changed = true;
-				if (path.getParent() != null) touchedDirectories.add(path.getParent());
-			} catch (IOException e) {
-				if (!StorageConditions.isLockFailure(e)) throw e;
-				recordHeld(held, heldPaths, path, e);
+				FileTrees.delete(path);
+			} catch (IOException ignored) {
+				// Junk never blocks convergence and never creates work of its own.
 			}
+			return;
 		}
-		return changed;
-	}
-
-	private static void removeJunk(Path path) {
-		try {
-			FileTrees.delete(path);
-		} catch (IOException ignored) {
-			// Junk never blocks convergence and never creates work of its own.
-		}
+		attempt(path, () -> {
+			hooks.beforeWrite(path);
+			if (entry.snapshot() != null && entry.snapshot().isTrackedRegularFile()) {
+				deleteRegular(path, entry.snapshot());
+			} else {
+				FileTrees.delete(path);
+			}
+			changed = true;
+			touchedDirectories.add(path.getParent());
+		});
 	}
 
 	private void deleteRegular(Path file, StatSnapshot snapshot) throws IOException {
@@ -424,49 +412,36 @@ final class ActiveProjection {
 		return FileIntegrity.sameInode(file, snapshot, object) ? object : null;
 	}
 
-	private static boolean pruneDirectories(
-			Path active,
-			Set<Path> directories,
-			Iterable<Row> target,
-			List<Held> held,
-			Map<Path, IOException> heldPaths,
-			Set<Path> touchedDirectories) throws IOException {
+	private void pruneDirectories(Set<Path> directories, Collection<Row> target) throws IOException {
 		Set<String> required = targetDirectories(active, target);
 		List<Path> prunable = directories.stream()
 				.filter(directory -> !required.contains(relativePath(active, directory)))
 				.sorted(Comparator.comparingInt(Path::getNameCount).reversed().thenComparing(Path::toString))
 				.toList();
-		boolean changed = false;
 		for (Path directory : prunable) {
-			if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) continue;
-			if (containsHeldPath(directory, heldPaths)) continue;
-			try {
-				Files.delete(directory);
-				changed = true;
-				if (directory.getParent() != null) touchedDirectories.add(directory.getParent());
-			} catch (DirectoryNotEmptyException ignored) {
-				// Best-effort junk or a concurrent entry kept the directory non-empty; never recursively delete it.
-			} catch (IOException e) {
-				if (!StorageConditions.isLockFailure(e)) throw e;
-				recordHeld(held, heldPaths, directory, e);
+			// A directory that still owns a held path stays, so the held bytes stay for the next pass.
+			if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
+					|| held.keySet().stream().anyMatch(path -> path.startsWith(directory))) {
+				continue;
 			}
+			attempt(directory, () -> {
+				try {
+					Files.delete(directory);
+				} catch (DirectoryNotEmptyException ignored) {
+					// Best-effort junk or a concurrent entry kept the directory non-empty; never recursively delete it.
+					return;
+				}
+				changed = true;
+				touchedDirectories.add(directory.getParent());
+			});
 		}
-		return changed;
-	}
-
-	/** A directory that still owns a held path is never deleted recursively, so the held bytes stay for the next pass. */
-	private static boolean containsHeldPath(Path directory, Map<Path, IOException> heldPaths) {
-		for (Path held : heldPaths.keySet()) {
-			if (held.equals(directory) || held.startsWith(directory)) return true;
-		}
-		return false;
 	}
 
 	/**
 	 * Logical relative names, compared exactly: Windows {@link Path} equality ignores case, which would keep an old
 	 * {@code mods/} alive as the target's {@code Mods/} and land a case-only rename inside the stale name.
 	 */
-	private static Set<String> targetDirectories(Path active, Iterable<Row> rows) {
+	private static Set<String> targetDirectories(Path active, Collection<Row> rows) {
 		Set<String> required = new HashSet<>();
 		for (Row row : rows) {
 			Path destination = active.resolve(row.path()).normalize();
@@ -479,106 +454,64 @@ final class ActiveProjection {
 	}
 
 	/** Creates every missing parent of one install, recording the directories whose entries it changed. */
-	private static boolean createParents(
-			Path destination,
-			Path active,
-			Set<Path> touchedDirectories,
-			List<Held> held,
-			Map<Path, IOException> heldPaths) throws IOException {
-		Path parent = destination.getParent();
-		if (parent == null) throw new IOException("Projection target has no parent: " + destination);
-		try {
-			List<Path> missing = new ArrayList<>();
-			for (Path directory = parent; directory != null && !directory.equals(active)
-					&& directory.startsWith(active); directory = directory.getParent()) {
-				if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) missing.add(directory);
-			}
-			if (missing.isEmpty()) return true;
-			Files.createDirectories(parent);
-			for (Path directory : missing) {
-				if (directory.getParent() != null) touchedDirectories.add(directory.getParent());
-			}
-			touchedDirectories.add(active);
-			return true;
-		} catch (IOException e) {
-			if (!StorageConditions.isLockFailure(e)) throw e;
-			recordHeld(held, heldPaths, destination, e);
-			return false;
+	private void createParents(Path destination) throws IOException {
+		List<Path> missing = new ArrayList<>();
+		for (Path directory = destination.getParent(); !directory.equals(active); directory = directory.getParent()) {
+			if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) missing.add(directory);
 		}
+		if (missing.isEmpty()) return;
+		Files.createDirectories(destination.getParent());
+		for (Path directory : missing) touchedDirectories.add(directory.getParent());
+		touchedDirectories.add(active);
 	}
 
-	private boolean installAll(
-			List<Install> installs,
-			Hooks hooks,
-			Linker linker,
-			Map<String, FileCache.FileFingerprint> objectFingerprints,
-			List<Held> held,
-			Map<Path, IOException> heldPaths,
-			Set<Path> touchedDirectories,
-			Path client) throws IOException {
-		if (installs.isEmpty()) return false;
-		List<InstallOutcome> outcomes;
-		if (parallelInstalls(installs.size(), hooks)) {
-			outcomes = BoundedFanOut.map(
-					"AutoModpackProjection", Math.min(INSTALL_WORKERS, Runtime.getRuntime().availableProcessors()),
-					installs, install -> installOne(install, hooks, linker, objectFingerprints));
-		} else {
-			outcomes = new ArrayList<>(installs.size());
-			for (Install install : installs) outcomes.add(installOne(install, hooks, linker, objectFingerprints));
-		}
-		Map<Path, String> hashes = new LinkedHashMap<>(outcomes.size());
+	private void installAll(List<Row> installs, Hooks hooks, Linker linker) throws IOException {
+		int workers = parallelInstalls(installs.size(), hooks) ? INSTALL_WORKERS : 1;
+		Map<Path, String> hashes = new LinkedHashMap<>();
 		Map<Path, FileCache.FileFingerprint> fingerprints = new HashMap<>();
-		for (InstallOutcome outcome : outcomes) {
-			if (outcome.held() != null) {
-				recordHeld(held, heldPaths, outcome.destination(), outcome.held());
+		for (Installed installed : BoundedFanOut
+				.map("AutoModpackProjection", workers, installs, row -> install(row, hooks, linker))) {
+			if (installed.held() != null) {
+				held.putIfAbsent(installed.destination(), installed.held());
 				continue;
 			}
-			if (outcome.parent() != null) touchedDirectories.add(outcome.parent());
-			hashes.put(outcome.destination(), outcome.row().sha1());
-			if (outcome.fingerprint() != null) fingerprints.put(outcome.destination(), outcome.fingerprint());
+			touchedDirectories.add(installed.destination().getParent());
+			hashes.put(installed.destination(), installed.row().sha1());
+			if (installed.fingerprint() != null) fingerprints.put(installed.destination(), installed.fingerprint());
 		}
-		if (hashes.isEmpty()) return false;
-		if (client != null) touchedDirectories.add(client);
+		if (hashes.isEmpty()) return;
+		changed = true;
+		touchedDirectories.add(active.getParent());
 		try {
 			cache.overwriteCacheBatch(hashes, fingerprints, Set.of());
 		} catch (IOException e) {
 			LOGGER.warn("Could not seed the file cache for the client projection; the next read verifies it", e);
 		}
-		return true;
 	}
 
-	private InstallOutcome installOne(
-			Install install,
-			Hooks hooks,
-			Linker linker,
-			Map<String, FileCache.FileFingerprint> objectFingerprints) throws IOException {
-		Row row = install.row();
-		Path destination = install.destination();
+	private Installed install(Row row, Hooks hooks, Linker linker) throws IOException {
+		Path destination = destination(row);
 		try {
 			hooks.beforeWrite(destination);
 			Path object = storage.objectFile(row.sha1());
-			FileCache.FileFingerprint fingerprint;
 			if (linker.link(destination, object)) {
 				ImmutableFiles.protect(destination);
-				fingerprint = objectFingerprints.get(row.sha1());
-			} else {
-				VerifiedFileTransfer.Publication publication = VerifiedFileTransfer.publish(
-						VerifiedFileTransfer.Request
-								.of(
-										object, destination, row.size(), row.sha1(), VerifiedFileTransfer.How.COPY,
-										VerifiedFileTransfer.Collision.REPLACE,
-										VerifiedFileTransfer.Protection.IMMUTABLE)
-								.cache(cache)
-								.sources(sources)
-								.callerSha1(row.sha1())
-								.targetKnownAbsent(true)
-								.deferred());
-				fingerprint = publication.fingerprint();
+				return new Installed(row, destination, objectFingerprints.get(row.sha1()), null);
 			}
-			return new InstallOutcome(row, destination, destination.getParent(), fingerprint, null);
+			VerifiedFileTransfer.Publication publication = VerifiedFileTransfer.publish(
+					VerifiedFileTransfer.Request
+							.of(
+									object, destination, row.size(), row.sha1(), VerifiedFileTransfer.How.COPY,
+									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+							.cache(cache)
+							.sources(sources)
+							.callerSha1(row.sha1())
+							.targetKnownAbsent(true)
+							.deferred());
+			return new Installed(row, destination, publication.fingerprint(), null);
 		} catch (IOException e) {
 			if (!StorageConditions.isLockFailure(e, row.size())) throw e;
-			return new InstallOutcome(row, destination, destination.getParent(), null, e);
+			return new Installed(row, destination, null, e);
 		}
 	}
 
@@ -624,38 +557,16 @@ final class ActiveProjection {
 		return null;
 	}
 
-	private static IOException heldCause(Path destination, Map<Path, IOException> heldPaths) {
-		for (Map.Entry<Path, IOException> entry : heldPaths.entrySet()) {
-			if (destination.equals(entry.getKey()) || destination.startsWith(entry.getKey())) return entry.getValue();
-		}
-		return null;
-	}
-
-	private static void recordHeld(List<Held> held, Map<Path, IOException> heldPaths, Path path, IOException cause) {
-		if (heldPaths.putIfAbsent(path, cause) == null) held.add(new Held(path, cause));
-	}
-
-	private static boolean deleteEmpty(
-			Path active,
-			List<Held> held,
-			Map<Path, IOException> heldPaths,
-			Set<Path> touchedDirectories) throws IOException {
-		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS) || FileTrees.isRedirectingLink(active)) return false;
+	private void deleteEmptyRoot() throws IOException {
+		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS) || FileTrees.isRedirectingLink(active)) return;
 		try (Stream<Path> entries = Files.list(active)) {
-			if (entries.findAny().isPresent()) return false;
+			if (entries.findAny().isPresent()) return;
 		}
-		try {
+		attempt(active, () -> {
 			Files.deleteIfExists(active);
-			if (active.getParent() != null) {
-				touchedDirectories.add(active.getParent());
-				FileTrees.forceDirectory(active.getParent());
-			}
-			return true;
-		} catch (IOException e) {
-			if (!StorageConditions.isLockFailure(e)) throw e;
-			recordHeld(held, heldPaths, active, e);
-			return false;
-		}
+			FileTrees.forceDirectory(active.getParent());
+			changed = true;
+		});
 	}
 
 	private static String relativePath(Path active, Path path) {

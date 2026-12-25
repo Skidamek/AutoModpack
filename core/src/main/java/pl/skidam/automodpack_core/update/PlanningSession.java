@@ -107,18 +107,25 @@ final class PlanningSession {
 	}
 
 	void install(FileKey key, String hash, long size, String expectedExistingHash) {
-		FileKey canonical = file(key);
-		FileEdit previous = edits.get(canonical);
 		String expected = expectedExistingHash;
 		if (expected == null && key.root() == Root.GAME_DIR) expected = expectedExistingHash(key);
+		decide(key, expected, new Content(hash, size));
+	}
+
+	/** The row for {@code key} now ends at {@code after}; what the plan first found there stays its baseline. */
+	private void decide(FileKey key, String expected, Content after) {
+		FileKey canonical = file(key);
+		FileEdit previous = edits.get(canonical);
+		// A baseline is known absent only when the observation really held nothing there; an unhashable present file is unknown.
 		edits.put(
 				canonical,
-				new FileEdit(
-						key.root(), key.relativePath(),
-						previous != null ? previous.before() : existingContent(key, expected), new Content(hash, size),
-						previous != null ? previous.beforeKnown() : knownBaseline(key, expected),
-						previous == null ? null : previous.preservation(),
-						previous == null ? null : previous.generatedCopy(), null));
+				previous == null
+						? new FileEdit(
+								key.root(), key.relativePath(), existingContent(key, expected), after,
+								expected != null || absentBefore(key), null, null, null)
+						: new FileEdit(
+								key.root(), key.relativePath(), previous.before(), after, previous.beforeKnown(),
+								previous.preservation(), previous.generatedCopy(), null));
 		names.put(canonical, key);
 	}
 
@@ -135,21 +142,7 @@ final class PlanningSession {
 			if (!observed.containsKey(canonical)) names.remove(canonical);
 			return;
 		}
-		FileEdit previous = edits.get(canonical);
-		edits.put(
-				canonical,
-				new FileEdit(
-						key.root(), key.relativePath(),
-						previous != null ? previous.before() : existingContent(key, expected), null,
-						previous != null ? previous.beforeKnown() : knownBaseline(key, expected),
-						previous == null ? null : previous.preservation(),
-						previous == null ? null : previous.generatedCopy(), null));
-		names.put(canonical, key);
-	}
-
-	/** A baseline is known absent only when the observation really held nothing there; an unhashable present file is unknown. */
-	private boolean knownBaseline(FileKey key, String expected) {
-		return expected != null || absentBefore(key);
+		decide(key, expected, null);
 	}
 
 	/** Marks the plan row for one generated copy; a copy already at its destination still enters the generated-copy index. */

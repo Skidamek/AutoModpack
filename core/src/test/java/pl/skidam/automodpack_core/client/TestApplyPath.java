@@ -38,7 +38,7 @@ final class TestApplyPath {
 		return observed;
 	}
 
-	static ApplyPlan.Removal removal(ClientStorage storage, ModpackLoaderService loader, String loaderType)
+	static ApplyPlan.PreparedPlan removal(ClientStorage storage, ModpackLoaderService loader, String loaderType)
 			throws Exception {
 		return new ApplyPlan(storage, loader, loaderType, null).prepareRemoval();
 	}
@@ -50,7 +50,7 @@ final class TestApplyPath {
 			ModpackLoaderService loader,
 			String loaderType) throws Exception {
 		ApplyPlan.PreparedPlan prepared = plan(storage, target, mods, loader, loaderType, false);
-		return new ApplyPlan(storage, loader, loaderType, null).transaction(prepared, target, null).transaction();
+		return new ApplyPlan(storage, loader, loaderType, null).transaction(prepared, false, null).transaction();
 	}
 
 	static UpdateTransaction removalTransaction(
@@ -59,7 +59,6 @@ final class TestApplyPath {
 			String loaderType,
 			boolean removal) throws Exception {
 		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null);
-		ApplyPlan.Removal prepared = plans.prepareRemoval();
-		return plans.transactionOf(prepared, removal, storage.overlayDigest(prepared.installed().modpackId));
+		return plans.transaction(plans.prepareRemoval(), removal, null).transaction();
 	}
 }

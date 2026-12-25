@@ -185,6 +185,14 @@ public final class ClientStorage {
 		};
 	}
 
+	/** Resolves paths under a root without following links. The game directory is the player's own and may be relocated; app-owned roots must never redirect. */
+	public FileTrees.Confinement confinement(Root root) {
+		boolean player = root == Root.GAME_DIR;
+		return FileTrees.Confinement.under(
+				root(root), player ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED,
+				player ? playerRedirects() : Set.of());
+	}
+
 	/** The one physical file location of a root-relative logical path. */
 	public Path rootedPath(Root root, String logicalPath) {
 		return switch (root) {

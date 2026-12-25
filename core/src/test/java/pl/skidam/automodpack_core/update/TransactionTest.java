@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.update;
 
+import pl.skidam.automodpack_core.fs.ValidatedSources;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -686,8 +687,7 @@ class TransactionTest {
 			UpdateTransaction transaction) {
 		void validate() throws IOException {
 			try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-				UpdateTransactionValidator validator = new UpdateTransactionValidator(storage);
-				validator.validate(transaction, validator.mutableInputDrift(transaction), cache, null);
+				new UpdateTransactionValidator(storage).validate(transaction, new ValidatedSources(cache));
 			}
 		}
 	}

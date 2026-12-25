@@ -200,30 +200,10 @@ public final class ProjectionOwnership {
 		Map<Path, String> detachedHashes = new LinkedHashMap<>();
 		Map<Path, FileCache.FileFingerprint> detachedFingerprints = new LinkedHashMap<>();
 		Set<Path> touchedDirectories = new LinkedHashSet<>();
-		Files.walkFileTree(active, new SimpleFileVisitor<>() {
-			@Override
-			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
-				// A junction is a directory to Java but opens its target; skipping it keeps every external file out
-				// of the detach, which only ever speaks for files this projection actually owns.
-				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory)) {
-					return FileVisitResult.SKIP_SUBTREE;
-				}
-				return FileVisitResult.CONTINUE;
-			}
-
-			@Override
-			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-				if (!attributes.isRegularFile()) return FileVisitResult.CONTINUE;
-				breakSharedObjectLink(file, cache, detachedHashes, detachedFingerprints, touchedDirectories);
-				ImmutableFiles.unprotect(file);
-				return FileVisitResult.CONTINUE;
-			}
-
-			@Override
-			public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
-				throw failure;
-			}
-		});
+		for (Path file : projectionFiles(active, true)) {
+			breakSharedObjectLink(file, cache, detachedHashes, detachedFingerprints, touchedDirectories);
+			ImmutableFiles.unprotect(file);
+		}
 		for (Path directory : touchedDirectories) {
 			if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
 		}
@@ -241,7 +221,7 @@ public final class ProjectionOwnership {
 		int keptCopies = 0;
 		IOException firstLinkFailure = null;
 		FileCache cache = storage.identity().files;
-		for (Path file : projectionFiles(active)) {
+		for (Path file : projectionFiles(active, false)) {
 			try {
 				// A sealed file cannot be rewritten in place, so the immutable tripwire answers it from one stat; an
 				// unsealed copy is the player's until this pass re-links it, so it needs the one that also proves a
@@ -277,8 +257,12 @@ public final class ProjectionOwnership {
 		}
 	}
 
-	/** The regular files of the active projection, with every unreadable entry named rather than skipped silently. */
-	private List<Path> projectionFiles(Path active) throws IOException {
+	/**
+	 * The regular files of the active projection. An unreadable entry fails a {@code strict} walk and is named in the log
+	 * by any other. A junction is a directory to Java but opens its target, so one is never entered: this projection only
+	 * speaks for files it actually owns.
+	 */
+	private static List<Path> projectionFiles(Path active, boolean strict) throws IOException {
 		List<Path> files = new ArrayList<>();
 		Files.walkFileTree(active, new SimpleFileVisitor<>() {
 			@Override
@@ -296,7 +280,8 @@ public final class ProjectionOwnership {
 			}
 
 			@Override
-			public FileVisitResult visitFileFailed(Path file, IOException failure) {
+			public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
+				if (strict) throw failure;
 				LOGGER.warn("Cannot read {} while re-sealing the projection: it stays as it is", file, failure);
 				return FileVisitResult.CONTINUE;
 			}

@@ -482,8 +482,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 								Root.GAME_DIR, "mods/remove.jar", hash, bytes.length,
 								UpdatePlan.PreservationProof.ACTIVE_LEDGER)),
 				PlanRows.preservations(removal));
-		UpdateTransaction transaction = UpdateTransaction.createRemoval(
-				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(target.manifest().modpackId()),
+		UpdateTransaction transaction = UpdateTransaction.createLeave(UpdateTransaction.Purpose.MODPACK_REMOVAL, 
+				removal,  expected, storage.overlayDigest(target.manifest().modpackId()),
 				new PlannedAgainst(planInputs(), target.flatTarget().ownershipLedger, null));
 		storage.selections().remove(target.manifest().modpackId());
 		ImmutableFiles.deleteIfExists(storage.objectFile(hash));
@@ -524,8 +524,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				.planRemoval(new UpdatePlanner.Input(removed.flatTarget(), null, files));
 		storage.selections().put(removedId, expected);
 		OverlayRows.putLegacy(storage, removedId, "config/removed-state.txt", removedHash, removedBytes.length);
-		UpdateTransaction transaction = UpdateTransaction.createRemoval(
-				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(removedId),
+		UpdateTransaction transaction = UpdateTransaction.createLeave(UpdateTransaction.Purpose.MODPACK_REMOVAL, 
+				removal,  expected, storage.overlayDigest(removedId),
 				new PlannedAgainst(planInputs(), removed.flatTarget().ownershipLedger, null));
 		Path connection = storage.connectionFile(removedId);
 		Files.createDirectories(connection.getParent());
@@ -606,8 +606,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				commits.run(
 						new UpdateCommit.Fresh(
 								() -> UpdateCommit.Built.of(
-										UpdateTransaction.createDeactivation(
-												deactivation, ClientPlatform.LINUX, expected,
+										UpdateTransaction.createLeave(UpdateTransaction.Purpose.MODPACK_DEACTIVATION, 
+												deactivation,  expected,
 												storage.overlayDigest(target.manifest().modpackId()),
 												new PlannedAgainst(
 														planInputs(), target.flatTarget().ownershipLedger, null))),

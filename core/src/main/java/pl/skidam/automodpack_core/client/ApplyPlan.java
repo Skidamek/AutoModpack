@@ -25,7 +25,6 @@ import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
-import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -51,7 +50,6 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdatePlanner;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
-import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, removal, and replan. */
@@ -63,38 +61,25 @@ final class ApplyPlan {
 		void awaitSourceLookup() throws InterruptedException;
 	}
 
-	/** The built plan plus the observed state and ownership proofs the commit needs; {@code installed} is the review's input. */
+	/**
+	 * The built plan plus the observed state and ownership proofs the commit needs; {@code installed} is the review's
+	 * input. A plan that leaves the active pack has no {@code target}: {@code removed} is the selection it lets go of, and
+	 * its overlay digest is read as it commits.
+	 */
 	record PreparedPlan(
+			SelectedModpackTarget target,
 			UpdatePlan plan,
 			Map<FileKey, FileState> originalFiles,
 			Map<String, FileState> unownedLocalMods,
 			String overlayDigest,
 			PlannedAgainst plannedAgainst,
 			ModpackContentFields installed,
+			SelectionIntent expectedPriorIntent,
+			GroupSelection removed,
 			ClientMergeResolver.Resolution mergeResolution) {
 		PreparedPlan {
 			originalFiles = Map.copyOf(originalFiles);
 			unownedLocalMods = Map.copyOf(unownedLocalMods);
-			if (!HashUtils.isCanonicalSha1(overlayDigest)) {
-				throw new IllegalArgumentException("Prepared overlay digest is invalid");
-			}
-			plannedAgainst = Objects.requireNonNull(plannedAgainst, "plannedAgainst");
-			mergeResolution = mergeResolution == null ? ClientMergeResolver.Resolution.EMPTY : mergeResolution;
-		}
-	}
-
-	record Removal(
-			UpdatePlan plan,
-			ModpackContentFields installed,
-			SelectionIntent expectedPriorIntent,
-			PlannedAgainst plannedAgainst,
-			GroupSelection selection,
-			ClientMergeResolver.Resolution mergeResolution) {
-		Removal {
-			Objects.requireNonNull(plan, "plan");
-			Objects.requireNonNull(installed, "installed");
-			plannedAgainst = Objects.requireNonNull(plannedAgainst, "plannedAgainst");
-			mergeResolution = mergeResolution == null ? ClientMergeResolver.Resolution.EMPTY : mergeResolution;
 		}
 	}
 
@@ -139,46 +124,53 @@ final class ApplyPlan {
 			ClientGenerationDiff.Result observed,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver.resolve(storage, target.flatTarget());
-		UpdatePlan plan = withSwitchConsequences(
+		UpdatePlan plan = finish(
 				UpdatePlanner.plan(observed.plannerInput(localMods, mergeResolution.edits())),
-				LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.owed().launcherSwitch(),
-				observed.planInputs().syncVersions, launcherVersionKnown);
-		plan = observed.owed().rebased(plan);
-		requireFileSlots(plan);
+				LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed, launcherVersionKnown);
 		return new PreparedPlan(
-				plan, observed.files(),
+				target, plan, observed.files(),
 				UnownedLocalMods.of(
 						storage, observed.installed(), observed.files(), plan, observed.mods().standardMods(),
 						storage.clientConfig().current()),
-				observed.overlay().digest(),
-				new PlannedAgainst(
-						observed.planInputs(),
-						observed.installed() == null ? null : observed.installed().ownershipLedger,
-						observed.owed().transactionId()),
-				observed.installed(), mergeResolution);
+				observed.overlay().digest(), plannedAgainst(observed), observed.installed(),
+				target.expectedPriorIntent(), null, mergeResolution);
 	}
 
-	Removal prepareRemoval() throws Exception {
+	PreparedPlan prepareRemoval() throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationDiff.removal(storage);
 		if (observed.active() == null || observed.installed() == null) {
 			throw new IOException("Active modpack generation state is missing");
 		}
-		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
+		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver.resolve(storage, null);
-		UpdatePlan plan = withSwitchConsequences(
-				UpdatePlanner.planRemoval(reconciled.plannerInput(ExistingMods.NONE, mergeResolution.edits())), null,
-				reconciled.owed().launcherSwitch(), reconciled.planInputs().syncVersions,
-				PrismMeta::isVersionResolvable);
-		plan = reconciled.owed().rebased(plan);
-		requireFileSlots(plan);
-		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId)
-				.orElse(null);
-		return new Removal(
-				plan, reconciled.installed(), prior,
-				new PlannedAgainst(
-						reconciled.planInputs(), reconciled.installed().ownershipLedger,
-						reconciled.owed().transactionId()),
-				removalSelection(reconciled.installed(), prior), mergeResolution);
+		UpdatePlan plan = finish(
+				UpdatePlanner.planRemoval(observed.plannerInput(ExistingMods.NONE, mergeResolution.edits())), null,
+				observed, PrismMeta::isVersionResolvable);
+		ModpackContentFields installed = observed.installed();
+		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
+		return new PreparedPlan(
+				null, plan, observed.files(), Map.of(), "",
+				plannedAgainst(observed), installed, prior, removalSelection(installed, prior), mergeResolution);
+	}
+
+	private UpdatePlan finish(
+			UpdatePlan plan,
+			LauncherVersionSwapper.Versions advertised,
+			ClientGenerationDiff.Result observed,
+			BiPredicate<String, String> launcherVersionKnown) throws IOException {
+		UpdatePlan finished = observed.owed()
+				.rebased(
+						withSwitchConsequences(
+								plan, advertised, observed.owed().launcherSwitch(), observed.planInputs().syncVersions,
+								launcherVersionKnown));
+		requireFileSlots(finished);
+		return finished;
+	}
+
+	private static PlannedAgainst plannedAgainst(ClientGenerationDiff.Result observed) {
+		return new PlannedAgainst(
+				observed.planInputs(), observed.installed() == null ? null : observed.installed().ownershipLedger,
+				observed.owed().transactionId());
 	}
 
 	/**
@@ -221,8 +213,7 @@ final class ApplyPlan {
 	 * commit will require: anything else refuses the plan before a single byte moves.
 	 */
 	void requireFileSlots(UpdatePlan plan) throws IOException {
-		FileTrees.Confinement confinement = FileTrees.Confinement
-				.under(storage.gameDirectory(), FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
+		FileTrees.Confinement confinement = storage.confinement(Root.GAME_DIR);
 		for (FileEdit file : plan.files()) {
 			if (file.root() != Root.GAME_DIR) continue;
 			Path path = confinement.resolve(file.relativePath(), "Pack path");
@@ -271,55 +262,41 @@ final class ApplyPlan {
 		}
 	}
 
-	PreparedPlan replanUpdate(
-			SelectedModpackTarget target,
-			ExistingMods localMods,
-			UpdatePlan expectedOutcome,
-			Path blockedPath,
-			String mismatchMessage,
-			BiPredicate<String, String> launcherVersionKnown) throws IOException {
+	/** Plans the same move again from what is on disk now; it must come out as the player approved it. */
+	PreparedPlan replan(PreparedPlan approved, ExistingMods localMods, Path blockedPath) throws IOException {
 		PreparedPlan rebuilt;
 		try {
-			rebuilt = observe(target, localMods, false, false, launcherVersionKnown);
+			rebuilt = approved.target() == null ? prepareRemoval()
+					: observe(approved.target(), localMods, false, false, PrismMeta::isVersionResolvable);
 		} catch (IOException e) {
 			throw e;
 		} catch (Exception e) {
-			throw new IOException("Pending modpack update could not be replanned", e);
+			throw new IOException("Pending modpack change could not be replanned", e);
 		}
-		if (!expectedOutcome.sameOutcome(rebuilt.plan())) {
-			throw new UpdateReplanRequiredException(blockedPath, mismatchMessage);
+		if (!approved.plan().sameOutcome(rebuilt.plan())) {
+			throw new UpdateReplanRequiredException(
+					blockedPath, "Mutable input changed the reviewed "
+							+ (approved.target() == null ? "removal" : "update") + " consequences");
 		}
 		return rebuilt;
 	}
 
-	UpdateCommit.Built replanRemoval(
-			UpdatePlan expectedOutcome,
-			boolean remove,
-			Path blockedPath,
-			String mismatchMessage) throws IOException {
-		Removal rebuilt;
-		try {
-			rebuilt = prepareRemoval();
-		} catch (IOException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new IOException("Pending modpack removal could not be replanned", e);
-		}
-		if (!expectedOutcome.sameOutcome(rebuilt.plan())) {
-			throw new UpdateReplanRequiredException(blockedPath, mismatchMessage);
-		}
-		return UpdateCommit.Built
-				.of(transactionOf(rebuilt, remove, storage.overlayDigest(rebuilt.installed().modpackId)));
-	}
-
-	UpdateCommit.Built transaction(PreparedPlan update, SelectedModpackTarget target, String stateKind)
-			throws IOException {
-		ClientMergeResolver.materializeToCas(storage, update.mergeResolution());
-		UpdateTransaction transaction = UpdateTransaction
-				.create(update.plan(), target, update.overlayDigest(), update.plannedAgainst());
-		transaction.stateKind = stateKind == null ? "" : stateKind;
-		transaction.setMergeReceiptChanges(
-				update.mergeResolution().receiptPuts(), update.mergeResolution().receiptRemovals());
+	/** The transaction that commits {@code prepared}; {@code forget} says whether leaving a pack also drops its selection. */
+	UpdateCommit.Built transaction(PreparedPlan prepared, boolean forget, String stateKind) throws IOException {
+		ClientMergeResolver.Resolution merges = prepared.mergeResolution();
+		ClientMergeResolver.materializeToCas(storage, merges);
+		SelectedModpackTarget target = prepared.target();
+		UpdateTransaction transaction = target != null
+				? UpdateTransaction
+						.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst())
+				: UpdateTransaction.createLeave(
+						forget ? UpdateTransaction.Purpose.MODPACK_REMOVAL
+								: UpdateTransaction.Purpose.MODPACK_DEACTIVATION,
+						prepared.plan(), prepared.expectedPriorIntent(),
+						storage.overlayDigest(prepared.installed().modpackId),
+						prepared.plannedAgainst());
+		if (stateKind != null) transaction.stateKind = stateKind;
+		transaction.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
 		return new UpdateCommit.Built(transaction, target);
 	}
 
@@ -358,19 +335,5 @@ final class ApplyPlan {
 		Set<String> stale = new TreeSet<>(intent.enabled());
 		stale.removeAll(selected);
 		return GroupSelection.removal(intent, new TreeSet<>(selected), new TreeSet<>(stale));
-	}
-
-	UpdateTransaction transactionOf(Removal preparation, boolean removal, String overlayDigest) throws IOException {
-		ClientMergeResolver.materializeToCas(storage, preparation.mergeResolution());
-		UpdateTransaction transaction = removal
-				? UpdateTransaction.createRemoval(
-						preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
-						preparation.plannedAgainst())
-				: UpdateTransaction.createDeactivation(
-						preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
-						preparation.plannedAgainst());
-		transaction.setMergeReceiptChanges(
-				preparation.mergeResolution().receiptPuts(), preparation.mergeResolution().receiptRemovals());
-		return transaction;
 	}
 }

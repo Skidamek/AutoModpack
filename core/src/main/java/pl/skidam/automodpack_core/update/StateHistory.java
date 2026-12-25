@@ -972,12 +972,7 @@ public final class StateHistory {
 			if (!FileIntegrity.matchesNamed(live, file.size(), file.sha1(), cache)) {
 				throw new IOException("Cannot pin instance tree file: " + file.path());
 			}
-			VerifiedFileTransfer.publish(
-					VerifiedFileTransfer.Request
-							.of(
-									live, object, file.size(), file.sha1(), VerifiedFileTransfer.How.COPY,
-									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-							.cache(cache));
+			ClientObjectStore.storeCopy(storage, live, file.sha1(), file.size());
 		}
 	}
 

@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -10,10 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
-import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.PathFold;
-import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
@@ -22,14 +18,12 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** The overlay rows one reconcile pass changes, per pack, written in one state mutation each. */
 final class OverlayCapture {
 	private final ClientStorage storage;
-	private final FileCache cache;
 	private final Map<String, ClientOverlaySnapshot> overlays = new HashMap<>();
 	private final Map<String, Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row>> puts = new TreeMap<>();
 	private final Map<String, Set<ClientOverlaySnapshot.Key>> removals = new TreeMap<>();
 
 	OverlayCapture(ClientStorage storage) {
 		this.storage = storage;
-		this.cache = storage.identity().files;
 	}
 
 	/**
@@ -69,19 +63,10 @@ final class OverlayCapture {
 				: existing;
 		if (effective != null && effective.state().equals(row.state())) return;
 		if (state.regularFile()) {
-			Path object = storage.objectFile(state.sha1());
 			// A planned object is unpinned until the overlay row names it: hold a planning lease across the write so a
 			// concurrent shared-root collection cannot delete it in the window before the row lands.
 			ClientObjectStore.leaseForPlan(storage, Set.of(state.sha1()));
-			if (!FileIntegrity.matchesNamed(object, state.size(), state.sha1(), cache)) {
-				VerifiedFileTransfer.publish(
-						VerifiedFileTransfer.Request
-								.of(
-										storage.gamePath(path), object, state.size(), state.sha1(),
-										VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE,
-										VerifiedFileTransfer.Protection.IMMUTABLE)
-								.cache(cache));
-			}
+			ClientObjectStore.storeCopy(storage, storage.gamePath(path), state.sha1(), state.size());
 		}
 		Set<ClientOverlaySnapshot.Key> packRemovals = removals.get(pack);
 		if (packRemovals != null) packRemovals.remove(key);

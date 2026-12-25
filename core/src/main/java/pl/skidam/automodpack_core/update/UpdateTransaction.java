@@ -1,14 +1,9 @@
 package pl.skidam.automodpack_core.update;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.io.UncheckedIOException;
-import java.io.Writer;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import java.nio.charset.StandardCharsets;
-import java.security.DigestOutputStream;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -17,8 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonPrimitive;
-import com.google.gson.stream.JsonWriter;
 
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -101,38 +94,25 @@ public final class UpdateTransaction {
 			SelectedModpackTarget target,
 			String overlayDigest,
 			PlannedAgainst plannedAgainst) {
-		Objects.requireNonNull(plan, "plan");
-		Objects.requireNonNull(target, "target");
-		if (!plan.modpackId().equals(target.manifest().modpackId())) {
-			throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
-		}
-		if (!plan.packTarget().equals(target.packTarget())) {
-			throw new IllegalArgumentException("Plan and selected target generation identities disagree");
-		}
+		requireSameTarget(plan, target);
 		return build(
 				Purpose.MODPACK_UPDATE, plan, target.packTarget(), target.document().ownershipLedger(),
 				target.expectedPriorIntent(), target.selection().intent().withPlatform(target.platform()),
 				overlayDigest, plannedAgainst);
 	}
 
-	public static UpdateTransaction createRemoval(
+	/** Leaves the pack: {@link Purpose#MODPACK_REMOVAL} forgets its saved selection, {@link Purpose#MODPACK_DEACTIVATION} keeps it. */
+	public static UpdateTransaction createLeave(
+			Purpose purpose,
 			UpdatePlan plan,
-			ClientPlatform platform,
 			SelectionIntent expectedPriorIntent,
 			String overlayDigest,
 			PlannedAgainst plannedAgainst) {
-		return createRemovalLike(
-				Purpose.MODPACK_REMOVAL, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
-	}
-
-	public static UpdateTransaction createDeactivation(
-			UpdatePlan plan,
-			ClientPlatform platform,
-			SelectionIntent expectedPriorIntent,
-			String overlayDigest,
-			PlannedAgainst plannedAgainst) {
-		return createRemovalLike(
-				Purpose.MODPACK_DEACTIVATION, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
+		OwnershipLedger ledger = OwnershipLedger
+				.fromFields(Objects.requireNonNull(plannedAgainst.installedLedger(), "plannedAgainst.installedLedger"));
+		return build(
+				purpose, plan, plan.packTarget(), ledger, expectedPriorIntent,
+				new SelectionIntent(Set.of(), Set.of(), ClientPlatform.current()), overlayDigest, plannedAgainst);
 	}
 
 	/** A repair keeps the active generation and its pinned selection; only the files the player picked change. */
@@ -141,14 +121,7 @@ public final class UpdateTransaction {
 			SelectedModpackTarget target,
 			String overlayDigest,
 			PlannedAgainst plannedAgainst) {
-		Objects.requireNonNull(plan, "plan");
-		Objects.requireNonNull(target, "target");
-		if (!plan.modpackId().equals(target.manifest().modpackId())) {
-			throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
-		}
-		if (!plan.packTarget().equals(target.packTarget())) {
-			throw new IllegalArgumentException("Plan and selected target generation identities disagree");
-		}
+		requireSameTarget(plan, target);
 		SelectionIntent pinned = target.selection().intent().withPlatform(target.platform());
 		return build(
 				Purpose.REPAIR, plan, target.packTarget(), target.document().ownershipLedger(), pinned, pinned,
@@ -167,19 +140,10 @@ public final class UpdateTransaction {
 		return transaction;
 	}
 
-	private static UpdateTransaction createRemovalLike(
-			Purpose purpose,
-			UpdatePlan plan,
-			ClientPlatform platform,
-			SelectionIntent expectedPriorIntent,
-			String overlayDigest,
-			PlannedAgainst plannedAgainst) {
-		Objects.requireNonNull(plan, "plan");
-		OwnershipLedger ledger = OwnershipLedger
-				.fromFields(Objects.requireNonNull(plannedAgainst.installedLedger(), "plannedAgainst.installedLedger"));
-		return build(
-				purpose, plan, plan.packTarget(), ledger, expectedPriorIntent,
-				new SelectionIntent(Set.of(), Set.of(), platform), overlayDigest, plannedAgainst);
+	private static void requireSameTarget(UpdatePlan plan, SelectedModpackTarget target) {
+		if (!plan.packTarget().equals(target.packTarget())) {
+			throw new IllegalArgumentException("Plan and selected target generation identities disagree");
+		}
 	}
 
 	private static UpdateTransaction build(
@@ -205,53 +169,22 @@ public final class UpdateTransaction {
 
 	/** The one canonical seal of a durable plan: its persisted shape with object members sorted, hashed as it is written. */
 	public static String planDigest(UpdatePlan plan) {
-		Objects.requireNonNull(plan, "plan");
-		MessageDigest digest = HashUtils.newSha1Digest();
-		Writer sink = new OutputStreamWriter(
-				new DigestOutputStream(OutputStream.nullOutputStream(), digest), StandardCharsets.UTF_8);
-		try (JsonWriter writer = new JsonWriter(sink)) {
-			// JsonElement.toString() settings, so the bytes stay identical to the historical reserialization.
-			writer.setLenient(true);
-			writer.setHtmlSafe(false);
-			writer.setSerializeNulls(true);
-			writeCanonical(writer, ConfigTools.COMPACT.toJsonTree(plan));
-		} catch (IOException impossible) {
-			throw new UncheckedIOException(impossible);
-		}
-		return HexFormat.of().formatHex(digest.digest());
+		return HashUtils.sha1(canonical(ConfigTools.COMPACT.toJsonTree(plan)).toString());
 	}
 
-	/** Writes {@code element} like {@link JsonElement#toString()}, with object members visited in sorted key order. */
-	private static void writeCanonical(JsonWriter out, JsonElement element) throws IOException {
-		if (element == null || element.isJsonNull()) {
-			out.nullValue();
-			return;
+	private static JsonElement canonical(JsonElement element) {
+		if (element instanceof JsonArray array) {
+			JsonArray sorted = new JsonArray();
+			for (JsonElement item : array) sorted.add(canonical(item));
+			return sorted;
 		}
-		if (element.isJsonPrimitive()) {
-			JsonPrimitive primitive = element.getAsJsonPrimitive();
-			if (primitive.isNumber()) {
-				out.value(primitive.getAsNumber());
-			} else if (primitive.isBoolean()) {
-				out.value(primitive.getAsBoolean());
-			} else {
-				out.value(primitive.getAsString());
-			}
-			return;
-		}
-		if (element.isJsonArray()) {
-			out.beginArray();
-			for (JsonElement item : element.getAsJsonArray()) writeCanonical(out, item);
-			out.endArray();
-			return;
-		}
-		out.beginObject();
-		List<Map.Entry<String, JsonElement>> members = new ArrayList<>(element.getAsJsonObject().entrySet());
-		members.sort(Map.Entry.comparingByKey());
-		for (Map.Entry<String, JsonElement> member : members) {
-			out.name(member.getKey());
-			writeCanonical(out, member.getValue());
-		}
-		out.endObject();
+		if (!(element instanceof JsonObject object)) return element;
+		JsonObject sorted = new JsonObject();
+		object.entrySet()
+				.stream()
+				.sorted(Map.Entry.comparingByKey())
+				.forEach(member -> sorted.add(member.getKey(), canonical(member.getValue())));
+		return sorted;
 	}
 
 	/** The pending work must be able to rebuild its target generation offline, so every transaction carries its target's exact ledger. */
