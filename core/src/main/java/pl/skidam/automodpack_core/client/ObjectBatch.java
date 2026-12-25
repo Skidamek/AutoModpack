@@ -13,7 +13,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -31,12 +34,14 @@ import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Threads;
 
 /**
  * Verified downloads remain private until all content and namespace barriers have completed. {@link #flush} forces
  * every held file (in parallel across up to 4 workers on non-rotational stores), publishes them to the CAS, forces
- * touched shard directories, and writes cache records. A force that failed fails only its own object; the rest publish.
- * Held files surviving a crash are untrusted and must be rehashed.
+ * touched shard directories, and writes cache records. On rotational stores one background thread forces held files
+ * while the downloads run, so {@link #flush} forces only what it did not reach. A force that failed fails only its own
+ * object; the rest publish. Held files surviving a crash are untrusted and must be rehashed.
  */
 final class ObjectBatch {
 	private static final Logger LOGGER = LogManager.getLogger(ObjectBatch.class);
@@ -46,10 +51,12 @@ final class ObjectBatch {
 		final long size;
 		final Path file;
 		final QueuedDownload task;
-		/** Written by the join force worker, read after the fan-out drains. */
+		/** Written by the thread that forces the file, read after the background force and the join fan-out are done. */
 		Throwable failure;
 		/** Only a forced object may publish. */
 		boolean forced;
+		/** Done once the background thread no longer touches the file, whether it forced the file or left it to the join. */
+		CompletableFuture<Void> background = CompletableFuture.completedFuture(null);
 
 		Held(String sha1, long size, Path file, QueuedDownload task) {
 			this.sha1 = sha1;
@@ -73,59 +80,76 @@ final class ObjectBatch {
 	// Receipt, join-time file forces on Linux NVMe/btrfs: 64 x 256 KiB fresh files 1 worker 92-100 ms vs 4 workers 25-29 ms;
 	// 256 x 64 KiB files 1 worker 143-178 ms vs 4 workers 52-53 ms. The same cap serves both joins on solid-state stores.
 	private static final int MAX_PARALLEL_FORCES = 4;
+	// Receipt, background thread vs forcing at join on a spinning disk (NTFS in a Windows 11 VM, same files each way):
+	// 90 files at 12.5 MB/s waited 81 ms vs 964-1141 ms at join; 200 files at 100 MB/s took 5.3-6.9 s vs 6.5-8.4 s overall.
 
 	private final Probe probe;
 	private final DataRootResolver.Layout dataLayout;
 	private final DataRootResolver.Location owner;
 	private final Path stagingDirectory;
-	private final boolean allowParallelForces;
+	/** Null when every force runs on the thread that calls {@link #flush}. */
+	private final ExecutorService backgroundForce;
+	private final CompletableFuture<Boolean> notRotational;
 	private final Object admission = new Object();
 	private final ArrayDeque<Held> held = new ArrayDeque<>();
 	private final Set<Path> owned = ConcurrentHashMap.newKeySet();
 	// Serializes whole flushes, so only one publisher owns the cache file and one drain wins the ledger.
 	private final Object flushLock = new Object();
 	private volatile Boolean enforcementWorks;
-	private Boolean parallelForces;
+	// Written under admission, so no hold submits to a pool that is already shut down.
+	private volatile boolean closed;
 	// One additive lease per batch: every held object is pinned before it can reach the CAS, and a growing download
 	// never replaces another in-flight pin the way a receipt rewrite did.
 	private SharedObjectOwnership.Lease objectLease;
 
 	static ObjectBatch parallel(DataRootResolver.Layout layout, Path stagingDirectory) {
-		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true, null);
+		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, ForceProfile.MEASURED, null);
 	}
 
 	static ObjectBatch parallel(
 			DataRootResolver.Layout layout,
 			Path stagingDirectory,
 			DataRootResolver.Location owner) {
-		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true, owner);
+		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, ForceProfile.MEASURED, owner);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout) {
-		this(layout, layout.stagingDirectory(), (step, path) -> {}, false, null);
+		this(layout, layout.stagingDirectory(), (step, path) -> {}, null, null);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout, Probe probe) {
-		this(layout, layout.stagingDirectory(), probe, false, null);
+		this(layout, layout.stagingDirectory(), probe, null, null);
 	}
 
-	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean allowParallelForces) {
-		this(layout, stagingDirectory, probe, allowParallelForces, null);
+	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, ForceProfile.Check forceProfile) {
+		this(layout, stagingDirectory, probe, forceProfile, null);
 	}
 
-	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean allowParallelForces,
+	/** Without a force profile the batch starts no threads and forces everything on the thread that flushes. */
+	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, ForceProfile.Check forceProfile,
 			DataRootResolver.Location owner) {
 		this.dataLayout = Objects.requireNonNull(layout, "layout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
 		this.probe = Objects.requireNonNull(probe, "probe");
-		this.allowParallelForces = allowParallelForces;
 		this.owner = owner;
+		if (forceProfile == null) {
+			this.backgroundForce = null;
+			this.notRotational = CompletableFuture.completedFuture(false);
+		} else {
+			this.backgroundForce = Executors.newSingleThreadExecutor(Threads.daemon("AutoModpackObjectForce"));
+			// Measured before the downloads load the disk, which could make a solid-state store look rotational.
+			this.notRotational = CompletableFuture
+					.supplyAsync(() -> forceProfile.isNotRotational(layout.stagingDirectory()), backgroundForce);
+		}
 	}
 
 	void hold(Held object) {
 		synchronized (admission) {
 			owned.add(object.file);
 			held.add(object);
+			if (backgroundForce == null || closed) return;
+			object.background = CompletableFuture
+					.runAsync(() -> { if (!closed && !canParallelForce()) forceOnce(object); }, backgroundForce);
 		}
 	}
 
@@ -273,8 +297,15 @@ final class ObjectBatch {
 		task.sliceGuard = null;
 	}
 
-	/** Releases the batch's ownership lease once a flush already in flight has finished. */
+	/**
+	 * Releases the batch's ownership lease once a flush already in flight has finished. The background thread ends after
+	 * the force it is in, never interrupted because that would close the file mid-force; a later flush forces the rest.
+	 */
 	void close() {
+		synchronized (admission) {
+			closed = true;
+			if (backgroundForce != null) backgroundForce.shutdown();
+		}
 		synchronized (flushLock) {
 			releaseLease();
 		}
@@ -306,7 +337,7 @@ final class ObjectBatch {
 		probe.reached(Step.FORCED, file);
 	}
 
-	private void forceAtJoin(Held held) {
+	private void forceOnce(Held held) {
 		if (held.forced || held.failure != null) return;
 		try {
 			forceHeld(held.file);
@@ -318,6 +349,9 @@ final class ObjectBatch {
 
 	private List<QueuedDownload> publish(List<Held> pending) {
 		List<QueuedDownload> failed = new ArrayList<>();
+		// Join ignores interrupts and leaves the background thread done with every file before any is published or deleted.
+		CompletableFuture.allOf(pending.stream().map(object -> object.background).toArray(CompletableFuture[]::new))
+				.join();
 		try {
 			pin(pending);
 		} catch (IOException e) {
@@ -387,12 +421,12 @@ final class ObjectBatch {
 	private void forceAtJoinAll(List<Held> items) {
 		if (items.isEmpty()) return;
 		if (!canParallelForce()) {
-			for (Held next : items) forceAtJoin(next);
+			for (Held next : items) forceOnce(next);
 			return;
 		}
 		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
-		if (enforcementWorks == null) forceAtJoin(items.get(0));
-		fanOut("AutoModpackJoinForce", items, this::forceAtJoin);
+		if (enforcementWorks == null) forceOnce(items.get(0));
+		fanOut("AutoModpackJoinForce", items, this::forceOnce);
 	}
 
 	private <T> void fanOut(String name, List<T> items, Consumer<T> action) {
@@ -419,11 +453,7 @@ final class ObjectBatch {
 	}
 
 	private boolean canParallelForce() {
-		if (!allowParallelForces) return false;
-		if (parallelForces == null) {
-			parallelForces = ForceProfile.isNotRotationalStore(dataLayout.stagingDirectory());
-		}
-		return parallelForces;
+		return notRotational.join();
 	}
 
 	private static int parallelForces() {

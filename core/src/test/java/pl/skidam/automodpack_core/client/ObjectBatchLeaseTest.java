@@ -4,15 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.Stream;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
@@ -34,14 +38,16 @@ class ObjectBatchLeaseTest {
 	@TempDir
 	Path temporaryDirectory;
 
-	@Test
-	void sameInstanceMaintenanceKeepsAnActiveBatchLeaseUntilTheBatchCloses() throws Exception {
+	@ParameterizedTest(name = "background force {0}")
+	@ValueSource(booleans = {false, true})
+	void sameInstanceMaintenanceKeepsAnActiveBatchLeaseUntilTheBatchCloses(boolean backgroundForce) throws Exception {
 		ClientStorage storage = TestDataRoot
 				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		Files.createDirectories(storage.modsDirectory());
 		DataRootResolver.Layout layout = storage.dataLocation().layout();
-		ObjectBatch batch = new ObjectBatch(
-				layout, storage.stagingDirectory(), (step, path) -> {}, false, storage.dataLocation());
+		ObjectBatch batch = new ObjectBatch(layout, storage.stagingDirectory(), (step, path) -> {
+			if (step == ObjectBatch.Step.BEFORE_PUBLISH) assertPinned(layout, path);
+		}, backgroundForce ? directory -> false : null, storage.dataLocation());
 		Path object;
 		try {
 			byte[] bytes = bytes(20_000, 7);
@@ -92,6 +98,20 @@ class ObjectBatchLeaseTest {
 				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
 				"closing the batch releases its lease and the unreferenced object");
 		assertFalse(Files.exists(object, LinkOption.NOFOLLOW_LINKS));
+	}
+
+	/** The held file sits in {@code staging/<sha1>/}, and its hash must be leased before it moves into the CAS. */
+	private static void assertPinned(DataRootResolver.Layout layout, Path held) {
+		String sha1 = held.getParent().getFileName().toString();
+		try (Stream<Path> files = Files.list(layout.objectOwnersDirectory())) {
+			boolean pinned = false;
+			for (Path lease : files.filter(file -> file.toString().endsWith(".lease")).toList()) {
+				pinned |= Files.readString(lease).contains(sha1);
+			}
+			assertTrue(pinned, "an object is pinned before it is published");
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
 	}
 
 	private static QueuedDownload task(String sha1, long size) {
