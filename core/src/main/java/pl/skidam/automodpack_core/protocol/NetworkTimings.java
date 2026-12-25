@@ -46,11 +46,16 @@ public final class NetworkTimings {
 
 	/** Absolute TCP connect ceiling; the socket timeout is the operation deadline, not a per-read idle guard. */
 	public static final Duration CONNECT_TIMEOUT = NETWORK_TIMEOUT;
-	/** Absolute MAGIC + TLS handshake ceiling, replacing the old per-read 15 s idle timeout. */
+	/** Absolute MAGIC + TLS handshake ceiling. */
 	public static final Duration HANDSHAKE_TIMEOUT = NETWORK_TIMEOUT;
 	/** Holepunch connect and negotiation remain two 15 s phases; a bounded transport open may use both. */
 	public static final Duration HOLEPUNCH_CONNECT_TIMEOUT = NETWORK_TIMEOUT.multipliedBy(2);
-	/** DoH fan-out deadline, already receipted and unchanged. */
+	/**
+	 * The whole DoH fan-out deadline, retries included. Receipt: a healthy DoH answer returns in a few hundred
+	 * milliseconds, while without a deadline one blackholed provider parked first joins for 30 to 60 seconds. Every
+	 * resolver that answered before it takes part in the quorum, so a slow dissenting answer cannot be hidden behind an
+	 * early completion; one that did not is UNAVAILABLE.
+	 */
 	public static final Duration DOH_DEADLINE = Duration.ofSeconds(5);
 	/** CRL check deadline, already receipted and unchanged. */
 	public static final Duration CRL_DEADLINE = Duration.ofSeconds(4);

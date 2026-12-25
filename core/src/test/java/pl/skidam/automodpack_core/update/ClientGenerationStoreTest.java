@@ -54,29 +54,6 @@ class ClientGenerationStoreTest {
 	Path temporaryDirectory;
 
 	@Test
-	void aMutatedReadCannotCorruptTheNextRead() throws Exception {
-		ClientStorage storage = storage();
-		String hash = store(storage, "projection-object");
-		PackDocument document = document(FIRST_PACK, hash, Files.size(storage.objectFile(hash)), TestPacks.CREATED);
-		TestPacks.stageGeneration(storage, document);
-		storage.writeActiveState(new ActivePointer(document, SelectionIntent.ofEnabled(Set.of("main"))));
-		ClientStorageJsons.ClientGenerationStateFields read = storage.readActiveState();
-		read.contentToken = "0".repeat(40);
-		read.detached = true;
-		read.selection.enabled = List.of("tampered");
-		read.manifest = null;
-		read.ownershipLedger = null;
-		ClientStorageJsons.ClientGenerationStateFields next = storage.readActiveState();
-		assertEquals(document.contentToken(), next.contentToken);
-		assertFalse(next.detached);
-		assertNotNull(next.manifest);
-		assertEquals(List.of("main"), next.selection.enabled);
-		assertEquals(
-				document.contentToken(),
-				new ClientGenerationStore(storage).activeDocument().orElseThrow().contentToken());
-	}
-
-	@Test
 	void reconstructsTheActiveTargetFromMirrorCasAndActiveState() throws Exception {
 		ClientStorage storage = storage();
 		String hash = store(storage, "projection-object");
@@ -495,7 +472,7 @@ class ClientGenerationStoreTest {
 		schema1.active.manifest = wrong.toFields();
 		schema1.active.createdAt = document.createdAt().toString();
 		Files.writeString(pointer, ConfigTools.GSON.toJson(schema1), StandardCharsets.UTF_8);
-		assertThrows(IOException.class, storage::readActiveState);
+		assertThrows(IOException.class, storage::activePointer);
 	}
 
 	@Test
@@ -528,7 +505,7 @@ class ClientGenerationStoreTest {
 		assertFalse(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(secondHash)));
 		assertNotNull(generations.newestDocument(SECOND_PACK));
-		assertEquals(second.contentToken(), storage.readActiveState().contentToken);
+		assertEquals(second.contentToken(), storage.activePointer().contentToken());
 		assertThrows(IOException.class, () -> lifecycle.forgetModpack(SECOND_PACK));
 	}
 
@@ -721,7 +698,7 @@ class ClientGenerationStoreTest {
 		assertEquals(3, result.deletedObjectCount());
 		assertEquals(deletedBytes, result.deletedObjectBytes());
 		assertArrayEquals(mirrorBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
-		assertEquals(first.contentToken(), storage.readActiveState().contentToken);
+		assertEquals(first.contentToken(), storage.activePointer().contentToken());
 		assertEquals(overlayHash, OverlayRows.edits(storage, FIRST_PACK).get("config/options.txt").sha1());
 		assertEquals(
 				ClientGenerationCatalog.LookupStatus.NOT_RETAINED,

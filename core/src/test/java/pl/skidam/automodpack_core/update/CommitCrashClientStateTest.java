@@ -82,7 +82,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 			assertFalse(Files.exists(storage.transactionFile()));
 		} else {
 			assertInstanceOf(UpdateCommit.Applied.class, outcome, setting);
-			assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
+			assertEquals(target.packTarget().contentToken(), storage.activePointer().contentToken());
 		}
 		assertSameClientConfig(saved, storage.clientConfig().current(), setting);
 		assertSameClientConfig(
@@ -474,7 +474,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		assertFalse(Files.exists(generatedLive));
 		assertTrue(FileIntegrity.matches(storage.objectFile(hash), bytes.length, hash));
 		assertFalse(Files.exists(storage.activeDirectory()));
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())));
 		assertTrue(storage.selections().get(target.manifest().modpackId()).isEmpty());
 	}
@@ -589,7 +589,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		assertFalse(Files.exists(live.getParent()));
 		assertTrue(Files.isDirectory(userFile.getParent()));
 		assertEquals("user-owned", Files.readString(userFile, StandardCharsets.UTF_8));
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())));
 		assertEquals(expected, storage.selections().get(target.manifest().modpackId()).orElseThrow());
 		assertEquals(

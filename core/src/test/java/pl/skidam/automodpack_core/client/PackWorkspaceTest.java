@@ -157,7 +157,7 @@ class PackWorkspaceTest {
 
 		workspace.stopSyncing("detach1");
 
-		assertTrue(storage.readActiveState().detached);
+		assertTrue(storage.activePointer().detached());
 		InstalledPacks.Pack pack = workspace.installedPack("detach1");
 		assertNotNull(pack);
 		assertTrue(pack.detached());

@@ -101,7 +101,7 @@ class StackedInGameUpdateTest {
 		assertArrayEquals(bytes(KEPT, actions), Files.readAllBytes(instance.storage().gamePath(KEPT)));
 		assertFalse(
 				Files.exists(instance.storage().gamePath(DROPPED)), "the first update's delete is never left behind");
-		assertEquals(latest.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+		assertEquals(latest.packTarget().contentToken(), instance.storage().activePointer().contentToken());
 	}
 
 	/** Whole instances v5.0.0-rc.10 left behind: an update from "one" to "two" that waits for one file a game holds. */
@@ -116,7 +116,7 @@ class StackedInGameUpdateTest {
 						"two"),
 				finished.tree());
 		assertEquals("two", Files.readString(finished.storage.activePath("mods/pack.jar")));
-		assertEquals(UPDATED_BY_RC10, finished.storage.readActiveState().contentToken);
+		assertEquals(UPDATED_BY_RC10, finished.storage.activePointer().contentToken());
 
 		ClientScenario undone = rc10(fixture, "undone");
 		undone.playing(path -> path.endsWith("held.txt") || path.endsWith("pack.jar"));
@@ -192,7 +192,7 @@ class StackedInGameUpdateTest {
 
 		assertFalse(Files.exists(instance.storage().gamePath(ADDED)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(instance.storage().gamePath(MANAGED)));
-		assertEquals(dropped.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+		assertEquals(dropped.packTarget().contentToken(), instance.storage().activePointer().contentToken());
 	}
 
 	@ParameterizedTest
@@ -211,7 +211,7 @@ class StackedInGameUpdateTest {
 		for (String path : List.of(MANAGED, KEPT, DROPPED)) {
 			assertFalse(Files.exists(instance.storage().gamePath(path)), path);
 		}
-		assertNull(instance.storage().readActiveState());
+		assertNull(instance.storage().activePointer());
 		assertEquals("0.16." + (3 + actions), instance.launcherVersion(FABRIC));
 	}
 
@@ -308,7 +308,7 @@ class StackedInGameUpdateTest {
 
 		assertEquals("0.16.5", instance.launcherVersion(FABRIC));
 		assertEquals("1.21.4", instance.launcherVersion("net.minecraft"));
-		assertEquals(step.equals("remove"), instance.storage().readActiveState() == null);
+		assertEquals(step.equals("remove"), instance.storage().activePointer() == null);
 	}
 
 	@Test
@@ -354,7 +354,7 @@ class StackedInGameUpdateTest {
 		assertArrayEquals(bytes(KEPT, 2), Files.readAllBytes(instance.storage().gamePath(KEPT)));
 		assertFalse(Files.exists(instance.storage().gamePath(DROPPED)));
 		assertFalse(Files.exists(instance.storage().transactionFile()));
-		assertEquals(second.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+		assertEquals(second.packTarget().contentToken(), instance.storage().activePointer().contentToken());
 	}
 
 	@Test
@@ -372,7 +372,7 @@ class StackedInGameUpdateTest {
 						.bootAsIs());
 
 		assertFalse(Files.exists(instance.storage().transactionFile()));
-		assertEquals(first.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+		assertEquals(first.packTarget().contentToken(), instance.storage().activePointer().contentToken());
 		assertEquals(
 				1, UpdateRecovery.deferredGuard(instance.storage()).evaluateAndRecord(transactionId).restarts(),
 				"a finished replay forgets its deferred restarts");
@@ -399,7 +399,7 @@ class StackedInGameUpdateTest {
 		assertTrue(instance.restart().scannedFilesChanged());
 
 		assertEquals("0.16.5", instance.launcherVersion(FABRIC));
-		assertEquals(switching.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+		assertEquals(switching.packTarget().contentToken(), instance.storage().activePointer().contentToken());
 	}
 
 	@ParameterizedTest
@@ -418,7 +418,7 @@ class StackedInGameUpdateTest {
 			assertArrayEquals(bytes(path, 0), Files.readAllBytes(instance.storage().gamePath(path)), path);
 		}
 		assertEquals(
-				instance.installed().packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+				instance.installed().packTarget().contentToken(), instance.storage().activePointer().contentToken());
 	}
 
 	private static void assertHeld(HeldInstance instance, UpdateCommit.Outcome outcome) throws Exception {

@@ -63,7 +63,6 @@ public final class ClientStorage {
 	private final ClientConfigStore clientConfig;
 	private final Path fileCacheFile;
 	private final Path modCacheFile;
-	private final Path platformCacheFile;
 	private final ClientStateFiles stateFiles;
 	private final ClientSelectionStore selectionStore;
 	/** Retained-generation collection claims per pack, owned by {@link ClientGenerationCatalog#retainedClaims}. */
@@ -79,7 +78,6 @@ public final class ClientStorage {
 		this.clientConfig = new ClientConfigStore(gameDirectory.resolve(CLIENT_CONFIG_FILE).normalize());
 		this.fileCacheFile = dataLayout.fileCacheFile();
 		this.modCacheFile = dataLayout.modCacheFile();
-		this.platformCacheFile = dataLayout.platformCacheFile();
 		this.stateFiles = new ClientStateFiles(
 				gameDirectory.resolve(CLIENT_STATE_FILE).normalize(),
 				gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize(),
@@ -324,10 +322,6 @@ public final class ClientStorage {
 
 	public Path modCacheFile() {
 		return modCacheFile;
-	}
-
-	public Path platformCacheFile() {
-		return platformCacheFile;
 	}
 
 	public Path packsDirectory() {
@@ -593,18 +587,8 @@ public final class ClientStorage {
 		if (stateSnapshot().visit() != null) stateFiles.mutate(state -> state.visit = null);
 	}
 
-	/** The active state as a fresh mutable DTO copy; internal reads use {@link #activePointer()}. */
-	public ClientStorageJsons.ClientGenerationStateFields readActiveState() throws IOException {
-		ActivePointerView active = activePointer();
-		return active == null ? null : active.toFields();
-	}
-
-	public void writeActiveState(ActivePointer pointer) throws IOException {
-		stateFiles.mutate(state -> state.writeActive(pointer));
-	}
-
 	/** One atomic state commit for an update: the active pointer and cleared pending install land together. */
-	public void writeActiveStateClearingPending(ActivePointer pointer) throws IOException {
+	public void writeActiveState(ActivePointer pointer) throws IOException {
 		stateFiles.mutate(state -> {
 			state.pendingInstall = "";
 			state.writeActive(pointer);
@@ -618,10 +602,6 @@ public final class ClientStorage {
 		return new NestedCopy(ModpackPathPolicy.generatedBundlePath(), active.bundleSha1(), active.bundleSize());
 	}
 
-	public void clearActiveState() throws IOException {
-		stateFiles.mutate(MutableClientState::clearActive);
-	}
-
 	/**
 	 * Clears the active pointer under the state mutation lock and saves that pointer alone as its own JSON evidence
 	 * file next to the state file, so every other section stays untouched. Returns the evidence file, or null when no
@@ -632,7 +612,7 @@ public final class ClientStorage {
 	}
 
 	/** One atomic state commit for a removal or deactivation: the active pointer and pending install clear together. */
-	public void clearActiveStateClearingPending() throws IOException {
+	public void clearActiveState() throws IOException {
 		stateFiles.mutate(state -> {
 			state.pendingInstall = "";
 			state.clearActive();

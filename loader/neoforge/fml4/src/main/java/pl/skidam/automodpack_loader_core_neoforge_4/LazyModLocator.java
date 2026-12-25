@@ -28,7 +28,7 @@ public class LazyModLocator implements IDependencyLocator {
 
 		try {
 			if (MissingImpl.reportIfUncovered(LazyModLocator.class, pipeline)) return;
-			// The outer jar's nested impl carries no jarjar metadata anymore, so surface it explicitly:
+			// The outer jar's nested impl carries no jarjar metadata, so surface it explicitly:
 			// extract it where a real file is needed anyway and mount it as this launch's impl mod.
 			pipeline.addModFile(ImplMount.createModFile(ImplStore.select(LazyModLocator.class, "neoforge")));
 		} catch (Exception e) {

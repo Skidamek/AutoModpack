@@ -244,7 +244,7 @@ final class AutoTestUiDriver {
 		if (screen == null) return new GuiElements(List.of());
 
 		// children() (and nested ContainerEventHandler children) is what rebuildWidgets replaces.
-		// Field scraping used to also pick up Screen.focused, which keeps the pre-rebuild widget with
+		// Never scrape fields: that also picks up Screen.focused, which keeps the pre-rebuild widget with
 		// stale text and visible=true - a ghost that could satisfy wait_for/no_element.
 		LinkedHashSet<AbstractWidget> widgets = new LinkedHashSet<>();
 		List<UniformList<?>> rowViewports = new ArrayList<>();

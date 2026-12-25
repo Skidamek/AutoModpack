@@ -60,7 +60,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.gamePath(CONFIG)));
 		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.activePath(CONFIG)));
-		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
+		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.activePointer().contentToken());
 		assertInstanceOf(UpdateCommit.Idle.class, commits(fixture.storage).run(new UpdateCommit.Recover()));
 	}
 
@@ -134,13 +134,13 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 				"the held install does not block the removal that ran before it");
 		assertFalse(Files.exists(held));
 		assertEquals(
-				fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken,
+				fixture.target.packTarget().contentToken(), fixture.storage.activePointer().contentToken(),
 				"the change counts as done while a file of it is held");
 
 		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(LF, Files.readAllBytes(held));
 		assertFalse(Files.exists(fixture.storage.activePath("mods/old.jar")));
-		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
+		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.activePointer().contentToken());
 	}
 
 	@ParameterizedTest
@@ -170,7 +170,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 							.map(FileEdit::relativePath)
 							.toList());
 			assertTrue(owed.started());
-			assertEquals(next.target().packTarget().contentToken(), storage.readActiveState().contentToken);
+			assertEquals(next.target().packTarget().contentToken(), storage.activePointer().contentToken());
 			if (action == 1) {
 				assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
 				write(storage.gamePath(EDITABLE), edit);
@@ -182,7 +182,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertArrayEquals(bytes(MANAGED, actions), Files.readAllBytes(storage.gamePath(MANAGED)));
 		assertArrayEquals(edit, Files.readAllBytes(storage.gamePath(EDITABLE)));
 		assertArrayEquals(bytes(MOD, actions), Files.readAllBytes(storage.activePath(MOD)));
-		assertEquals(current.target().packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(current.target().packTarget().contentToken(), storage.activePointer().contentToken());
 		assertFalse(Files.exists(storage.legacyIncomingDirectory()));
 		assertFalse(Files.exists(storage.legacyBackupDirectory()));
 		assertInstanceOf(UpdateCommit.Idle.class, commits(storage).run(new UpdateCommit.Recover()));
@@ -348,7 +348,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertArrayEquals(bytes(MOD, 2), Files.readAllBytes(storage.activePath(MOD)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.activePath(MANAGED)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.gamePath(MANAGED)));
-		assertEquals(second.target().packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(second.target().packTarget().contentToken(), storage.activePointer().contentToken());
 		assertNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 	}
 

@@ -187,7 +187,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 						() -> new UpdateCommit.Built(replacement.transaction(), replacement.target()), null));
 		assertInstanceOf(UpdateCommit.Applied.class, execution);
 		assertLedgerCleanupApplied(storage, replacement);
-		assertEquals(replacement.target().packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(replacement.target().packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	private static final byte[] KEPT_BYTES = "kept\n".getBytes(StandardCharsets.UTF_8);

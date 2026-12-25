@@ -29,7 +29,7 @@ public class FabricLanguageAdapter implements LanguageAdapter {
 	}
 
 	/**
-	 * Surfaces the one jar's impl for this target explicitly (no {@code jars} metadata anymore): select it
+	 * Surfaces the one jar's impl for this target explicitly (it carries no {@code jars} metadata): select it
 	 * into the instance's impl cache and add it as a mod after {@link Preload}, as the Forge and NeoForge
 	 * dependency locators do. This runs mid {@code FabricLoaderImpl#load()}, so the loader's own passes pick
 	 * the impl up like any late-added modpack mod: access wideners, mixins and entrypoints all bootstrap

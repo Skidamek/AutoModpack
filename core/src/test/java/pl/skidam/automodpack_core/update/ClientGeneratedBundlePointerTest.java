@@ -31,9 +31,9 @@ class ClientGeneratedBundlePointerTest {
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
 		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		assertEquals("", active.bundleSha1);
-		assertEquals(-1, active.bundleSize);
+		ActivePointerView active = storage.activePointer();
+		assertEquals("", active.bundleSha1());
+		assertEquals(-1, active.bundleSize());
 		assertNull(storage.activeBundle());
 	}
 
@@ -58,9 +58,9 @@ class ClientGeneratedBundlePointerTest {
 		ClientStorage.forget(game);
 		ClientStorage reopened = TestDataRoot.open(game, data);
 
-		ClientStorageJsons.ClientGenerationStateFields active = reopened.readActiveState();
-		assertEquals(activeBundle, active.bundleSha1);
-		assertEquals(1, active.bundleSize);
+		ActivePointerView active = reopened.activePointer();
+		assertEquals(activeBundle, active.bundleSha1());
+		assertEquals(1, active.bundleSize());
 		assertFalse(Files.exists(sidecar), "the rebuildable legacy sidecar is removed after one import");
 	}
 
@@ -87,7 +87,7 @@ class ClientGeneratedBundlePointerTest {
 		ClientStorage.forget(game);
 		ClientStorage reopened = TestDataRoot.open(game, data);
 
-		assertEquals(bundle, reopened.readActiveState().bundleSha1);
+		assertEquals(bundle, reopened.activePointer().bundleSha1());
 		assertFalse(Files.exists(sidecar));
 		try (Stream<Path> files = Files.list(sidecar.getParent())) {
 			assertEquals(List.of(), files.filter(file -> file.getFileName().toString().contains(".corrupt-")).toList());
@@ -123,8 +123,8 @@ class ClientGeneratedBundlePointerTest {
 		ClientStorage.forget(game);
 		ClientStorage reopened = TestDataRoot.open(game, data);
 
-		assertEquals(bundle, reopened.readActiveState().bundleSha1);
-		assertEquals(3, reopened.readActiveState().bundleSize);
+		assertEquals(bundle, reopened.activePointer().bundleSha1());
+		assertEquals(3, reopened.activePointer().bundleSize());
 		assertFalse(Files.exists(activeTree));
 		assertFalse(Files.exists(otherTree), "the rebuildable legacy tree is removed after one import");
 	}

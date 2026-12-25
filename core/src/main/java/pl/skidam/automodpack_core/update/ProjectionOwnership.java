@@ -106,12 +106,12 @@ public final class ProjectionOwnership {
 						: new NestedCopy(ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
 				ActivePointer.Detachment.DETACHED);
 		new ClientGenerationCatalog(storage).record(document);
-		storage.writeActiveStateClearingPending(pointer);
+		storage.writeActiveState(pointer);
 	}
 
 	private void clearActivePointer(ActivePointerView current) throws IOException {
 		if (current == null) storage.clearPendingInstall();
-		else storage.clearActiveStateClearingPending();
+		else storage.clearActiveState();
 	}
 
 	/** The generation the snapshot ran: its own mirror entry when still retained, the newest generation as the fallback. */

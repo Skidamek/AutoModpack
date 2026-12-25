@@ -32,7 +32,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** Measures and explicitly maintains the client shared object store. */
 public final class ClientObjectStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientObjectStore.class);
-	/** Test seam: runs inside the mutation lock after the state scan, where the old publish used to race this write. */
+	/** Test seam: runs inside the mutation lock after the state scan. */
 	static volatile Runnable beforePublish;
 	/**
 	 * Additive planning pins that outlive one CAS write but not the receipt that names the planned objects. Keyed by

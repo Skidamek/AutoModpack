@@ -34,7 +34,7 @@ import pl.skidam.automodpack_core.utils.Threads;
 
 /**
  * The one outbound HTTP pool: two shared clients (redirect-following and never) give every caller HTTP/2 multiplexing and
- * connection reuse instead of the per-call proxy connections raw HttpURLConnection produced. {@link #request} adds the
+ * connection reuse. {@link #request} adds the
  * User-Agent, the timeout policy, the content codings and the retry discipline: exactly one retry, only on 429 (honoring
  * a seconds-form Retry-After clamped to the network timeout, so a hostile header cannot park a worker), any 5xx, or a
  * transport failure; every other answered status is a verdict that never retries, and so is a body past its size cap

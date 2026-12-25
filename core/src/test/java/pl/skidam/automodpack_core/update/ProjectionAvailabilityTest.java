@@ -187,7 +187,7 @@ class ProjectionAvailabilityTest {
 		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory(), "1.20.1", "fabric"));
 		assertFalse(ProjectionAvailability.mustRelaunch(storage), "a skipped load never needs a relaunch");
 		assertTrue(ProjectionAvailability.loaderApiWithholding(storage.gameDirectory()).none());
-		assertNotNull(storage.readActiveState(), "the active pointer stays untouched for a later matching launch");
+		assertNotNull(storage.activePointer(), "the active pointer stays untouched for a later matching launch");
 
 		ProjectionAvailability.forget(storage.gameDirectory());
 		assertEquals(

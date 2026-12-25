@@ -45,7 +45,7 @@ class ProjectionRepairTest {
 		Path file = storage.activePath("mods/committed.jar");
 		Path object = storage.objectFile(hash);
 		assertTrue(FileIntegrity.sameInode(file, object));
-		String modpackId = storage.readActiveState().modpackId;
+		String modpackId = storage.activePointer().modpackId();
 		new ProjectionOwnership(storage).declareDetached(modpackId);
 		assertFalse(FileIntegrity.sameInode(file, object));
 		storage.setDetached(modpackId, false);

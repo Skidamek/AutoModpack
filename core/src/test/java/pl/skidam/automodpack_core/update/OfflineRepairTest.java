@@ -476,7 +476,7 @@ class OfflineRepairTest {
 		assertTrue(FileIntegrity.matches(storage.gamePath("config/settings.json"), expectedBytes.length, hash));
 		assertTrue(FileIntegrity.matches(storage.activePath("config/settings.json"), expectedBytes.length, hash));
 		assertTrue(storage.isDetached(target.manifest().modpackId()), "repair keeps the pack detached");
-		assertEquals(target.document().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(target.document().contentToken(), storage.activePointer().contentToken());
 		assertEquals(
 				journalBefore, new PackMirror(storage).journalEntries(target.manifest().modpackId()),
 				"repair never rewrites the mirror");

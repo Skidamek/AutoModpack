@@ -52,8 +52,8 @@ public final class ModpackSync {
 	}
 
 	/**
-	 * The cheap answer before any plan: whether the installed state needs work, the dispatch facts a flow needs, and
-	 * whether the only work is a silent projection write-back that must not open an update screen.
+	 * The answer before any plan: whether the installed state needs work, the dispatch facts a flow needs, and whether
+	 * the only work is a silent projection write-back that must not open an update screen.
 	 */
 	public record Verdict(
 			boolean needsWork,
@@ -422,6 +422,10 @@ public final class ModpackSync {
 		return true;
 	}
 
+	/**
+	 * Observes the instance against {@code target} and puts drifted pack files back first, so this commits; files another
+	 * process holds are left to the detached helper.
+	 */
 	public Verdict verdict(SelectedModpackTarget target) throws Exception {
 		String modpackId = target.manifest().modpackId();
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);

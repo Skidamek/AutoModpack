@@ -450,7 +450,7 @@ class LaunchSyncTest {
 			assertNull(decision.prepared());
 		}
 
-		assertEquals(installed.document().policySha1(), world.storage().readActiveState().manifestSha1);
+		assertEquals(installed.document().policySha1(), world.storage().activePointer().manifestSha1());
 		List<SessionNotices.Notice> notices = SessionNotices.take();
 		assertEquals(1, notices.size());
 		assertEquals("automodpack.preload.manualDownload.toast.title", notices.get(0).title());
@@ -468,7 +468,7 @@ class LaunchSyncTest {
 		}
 
 		assertNull(screens.failure, String.valueOf(screens.failure));
-		assertEquals(installed.document().policySha1(), world.storage().readActiveState().manifestSha1);
+		assertEquals(installed.document().policySha1(), world.storage().activePointer().manifestSha1());
 	}
 
 	private enum BrowserEnding {
@@ -513,7 +513,7 @@ class LaunchSyncTest {
 			ClientScenario.awaitSessions();
 			assertNull(screens.failure, String.valueOf(screens.failure));
 			assertEquals(RecordingScreens.Kind.RESTORE, screens.last);
-			assertNull(world.storage().readActiveState());
+			assertNull(world.storage().activePointer());
 		}
 	}
 
@@ -687,7 +687,7 @@ class LaunchSyncTest {
 			assertEquals(PackSession.SilentOutcome.CONTINUE, updater.processSilentUpdate());
 		}
 
-		assertEquals(next.document().policySha1(), world.storage().readActiveState().manifestSha1);
+		assertEquals(next.document().policySha1(), world.storage().activePointer().manifestSha1());
 		assertFalse(sync.verdict(next).needsWork(), "the next join has nothing left to do");
 	}
 
@@ -745,7 +745,7 @@ class LaunchSyncTest {
 			assertEquals(PackSession.SilentOutcome.NEEDS_REVIEW, updater.processSilentUpdate());
 		}
 
-		assertEquals(installed.document().policySha1(), world.storage().readActiveState().manifestSha1);
+		assertEquals(installed.document().policySha1(), world.storage().activePointer().manifestSha1());
 	}
 
 	@Test
@@ -781,7 +781,7 @@ class LaunchSyncTest {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("flow-game"), temporaryDirectory.resolve("flow-data"));
 		installTarget(storage, "v1");
-		assertNotNull(storage.readActiveState());
+		assertNotNull(storage.activePointer());
 		boolean[] released = new boolean[1];
 		boolean[] removed = new boolean[1];
 
@@ -797,7 +797,7 @@ class LaunchSyncTest {
 		assertTrue(released[0]);
 		assertFalse(removed[0], "a removal that changes a game file offers the restart instead of navigating away");
 		assertTrue(screens.restart);
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		assertTrue(storage.selections().get(PACK).isEmpty());
 		assertFalse(screens.completed, "removal keeps the caller's navigation instead of completing the update screen");
 	}
@@ -823,7 +823,7 @@ class LaunchSyncTest {
 		assertNull(screens.failure, String.valueOf(screens.failure));
 		assertFalse(released[0], "a committed switch owns the screen instead of releasing it");
 		assertTrue(screens.restart, "the switched jar offers the in-game restart");
-		assertEquals(next.packTarget().contentToken(), world.storage().readActiveState().contentToken);
+		assertEquals(next.packTarget().contentToken(), world.storage().activePointer().contentToken());
 	}
 
 	@Test
@@ -832,7 +832,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
 		world.client().apply(installed);
 		SelectedModpackTarget next = target(world, installed, files(CONFIG, "base", JAR, "jar bytes"), "1.20.1");
-		String installedToken = world.storage().readActiveState().contentToken;
+		String installedToken = world.storage().activePointer().contentToken();
 		int[] releases = new int[1];
 
 		try (PackSession updater = new PackSession(
@@ -846,7 +846,7 @@ class LaunchSyncTest {
 		}
 
 		assertFalse(screens.restart);
-		assertEquals(installedToken, world.storage().readActiveState().contentToken);
+		assertEquals(installedToken, world.storage().activePointer().contentToken());
 	}
 
 	@Test
@@ -869,7 +869,7 @@ class LaunchSyncTest {
 		assertNull(screens.preview, "nothing unverified or unowned asks the player first");
 		assertFalse(released[0], "a committed switch owns the screen instead of releasing it");
 		assertTrue(screens.restart);
-		assertEquals(next.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(next.packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test
@@ -888,7 +888,7 @@ class LaunchSyncTest {
 		assertTrue(live.plannedOnOldFiles, "the plan reads the running jars before the commit replaces them");
 		assertTrue(live.acceptedBeforeFilesChanged, "Hotwire accepts before AutoModpack modifies the running jars");
 		assertFalse(SessionUpdateState.hasAppliedContentNotLoaded(), "the mod paths were loaded live");
-		assertEquals(next.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(next.packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test
@@ -903,7 +903,7 @@ class LaunchSyncTest {
 
 		assertEquals(CONFIG + " v2", live.configAtAccept);
 		assertTrue(live.acceptedBeforeFilesChanged, "the running jar is still in place when Hotwire accepts");
-		assertEquals(next.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(next.packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test

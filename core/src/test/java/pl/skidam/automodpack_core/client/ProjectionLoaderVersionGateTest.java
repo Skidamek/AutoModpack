@@ -76,7 +76,7 @@ class ProjectionLoaderVersionGateTest {
 		assertEquals("automodpack.preload.versionMismatch.toast.description", notice.message());
 		assertEquals(List.of(PACK, "Minecraft 1.21.1 (fabric)"), notice.args());
 		assertTrue(SessionNotices.take().isEmpty(), "the notice is queued once, not once per entry point");
-		assertNotNull(storage.readActiveState(), "a skipped boot keeps the active pointer");
+		assertNotNull(storage.activePointer(), "a skipped boot keeps the active pointer");
 		assertTrue(Files.isDirectory(storage.activeDirectory()), "a skipped boot keeps the active projection");
 	}
 

@@ -18,7 +18,6 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
-import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -47,9 +46,9 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 			assertTrue(ImmutableFiles.isProtected(object));
 			assertTrue(ImmutableFiles.isProtected(projection));
 		}
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		assertEquals(target.packTarget().contentToken(), active.contentToken);
-		assertEquals(target.document().ownershipLedger(), OwnershipLedger.fromFields(active.ownershipLedger));
+		ActivePointerView active = storage.activePointer();
+		assertEquals(target.packTarget().contentToken(), active.contentToken());
+		assertEquals(target.document().ownershipLedger(), active.ownershipLedger());
 		assertEquals(
 				target.selection().intent(), storage.selections().get(target.manifest().modpackId()).orElseThrow());
 		assertEquals(target.manifest().modpackId(), storage.activeModpackId());
@@ -73,7 +72,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertNotEquals(installed.document().policySha1(), target.document().policySha1());
-		assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(target.packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test
@@ -91,7 +90,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 				.write(UpdateTestFixtures.createTransaction(storage, plan, target), UpdateTransaction.Phase.PREPARING);
 
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
-		assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(target.packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test
@@ -153,7 +152,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/existing.jar"), bytes.length, hash));
 		assertTrue(Files.exists(storage.objectFile(hash)));
-		assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(target.packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test
@@ -175,7 +174,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/existing.jar"), bytes.length, hash));
 		assertFalse(Files.exists(stray));
-		assertEquals(target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(target.packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test

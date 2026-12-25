@@ -208,7 +208,7 @@ final class FileInspection {
 		return jars.stream().map(NestedJar::facts).filter(Objects::nonNull).collect(Collectors.toSet());
 	}
 
-	/** The direct {@code META-INF/jarjar} jar entries, as the zipfs directory stream used to list them. */
+	/** The direct {@code META-INF/jarjar} jar entries. */
 	private static List<? extends ZipEntry> jarJarEntries(ZipFile zip) {
 		return zip.stream()
 				.filter(

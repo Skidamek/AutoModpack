@@ -41,13 +41,6 @@ public final class DnsPinResolver {
 	private static final List<String> DOH_RESOLVERS = List.of(
 			"https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query", "https://dns.google/dns-query",
 			"https://freedns.controld.com/p0");
-	/**
-	 * The whole DoH fan-out deadline, retries included. Receipt: a healthy DoH answer returns in a few hundred
-	 * milliseconds, while one blackholed provider used to park first joins for 30 to 60 seconds across the two
-	 * exchange attempts; 5 seconds is a tripwire well past every healthy resolver and still bounds a broken one to one
-	 * short wait before the unanswered slot maps to UNAVAILABLE. Every resolver that answered before this deadline still
-	 * takes part in the quorum, so a slow dissenting fourth answer cannot be hidden behind an early completion.
-	 */
 	private static final int MAX_CACHE_ENTRIES = 128;
 	private static final ScheduledExecutorService DOH_DEADLINES = Executors
 			.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackDohDeadline"));

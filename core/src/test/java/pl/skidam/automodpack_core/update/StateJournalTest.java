@@ -245,7 +245,7 @@ class StateJournalTest {
 		assertEquals("player-mod", Files.readString(restored, StandardCharsets.UTF_8));
 		List<Snapshot> restoredEntries = ClientStateJournal.open(storage).entries();
 		assertEquals(Kind.FILE_RESTORE, restoredEntries.get(restoredEntries.size() - 1).kind());
-		assertFalse(storage.readActiveState().detached);
+		assertFalse(storage.activePointer().detached());
 		Files.writeString(restored, "changed by hand", StandardCharsets.UTF_8);
 		assertThrows(Exception.class, () -> StateRestore.restoreFile(storage, 1, Root.GAME_DIR, "oldmods/player.jar"));
 		Path copy = StateRestore.saveFileCopy(storage, 1, Root.GAME_DIR, "oldmods/player.jar");
@@ -294,7 +294,7 @@ class StateJournalTest {
 		assertEquals(Timeline.Restorability.READY, Timeline.views(storage).get(0).restorability());
 		UpdateTestFixtures.restore(storage, 1);
 		assertEquals("restored", Files.readString(live, StandardCharsets.UTF_8));
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 	}
 
 	@Test
@@ -331,7 +331,7 @@ class StateJournalTest {
 		assertEquals(Timeline.Restorability.READY, Timeline.views(storage).get(0).restorability());
 		UpdateTestFixtures.restore(storage, 1);
 		assertEquals("restored pack file", Files.readString(projected, StandardCharsets.UTF_8));
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		storage.clearActiveState();
 		storage.selections().remove(document.manifest().modpackId());
 		ImmutableFiles.deleteIfExists(projected);
@@ -362,7 +362,7 @@ class StateJournalTest {
 		ClientStateJournal.open(storage).append(target, Kind.INSTALL, "abc1234", "install");
 		UpdatePlan restored = UpdateTestFixtures.restore(storage, 1).transaction().plan();
 		assertEquals("", storage.activeModpackId());
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		assertEquals("mod", Files.readString(storage.activePath("mods/test.jar"), StandardCharsets.UTF_8));
 		assertEquals(RestartDemand.REQUIRED, RestartDemand.inGame(restored.restartReasons(), restored.changedPaths()));
 		assertEquals(1, restored.consequences().changes().size());
@@ -391,7 +391,7 @@ class StateJournalTest {
 		journal.append(installed, Kind.INSTALL, "abc1234", "install");
 		UpdatePlan restored = UpdateTestFixtures.restore(storage, 1).transaction().plan();
 		assertEquals("", storage.activeModpackId());
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		assertEquals(selection, storage.selections().get("abc1234").orElseThrow());
 		assertFalse(Files.exists(projected));
 		assertEquals(RestartDemand.REQUIRED, RestartDemand.inGame(restored.restartReasons(), restored.changedPaths()));
@@ -426,7 +426,7 @@ class StateJournalTest {
 		try {
 			Assumptions.assumeFalse(Files.isReadable(policy), "the test user can read a file without permissions");
 			UpdateTestFixtures.restore(storage, 1);
-			assertEquals(document.contentToken(), storage.readActiveState().contentToken);
+			assertEquals(document.contentToken(), storage.activePointer().contentToken());
 		} finally {
 			Files.setPosixFilePermissions(policy, permissions);
 		}
@@ -454,7 +454,7 @@ class StateJournalTest {
 		ClientStateJournal.open(storage).append(installed, Kind.INSTALL, "abc1234", "install");
 		assertTrue(ImmutableFiles.isProtected(object));
 		UpdateTestFixtures.restore(storage, 1);
-		assertTrue(storage.readActiveState().detached);
+		assertTrue(storage.activePointer().detached());
 		assertTrue(ImmutableFiles.isProtected(object));
 		assertFalse(ImmutableFiles.isProtected(projected));
 		Files.writeString(projected, "edited", StandardCharsets.UTF_8);
@@ -488,9 +488,9 @@ class StateJournalTest {
 		journal.append(bTree, Kind.INSTALL, "def5678", "install-b");
 		journal.append(aTree, Kind.INSTALL, "abc1234", "install-a");
 		UpdateTestFixtures.restore(storage, 2);
-		assertEquals("abc1234", storage.readActiveState().modpackId);
-		assertEquals(aDocument.contentToken(), storage.readActiveState().contentToken);
-		assertTrue(storage.readActiveState().detached);
+		assertEquals("abc1234", storage.activePointer().modpackId());
+		assertEquals(aDocument.contentToken(), storage.activePointer().contentToken());
+		assertTrue(storage.activePointer().detached());
 		assertEquals("abc1234", storage.activeModpackId());
 		assertEquals(aSelection, storage.selections().get("abc1234").orElseThrow());
 		assertEquals(bSelection, storage.selections().get("def5678").orElseThrow());
@@ -527,9 +527,9 @@ class StateJournalTest {
 		journal.append(v1Tree, Kind.INSTALL, "abc1234", "install");
 		journal.append(v2Tree, Kind.UPDATE, "abc1234", "update");
 		UpdateTestFixtures.restore(storage, 1);
-		assertEquals("abc1234", storage.readActiveState().modpackId);
-		assertEquals(v1.contentToken(), storage.readActiveState().contentToken);
-		assertTrue(storage.readActiveState().detached);
+		assertEquals("abc1234", storage.activePointer().modpackId());
+		assertEquals(v1.contentToken(), storage.activePointer().contentToken());
+		assertTrue(storage.activePointer().detached());
 		assertEquals("one", Files.readString(projected, StandardCharsets.UTF_8));
 	}
 
@@ -542,7 +542,7 @@ class StateJournalTest {
 		UpdatePlan restored = UpdateTestFixtures.restore(storage, 1).transaction().plan();
 		assertEquals("", storage.activeModpackId());
 		assertEquals("", storage.pendingInstallId());
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		assertEquals(RestartDemand.NONE, RestartDemand.inGame(restored.restartReasons(), restored.changedPaths()));
 		assertTrue(restored.consequences().changes().isEmpty());
 		assertEquals(Kind.DEACTIVATION, ClientStateJournal.open(storage).head().kind());
@@ -611,7 +611,7 @@ class StateJournalTest {
 		UpdateCommit.Outcome applied = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover());
 		assertTrue(applied instanceof UpdateCommit.Applied);
 		assertFalse(Files.exists(storage.transactionFile()));
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 		assertEquals("", storage.activeModpackId());
 		assertFalse(Files.exists(projected));
 		// The timeline restores files, never the player's edit rows: both removals still answer their versions.

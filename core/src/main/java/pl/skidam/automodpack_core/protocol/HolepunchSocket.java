@@ -29,7 +29,7 @@ import pl.skidam.mcholepunch.HolepunchHandler;
 public class HolepunchSocket extends Socket {
 	private static final Logger LOGGER = LogManager.getLogger(HolepunchSocket.class);
 
-	// Tripwire sized by the old chunk-size negotiation it outlived: a healthy TLS peer drains continuously, so only a stalled consumer queues this much.
+	// Tripwire: a healthy TLS peer drains continuously, so only a stalled consumer queues this much.
 	static final int MAX_QUEUED_READ_BYTES = 8 * 1024 * 1024;
 	private volatile HolepunchConnection connection;
 	private final HolepunchInputStream in;

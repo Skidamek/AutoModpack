@@ -36,11 +36,11 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.update.ActivePointer;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationCatalog;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.GenerationHistory;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -164,9 +164,9 @@ class PackHistoryRestoreTest {
 			countedPrevious = counted.apply(stableGeneration(counted.storage, countedPrevious, version));
 		}
 		List<JournalEntry> countedEntries = new PackMirror(counted.storage).journalEntries(PACK);
-		ClientStorageJsons.ClientGenerationStateFields active = counted.storage.readActiveState();
+		ActivePointerView active = counted.storage.activePointer();
 		GenerationHistory.HistoryView countedView = GenerationHistory.load(counted.storage, PACK)
-				.view(active.modpackId, active.contentToken);
+				.view(active.modpackId(), active.contentToken());
 		assertEquals(countedEntries.get(countedEntries.size() - 1).seq(), countedView.currentSeq());
 		assertEquals(countedEntries.size() - 1, countedView.restorableSeqs().size());
 		assertHistoryViewMatchesPerEntry(counted.storage);
@@ -209,9 +209,9 @@ class PackHistoryRestoreTest {
 				.orElseThrow();
 		client.restore(installed.snapshot().seq());
 
-		ClientStorageJsons.ClientGenerationStateFields active = client.storage.readActiveState();
-		assertEquals(republished.contentToken(), active.contentToken);
-		assertEquals(republished.policySha1(), active.manifestSha1);
+		ActivePointerView active = client.storage.activePointer();
+		assertEquals(republished.contentToken(), active.contentToken());
+		assertEquals(republished.policySha1(), active.manifestSha1());
 	}
 
 	@Test
@@ -225,7 +225,7 @@ class PackHistoryRestoreTest {
 		assertEquals(retainedFirst.document().manifest(), exact.manifest());
 		assertEquals(retainedFirst.document().ownershipLedger(), exact.ownershipLedger());
 		assertTrue(GenerationHistory.load(retained.storage, PACK).rollbackKept(retainedEntries.get(0)));
-		assertEquals(retainedSecond.document().contentToken(), retained.storage.readActiveState().contentToken);
+		assertEquals(retainedSecond.document().contentToken(), retained.storage.activePointer().contentToken());
 
 		ClientScenario unretained = ClientScenario.open(temporaryDirectory.resolve("history-unretained"));
 		SelectedModpackTarget unretainedFirst = unretained.apply(stableGeneration(unretained.storage, null, 0));
@@ -259,25 +259,25 @@ class PackHistoryRestoreTest {
 		IOException entryFailure = assertThrows(
 				IOException.class,
 				() -> GenerationHistory.load(unreadable.storage, PACK).document(unreadableEntries.get(0)));
-		ClientStorageJsons.ClientGenerationStateFields active = unreadable.storage.readActiveState();
+		ActivePointerView active = unreadable.storage.activePointer();
 		IOException viewFailure = assertThrows(
 				IOException.class,
-				() -> GenerationHistory.load(unreadable.storage, PACK).view(active.modpackId, active.contentToken));
+				() -> GenerationHistory.load(unreadable.storage, PACK).view(active.modpackId(), active.contentToken()));
 		assertEquals(entryFailure.getMessage(), viewFailure.getMessage());
 	}
 
 	private static void assertHistoryViewMatchesPerEntry(ClientStorage storage) throws IOException {
 		List<JournalEntry> entries = new PackMirror(storage).journalEntries(PACK);
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		boolean activePack = active != null && PACK.equals(active.modpackId);
+		ActivePointerView active = storage.activePointer();
+		boolean activePack = active != null && PACK.equals(active.modpackId());
 		GenerationHistory.HistoryView view = GenerationHistory.load(storage, PACK)
-				.view(activePack ? active.modpackId : null, activePack ? active.contentToken : null);
+				.view(activePack ? active.modpackId() : null, activePack ? active.contentToken() : null);
 		assertEquals(entries, view.journal());
 		long currentSeq = -1;
 		Set<Long> expectedRestorable = new TreeSet<>();
 		if (activePack) {
 			for (JournalEntry entry : entries) {
-				if (entry.contentToken().equals(active.contentToken)) {
+				if (entry.contentToken().equals(active.contentToken())) {
 					currentSeq = entry.seq();
 				} else if (GenerationHistory.load(storage, PACK).rollbackKept(entry)) {
 					expectedRestorable.add(entry.seq());

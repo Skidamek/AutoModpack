@@ -118,7 +118,7 @@ class ApplyPathSafetyTest {
 				refused.getMessage());
 		assertTrue(Files.isDirectory(client.storage.gamePath(F).resolve("inside")));
 		assertNull(client.read(G));
-		assertNull(client.storage.readActiveState());
+		assertNull(client.storage.activePointer());
 	}
 
 	@Test
@@ -150,7 +150,7 @@ class ApplyPathSafetyTest {
 		try (var left = Files.list(shared)) {
 			assertEquals(0, left.count());
 		}
-		assertNull(client.storage.readActiveState());
+		assertNull(client.storage.activePointer());
 	}
 
 	@Test

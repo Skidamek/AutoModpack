@@ -116,7 +116,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, transaction, target));
 		assertArrayEquals(newerBytes, Files.readAllBytes(live));
 		assertFalse(Files.exists(storage.transactionFile()));
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 	}
 
 	@Test
@@ -259,7 +259,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		assertArrayEquals(configs.earlyBytes(), Files.readAllBytes(configs.live("config/early.txt")));
 		assertArrayEquals(configs.expectedBytes(), Files.readAllBytes(drifted));
 		assertFalse(Files.exists(storage.transactionFile()));
-		assertEquals(configs.target().packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(configs.target().packTarget().contentToken(), storage.activePointer().contentToken());
 	}
 
 	@Test
@@ -317,7 +317,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 														storage, interruptedPlan, configs.target()))))
 						.requireApplied());
 		assertFalse(Files.exists(storage.transactionFile()));
-		assertNull(storage.readActiveState());
+		assertNull(storage.activePointer());
 	}
 
 	private static UpdatePlan twoFilePlan(

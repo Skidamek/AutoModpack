@@ -69,7 +69,7 @@ class ModpackSyncVersionGateTest {
 		assertEquals("automodpack.preload.versionMismatch.toast.title", notice.title());
 		assertEquals("automodpack.preload.versionMismatch.toast.description", notice.message());
 		assertEquals(List.of("gatepk1", "Minecraft 1.21.1 (fabric)"), notice.args());
-		assertNotNull(storage.readActiveState(), "the active state stays for a later matching launch");
+		assertNotNull(storage.activePointer(), "the active state stays for a later matching launch");
 		assertTrue(Files.isDirectory(storage.activeDirectory()));
 
 		new ModpackSync(storage, request -> loads.incrementAndGet()).launch(false, false);
@@ -97,7 +97,7 @@ class ModpackSyncVersionGateTest {
 
 		assertEquals("gatepk1", storage.pendingInstallId());
 		assertEquals(1, SessionNotices.take().size());
-		assertNotNull(storage.readActiveState());
+		assertNotNull(storage.activePointer());
 	}
 
 	@Test

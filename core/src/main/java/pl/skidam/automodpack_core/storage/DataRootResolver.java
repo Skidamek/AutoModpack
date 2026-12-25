@@ -63,10 +63,6 @@ public final class DataRootResolver {
 			return root.resolve(CacheFileNames.MOD_CACHE).normalize();
 		}
 
-		public Path platformCacheFile() {
-			return root.resolve(CacheFileNames.PLATFORM_CACHE).normalize();
-		}
-
 		public Path hostValidatorsFile() {
 			return root.resolve("host-validators.json").normalize();
 		}

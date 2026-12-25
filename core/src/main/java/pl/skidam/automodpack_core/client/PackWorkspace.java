@@ -28,8 +28,8 @@ import pl.skidam.automodpack_core.change.PlatformReferences;
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.export.LauncherArchive;
 import pl.skidam.automodpack_core.export.LauncherPacks;
-import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.PinnedMods;
@@ -74,8 +74,8 @@ import pl.skidam.automodpack_core.update.UpdatePreview;
  * The client's pack workspace: the installed catalogue, saved and applied selections, the client TOML, the instance
  * timeline and its storage, relay consent, launch-apply state, and the display projections the pack screens read.
  * Every read and write happens here on core storage; the screens supply only the background runner, the server-name
- * lookup, the client-thread delivery, and the failure surface. Ordered preference writes run through one
- * {@link SerialExecutor}, so click order survives without a dedicated writer thread.
+ * lookup, the client-thread delivery, and the failure surface. Settings a click changes are written in the background in
+ * click order, by one {@link SerialExecutor}; a method that throws {@link IOException} writes before it returns.
  */
 public final class PackWorkspace {
 	private static final Logger LOGGER = LogManager.getLogger(PackWorkspace.class);
@@ -475,20 +475,18 @@ public final class PackWorkspace {
 		List<LiveMod> mods = new ArrayList<>();
 		try {
 			ClientStorage client = storage();
-			try (FileCache cache = new FileCache(client.fileCacheFile());
-					ModFileCache modCache = new ModFileCache(client.modCacheFile())) {
-				for (Map.Entry<String, Path> child : OwedFiles.observe(client).modsFolder().entrySet()) {
-					Path path = child.getValue();
-					if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
-					JarFacts mod = modCache.getModOrNull(path, cache);
-					if (mod == null || mod.ids().isEmpty() || mod.id() == null || mod.id().isBlank()) continue;
-					if (ModpackPathPolicy.isSelfMod(mod.ids())) continue;
-					String canonical = mod.id().strip().toLowerCase(Locale.ROOT);
-					mods.add(
-							new LiveMod(
-									canonical, PinnedMods.ids(mod.ids()),
-									client.gamePath(child.getKey()).getFileName().toString(), path));
-				}
+			Identity identity = client.identity();
+			for (Map.Entry<String, Path> child : OwedFiles.observe(client).modsFolder().entrySet()) {
+				Path path = child.getValue();
+				if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+				JarFacts mod = identity.mods.getModOrNull(path, identity.files);
+				if (mod == null || mod.ids().isEmpty() || mod.id() == null || mod.id().isBlank()) continue;
+				if (ModpackPathPolicy.isSelfMod(mod.ids())) continue;
+				String canonical = mod.id().strip().toLowerCase(Locale.ROOT);
+				mods.add(
+						new LiveMod(
+								canonical, PinnedMods.ids(mod.ids()),
+								client.gamePath(child.getKey()).getFileName().toString(), path));
 			}
 		} catch (IOException e) {
 			LOGGER.warn("Failed to list live mods for pinned-mod settings", e);
@@ -515,10 +513,21 @@ public final class PackWorkspace {
 	public Map<String, String> fileLabels(Map<String, String> writtenHashes, Map<String, String> beforeHashes)
 			throws IOException {
 		ClientStorage client = storage();
-		try (PlatformCache platform = new PlatformCache(client.platformCacheFile());
-				ModFileCache mods = new ModFileCache(client.modCacheFile())) {
-			return resolveFileLabels(writtenHashes, beforeHashes, client, mods, platform);
+		ModFileCache mods = client.identity().mods;
+		Map<String, PlatformCache.Record> records = client.identity().platforms
+				.getAll(new HashSet<>(writtenHashes.values()));
+		Map<String, String> labels = new HashMap<>();
+		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
+			if (!JarUtils.hasJarExtension(entry.getKey())) continue;
+			Path gamePath = client.gamePath(entry.getKey());
+			String beforeHash = beforeHashes.get(entry.getKey());
+			String label = modLabel(
+					mods.getCachedFactsOrNull(entry.getValue(), gamePath),
+					beforeHash == null ? null : mods.getCachedFactsOrNull(beforeHash, gamePath));
+			if (label == null) label = storefrontLabel(records.get(entry.getValue()));
+			if (label != null) labels.putIfAbsent(entry.getKey(), label);
 		}
+		return Map.copyOf(labels);
 	}
 
 	/** The generation's complete file set when its policy document is still kept; null when it was cleaned away. */
@@ -577,27 +586,23 @@ public final class PackWorkspace {
 	/** Resolves storefront names cached for the references in a change set; the same label path the file browser uses. */
 	public ChangeSet withCachedReferences(ChangeSet changes) throws IOException {
 		if (changes == null) return null;
-		try (PlatformCache platform = new PlatformCache(storage().platformCacheFile())) {
-			return PlatformReferences.withCachedReferences(changes, platform);
-		}
+		return PlatformReferences.withCachedReferences(changes, storage().identity().platforms);
 	}
 
 	/** {@link PlatformReferences#lookUpMissingPages} for this instance; CurseForge is only asked about files it still holds. */
 	public boolean lookUpMissingPages(Collection<ChangeSet> changes) throws IOException, InterruptedException {
 		ClientStorage client = storage();
-		try (PlatformCache platform = new PlatformCache(client.platformCacheFile());
-				FileCache files = new FileCache(client.fileCacheFile())) {
-			return PlatformReferences.lookUpMissingPages(changes, platform, sha1 -> {
-				Path object = client.objectFile(sha1);
-				if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) return null;
-				try {
-					return files.getOrComputeMurmur(object);
-				} catch (IOException e) {
-					LOGGER.warn("Could not fingerprint {} for CurseForge", object, e);
-					return null;
-				}
-			}, FetchManager.Lookups.production());
-		}
+		Identity identity = client.identity();
+		return PlatformReferences.lookUpMissingPages(changes, identity.platforms, sha1 -> {
+			Path object = client.objectFile(sha1);
+			if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) return null;
+			try {
+				return identity.files.getOrComputeMurmur(object);
+			} catch (IOException e) {
+				LOGGER.warn("Could not fingerprint {} for CurseForge", object, e);
+				return null;
+			}
+		}, FetchManager.Lookups.production());
 	}
 
 	/** The forget-this-pack preview: a removal plan over the installed record with no operations of its own. */
@@ -624,27 +629,6 @@ public final class PackWorkspace {
 			recordDiscoveryFailure(e);
 			return null;
 		}
-	}
-
-	private static Map<String, String> resolveFileLabels(
-			Map<String, String> writtenHashes,
-			Map<String, String> beforeHashes,
-			ClientStorage storage,
-			ModFileCache mods,
-			PlatformCache platform) {
-		Map<String, PlatformCache.Record> records = platform.getAll(new HashSet<>(writtenHashes.values()));
-		Map<String, String> labels = new HashMap<>();
-		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
-			if (!JarUtils.hasJarExtension(entry.getKey())) continue;
-			Path gamePath = storage.gamePath(entry.getKey());
-			String beforeHash = beforeHashes.get(entry.getKey());
-			String label = modLabel(
-					mods.getCachedFactsOrNull(entry.getValue(), gamePath),
-					beforeHash == null ? null : mods.getCachedFactsOrNull(beforeHash, gamePath));
-			if (label == null) label = storefrontLabel(records.get(entry.getValue()));
-			if (label != null) labels.putIfAbsent(entry.getKey(), label);
-		}
-		return Map.copyOf(labels);
 	}
 
 	/** "Sodium 0.6.13", or "Sodium 0.6.12 -> 0.6.13" for one that replaces another version. */

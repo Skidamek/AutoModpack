@@ -54,7 +54,7 @@ class ProjectionOwnershipCommitTest {
 				UpdateCommit.Applied.class,
 				UpdateTestFixtures.commit(storage, plan(firstTarget, first, second), firstTarget));
 
-		assertTrue(storage.readActiveState().detached);
+		assertTrue(storage.activePointer().detached());
 		for (var row : first.entrySet()) assertPrivateProjectionRow(storage, row.getKey(), row.getValue());
 	}
 
@@ -75,7 +75,7 @@ class ProjectionOwnershipCommitTest {
 
 		UpdateTestFixtures.restore(storage, detachedSeq);
 
-		assertTrue(storage.readActiveState().detached);
+		assertTrue(storage.activePointer().detached());
 		for (var row : files.entrySet()) assertPrivateProjectionRow(storage, row.getKey(), row.getValue());
 	}
 
@@ -143,7 +143,7 @@ class ProjectionOwnershipCommitTest {
 		assertInstanceOf(
 				UpdateCommit.Applied.class, UpdateTestFixtures.commit(storage, plan(target, files, null), target));
 
-		assertFalse(storage.readActiveState().detached);
+		assertFalse(storage.activePointer().detached());
 		for (var row : files.entrySet()) {
 			Path file = storage.activePath(row.getKey());
 			String hash = HashUtils.sha1(row.getValue().getBytes(StandardCharsets.UTF_8));

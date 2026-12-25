@@ -54,7 +54,7 @@ import pl.skidam.automodpack_core.utils.PlatformUtils;
  */
 final class ActiveProjection {
 	private static final Logger LOGGER = LogManager.getLogger(ActiveProjection.class);
-	// Receipt: the same two workers the live installs and the old deferred publication path use. Windows copies real
+	// Receipt: the same two workers the live installs use. Windows copies real
 	// bytes and gets slower past two; the reflink gain past two is under 100 ms.
 	private static final int INSTALL_WORKERS = 2;
 	// A pool costs more than it saves on the routine one-mod change.
