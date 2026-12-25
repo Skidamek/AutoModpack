@@ -71,7 +71,6 @@ class Connection implements AutoCloseable {
 	private final Executor executor;
 	private final BufferedInputStream in;
 	private final BufferedOutputStream out;
-	private final byte[] requestLinePrefix;
 	private final CodingLedger codings;
 	private final byte[] requestLineSuffix;
 	// The download secret's header, written only while the lane reads BOUND; null when the session carries no secret.
@@ -106,7 +105,6 @@ class Connection implements AutoCloseable {
 		this.out = new BufferedOutputStream(socket.getOutputStream(), 32 * 1024);
 		this.onSlotFreed = onSlotFreed;
 		this.codings = codings;
-		this.requestLinePrefix = "GET ".getBytes(StandardCharsets.UTF_8);
 		this.laneTrust = laneTrust;
 		this.authorization = secret == null ? null
 				: ("Authorization: Bearer " + secret + "\r\n").getBytes(StandardCharsets.UTF_8);
@@ -117,14 +115,18 @@ class Connection implements AutoCloseable {
 	/** The SHA-256 fingerprint of the leaf this lane's TLS peer presented. */
 	String peerLeaf() throws IOException {
 		try {
-			Certificate[] peers = socket.getSession().getPeerCertificates();
-			if (peers.length == 0 || !(peers[0] instanceof X509Certificate leaf)) {
-				throw new IOException("The server presented no X.509 certificate");
-			}
-			return NetUtils.getFingerprint(leaf);
+			return NetUtils.getFingerprint(peerLeaf(socket));
 		} catch (CertificateEncodingException e) {
 			throw new IOException("Cannot fingerprint the server certificate", e);
 		}
+	}
+
+	static X509Certificate peerLeaf(SSLSocket socket) throws IOException {
+		Certificate[] peers = socket.getSession().getPeerCertificates();
+		if (peers.length == 0 || !(peers[0] instanceof X509Certificate leaf)) {
+			throw new IOException("The server presented no X.509 certificate");
+		}
+		return leaf;
 	}
 
 	/** Single-request control windows may tighten or restore the lane's read timeout. */
@@ -245,7 +247,10 @@ class Connection implements AutoCloseable {
 				if (startReader) readerRunning = true;
 			}
 		}
-		if (rejection != null) return reject(request, rejection);
+		if (rejection != null) {
+			request.future.completeExceptionally(new IOException(rejection));
+			return request.future;
+		}
 		// Both loops start outside the gate: a rejected execute fails every pending request, and completing a future
 		// inline runs caller callbacks that may re-enter submit or the pool's slot callback.
 		if (startWriter) {
@@ -271,11 +276,6 @@ class Connection implements AutoCloseable {
 				failPending(rejected);
 			}
 		}
-		return request.future;
-	}
-
-	private <T> CompletableFuture<T> reject(Pending<T> request, String message) {
-		request.future.completeExceptionally(new IOException(message));
 		return request.future;
 	}
 
@@ -318,8 +318,7 @@ class Connection implements AutoCloseable {
 
 	private void writeRequest(Pending<?> request, boolean flush) throws IOException {
 		String extraHeaders = request.headers();
-		out.write(requestLinePrefix);
-		out.write(request.path.getBytes(StandardCharsets.UTF_8));
+		out.write(("GET " + request.path).getBytes(StandardCharsets.UTF_8));
 		out.write(requestLineSuffix);
 		if (authorization != null) {
 			// Decided per request head: only a BOUND lane's request may carry the secret.
@@ -408,32 +407,14 @@ class Connection implements AutoCloseable {
 			startWriter = !writerRunning;
 			if (startWriter) writerRunning = true;
 		}
-		if (!startWriter) return;
-		try {
-			executor.execute(this::writeLoop);
-		} catch (RuntimeException rejected) {
-			synchronized (gate) {
-				writerRunning = false;
-			}
-			// The reader's own failure path fails this request and every sibling, outside the gate.
-			throw new IOException("Could not start the connection writer for a redirect", rejected);
-		}
+		RuntimeException rejected = startWriter ? launchWriter() : null;
+		// The reader's own failure path fails this request and every sibling, outside the gate.
+		if (rejected != null) throw new IOException("Could not start the connection writer for a redirect", rejected);
 	}
 
 	/** Alignment is lost past a failed response: every pending request fails, and the download manager retries the idempotent GETs. */
 	private void failPending(Throwable cause) {
-		unhealthy = true;
-		List<Pending<?>> failed;
-		synchronized (gate) {
-			// The books zero before failures are announced, so an inline re-issue sees an empty window.
-			failed = new ArrayList<>(pending);
-			pending.clear();
-			writeQueue.clear();
-			unsettledBytes = 0;
-		}
-		closeQuietly(socket);
-		for (Pending<?> request : failed) request.future.completeExceptionally(cause);
-		onSlotFreed.run();
+		failLane(null, cause, cause);
 	}
 
 	/**
@@ -441,19 +422,23 @@ class Connection implements AutoCloseable {
 	 * or range-ignored verdict must never delete their unrelated partials.
 	 */
 	private void failRequestAndPending(Pending<?> failed, Throwable cause) {
+		failLane(failed, cause, new IOException("Lane lost while sibling request failed", cause));
+	}
+
+	private void failLane(Pending<?> culprit, Throwable verdict, Throwable siblingVerdict) {
 		unhealthy = true;
 		List<Pending<?>> siblings;
 		synchronized (gate) {
-			pending.remove(failed);
+			// The books zero before failures are announced, so an inline re-issue sees an empty window.
+			if (culprit != null) pending.remove(culprit);
 			siblings = new ArrayList<>(pending);
 			pending.clear();
 			writeQueue.clear();
 			unsettledBytes = 0;
 		}
 		closeQuietly(socket);
-		failed.future.completeExceptionally(cause);
-		IOException laneLost = new IOException("Lane lost while sibling request failed", cause);
-		for (Pending<?> request : siblings) request.future.completeExceptionally(laneLost);
+		if (culprit != null) culprit.future.completeExceptionally(verdict);
+		for (Pending<?> request : siblings) request.future.completeExceptionally(siblingVerdict);
 		onSlotFreed.run();
 	}
 
@@ -502,109 +487,92 @@ class Connection implements AutoCloseable {
 		return range + (take.offerEncoding() ? CODINGS_OFFER : "");
 	}
 
+	/** Settles one request with a verdict that leaves the lane aligned: its body is drained and the next head can follow. */
+	private void refuse(Pending<?> request, ResponseHead head, IOException verdict) throws IOException {
+		discardBody(head);
+		request.future.completeExceptionally(verdict);
+	}
+
 	private void deliverObject(Pending<Path> request, ObjectTake take, ResponseHead head) throws IOException {
-		if (take.limitBytes() >= 0 && head.contentLength() != null && head.contentLength() > take.limitBytes()) {
-			discardBody(head);
-			request.future.completeExceptionally(
-					new IOException(
-							"Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
-			return;
-		}
-		if (head.status() != 200 && head.status() != 206) {
-			discardBody(head);
-			boolean rangeSent = take.offset() > 0 || take.endInclusive() >= 0;
-			request.future.completeExceptionally(statusFailure(request, head, rangeSent));
-			return;
-		}
+		String what = request.originPath;
+		Long declared = head.contentLength();
+		boolean partial = head.status() == 206;
 		long sliceBytes = take.endInclusive() >= 0 ? take.endInclusive() - take.offset() + 1 : -1;
+		if (take.limitBytes() >= 0 && declared != null && declared > take.limitBytes()) {
+			refuse(request, head, pastLimit(take, what));
+			return;
+		}
+		if (head.status() != 200 && !partial) {
+			refuse(request, head, statusFailure(request, head, take.offset() > 0 || sliceBytes >= 0));
+			return;
+		}
 		// A declared length counts wire bytes, so it judges the object's size only when the body is not coded.
 		boolean identity = (head.contentEncoding() == null || head.contentEncoding().isBlank())
 				&& head.transferCoding() == null;
-		if (head.status() == 206) {
+		if (partial) {
 			// A 206 must resume exactly at the requested offset; a chunked encoded body has no length by design.
-			if (head.contentLength() == null && !head.chunked()) {
-				throw new IOException("HTTP 206 without Content-Length");
-			}
+			if (declared == null && !head.chunked()) throw new IOException("HTTP 206 without Content-Length");
 			ContentRange range = PartialResume.requireResumeRange(head.status(), head.contentRange(), take.offset());
 			try {
-				range.requireExactBounds(take.endInclusive(), take.expectedSize(), request.originPath);
+				range.requireExactBounds(take.endInclusive(), take.expectedSize(), what);
 			} catch (ObjectSizeMismatchException mismatch) {
-				discardBody(head);
-				request.future.completeExceptionally(mismatch);
+				refuse(request, head, mismatch);
 				return;
 			}
 		} else if (sliceBytes >= 0) {
 			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
 			// verdict and is drained.
-			if (head.contentLength() == null) {
+			if (declared == null) {
 				// No declared length cannot be judged; draining would read the whole object, so the lane is spent.
 				unhealthy = true;
-				throw new RangeIgnoredException(request.originPath);
+				throw new RangeIgnoredException(what);
 			}
 			boolean wholeObject = take.offset() == 0 && sliceBytes == take.expectedSize();
-			if (!identity && !wholeObject) {
-				discardBody(head);
-				request.future.completeExceptionally(new RangeIgnoredException(request.originPath));
-				return;
-			}
-			if (identity && head.contentLength() < sliceBytes) {
-				throw new IOException(
-						"Declared Content-Length " + head.contentLength() + " is shorter than the " + sliceBytes
-								+ " byte slice for " + request.originPath);
-			}
-			if (identity && head.contentLength() > sliceBytes) {
-				discardBody(head);
-				request.future.completeExceptionally(new RangeIgnoredException(request.originPath));
+			if (identity ? declared > sliceBytes : !wholeObject) {
+				refuse(request, head, new RangeIgnoredException(what));
 				return;
 			}
 		} else
-			if (identity && head.contentRange() == null && take.expectedSize() >= 0 && head.contentLength() != null
-					&& head.contentLength() != take.expectedSize()) {
-						discardBody(head);
-						request.future.completeExceptionally(
-								new ObjectSizeMismatchException(
-										head.contentLength(), take.expectedSize(), request.originPath));
+			if (identity && head.contentRange() == null && take.expectedSize() >= 0 && declared != null
+					&& declared != take.expectedSize()) {
+						refuse(request, head, new ObjectSizeMismatchException(declared, take.expectedSize(), what));
 						return;
 					}
-		if (head.status() == 200 && take.offset() > 0 && head.contentRange() != null) {
-			PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
+		if (!partial && take.offset() > 0 && head.contentRange() != null) {
+			PartialResume.requireResumeRange(head.status(), head.contentRange(), take.offset());
 		}
-		if (take.offerEncoding()) observeCoding(head);
+		if (take.offerEncoding()) {
+			observeCoding(head);
+		} else if (partial && !identity) {
+			throw new IOException("HTTP 206 for " + what + " is coded although only identity was accepted");
+		}
 		long bound = -1;
 		if (take.limitBytes() < 0) {
-			if (take.endInclusive() >= 0) {
-				bound = take.endInclusive() - take.offset() + 1;
+			if (sliceBytes >= 0) {
+				bound = sliceBytes;
 			} else if (take.expectedSize() >= 0) {
-				bound = head.status() == 206 || head.contentRange() != null ? take.expectedSize() - take.offset()
+				bound = partial || head.contentRange() != null ? take.expectedSize() - take.offset()
 						: take.expectedSize();
 			}
 		}
-		if (head.status() == 206 && !take.offerEncoding() && !identity) {
+		if (identity && declared != null && (declared < sliceBytes || bound >= 0 && declared > bound)) {
 			throw new IOException(
-					"HTTP 206 for " + request.originPath + " is coded although only identity was accepted");
-		}
-		if (head.status() == 206 && sliceBytes >= 0 && identity && head.contentLength() != null
-				&& head.contentLength() < sliceBytes) {
-			unhealthy = true;
-			throw new IOException(
-					"Declared Content-Length " + head.contentLength() + " is shorter than the " + sliceBytes
-							+ " byte slice for " + request.originPath);
-		}
-		if (bound >= 0 && identity && head.contentLength() != null && head.contentLength() > bound) {
-			unhealthy = true;
-			throw new IOException(
-					"Declared Content-Length " + head.contentLength() + " runs past the " + bound
-							+ " byte object answer for " + request.originPath);
+					"Declared Content-Length " + declared
+							+ (declared < sliceBytes ? " is shorter than the " + sliceBytes + " byte slice for "
+									: " runs past the " + bound + " byte object answer for ")
+							+ what);
 		}
 		if (consumeBody(
 				head, request.destination, take.writeAt(), request.chunks, null, take.tap(), false, take.limitBytes(),
 				bound, "object answer")) {
-			request.future.completeExceptionally(
-					new IOException(
-							"Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
+			request.future.completeExceptionally(pastLimit(take, what));
 		} else {
 			request.future.complete(request.destination);
 		}
+	}
+
+	private static IOException pastLimit(ObjectTake take, String what) {
+		return new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + what);
 	}
 
 	/** One answer to a request that offered TE and Accept-Encoding; an empty body is never coded and proves nothing. */
@@ -631,8 +599,8 @@ class Connection implements AutoCloseable {
 			request.future.complete(new DocumentFetch(null, true, null));
 			return;
 		}
-		if (head.status() == 200) observeCoding(head);
 		if (head.status() == 200) {
+			observeCoding(head);
 			MessageDigest hash = sha1Hex == null ? null : HashUtils.newSha1Digest();
 			// Receipt: a 300-mod, 1500-config pack's head is 904_125 bytes and journal 216_050 bytes, far below the
 			// pool's 8 MiB decoded-body tripwire; an undecoded document has no caller-owned bound.
@@ -643,8 +611,7 @@ class Connection implements AutoCloseable {
 			request.future.complete(new DocumentFetch(request.destination, unchanged, head.etag()));
 			return;
 		}
-		discardBody(head);
-		request.future.completeExceptionally(statusFailure(request, head, false));
+		refuse(request, head, statusFailure(request, head, false));
 	}
 
 	/** The status verdict; a 401 to a head the writer sent without the withheld secret names why instead of reading as a refused secret. */
@@ -826,9 +793,6 @@ class Connection implements AutoCloseable {
 		}
 	}
 
-	// One reused read buffer per reader thread; five lanes pin 2.5 MiB instead of allocating half a MiB per response.
-	private static final ThreadLocal<byte[]> READ_BUFFERS = ThreadLocal.withInitial(() -> new byte[READ_BUFFER_BYTES]);
-
 	private void transfer(
 			InputStream source,
 			Path destination,
@@ -838,7 +802,7 @@ class Connection implements AutoCloseable {
 			Long compressedLength,
 			OutputStream tap,
 			boolean truncate) throws IOException {
-		byte[] buffer = READ_BUFFERS.get();
+		byte[] buffer = NetUtils.READ_BUFFERS.get();
 		int bufferLength = READ_BUFFER_BYTES;
 		// A declared length only sizes the read; zero (or a compressed length) must never shrink it to a zero-length read.
 		if (compressedLength != null && compressedLength > 0 && compressedLength < bufferLength) {
@@ -928,7 +892,7 @@ class Connection implements AutoCloseable {
 
 		/** Consumes the rest of the declared frame so the next pipelined head starts exactly behind it. */
 		void drainToEnd() throws IOException {
-			byte[] buffer = READ_BUFFERS.get();
+			byte[] buffer = NetUtils.READ_BUFFERS.get();
 			while (remaining > 0) {
 				if (read(buffer, 0, buffer.length) < 0) {
 					throw new IOException("Response body ended before the promised Content-Length");

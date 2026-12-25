@@ -65,44 +65,41 @@ public final class LocalFileWriter {
 	}
 
 	private static final class LocalOutputStream extends FilterOutputStream {
+		@FunctionalInterface
+		private interface Step {
+			void run() throws IOException;
+		}
+
 		private LocalOutputStream(OutputStream output) {
 			super(output);
 		}
 
+		private static void local(String what, Step step) throws LocalStorageException {
+			try {
+				step.run();
+			} catch (IOException e) {
+				throw new LocalStorageException("Failed to " + what + " local destination", e);
+			}
+		}
+
 		@Override
 		public void write(int value) throws IOException {
-			try {
-				out.write(value);
-			} catch (IOException e) {
-				throw new LocalStorageException("Failed to write local destination", e);
-			}
+			local("write", () -> out.write(value));
 		}
 
 		@Override
 		public void write(byte[] bytes, int offset, int length) throws IOException {
-			try {
-				out.write(bytes, offset, length);
-			} catch (IOException e) {
-				throw new LocalStorageException("Failed to write local destination", e);
-			}
+			local("write", () -> out.write(bytes, offset, length));
 		}
 
 		@Override
 		public void flush() throws IOException {
-			try {
-				out.flush();
-			} catch (IOException e) {
-				throw new LocalStorageException("Failed to flush local destination", e);
-			}
+			local("flush", out::flush);
 		}
 
 		@Override
 		public void close() throws IOException {
-			try {
-				out.close();
-			} catch (IOException e) {
-				throw new LocalStorageException("Failed to close local destination", e);
-			}
+			local("close", out::close);
 		}
 	}
 }

@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.protocol.Connection.ObjectTake;
 import pl.skidam.automodpack_core.signing.AdvertiseSignature;
 import pl.skidam.automodpack_core.signing.HeadSignature;
 import pl.skidam.automodpack_core.utils.ByteFormat;
+import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.mcholepunch.HolepunchRoute;
 
@@ -40,18 +41,12 @@ public class DownloadClient implements PackTransport, HostTiles {
 	private static final Logger LOGGER = LogManager.getLogger(DownloadClient.class);
 
 	/** The transport's own async callbacks (connection IO, manifest and platform fetches); app work belongs to the app's executor. */
-	public static final ExecutorService NET_EXECUTOR = Executors.newCachedThreadPool(r -> {
-		Thread t = new Thread(r, "automodpack-net");
-		t.setDaemon(true);
-		return t;
-	});
+	public static final ExecutorService NET_EXECUTOR = Executors
+			.newCachedThreadPool(Threads.daemon("automodpack-net-%d"));
 
 	/** One daemon clock for delayed work (Retry-After, lane cooldown re-pump, deadline watchdogs); callbacks never park a lane reader. */
-	static final ScheduledExecutorService RETRY_SCHEDULER = Executors.newSingleThreadScheduledExecutor(r -> {
-		Thread t = new Thread(r, "automodpack-retry-clock");
-		t.setDaemon(true);
-		return t;
-	});
+	static final ScheduledExecutorService RETRY_SCHEDULER = Executors
+			.newSingleThreadScheduledExecutor(Threads.daemon("automodpack-retry-clock"));
 
 	// Loss-regime multiplication and streaming through a re-handshake are the only wins. Measured on the bench
 	// fixture (101 files, ~250 MiB): at 1% loss + 100 ms delay a transfer takes 230 s at 5 lanes, 442 s at 3, 910 s
@@ -195,10 +190,8 @@ public class DownloadClient implements PackTransport, HostTiles {
 	 */
 	public CompletableFuture<HeadSignatureFetch> fetchHeadSignature() {
 		long started = System.nanoTime();
-		return lanes.withSlot(0, WIRE_CHUNK_BYTES, DownloadClient::headSignature).thenApply(fetch -> {
-			recordRoundTrip(started);
-			return bindHeadSignature(fetch);
-		});
+		return lanes.withSlot(0, WIRE_CHUNK_BYTES, DownloadClient::headSignature)
+				.thenApply(fetch -> bindHeadSignature(fetch, started));
 	}
 
 	/** Session-open head fetch: single request on a fresh lane before the client is handed out. */
@@ -222,13 +215,11 @@ public class DownloadClient implements PackTransport, HostTiles {
 							// The lane may already be closed by the timeout abort.
 						}
 					});
-		}).thenApply(fetch -> {
-			recordRoundTrip(started);
-			return bindHeadSignature(fetch);
-		});
+		}).thenApply(fetch -> bindHeadSignature(fetch, started));
 	}
 
-	private HeadSignatureFetch bindHeadSignature(HeadSignatureFetch fetch) {
+	private HeadSignatureFetch bindHeadSignature(HeadSignatureFetch fetch, long startedNanos) {
+		recordRoundTrip(startedNanos);
 		String pin = sessionTrust.signingPin();
 		HeadSignature signature = pin == null ? null : verifiedOrNull(fetch.body());
 		if (fetch.lane() == LaneTrust.UNBOUND && signature != null && pin.equals(signature.fingerprint())
@@ -361,7 +352,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 			}
 			PartialResume.SliceGuard guard = PartialResume.acquireSlice(destination);
 			try {
-				return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, this).start()
+				return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, this).start()
 						.whenComplete((assembled, error) -> guard.close());
 			} catch (IOException | RuntimeException failure) {
 				guard.close();

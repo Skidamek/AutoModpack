@@ -342,7 +342,7 @@ class HttpContractTest extends HttpContractFixtures {
 		EmbeddedChannel channel = channel();
 		String notAllowed = exchange(channel, "POST /head HTTP/1.1\r\nHost: contract.test\r\n\r\n");
 		assertTrue(notAllowed.startsWith("HTTP/1.1 405 Method Not Allowed\r\n"), notAllowed);
-		assertTrue(notAllowed.contains("Allow: GET\r\n"), notAllowed);
+		assertTrue(notAllowed.contains("Allow: GET, HEAD\r\n"), notAllowed);
 		assertTrue(notAllowed.contains("Date: "), notAllowed);
 		String notModified = exchange(channel, request("/head", "If-None-Match: \"" + etag + "\""));
 		assertTrue(notModified.startsWith("HTTP/1.1 304 Not Modified\r\n"), notModified);

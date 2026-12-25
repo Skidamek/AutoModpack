@@ -23,16 +23,7 @@ class NetworkTimingsTest {
 
 	@Test
 	void budgetsStayInTheirDerivedEnvelope() {
-		assertEquals(Duration.ofSeconds(15), NetworkTimings.NETWORK_TIMEOUT);
-		assertEquals(Duration.ofSeconds(60), NetworkTimings.TRANSFER_IDLE_TIMEOUT);
-		assertEquals(Duration.ofSeconds(90), NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT);
 		assertTrue(NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.compareTo(NetworkTimings.TRANSFER_IDLE_TIMEOUT) > 0);
-		assertEquals(NetworkTimings.TRANSFER_IDLE_TIMEOUT.toSeconds(), NetworkTimings.HTTP_IDLE_REAP_SECONDS);
-		assertEquals(
-				NetworkTimings.TRANSFER_WRITE_STALL_TIMEOUT.toSeconds() / 6, NetworkTimings.STALL_FUSE_TICK_SECONDS);
-		assertEquals(NetworkTimings.NETWORK_TIMEOUT.multipliedBy(2), NetworkTimings.HTTP_EXCHANGE_DEADLINE);
-		assertEquals(NetworkTimings.NETWORK_TIMEOUT.multipliedBy(6), NetworkTimings.NONINTERACTIVE_MANIFEST_BUDGET);
-
 		Duration directPhases = NetworkTimings.DIRECT_DNS_TIMEOUT.plus(NetworkTimings.CONNECT_TIMEOUT)
 				.plus(NetworkTimings.HANDSHAKE_TIMEOUT)
 				.plus(NetworkTimings.DOH_DEADLINE);

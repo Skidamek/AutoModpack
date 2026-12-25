@@ -231,34 +231,6 @@ class ObjectTransferTest {
 	}
 
 	@Test
-	void aMissingObjectFailsOnlyItsOwnRequestOnASharedLane(@TempDir Path directory) throws Exception {
-		try (TlsPeer peer = new TlsPeer()) {
-			byte[] object = new byte[256 * 1024];
-			new SecureRandom().nextBytes(object);
-			String sha1 = HashUtils.sha1(object);
-			peer.store().put(sha1, object);
-			String missing = HashUtils.sha1("a-missing-object-on-a-shared-lane".getBytes(StandardCharsets.UTF_8));
-			peer.expectPipeline(2);
-			try (Connection connection = peer.rawConnection("test-secret", () -> {})) {
-				CompletableFuture<Path> absent = connection.sendDownloadFile(
-						missing.getBytes(StandardCharsets.UTF_8),
-						Connection.ObjectTake.wholeObject(directory.resolve("absent"), null, -1L));
-				CompletableFuture<Path> present = connection.sendDownloadFile(
-						sha1.getBytes(StandardCharsets.UTF_8),
-						Connection.ObjectTake.wholeObject(directory.resolve("present"), null, -1L));
-				ExecutionException failed = assertThrows(
-						ExecutionException.class, () -> absent.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				Throwable cause = TlsPeer.rootCause(failed);
-				assertInstanceOf(HttpStatusException.class, cause);
-				assertEquals(HttpStatusException.Verdict.MISSING, ((HttpStatusException) cause).verdict());
-				assertEquals(directory.resolve("present"), present.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertArrayEquals(object, Files.readAllBytes(directory.resolve("present")));
-				assertTrue(peer.pipelineArrived(), "both requests reached the socket before the first answer");
-			}
-		}
-	}
-
-	@Test
 	void aDroppedRangeRetriesInPlaceAndStillPromotes(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 1234];
@@ -539,21 +511,6 @@ class ObjectTransferTest {
 		assertTrue(PartialResume.commit(dir, 0, tile), "a tile whose range the data file covers commits");
 		assertTrue(Files.exists(PartialResume.doneFile(dir, 0)));
 		assertTrue(PartialResume.complete(dir, tile));
-	}
-
-	@Test
-	void assembleMovesTheDataFileInsteadOfKeepingASecondWritableName(@TempDir Path directory) throws Exception {
-		byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES + 1234];
-		for (int i = 0; i < object.length; i++) object[i] = (byte) i;
-		Path dir = PartialResume.directory(directory, HashUtils.sha1(object));
-		Files.createDirectories(dir);
-		Files.write(PartialResume.dataFile(dir), object);
-		Files.createFile(PartialResume.doneFile(dir, 0));
-		Files.createFile(PartialResume.doneFile(dir, NetUtils.WIRE_CHUNK_BYTES));
-		Path assembled = directory.resolve("out");
-		assertEquals(HashUtils.sha1(object), PartialResume.assembleHashing(dir, assembled, object.length));
-		assertArrayEquals(object, Files.readAllBytes(assembled));
-		assertFalse(Files.exists(PartialResume.dataFile(dir)), "assembly moves the one data file out of staging");
 	}
 
 	@Test

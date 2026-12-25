@@ -102,10 +102,6 @@ final class ObjectBatch {
 	// never replaces another in-flight pin the way a receipt rewrite did.
 	private SharedObjectOwnership.Lease objectLease;
 
-	static ObjectBatch parallel(DataRootResolver.Layout layout, Path stagingDirectory) {
-		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, ForceProfile.MEASURED, null);
-	}
-
 	static ObjectBatch parallel(
 			DataRootResolver.Layout layout,
 			Path stagingDirectory,
@@ -115,10 +111,6 @@ final class ObjectBatch {
 
 	ObjectBatch(DataRootResolver.Layout layout) {
 		this(layout, layout.stagingDirectory(), (step, path) -> {}, null, null);
-	}
-
-	ObjectBatch(DataRootResolver.Layout layout, Probe probe) {
-		this(layout, layout.stagingDirectory(), probe, null, null);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, ForceProfile.Check forceProfile) {
@@ -419,13 +411,8 @@ final class ObjectBatch {
 
 	/** Forces held objects at join; fans out across a small pool on non-rotational stores when multiple objects wait. */
 	private void forceAtJoinAll(List<Held> items) {
-		if (items.isEmpty()) return;
-		if (!canParallelForce()) {
-			for (Held next : items) forceOnce(next);
-			return;
-		}
 		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
-		if (enforcementWorks == null) forceOnce(items.get(0));
+		if (enforcementWorks == null && !items.isEmpty()) forceOnce(items.get(0));
 		fanOut("AutoModpackJoinForce", items, this::forceOnce);
 	}
 

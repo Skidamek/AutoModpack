@@ -25,10 +25,8 @@ class DownloadQueueTest extends DownloadManagerFixtures {
 		assertNull(queue.pollHostDispatchable(false));
 		assertEquals(hostOnly.sha1, queue.pollHostDispatchable(true).sha1);
 		assertNull(queue.pollHostDispatchable(true), "a platform-only task is never handed to the host poll");
-		assertEquals(
-				platform.sha1, queue.pollDispatchable(task -> true).sha1,
-				"the host-dispatched task left the single order");
-		assertNull(queue.pollDispatchable(task -> true));
+		assertEquals(platform.sha1, queue.poll(task -> true).sha1, "the host-dispatched task left the single order");
+		assertNull(queue.poll(task -> true));
 	}
 
 	@Test
@@ -39,6 +37,6 @@ class DownloadQueueTest extends DownloadManagerFixtures {
 		queue.enqueue(task);
 
 		assertNull(queue.pollHostDispatchable(true));
-		assertNull(queue.pollDispatchable(candidate -> DownloadManager.platformRouteAvailable(candidate)));
+		assertNull(queue.poll(candidate -> DownloadManager.platformRouteAvailable(candidate)));
 	}
 }

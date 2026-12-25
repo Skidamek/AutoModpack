@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -129,9 +128,15 @@ public final class ZipDelta {
 				fetcher.fetch(plan.fetches);
 			} finally {
 				// Always drain the local write handle before returning or throwing so Windows NTFS can delete output.
-				awaitWriteQuietly(localWrite);
+				// Unlike get, join ignores interrupts until the write is done.
+				localWrite.handle((ignored, failure) -> null).join();
 			}
-			rethrowWriteFailure(localWrite);
+			try {
+				localWrite.join();
+			} catch (CompletionException e) {
+				Throwable cause = Throwables.unwrap(e);
+				throw cause instanceof IOException io ? io : new IOException("Local delta copy failed", cause);
+			}
 		} else {
 			if (hasLocal) write(base, output, plan);
 			if (!plan.fetches.isEmpty()) fetcher.fetch(plan.fetches);
@@ -168,34 +173,6 @@ public final class ZipDelta {
 			data.put(payload, new ZipDeltaPlan.BaseEntry(entry, next - entry.localOffset()));
 		}
 		return data;
-	}
-
-	private static void awaitWriteQuietly(CompletableFuture<Void> future) {
-		boolean interrupted = false;
-		while (true) {
-			try {
-				future.get();
-				break;
-			} catch (InterruptedException e) {
-				interrupted = true;
-			} catch (ExecutionException ignored) {
-				break;
-			}
-		}
-		if (interrupted) Thread.currentThread().interrupt();
-	}
-
-	private static void rethrowWriteFailure(CompletableFuture<Void> future) throws IOException {
-		if (!future.isCompletedExceptionally()) return;
-		try {
-			future.get();
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new IOException("Interrupted while finishing local delta copy", e);
-		} catch (ExecutionException e) {
-			Throwable cause = Throwables.unwrap(e);
-			throw cause instanceof IOException io ? io : new IOException("Local delta copy failed", cause);
-		}
 	}
 
 	private static void write(Path base, Path output, ZipDeltaPlan plan) throws IOException {

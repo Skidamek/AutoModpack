@@ -71,10 +71,9 @@ public enum WireCodec {
 		if (value.indexOf(',') >= 0) throw new IOException("Unsupported Content-Encoding chain: " + value);
 		String name = value.toLowerCase(Locale.ROOT);
 		if ("identity".equals(name)) return null;
-		for (WireCodec codec : values()) {
-			if (codec.wireName.equals(name)) return codec;
-		}
-		throw new IOException("Unsupported Content-Encoding: " + value);
+		WireCodec codec = named(name);
+		if (codec == null) throw new IOException("Unsupported Content-Encoding: " + value);
+		return codec;
 	}
 
 	/** The codec with this lower-case wire name, or null. */

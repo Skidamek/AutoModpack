@@ -412,7 +412,9 @@ class TransportTest {
 		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
 				AddressHelpers.parseOrigin("play.example.com:25565"), AddressHelpers.parseEndpoint("127.0.0.1:25567"),
 				ModpackConnectionMode.MAGIC, null);
-		HolepunchRoute route = LaneConnector.resolveRouteAsync(connection).get(5, TimeUnit.SECONDS);
+		HolepunchRoute route = LaneConnector
+				.resolveRouteAsync(connection, Deadline.after(NetworkTimings.DIRECT_DNS_TIMEOUT))
+				.get(5, TimeUnit.SECONDS);
 		assertEquals("127.0.0.1", route.handshakeHost());
 		assertEquals(25567, route.handshakePort());
 		assertEquals(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 25567), route.transportAddress());

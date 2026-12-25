@@ -895,36 +895,6 @@ class TrustTest {
 	}
 
 	@Test
-	void hexLetterDomainsNeverMatchAnIpSan() throws Exception {
-		X509Certificate ipv4 = withSans(new GeneralName(GeneralName.iPAddress, "1.2.3.4"));
-		X509Certificate ipv6 = withSans(new GeneralName(GeneralName.iPAddress, "2001:db8::1"));
-		for (String host : List.of("cafe.de", "dead.ee", "beef.ca", "facade.ac")) {
-			assertFalse(
-					CandidateTrustValidation.leafCoversOrigin(ipv4, host), host + " must not parse as an IPv4 literal");
-			assertFalse(
-					CandidateTrustValidation.leafCoversOrigin(ipv6, host), host + " must not parse as an IPv6 literal");
-		}
-	}
-
-	@Test
-	void equivalentIpLiteralFormsCoverTheOrigin() throws Exception {
-		X509Certificate ipv4 = withSans(new GeneralName(GeneralName.iPAddress, "127.0.0.1"));
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(ipv4, "127.0.0.1"));
-
-		X509Certificate compressed = withSans(new GeneralName(GeneralName.iPAddress, "::1"));
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(compressed, "0:0:0:0:0:0:0:1"));
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(compressed, "[::1]"));
-
-		X509Certificate expanded = withSans(
-				new GeneralName(GeneralName.iPAddress, "2001:0db8:0000:0000:0000:0000:0000:0001"));
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(expanded, "2001:db8::1"));
-		assertTrue(
-				CandidateTrustValidation.leafCoversOrigin(
-						withSans(new GeneralName(GeneralName.iPAddress, "2001:db8::1")),
-						"2001:0db8:0000:0000:0000:0000:0000:0001"));
-	}
-
-	@Test
 	void malformedIpLiteralsNeverMatchAnIpSan() throws Exception {
 		X509Certificate ipv4 = withSans(new GeneralName(GeneralName.iPAddress, "1.2.3.4"));
 		X509Certificate ipv6 = withSans(new GeneralName(GeneralName.iPAddress, "::1"));

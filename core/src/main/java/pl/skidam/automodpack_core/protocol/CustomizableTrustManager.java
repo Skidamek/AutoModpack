@@ -47,10 +47,6 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		}
 
 		/** A DNS {@code amp2} record supplies the signing pin only when the session has none; a known pin is law. */
-		synchronized void adoptSigningPin(String pin) {
-			adoptSigningPin(pin, false);
-		}
-
 		synchronized void adoptSigningPin(String pin, boolean persist) {
 			if (signingPin == null && pin != null) {
 				persistAdoptedSigningPin = persist;
@@ -217,26 +213,20 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 			throws CertificateException {
 		if (onValidating != null) onValidating.accept(chain);
 		if (chain == null || chain.length == 0) throw new CertificateException("Server did not present a certificate");
-		if (sessionTrust.pinMatches(chain)) {
-			// The pin is law; the marker lets the ladder accept this socket without judging.
-			synchronized (this) {
-				deferred.put(peer, new Deferred(chain[0], null, true));
+		// The pin is law; the marker lets the ladder accept this socket without judging.
+		boolean pinMatched = sessionTrust.pinMatches(chain);
+		// A rejected chain defers with its failure: a matching record can still speak for it, and a pin mismatch is final.
+		// With no failure a record or an origin-covering CA decides, and whatever remains is the player's.
+		CertificateException failure = null;
+		if (!pinMatched) {
+			try {
+				defaultCheck.check();
+			} catch (CertificateException e) {
+				failure = e;
 			}
-			return;
 		}
-
-		try {
-			defaultCheck.check();
-		} catch (CertificateException e) {
-			// A rejected chain defers with its failure: a matching record can still speak for it, and a pin mismatch is final.
-			synchronized (this) {
-				deferred.put(peer, new Deferred(chain[0], e, false));
-			}
-			return;
-		}
-		// No pin matched: a record or an origin-covering CA decides, and whatever remains is the player's.
 		synchronized (this) {
-			deferred.put(peer, new Deferred(chain[0], null, false));
+			deferred.put(peer, new Deferred(chain[0], failure, pinMatched));
 		}
 	}
 

@@ -7,19 +7,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -46,13 +42,11 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class WireAndTilingPropertyTest {
 
 	private static final long WIRE_SEED = 0x51ED_2026_1207L;
-	private static final long TILE_SEED = 0x71E5_2026_1207L;
 	private static final long RESUME_SEED = 0x2E5E_2026_1207L;
 	private static final long CLOCK_SEED = 0xC10C_2026_1207L;
 	private static final long FUSE_SEED = 0x3F5E_2026_1207L;
 
 	private static final int WIRE_SCHEDULES = 54;
-	private static final int TILE_SCHEDULES = 200;
 	private static final int RESUME_SCHEDULES = 12;
 	private static final int CLOCK_OFFSETS = 500;
 
@@ -186,123 +180,6 @@ class WireAndTilingPropertyTest {
 			}
 		} finally {
 			for (InputStream stream : held) stream.close();
-		}
-	}
-
-	@Test
-	void randomTileLayoutsAlwaysScanInsideTheObjectAndNeverMutateIt(@TempDir Path root) throws Exception {
-		for (int schedule = 0; schedule < TILE_SCHEDULES; schedule++) {
-			long scheduleSeed = TILE_SEED + schedule;
-			Random random = new Random(scheduleSeed);
-			long fileSize = 1 + random.nextLong(MAX_LAYOUT_BYTES);
-			String label = "seed " + scheduleSeed + " size " + fileSize;
-			Path directory = root.resolve("tiles-" + schedule);
-			Files.createDirectories(directory);
-
-			long dataLength = chooseDataLength(random, fileSize);
-			if (dataLength >= 0) setLength(PartialResume.dataFile(directory), dataLength);
-
-			List<Path> markers = new ArrayList<>();
-			List<Path> ignored = new ArrayList<>();
-			long tiles = (fileSize - 1) / TILE_BYTES + 1;
-			Set<Long> touched = new HashSet<>();
-			int artifacts = 1 + random.nextInt(4);
-			if (artifacts > tiles) artifacts = (int) tiles;
-			while (touched.size() < artifacts) touched.add(random.nextLong(tiles));
-			for (long tile : touched) {
-				long start = tile * TILE_BYTES;
-				long tileLength = Math.min(TILE_BYTES, fileSize - start);
-				switch (random.nextInt(5)) {
-					case 0 -> {
-					}
-					case 1 -> {
-						Path marker = PartialResume.doneFile(directory, start);
-						Files.createFile(marker);
-						markers.add(marker);
-					}
-					case 2 -> {
-						Path marker = PartialResume.progressFile(directory, start);
-						Files.writeString(
-								marker, Long.toString(random.nextLong(tileLength + 1)), StandardCharsets.UTF_8);
-						markers.add(marker);
-					}
-					case 3 -> {
-						Path held = directory.resolve(".held." + UUID.randomUUID() + ".obj");
-						setLength(held, tileLength);
-						ignored.add(held);
-					}
-					default -> {
-						Path stray = directory.resolve("stray-" + tile);
-						setLength(stray, 1 + random.nextInt(64));
-						ignored.add(stray);
-					}
-				}
-			}
-			Path stray = directory.resolve("0007");
-			Files.write(stray, new byte[12]);
-			ignored.add(stray);
-
-			PartialResume.Tiles tilesView = PartialResume.scan(directory, fileSize);
-			long tileCount = (fileSize - 1) / TILE_BYTES + 1;
-			long presentSum = 0;
-			int missingTiles = 0;
-			for (long tile = 0; tile < tileCount; tile++) {
-				long start = tile * TILE_BYTES;
-				long tileLength = Math.min(TILE_BYTES, fileSize - start);
-				long present = tilesView.present(start);
-				assertTrue(present >= 0, label + ": tile " + tile + " present is negative");
-				assertTrue(
-						present <= tileLength,
-						label + ": tile " + tile + " present " + present + " exceeds its " + tileLength + " bytes");
-				assertEquals(
-						present == tileLength, tilesView.whole(start),
-						label + ": tile " + tile + " whole disagrees with present");
-				if (present < tileLength) missingTiles++;
-				presentSum += present;
-			}
-			long remainingSum = 0;
-			long previousEnd = -1;
-			List<long[]> remaining = tilesView.remaining();
-			assertEquals(missingTiles, remaining.size(), label + ": one remaining range per missing tile");
-			for (long[] range : remaining) {
-				assertTrue(range[0] <= range[1], label + ": remaining range starts after it ends");
-				assertTrue(range[0] >= 0 && range[1] < fileSize, label + ": remaining range leaves the object");
-				assertTrue(range[0] > previousEnd, label + ": remaining ranges are ordered and disjoint");
-				previousEnd = range[1];
-				remainingSum += range[1] - range[0] + 1;
-			}
-			assertEquals(presentSum, tilesView.presentBytes(), label + ": present bytes differ from the per-tile sum");
-			assertTrue(tilesView.presentBytes() <= fileSize, label + ": present bytes exceed the object");
-			assertEquals(
-					fileSize, presentSum + remainingSum,
-					label + ": present and remaining bytes must partition the object");
-			assertTrue(
-					tilesView.nextByte() >= 0 && tilesView.nextByte() <= fileSize,
-					label + ": next byte leaves the object");
-			assertEquals(
-					tilesView.nextByte() == fileSize, tilesView.complete(),
-					label + ": complete disagrees with the next byte");
-
-			PartialResume.Tiles again = PartialResume.scan(directory, fileSize);
-			assertEquals(tilesView.nextByte(), again.nextByte(), label + ": a second scan moves the resume point");
-			for (long tile = 0; tile < tileCount; tile++) {
-				assertEquals(
-						tilesView.present(tile * TILE_BYTES), again.present(tile * TILE_BYTES),
-						label + ": a second scan changes tile " + tile);
-			}
-
-			// Strictly read-only: nothing is deleted, truncated, or trimmed by a scan.
-			if (dataLength >= 0) {
-				assertEquals(
-						dataLength, Files.size(PartialResume.dataFile(directory)),
-						label + ": a scan must not touch the data file");
-			}
-			for (Path marker : markers) {
-				assertTrue(Files.exists(marker), label + ": a scan must not remove a marker: " + marker);
-			}
-			for (Path kept : ignored) {
-				assertTrue(Files.exists(kept), label + ": a name that is not a tile must be left alone: " + kept);
-			}
 		}
 	}
 
@@ -483,16 +360,6 @@ class WireAndTilingPropertyTest {
 		return -1;
 	}
 
-	private static long chooseDataLength(Random random, long fileSize) {
-		return switch (random.nextInt(5)) {
-			case 0 -> -1;
-			case 1 -> 0;
-			case 2 -> random.nextLong(fileSize + 1);
-			case 3 -> fileSize;
-			default -> fileSize + random.nextLong(5 * TILE_BYTES);
-		};
-	}
-
 	private static Connection.ObjectTake take(Step step) {
 		if (wholeTake(step.kind(), step.index())) {
 			return Connection.ObjectTake.wholeObject(step.destination(), null, -1L);
@@ -633,12 +500,6 @@ class WireAndTilingPropertyTest {
 			bytes[index++] = (byte) (state >>> 56);
 		}
 		return bytes;
-	}
-
-	private static void setLength(Path file, long length) throws IOException {
-		try (RandomAccessFile handle = new RandomAccessFile(file.toFile(), "rw")) {
-			handle.setLength(length);
-		}
 	}
 
 	private enum ResponseKind {

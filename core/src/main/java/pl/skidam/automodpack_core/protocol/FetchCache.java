@@ -4,13 +4,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -168,15 +165,7 @@ public final class FetchCache {
 	}
 
 	private Path file(String url) {
-		if (directory == null) return null;
-		try {
-			return directory.resolve(
-					HexFormat.of()
-							.formatHex(
-									MessageDigest.getInstance("SHA-256").digest(url.getBytes(StandardCharsets.UTF_8))));
-		} catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException("SHA-256 is unavailable", e);
-		}
+		return directory == null ? null : directory.resolve(NetUtils.sha256Hex(url.getBytes(StandardCharsets.UTF_8)));
 	}
 
 	private static boolean isFresh(Path file) {

@@ -17,7 +17,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
-import java.util.function.IntSupplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -48,7 +47,6 @@ final class ObjectTransfer {
 	private final long fileSize;
 	private final IntConsumer progress;
 	private final LanePool lanes;
-	private final IntSupplier epoch;
 	private final DownloadClient client;
 	private final CompletableFuture<Path> future = new CompletableFuture<>();
 	private final Object lock = new Object();
@@ -62,15 +60,14 @@ final class ObjectTransfer {
 	private final int submittedEpoch;
 
 	ObjectTransfer(byte[] sha1Hex, Path directory, long fileSize, IntConsumer progress, LanePool lanes,
-			IntSupplier epoch, DownloadClient client) throws IOException {
+			DownloadClient client) throws IOException {
 		this.sha1Hex = sha1Hex;
 		this.directory = directory;
 		this.fileSize = fileSize;
 		this.progress = progress;
 		this.lanes = lanes;
-		this.epoch = epoch;
 		this.client = client;
-		this.submittedEpoch = epoch.getAsInt();
+		this.submittedEpoch = lanes.epoch();
 		this.remaining = new ArrayDeque<>(PartialResume.remaining(directory, fileSize));
 		// A whole take restarts from zero, so only an object with nothing stored yet trades its tiles for one.
 		boolean fresh = PartialResume.presentBytes(directory, fileSize) == 0;
@@ -133,9 +130,7 @@ final class ObjectTransfer {
 			if (fusedLane != null) DownloadClient.NET_EXECUTOR.execute(() -> closeQuietly(fusedLane));
 		});
 		IntConsumer chunkCallback = bytes -> {
-			takeBytes.addAndGet(bytes);
-			long counted = Math.min(bytes, Math.max(0, takeBytes.get() - take.progressBase()));
-			if (counted > 0) reportProgress(counted);
+			onChunk(take, takeBytes, bytes);
 			trickleFuse.onBytes(bytes);
 		};
 		CompletableFuture<Path> result;
@@ -211,8 +206,7 @@ final class ObjectTransfer {
 		if (takeError != null) {
 			takeError = Throwables.unwrap(takeError);
 			noteTakeProgress(take, takeBytes, takeError);
-		}
-		if (takeError == null) {
+		} else {
 			try {
 				PartialResume.commit(directory, PartialResume.sliceStart(take.start()), fileSize);
 			} catch (IOException e) {
@@ -222,7 +216,7 @@ final class ObjectTransfer {
 		if (takeError instanceof RangeIgnoredException) client.markRangeIgnoredHost();
 		// Pack-hygiene verdicts and the player's no are final; a lost lane or timeout is worth another attempt.
 		boolean retried = takeError != null && !permanent(takeError) && take.attempt() < MAX_TAKE_ATTEMPTS
-				&& submittedEpoch == epoch.getAsInt();
+				&& submittedEpoch == lanes.epoch();
 		if (retried) {
 			client.takeRetries.incrementAndGet();
 			synchronized (lock) {
@@ -235,39 +229,7 @@ final class ObjectTransfer {
 			// The retried range stays charged. A throttle waits on the retry clock, never parking a lane's reader.
 			long delayMillis = retryDelayMillis(takeError);
 			boolean keepLane = HttpStatusException.verdictOf(takeError) == HttpStatusException.Verdict.THROTTLED;
-			Runnable retry = () -> {
-				if (submittedEpoch != epoch.getAsInt()) {
-					onTakeSettled(take, takeBytes, new IOException("Download aborted"));
-					return;
-				}
-				try {
-					if (take.end() < 0) {
-						// The body replays from zero, so the wire bytes already counted gate the replay's progress; the shared
-						// counter still receipts every byte the retry puts on the wire.
-						submitOpenEnded(take.attempt() + 1, takeBytes, takeBytes.get() + progressed.get());
-						return;
-					}
-					long sliceStart = PartialResume.sliceStart(take.start());
-					long expected = PartialResume.sliceLength(sliceStart, fileSize);
-					long present = PartialResume.present(directory, sliceStart, fileSize);
-					Take next;
-					if (present >= expected) {
-						next = new Take(take.end() + 1, take.end(), take.lane(), take.attempt() + 1, takeBytes.get());
-					} else {
-						int lane = keepLane ? take.lane() : Math.floorMod(client.nextLane.getAndIncrement(), LANES);
-						next = new Take(
-								sliceStart + present, sliceStart + expected - 1, lane, take.attempt() + 1,
-								takeBytes.get());
-					}
-					if (next.start() > next.end()) onTakeSettled(take, takeBytes, null);
-					else submitTake(next, takeBytes);
-				} catch (IOException e) {
-					// Preparing the retry failed; another immediate retry would recurse on the same broken state forever.
-					onTakeSettled(
-							take, takeBytes,
-							new LocalStorageException("Failed to prepare the retry for " + objectName(), e));
-				}
-			};
+			Runnable retry = () -> retryTake(take, takeBytes, keepLane);
 			if (delayMillis > 0) RETRY_SCHEDULER.schedule(retry, delayMillis, TimeUnit.MILLISECONDS);
 			else retry.run();
 			return;
@@ -290,6 +252,38 @@ final class ObjectTransfer {
 		else pump();
 	}
 
+	/** The next attempt of a failed take, resumed behind the bytes its tile already holds. */
+	private void retryTake(Take take, AtomicLong takeBytes, boolean keepLane) {
+		if (submittedEpoch != lanes.epoch()) {
+			onTakeSettled(take, takeBytes, new IOException("Download aborted"));
+			return;
+		}
+		if (take.end() < 0) {
+			// The body replays from zero, so the wire bytes already counted gate the replay's progress; the shared
+			// counter still receipts every byte the retry puts on the wire.
+			submitOpenEnded(take.attempt() + 1, takeBytes, takeBytes.get() + progressed.get());
+			return;
+		}
+		Take next;
+		try {
+			long sliceStart = PartialResume.sliceStart(take.start());
+			long expected = PartialResume.sliceLength(sliceStart, fileSize);
+			long present = PartialResume.present(directory, sliceStart, fileSize);
+			if (present >= expected) {
+				onTakeSettled(take, takeBytes, null);
+				return;
+			}
+			int lane = keepLane ? take.lane() : Math.floorMod(client.nextLane.getAndIncrement(), LANES);
+			next = new Take(sliceStart + present, sliceStart + expected - 1, lane, take.attempt() + 1, takeBytes.get());
+		} catch (IOException e) {
+			// Preparing the retry failed; another immediate retry would recurse on the same broken state forever.
+			onTakeSettled(
+					take, takeBytes, new LocalStorageException("Failed to prepare the retry for " + objectName(), e));
+			return;
+		}
+		submitTake(next, takeBytes);
+	}
+
 	private void submitOpenEnded(int attempt, AtomicLong takeBytes, long progressBase) {
 		client.takesSubmitted.incrementAndGet();
 		Take take = new Take(0, -1, 0, attempt, progressBase);
@@ -300,23 +294,21 @@ final class ObjectTransfer {
 			onTakeSettled(take, takeBytes, e);
 			return;
 		}
-		IntConsumer chunkCallback = bytes -> {
-			takeBytes.addAndGet(bytes);
-			long counted = Math.min(bytes, Math.max(0, takeBytes.get() - take.progressBase()));
-			if (counted > 0) reportProgress(counted);
-		};
+		IntConsumer chunkCallback = bytes -> onChunk(take, takeBytes, bytes);
 		lanes.withSlot(
 				0, WIRE_CHUNK_BYTES,
 				connection -> connection
 						.sendDownloadFile(sha1Hex, ObjectTake.openEnded(writer, chunkCallback, 0, fileSize)),
 				submittedEpoch).whenComplete((path, takeError) -> {
-					try {
-						writer.close();
-					} catch (IOException ignored) {
-						// Closing quietly; onTakeSettled reports the take's real outcome.
-					}
+					closeQuietly(writer); // onTakeSettled reports the take's real outcome
 					onTakeSettled(take, takeBytes, takeError);
 				});
+	}
+
+	/** Wire bytes always count toward the take; only those past what an earlier attempt already reported are progress. */
+	private void onChunk(Take take, AtomicLong takeBytes, int bytes) {
+		long counted = Math.min(bytes, Math.max(0, takeBytes.addAndGet(bytes) - take.progressBase()));
+		if (counted > 0) reportProgress(counted);
 	}
 
 	/** Reports a progress delta, but never more than the object still owes: a retry may replay bytes already counted. */
@@ -343,11 +335,8 @@ final class ObjectTransfer {
 				failure = e;
 			}
 		}
-		if (failure != null) {
-			future.completeExceptionally(failure);
-			return;
-		}
-		future.complete(directory);
+		if (failure == null) future.complete(directory);
+		else future.completeExceptionally(failure);
 	}
 
 	private String objectName() {

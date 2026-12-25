@@ -153,47 +153,34 @@ public final class CandidateTrustValidation {
 
 	/** Turns a post-pin vouch into the lane verdict: a known signing pin lets a stale DNS record fall through to {@link Verdict#UNBOUND}. */
 	static CompletableFuture<Verdict> resolveVouch(Candidate candidate, X509Certificate certificate, Vouch vouch) {
+		CustomizableTrustManager.SessionTrust trust = candidate.sessionTrust();
 		String recordKind = vouch.dnssec() ? "DNSSEC" : "DNS";
+		trust.adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
+		// Under a signing pin a certificate nobody vouched for stays up unbound; a revoked one never does.
+		boolean decided = vouch.kind() == Vouch.Kind.CA || vouch.kind() == Vouch.Kind.RECORD
+				|| vouch.kind() == Vouch.Kind.REVOKED;
+		if (!decided && trust.signingPin() != null) return CompletableFuture.completedFuture(Verdict.UNBOUND);
 		return switch (vouch.kind()) {
-			case CA -> {
-				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
-				yield accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
-			}
-			case RECORD -> {
-				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
-				yield accept(
-						candidate, certificate,
-						"it matches the published " + recordKind + " fingerprint for " + candidate.originHost());
-			}
 			case REVOKED -> reject(candidate, revokedByCa());
+			case CA -> accept(candidate, certificate, "its CA chain covers the origin " + candidate.originHost());
+			case RECORD -> accept(
+					candidate, certificate,
+					"it matches the published " + recordKind + " fingerprint for " + candidate.originHost());
 			case RECORD_MISMATCH -> {
-				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
-				if (candidate.sessionTrust().signingPin() != null) {
-					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
-				}
 				try {
-					yield reject(candidate, candidate.sessionTrust().mismatch(vouch.detail(), certificate));
+					yield reject(candidate, trust.mismatch(vouch.detail(), certificate));
 				} catch (CertificateEncodingException e) {
 					yield reject(
 							candidate,
 							new IOException("Failed to validate the " + recordKind + "-pinned certificate", e));
 				}
 			}
-			case RECORD_MISCONFIGURED -> {
-				if (candidate.sessionTrust().signingPin() != null) {
-					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
-				}
-				yield reject(
-						candidate,
-						new IOException(
-								"Invalid " + recordKind + " AutoModpack fingerprint for " + candidate.originHost()
-										+ ": " + vouch.detail()));
-			}
+			case RECORD_MISCONFIGURED -> reject(
+					candidate,
+					new IOException(
+							"Invalid " + recordKind + " AutoModpack fingerprint for " + candidate.originHost() + ": "
+									+ vouch.detail()));
 			case NONE -> {
-				candidate.sessionTrust().adoptSigningPin(vouch.signingPin(), !vouch.dnssec());
-				if (candidate.sessionTrust().signingPin() != null) {
-					yield CompletableFuture.completedFuture(Verdict.UNBOUND);
-				}
 				if (candidate.playerDecides()) yield CompletableFuture.completedFuture(Verdict.PLAYER);
 				CertificateException failure = candidate.trustManager().getDeferredFailure(candidate.socket());
 				yield reject(candidate, failure == null ? new IOException("Certificate is not trusted") : failure);

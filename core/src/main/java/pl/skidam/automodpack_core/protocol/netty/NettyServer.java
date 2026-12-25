@@ -236,9 +236,8 @@ public class NettyServer {
 
 		static CachedDocuments load(GenerationHosting hosting, CachedDocuments previous) {
 			return new CachedDocuments(
-					read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY, previous == null ? null : previous.head),
-					read(hosting, GenerationHosting.JOURNAL_KEY, previous == null ? null : previous.journal), null,
-					null);
+					read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY, previous.head),
+					read(hosting, GenerationHosting.JOURNAL_KEY, previous.journal), null, null);
 		}
 
 		/**
@@ -248,8 +247,8 @@ public class NettyServer {
 		 */
 		CachedDocuments signed(SigningKeyStore keys, String tlsLeafSha256, CachedDocuments previous) {
 			if (head == null || journal == null) return new CachedDocuments(head, journal, null, tlsLeafSha256);
-			if (previous != null && previous.head == head && previous.journal == journal
-					&& previous.headSignature != null && Objects.equals(previous.tlsLeafSha256, tlsLeafSha256)) {
+			if (previous.head == head && previous.journal == journal && previous.headSignature != null
+					&& Objects.equals(previous.tlsLeafSha256, tlsLeafSha256)) {
 				return new CachedDocuments(head, journal, previous.headSignature, tlsLeafSha256);
 			}
 			HybridSigner signer = keys.signer();
@@ -587,10 +586,6 @@ public class NettyServer {
 	/** Starts the file-reader pool; every hosting shape streams bodies, so this must run before any listener or swap goes live. */
 	public void startReaders() {
 		// Four sequential readers saturate any disk; the count never grows with the client count.
-		diskReads = Executors.newFixedThreadPool(4, r -> {
-			Thread t = new Thread(r, "automodpack-disk-reader");
-			t.setDaemon(true);
-			return t;
-		});
+		diskReads = Executors.newFixedThreadPool(4, Threads.daemon("AutoModpack Disk Reader #%d"));
 	}
 }

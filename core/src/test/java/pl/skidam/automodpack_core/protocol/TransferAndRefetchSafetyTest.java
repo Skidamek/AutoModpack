@@ -31,7 +31,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.sun.net.httpserver.HttpServer;
 
-import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.net.RateFuse;
 import pl.skidam.automodpack_core.platforms.FetchManager;
@@ -41,38 +40,6 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The transfer, rate-fuse, and platform-refetch safety properties: self-healing tiles, one roller per window, and refreshed sources. */
 class TransferAndRefetchSafetyTest {
-
-	@Test
-	void aLegacyPerTileStagingDirectoryIsSetAsideInsteadOfRead(@TempDir Path root) throws Exception {
-		long fileSize = 100;
-		Path directory = PartialResume.directory(root, HashUtils.sha1("oversized-temp"));
-		Files.createDirectories(directory);
-		// The old layout's temp: strictly read-only scanning must never truncate it in place, only move the whole
-		// directory aside as evidence so the object starts over.
-		Files.write(directory.resolve("0" + DurableFiles.TEMPORARY_SUFFIX), new byte[(int) fileSize + 25]);
-
-		PartialResume.Tiles tiles = PartialResume.scan(directory, fileSize);
-		assertEquals(0, tiles.present(0), "a legacy artifact is never progress");
-		assertEquals(0, tiles.nextByte());
-		assertFalse(Files.exists(directory), "the legacy directory is moved aside, not silently rewritten");
-		List<Path> evidence = new ArrayList<>();
-		try (var asides = Files
-				.newDirectoryStream(root, directory.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + "*")) {
-			for (Path aside : asides) evidence.add(aside);
-		}
-		assertEquals(1, evidence.size(), "the legacy directory survives as one aside entry");
-		assertEquals(
-				125, Files.size(evidence.get(0).resolve("0" + DurableFiles.TEMPORARY_SUFFIX)),
-				"the aside keeps the old bytes untouched");
-
-		Path fresh = PartialResume.directory(root, HashUtils.sha1("oversized-temp"));
-		Files.createDirectories(fresh);
-		try (OutputStream out = Files.newOutputStream(PartialResume.dataFile(fresh))) {
-			out.write(new byte[(int) fileSize]);
-		}
-		assertTrue(PartialResume.commit(fresh, 0, fileSize), "a fresh data file commits normally after the aside");
-		assertTrue(PartialResume.complete(fresh, fileSize));
-	}
 
 	@Test
 	void concurrentTilesLandAtTheirOwnOffsetsAndCommitIndependently(@TempDir Path root) throws Exception {

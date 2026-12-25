@@ -55,9 +55,6 @@ public class HttpFileDownloader {
 
 	private static final Logger LOGGER = LogManager.getLogger();
 
-	private static final ThreadLocal<byte[]> READ_BUFFERS = ThreadLocal
-			.withInitial(() -> new byte[NetUtils.READ_BUFFER_BYTES]);
-
 	// The body-stall tripwire, the same receipt as the wire's TRANSFER_WRITE_STALL_TIMEOUT: a CDN body that delivers
 	// zero bytes for 90 s is gone. A live link resets the window with every read - at the receipted drain floor
 	// (~31 KB/s) a 512 KiB read completes every ~17 s, 5x inside the window. Tripping closes the body under its reader
@@ -88,14 +85,38 @@ public class HttpFileDownloader {
 	private final Map<String, Long> roundTrips = new ConcurrentHashMap<>();
 
 	/** One active platform body watched by the single 15 s watchdog tick (zero per-request ScheduledFuture churn). */
-	private static final class BodyWatch {
+	private static final class BodyWatch implements AutoCloseable {
 		final Object fileName;
 		final RateFuse trickleFuse;
 		volatile long lastProgressNanos = System.nanoTime();
+		private final InputStream body;
+		private final AttemptControl control;
 
-		BodyWatch(Object fileName, RateFuse trickleFuse) {
+		/** Puts the body under the stall watchdog and the attempt's cancel until this watch closes. */
+		BodyWatch(InputStream body, Object fileName, RateFuse trickleFuse, AttemptControl control) {
+			this.body = body;
 			this.fileName = fileName;
 			this.trickleFuse = trickleFuse;
+			this.control = control;
+			ACTIVE_BODIES.put(body, this);
+			control.attach(body);
+		}
+
+		@Override
+		public void close() {
+			ACTIVE_BODIES.remove(body);
+			control.detach(body);
+		}
+	}
+
+	/** One of the {@link #MAX_PLATFORM_STREAMS} permits, held until its body is closed. */
+	private interface StreamPermit extends AutoCloseable {
+		@Override
+		void close();
+
+		static StreamPermit acquire() throws InterruptedException {
+			STREAMS.acquire();
+			return STREAMS::release;
 		}
 	}
 
@@ -150,32 +171,17 @@ public class HttpFileDownloader {
 			long rateFuseFloorBytesPerSecond,
 			AttemptControl control) throws IOException, InterruptedException {
 		return pull(
-				source, target, false, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond, control,
-				null);
+				source, target, false, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond,
+				AttemptControl.orUncancelled(control), null);
 	}
 
-	/**
-	 * Fetches every {@code [start, endExclusive)} range of the object into {@code file} at the same offsets, at most
-	 * {@link #RANGE_PARALLELISM} at once on {@code executor}. Only an exact 206 counts: a server ignoring Range fails the
-	 * fetch with {@link RangeIgnoredException} instead of sending the whole object.
-	 */
-	public void fetchRanges(
-			DownloadSource source,
-			Path file,
-			long fileSize,
-			List<long[]> ranges,
-			IntConsumer progressAction,
-			AttemptControl control,
-			Executor executor) throws IOException, InterruptedException {
-		fetchRanges(
-				source, file, fileSize, ranges, progressAction, control, executor,
-				new RangeState(new AtomicBoolean(true)));
+	/** Callback invoked as soon as one {@code [start, endExclusive)} range finishes writing to disk. */
+	@FunctionalInterface
+	public interface RangeCompleteCallback {
+		void onComplete(long start, long endExclusive) throws IOException;
 	}
 
-	/**
-	 * The same ranged fetch with the task's author-count state: the counted plain GET runs beside the first range
-	 * wave, and its first byte is staged and seeded so no later request starts at byte 0 again.
-	 */
+	/** The ranged fetch at full width, for a rebuild whose ranges are not tiles. */
 	public void fetchRanges(
 			DownloadSource source,
 			Path file,
@@ -185,33 +191,19 @@ public class HttpFileDownloader {
 			AttemptControl control,
 			Executor executor,
 			RangeState state) throws IOException, InterruptedException {
-		fetchRanges(source, file, fileSize, ranges, progressAction, control, executor, state, RANGE_PARALLELISM);
-	}
-
-	/** Callback invoked as soon as one {@code [start, endExclusive)} range finishes writing to disk. */
-	@FunctionalInterface
-	public interface RangeCompleteCallback {
-		void onComplete(long start, long endExclusive) throws IOException;
-	}
-
-	/** The same ranged fetch with a caller-chosen concurrency cap (bounded by {@link #RANGE_PARALLELISM} and {@link #MAX_PLATFORM_STREAMS}). */
-	public void fetchRanges(
-			DownloadSource source,
-			Path file,
-			long fileSize,
-			List<long[]> ranges,
-			IntConsumer progressAction,
-			AttemptControl control,
-			Executor executor,
-			RangeState state,
-			int maxParallelism) throws IOException, InterruptedException {
-		fetchRanges(source, file, fileSize, ranges, progressAction, control, executor, state, maxParallelism, null);
+		fetchRanges(
+				source, file, fileSize, ranges, progressAction, control, executor, state, RANGE_PARALLELISM,
+				(start, endExclusive) -> {});
 	}
 
 	/**
-	 * The same ranged fetch with an optional per-range completion callback so tile striping can commit finished tiles
-	 * immediately for crash/cancel resumability. The range behind the counted byte 0 starts only once that byte is staged,
-	 * so an interrupted attempt never leaves a hole the resume scan would read as data.
+	 * Fetches every {@code [start, endExclusive)} range of the object into {@code file} at the same offsets, at most
+	 * {@code maxParallelism} (bounded by {@link #RANGE_PARALLELISM}) at once on {@code executor}. Only an exact 206
+	 * counts: a server ignoring Range fails the fetch with {@link RangeIgnoredException} instead of sending the whole
+	 * object. {@code state} carries the task's author count: the counted plain GET runs beside the first range wave, and
+	 * its first byte is staged and seeded so no later request starts at byte 0 again. The range behind that byte starts
+	 * only once it is staged, so an interrupted attempt never leaves a hole the resume scan would read as data. The
+	 * completion callback lets tile striping commit finished tiles at once, so a crash or cancel resumes behind them.
 	 */
 	public void fetchRanges(
 			DownloadSource source,
@@ -219,15 +211,16 @@ public class HttpFileDownloader {
 			long fileSize,
 			List<long[]> ranges,
 			IntConsumer progressAction,
-			AttemptControl control,
+			AttemptControl cancelledBy,
 			Executor executor,
 			RangeState state,
 			int maxParallelism,
 			RangeCompleteCallback onRangeComplete) throws IOException, InterruptedException {
+		AttemptControl control = AttemptControl.orUncancelled(cancelledBy);
 		DownloadSource resolved = rangeSource(source, file, fileSize, control, state);
-		boolean count = state.needsCount();
-		int prefix = count ? COUNTED_PREFIX_BYTES : state.prefixLength();
-		Queue<long[]> work = new ConcurrentLinkedQueue<>(state.withoutPrefix(ranges, prefix));
+		boolean count = !state.counted.get();
+		int prefix = count ? COUNTED_PREFIX_BYTES : state.prefix.length;
+		Queue<long[]> work = new ConcurrentLinkedQueue<>(RangeState.withoutPrefix(ranges, prefix));
 		List<CompletableFuture<Void>> runs = new ArrayList<>();
 		long[] first = work.peek();
 		long[] behindCount = count && first != null && first[0] == prefix ? work.poll() : null;
@@ -241,7 +234,7 @@ public class HttpFileDownloader {
 					for (long[] range = counts && behindCount != null ? behindCount
 							: work.poll(); range != null; range = work.poll()) {
 						pull(resolved, file, true, fileSize, range[0], range[1], progressAction, 0, control, state);
-						if (onRangeComplete != null) onRangeComplete.onComplete(range[0], range[1]);
+						onRangeComplete.onComplete(range[0], range[1]);
 					}
 				} catch (IOException | InterruptedException e) {
 					work.clear();
@@ -249,17 +242,11 @@ public class HttpFileDownloader {
 				}
 			}, executor));
 		}
-		CompletableFuture<Void> all = CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new));
 		try {
-			all.get();
-		} catch (InterruptedException interrupted) {
-			// Close every in-flight body and wait for workers to close their file handles before returning so
-			// Windows NTFS can delete the staging file cleanly in the caller's finally block.
-			work.clear();
-			if (control != null) control.cancel();
-			awaitUninterruptibly(all);
-			Thread.currentThread().interrupt();
-			throw interrupted;
+			NetUtils.awaitAll(runs, () -> {
+				work.clear();
+				control.cancel();
+			});
 		} catch (ExecutionException e) {
 			Throwable cause = Throwables.unwrap(e);
 			if (cause instanceof IOException io) throw io;
@@ -275,10 +262,9 @@ public class HttpFileDownloader {
 	 */
 	private void countOnce(DownloadSource source, long fileSize, AttemptControl control, RangeState state)
 			throws IOException, InterruptedException {
-		if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
+		control.requireLive(source);
 		URI uri = parseUri(source);
-		STREAMS.acquire();
-		try {
+		try (StreamPermit ignored = StreamPermit.acquire()) {
 			HttpRequest request = HttpRequest.newBuilder(uri)
 					.header("User-Agent", NetUtils.userAgent())
 					.header("Accept-Encoding", "identity")
@@ -288,13 +274,9 @@ public class HttpFileDownloader {
 			long sent = System.nanoTime();
 			HttpResponse<InputStream> response = HttpClientPool.stream(request, true);
 			roundTrips.merge(uri.getHost(), System.nanoTime() - sent, Math::min);
-			OutputStream staged = null;
 			try (InputStream rawIn = response.body()) {
-				int status = response.statusCode();
-				if (status != 200) {
-					throw HttpStatusException.of(
-							status, false, NetworkTimings
-									.parseRetryAfterMillis(response.headers().firstValue("Retry-After").orElse(null)));
+				if (response.statusCode() != 200) {
+					throw refusal(response, false);
 				}
 				requireIdentityCoding(response.headers(), uri.getPath());
 				if (response.headers().firstValue("Content-Range").isPresent()) {
@@ -306,32 +288,22 @@ public class HttpFileDownloader {
 					throw new ObjectSizeMismatchException(declared, fileSize, uri.getPath());
 				}
 				state.observeEtag(response.headers().firstValue("ETag").orElse(null), uri.getPath());
-				ACTIVE_BODIES.put(rawIn, new BodyWatch(uri.getPath(), null));
-				if (control != null) control.attach(rawIn);
-				try {
-					Path staging = state.stagingDirectory();
-					if (staging != null) staged = PartialResume.writer(staging, fileSize, 0);
+				try (BodyWatch watch = new BodyWatch(rawIn, uri.getPath(), null, control);
+						OutputStream staged = state.stagingDirectory == null ? OutputStream.nullOutputStream()
+								: PartialResume.writer(state.stagingDirectory, fileSize, 0)) {
 					int first = rawIn.read();
-					if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
+					control.requireLive(source);
 					if (first < 0) {
 						throw new IOException("The counted download of " + uri.getPath() + " returned no body");
 					}
-					byte[] prefix = {(byte) first};
-					if (staged != null) staged.write(prefix);
-					state.rememberPrefix(prefix);
-					state.markCounted();
+					staged.write(first);
+					state.prefix = new byte[]{(byte) first};
+					state.counted.set(true);
 				} catch (IOException e) {
-					if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
+					control.requireLive(source);
 					throw e;
-				} finally {
-					ACTIVE_BODIES.remove(rawIn);
-					if (control != null) control.detach(rawIn);
 				}
-			} finally {
-				if (staged != null) staged.close();
 			}
-		} finally {
-			STREAMS.release();
 		}
 	}
 
@@ -339,38 +311,15 @@ public class HttpFileDownloader {
 	public static final class RangeState {
 		private final AtomicBoolean counted;
 		private final Path stagingDirectory;
-		private byte[] prefix = new byte[0];
+		private volatile byte[] prefix = new byte[0];
 		private Path seededFile;
 		private String etag;
+		/** Read and written only by the thread that starts each range wave. */
 		private DownloadSource resolvedSource;
-
-		public RangeState(AtomicBoolean counted) {
-			this(counted, null);
-		}
 
 		RangeState(AtomicBoolean counted, Path stagingDirectory) {
 			this.counted = counted;
 			this.stagingDirectory = stagingDirectory;
-		}
-
-		boolean needsCount() {
-			return !this.counted.get();
-		}
-
-		void markCounted() {
-			this.counted.set(true);
-		}
-
-		Path stagingDirectory() {
-			return this.stagingDirectory;
-		}
-
-		synchronized void rememberPrefix(byte[] bytes) {
-			this.prefix = bytes.clone();
-		}
-
-		synchronized int prefixLength() {
-			return this.prefix.length;
 		}
 
 		/** Copies the counted first byte into a rebuild file at offset 0, once per file. */
@@ -383,7 +332,7 @@ public class HttpFileDownloader {
 		}
 
 		/** Drops the part of a range at [0, prefix) already supplied by the counted download. */
-		synchronized List<long[]> withoutPrefix(List<long[]> ranges, int prefixBytes) {
+		static List<long[]> withoutPrefix(List<long[]> ranges, int prefixBytes) {
 			if (prefixBytes <= 0) return ranges;
 			List<long[]> adjusted = new ArrayList<>();
 			for (long[] range : ranges) {
@@ -409,14 +358,6 @@ public class HttpFileDownloader {
 		synchronized String ifRangeValue() {
 			if (this.etag == null || this.etag.length() < 2) return null;
 			return this.etag.charAt(0) == '"' && this.etag.charAt(this.etag.length() - 1) == '"' ? this.etag : null;
-		}
-
-		synchronized DownloadSource resolvedSource() {
-			return this.resolvedSource;
-		}
-
-		synchronized void rememberResolvedSource(DownloadSource source) {
-			this.resolvedSource = source;
 		}
 	}
 
@@ -447,47 +388,26 @@ public class HttpFileDownloader {
 			long fileSize,
 			AttemptControl control,
 			RangeState state) throws IOException, InterruptedException {
-		if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
-		DownloadSource cached = state == null ? null : state.resolvedSource();
-		if (cached != null) return cached;
+		control.requireLive(source);
+		if (state.resolvedSource != null) return state.resolvedSource;
 		URI uri = parseUri(source);
 		if (!isAuthenticatedCurseForgeTarget(source, uri)) return source;
-		STREAMS.acquire();
-		try {
+		try (StreamPermit ignored = StreamPermit.acquire()) {
 			HttpResponse<InputStream> response = send(source, uri, true, 0, fileSize, fileSize, file, null);
-			try (InputStream ignored = response.body()) {
-				if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
+			try (InputStream body = response.body()) {
+				control.requireLive(source);
 				int status = response.statusCode();
 				if (status >= 400) {
-					throw HttpStatusException.of(
-							status, false, NetworkTimings
-									.parseRetryAfterMillis(response.headers().firstValue("Retry-After").orElse(null)));
+					throw refusal(response, false);
 				}
 				if (status < 300) {
 					throw new IOException("The CurseForge edge answered HTTP " + status + " instead of its redirect");
 				}
-				DownloadSource resolved = new DownloadSource(
-						redirectTarget(uri, response).toString(), source.provider());
 				// CurseForge documents that the key on this request attributes the download, but not which of the two hosts
 				// counts it. The counted plain GET therefore still runs on the redirect target, so one update sends what
 				// one ordinary download sends: the edge request, then one whole-object GET behind it.
-				if (state != null) state.rememberResolvedSource(resolved);
-				return resolved;
-			}
-		} finally {
-			STREAMS.release();
-		}
-	}
-
-	private static void awaitUninterruptibly(CompletableFuture<?> future) {
-		while (true) {
-			try {
-				future.get();
-				return;
-			} catch (InterruptedException ignored) {
-				// Keep waiting until every worker closes its file handle; caller restores the interrupt flag.
-			} catch (ExecutionException ignored) {
-				return;
+				state.resolvedSource = new DownloadSource(redirectTarget(uri, response).toString(), source.provider());
+				return state.resolvedSource;
 			}
 		}
 	}
@@ -502,7 +422,7 @@ public class HttpFileDownloader {
 		return Math.max(1, MAX_PLATFORM_STREAMS - STREAMS.availablePermits());
 	}
 
-	/** One request under a {@link #MAX_PLATFORM_STREAMS} permit, held until its body is closed. */
+	/** One request: into the staging directory {@code target} with the resume rules, or exactly one range into the file {@code target}. */
 	private String pull(
 			DownloadSource source,
 			Path target,
@@ -514,130 +434,115 @@ public class HttpFileDownloader {
 			long rateFuseFloorBytesPerSecond,
 			AttemptControl control,
 			RangeState rangeState) throws IOException, InterruptedException {
-		STREAMS.acquire();
-		try {
-			return transfer(
-					source, target, exactRange, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond,
-					control, rangeState);
-		} finally {
-			STREAMS.release();
+		try (StreamPermit ignored = StreamPermit.acquire()) {
+			URI uri = parseUri(source);
+
+			boolean authenticate = isAuthenticatedCurseForgeTarget(source, uri);
+			// The key-carrying request never follows a redirect, so the explicit dance below re-sends it without the key;
+			// every other source follows redirects in the pool like it always has. Receipt (2026-12-18): edge.forgecdn.net
+			// answers every Range request with 404, bytes=0-63 and the resume form bytes=N- alike, while its unranged answer
+			// is a 302 to mediafilez.forgecdn.net, which serves exact 206 ranges. So the edge request never carries the
+			// range; the redirect target does.
+			String ifRange = rangeState == null ? null : rangeState.ifRangeValue();
+			boolean rangeSent = !authenticate && (offset > 0 || stopAt < fileSize);
+			HttpResponse<InputStream> response = authenticate
+					? send(source, uri, true, 0, fileSize, fileSize, target, null)
+					: send(source, uri, false, offset, stopAt, fileSize, target, ifRange);
+
+			if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
+				try (InputStream redirect = response.body()) {
+					uri = redirectTarget(uri, response);
+				}
+				response = send(source, uri, false, offset, stopAt, fileSize, target, ifRange);
+				rangeSent = offset > 0 || stopAt < fileSize;
+			}
+			int statusCode = response.statusCode();
+			// The body opens before any header rule can refuse it, so a stale range or an unknown coding closes the JDK stream instead of leaking it.
+			try (InputStream rawIn = response.body()) {
+				long writeOffset = offset;
+				if (statusCode == 206) {
+					if (!rangeSent) {
+						throw new IOException("HTTP 206 to an unranged request for " + target.getFileName());
+					}
+					ContentRange range = PartialResume.requireResumeRange(
+							statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
+					writeOffset = range.first();
+					requireExactPartial(
+							response.headers(), range, offset, Math.min(stopAt, fileSize), fileSize, target);
+					if (rangeState != null) {
+						rangeState
+								.observeEtag(response.headers().firstValue("ETag").orElse(null), target.getFileName());
+					}
+				} else if (statusCode != 200) {
+					throw refusal(response, rangeSent);
+				} else if (exactRange) {
+					throw new RangeIgnoredException(source.url());
+				} else if (offset > 0) {
+					LOGGER.debug(
+							"Server ignored the Range header for {}; pulling the whole object from zero",
+							target.getFileName());
+					PartialResume.delete(target);
+					writeOffset = 0;
+				}
+				WireCodec codec = exactRange ? null
+						: WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
+				RateFuse trickleFuse = rateFuseFloorBytesPerSecond <= 0 ? null
+						: new RateFuse(
+								() -> Math.max(1L, rateFuseFloorBytesPerSecond / bodiesInFlight()),
+								TimeUnit.SECONDS.toNanos(NetworkTimings.STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS,
+								System::nanoTime, () -> {
+									LOGGER.warn(
+											"The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder",
+											target.getFileName(), rateFuseFloorBytesPerSecond);
+									NetUtils.closeQuietly(rawIn);
+								});
+				long written = writeOffset;
+				MessageDigest streamingDigest = !exactRange && writeOffset == 0 && stopAt >= fileSize
+						? HashUtils.newSha1Digest()
+						: null;
+				InputStream wire = trickleFuse == null ? rawIn : new WireByteCounter(rawIn, trickleFuse::onBytes);
+				try (BodyWatch watch = new BodyWatch(rawIn, target.getFileName(), trickleFuse, control);
+						InputStream in = codec == null ? wire : codec.unwrap(wire);
+						OutputStream out = exactRange ? LocalFileWriter.openAt(target, writeOffset)
+								: PartialResume.writer(target, fileSize, writeOffset)) {
+					byte[] buffer = NetUtils.READ_BUFFERS.get();
+					int bytesRead;
+					while ((bytesRead = in.read(buffer)) != -1) {
+						if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+						// The bound is the object, not this request's range end: a server ignoring the Range header sends it whole.
+						if (written + bytesRead > (exactRange ? stopAt : fileSize)) {
+							throw new IOException(
+									"Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
+						}
+						if (streamingDigest != null) streamingDigest.update(buffer, 0, bytesRead);
+						out.write(buffer, 0, bytesRead);
+						written += bytesRead;
+						watch.lastProgressNanos = System.nanoTime();
+						if (progressAction != null) progressAction.accept(bytesRead);
+					}
+				} catch (IOException e) {
+					// A cancelled body reads as a closed stream: the rescue's verdict, never the remote source's.
+					control.requireLive(source);
+					throw e;
+				}
+				control.requireLive(source);
+				long expectedEnd = Math.min(stopAt, fileSize);
+				if (written < expectedEnd) {
+					throw new IOException(
+							"Platform body ended at " + written + " of " + expectedEnd + " bytes for "
+									+ target.getFileName());
+				}
+				return streamingDigest != null && written == fileSize
+						? HexFormat.of().formatHex(streamingDigest.digest())
+						: null;
+			}
 		}
 	}
 
-	/** One request: into the staging directory {@code target} with the resume rules, or exactly one range into the file {@code target}. */
-	private String transfer(
-			DownloadSource source,
-			Path target,
-			boolean exactRange,
-			long fileSize,
-			long offset,
-			long stopAt,
-			IntConsumer progressAction,
-			long rateFuseFloorBytesPerSecond,
-			AttemptControl control,
-			RangeState rangeState) throws IOException, InterruptedException {
-		URI uri = parseUri(source);
-
-		boolean authenticate = isAuthenticatedCurseForgeTarget(source, uri);
-		// The key-carrying request never follows a redirect, so the explicit dance below re-sends it without the key;
-		// every other source follows redirects in the pool like it always has. Receipt (2026-12-18): edge.forgecdn.net
-		// answers every Range request with 404, bytes=0-63 and the resume form bytes=N- alike, while its unranged answer
-		// is a 302 to mediafilez.forgecdn.net, which serves exact 206 ranges. So the edge request never carries the
-		// range; the redirect target does.
-		String ifRange = rangeState == null ? null : rangeState.ifRangeValue();
-		boolean rangeSent = !authenticate && (offset > 0 || stopAt < fileSize);
-		HttpResponse<InputStream> response = authenticate ? send(source, uri, true, 0, fileSize, fileSize, target, null)
-				: send(source, uri, false, offset, stopAt, fileSize, target, ifRange);
-
-		if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
-			try (InputStream ignored = response.body()) {
-				uri = redirectTarget(uri, response);
-			}
-			response = send(source, uri, false, offset, stopAt, fileSize, target, ifRange);
-			rangeSent = offset > 0 || stopAt < fileSize;
-		}
-		int statusCode = response.statusCode();
-		// The body opens before any header rule can refuse it, so a stale range or an unknown coding closes the JDK stream instead of leaking it.
-		try (InputStream rawIn = response.body()) {
-			long writeOffset = offset;
-			if (statusCode == 206) {
-				if (!rangeSent) throw new IOException("HTTP 206 to an unranged request for " + target.getFileName());
-				ContentRange range = PartialResume.requireResumeRange(
-						statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
-				writeOffset = range.first();
-				requireExactPartial(response.headers(), range, offset, Math.min(stopAt, fileSize), fileSize, target);
-				if (rangeState != null) {
-					rangeState.observeEtag(response.headers().firstValue("ETag").orElse(null), target.getFileName());
-				}
-			} else if (statusCode != 200) {
-				throw HttpStatusException.of(
-						statusCode, rangeSent, NetworkTimings
-								.parseRetryAfterMillis(response.headers().firstValue("Retry-After").orElse(null)));
-			} else if (exactRange) {
-				throw new RangeIgnoredException(source.url());
-			} else if (offset > 0) {
-				LOGGER.debug(
-						"Server ignored the Range header for {}; pulling the whole object from zero",
-						target.getFileName());
-				PartialResume.delete(target);
-				writeOffset = 0;
-			}
-			WireCodec codec = exactRange ? null
-					: WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
-			RateFuse trickleFuse = rateFuseFloorBytesPerSecond <= 0 ? null
-					: new RateFuse(
-							() -> Math.max(1L, rateFuseFloorBytesPerSecond / bodiesInFlight()),
-							TimeUnit.SECONDS.toNanos(NetworkTimings.STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS,
-							System::nanoTime, () -> {
-								LOGGER.warn(
-										"The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder",
-										target.getFileName(), rateFuseFloorBytesPerSecond);
-								NetUtils.closeQuietly(rawIn);
-							});
-			BodyWatch watch = new BodyWatch(target.getFileName(), trickleFuse);
-			ACTIVE_BODIES.put(rawIn, watch);
-			if (control != null) control.attach(rawIn);
-			long written = writeOffset;
-			MessageDigest streamingDigest = !exactRange && writeOffset == 0 && stopAt >= fileSize
-					? HashUtils.newSha1Digest()
-					: null;
-			InputStream wire = trickleFuse == null ? rawIn : new WireByteCounter(rawIn, trickleFuse::onBytes);
-			try (InputStream in = codec == null ? wire : codec.unwrap(wire);
-					OutputStream out = exactRange ? LocalFileWriter.openAt(target, writeOffset)
-							: PartialResume.writer(target, fileSize, writeOffset)) {
-				byte[] buffer = READ_BUFFERS.get();
-				int bytesRead;
-				while ((bytesRead = in.read(buffer)) != -1) {
-					if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-					// The bound is the object, not this request's range end: a server ignoring the Range header sends it whole.
-					if (written + bytesRead > (exactRange ? stopAt : fileSize)) {
-						throw new IOException(
-								"Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
-					}
-					if (streamingDigest != null) streamingDigest.update(buffer, 0, bytesRead);
-					out.write(buffer, 0, bytesRead);
-					written += bytesRead;
-					watch.lastProgressNanos = System.nanoTime();
-					if (progressAction != null) progressAction.accept(bytesRead);
-				}
-			} catch (IOException e) {
-				// A cancelled body reads as a closed stream: the rescue's verdict, never the remote source's.
-				if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
-				throw e;
-			} finally {
-				ACTIVE_BODIES.remove(rawIn);
-				if (control != null) control.detach(rawIn);
-			}
-			if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
-			long expectedEnd = Math.min(stopAt, fileSize);
-			if (written < expectedEnd) {
-				throw new IOException(
-						"Platform body ended at " + written + " of " + expectedEnd + " bytes for "
-								+ target.getFileName());
-			}
-			return streamingDigest != null && written == fileSize ? HexFormat.of().formatHex(streamingDigest.digest())
-					: null;
-		}
+	private static HttpStatusException refusal(HttpResponse<?> response, boolean rangeSent) {
+		return HttpStatusException.of(
+				response.statusCode(), rangeSent,
+				NetworkTimings.parseRetryAfterMillis(response.headers().firstValue("Retry-After").orElse(null)));
 	}
 
 	private static void requireIdentityCoding(HttpHeaders headers, Object label) throws IOException {
@@ -747,6 +652,16 @@ public class HttpFileDownloader {
 		// Latched so a cancel racing the body open is not lost: whoever comes second closes. Without it a gate cancel
 		// landing before attach() is a no-op and that attempt crawls on, unrescued and unflagged.
 		private volatile boolean cancelled;
+
+		/** The caller's control, or one nobody can cancel. */
+		private static AttemptControl orUncancelled(AttemptControl control) {
+			return control == null ? new AttemptControl() : control;
+		}
+
+		/** Ends the attempt as a reroute once it was cancelled. */
+		private void requireLive(DownloadSource source) throws ReroutedAttemptException {
+			if (cancelled) throw new ReroutedAttemptException(source.url());
+		}
 
 		private void attach(InputStream body) {
 			bodies.add(body);

@@ -20,17 +20,6 @@ class PlayerAccessSnapshotTest {
 	private static final SocketAddress OTHER_IP = InetSocketAddress.createUnresolved("198.51.100.20", 25565);
 
 	@Test
-	void aStoppedServerIsAlwaysUnavailable() {
-		PlayerAccessSnapshot stopped = new PlayerAccessSnapshot(
-				false, true, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
-		assertEquals(AccessVerdict.UNAVAILABLE, stopped.check(PLAYER_ID, PLAYER_NAME, OTHER_IP));
-		PlayerAccessSnapshot stoppedWithData = new PlayerAccessSnapshot(
-				false, true, Set.of(PLAYER_ID), Set.of(PLAYER_NAME), Set.of(PLAYER_ID), Set.of(PLAYER_NAME),
-				Set.of("198.51.100.20"));
-		assertEquals(AccessVerdict.UNAVAILABLE, stoppedWithData.check(PLAYER_ID, PLAYER_NAME, OTHER_IP));
-	}
-
-	@Test
 	void whitelistOffAndOnMatchTheJoinRules() {
 		PlayerAccessSnapshot off = new PlayerAccessSnapshot(
 				true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());

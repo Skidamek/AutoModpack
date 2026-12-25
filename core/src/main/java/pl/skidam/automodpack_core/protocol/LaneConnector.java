@@ -13,7 +13,6 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
-import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
@@ -36,6 +35,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.NetworkTimeoutException.Phase;
 import pl.skidam.automodpack_core.signing.HeadSignature;
 import pl.skidam.automodpack_core.signing.HybridPublicKey;
 import pl.skidam.automodpack_core.utils.Throwables;
@@ -100,11 +100,6 @@ final class LaneConnector {
 		this.sslContext = CandidateTrustValidation.newSslContext(manager);
 	}
 
-	/** Resolves the route once per session with the direct DNS envelope. */
-	static CompletableFuture<HolepunchRoute> resolveRouteAsync(ConnectionJsons.ConnectionInfo connectionInfo) {
-		return resolveRouteAsync(connectionInfo, Deadline.after(NetworkTimings.DIRECT_DNS_TIMEOUT));
-	}
-
 	/**
 	 * Resolves the route once per session. DNS and holepunch resolution have their own deadline phase; direct
 	 * hostnames use {@link DirectDnsResolver}.
@@ -131,8 +126,7 @@ final class LaneConnector {
 		}
 		if (connectionInfo.connectionMode == ModpackConnectionMode.HOLEPUNCH) {
 			CompletableFuture<HolepunchRoute> resolved = HolepunchClient.resolve(host, port).toCompletableFuture();
-			return NetworkDeadlines.within(
-					resolved, dnsDeadline, NetworkTimeoutException.Phase.DNS, host, () -> resolved.cancel(true));
+			return NetworkDeadlines.within(resolved, dnsDeadline, Phase.DNS, host, () -> resolved.cancel(true));
 		}
 		return DirectDnsResolver.resolve(host, dnsDeadline)
 				.thenApply(address -> HolepunchRoute.at(host, port, new InetSocketAddress(address, port)));
@@ -175,7 +169,7 @@ final class LaneConnector {
 					TlsCandidate candidate = validated.candidate();
 					Connection connection;
 					try {
-						X509Certificate leaf = peerLeaf(candidate.socket());
+						X509Certificate leaf = Connection.peerLeaf(candidate.socket());
 						String leafFingerprint = getFingerprint(leaf);
 						candidate.socket().setSoTimeout(NetworkTimings.TRANSFER_IDLE_TIMEOUT_MILLIS);
 						connection = new Connection(
@@ -202,8 +196,7 @@ final class LaneConnector {
 		Deadline handshakeDeadline = laneDeadline.phase(NetworkTimings.HANDSHAKE_TIMEOUT);
 		if (handshakeDeadline.expired()) {
 			closeQuietly(plainSocket);
-			throw NetworkTimeoutException
-					.expired(NetworkTimeoutException.Phase.HANDSHAKE, peerLabel(), handshakeDeadline);
+			throw expired(Phase.HANDSHAKE, handshakeDeadline, null);
 		}
 		AtomicBoolean timedOut = new AtomicBoolean();
 		ScheduledFuture<?> watchdog = DownloadClient.RETRY_SCHEDULER.schedule(() -> {
@@ -221,8 +214,7 @@ final class LaneConnector {
 			watchdog.cancel(false);
 			watchdog = null;
 			if (timedOut.get() || handshakeDeadline.expired()) {
-				throw NetworkTimeoutException
-						.expired(NetworkTimeoutException.Phase.HANDSHAKE, peerLabel(), handshakeDeadline);
+				throw expired(Phase.HANDSHAKE, handshakeDeadline, null);
 			}
 			tlsSocket.setSoTimeout(0);
 			return new TlsCandidate(tlsSocket, plainSocket);
@@ -232,8 +224,7 @@ final class LaneConnector {
 			closeQuietly(plainSocket);
 			if (e instanceof NetworkTimeoutException) throw e;
 			if (timedOut.get() || handshakeDeadline.expired()) {
-				throw NetworkTimeoutException
-						.expired(NetworkTimeoutException.Phase.HANDSHAKE, peerLabel(), handshakeDeadline, e);
+				throw expired(Phase.HANDSHAKE, handshakeDeadline, e);
 			}
 			throw e;
 		} finally {
@@ -265,8 +256,7 @@ final class LaneConnector {
 			Thread.currentThread().interrupt();
 			throw new IOException("Holepunch transport upgrade interrupted", e);
 		} catch (TimeoutException e) {
-			throw NetworkTimeoutException
-					.expired(NetworkTimeoutException.Phase.HANDSHAKE, peerLabel(), handshakeDeadline, e);
+			throw expired(Phase.HANDSHAKE, handshakeDeadline, e);
 		} catch (ExecutionException e) {
 			throw new IOException("Holepunch transport handoff failed", e);
 		}
@@ -316,7 +306,7 @@ final class LaneConnector {
 					connection.close();
 					throw new CompletionException(e);
 				}
-				if (signer != null) sessionTrust.adoptSigningPin(signer.fingerprint());
+				if (signer != null) sessionTrust.adoptSigningPin(signer.fingerprint(), false);
 				return null;
 			});
 		});
@@ -329,9 +319,7 @@ final class LaneConnector {
 			Deadline openDeadline) {
 		Deadline headDeadline = openDeadline.phase(NetworkTimings.HEAD_SIGNATURE_TIMEOUT);
 		if (headDeadline.expired()) {
-			return rejectPlayerLane(
-					connection, socket, NetworkTimeoutException
-							.expired(NetworkTimeoutException.Phase.HEAD_SIGNATURE, peerLabel(), headDeadline));
+			return rejectPlayerLane(connection, socket, expired(Phase.HEAD_SIGNATURE, headDeadline, null));
 		}
 		try {
 			socket.setSoTimeout(headDeadline.remainingMillisClamped());
@@ -339,8 +327,7 @@ final class LaneConnector {
 			return rejectPlayerLane(connection, socket, e);
 		}
 		return NetworkDeadlines.within(
-				DownloadClient.headSignature(connection), headDeadline, NetworkTimeoutException.Phase.HEAD_SIGNATURE,
-				peerLabel(), () -> {
+				DownloadClient.headSignature(connection), headDeadline, Phase.HEAD_SIGNATURE, peerLabel(), () -> {
 					socket.getSession().invalidate();
 					connection.close();
 				}).handle((fetch, error) -> {
@@ -384,14 +371,6 @@ final class LaneConnector {
 		return CompletableFuture.completedFuture(connection);
 	}
 
-	private static X509Certificate peerLeaf(SSLSocket socket) throws IOException {
-		Certificate[] peers = socket.getSession().getPeerCertificates();
-		if (peers.length == 0 || !(peers[0] instanceof X509Certificate leaf)) {
-			throw new IOException("The server presented no X.509 certificate");
-		}
-		return leaf;
-	}
-
 	/** A bounded read of a socket nobody wrote to: EOF, a byte or an error means dead, a timeout means alive. */
 	private static boolean peerClosed(SSLSocket socket) {
 		try {
@@ -403,6 +382,10 @@ final class LaneConnector {
 		} catch (IOException dead) {
 			return true;
 		}
+	}
+
+	private NetworkTimeoutException expired(Phase phase, Deadline deadline, Throwable cause) {
+		return NetworkTimeoutException.expired(phase, peerLabel(), deadline, cause);
 	}
 
 	private String peerLabel() {
@@ -424,16 +407,14 @@ final class LaneConnector {
 		if (connectionInfo.connectionMode != ModpackConnectionMode.HOLEPUNCH) {
 			Deadline connectDeadline = openDeadline.phase(NetworkTimings.CONNECT_TIMEOUT);
 			if (connectDeadline.expired()) {
-				throw NetworkTimeoutException
-						.expired(NetworkTimeoutException.Phase.CONNECT, peerLabel(), connectDeadline);
+				throw expired(Phase.CONNECT, connectDeadline, null);
 			}
 			Socket socket = new Socket();
 			try {
 				socket.connect(route.transportAddress(), connectDeadline.remainingMillisClamped());
 			} catch (SocketTimeoutException timeout) {
 				closeQuietly(socket);
-				throw NetworkTimeoutException
-						.expired(NetworkTimeoutException.Phase.CONNECT, peerLabel(), connectDeadline, timeout);
+				throw expired(Phase.CONNECT, connectDeadline, timeout);
 			} catch (IOException e) {
 				closeQuietly(socket);
 				throw new IOException(
@@ -450,7 +431,7 @@ final class LaneConnector {
 
 		Deadline connectDeadline = openDeadline.phase(NetworkTimings.HOLEPUNCH_CONNECT_TIMEOUT);
 		if (connectDeadline.expired()) {
-			throw NetworkTimeoutException.expired(NetworkTimeoutException.Phase.CONNECT, peerLabel(), connectDeadline);
+			throw expired(Phase.CONNECT, connectDeadline, null);
 		}
 		int protocolVersion = MinecraftProtocols.forVersion(Environment.current().mcVersion());
 		String target = AddressHelpers.formatAddressLiteral(route.transportAddress());
@@ -469,8 +450,7 @@ final class LaneConnector {
 			throw new IOException("Holepunch connect interrupted for " + target, e);
 		} catch (TimeoutException timeout) {
 			closeQuietly(socket);
-			throw NetworkTimeoutException
-					.expired(NetworkTimeoutException.Phase.CONNECT, peerLabel(), connectDeadline, timeout);
+			throw expired(Phase.CONNECT, connectDeadline, timeout);
 		} catch (Exception e) {
 			closeQuietly(socket);
 			throw new IOException("Holepunch connect failed for " + target, e.getCause() == null ? e : e.getCause());

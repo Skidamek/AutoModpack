@@ -82,9 +82,9 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 		task.route = QueuedDownload.Route.PLATFORM;
 		assertEquals(task, DownloadManager.probeCandidate(policy, List.of(task)));
 		AtomicLong requested = new AtomicLong();
-		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
-		new DownloadManager.HostProbe(policy).probe(new StubTransport(new byte[0], requested), task, settled::offer);
-		assertEquals(DownloadManager.HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
+		var settled = new ArrayBlockingQueue<DownloadManager.ProbeOutcome>(1);
+		DownloadManager.probeHostTile(policy, new StubTransport(new byte[0], requested), task, settled::offer);
+		assertEquals(DownloadManager.ProbeOutcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
 		assertEquals(4 * MiB, requested.get(), "the probe asks for one tile, never the whole file");
 		assertEquals(task.fileSize, task.remainingBytes.get(), "a measurement never moves the object's own progress");
 		assertEquals(
@@ -108,9 +108,9 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 	@Test
 	void aHostThatWillNotAnswerIsReportedUnreachable() throws Exception {
 		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
-		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
-		new DownloadManager.HostProbe(policy()).probe(new StubTransport(null, new AtomicLong()), task, settled::offer);
-		assertEquals(DownloadManager.HostProbe.Outcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
+		var settled = new ArrayBlockingQueue<DownloadManager.ProbeOutcome>(1);
+		DownloadManager.probeHostTile(policy(), new StubTransport(null, new AtomicLong()), task, settled::offer);
+		assertEquals(DownloadManager.ProbeOutcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
 	}
 
 	private record RescueCase(

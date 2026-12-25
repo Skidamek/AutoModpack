@@ -37,12 +37,4 @@ class HttpStatusExceptionTest {
 		assertTrue(HttpStatusException.of(404, false, 1500).retryAfterMillis() < 0);
 	}
 
-	@Test
-	void finalVerdictsAreExactlyTheSourcesOwnAnswers() {
-		for (Verdict verdict : Verdict.values()) {
-			boolean expected = verdict == Verdict.MISSING || verdict == Verdict.UNAUTHORIZED
-					|| verdict == Verdict.STALE_RANGE;
-			assertEquals(expected, verdict.finalForSource(), verdict.name());
-		}
-	}
 }

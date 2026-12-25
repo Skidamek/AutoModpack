@@ -163,8 +163,7 @@ public final class ServerHolepunchBridge {
 		ByteBuf out = context.alloc().ioBuffer(message.readableBytes() + codec.pendingHeaderBytes());
 		ByteBuffer view = out.nioBuffer(0, out.capacity());
 		try {
-			if (encode) codec.transform(readableView(message), view, true);
-			else codec.transform(readableView(message), view, false);
+			codec.transform(readableView(message), view, encode);
 		} catch (IOException exception) {
 			// The pipeline error path cannot release this method's local, so release it before throwing.
 			out.release();

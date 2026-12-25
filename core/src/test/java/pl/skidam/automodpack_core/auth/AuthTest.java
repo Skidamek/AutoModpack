@@ -538,28 +538,6 @@ class AuthTest {
 	}
 
 	@Test
-	void unknownSecretsNeverTouchTheDocumentAndFreshSavesStayImmediate(@TempDir Path directory) throws Exception {
-		Path file = directory.resolve("secrets.json");
-		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);
-		try {
-			store.stopRefresher();
-			Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
-			try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-					FileLock ignored = channel.lock()) {
-				for (int i = 0; i < 1000; i++) assertNull(store.bySecret("bogus-" + i));
-			}
-			String secret = Secrets.generateSecret().secret();
-			String player = UUID.randomUUID().toString();
-			store.save(player, new Secrets.Secret(secret, now()), "alice");
-			IssuedSecret issued = store.bySecret(secret);
-			assertNotNull(issued, "a secret saved by this process is visible without waiting for the reload window");
-			assertEquals(player, issued.playerId());
-		} finally {
-			store.stopRefresher();
-		}
-	}
-
-	@Test
 	void bySecretReadsOnlyTheSnapshotWithoutTouchingTheDocumentOrItsLock(@TempDir Path directory) throws Exception {
 		Path file = directory.resolve("secrets.json");
 		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);

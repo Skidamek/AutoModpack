@@ -74,39 +74,18 @@ public class FetchManager {
 			}
 		}
 
-		List<DownloadSource> sourceSnapshot() {
-			synchronized (sources) {
-				return List.copyOf(sources);
-			}
-		}
-
-		List<Long> servedSizeSnapshot() {
-			synchronized (servedSizes) {
-				return List.copyOf(servedSizes);
-			}
-		}
-
-		List<String> mainPageSnapshot() {
-			synchronized (mainPageUrls) {
-				return List.copyOf(mainPageUrls);
-			}
-		}
-
-		List<DownloadSource.Provider> listingSnapshot() {
-			synchronized (listings) {
-				return List.copyOf(listings);
+		/** One list as of now; every list here is synchronized on itself. */
+		static <T> List<T> snapshot(List<T> list) {
+			synchronized (list) {
+				return List.copyOf(list);
 			}
 		}
 
 		void clearSources() {
-			synchronized (sources) {
-				sources.clear();
-			}
+			sources.clear();
 			// A refetch re-answers every provider: the old listings must go with the old sources or the entry
 			// would end up with each provider listed twice.
-			synchronized (listings) {
-				listings.clear();
-			}
+			listings.clear();
 		}
 	}
 
@@ -156,7 +135,7 @@ public class FetchManager {
 		FetchManager manager = askLive(wanted, cache, lookups);
 		Map<String, Long> served = new HashMap<>();
 		wanted.forEach((sha1, query) -> {
-			List<Long> sizes = manager.entryFor(sha1).servedSizeSnapshot();
+			List<Long> sizes = Entry.snapshot(manager.entryFor(sha1).servedSizes);
 			if (!sizes.isEmpty()) served.put(sha1, sizes.contains(query.size()) ? query.size() : sizes.get(0));
 		});
 		return served;
@@ -193,7 +172,7 @@ public class FetchManager {
 	/** Null when a platform that did not answer could change the verdict. */
 	private PlatformSourceLookup.Availability liveAvailability(String sha1) {
 		Entry entry = entryFor(sha1);
-		if (!entry.sourceSnapshot().isEmpty()) return PlatformSourceLookup.Availability.DOWNLOAD;
+		if (!Entry.snapshot(entry.sources).isEmpty()) return PlatformSourceLookup.Availability.DOWNLOAD;
 		if (entry.browserDownloadUrl != null) return PlatformSourceLookup.Availability.BROWSER;
 		CurseForgeAPI match = entry.curseForge;
 		boolean asked = entry.data.murmur != null && !entry.data.murmur.isBlank();
@@ -372,7 +351,7 @@ public class FetchManager {
 	public int resolvedFiles() {
 		int resolved = 0;
 		for (Entry entry : entries.values()) {
-			if (!entry.listingSnapshot().isEmpty()) resolved++;
+			if (!Entry.snapshot(entry.listings).isEmpty()) resolved++;
 		}
 		return resolved;
 	}
@@ -619,13 +598,13 @@ public class FetchManager {
 	/** Whether the third-party lookup confirmed this sha1 on a platform, downloadable from it or not. */
 	public boolean hasListing(String sha1) {
 		Entry entry = entryFor(sha1);
-		return entry != null && !entry.listingSnapshot().isEmpty();
+		return entry != null && !Entry.snapshot(entry.listings).isEmpty();
 	}
 
 	/** Whether this sha1 is confirmed on the given platform, downloadable from it or not. */
 	public boolean listedOn(String sha1, DownloadSource.Provider provider) {
 		Entry entry = entryFor(sha1);
-		return entry != null && entry.listingSnapshot().contains(provider);
+		return entry != null && Entry.snapshot(entry.listings).contains(provider);
 	}
 
 	/** Platforms whose lookup returned no answer at all, as opposed to an answer that matched nothing. */
@@ -641,19 +620,19 @@ public class FetchManager {
 	/** Snapshot of the lookup sources for this sha1; empty when unknown. */
 	public List<DownloadSource> sourcesFor(String sha1) {
 		Entry entry = entryFor(sha1);
-		return entry == null ? List.of() : entry.sourceSnapshot();
+		return entry == null ? List.of() : Entry.snapshot(entry.sources);
 	}
 
 	/** Snapshot of the Modrinth/CurseForge page urls for this sha1; empty when unknown. */
 	public List<String> mainPageUrlsFor(String sha1) {
 		Entry entry = entryFor(sha1);
-		return entry == null ? List.of() : entry.mainPageSnapshot();
+		return entry == null ? List.of() : Entry.snapshot(entry.mainPageUrls);
 	}
 
 	/** The CurseForge page that downloads this file in a browser, or null when a program may download it or nobody can. */
 	public String manualDownloadUrlFor(String sha1) {
 		Entry entry = entryFor(sha1);
-		return entry == null || !entry.sourceSnapshot().isEmpty() ? null : entry.browserDownloadUrl;
+		return entry == null || !Entry.snapshot(entry.sources).isEmpty() ? null : entry.browserDownloadUrl;
 	}
 
 	/** Original CurseForge filename when known, or null. */

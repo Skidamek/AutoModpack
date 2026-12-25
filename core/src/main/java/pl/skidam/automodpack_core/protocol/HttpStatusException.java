@@ -28,10 +28,6 @@ public final class HttpStatusException extends IOException {
 	private final long retryAfterMillis;
 	private final boolean secretWithheld;
 
-	private HttpStatusException(int status, Verdict verdict, long retryAfterMillis, String message) {
-		this(status, verdict, retryAfterMillis, message, false);
-	}
-
 	private HttpStatusException(int status, Verdict verdict, long retryAfterMillis, String message,
 			boolean secretWithheld) {
 		super(message);
@@ -53,7 +49,8 @@ public final class HttpStatusException extends IOException {
 		long wait = verdict == Verdict.THROTTLED ? retryAfterMillis : -1;
 		return new HttpStatusException(
 				status, verdict, wait, "HTTP " + status + " (" + verdict.name().toLowerCase(Locale.ROOT) + ")"
-						+ (wait > 0 ? "; Retry-After " + wait + " ms" : ""));
+						+ (wait > 0 ? "; Retry-After " + wait + " ms" : ""),
+				false);
 	}
 
 	/**
@@ -70,7 +67,7 @@ public final class HttpStatusException extends IOException {
 	/** A 2xx answer that does not resume at the stored partial's end. */
 	public static HttpStatusException staleResume(int status) {
 		return new HttpStatusException(
-				status, Verdict.STALE_RANGE, -1, "HTTP " + status + " does not resume at the stored partial");
+				status, Verdict.STALE_RANGE, -1, "HTTP " + status + " does not resume at the stored partial", false);
 	}
 
 	/** The verdict of {@code error} itself, or null when it is not a status answer. */

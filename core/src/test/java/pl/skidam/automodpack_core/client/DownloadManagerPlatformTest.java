@@ -569,7 +569,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 					ranges.add(new long[]{i * 64L, i * 64L + 64});
 				}
 				rebuilds.add(pool.submit(() -> {
-					new HttpFileDownloader().fetchRanges(source, file, body.length, ranges, null, null, pool);
+					new HttpFileDownloader().fetchRanges(
+							source, file, body.length, ranges, null, null, pool,
+							new HttpFileDownloader.RangeState(new AtomicBoolean(true), null));
 					return file;
 				}));
 			}
@@ -611,7 +613,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		ExecutorService pool = Executors.newSingleThreadExecutor();
 		try {
 			HttpFileDownloader downloader = new HttpFileDownloader();
-			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(true));
+			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(true), null);
 			Path file = temporaryDirectory.resolve("etag-drift.bin");
 			downloader.fetchRanges(source, file, body.length, List.of(new long[]{0, 64}), null, null, pool, state);
 			IOException drift = assertThrows(
@@ -683,7 +685,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		try {
 			HttpFileDownloader downloader = new HttpFileDownloader();
 			HttpFileDownloader.AttemptControl control = new HttpFileDownloader.AttemptControl();
-			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(false));
+			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(false), null);
 			Path file = temporaryDirectory.resolve("slow-count.bin");
 			Future<?> run = pool.submit(() -> {
 				assertThrows(
@@ -724,7 +726,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		try {
 			HttpFileDownloader downloader = new HttpFileDownloader();
 			HttpFileDownloader.AttemptControl control = new HttpFileDownloader.AttemptControl();
-			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(true));
+			HttpFileDownloader.RangeState state = new HttpFileDownloader.RangeState(new AtomicBoolean(true), null);
 			Path file = temporaryDirectory.resolve("slow-range.bin");
 			AtomicBoolean interrupted = new AtomicBoolean();
 			Thread caller = new Thread(() -> {

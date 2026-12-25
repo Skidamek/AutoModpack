@@ -16,11 +16,6 @@ import pl.skidam.automodpack_core.utils.Throwables;
 final class NetworkDeadlines {
 	private NetworkDeadlines() {}
 
-	private static final class Gate {
-		boolean timedOut;
-		boolean finished;
-	}
-
 	static <T> CompletableFuture<T> within(
 			CompletableFuture<T> work,
 			Deadline deadline,
@@ -28,6 +23,7 @@ final class NetworkDeadlines {
 			String peer,
 			Runnable abort) {
 		CompletableFuture<T> result = new CompletableFuture<>();
+		AtomicBoolean settled = new AtomicBoolean();
 		AtomicBoolean aborted = new AtomicBoolean();
 		Consumer<Throwable> runAbort = timeout -> {
 			if (abort == null || !aborted.compareAndSet(false, true)) return;
@@ -43,22 +39,15 @@ final class NetworkDeadlines {
 			result.completeExceptionally(timeout);
 			return result;
 		}
-		Gate gate = new Gate();
 		ScheduledFuture<?> timer = DownloadClient.RETRY_SCHEDULER.schedule(() -> {
-			synchronized (gate) {
-				if (gate.timedOut || gate.finished) return;
-				gate.timedOut = true;
-			}
+			if (!settled.compareAndSet(false, true)) return;
 			NetworkTimeoutException timeout = NetworkTimeoutException.expired(phase, peer, deadline);
 			runAbort.accept(timeout);
 			result.completeExceptionally(timeout);
 		}, deadline.remainingNanos(), TimeUnit.NANOSECONDS);
 		work.whenComplete((value, error) -> {
 			timer.cancel(false);
-			synchronized (gate) {
-				if (gate.timedOut || gate.finished) return;
-				gate.finished = true;
-			}
+			if (!settled.compareAndSet(false, true)) return;
 			if (error != null) result.completeExceptionally(Throwables.unwrap(error));
 			else result.complete(value);
 		});

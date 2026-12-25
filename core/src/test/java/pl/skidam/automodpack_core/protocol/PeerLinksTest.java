@@ -92,7 +92,8 @@ class PeerLinksTest {
 		NettyChannelRegistry.Registration registration = NettyChannelRegistry
 				.register(1024 * 1024, (channel, connection) -> channel.pipeline().addLast(new Echo()));
 		try {
-			HolepunchRoute route = LaneConnector.resolveRouteAsync(connection(ModpackConnectionMode.HOLEPUNCH))
+			HolepunchRoute route = LaneConnector.resolveRouteAsync(
+					connection(ModpackConnectionMode.HOLEPUNCH), Deadline.after(NetworkTimings.DIRECT_DNS_TIMEOUT))
 					.get(5, TimeUnit.SECONDS);
 			assertEquals(HOST.getHostString(), route.handshakeHost());
 			CompletableFuture<byte[]> echoed = new CompletableFuture<>();
@@ -140,7 +141,10 @@ class PeerLinksTest {
 	void onlyTheLinkedHostIsReachableAndOnlyByHolepunch() throws Exception {
 		assertRouteFails(ModpackConnectionMode.HOLEPUNCH);
 		link(listen(channel -> {}));
-		LaneConnector.resolveRouteAsync(connection(ModpackConnectionMode.HOLEPUNCH)).get(5, TimeUnit.SECONDS);
+		LaneConnector
+				.resolveRouteAsync(
+						connection(ModpackConnectionMode.HOLEPUNCH), Deadline.after(NetworkTimings.DIRECT_DNS_TIMEOUT))
+				.get(5, TimeUnit.SECONDS);
 		assertRouteFails(ModpackConnectionMode.HTTP);
 		PeerLinks.open(PeerHosts.origin("another"), new PeerLinks.Link(NioSocketChannel::new, () -> HOST));
 		assertRouteFails(ModpackConnectionMode.HOLEPUNCH);
@@ -149,7 +153,9 @@ class PeerLinksTest {
 	private static void assertRouteFails(ModpackConnectionMode mode) {
 		ExecutionException failure = assertThrows(
 				ExecutionException.class,
-				() -> LaneConnector.resolveRouteAsync(connection(mode)).get(5, TimeUnit.SECONDS));
+				() -> LaneConnector
+						.resolveRouteAsync(connection(mode), Deadline.after(NetworkTimings.DIRECT_DNS_TIMEOUT))
+						.get(5, TimeUnit.SECONDS));
 		assertInstanceOf(IOException.class, Throwables.unwrap(failure));
 	}
 

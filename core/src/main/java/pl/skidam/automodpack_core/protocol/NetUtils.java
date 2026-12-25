@@ -31,11 +31,14 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 
 import javax.security.auth.x500.X500Principal;
@@ -88,6 +91,8 @@ public class NetUtils {
 
 	// The client's read buffer, not the transfer unit: five lanes pin 2.5 MiB of heap instead of 20.
 	public static final int READ_BUFFER_BYTES = 512 * 1024;
+	/** One reused read buffer per reader thread instead of half a MiB allocated per response. */
+	public static final ThreadLocal<byte[]> READ_BUFFERS = ThreadLocal.withInitial(() -> new byte[READ_BUFFER_BYTES]);
 
 	// Streamed bytes pause at the high watermark and resume below the low one, so compression overlaps the wire.
 	// Against the reference envelope (5 Mbps, 300 ms RTT, BDP ~187 KB) a 512 KiB queue holds ~2.7 BDP; a 20-client
@@ -99,14 +104,15 @@ public class NetUtils {
 	private static final int SELF_SIGNED_VALIDITY_YEARS = 100;
 
 	public static String getFingerprint(X509Certificate cert) throws CertificateEncodingException {
-		byte[] certificate = cert.getEncoded();
+		return sha256Hex(cert.getEncoded());
+	}
 
+	/** Lowercase hex SHA-256. */
+	public static String sha256Hex(byte[] bytes) {
 		try {
-			MessageDigest digest = MessageDigest.getInstance("SHA-256");
-			byte[] fingerprint = digest.digest(certificate);
-			return HexFormat.of().formatHex(fingerprint).toLowerCase(Locale.ROOT);
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
 		} catch (NoSuchAlgorithmException e) {
-			throw new RuntimeException(e);
+			throw new IllegalStateException("SHA-256 is unavailable", e);
 		}
 	}
 
@@ -280,6 +286,24 @@ public class NetUtils {
 		String keyPem = "-----BEGIN PRIVATE KEY-----\n" + formatBase64(keySpec.getEncoded())
 				+ "-----END PRIVATE KEY-----\n";
 		DurableFiles.writeAtomicPrivate(path, keyPem.getBytes(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * Waits for every write in {@code runs}. An interrupt runs {@code onInterrupt} and still waits for the writers to
+	 * close their file handles before it propagates, because Windows cannot delete the staging file under an open one.
+	 */
+	public static void awaitAll(Collection<? extends CompletableFuture<?>> runs, Runnable onInterrupt)
+			throws InterruptedException, ExecutionException {
+		CompletableFuture<Void> all = CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new));
+		try {
+			all.get();
+		} catch (InterruptedException interrupted) {
+			onInterrupt.run();
+			// Unlike get, join ignores interrupts until the runs are done.
+			all.handle((ignored, failure) -> null).join();
+			Thread.currentThread().interrupt();
+			throw interrupted;
+		}
 	}
 
 	/** Closes and swallows the failure: teardown paths never have a better story than the error they are already telling. */

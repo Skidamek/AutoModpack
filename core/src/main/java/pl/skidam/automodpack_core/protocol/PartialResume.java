@@ -84,19 +84,14 @@ public final class PartialResume {
 		return new SliceGuard(normalized);
 	}
 
-	public static boolean isSliceGuarded(Path directory) {
+	private static boolean isSliceGuarded(Path directory) {
 		return ACTIVE_SLICES.containsKey(directory.toAbsolutePath().normalize());
 	}
 
 	/**
-	 * The Content-Range start of a 2xx answer, which must equal the requested offset; a missing header or a start past it
+	 * The Content-Range of a 2xx answer, whose start must equal the requested offset; a missing header or a start past it
 	 * means the stored partial is stale and the retry starts from zero, while an unparseable header is a broken peer.
 	 */
-	public static long requireResumeStart(int status, String contentRange, long offset) throws IOException {
-		return requireResumeRange(status, contentRange, offset).first();
-	}
-
-	/** Parses and validates the Content-Range start of a 2xx answer in one pass so callers never re-parse the header. */
 	public static ContentRange requireResumeRange(int status, String contentRange, long offset) throws IOException {
 		if (contentRange == null) throw HttpStatusException.staleResume(status);
 		ContentRange range = ContentRange.parse(contentRange);
@@ -374,6 +369,18 @@ public final class PartialResume {
 	 * only name the staging directory has for that inode, so it never shares a writable inode with a straggler writer.
 	 */
 	public static String assembleHashing(Path directory, Path destination, long fileSize) throws IOException {
+		return assemble(directory, destination, fileSize, true);
+	}
+
+	/**
+	 * Moves an already-hashed complete data file into {@code destination} without re-reading it from disk. Callers must
+	 * only invoke this when every byte {@code [0, fileSize)} was hashed in order with no concurrent writer.
+	 */
+	public static void assembleVerified(Path directory, Path destination, long fileSize) throws IOException {
+		assemble(directory, destination, fileSize, false);
+	}
+
+	private static String assemble(Path directory, Path destination, long fileSize, boolean hash) throws IOException {
 		if (fileSize < 0) throw new IOException("Negative object size");
 		if (!complete(directory, fileSize)) throw new IOException("Incomplete slices for " + directory.getFileName());
 		Path parent = destination.getParent();
@@ -385,41 +392,12 @@ public final class PartialResume {
 		Path data = dataFile(directory);
 		if (!Files.isRegularFile(data)) throw new IOException("No data file for " + directory.getFileName());
 		long stored = Files.size(data);
-		if (stored > fileSize) {
-			LOGGER.warn(
-					"Stored data file of {} is {} bytes, past its {} byte object; trimming it before assembly",
-					directory.getFileName(), stored, fileSize);
-			LocalFileWriter.trim(data, fileSize);
-		} else if (stored < fileSize) {
-			throw new IOException("Assembled object size does not match " + fileSize);
-		}
-		String hashed = HashUtils.hashFile(data);
+		if (stored < fileSize) throw new IOException("Assembled object size does not match " + fileSize);
+		// The scan above already reported the excess.
+		if (stored > fileSize) LocalFileWriter.trim(data, fileSize);
+		String hashed = hash ? HashUtils.hashFile(data) : null;
 		Files.move(data, destination, StandardCopyOption.REPLACE_EXISTING);
 		return hashed;
-	}
-
-	/**
-	 * Moves an already-hashed complete data file into {@code destination} without re-reading it from disk. Callers must
-	 * only invoke this when every byte {@code [0, fileSize)} was hashed in order with no concurrent writer.
-	 */
-	public static void assembleVerified(Path directory, Path destination, long fileSize) throws IOException {
-		if (fileSize < 0) throw new IOException("Negative object size");
-		if (!complete(directory, fileSize)) throw new IOException("Incomplete slices for " + directory.getFileName());
-		Path parent = destination.getParent();
-		if (parent != null) Files.createDirectories(parent);
-		if (fileSize == 0) {
-			Files.write(destination, new byte[0]);
-			return;
-		}
-		Path data = dataFile(directory);
-		if (!Files.isRegularFile(data)) throw new IOException("No data file for " + directory.getFileName());
-		long stored = Files.size(data);
-		if (stored > fileSize) {
-			LocalFileWriter.trim(data, fileSize);
-		} else if (stored < fileSize) {
-			throw new IOException("Assembled object size does not match " + fileSize);
-		}
-		Files.move(data, destination, StandardCopyOption.REPLACE_EXISTING);
 	}
 
 	/** Moves the data file of a one-tile object into place so the caller verifies without a copy; false leaves it for assembly. */

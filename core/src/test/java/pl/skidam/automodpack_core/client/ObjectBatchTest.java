@@ -334,7 +334,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		for (ObjectBatch.Step failAt : List.of(ObjectBatch.Step.BEFORE_FORCE, ObjectBatch.Step.BEFORE_PUBLISH)) {
 			DataRootResolver.Layout layout = new DataRootResolver.Layout(
 					temporaryDirectory.resolve("object-fail-" + failAt.name()));
-			ObjectBatch batch = new ObjectBatch(layout, (step, path) -> {
+			ObjectBatch batch = new ObjectBatch(layout, layout.stagingDirectory(), (step, path) -> {
 				if (step == failAt) {
 					try {
 						ImmutableFiles.deleteIfExists(path);
@@ -342,7 +342,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 						throw new AssertionError(e);
 					}
 				}
-			});
+			}, null);
 			byte[] content = "one verified object".getBytes(StandardCharsets.UTF_8);
 			stage(batch, content);
 			assertEquals(1, batch.flush().size());
