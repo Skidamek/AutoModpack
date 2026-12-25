@@ -2,11 +2,15 @@ package pl.skidam.automodpack_core.audio;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.ToIntFunction;
 
 import pl.skidam.automodpack_core.utils.Assets;
 
@@ -49,15 +53,7 @@ public final class NoteBlockSynth {
 			.of("bass", "harp", "pling", "bell", "didgeridoo", "bit", "hat", "snare");
 
 	/** One mono instrument sample and the rate it was decoded at. */
-	public static final class Sample {
-		public final float[] samples;
-		public final int sampleRate;
-
-		public Sample(float[] samples, int sampleRate) {
-			this.samples = samples;
-			this.sampleRate = sampleRate;
-		}
-	}
+	public record Sample(float[] samples, int sampleRate) {}
 
 	private static final int SCORE_VERSION = 1;
 	private static final int SCORE_HEADER_BYTES = 11;
@@ -89,7 +85,6 @@ public final class NoteBlockSynth {
 	 * {@code cancelled} turns true.
 	 */
 	public static byte[] renderDefault(Map<String, Sample> samples, BooleanSupplier cancelled) throws IOException {
-		Objects.requireNonNull(cancelled, "cancelled");
 		if (cancelled.getAsBoolean()) return null;
 		try (InputStream scoreStream = Assets.stream(SCORE_PATH)) {
 			return render(scoreStream, samples, cancelled);
@@ -115,107 +110,92 @@ public final class NoteBlockSynth {
 			Map<String, Sample> samples,
 			BooleanSupplier cancelled,
 			int reverbFftSize) throws IOException {
-		Objects.requireNonNull(cancelled, "cancelled");
-		if (cancelled.getAsBoolean()) return null;
+		try {
+			return render(scoreStream, samples, new Poll(cancelled), reverbFftSize);
+		} catch (RenderCancelled stopped) {
+			return null;
+		}
+	}
+
+	private static byte[] render(InputStream scoreStream, Map<String, Sample> samples, Poll poll, int reverbFftSize)
+			throws IOException {
+		poll.now();
 		Score score = parseScore(scoreStream);
 		if (samples == null) throw new IOException("Missing note block sample map");
-		int frames = score.durationSeconds * OUTPUT_SAMPLE_RATE;
-		if (frames <= 0) throw new IOException("Invalid score duration: " + score.durationSeconds);
+		int frames = score.durationSeconds() * OUTPUT_SAMPLE_RATE;
 		if (reverbFftSize <= REVERB_IR_FRAMES || Integer.bitCount(reverbFftSize) != 1) {
 			throw new IllegalArgumentException("Reverb FFT size must be a power of two above the IR length");
 		}
 
 		float[][] baseSamples = new float[INSTRUMENT_COUNT][];
 		for (int i = 0; i < INSTRUMENT_COUNT; i++) {
-			if (cancelled.getAsBoolean()) return null;
 			String name = REQUIRED_INSTRUMENTS.get(i);
 			Sample sample = samples.get(name);
-			if (sample == null || sample.samples == null || sample.samples.length == 0) {
+			if (sample == null || sample.samples() == null || sample.samples().length == 0) {
 				throw new IOException("Missing note block sample: " + name);
 			}
-			if (sample.sampleRate <= 0) {
-				throw new IOException("Invalid sample rate for " + name + ": " + sample.sampleRate);
+			if (sample.sampleRate() <= 0) {
+				throw new IOException("Invalid sample rate for " + name + ": " + sample.sampleRate());
 			}
-			baseSamples[i] = resampleToOutputRate(sample.samples, sample.sampleRate, cancelled);
-			if (baseSamples[i] == null) return null;
+			baseSamples[i] = resampleToOutputRate(sample.samples(), sample.sampleRate(), poll);
 		}
 
 		float[][] mix = new float[2][frames];
 		float[][][] shiftedCache = new float[INSTRUMENT_COUNT][128][];
-		double framesPerTick = (60.0 / score.tempoBpm) * OUTPUT_SAMPLE_RATE / 4.0;
-
-		int eventCount = score.eventCount;
-		int[] startFrames = new int[eventCount];
-		long[] order = new long[eventCount];
-		for (int e = 0; e < eventCount; e++) {
-			int start = (int) Math.round(score.ticks[e] * framesPerTick) + score.humanize[e] * 2;
-			int wrappedStart = start % frames;
-			if (wrappedStart < 0) wrappedStart += frames;
-			startFrames[e] = wrappedStart;
-			order[e] = ((long) wrappedStart << 32) | (e & 0xFFFFFFFFL);
-		}
-		// Chronological placement keeps overlapping note tails in cache; the index tie-breaker keeps the order fixed.
-		Arrays.sort(order);
-
-		for (int k = 0; k < eventCount; k++) {
-			if ((k & 63) == 0 && cancelled.getAsBoolean()) return null;
-			int e = (int) (order[k] & 0xFFFFFFFFL);
-			int instrument = score.instruments[e];
-			int midi = score.midis[e];
+		double framesPerTick = (60.0 / score.tempoBpm()) * OUTPUT_SAMPLE_RATE / 4.0;
+		ToIntFunction<Event> start = event -> Math
+				.floorMod((int) Math.round(event.tick() * framesPerTick) + event.humanize() * 2, frames);
+		// Chronological placement keeps overlapping note tails in cache; the stable sort keeps the order fixed.
+		for (Event event : score.events().stream().sorted(Comparator.comparingInt(start)).toList()) {
+			poll.now();
+			int instrument = event.instrument();
+			int midi = event.midi();
 			float[] shifted = shiftedCache[instrument][midi];
 			if (shifted == null) {
 				double factor = Math.pow(2.0, (midi - INSTRUMENT_BASE[instrument]) / 12.0);
-				shifted = pitchShift(baseSamples[instrument], factor, cancelled);
-				if (shifted == null) return null;
+				shifted = pitchShift(baseSamples[instrument], factor, poll);
 				shiftedCache[instrument][midi] = shifted;
 			}
 
-			float velocity = score.velocities[e] / 255.0f;
-			double clippedVelocity = Math.max(0.1, Math.min(1.0, velocity));
+			double clippedVelocity = Math.max(0.1, Math.min(1.0, event.velocity() / 255.0f));
 			double gain = PART_GAIN[instrument] * clippedVelocity;
 			double pan = PART_PAN[instrument];
 			double spread = PAN_SPREAD[instrument];
 			if (spread != 0.0) pan += spread * (((midi % 4) / 3.0) * 2.0 - 1.0);
 			pan = Math.max(-1.0, Math.min(1.0, pan));
 			double theta = (pan + 1.0) * Math.PI / 4.0;
-			float gainLeft = (float) (gain * Math.cos(theta));
-			float gainRight = (float) (gain * Math.sin(theta));
-
-			addCircularStereo(mix[0], mix[1], frames, shifted, startFrames[e], gainLeft, gainRight);
+			addCircular(mix[0], shifted, shifted.length, start.applyAsInt(event), (float) (gain * Math.cos(theta)));
+			addCircular(mix[1], shifted, shifted.length, start.applyAsInt(event), (float) (gain * Math.sin(theta)));
 		}
 
-		if (cancelled.getAsBoolean()) return null;
-		ReverbTables tables = ReverbTables.create(reverbFftSize, cancelled);
-		if (tables == null) return null;
-		if (!tables.addCircularReverb(mix, frames, cancelled)) return null;
-		float normalization = masterSteady(mix, frames, cancelled);
-		if (cancelled.getAsBoolean()) return null;
-		return toPcm16Stereo(mix, frames, normalization, cancelled);
+		new Reverb(reverbFftSize, poll).addTo(mix);
+		return toPcm16Stereo(mix, frames, masterSteady(mix, frames, poll), poll);
+	}
+
+	/** Thrown out of a render whose player went away. */
+	private static final class RenderCancelled extends RuntimeException {
+		private RenderCancelled() {
+			super(null, null, false, false);
+		}
+	}
+
+	/** Asks now and then whether anybody still wants the render. */
+	private record Poll(BooleanSupplier cancelled) {
+		void now() {
+			if (cancelled.getAsBoolean()) throw new RenderCancelled();
+		}
+
+		/** For a loop: asks once per 4096 steps. */
+		void at(int step) {
+			if ((step & 4095) == 0) now();
+		}
 	}
 
 	// ---------------------------------------------------------------- score
 
-	private static final class Score {
-		final int tempoBpm;
-		final int durationSeconds;
-		final int eventCount;
-		final int[] ticks;
-		final int[] instruments;
-		final int[] midis;
-		final int[] humanize;
-		final int[] velocities;
+	private record Score(int tempoBpm, int durationSeconds, List<Event> events) {}
 
-		Score(int tempoBpm, int durationSeconds, int eventCount) {
-			this.tempoBpm = tempoBpm;
-			this.durationSeconds = durationSeconds;
-			this.eventCount = eventCount;
-			this.ticks = new int[eventCount];
-			this.instruments = new int[eventCount];
-			this.midis = new int[eventCount];
-			this.humanize = new int[eventCount];
-			this.velocities = new int[eventCount];
-		}
-	}
+	private record Event(int tick, int instrument, int midi, int humanize, int velocity) {}
 
 	private static Score parseScore(InputStream scoreStream) throws IOException {
 		if (scoreStream == null) throw new IOException("Missing score stream");
@@ -238,20 +218,19 @@ public final class NoteBlockSynth {
 			throw new IOException("Score length mismatch: got " + data.length + " bytes, expected " + expectedLength);
 		}
 
-		Score score = new Score(tempoBpm, durationSeconds, eventCount);
+		List<Event> events = new ArrayList<>(eventCount);
 		int position = SCORE_HEADER_BYTES;
 		for (int e = 0; e < eventCount; e++) {
 			int packed = ((data[position] & 0xFF) << 16) | ((data[position + 1] & 0xFF) << 8)
 					| (data[position + 2] & 0xFF);
 			if ((packed & 0xF80000) != 0) throw new IOException("Reserved score bits set in event " + e);
-			score.ticks[e] = packed & 0x1FF;
-			score.instruments[e] = (packed >>> 9) & 0x7;
-			score.midis[e] = (packed >>> 12) & 0x7F;
-			score.humanize[e] = (byte) data[position + 3];
-			score.velocities[e] = data[position + 4] & 0xFF;
+			events.add(
+					new Event(
+							packed & 0x1FF, (packed >>> 9) & 0x7, (packed >>> 12) & 0x7F, data[position + 3],
+							data[position + 4] & 0xFF));
 			position += SCORE_EVENT_BYTES;
 		}
-		return score;
+		return new Score(tempoBpm, durationSeconds, events);
 	}
 
 	private static int readUnsignedShort(byte[] data, int offset) {
@@ -260,24 +239,21 @@ public final class NoteBlockSynth {
 
 	// ---------------------------------------------------------------- sampling
 
-	private static float[] resampleToOutputRate(float[] input, int sampleRate, BooleanSupplier cancelled) {
+	private static float[] resampleToOutputRate(float[] input, int sampleRate, Poll poll) {
 		if (sampleRate == OUTPUT_SAMPLE_RATE) return input;
 		double step = (double) sampleRate / OUTPUT_SAMPLE_RATE;
-		int outputLength = Math.max(1, (int) Math.round(input.length / step));
-		float[] output = new float[outputLength];
-		for (int i = 0; i < outputLength; i++) {
-			if ((i & 4095) == 0 && cancelled.getAsBoolean()) return null;
-			output[i] = hermite(input, i * step);
-		}
-		return output;
+		return resample(input, step, (int) Math.round(input.length / step), poll);
 	}
 
-	private static float[] pitchShift(float[] input, double factor, BooleanSupplier cancelled) {
-		int outputLength = Math.max(1, (int) Math.ceil(input.length / factor));
-		float[] output = new float[outputLength];
-		for (int i = 0; i < outputLength; i++) {
-			if ((i & 4095) == 0 && cancelled.getAsBoolean()) return null;
-			output[i] = hermite(input, i * factor);
+	private static float[] pitchShift(float[] input, double factor, Poll poll) {
+		return resample(input, factor, (int) Math.ceil(input.length / factor), poll);
+	}
+
+	private static float[] resample(float[] input, double step, int length, Poll poll) {
+		float[] output = new float[Math.max(1, length)];
+		for (int i = 0; i < output.length; i++) {
+			poll.at(i);
+			output[i] = hermite(input, i * step);
 		}
 		return output;
 	}
@@ -302,75 +278,50 @@ public final class NoteBlockSynth {
 		return (float) (((c3 * t + c2) * t + c1) * t + c0);
 	}
 
-	private static void addCircularStereo(
-			float[] left,
-			float[] right,
-			int frames,
-			float[] note,
-			int start,
-			float gainLeft,
-			float gainRight) {
-		int source = 0;
-		int remaining = note.length;
+	/** Adds the first {@code length} samples to {@code target} from {@code start} on, going round its end. */
+	private static void addCircular(float[] target, float[] source, int length, int start, float gain) {
 		int position = start;
-		while (remaining > 0) {
-			int chunk = Math.min(remaining, frames - position);
-			for (int i = 0; i < chunk; i++) {
-				float value = note[source + i];
-				left[position + i] += value * gainLeft;
-				right[position + i] += value * gainRight;
-			}
-			source += chunk;
-			remaining -= chunk;
-			position = 0;
+		for (int done = 0; done < length; position = 0) {
+			int chunk = Math.min(length - done, target.length - position);
+			for (int i = 0; i < chunk; i++) target[position + i] += source[done + i] * gain;
+			done += chunk;
 		}
 	}
 
 	// ---------------------------------------------------------------- reverb
 
-	/**
-	 * Render-local reverb tables and overlap-add convolution. The tables live only for the duration of one render;
-	 * nothing is retained in static fields after {@link NoteBlockSynth#render} returns.
-	 */
-	private static final class ReverbTables {
+	/** The reverb's tables and overlap-add convolution, which live only as long as one render. */
+	private static final class Reverb {
 		private final int fftSize;
 		private final int half;
-		private final int blockSize;
+		private final Poll poll;
 		private final float[] twiddleRe;
 		private final float[] twiddleIm;
 		private final float[] cosN;
 		private final float[] sinN;
-		private final float[] irLeftRe;
-		private final float[] irLeftIm;
-		private final float[] irRightRe;
-		private final float[] irRightIm;
+		private final Spectrum[] impulses;
+		/** Scratch: a real block packed into half as many complex values. */
+		private final float[] zRe;
+		private final float[] zIm;
 
-		static ReverbTables create(int fftSize, BooleanSupplier cancelled) {
-			if (cancelled.getAsBoolean()) return null;
-			ReverbTables tables = new ReverbTables(fftSize);
-			return tables.initialize(cancelled) ? tables : null;
-		}
+		/** The bins of a real signal, from 0 to the Nyquist frequency. */
+		private record Spectrum(float[] re, float[] im) {}
 
-		private ReverbTables(int fftSize) {
+		private Reverb(int fftSize, Poll poll) {
 			this.fftSize = fftSize;
 			this.half = fftSize >> 1;
-			this.blockSize = fftSize - REVERB_IR_FRAMES + 1;
+			this.poll = poll;
 			this.twiddleRe = new float[half];
 			this.twiddleIm = new float[half];
 			this.cosN = new float[half + 1];
 			this.sinN = new float[half + 1];
-			this.irLeftRe = new float[half + 1];
-			this.irLeftIm = new float[half + 1];
-			this.irRightRe = new float[half + 1];
-			this.irRightIm = new float[half + 1];
-		}
-
-		private boolean initialize(BooleanSupplier cancelled) {
+			this.zRe = new float[half];
+			this.zIm = new float[half];
 			int offset = 0;
 			for (int length = 2; length <= half; length <<= 1) {
 				int step = length >> 1;
 				for (int j = 0; j < step; j++) {
-					if ((j & 4095) == 0 && cancelled.getAsBoolean()) return false;
+					poll.at(j);
 					double angle = -2.0 * Math.PI * j / length;
 					twiddleRe[offset + j] = (float) StrictMath.cos(angle);
 					twiddleIm[offset + j] = (float) StrictMath.sin(angle);
@@ -378,267 +329,155 @@ public final class NoteBlockSynth {
 				offset += step;
 			}
 			for (int k = 0; k <= half; k++) {
-				if ((k & 4095) == 0 && cancelled.getAsBoolean()) return false;
+				poll.at(k);
 				double angle = 2.0 * Math.PI * k / fftSize;
 				cosN[k] = (float) StrictMath.cos(angle);
 				sinN[k] = (float) StrictMath.sin(angle);
 			}
-
 			SplitMix64 random = new SplitMix64(REVERB_SEED);
-			float[] scratchRe = new float[half];
-			float[] scratchIm = new float[half];
-			float[] left = buildImpulseResponse(random, cancelled);
-			if (left == null || cancelled.getAsBoolean()) return false;
-			forwardRealSpectrum(left, irLeftRe, irLeftIm, scratchRe, scratchIm);
-			if (cancelled.getAsBoolean()) return false;
-			float[] right = buildImpulseResponse(random, cancelled);
-			if (right == null || cancelled.getAsBoolean()) return false;
-			forwardRealSpectrum(right, irRightRe, irRightIm, scratchRe, scratchIm);
-			return !cancelled.getAsBoolean();
+			this.impulses = new Spectrum[2];
+			for (int ch = 0; ch < 2; ch++) {
+				impulses[ch] = new Spectrum(new float[half + 1], new float[half + 1]);
+				forward(buildImpulseResponse(random), 0, REVERB_IR_FRAMES, impulses[ch]);
+			}
 		}
 
-		private float[] buildImpulseResponse(SplitMix64 random, BooleanSupplier cancelled) {
+		private float[] buildImpulseResponse(SplitMix64 random) {
 			double decay = 6.9 / (REVERB_SECONDS * 0.45);
 			double sampleSeconds = 1.0 / OUTPUT_SAMPLE_RATE;
 			Biquad lowpass = Biquad.lowPass(12_500.0);
 			double[] filtered = new double[REVERB_IR_FRAMES];
 			double energy = 0.0;
 			for (int i = 0; i < REVERB_IR_FRAMES; i++) {
-				if ((i & 4095) == 0 && cancelled.getAsBoolean()) return null;
+				poll.at(i);
 				double envelope = StrictMath.exp(-decay * i * sampleSeconds);
 				double value = lowpass.process(random.nextGaussian() * envelope);
 				filtered[i] = value;
 				energy += value * value;
 			}
 			double normalization = energy > 0.0 ? 1.0 / Math.sqrt(energy) : 1.0;
-			float[] padded = new float[fftSize];
-			for (int i = 0; i < REVERB_IR_FRAMES; i++) padded[i] = (float) (filtered[i] * normalization);
-			return padded;
+			float[] response = new float[REVERB_IR_FRAMES];
+			for (int i = 0; i < REVERB_IR_FRAMES; i++) response[i] = (float) (filtered[i] * normalization);
+			return response;
 		}
 
-		private boolean addCircularReverb(float[][] mix, int frames, BooleanSupplier cancelled) {
-			float[] zRe = new float[half];
-			float[] zIm = new float[half];
-			float[] pRe = new float[half + 1];
-			float[] pIm = new float[half + 1];
+		private void addTo(float[][] mix) {
+			int frames = mix[0].length;
+			int blockSize = fftSize - REVERB_IR_FRAMES + 1;
 			float[] block = new float[fftSize];
-			float[] wet = new float[frames];
-
+			Spectrum spectrum = new Spectrum(new float[half + 1], new float[half + 1]);
 			for (int ch = 0; ch < 2; ch++) {
-				if (cancelled.getAsBoolean()) return false;
 				float[] input = mix[ch];
-				float[] irRe = ch == 0 ? irLeftRe : irRightRe;
-				float[] irIm = ch == 0 ? irLeftIm : irRightIm;
+				float[] wet = new float[frames];
 				for (int blockStart = 0; blockStart < frames; blockStart += blockSize) {
-					if (cancelled.getAsBoolean()) return false;
 					int blockLength = Math.min(blockSize, frames - blockStart);
-					packRealBlock(input, blockStart, blockLength, zRe, zIm);
-					fftComplex(zRe, zIm, false, twiddleRe, twiddleIm);
-
-					float z0Re = zRe[0];
-					float z0Im = zIm[0];
-					float x0 = z0Re + z0Im;
-					float xNyquist = z0Re - z0Im;
-					pRe[0] = x0 * irRe[0];
-					pIm[0] = 0.0f;
-					pRe[half] = xNyquist * irRe[half];
-					pIm[half] = 0.0f;
-					for (int k = 1; k < half; k++) {
-						if ((k & 32767) == 0 && cancelled.getAsBoolean()) return false;
-						int mirror = half - k;
-						float zr = zRe[k];
-						float zi = zIm[k];
-						float mr = zRe[mirror];
-						float mi = zIm[mirror];
-						float ar = 0.5f * (zr + mr);
-						float ai = 0.5f * (zi - mi);
-						float br = 0.5f * (zr - mr);
-						float bi = 0.5f * (zi + mi);
-						float c = cosN[k];
-						float s = sinN[k];
-						float tbr = c * br + s * bi;
-						float tbi = c * bi - s * br;
-						float xr = ar + tbi;
-						float xi = ai - tbr;
-						float hr = irRe[k];
-						float hi = irIm[k];
-						pRe[k] = xr * hr - xi * hi;
-						pIm[k] = xr * hi + xi * hr;
-					}
-
-					reconstructRealSpectrum(pRe, pIm, zRe, zIm, cosN, sinN, half);
-					fftComplex(zRe, zIm, true, twiddleRe, twiddleIm);
-					for (int j = 0; j < half; j++) {
-						block[j << 1] = zRe[j];
-						block[(j << 1) + 1] = zIm[j];
-					}
-
-					int validLength = blockLength + REVERB_IR_FRAMES - 1;
-					int directEnd = Math.min(frames, blockStart + validLength);
-					int directLength = directEnd - blockStart;
-					for (int i = 0; i < directLength; i++) {
-						if ((i & 65535) == 0 && cancelled.getAsBoolean()) return false;
-						wet[blockStart + i] += block[i];
-					}
-					int tailLength = validLength - directLength;
-					int source = directLength;
-					int destination = 0;
-					while (tailLength > 0) {
-						int chunk = Math.min(tailLength, frames - destination);
-						for (int i = 0; i < chunk; i++) {
-							if ((i & 65535) == 0 && cancelled.getAsBoolean()) return false;
-							wet[destination + i] += block[source + i];
-						}
-						source += chunk;
-						tailLength -= chunk;
-						destination = 0;
-					}
+					forward(input, blockStart, blockLength, spectrum);
+					multiply(spectrum, impulses[ch]);
+					inverse(spectrum, block);
+					poll.now();
+					addCircular(wet, block, blockLength + REVERB_IR_FRAMES - 1, blockStart, 1.0f);
 				}
-				for (int i = 0; i < frames; i++) {
-					if ((i & 65535) == 0 && cancelled.getAsBoolean()) return false;
-					input[i] += (float) (REVERB_LEVEL * wet[i]);
-					wet[i] = 0.0f;
-				}
+				for (int i = 0; i < frames; i++) input[i] += (float) (REVERB_LEVEL * wet[i]);
 			}
-			return true;
 		}
 
-		private void packRealBlock(float[] source, int offset, int length, float[] zRe, float[] zIm) {
+		private void multiply(Spectrum target, Spectrum by) {
+			for (int k = 0; k <= half; k++) {
+				float re = target.re[k];
+				float im = target.im[k];
+				target.re[k] = re * by.re[k] - im * by.im[k];
+				target.im[k] = re * by.im[k] + im * by.re[k];
+			}
+		}
+
+		/** The spectrum of {@code length} samples, padded with silence to the transform's size. */
+		private void forward(float[] source, int offset, int length, Spectrum out) {
 			int pairs = length >>> 1;
 			for (int j = 0; j < pairs; j++) {
-				int index = offset + (j << 1);
-				zRe[j] = source[index];
-				zIm[j] = source[index + 1];
+				zRe[j] = source[offset + (j << 1)];
+				zIm[j] = source[offset + (j << 1) + 1];
 			}
-			int used = pairs;
-			if ((length & 1) != 0) {
-				zRe[pairs] = source[offset + length - 1];
-				zIm[pairs] = 0.0f;
-				used = pairs + 1;
+			Arrays.fill(zRe, pairs, half, 0.0f);
+			Arrays.fill(zIm, pairs, half, 0.0f);
+			if ((length & 1) != 0) zRe[pairs] = source[offset + length - 1];
+			fftComplex(zRe, zIm, false);
+			out.re[0] = zRe[0] + zIm[0];
+			out.im[0] = 0.0f;
+			out.re[half] = zRe[0] - zIm[0];
+			out.im[half] = 0.0f;
+			for (int k = 1; k < half; k++) {
+				poll.at(k);
+				int mirror = half - k;
+				float ar = 0.5f * (zRe[k] + zRe[mirror]);
+				float ai = 0.5f * (zIm[k] - zIm[mirror]);
+				float br = 0.5f * (zRe[k] - zRe[mirror]);
+				float bi = 0.5f * (zIm[k] + zIm[mirror]);
+				float tbr = cosN[k] * br + sinN[k] * bi;
+				float tbi = cosN[k] * bi - sinN[k] * br;
+				out.re[k] = ar + tbi;
+				out.im[k] = ai - tbr;
 			}
-			Arrays.fill(zRe, used, half, 0.0f);
-			Arrays.fill(zIm, used, half, 0.0f);
 		}
 
-		private static void reconstructRealSpectrum(
-				float[] pRe,
-				float[] pIm,
-				float[] zRe,
-				float[] zIm,
-				float[] cosN,
-				float[] sinN,
-				int half) {
-			float p0 = pRe[0];
-			float pNyquist = pRe[half];
-			zRe[0] = 0.5f * (p0 + pNyquist);
-			zIm[0] = 0.5f * (p0 - pNyquist);
+		private void inverse(Spectrum spectrum, float[] out) {
+			float[] re = spectrum.re;
+			float[] im = spectrum.im;
+			zRe[0] = 0.5f * (re[0] + re[half]);
+			zIm[0] = 0.5f * (re[0] - re[half]);
 			for (int k = 1; k < half; k++) {
 				int mirror = half - k;
-				float pr = pRe[k];
-				float pi = pIm[k];
-				float mr = pRe[mirror];
-				float mi = pIm[mirror];
-				float ar = 0.5f * (pr + mr);
-				float ai = 0.5f * (pi - mi);
-				float dr = 0.5f * (pr - mr);
-				float di = 0.5f * (pi + mi);
-				float c = cosN[k];
-				float s = sinN[k];
-				float tr = c * dr - s * di;
-				float ti = c * di + s * dr;
+				float ar = 0.5f * (re[k] + re[mirror]);
+				float ai = 0.5f * (im[k] - im[mirror]);
+				float dr = 0.5f * (re[k] - re[mirror]);
+				float di = 0.5f * (im[k] + im[mirror]);
+				float tr = cosN[k] * dr - sinN[k] * di;
+				float ti = cosN[k] * di + sinN[k] * dr;
 				zRe[k] = ar - ti;
 				zIm[k] = ai + tr;
 			}
-		}
-
-		private void forwardRealSpectrum(float[] source, float[] outRe, float[] outIm, float[] zRe, float[] zIm) {
+			fftComplex(zRe, zIm, true);
 			for (int j = 0; j < half; j++) {
-				zRe[j] = source[j << 1];
-				zIm[j] = source[(j << 1) + 1];
-			}
-			fftComplex(zRe, zIm, false, twiddleRe, twiddleIm);
-			float z0Re = zRe[0];
-			float z0Im = zIm[0];
-			outRe[0] = z0Re + z0Im;
-			outIm[0] = 0.0f;
-			outRe[half] = z0Re - z0Im;
-			outIm[half] = 0.0f;
-			for (int k = 1; k < half; k++) {
-				int mirror = half - k;
-				float zr = zRe[k];
-				float zi = zIm[k];
-				float mr = zRe[mirror];
-				float mi = zIm[mirror];
-				float ar = 0.5f * (zr + mr);
-				float ai = 0.5f * (zi - mi);
-				float br = 0.5f * (zr - mr);
-				float bi = 0.5f * (zi + mi);
-				float c = cosN[k];
-				float s = sinN[k];
-				float tbr = c * br + s * bi;
-				float tbi = c * bi - s * br;
-				outRe[k] = ar + tbi;
-				outIm[k] = ai - tbr;
+				out[j << 1] = zRe[j];
+				out[(j << 1) + 1] = zIm[j];
 			}
 		}
-	}
 
-	private static void fftComplex(float[] re, float[] im, boolean inverse, float[] twiddleRe, float[] twiddleIm) {
-		int size = re.length;
-		for (int i = 1, j = 0; i < size; i++) {
-			int bit = size >> 1;
-			for (; (j & bit) != 0; bit >>= 1) j ^= bit;
-			j ^= bit;
-			if (i < j) {
-				float tempRe = re[i];
-				re[i] = re[j];
-				re[j] = tempRe;
-				float tempIm = im[i];
-				im[i] = im[j];
-				im[j] = tempIm;
+		private void fftComplex(float[] re, float[] im, boolean inverse) {
+			int size = re.length;
+			for (int i = 1, j = 0; i < size; i++) {
+				int bit = size >> 1;
+				for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+				j ^= bit;
+				if (i < j) {
+					float tempRe = re[i];
+					re[i] = re[j];
+					re[j] = tempRe;
+					float tempIm = im[i];
+					im[i] = im[j];
+					im[j] = tempIm;
+				}
 			}
-		}
-		int offset = 0;
-		for (int length = 2; length <= size; length <<= 1) {
-			int half = length >> 1;
-			if (!inverse) {
+			float direction = inverse ? -1.0f : 1.0f;
+			int offset = 0;
+			for (int length = 2; length <= size; length <<= 1) {
+				int step = length >> 1;
 				for (int i = 0; i < size; i += length) {
-					for (int j = 0; j < half; j++) {
+					for (int j = 0; j < step; j++) {
 						float wr = twiddleRe[offset + j];
-						float wi = twiddleIm[offset + j];
+						float wi = direction * twiddleIm[offset + j];
 						int a = i + j;
-						int b = a + half;
-						float xr = re[b];
-						float xi = im[b];
-						float tr = wr * xr - wi * xi;
-						float ti = wr * xi + wi * xr;
+						int b = a + step;
+						float tr = wr * re[b] - wi * im[b];
+						float ti = wr * im[b] + wi * re[b];
 						re[b] = re[a] - tr;
 						im[b] = im[a] - ti;
 						re[a] += tr;
 						im[a] += ti;
 					}
 				}
-			} else {
-				for (int i = 0; i < size; i += length) {
-					for (int j = 0; j < half; j++) {
-						float wr = twiddleRe[offset + j];
-						float wi = -twiddleIm[offset + j];
-						int a = i + j;
-						int b = a + half;
-						float xr = re[b];
-						float xi = im[b];
-						float tr = wr * xr - wi * xi;
-						float ti = wr * xi + wi * xr;
-						re[b] = re[a] - tr;
-						im[b] = im[a] - ti;
-						re[a] += tr;
-						im[a] += ti;
-					}
-				}
+				offset += step;
 			}
-			offset += half;
-		}
-		if (inverse) {
+			if (!inverse) return;
 			float scale = 1.0f / size;
 			for (int i = 0; i < size; i++) {
 				re[i] *= scale;
@@ -689,50 +528,31 @@ public final class NoteBlockSynth {
 
 	// ---------------------------------------------------------------- mastering
 
-	private static float masterSteady(float[][] mix, int frames, BooleanSupplier cancelled) {
+	private static float masterSteady(float[][] mix, int frames, Poll poll) {
 		double peak = 0.0;
-		for (int ch = 0; ch < 2; ch++) {
-			if (cancelled.getAsBoolean()) return 0.0f;
+		for (float[] channel : mix) {
 			FilterChain chain = new FilterChain();
-			float[] channel = mix[ch];
-			int warmupStart = Math.max(0, frames - MASTER_WARMUP_FRAMES);
-			for (int i = warmupStart; i < frames; i++) chain.process(channel[i]);
+			for (int i = Math.max(0, frames - MASTER_WARMUP_FRAMES); i < frames; i++) chain.process(channel[i]);
 			for (int i = 0; i < frames; i++) {
-				if ((i & 65535) == 0 && cancelled.getAsBoolean()) return 0.0f;
-				double filtered = chain.process(channel[i]);
-				float shaped = (float) (Math.tanh(filtered * SATURATION_DRIVE) / TANH_DRIVE);
-				channel[i] = shaped;
-				double magnitude = Math.abs(shaped);
-				if (magnitude > peak) peak = magnitude;
+				poll.at(i);
+				channel[i] = (float) (Math.tanh(chain.process(channel[i]) * SATURATION_DRIVE) / TANH_DRIVE);
+				peak = Math.max(peak, Math.abs(channel[i]));
 			}
 		}
-		if (cancelled.getAsBoolean()) return 0.0f;
 		return (float) (peak > 0.0 ? NORMALIZE_PEAK / peak : 1.0);
 	}
 
-	private static byte[] toPcm16Stereo(float[][] mix, int frames, float normalization, BooleanSupplier cancelled) {
-		byte[] pcm = new byte[frames * 4];
-		float[] left = mix[0];
-		float[] right = mix[1];
-		int position = 0;
+	private static byte[] toPcm16Stereo(float[][] mix, int frames, float normalization, Poll poll) {
+		ByteBuffer pcm = ByteBuffer.allocate(frames * 4).order(ByteOrder.LITTLE_ENDIAN);
 		for (int i = 0; i < frames; i++) {
-			if ((i & 65535) == 0 && cancelled.getAsBoolean()) return null;
-			int sampleLeft = toPcm16(left[i] * normalization);
-			int sampleRight = toPcm16(right[i] * normalization);
-			pcm[position] = (byte) sampleLeft;
-			pcm[position + 1] = (byte) (sampleLeft >> 8);
-			pcm[position + 2] = (byte) sampleRight;
-			pcm[position + 3] = (byte) (sampleRight >> 8);
-			position += 4;
+			poll.at(i);
+			for (float[] channel : mix) pcm.putShort(toPcm16(channel[i] * normalization));
 		}
-		return pcm;
+		return pcm.array();
 	}
 
-	private static int toPcm16(float sample) {
-		int value = (int) Math.round(sample * 32767.0);
-		if (value > 32767) value = 32767;
-		if (value < -32768) value = -32768;
-		return value;
+	private static short toPcm16(float sample) {
+		return (short) Math.max(-32768, Math.min(32767, Math.round(sample * 32767.0)));
 	}
 
 	private static final class Biquad {
@@ -760,31 +580,21 @@ public final class NoteBlockSynth {
 		}
 
 		static Biquad highPass(double frequency) {
-			double w0 = 2.0 * Math.PI * frequency / OUTPUT_SAMPLE_RATE;
-			double cosine = StrictMath.cos(w0);
-			double sine = StrictMath.sin(w0);
-			double alpha = sine / (2.0 * (1.0 / Math.sqrt(2.0)));
-			double a0 = 1.0 + alpha;
-			double b0 = (1.0 + cosine) * 0.5 / a0;
-			double b1 = -(1.0 + cosine) / a0;
-			double b2 = b0;
-			double a1 = -2.0 * cosine / a0;
-			double a2 = (1.0 - alpha) / a0;
-			return new Biquad(b0, b1, b2, a1, a2);
+			return pass(frequency, true);
 		}
 
 		static Biquad lowPass(double frequency) {
+			return pass(frequency, false);
+		}
+
+		private static Biquad pass(double frequency, boolean high) {
 			double w0 = 2.0 * Math.PI * frequency / OUTPUT_SAMPLE_RATE;
 			double cosine = StrictMath.cos(w0);
-			double sine = StrictMath.sin(w0);
-			double alpha = sine / (2.0 * (1.0 / Math.sqrt(2.0)));
+			double alpha = StrictMath.sin(w0) / (2.0 * (1.0 / Math.sqrt(2.0)));
 			double a0 = 1.0 + alpha;
-			double b0 = (1.0 - cosine) * 0.5 / a0;
-			double b1 = (1.0 - cosine) / a0;
-			double b2 = b0;
-			double a1 = -2.0 * cosine / a0;
-			double a2 = (1.0 - alpha) / a0;
-			return new Biquad(b0, b1, b2, a1, a2);
+			double edge = high ? 1.0 + cosine : 1.0 - cosine;
+			double b0 = edge * 0.5 / a0;
+			return new Biquad(b0, (high ? -edge : edge) / a0, b0, -2.0 * cosine / a0, (1.0 - alpha) / a0);
 		}
 
 		static Biquad peaking(double frequency, double q, double gainDb) {

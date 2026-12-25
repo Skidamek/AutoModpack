@@ -1,5 +1,6 @@
 package pl.skidam.automodpack.client.audio;
 
+import java.nio.ByteOrder;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -154,7 +155,7 @@ public class AudioManager {
 			}
 		}
 
-		private void playSession() {
+		private void playSession() throws Exception {
 			WaitingMusic.Session session = WaitingMusic.current();
 			WaitingMusic.Kind kind;
 			try {
@@ -172,7 +173,7 @@ public class AudioManager {
 					byte[] preroll = readPreroll(stream::read, validated);
 					if (preroll.length == 0) throw new IOException("The custom waiting music decoded to no audio");
 					playedCustom = true;
-					playLive(stream::read, preroll);
+					play(stream::read, preroll);
 				} catch (Exception e) {
 					if (stopped) return;
 					custom = session.loopFile();
@@ -190,13 +191,14 @@ public class AudioManager {
 			if (stopped) return;
 			byte[] pcm = decodeBundled();
 			if (pcm == null || stopped) return;
-			int format = openAlFormat(this.format);
-			if (format == AL10.AL_NONE) return;
-			Output output = Output.open();
-			if (output == null) return;
-			try (output) {
-				streamLoop(pcm, format, output);
-			}
+			this.format = new AudioFormat(NoteBlockSynth.OUTPUT_SAMPLE_RATE, 16, 2, true, false);
+			int[] position = {0};
+			play(size -> {
+				int start = position[0] >= pcm.length ? 0 : position[0];
+				ByteBuffer chunk = ByteBuffer.wrap(pcm, start, Math.min(size, pcm.length - start));
+				position[0] = chunk.limit();
+				return chunk;
+			}, new byte[0]);
 		}
 
 		/** Streams a stored custom track through the buffer ring, looping by reopening the file at EOF; false means its first pass produced no usable audio. */
@@ -205,7 +207,7 @@ public class AudioManager {
 				byte[] preroll = readPreroll(source, source.validated());
 				if (preroll.length == 0) throw new IOException("The custom waiting music decoded to no audio");
 				try {
-					playLive(source, preroll);
+					play(source, preroll);
 				} catch (Exception e) {
 					if (!stopped) LOGGER.error("The custom waiting music {} failed during playback", custom, e);
 				}
@@ -220,9 +222,13 @@ public class AudioManager {
 		/** Decodes until {@link #PREROLL_SECONDS} of PCM exist, or the source ends (a track shorter than the preroll). */
 		private byte[] readPreroll(PcmReader reader, PcmBudget.ValidatedFormat validated) throws IOException {
 			int limit = PcmBudget.clampedPrerollBytes(validated, PREROLL_SECONDS);
-			ByteArrayOutputStream pcm = new ByteArrayOutputStream(Math.max(limit, WRITE_CHUNK));
-			while (pcm.size() < limit) {
-				if (stopped) break;
+			return readPcm(reader, limit);
+		}
+
+		/** Decodes until {@code limit} bytes exist, the source ends or the music stops. */
+		private byte[] readPcm(PcmReader reader, int limit) throws IOException {
+			ByteArrayOutputStream pcm = new ByteArrayOutputStream(WRITE_CHUNK);
+			while (!stopped && pcm.size() < limit) {
 				ByteBuffer chunk = reader.read(WRITE_CHUNK);
 				if (chunk == null || !chunk.hasRemaining()) break;
 				byte[] bytes = new byte[chunk.remaining()];
@@ -237,56 +243,42 @@ public class AudioManager {
 			return PcmBudget.validate(this.format);
 		}
 
-		/** Plays a PCM source through the buffer ring: preroll first, then chunks as they arrive, EOF drains then ends. */
-		private void playLive(PcmReader reader, byte[] preroll) throws Exception {
-			decodedRemainder = null;
+		/**
+		 * Plays a PCM source through the buffer ring until stopped: preroll first, then chunks as they arrive. EOF drains
+		 * then ends, and a source that starved to AL_STOPPED just gets replayed.
+		 */
+		private void play(PcmReader reader, byte[] preroll) throws Exception {
+			decodedRemainder = ByteBuffer.wrap(preroll);
 			int format = openAlFormat(this.format);
 			if (format == AL10.AL_NONE) return;
 			Output output = Output.open();
 			if (output == null) return;
 			try (output) {
+				// alBufferData reads straight from the buffer's native address, so the staging buffer must be direct - a heap
+				// ByteBuffer.wrap carries address 0 and the driver copies from null.
 				ByteBuffer staging = ByteBuffer.allocateDirect(WRITE_CHUNK);
-				int[] position = {0};
 				int queued = 0;
-				for (int i = 0; i < output.buffers().length && !stopped; i++) {
-					if (!fillNext(format, output.buffers()[i], staging, preroll, position, reader)) break;
-					output.queue(output.buffers()[i]);
+				for (int buffer : output.buffers()) {
+					if (stopped || !fill(format, buffer, staging, reader)) break;
+					output.queue(buffer);
 					queued++;
 				}
 				if (queued == 0) return;
 				output.play();
 				while (!stopped) {
-					int[] processed = output.takeProcessed();
-					for (int buffer : processed) {
-						if (!fillNext(format, buffer, staging, preroll, position, reader)) {
+					for (int buffer : output.takeProcessed()) {
+						if (!fill(format, buffer, staging, reader)) {
 							drain(output);
 							return;
 						}
 						output.queue(buffer);
 					}
-					if (processed.length > 0 && output.stoppedByStarvation()) output.play();
+					if (output.stoppedByStarvation()) output.play();
 					output.applyVolume();
 					sleepWhile();
 				}
 				output.stopSource();
 			}
-		}
-
-		/** Fills one AL buffer from remaining preroll PCM, then from the source; false means the source ended. */
-		private boolean fillNext(int format, int buffer, ByteBuffer staging, byte[] preroll, int[] position, PcmReader reader) throws IOException {
-			if (position[0] < preroll.length) {
-				position[0] = fillOnce(preroll, format, buffer, staging, position[0]);
-				return true;
-			}
-			return fillSource(format, buffer, staging, reader);
-		}
-
-		/** Copies one WRITE_CHUNK of PCM without wrapping; returns the position after this fill. */
-		private int fillOnce(byte[] pcm, int format, int buffer, ByteBuffer staging, int position) {
-			int size = Math.min(WRITE_CHUNK, pcm.length - position);
-			staging.clear().put(pcm, position, size).flip();
-			AL10.alBufferData(buffer, format, staging, (int) this.format.getSampleRate());
-			return position + size;
 		}
 
 		private void drain(Output output) throws InterruptedException {
@@ -296,7 +288,7 @@ public class AudioManager {
 		}
 
 		/** Reads decoded PCM into one AL buffer; JOrbis packets can exceed WRITE_CHUNK, so leftovers wait for the next fill. False means the source ended. */
-		private boolean fillSource(int format, int buffer, ByteBuffer staging, PcmReader reader) throws IOException {
+		private boolean fill(int format, int buffer, ByteBuffer staging, PcmReader reader) throws IOException {
 			staging.clear();
 			while (staging.hasRemaining()) {
 				if (decodedRemainder == null || !decodedRemainder.hasRemaining()) {
@@ -313,34 +305,6 @@ public class AudioManager {
 			staging.flip();
 			AL10.alBufferData(buffer, format, staging, (int) this.format.getSampleRate());
 			return true;
-		}
-
-		/** Feeds the source's buffer ring until stopped: refill processed buffers from the PCM, wrapping at its end; a source that starved to AL_STOPPED just gets replayed. */
-		private void streamLoop(byte[] pcm, int format, Output output) {
-			// alBufferData reads straight from the buffer's native address, so the staging buffer must be direct - a heap
-			// ByteBuffer.wrap carries address 0 and the driver copies from null.
-			ByteBuffer staging = ByteBuffer.allocateDirect(WRITE_CHUNK);
-			int position = 0;
-			for (int buffer : output.buffers()) {
-				position = fill(pcm, format, buffer, staging, position);
-				output.queue(buffer);
-			}
-			output.play();
-			while (!stopped) {
-				for (int buffer : output.takeProcessed()) {
-					position = fill(pcm, format, buffer, staging, position);
-					output.queue(buffer);
-				}
-				if (output.stoppedByStarvation()) output.play();
-				output.applyVolume();
-				sleepWhile();
-			}
-			output.stopSource();
-		}
-
-		/** Copies one WRITE_CHUNK through the direct staging buffer, wrapping to the top when the loop point passes. */
-		private int fill(byte[] pcm, int format, int buffer, ByteBuffer staging, int position) {
-			return fillOnce(pcm, format, buffer, staging, position >= pcm.length ? 0 : position);
 		}
 
 		private void sleepWhile() {
@@ -365,10 +329,7 @@ public class AudioManager {
 		/** Renders the bundled note block score from the vanilla samples once, caching the PCM so later opens are instant. */
 		private byte[] decodeBundled() {
 			byte[] cached = CACHED_BUNDLED_PCM.get();
-			if (cached != null) {
-				this.format = bundledFormat();
-				return cached;
-			}
+			if (cached != null) return cached;
 			try {
 				Map<String, NoteBlockSynth.Sample> samples = new LinkedHashMap<>();
 				for (String instrument : NoteBlockSynth.REQUIRED_INSTRUMENTS) {
@@ -382,7 +343,6 @@ public class AudioManager {
 				byte[] pcm = NoteBlockSynth.renderDefault(samples, () -> stopped);
 				if (pcm == null) return null;
 				if (pcm.length == 0) throw new IOException("The bundled note block score rendered to no audio");
-				this.format = bundledFormat();
 				CACHED_BUNDLED_PCM = new SoftReference<>(pcm);
 				return pcm;
 			} catch (Exception e) {
@@ -390,10 +350,6 @@ public class AudioManager {
 				LOGGER.warn("Failed to render the bundled note block waiting music; skipping it", e);
 				return null;
 			}
-		}
-
-		private static AudioFormat bundledFormat() {
-			return new AudioFormat(NoteBlockSynth.OUTPUT_SAMPLE_RATE, 16, 2, true, false);
 		}
 
 		/** Decodes one vanilla note block ogg through Minecraft's vorbis decoder into mono float samples in [-1, 1]. */
@@ -406,31 +362,17 @@ public class AudioManager {
 				if (format.getSampleSizeInBits() != 16 || channels < 1) {
 					throw new IOException("Unsupported vanilla note block audio format for " + instrument + ": " + format);
 				}
-				ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-				while (!stopped) {
-					ByteBuffer chunk = stream.read(WRITE_CHUNK);
-					if (chunk == null || !chunk.hasRemaining()) break;
-					byte[] bytes = new byte[chunk.remaining()];
-					chunk.get(bytes);
-					pcm.write(bytes);
-				}
+				byte[] bytes = readPcm(stream::read, Integer.MAX_VALUE);
 				if (stopped) return null;
-				byte[] bytes = pcm.toByteArray();
 				int frameSize = channels * 2;
 				int frames = bytes.length / frameSize;
 				if (frames == 0) throw new IOException("Vanilla note block instrument " + instrument + " decoded to no audio");
 				float[] samples = new float[frames];
-				boolean bigEndian = format.isBigEndian();
+				ByteBuffer pcm = ByteBuffer.wrap(bytes)
+						.order(format.isBigEndian() ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
 				for (int frame = 0; frame < frames; frame++) {
 					float sum = 0.0f;
-					int base = frame * frameSize;
-					for (int channel = 0; channel < channels; channel++) {
-						int offset = base + channel * 2;
-						int low = bytes[offset] & 0xFF;
-						int high = bytes[offset + 1] & 0xFF;
-						short value = bigEndian ? (short) ((low << 8) | high) : (short) (low | (high << 8));
-						sum += value / 32768.0f;
-					}
+					for (int channel = 0; channel < channels; channel++) sum += pcm.getShort() / 32768.0f;
 					samples[frame] = sum / channels;
 				}
 				return new NoteBlockSynth.Sample(samples, (int) format.getSampleRate());
@@ -559,14 +501,13 @@ public class AudioManager {
 			}
 
 			private void closeStream() {
-				AudioStream current = stream;
-				stream = null;
-				if (current == null) return;
+				if (stream == null) return;
 				try {
-					current.close();
+					stream.close();
 				} catch (Exception e) {
 					LOGGER.warn("Failed to close the custom waiting music {}", file, e);
 				}
+				stream = null;
 			}
 
 			@Override
