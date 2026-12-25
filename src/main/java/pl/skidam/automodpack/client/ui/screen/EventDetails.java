@@ -10,7 +10,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.MarkdownText;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
@@ -70,7 +70,7 @@ record EventDetails(
 			case UNSAFE -> VersionedText.literal("! ").withStyle(ChatFormatting.RED);
 			default -> VersionedText.literal("");
 		};
-		String path = VersionedScreen.truncateToWidth(font, change.logicalPath(), width - font.width(sign));
+		String path = UiText.truncateToWidth(font, change.logicalPath(), width - font.width(sign));
 		return VersionedText.literal("").append(sign).append(VersionedText.literal(path));
 	}
 

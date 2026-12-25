@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -54,11 +55,7 @@ public final class ChangeSet {
 
 	public ChangeSet validated() {
 		if (changes == null || effects == null) throw new IllegalArgumentException("Change set fields are incomplete");
-		List<Change> normalizedChanges = new ArrayList<>(changes.size());
-		for (Change change : changes) normalizedChanges.add(Objects.requireNonNull(change, "change").validated());
-		List<Effect> normalizedEffects = new ArrayList<>(effects.size());
-		for (Effect effect : effects) normalizedEffects.add(Objects.requireNonNull(effect, "effect").validated());
-		return of(normalizedChanges, normalizedEffects);
+		return of(changes.stream().map(Change::validated).toList(), effects.stream().map(Effect::validated).toList());
 	}
 
 	public static ChangeSet empty() {
@@ -71,17 +68,18 @@ public final class ChangeSet {
 		for (Change change : changes) {
 			grouped.merge(Objects.requireNonNull(change, "change").logicalPath(), change, ChangeSet::merge);
 		}
-		List<Change> normalized = new ArrayList<>(grouped.values());
-		normalized.sort(CHANGE_ORDER);
 		Map<String, Effect> unique = new LinkedHashMap<>();
 		if (effects != null) {
 			for (Effect effect : effects) {
 				if (effect != null) unique.putIfAbsent(effect.category() + "\u0000" + effect.value(), effect);
 			}
 		}
-		List<Effect> normalizedEffects = new ArrayList<>(unique.values());
-		normalizedEffects.sort(Comparator.comparing(Effect::category).thenComparing(Effect::value));
-		return new ChangeSet(normalized, normalizedEffects);
+		return new ChangeSet(
+				grouped.values().stream().sorted(CHANGE_ORDER).toList(),
+				unique.values()
+						.stream()
+						.sorted(Comparator.comparing(Effect::category).thenComparing(Effect::value))
+						.toList());
 	}
 
 	public static ChangeSet of(Collection<Change> changes) {
@@ -89,8 +87,7 @@ public final class ChangeSet {
 	}
 
 	private static Change merge(Change first, Change second) {
-		List<Occurrence> occurrences = new ArrayList<>(first.occurrences().size() + second.occurrences().size());
-		occurrences.addAll(first.occurrences());
+		List<Occurrence> occurrences = new ArrayList<>(first.occurrences());
 		occurrences.addAll(second.occurrences());
 		return new Change(first.logicalPath(), Kind.combine(first.kind(), second.kind()), occurrences);
 	}
@@ -135,13 +132,7 @@ public final class ChangeSet {
 			for (Occurrence occurrence : change.occurrences()) {
 				List<String> references = new ArrayList<>(occurrence.references());
 				List<String> supplied = provider.references(occurrence.location(), occurrence.logicalPath());
-				if (supplied != null) {
-					for (String reference : supplied) {
-						if (reference != null && !reference.isBlank() && !references.contains(reference)) {
-							references.add(reference);
-						}
-					}
-				}
+				if (supplied != null) references.addAll(supplied);
 				occurrences.add(occurrence.withReferences(references));
 			}
 			referenced.add(new Change(change.logicalPath(), change.kind(), occurrences));
@@ -151,11 +142,7 @@ public final class ChangeSet {
 
 	public ChangeSet withEffects(Collection<Effect> additionalEffects) {
 		List<Effect> combined = new ArrayList<>(effects);
-		if (additionalEffects != null) {
-			for (Effect effect : additionalEffects) {
-				if (effect != null) combined.add(effect);
-			}
-		}
+		if (additionalEffects != null) combined.addAll(additionalEffects);
 		return of(changes, combined);
 	}
 
@@ -200,15 +187,12 @@ public final class ChangeSet {
 		}
 
 		private static Kind combine(Kind first, Kind second) {
-			if (first == UNSAFE || second == UNSAFE) return UNSAFE;
-			if (first == MODIFIED || second == MODIFIED) return MODIFIED;
 			if (first == ADDED && second == REMOVED || first == REMOVED && second == ADDED) return MODIFIED;
-			if (first == ADDED || second == ADDED) return ADDED;
-			if (first == REMOVED || second == REMOVED) return REMOVED;
-			if (first == METADATA_ONLY || second == METADATA_ONLY) return METADATA_ONLY;
-			if (first == PRESERVED_CHANGED || second == PRESERVED_CHANGED) return PRESERVED_CHANGED;
-			if (first == PRESERVED_UNAVAILABLE || second == PRESERVED_UNAVAILABLE) return PRESERVED_UNAVAILABLE;
-			if (first == PRESERVED_OUTSIDE || second == PRESERVED_OUTSIDE) return PRESERVED_OUTSIDE;
+			for (Kind kind : List.of(
+					UNSAFE, MODIFIED, ADDED, REMOVED, METADATA_ONLY, PRESERVED_CHANGED, PRESERVED_UNAVAILABLE,
+					PRESERVED_OUTSIDE)) {
+				if (first == kind || second == kind) return kind;
+			}
 			return PRESERVED;
 		}
 	}
@@ -406,15 +390,11 @@ public final class ChangeSet {
 	}
 
 	private static List<String> normalizedValues(Collection<String> values, boolean sort) {
-		List<String> normalized = new ArrayList<>();
-		if (values != null) {
-			for (String value : values) {
-				if (value != null && !value.isBlank() && !normalized.contains(value.trim())) {
-					normalized.add(value.trim());
-				}
-			}
-		}
-		if (sort) normalized.sort(String::compareTo);
-		return List.copyOf(normalized);
+		if (values == null) return List.of();
+		Stream<String> normalized = values.stream()
+				.filter(value -> value != null && !value.isBlank())
+				.map(String::trim)
+				.distinct();
+		return (sort ? normalized.sorted() : normalized).toList();
 	}
 }

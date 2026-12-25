@@ -3,7 +3,6 @@ package pl.skidam.automodpack.client.ui.screen;
 import net.minecraft.resources.Identifier;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
@@ -35,11 +34,10 @@ final class ProgressBar {
 	}
 
 	private static void drawEmpty(VersionedMatrices matrices, int centerX, int y) {
-		VersionedScreen
-				.drawTexture(EMPTY_TEXTURE, matrices, centerX - WIDTH / 2, y, 0, 0, WIDTH, HEIGHT, WIDTH, HEIGHT);
+		matrices.blit(EMPTY_TEXTURE, centerX - WIDTH / 2, y, WIDTH, HEIGHT);
 	}
 
 	private static void fill(VersionedMatrices matrices, int x, int y, int width) {
-		VersionedScreen.drawTexture(FULL_TEXTURE, matrices, x, y, 0, 0, width, HEIGHT, WIDTH, HEIGHT);
+		matrices.blit(FULL_TEXTURE, x, y, width, HEIGHT, 0, 0, width, HEIGHT, WIDTH, HEIGHT);
 	}
 }

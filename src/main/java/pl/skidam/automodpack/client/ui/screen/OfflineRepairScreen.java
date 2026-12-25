@@ -7,14 +7,13 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -23,11 +22,7 @@ import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.client.ClientOfflineRepair;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.FailureCategory;
-import pl.skidam.automodpack_core.screen.FailureDestination;
-import pl.skidam.automodpack_core.screen.FailureRequest;
-import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.OfflineRepair;
 
 /**
@@ -67,12 +62,11 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	private record Decision(
 			List<String> paths,
 			Set<String> changed,
-			Component label,
+			String labelKey,
 			String changedKey,
 			String keptKey,
-			Component filesTitle,
-			Component filesHint,
-			Component changedBadge,
+			String files,
+			String badgeKey,
 			int top) {}
 
 	public OfflineRepairScreen(Screen parent, String modpackName, ClientOfflineRepair repair,
@@ -94,61 +88,50 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		int left = pageLeft();
 		int width = pageWidth();
 
-		List<Decision> built = new ArrayList<>(3);
-		int top = CARD_TOP + CARD_HEIGHT + 6;
-		List<String> mods = prepared.unownedModPaths();
-		if (!mods.isEmpty()) {
-			built.add(
-					new Decision(
-							mods, movedMods, UiFormat.plural(mods.size(), "automodpack.confirm.keepExistingMods"),
-							"automodpack.repair.modsMoved", "automodpack.repair.modsKept",
-							VersionedText.text("automodpack.repair.modsTitle"),
-							VersionedText.text("automodpack.repair.modsHint"),
-							VersionedText.text("automodpack.repair.badgeMoved"), top));
-			top += DECISION_HEIGHT + DECISION_GAP;
-		}
-		List<String> configs = resettable(false);
-		if (!configs.isEmpty()) {
-			built.add(
-					new Decision(
-							configs, resetConfigs, UiFormat.plural(configs.size(), "automodpack.repair.keepConfigs"),
-							"automodpack.repair.configsReset", "automodpack.repair.configsKept",
-							VersionedText.text("automodpack.repair.configsTitle"),
-							VersionedText.text("automodpack.repair.configsHint"),
-							VersionedText.text("automodpack.repair.badgeReset"), top));
-			top += DECISION_HEIGHT + DECISION_GAP;
-		}
-		List<String> settings = resettable(true);
-		if (!settings.isEmpty()) {
-			built.add(
-					new Decision(
-							settings, resetSettings,
-							UiFormat.plural(settings.size(), "automodpack.repair.keepSettings"),
-							"automodpack.repair.settingsReset", "automodpack.repair.configsKept",
-							VersionedText.text("automodpack.repair.settingsTitle"),
-							VersionedText.text("automodpack.repair.settingsHint"),
-							VersionedText.text("automodpack.repair.badgeReset"), top));
-			top += DECISION_HEIGHT + DECISION_GAP;
-		}
-		decisions = List.copyOf(built);
-		for (Decision decision : decisions) addDecision(decision, left, width);
+		decisions = new ArrayList<>(3);
+		addDecision(
+				prepared.unownedModPaths(), movedMods, "automodpack.confirm.keepExistingMods",
+				"automodpack.repair.modsMoved", "automodpack.repair.modsKept", "mods", "automodpack.repair.badgeMoved");
+		addDecision(
+				resettable(false), resetConfigs, "automodpack.repair.keepConfigs", "automodpack.repair.configsReset",
+				"automodpack.repair.configsKept", "configs", "automodpack.repair.badgeReset");
+		addDecision(
+				resettable(true), resetSettings, "automodpack.repair.keepSettings", "automodpack.repair.settingsReset",
+				"automodpack.repair.configsKept", "settings", "automodpack.repair.badgeReset");
+		for (Decision decision : decisions) addControls(decision, left, width);
 
 		boolean canUpdate = prepared.requiresUpdate() && updateAction != null;
 		List<ActionDefinition> footer = new ArrayList<>();
-		footer.add(secondaryAction(VersionedText.text("automodpack.back"), press -> back()));
-		footer.add(primaryAction(VersionedText.text("automodpack.repair.apply"), press -> apply()));
+		footer.add(action("automodpack.back", this::back));
+		footer.add(action("automodpack.repair.apply", () -> apply(false)));
 		if (canUpdate) {
-			footer.add(
-					optionalAction(
-							VersionedText.text("automodpack.repair.updateAndFinish"), press -> updateAndFinish()));
+			footer.add(action("automodpack.repair.updateAndFinish", this::updateAndFinish));
 		}
-		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
+		ActionRow rail = row(footer);
 		int railBottom = this.height - 28;
-		notesTop = top + 2;
+		notesTop = decisionTop(decisions.size()) + 2;
 		notesBottom = actionAreaTop(railBottom, rail) - 4;
-		List<AbstractWidget> buttons = addActionArea(railBottom, rail);
-		buttons.get(1).active = !busy && hasRepairWork();
-		if (canUpdate) buttons.get(2).active = !busy;
+		addActionArea(railBottom, rail);
+		footer.get(1).widget().active = !busy && hasRepairWork();
+		if (canUpdate) footer.get(2).widget().active = !busy;
+	}
+
+	private static int decisionTop(int index) {
+		return CARD_TOP + CARD_HEIGHT + 6 + index * (DECISION_HEIGHT + DECISION_GAP);
+	}
+
+	/** Asks about a group of files, when there are any. */
+	private void addDecision(
+			List<String> paths,
+			Set<String> changed,
+			String labelKey,
+			String changedKey,
+			String keptKey,
+			String files,
+			String badgeKey) {
+		if (paths.isEmpty()) return;
+		int top = decisionTop(decisions.size());
+		decisions.add(new Decision(paths, changed, labelKey, changedKey, keptKey, files, badgeKey, top));
 	}
 
 	/** The files whose changes Repair can undo: whole files, or only the pack's settings in {@code merged} ones. */
@@ -161,7 +144,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	}
 
 	/** The card's checkbox keeps or changes the whole group; with more than one file, Choose files picks them one by one. The outcome line spans the card under both. */
-	private void addDecision(Decision decision, int left, int width) {
+	private void addControls(Decision decision, int left, int width) {
 		int chooseRoom = 0;
 		if (decision.paths().size() > 1) {
 			Component label = VersionedText.text("automodpack.repair.chooseFiles");
@@ -175,8 +158,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		}
 		int changed = decision.changed().size();
 		CheckboxWidget keep = new CheckboxWidget(
-				this.font, left + 6, decision.top() + 4, width - 12 - chooseRoom, decision.label(), changed == 0,
-				value -> {
+				this.font, left + 6, decision.top() + 4, width - 12 - chooseRoom,
+				UiFormat.plural(decision.paths().size(), decision.labelKey()), changed == 0, value -> {
 					if (value) decision.changed().clear();
 					else decision.changed().addAll(decision.paths());
 					rebuild();
@@ -191,23 +174,24 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		presentingFiles = true;
 		ScreenImpl.setScreen(
 				new KeepListScreen(
-						this, decision.filesTitle(), decision.filesHint(), decision.paths(), path -> null,
-						decision.changed(), decision.changedBadge()));
+						this, VersionedText.text("automodpack.repair." + decision.files() + "Title"),
+						VersionedText.text("automodpack.repair." + decision.files() + "Hint"), decision.paths(),
+						path -> null, decision.changed(), VersionedText.text(decision.badgeKey())));
 	}
 
 	/** File names only: the card line is a reminder of which files, the Choose files page shows full paths. */
 	private static String names(List<String> paths) {
-		return String.join(", ", paths.stream().map(path -> path.substring(path.lastIndexOf('/') + 1)).toList());
+		return String.join(", ", paths.stream().map(UiFormat::leafName).toList());
 	}
 
 	private boolean hasRepairWork() {
-		return prepared.findings().stream().anyMatch(OfflineRepair.Finding::locallyRepairable)
-				|| !resetConfigs.isEmpty() || !resetSettings.isEmpty() || !movedMods.isEmpty()
+		return prepared.findings().stream().anyMatch(OfflineRepair.Finding::locallyRepairable) || changesFiles()
 				|| !prepared.ledgerTombstonePaths().isEmpty();
 	}
 
-	private void apply() {
-		apply(false);
+	/** Whether any file of the player's gives way, a copy of which is kept. */
+	private boolean changesFiles() {
+		return !resetConfigs.isEmpty() || !resetSettings.isEmpty() || !movedMods.isEmpty();
 	}
 
 	private void apply(boolean updateAfterRepair) {
@@ -223,9 +207,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 
 	private void applied(OfflineRepair.Receipt result, boolean updateAfterRepair) {
 		if (updateAfterRepair) {
-			callbackRan = true;
-			ScreenImpl.setScreen(parent);
-			updateAction.run();
+			update();
 			return;
 		}
 		receipt = result;
@@ -241,11 +223,13 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	private void updateAndFinish() {
 		if (busy || isScreenClosed() || updateAction == null) return;
 		if (hasRepairWork()) apply(true);
-		else {
-			callbackRan = true;
-			ScreenImpl.setScreen(parent);
-			updateAction.run();
-		}
+		else update();
+	}
+
+	private void update() {
+		callbackRan = true;
+		ScreenImpl.setScreen(parent);
+		updateAction.run();
 	}
 
 	private void back() {
@@ -260,31 +244,18 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		endBusy();
 		rebuild();
 		presentingFailure = true;
-		ScreenManager.failure(
-				FailureRequest.of(
-						exception, "automodpack.error.repair", FailureCategory.STORAGE,
-						FailureDestination.CURRENT_SCREEN, null));
+		InstalledModpackController.failure(exception, "automodpack.error.repair", FailureCategory.STORAGE);
 	}
 
 	@Override
 	public void removed() {
-		if (presentingFailure || presentingFiles) {
-			presentingFailure = false;
-			presentingFiles = false;
-			super.removed();
-			return;
-		}
-		if (!callbackRan) {
+		if (!presentingFailure && !presentingFiles && !callbackRan) {
 			callbackRan = true;
 			closedCallback.run();
 		}
+		presentingFailure = false;
+		presentingFiles = false;
 		super.removed();
-	}
-
-	@Override
-	public void tick() {
-		super.tick();
-		tickBusy(null);
 	}
 
 	@Override
@@ -326,11 +297,9 @@ public final class OfflineRepairScreen extends VersionedScreen {
 			accent = ListChrome.ACCENT_ATTENTION;
 		}
 		ListChrome.drawPanel(matrices, left, CARD_TOP, left + width, CARD_TOP + CARD_HEIGHT, accent);
-		drawTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, summary.getString(), width - 16))
-						.withStyle(summary.getStyle()),
-				left + 8, CARD_TOP + (CARD_HEIGHT - this.font.lineHeight) / 2 + 1, TextColors.WHITE);
+		matrices.text(
+				UiText.cut(this.font, summary, width - 16), left + 8,
+				CARD_TOP + (CARD_HEIGHT - this.font.lineHeight) / 2 + 1);
 
 		for (Decision decision : decisions) {
 			int top = decision.top();
@@ -339,29 +308,25 @@ public final class OfflineRepairScreen extends VersionedScreen {
 					? VersionedText.text(decision.keptKey(), names(decision.paths())).withStyle(ChatFormatting.GRAY)
 					: VersionedText.text(decision.changedKey(), names(changed)).withStyle(ChatFormatting.YELLOW);
 			int textLeft = left + 6 + RowListWidget.CHECKBOX_RESERVE;
-			drawTextWithShadow(
-					matrices, this.font,
-					VersionedText.literal(truncateToWidth(this.font, outcome.getString(), left + width - 8 - textLeft))
-							.withStyle(outcome.getStyle()),
-					textLeft, top + 24, TextColors.WHITE);
+			matrices.text(UiText.cut(this.font, outcome, left + width - 8 - textLeft), textLeft, top + 24);
 		}
 
 		List<MutableComponent> notes = new ArrayList<>();
 		if (prepared.requiresUpdate()) {
 			String key = updateAction == null ? "automodpack.repair.updateNeededOffline"
 					: "automodpack.repair.updateNeeded";
-			notes.addAll(wrapParagraph(this.font, VersionedText.str(key), width - 16, ChatFormatting.YELLOW));
+			notes.addAll(UiText.wrapParagraph(this.font, VersionedText.str(key), width - 16, ChatFormatting.YELLOW));
 		}
-		if (!resetConfigs.isEmpty() || !resetSettings.isEmpty() || !movedMods.isEmpty()) {
+		if (changesFiles()) {
 			notes.addAll(
-					wrapParagraph(
+					UiText.wrapParagraph(
 							this.font, VersionedText.str("automodpack.repair.copiesKept"), width - 16,
 							ChatFormatting.GRAY));
 		}
 		int y = notesTop + 4;
 		for (MutableComponent note : notes) {
 			if (y + this.font.lineHeight > notesBottom) break;
-			drawTextWithShadow(matrices, this.font, note, left + 8, y, TextColors.WHITE);
+			matrices.text(note, left + 8, y);
 			y += NOTE_LINE;
 		}
 	}

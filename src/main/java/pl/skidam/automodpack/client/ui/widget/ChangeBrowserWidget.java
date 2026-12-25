@@ -3,14 +3,13 @@ package pl.skidam.automodpack.client.ui.widget;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
-
-import org.jetbrains.annotations.NotNull;
+import java.util.stream.Stream;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -21,11 +20,16 @@ import net.minecraft.network.chat.MutableComponent;
 import pl.skidam.automodpack.client.ui.ChangeSummary;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
+import pl.skidam.automodpack_core.change.ChangeBrowserProjection.EffectRow;
+import pl.skidam.automodpack_core.change.ChangeBrowserProjection.FileRow;
+import pl.skidam.automodpack_core.change.ChangeBrowserProjection.FolderRow;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.change.ChangeSet.Kind;
 
 /**
  * The files of a change projection, one plain line each, under a header line per folder that folds away. Sizes line up
@@ -41,10 +45,10 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	private static final int NAME_OFFSET = 10;
 	private static final int COLUMN_GAP = 10;
 	/** Kinds the marker alone tells, no marker meaning unchanged; every other kind is named in the row's notes. */
-	private static final Set<ChangeSet.Kind> MARKED_KINDS = Set
-			.of(ChangeSet.Kind.ADDED, ChangeSet.Kind.REMOVED, ChangeSet.Kind.MODIFIED, ChangeSet.Kind.PRESERVED);
-	private final Consumer<ChangeBrowserProjection.FileRow> selectionChanged;
+	private static final Set<Kind> MARKED_KINDS = Set.of(Kind.ADDED, Kind.REMOVED, Kind.MODIFIED, Kind.PRESERVED);
+	private final Consumer<FileRow> selectionChanged;
 	private final Consumer<String> folderToggle;
+	private final Map<String, String> groupNames;
 	private final Map<String, String> fileLabels;
 	private final Set<String> broughtBack;
 	private final Set<String> merged;
@@ -54,18 +58,18 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 	public ChangeBrowserWidget(ChangeBrowserProjection.Projection projection, Map<String, String> groupNames,
 			Map<String, String> fileLabels, Set<String> broughtBack, Set<String> merged, Set<String> collapsedFolders,
-			Consumer<String> folderToggle, Consumer<ChangeBrowserProjection.FileRow> selectionChanged, Minecraft client,
-			int left, int width, int height, int contentWidth, int top, int bottom) {
+			Consumer<String> folderToggle, Consumer<FileRow> selectionChanged, Minecraft client, int left, int width,
+			int height, int contentWidth, int top, int bottom) {
 		super(client, width, height, left, top, bottom, contentWidth, ROW_HEIGHT);
 		this.selectionChanged = selectionChanged;
 		this.folderToggle = folderToggle;
-		this.fileLabels = Map.copyOf(fileLabels == null ? Map.of() : fileLabels);
-		this.broughtBack = Set.copyOf(broughtBack == null ? Set.of() : broughtBack);
-		this.merged = Set.copyOf(merged == null ? Set.of() : merged);
-		this.collapsedFolders = Set.copyOf(collapsedFolders == null ? Set.of() : collapsedFolders);
-		Map<String, String> names = Map.copyOf(groupNames == null ? Map.of() : groupNames);
+		this.groupNames = groupNames;
+		this.fileLabels = fileLabels;
+		this.broughtBack = broughtBack;
+		this.merged = merged;
+		this.collapsedFolders = Set.copyOf(collapsedFolders);
 		for (ChangeBrowserProjection.Row row : projection.rows()) {
-			Entry entry = new Entry(row, names);
+			Entry entry = new Entry(row);
 			this.addEntry(entry);
 			this.sizeWidth = Math.max(sizeWidth, client.font.width(entry.size()));
 		}
@@ -87,21 +91,21 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		return false;
 	}
 
-	public ChangeBrowserProjection.FileRow selectedFile() {
+	public FileRow selectedFile() {
 		Entry selected = this.getSelected();
-		return selected == null || !(selected.row instanceof ChangeBrowserProjection.FileRow file) ? null : file;
+		return selected == null ? null : selected.file;
 	}
 
 	/** What the list calls the selected file. */
 	public String selectedLabel() {
 		Entry selected = this.getSelected();
-		return selected == null ? null : selected.label();
+		return selected == null ? null : selected.label;
 	}
 
 	/** The selected row's fact line, or null when nothing is selected. */
 	public String facts() {
 		Entry selected = this.getSelected();
-		return selected == null ? null : selected.facts();
+		return selected == null ? null : selected.detail();
 	}
 
 	public void selectPath(String path) {
@@ -110,124 +114,100 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			return;
 		}
 		for (Entry entry : this.children()) {
-			if (entry.row instanceof ChangeBrowserProjection.FileRow file && file.path().equals(path)) {
-				this.setSelected(entry);
-				this.revealRow(this.children().indexOf(entry));
-				return;
-			}
-		}
-	}
-
-	@Override
-	public RowView rowView(int index) {
-		Entry entry = this.children().get(index);
-		boolean selectable = entry.row instanceof ChangeBrowserProjection.FileRow
-				|| entry.row instanceof ChangeBrowserProjection.FolderRow;
-		return new RowView(entry.browserText(), selectable, null);
-	}
-
-	private void activate(Entry entry) {
-		this.setSelected(entry);
-		if (entry.row instanceof ChangeBrowserProjection.FolderRow folder) {
-			if (folderToggle != null) folderToggle.accept(folder.path());
+			if (entry.file == null || !entry.file.path().equals(path)) continue;
+			this.setSelected(entry);
+			this.revealRow(this.children().indexOf(entry));
 			return;
-		}
-		if (selectionChanged != null) {
-			selectionChanged.accept(entry.row instanceof ChangeBrowserProjection.FileRow file ? file : null);
 		}
 	}
 
 	public final class Entry extends Row<Entry> {
-		private final ChangeBrowserProjection.Row row;
-		private final Map<String, String> groupNames;
-		private final boolean collapsed;
+		private final String path;
+		/** What the row shows: a file, a folder's counts, or neither for a change of the pack itself. */
+		private final FileRow file;
+		private final ChangeBrowserProjection.Aggregate folder;
+		/** Null for a folder. */
+		private final Kind kind;
+		private final String label;
 
-		private Entry(ChangeBrowserProjection.Row row, Map<String, String> groupNames) {
-			this.row = Objects.requireNonNull(row, "browser row");
-			this.groupNames = groupNames;
-			this.collapsed = collapsedFolders.contains(row.path());
-		}
-
-		@Override
-		public @NotNull Component getNarration() {
-			if (row instanceof ChangeBrowserProjection.EffectRow effect) {
-				return VersionedText.literal(effectName(effect.effect()) + ", " + detail());
+		private Entry(ChangeBrowserProjection.Row row) {
+			this.path = row.path();
+			this.file = row instanceof FileRow shown ? shown : null;
+			this.folder = row instanceof FolderRow shown ? shown.aggregate() : null;
+			if (row instanceof EffectRow shown) {
+				this.kind = effectKind(shown.effect().category());
+				this.label = effectName(shown.effect());
+			} else {
+				this.kind = file == null ? null : file.kind();
+				String known = file == null ? path : fileLabels.get(path);
+				this.label = known == null || known.isBlank() ? UiFormat.leafName(path) : known;
 			}
-			return VersionedText.literal(label() + ", " + detail());
 		}
 
 		@Override
-		protected void versionedRender(
-				VersionedMatrices matrices,
-				int x,
-				int y,
-				int width,
-				int mouseX,
-				int mouseY,
-				boolean hovered,
-				float tickDelta) {
+		public Component getNarration() {
+			return VersionedText.literal(label + ", " + detail());
+		}
+
+		/** The text tooling sees: path first for file rows, so a scenario can select a row by path. */
+		@Override
+		protected RowView view() {
+			String text = label + " | " + detail();
+			return new RowView(file == null ? text : path + " | " + text, file != null || folder != null, null);
+		}
+
+		@Override
+		protected void versionedRender(VersionedMatrices matrices, Slot at) {
 			Font font = minecraft.font;
 			if (isSelected()) {
-				ListChrome.drawPlainSelection(matrices, x, y, width, ROW_HEIGHT);
-			} else if (hovered) {
-				ListChrome.drawMenuHighlight(matrices, x, y, width, ROW_HEIGHT);
+				ListChrome.drawPlainSelection(matrices, at.x(), at.y(), at.width(), ROW_HEIGHT);
+			} else if (at.hovered()) {
+				ListChrome.drawMenuHighlight(matrices, at.x(), at.y(), at.width(), ROW_HEIGHT);
 			}
-			int textY = y + TEXT_TOP;
-			boolean folder = row instanceof ChangeBrowserProjection.FolderRow;
-			boolean inFolder = row instanceof ChangeBrowserProjection.FileRow file && !file.folder().isEmpty();
-			int markerLeft = x + EDGE + (inFolder ? NAME_OFFSET : 0);
+			int textY = at.y() + TEXT_TOP;
+			int markerLeft = at.x() + EDGE + (file != null && !file.folder().isEmpty() ? NAME_OFFSET : 0);
 			int nameLeft = markerLeft + NAME_OFFSET;
-			int sizeRight = x + width - EDGE;
-			if (folder) {
-				ListChrome.drawArrow(
-						matrices, collapsed ? ListChrome.Arrow.RIGHT : ListChrome.Arrow.DOWN, markerLeft, textY + 1,
-						TextColors.LIGHT_GRAY);
+			int sizeRight = at.x() + at.width() - EDGE;
+			if (folder != null) {
+				ListChrome.Arrow arrow = collapsedFolders.contains(path) ? ListChrome.Arrow.RIGHT
+						: ListChrome.Arrow.DOWN;
+				ListChrome.drawArrow(matrices, arrow, markerLeft, textY + 1, TextColors.LIGHT_GRAY);
 			} else {
-				String marker = marker();
-				drawText(
-						matrices, VersionedText.literal(marker).withStyle(markerColor()),
-						markerLeft + (MARKER_WIDTH - font.width(marker)) / 2, textY);
+				MutableComponent marker = marker(kind);
+				matrices.text(marker, markerLeft + (MARKER_WIDTH - font.width(marker)) / 2, textY);
 			}
-			drawText(
-					matrices, VersionedText.literal(size()).withStyle(ChatFormatting.GRAY),
-					sizeRight - font.width(size()), textY);
+			matrices.text(
+					VersionedText.literal(size()).withStyle(ChatFormatting.GRAY), sizeRight - font.width(size()),
+					textY);
 
-			String name = label();
-			int notesRight = folder ? sizeRight : sizeRight - sizeWidth - COLUMN_GAP;
+			int notesRight = folder != null ? sizeRight : sizeRight - sizeWidth - COLUMN_GAP;
 			MutableComponent notes = notes();
 			int notesWidth = font.width(notes);
 			// The name comes first: notes only show in the room it leaves, or while it keeps half of the row.
 			boolean showNotes = notesWidth > 0 && notesRight - notesWidth - COLUMN_GAP - nameLeft >= Math
-					.min(font.width(name), (notesRight - nameLeft) / 2);
-			if (showNotes) drawText(matrices, notes, notesRight - notesWidth, textY);
+					.min(font.width(label), (notesRight - nameLeft) / 2);
+			if (showNotes) matrices.text(notes, notesRight - notesWidth, textY);
 			int nameRight = showNotes ? notesRight - notesWidth - COLUMN_GAP : notesRight;
-			boolean gone = row instanceof ChangeBrowserProjection.FileRow removed
-					&& removed.kind() == ChangeSet.Kind.REMOVED;
-			drawText(
-					matrices,
-					VersionedText
-							.literal(VersionedScreen.truncateToWidth(font, name, Math.max(1, nameRight - nameLeft)))
-							.withStyle(gone ? ChatFormatting.GRAY : ChatFormatting.WHITE),
-					nameLeft, textY);
+			String name = UiText.truncateToWidth(font, label, Math.max(1, nameRight - nameLeft));
+			boolean gone = file != null && kind == Kind.REMOVED;
+			matrices.text(
+					VersionedText.literal(name).withStyle(gone ? ChatFormatting.GRAY : ChatFormatting.WHITE), nameLeft,
+					textY);
 
-			if (hovered) VersionedScreen.showComponentTooltip(tooltip(), mouseX, mouseY);
-		}
-
-		private void drawText(VersionedMatrices matrices, MutableComponent text, int x, int y) {
-			VersionedScreen.drawTextWithShadow(matrices, minecraft.font, text, x, y, TextColors.WHITE);
+			if (at.hovered()) VersionedScreen.showComponentTooltip(tooltip(), at.mouseX(), at.mouseY());
 		}
 
 		/** The row's size column; only files fill it. */
 		private String size() {
-			return row instanceof ChangeBrowserProjection.FileRow file ? UiFormat.formatSize(file.size()) : "";
+			return file == null ? "" : UiFormat.formatSize(file.size());
 		}
 
 		/** What the marker cannot say: a folder's change counts (its file count when nothing changed), or what sets this file apart from its neighbors. */
 		private MutableComponent notes() {
-			if (row instanceof ChangeBrowserProjection.FolderRow folder) {
-				List<MutableComponent> counts = changeCounts(folder.aggregate());
+			if (folder != null) {
+				List<MutableComponent> counts = changeCounts();
 				if (counts.isEmpty()) {
-					return UiFormat.plural(folder.aggregate().fileCount(), "automodpack.confirm.fileCount")
+					return UiFormat.plural(folder.fileCount(), "automodpack.confirm.fileCount")
 							.withStyle(ChatFormatting.GRAY);
 				}
 				MutableComponent joined = VersionedText.literal("");
@@ -237,245 +217,145 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 				}
 				return joined;
 			}
-			if (row instanceof ChangeBrowserProjection.EffectRow) {
-				return VersionedText.literal(detail()).withStyle(ChatFormatting.GRAY);
-			}
-			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
-			List<String> notes = new ArrayList<>();
-			if (!MARKED_KINDS.contains(file.kind())) notes.add(kindName(file.kind()));
-			notes.addAll(packNotes(file));
+			if (file == null) return VersionedText.literal(detail()).withStyle(ChatFormatting.GRAY);
+			List<String> notes = packNotes();
+			if (!MARKED_KINDS.contains(kind)) notes.add(0, kindName(kind));
 			return VersionedText.literal(String.join(" · ", notes))
-					.withStyle(file.kind() == ChangeSet.Kind.UNSAFE ? ChatFormatting.RED : ChatFormatting.GRAY);
+					.withStyle(kind == Kind.UNSAFE ? ChatFormatting.RED : ChatFormatting.GRAY);
 		}
 
 		private Component tooltip() {
-			List<String> lines = new ArrayList<>();
-			if (!(row instanceof ChangeBrowserProjection.EffectRow)) lines.add(row.path());
-			lines.add(detail());
-			if (row instanceof ChangeBrowserProjection.FileRow file) {
-				String identity = projectIdentity(file);
-				if (!identity.isEmpty()) lines.add(identity);
-			}
-			return VersionedText.literal(String.join("\n", lines));
-		}
-
-		private String label() {
-			if (row instanceof ChangeBrowserProjection.EffectRow effect) return effectName(effect.effect());
-			if (row instanceof ChangeBrowserProjection.FolderRow folder) return folder.path();
-			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
-			String label = fileLabels.get(file.path());
-			if (label != null && !label.isBlank()) return label;
-			return UiFormat.leafName(file.path());
-		}
-
-		private String marker() {
-			if (row instanceof ChangeBrowserProjection.EffectRow effect) return marker(effectKind(effect.effect()));
-			return marker(((ChangeBrowserProjection.FileRow) row).kind());
-		}
-
-		private ChatFormatting markerColor() {
-			if (row instanceof ChangeBrowserProjection.FileRow file) return kindColor(file.kind());
-			return kindColor(effectKind(((ChangeBrowserProjection.EffectRow) row).effect()));
-		}
-
-		private String marker(ChangeSet.Kind kind) {
-			return switch (kind) {
-				case ADDED -> "+";
-				case REMOVED -> "-";
-				case MODIFIED, METADATA_ONLY -> "~";
-				case UNSAFE -> "!";
-				case PRESERVED_CHANGED -> "~";
-				default -> "";
-			};
-		}
-
-		private String detail() {
-			if (row instanceof ChangeBrowserProjection.FolderRow folder) return folderDetail(folder.aggregate());
-			if (row instanceof ChangeBrowserProjection.EffectRow effect) return kindName(effectKind(effect.effect()));
-			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
-			List<String> parts = new ArrayList<>();
-			parts.add(
-					file.kind() == ChangeSet.Kind.REMOVED ? VersionedText.str("automodpack.browser.kind.deleted")
-							: kindName(file.kind()));
-			parts.add(UiFormat.formatSize(file.size()));
-			parts.addAll(changeNotes(file));
-			if (!file.contentKinds().isEmpty()) {
-				parts.add(
-						String.join(", ", file.contentKinds().stream().map(ChangeBrowserWidget::contentName).toList()));
-			}
-			List<String> visibleGroups = visibleGroups(file);
-			if (!visibleGroups.isEmpty()) parts.add(String.join(", ", visibleGroups));
-			return String.join(" · ", parts);
-		}
-
-		private List<String> changeNotes(ChangeBrowserProjection.FileRow file) {
-			List<String> notes = new ArrayList<>();
-			Long beforeSize = file.kind() != ChangeSet.Kind.MODIFIED && file.kind() != ChangeSet.Kind.METADATA_ONLY
-					? null
-					: file.beforeSize();
-			if (beforeSize != null && beforeSize.longValue() != file.size()) {
-				notes.add(VersionedText.str("automodpack.browser.wasSize", UiFormat.formatSize(beforeSize)));
-			}
-			notes.addAll(packNotes(file));
-			return notes;
-		}
-
-		/** What the pack did with this file besides writing it. */
-		private List<String> packNotes(ChangeBrowserProjection.FileRow file) {
-			List<String> notes = new ArrayList<>();
-			if (broughtBack.contains(file.path())) notes.add(VersionedText.str("automodpack.browser.broughtBack"));
-			if (merged.contains(file.path())) notes.add(VersionedText.str("automodpack.browser.merged"));
-			return notes;
-		}
-
-		/** The file's group display names, alphabetically; unnamed groups arrive as their id, and an id absent from the map is a broken reference. */
-		private List<String> visibleGroups(ChangeBrowserProjection.FileRow file) {
-			return file.features()
-					.stream()
-					.map(groupNames::get)
-					.map(
-							name -> name == null || name.isBlank()
-									? VersionedText.str("automodpack.browser.unknownGroup")
-									: name)
-					.distinct()
-					.sorted(String.CASE_INSENSITIVE_ORDER)
-					.toList();
+			String lines = file == null && folder == null ? detail() : path + "\n" + detail();
+			String identity = file == null ? "" : projectIdentity(file);
+			return VersionedText.literal(identity.isEmpty() ? lines : lines + "\n" + identity);
 		}
 
 		/** The row's fact line, shared with the browser screen's details pane. */
-		public String facts() {
-			return detail();
-		}
-
-		/** The text tooling sees: path first for file rows, so a scenario can select a row by path. */
-		private String browserText() {
-			if (row instanceof ChangeBrowserProjection.FileRow) return row.path() + " | " + label() + " | " + detail();
-			if (row instanceof ChangeBrowserProjection.EffectRow effect) {
-				return effectName(effect.effect()) + " | " + detail();
-			}
-			return row.path() + " | " + detail();
-		}
-
-		private String folderDetail(ChangeBrowserProjection.Aggregate aggregate) {
+		private String detail() {
 			List<String> parts = new ArrayList<>();
-			parts.add(
-					UiFormat.plural(
-							aggregate.fileCount(), "automodpack.browser.folderSummary",
-							UiFormat.formatSize(aggregate.byteCount())).getString());
-			for (MutableComponent count : changeCounts(aggregate)) parts.add(count.getString());
+			if (folder != null) {
+				String size = UiFormat.formatSize(folder.byteCount());
+				parts.add(UiFormat.plural(folder.fileCount(), "automodpack.browser.folderSummary", size).getString());
+				for (MutableComponent count : changeCounts()) parts.add(count.getString());
+				return String.join(" · ", parts);
+			}
+			if (file == null) return kindName(kind);
+			parts.add(kind == Kind.REMOVED ? VersionedText.str("automodpack.browser.kind.deleted") : kindName(kind));
+			parts.add(size());
+			Long before = kind == Kind.MODIFIED || kind == Kind.METADATA_ONLY ? file.beforeSize() : null;
+			if (before != null && before != file.size()) {
+				parts.add(VersionedText.str("automodpack.browser.wasSize", UiFormat.formatSize(before)));
+			}
+			parts.addAll(packNotes());
+			Stream<String> contents = file.contentKinds()
+					.stream()
+					.map(content -> VersionedText.str("automodpack.browser.content." + content));
+			parts.add(String.join(", ", contents.toList()));
+			// Unnamed groups arrive as their id, and an id absent from the map is a broken reference.
+			Stream<String> groups = file.features()
+					.stream()
+					.map(id -> groupName(groupNames, id))
+					.distinct()
+					.sorted(String.CASE_INSENSITIVE_ORDER);
+			parts.add(String.join(", ", groups.toList()));
+			parts.removeIf(String::isEmpty);
 			return String.join(" · ", parts);
 		}
 
-		private static List<MutableComponent> changeCounts(ChangeBrowserProjection.Aggregate aggregate) {
-			return ChangeSummary.counts(
-					aggregate.forKind(ChangeSet.Kind.ADDED).fileCount(),
-					aggregate.forKind(ChangeSet.Kind.MODIFIED).fileCount()
-							+ aggregate.forKind(ChangeSet.Kind.METADATA_ONLY).fileCount(),
-					aggregate.forKind(ChangeSet.Kind.REMOVED).fileCount(),
-					aggregate.forKind(ChangeSet.Kind.UNSAFE).fileCount(), false);
+		/** What the pack did with this file besides writing it. */
+		private List<String> packNotes() {
+			List<String> notes = new ArrayList<>();
+			if (broughtBack.contains(path)) notes.add(VersionedText.str("automodpack.browser.broughtBack"));
+			if (merged.contains(path)) notes.add(VersionedText.str("automodpack.browser.merged"));
+			return notes;
 		}
 
-		private String effectName(ChangeSet.Effect effect) {
-			if (effect.category().startsWith("group.")) {
-				String name = groupNames.get(effect.value());
-				return name == null || name.isBlank() ? VersionedText.str("automodpack.browser.unknownGroup") : name;
-			}
-			// Pack metadata effects carry the modpack id as their value, so the row names the pack it reshaped.
-			return VersionedText.str("automodpack.browser.packEffect", effect.value());
+		private List<MutableComponent> changeCounts() {
+			return ChangeSummary.counts(
+					folder.count(Kind.ADDED), folder.count(Kind.MODIFIED) + folder.count(Kind.METADATA_ONLY),
+					folder.count(Kind.REMOVED), folder.count(Kind.UNSAFE), false);
 		}
 
 		@Override
 		protected boolean onRowClicked(boolean primaryButton) {
 			if (!primaryButton) return false;
-			activate(this);
+			ChangeBrowserWidget.this.setSelected(this);
+			if (folder != null) folderToggle.accept(path);
+			else selectionChanged.accept(file);
 			return true;
 		}
 	}
 
-	private static ChatFormatting kindColor(ChangeSet.Kind kind) {
+	/** What the player knows a group by. */
+	public static String groupName(Map<String, String> groupNames, String groupId) {
+		String name = groupNames.get(groupId);
+		return name == null || name.isBlank() ? VersionedText.str("automodpack.browser.unknownGroup") : name;
+	}
+
+	/** Pack metadata effects carry the modpack id as their value, so the row names the pack it reshaped. */
+	private String effectName(ChangeSet.Effect effect) {
+		return effect.category().startsWith("group.") ? groupName(groupNames, effect.value())
+				: VersionedText.str("automodpack.browser.packEffect", effect.value());
+	}
+
+	private static Kind effectKind(String category) {
+		if (category.endsWith(".added")) return Kind.ADDED;
+		return category.endsWith(".removed") ? Kind.REMOVED : Kind.METADATA_ONLY;
+	}
+
+	private static MutableComponent marker(Kind kind) {
 		return switch (kind) {
-			case ADDED -> ChatFormatting.GREEN;
-			case REMOVED, UNSAFE -> ChatFormatting.RED;
-			case MODIFIED, METADATA_ONLY, PRESERVED_CHANGED -> ChatFormatting.YELLOW;
-			default -> ChatFormatting.WHITE;
+			case ADDED -> VersionedText.literal("+").withStyle(ChatFormatting.GREEN);
+			case REMOVED -> VersionedText.literal("-").withStyle(ChatFormatting.RED);
+			case UNSAFE -> VersionedText.literal("!").withStyle(ChatFormatting.RED);
+			case MODIFIED, METADATA_ONLY, PRESERVED_CHANGED ->
+				VersionedText.literal("~").withStyle(ChatFormatting.YELLOW);
+			default -> VersionedText.literal("");
 		};
 	}
 
-	private static ChangeSet.Kind effectKind(ChangeSet.Effect effect) {
-		if (effect.category().endsWith(".added")) return ChangeSet.Kind.ADDED;
-		if (effect.category().endsWith(".removed")) return ChangeSet.Kind.REMOVED;
-		return ChangeSet.Kind.METADATA_ONLY;
-	}
-
 	/** Storefront a reference URL belongs to, or "" for every other host; links only cover the vetted platforms. */
-	public static String platform(String url) {
+	private static String platform(String url) {
+		URI uri = uri(url);
+		if (uri == null || uri.getHost() == null) return "";
+		String host = "." + uri.getHost().toLowerCase(Locale.ROOT);
+		if (host.endsWith(".modrinth.com")) return "modrinth";
+		return host.endsWith(".curseforge.com") || host.endsWith(".curseforge.net") ? "curseforge" : "";
+	}
+
+	private static URI uri(String url) {
 		try {
-			String host = new URI(url).getHost();
-			if (host == null || host.isBlank()) return "";
-			String lower = host.toLowerCase(Locale.ROOT);
-			if (lower.equals("modrinth.com") || lower.endsWith(".modrinth.com")) return "modrinth";
-			if (lower.equals("curseforge.com") || lower.endsWith(".curseforge.com") || lower.equals("curseforge.net")
-					|| lower.endsWith(".curseforge.net")) {
-				return "curseforge";
-			}
-			return "";
-		} catch (URISyntaxException | IllegalArgumentException ignored) {
-			return "";
-		}
-	}
-
-	/** The file's page on {@code platform}, or null when none is known. */
-	public static String projectPage(ChangeBrowserProjection.FileRow file, String platform) {
-		for (ChangeSet.Occurrence occurrence : file.occurrences()) {
-			for (String reference : occurrence.references()) {
-				if (platform(reference).equals(platform)) return reference;
-			}
-		}
-		return null;
-	}
-
-	/** "slug (Modrinth), slug (CurseForge)" from the file's storefront references, once as "slug (Modrinth, CurseForge)" when both agree, else "" when no slug is known. */
-	private static String projectIdentity(ChangeBrowserProjection.FileRow file) {
-		String modrinthPage = projectPage(file, "modrinth");
-		String curseforgePage = projectPage(file, "curseforge");
-		String modrinth = modrinthPage == null ? null : slug(modrinthPage);
-		String curseforge = curseforgePage == null ? null : slug(curseforgePage);
-		if (modrinth == null && curseforge == null) return "";
-		if (modrinth != null && modrinth.equals(curseforge)) {
-			return modrinth + " (" + platformName("modrinth") + ", " + platformName("curseforge") + ")";
-		}
-		List<String> entries = new ArrayList<>();
-		if (modrinth != null) entries.add(modrinth + " (" + platformName("modrinth") + ")");
-		if (curseforge != null) entries.add(curseforge + " (" + platformName("curseforge") + ")");
-		return String.join(", ", entries);
-	}
-
-	private static String platformName(String platform) {
-		return VersionedText.str("automodpack.browser." + platform);
-	}
-
-	/** The project slug of a reference URL: the last non-empty segment of the URI path, ignoring trailing separators, else null. */
-	private static String slug(String url) {
-		try {
-			String path = new URI(url).getPath();
-			String slug = null;
-			if (path != null) {
-				for (String segment : path.split("/")) {
-					if (!segment.isBlank()) slug = segment;
-				}
-			}
-			return slug;
-		} catch (URISyntaxException | IllegalArgumentException ignored) {
+			return new URI(url);
+		} catch (URISyntaxException ignored) {
 			return null;
 		}
 	}
 
-	private static String kindName(ChangeSet.Kind kind) {
+	/** The file's page on {@code platform}, or null when none is known. */
+	public static String projectPage(FileRow file, String platform) {
+		return file.occurrences()
+				.stream()
+				.flatMap(occurrence -> occurrence.references().stream())
+				.filter(reference -> platform(reference).equals(platform))
+				.findFirst()
+				.orElse(null);
+	}
+
+	/** "slug (Modrinth), slug (CurseForge)" from the file's storefront references, once as "slug (Modrinth, CurseForge)" when both agree, else "" when no slug is known. */
+	private static String projectIdentity(FileRow file) {
+		Map<String, String> platformsBySlug = new LinkedHashMap<>();
+		for (String platform : List.of("modrinth", "curseforge")) {
+			String page = projectPage(file, platform);
+			String slug = page == null ? "" : UiFormat.leafName(uri(page).getPath().replaceAll("/+$", ""));
+			String name = VersionedText.str("automodpack.browser." + platform);
+			if (!slug.isBlank()) platformsBySlug.merge(slug, name, (first, second) -> first + ", " + second);
+		}
+		return String.join(
+				", ",
+				platformsBySlug.entrySet().stream().map(slug -> slug.getKey() + " (" + slug.getValue() + ")").toList());
+	}
+
+	private static String kindName(Kind kind) {
 		return VersionedText.str("automodpack.browser.kind." + kind.name().toLowerCase(Locale.ROOT));
 	}
-
-	private static String contentName(String contentKind) {
-		return VersionedText.str("automodpack.browser.content." + contentKind);
-	}
-
 }

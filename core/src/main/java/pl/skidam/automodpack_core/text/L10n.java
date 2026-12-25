@@ -1,16 +1,15 @@
 package pl.skidam.automodpack_core.text;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.net.JarURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Normalizer;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IllegalFormatException;
@@ -18,13 +17,16 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
@@ -71,7 +73,7 @@ public final class L10n {
 
 	/** The resolved string for the key under the language chain {@code code -> its bundled variants -> en_us -> key}; args are java-format placeholders when present. */
 	public static String get(String languageCode, String key, Object... args) {
-		String value = lookup(languageCode, key);
+		String value = CATALOG.lookup(languageCode, key);
 		if (value == null) return key;
 		if (args.length == 0) return value;
 		try {
@@ -85,7 +87,7 @@ public final class L10n {
 
 	/** Whether the key resolves under the language chain {@code code -> its bundled variants -> en_us} - lets callers pick plural variants without rendering. */
 	public static boolean has(String languageCode, String key) {
-		return lookup(languageCode, key) != null;
+		return CATALOG.lookup(languageCode, key) != null;
 	}
 
 	public static boolean matchesPhrase(String input, String required) {
@@ -111,16 +113,13 @@ public final class L10n {
 	/** The language the game was last set to; before Minecraft loads its own translations, its options file is the only record of it. */
 	public static String languageFromOptions(Path optionsFile) {
 		if (optionsFile != null && Files.isRegularFile(optionsFile)) {
-			try (BufferedReader reader = Files.newBufferedReader(optionsFile, StandardCharsets.UTF_8)) {
-				String line;
-				while ((line = reader.readLine()) != null) {
-					if (line.startsWith("lang:")) {
-						String value = line.substring("lang:".length()).trim();
-						if (!value.isEmpty()) return value.toLowerCase(Locale.ROOT);
-						break;
-					}
-				}
-			} catch (IOException e) {
+			try (Stream<String> lines = Files.lines(optionsFile, StandardCharsets.UTF_8)) {
+				Optional<String> language = lines.filter(line -> line.startsWith("lang:"))
+						.findFirst()
+						.map(line -> line.substring("lang:".length()).trim().toLowerCase(Locale.ROOT))
+						.filter(value -> !value.isEmpty());
+				if (language.isPresent()) return language.get();
+			} catch (IOException | UncheckedIOException e) {
 				LOGGER.debug("Could not read {} for preload language; using system locale", optionsFile, e);
 			}
 		}
@@ -135,18 +134,16 @@ public final class L10n {
 	 */
 	public static List<String> keysFor(String value) {
 		if (value == null || value.isEmpty()) return List.of();
-		Map<String, String> english = CATALOG.language(FALLBACK_LANGUAGE);
-		List<String> exact = english.entrySet()
-				.stream()
-				.filter(entry -> value.equals(entry.getValue()))
-				.map(Map.Entry::getKey)
-				.sorted()
-				.toList();
+		List<String> exact = keysWhere(value::equals);
 		if (!exact.isEmpty()) return exact;
-		return english.entrySet()
+		return keysWhere(template -> template.indexOf('%') >= 0 && templateMatches(template, value));
+	}
+
+	private static List<String> keysWhere(Predicate<String> english) {
+		return CATALOG.language(FALLBACK_LANGUAGE)
+				.entrySet()
 				.stream()
-				.filter(entry -> entry.getValue().indexOf('%') >= 0)
-				.filter(entry -> templateMatches(entry.getValue(), value))
+				.filter(entry -> english.test(entry.getValue()))
 				.map(Map.Entry::getKey)
 				.sorted()
 				.toList();
@@ -154,121 +151,69 @@ public final class L10n {
 
 	/** Whether {@code value} is the rendered form of {@code template}: each format specifier stands for any non-empty text. */
 	private static boolean templateMatches(String template, String value) {
-		String[] literalParts = FORMAT_SPEC.split(template, -1);
-		StringBuilder regex = new StringBuilder();
-		for (int i = 0; i < literalParts.length; i++) {
-			regex.append(Pattern.quote(literalParts[i]));
-			if (i < literalParts.length - 1) regex.append(".+");
-		}
-		return Pattern.matches(regex.toString(), value);
-	}
-
-	private static String lookup(String languageCode, String key) {
-		return CATALOG.lookup(languageCode, key);
+		String regex = Stream.of(FORMAT_SPEC.split(template, -1)).map(Pattern::quote).collect(Collectors.joining(".+"));
+		return Pattern.matches(regex, value);
 	}
 
 	private static Catalog loadCatalog() {
 		InputStream stream = L10n.class.getResourceAsStream(LANG_BUNDLE_PATH);
 		if (stream != null) {
 			try (stream) {
-				return decodeBundle(stream);
+				return catalogFromBundle(stream);
 			} catch (Exception e) {
 				LOGGER.warn("Bundled lang bundle is unreadable, falling back to loose language files", e);
 			}
 		}
-		return looseCatalog();
-	}
-
-	private static Catalog looseCatalog() {
-		Set<String> shipped = discoverShippedLanguages();
-		return new Catalog(shipped, null, L10n::loadLooseLanguage);
+		return new Catalog(discoverShippedLanguages(), L10n::loadLooseLanguage);
 	}
 
 	private static Map<String, String> loadLooseLanguage(String code) {
 		InputStream stream = L10n.class.getResourceAsStream(String.format(Locale.ROOT, LANG_PATH, code));
 		if (stream == null) return Map.of();
 		try (stream) {
-			return parseLoose(stream);
+			JsonObject json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
+					.getAsJsonObject();
+			Map<String, String> entries = new HashMap<>();
+			json.entrySet().forEach(entry -> entries.put(entry.getKey(), entry.getValue().getAsString()));
+			return entries;
 		} catch (Exception e) {
 			LOGGER.warn("Bundled lang file for '{}' is unreadable, falling back for every key in it", code, e);
 			return Map.of();
 		}
 	}
 
-	private static Map<String, String> parseLoose(InputStream stream) {
-		JsonObject json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
-				.getAsJsonObject();
-		Map<String, String> entries = new HashMap<>();
-		for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
-			entries.put(entry.getKey(), entry.getValue().getAsString());
-		}
-		return Map.copyOf(entries);
-	}
-
 	/** Decodes the compact-array bundle: shared keys, English values, then one value array per locale where null means the English value. */
-	private static Catalog decodeBundle(InputStream stream) throws IOException {
+	static Catalog catalogFromBundle(InputStream stream) throws IOException {
 		try (InputStream zstd = new ZstdInputStream(stream);
 				InputStreamReader reader = new InputStreamReader(zstd, StandardCharsets.UTF_8)) {
 			JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
 			JsonArray keys = root.getAsJsonArray("keys");
-			JsonArray en = root.getAsJsonArray("en");
 			JsonObject locales = root.getAsJsonObject("locales");
-			if (keys == null || en == null || locales == null || keys.size() != en.size()) {
-				throw new IllegalArgumentException("Lang bundle does not carry matching keys and en arrays");
-			}
-			List<String> keyList = new ArrayList<>(keys.size());
-			List<String> englishValues = new ArrayList<>(keys.size());
-			for (int i = 0; i < keys.size(); i++) {
-				JsonElement key = keys.get(i);
-				JsonElement value = en.get(i);
-				if (key == null || !key.isJsonPrimitive()) {
-					throw new IllegalArgumentException("Lang bundle has a non-string key");
-				}
-				keyList.add(key.getAsString());
-				englishValues.add(value == null || value.isJsonNull() ? null : value.getAsString());
-			}
-
-			TreeSet<String> shipped = new TreeSet<>();
+			if (keys == null || locales == null) throw new IllegalArgumentException("Lang bundle is incomplete");
+			Map<String, String> english = bundledLanguage("en", keys, root.get("en"), Map.of());
 			Map<String, Map<String, String>> languages = new HashMap<>();
+			languages.put(FALLBACK_LANGUAGE, english);
 			for (Map.Entry<String, JsonElement> locale : locales.entrySet()) {
 				String code = locale.getKey().toLowerCase(Locale.ROOT);
-				JsonElement valuesElement = locale.getValue();
-				if (valuesElement == null || !valuesElement.isJsonArray()) {
-					throw new IllegalArgumentException("Lang bundle locale '" + code + "' is not an array");
-				}
-				JsonArray values = valuesElement.getAsJsonArray();
-				if (values.size() != keyList.size()) {
-					throw new IllegalArgumentException(
-							"Lang bundle locale '" + code + "' does not match the key count");
-				}
-				Map<String, String> entries = new HashMap<>();
-				for (int i = 0; i < keyList.size(); i++) {
-					JsonElement value = values.get(i);
-					if (value != null && !value.isJsonNull()) {
-						entries.put(keyList.get(i), value.getAsString());
-					} else {
-						String english = englishValues.get(i);
-						if (english != null) entries.put(keyList.get(i), english);
-					}
-				}
-				languages.put(code, Map.copyOf(entries));
-				shipped.add(code);
+				languages.put(code, bundledLanguage(code, keys, locale.getValue(), english));
 			}
-			Map<String, String> english = new HashMap<>();
-			for (int i = 0; i < keyList.size(); i++) {
-				if (englishValues.get(i) != null) english.put(keyList.get(i), englishValues.get(i));
-			}
-			if (!languages.containsKey(FALLBACK_LANGUAGE)) {
-				languages.put(FALLBACK_LANGUAGE, Map.copyOf(english));
-				shipped.add(FALLBACK_LANGUAGE);
-			}
-			return new Catalog(Set.copyOf(shipped), Map.copyOf(languages), null);
+			return new Catalog(Set.copyOf(languages.keySet()), code -> languages.getOrDefault(code, Map.of()));
 		}
 	}
 
-	/** Package-private test entry point: load the packed bundle from bytes. */
-	static Catalog catalogFromBundle(InputStream stream) throws IOException {
-		return decodeBundle(stream);
+	private static Map<String, String> bundledLanguage(
+			String code,
+			JsonArray keys,
+			JsonElement values,
+			Map<String, String> english) {
+		if (!(values instanceof JsonArray array) || array.size() != keys.size()) {
+			throw new IllegalArgumentException("Lang bundle locale '" + code + "' does not match the keys");
+		}
+		Map<String, String> entries = new HashMap<>(english);
+		for (int i = 0; i < keys.size(); i++) {
+			if (!array.get(i).isJsonNull()) entries.put(keys.get(i).getAsString(), array.get(i).getAsString());
+		}
+		return entries;
 	}
 
 	/**
@@ -315,15 +260,12 @@ public final class L10n {
 	/** One immutable language table and its fallback-chain cache; the static instance is the shipped catalog, tests build their own. */
 	static final class Catalog {
 		private final Set<String> shipped;
-		private final Map<String, Map<String, String>> fixedLanguages;
 		private final Function<String, Map<String, String>> loader;
 		private final Map<String, Map<String, String>> languages = new ConcurrentHashMap<>();
 		private final Map<String, List<String>> chains = new ConcurrentHashMap<>();
 
-		Catalog(Set<String> shipped, Map<String, Map<String, String>> fixedLanguages,
-				Function<String, Map<String, String>> loader) {
+		Catalog(Set<String> shipped, Function<String, Map<String, String>> loader) {
 			this.shipped = shipped;
-			this.fixedLanguages = fixedLanguages;
 			this.loader = loader;
 		}
 
@@ -332,7 +274,6 @@ public final class L10n {
 		}
 
 		Map<String, String> language(String code) {
-			if (fixedLanguages != null) return fixedLanguages.getOrDefault(code, Map.of());
 			return languages.computeIfAbsent(code, loader);
 		}
 

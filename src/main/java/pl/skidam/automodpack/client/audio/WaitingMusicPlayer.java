@@ -43,7 +43,7 @@ public final class WaitingMusicPlayer {
 	/** Opens the pack's route and plays what it advertises; a press while one is already starting does nothing. */
 	public void play(InstalledPacks.Pack pack) {
 		if (busy) return;
-		release();
+		stop();
 		busy = true;
 		fetching = true;
 		int started = ++generation;
@@ -92,17 +92,8 @@ public final class WaitingMusicPlayer {
 		}
 	}
 
-	/** The preview's stop: playback ends and stays a preview, so the remembered preference is untouched. */
+	/** Ends the audio and its route, also when the screen is left; it was a preview, so the remembered preference stays. */
 	public void stop() {
-		release();
-	}
-
-	/** Leaving the screen releases the route and the audio without touching the remembered preference. */
-	public void close() {
-		release();
-	}
-
-	private void release() {
 		generation++;
 		AudioManager.stopMusic();
 		WaitingMusic.endRun();

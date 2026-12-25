@@ -1,5 +1,6 @@
 package pl.skidam.automodpack.client.ui.widget;
 
+import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import java.util.List;
 
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -130,7 +131,7 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return index;
 	}
 
-	/** Scrolls the row into view; lists with hit-test pinned entries sync their rectangles through {@link #pinEntry}. */
+	/** Scrolls the row into view and pins it there, so it can be clicked before the next render. */
 	public final void revealRow(int index) {
 		T entry = this.children().get(index);
 		/*? if >=1.21.9 {*/
@@ -147,17 +148,24 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		for (int i = 0; i < entries.size(); i++) this.pinEntry(entries.get(i), i);
 	}
 
-	/** Pins a row's hit-test rectangle to its live position; only lists the tooling clicks into need this. */
-	protected void pinEntry(T entry, int index) {}
+	private void pinEntry(T entry, int index) {
+		if (entry instanceof Row<?> row) row.place(this.getRowLeft(), this.getRowTop(index), this.getRowWidth());
+	}
 
 	public final int rowCount() {
 		return this.children().size();
 	}
 
-	/** What tooling sees in one row: its text, whether it accepts clicks and, for checkbox rows, its checked state; null for a row that is part of the one above. */
-	public abstract RowView rowView(int index);
+	/** What tooling sees in one row; null for a row that is part of the one above. */
+	public final RowView rowView(int index) {
+		return ((Row<?>) this.children().get(index)).view();
+	}
 
+	/** A row's text, whether it accepts clicks and, for checkbox rows, its checked state. */
 	public record RowView(String text, boolean enabled, Boolean checked) {}
+
+	/** Where a row draws this frame, in absolute gui pixels, and where the pointer is. */
+	public record Slot(int x, int y, int width, int mouseX, int mouseY, boolean hovered, float delta) {}
 
 	public final int rowLeft() {
 		return this.getRowLeft();
@@ -234,25 +242,12 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return false;
 	}
 
-	/** Bounded card lists override this to true to draw one panel behind their rows instead of a full-width dark band and bevel bars. */
-	protected boolean panelBackdrop() {
-		return false;
-	}
-
 	private void drawListSurface(VersionedMatrices matrices, int x0, int y0, int x1, int y1) {
-		if (transparentBackdrop()) return;
-		if (panelBackdrop()) {
-			int pad = 8;
-			int px0 = Math.max(x0, this.getRowLeft() - pad);
-			int px1 = Math.min(x1, this.getRowLeft() + this.getRowWidth() + pad);
-			ListChrome.drawPanel(matrices, px0, y0 - 4, px1, y1 + 4, 0);
-		} else {
-			ListChrome.drawBackdrop(matrices, x0, y0, x1, y1);
-		}
+		if (!transparentBackdrop()) ListChrome.drawBackdrop(matrices, x0, y0, x1, y1);
 	}
 
 	private void drawListBorders(VersionedMatrices matrices, int x0, int y0, int x1, int y1) {
-		if (!transparentBackdrop() && !panelBackdrop()) ListChrome.drawSeparators(matrices, x0, y0, x1, y1);
+		if (!transparentBackdrop()) ListChrome.drawSeparators(matrices, x0, y0, x1, y1);
 	}
 
 	/*? if <1.21.4 {*/
@@ -323,23 +318,17 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		/*? if >=26.4 {*/
 		@Override
 		public void extractContent(GuiGraphicsExtractor guiGraphics, boolean hovered) {
-			VersionedMatrices matrices = new VersionedMatrices(guiGraphics);
-			this.drawEntryChrome(matrices, this.getX(), this.getY(), this.getWidth(), hovered);
-			this.versionedRender(matrices, this.getX(), this.getY(), this.getWidth(), guiGraphics.mouseX(), guiGraphics.mouseY(), hovered, guiGraphics.partialTicks());
+			this.draw(new VersionedMatrices(guiGraphics), new Slot(this.getX(), this.getY(), this.getWidth(), guiGraphics.mouseX(), guiGraphics.mouseY(), hovered, guiGraphics.partialTicks()));
 		}
 		/*?} elif >=26.1 {*/
 		/*@Override
 		public void extractContent(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, boolean hovered, float tickDelta) {
-			VersionedMatrices matrices = new VersionedMatrices(guiGraphics);
-			this.drawEntryChrome(matrices, this.getX(), this.getY(), this.getWidth(), hovered);
-			this.versionedRender(matrices, this.getX(), this.getY(), this.getWidth(), mouseX, mouseY, hovered, tickDelta);
+			this.draw(new VersionedMatrices(guiGraphics), new Slot(this.getX(), this.getY(), this.getWidth(), mouseX, mouseY, hovered, tickDelta));
 		}
 		*//*?} elif >= 1.21.9 {*/
 		/*@Override
 		public void renderContent(GuiGraphics guiGraphics, int mouseX, int mouseY, boolean hovered, float tickDelta) {
-			VersionedMatrices matrices = new VersionedMatrices(guiGraphics);
-			this.drawEntryChrome(matrices, this.getX(), this.getY(), this.getWidth(), hovered);
-			this.versionedRender(matrices, this.getX(), this.getY(), this.getWidth(), mouseX, mouseY, hovered, tickDelta);
+			this.draw(new VersionedMatrices(guiGraphics), new Slot(this.getX(), this.getY(), this.getWidth(), mouseX, mouseY, hovered, tickDelta));
 		}
 		*//*?} else {*/
 		/*@Override
@@ -350,8 +339,7 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		public void render(GuiGraphics guiGraphics, int index, int y, int x, int entryWidth, int entryHeight, int mouseX, int mouseY, boolean hovered, float tickDelta) {
 			VersionedMatrices versionedMatrices = new VersionedMatrices(guiGraphics);
 		/^?}^/
-			this.drawEntryChrome(versionedMatrices, x, y, entryWidth, hovered);
-			this.versionedRender(versionedMatrices, x, y, entryWidth, mouseX, mouseY, hovered, tickDelta);
+			this.draw(versionedMatrices, new Slot(x, y, entryWidth, mouseX, mouseY, hovered, tickDelta));
 		}
 		*//*?}*/
 
@@ -425,7 +413,17 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 			return List.of(rowNarratable);
 		}
 
-		public abstract Component getNarration();
+		/** What a screen reader says about the row. */
+		public Component getNarration() {
+			return VersionedText.literal(view().text());
+		}
+
+		protected abstract RowView view();
+
+		/** Puts the row and the controls it owns at this position; also used before the row's first render. */
+		protected void place(int x, int y, int width) {
+			setBounds(x, y, width, owner.rowHeight());
+		}
 
 		/** Whether the list holds this row as its selection; the one spelling of the predicate the chrome and the rows share. */
 		public final boolean isSelected() {
@@ -443,19 +441,23 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		}
 
 		/** Draws the shared row card under the row's own content; read-only lists stay completely quiet on hover. */
-		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
-			if (!owner.rowChrome() || !owner.interactiveRows()) return;
-			if (owner.menuRows()) {
-				if (hovered && lightsUp()) ListChrome.drawMenuHighlight(matrices, x, y, width, owner.rowHeight());
-				return;
-			}
-			int top = y + ListChrome.CARD_MARGIN;
-			int height = ListChrome.cardHeight(owner.rowHeight());
-			ListChrome.drawRow(matrices, x, top, width, height, ListChrome.Look.of(true, hovered, isSelected()));
-			if (isSelected() && !ticks()) ListChrome.drawSelectionFrame(matrices, x, top, width, height);
+		private void draw(VersionedMatrices matrices, Slot at) {
+			if (owner.rowChrome() && owner.interactiveRows()) drawChrome(matrices, at);
+			this.versionedRender(matrices, at);
 		}
 
-		/** Draws the row's content inside its raw rectangle [x, y, x + width, y + rowHeight]; absolute gui pixels. */
-		protected abstract void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta);
+		private void drawChrome(VersionedMatrices matrices, Slot at) {
+			if (owner.menuRows()) {
+				if (at.hovered() && lightsUp()) ListChrome.drawMenuHighlight(matrices, at.x(), at.y(), at.width(), owner.rowHeight());
+				return;
+			}
+			int top = at.y() + ListChrome.CARD_MARGIN;
+			int height = ListChrome.cardHeight(owner.rowHeight());
+			ListChrome.drawRow(matrices, at.x(), top, at.width(), height, ListChrome.Look.of(true, at.hovered(), isSelected()));
+			if (isSelected() && !ticks()) ListChrome.drawSelectionFrame(matrices, at.x(), top, at.width(), height);
+		}
+
+		/** Draws the row's content inside its raw rectangle. */
+		protected abstract void versionedRender(VersionedMatrices matrices, Slot at);
 	}
 }

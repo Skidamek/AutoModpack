@@ -14,7 +14,6 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** Picks, path by path, what stays; every change lands in the parent screen's set at once. */
 final class KeepListScreen extends WorkspaceScreen {
@@ -41,15 +40,13 @@ final class KeepListScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		ActionRow[] rail = {actionRow(
-				ActionAreaLayout.RowKind.FOOTER, backAction(),
-				secondaryAction(VersionedText.text("automodpack.repair.keepAll"), press -> {
-					notKept.removeAll(paths);
-					rebuild();
-				}), secondaryAction(VersionedText.text("automodpack.repair.keepNone"), press -> {
-					notKept.addAll(paths);
-					rebuild();
-				}))};
+		ActionRow[] rail = {row(backAction(), action("automodpack.repair.keepAll", () -> {
+			notKept.removeAll(paths);
+			rebuild();
+		}), action("automodpack.repair.keepNone", () -> {
+			notKept.addAll(paths);
+			rebuild();
+		}))};
 		List<RowListWidget.Row> rows = new ArrayList<>(paths.size());
 		for (String path : paths) {
 			boolean kept = !notKept.contains(path);

@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
+import java.util.List;
 import java.util.Locale;
 
 import net.minecraft.network.chat.MutableComponent;
@@ -36,6 +37,11 @@ public final class UiFormat {
 		return VersionedText.text(pluralKey(count, keyBase), args);
 	}
 
+	/** Adds "3 mods" to {@code parts}, unless there are none. */
+	public static void addCount(List<String> parts, int count, String keyBase) {
+		if (count > 0) parts.add(plural(count, keyBase).getString());
+	}
+
 	/** The key for {@code count}, for a sentence that does not say the number itself. */
 	public static String pluralKey(long count, String keyBase) {
 		String key = keyBase + "." + PluralCategory.select(VersionedText.languageCode(), count).keySuffix();
@@ -48,6 +54,10 @@ public final class UiFormat {
 
 	public static String formatTime(Instant instant) {
 		return TIME.format(instant);
+	}
+
+	public static String formatDayTime(Instant instant) {
+		return formatDay(instant) + " " + formatTime(instant);
 	}
 
 	/** Today, yesterday, or the date the way the game's language writes it. */

@@ -6,7 +6,6 @@ import net.minecraft.client.gui.Font;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
 /** A run of text that acts as a button: it turns white under the pointer or focus. Only one that opens a web page is underlined. */
@@ -25,8 +24,8 @@ public final class TextLink extends VersionedControl {
 
 	@Override
 	protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		VersionedScreen.drawTextWithShadow(
-				matrices, font, opensPage ? getMessage().copy().withStyle(ChatFormatting.UNDERLINE) : getMessage(),
-				controlX(), controlY() + 1, isControlHighlighted(mouseX, mouseY) ? TextColors.WHITE : color);
+		matrices.text(
+				opensPage ? getMessage().copy().withStyle(ChatFormatting.UNDERLINE) : getMessage(), controlX(),
+				controlY() + 1, isControlHighlighted(mouseX, mouseY) ? TextColors.WHITE : color);
 	}
 }

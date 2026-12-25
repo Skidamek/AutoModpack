@@ -3,15 +3,12 @@ package pl.skidam.automodpack.client.ui.widget;
 import java.util.List;
 import java.util.Objects;
 
-import org.jetbrains.annotations.NotNull;
-
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
 /** Nested list of unverified jar paths with their sizes for the unverified confirm screen. */
@@ -42,11 +39,6 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 		return true;
 	}
 
-	@Override
-	public RowView rowView(int index) {
-		return new RowView(this.children().get(index).file.path(), false, null);
-	}
-
 	public final class Entry extends Row<Entry> {
 		private final UnverifiedFile file;
 
@@ -55,31 +47,21 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 		}
 
 		@Override
-		public @NotNull Component getNarration() {
-			return VersionedText.literal(file.path());
+		protected RowView view() {
+			return new RowView(file.path(), false, null);
 		}
 
 		@Override
-		protected void versionedRender(
-				VersionedMatrices matrices,
-				int x,
-				int y,
-				int width,
-				int mouseX,
-				int mouseY,
-				boolean hovered,
-				float tickDelta) {
+		protected void versionedRender(VersionedMatrices matrices, Slot at) {
 			String sizeText = file.size() > 0 ? UiFormat.formatSize(file.size()) : "";
 			int sizeWidth = sizeText.isEmpty() ? 0 : minecraft.font.width(sizeText);
-			String label = VersionedScreen
-					.truncateToWidth(minecraft.font, file.path(), Math.max(1, width - sizeWidth - 12));
-			int textY = y + Math.max(0, (ROW_HEIGHT - minecraft.font.lineHeight) / 2);
-			VersionedScreen.drawTextWithShadow(
-					matrices, minecraft.font, VersionedText.literal(label), x + 4, textY, TextColors.WHITE);
+			String label = UiText
+					.truncateToWidth(minecraft.font, file.path(), Math.max(1, at.width() - sizeWidth - 12));
+			int textY = at.y() + Math.max(0, (ROW_HEIGHT - minecraft.font.lineHeight) / 2);
+			matrices.text(VersionedText.literal(label), at.x() + 4, textY);
 			if (!sizeText.isEmpty()) {
-				VersionedScreen.drawTextWithShadow(
-						matrices, minecraft.font, VersionedText.literal(sizeText), x + width - sizeWidth - 4, textY,
-						TextColors.GRAY);
+				matrices.text(
+						VersionedText.literal(sizeText), at.x() + at.width() - sizeWidth - 4, textY, TextColors.GRAY);
 			}
 		}
 

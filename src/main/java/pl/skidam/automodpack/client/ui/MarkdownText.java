@@ -8,6 +8,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.text.Markdown;
 
@@ -39,6 +40,14 @@ public final class MarkdownText {
 	private record Piece(String text, Style style) {
 		int width(Font font) {
 			return font.width(component());
+		}
+
+		Piece cut(int from, int to) {
+			return new Piece(text.substring(from, to), style);
+		}
+
+		int longestFit(Font font, int maxWidth) {
+			return UiText.longestFit(text.length(), end -> cut(0, end).width(font) <= maxWidth);
 		}
 
 		MutableComponent component() {
@@ -94,9 +103,9 @@ public final class MarkdownText {
 					append(rest, true);
 					return;
 				}
-				int fit = Math.max(1, fitPrefix(font, rest, width - lineWidth));
-				append(new Piece(rest.text().substring(0, fit), rest.style()), true);
-				rest = fit < rest.text().length() ? new Piece(rest.text().substring(fit), rest.style()) : null;
+				int fit = Math.max(1, rest.longestFit(font, width - lineWidth));
+				append(rest.cut(0, fit), true);
+				rest = fit < rest.text().length() ? rest.cut(fit, rest.text().length()) : null;
 				if (rest != null) breakLine();
 			}
 		}
@@ -154,17 +163,6 @@ public final class MarkdownText {
 	private static int spacesFor(Font font, int pixels) {
 		int space = Math.max(1, font.width(" "));
 		return (pixels + space - 1) / space;
-	}
-
-	private static int fitPrefix(Font font, Piece piece, int maxWidth) {
-		int lo = 0;
-		int hi = piece.text().length();
-		while (lo < hi) {
-			int mid = (lo + hi + 1) / 2;
-			if (new Piece(piece.text().substring(0, mid), piece.style()).width(font) <= maxWidth) lo = mid;
-			else hi = mid - 1;
-		}
-		return lo;
 	}
 
 	private static MutableComponent toComponent(List<Piece> line) {

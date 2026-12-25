@@ -8,11 +8,10 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** The wait while a visited pack unloads; it closes by itself, and hiding it leaves the unload running. */
 public class LeavingScreen extends VersionedScreen {
@@ -32,23 +31,20 @@ public class LeavingScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
-		lines = wrapParagraph(
-				this.font, VersionedText.text("automodpack.visit.leaving.description").getString(), dialogWidth(),
+		lines = UiText.wrapParagraph(
+				this.font, VersionedText.str("automodpack.visit.leaving.description"), dialogWidth(),
 				ChatFormatting.GRAY);
-		ActionRow footer = actionRow(
-				ActionAreaLayout.RowKind.FOOTER,
-				secondaryAction(VersionedText.text("automodpack.visit.leaving.hide"), press -> onClose()));
+		ActionRow footer = row(action("automodpack.visit.leaving.hide", this::onClose));
 		dialog = layoutDialog(LINE_HEIGHT, lines.size() * LINE_HEIGHT + BAR_GAP + ProgressBar.HEIGHT, 0, footer);
 		addActionAreaAt(dialog.actionsTop(), footer);
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, this.title.getString(), dialogWidth()))
+		matrices.centeredText(
+				VersionedText.literal(UiText.truncateToWidth(this.font, this.title.getString(), dialogWidth()))
 						.withStyle(ChatFormatting.BOLD),
-				this.width / 2, dialog.titleTop(), TextColors.WHITE);
+				this.width / 2, dialog.titleTop());
 		int bottom = drawCenteredLines(matrices, lines, dialog.bodyTop());
 		ProgressBar.drawMoving(matrices, this.width / 2, bottom + BAR_GAP);
 	}

@@ -45,24 +45,13 @@ public final class VersionedIconButton extends VersionedControl {
 		} else {
 			ListChrome.drawControl(matrices, controlX(), controlY(), this.width, this.height, ListChrome.Look.DISABLED);
 		}
-		VersionedScreen.drawTexture(
-				texture(), matrices, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
+		int iconLeft = controlX() + (this.width - spriteWidth) / 2;
+		int iconTop = controlY() + (this.height - spriteWidth) / 2;
+		matrices.blit(spriteTexture(sprite), iconLeft, iconTop, spriteWidth, spriteWidth);
 	}
 
 	/** Icons come from the mod's own assets, never a sprite a server pack could replace. */
 	public static Identifier spriteTexture(String sprite) {
 		return Common.id("textures/gui/sprites/" + sprite + ".png");
-	}
-
-	private Identifier texture() {
-		return spriteTexture(sprite);
-	}
-
-	private int iconLeft() {
-		return controlX() + (this.width - spriteWidth) / 2;
-	}
-
-	private int iconTop() {
-		return controlY() + (this.height - spriteWidth) / 2;
 	}
 }

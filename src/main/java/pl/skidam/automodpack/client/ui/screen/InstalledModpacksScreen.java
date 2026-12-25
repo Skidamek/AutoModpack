@@ -10,14 +10,8 @@ import net.minecraft.network.chat.MutableComponent;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.client.InstalledPacks;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
-import pl.skidam.automodpack_core.screen.FailureCategory;
-import pl.skidam.automodpack_core.screen.FailureDestination;
-import pl.skidam.automodpack_core.screen.FailureRequest;
-import pl.skidam.automodpack_core.screen.ScreenManager;
 
 /** Lists locally installed packs; lifecycle actions live behind the details screen. */
 public final class InstalledModpacksScreen extends WorkspaceScreen {
@@ -35,26 +29,24 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		if (loading && !taskBusy()) task(controller.workspace()::installed, this::loaded, this::fail);
+		if (loading && !taskBusy()) {
+			task(controller.workspace()::installed, this::loaded, InstalledModpackController::storageFailure);
+		}
 		if (controller.workspace().discoveryFailure() != null && !discoveryFailureShown) {
 			discoveryFailureShown = true;
-			ScreenManager.failure(
-					FailureRequest.of(
-							controller.workspace().discoveryFailure(), "automodpack.error.storage",
-							FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
+			InstalledModpackController.storageFailure(controller.workspace().discoveryFailure());
 		}
-		ActionRow footer = actionRow(
-				ActionAreaLayout.RowKind.FOOTER, backAction(),
-				optionalAction(
-						VersionedText.text("automodpack.management.timelineAndStorage"),
-						press -> controller.openStateHistory(this, this::reloadEntries)),
-				optionalAction(
-						VersionedText.text("automodpack.clientSettings.title"),
-						press -> ScreenImpl.setScreen(new ClientSettingsScreen(this, controller))));
+		ActionRow footer = row(
+				backAction(),
+				action(
+						"automodpack.management.timelineAndStorage",
+						() -> ScreenImpl.setScreen(new StateHistoryScreen(this, controller, this::reloadEntries))),
+				action(
+						"automodpack.clientSettings.title",
+						() -> ScreenImpl.setScreen(new ClientSettingsScreen(this, controller))));
 		List<RowListWidget.Row> rows = rows();
-		ActionRow[] rail = {footer};
-		buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 8, rows, index -> open(entries.get(index)), activeIndex);
-		rail(rail);
+		buildList(ROW_HEIGHT, PAGE_TOP, railTop(footer) - 8, rows, index -> open(entries.get(index)), activeIndex);
+		rail(footer);
 	}
 
 	/** One row per installed pack; the active one carries its badge and accent and starts selected. */
@@ -63,46 +55,24 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 		List<RowListWidget.Row> rows = new ArrayList<>(entries.size());
 		for (int index = 0; index < entries.size(); index++) {
 			InstalledPacks.Pack entry = entries.get(index);
-			boolean active = entry.active();
-			ChatFormatting tint = ChatFormatting.WHITE;
-			MutableComponent badge;
-			int accent;
-			if (active) {
-				activeIndex = index;
-				boolean detached = entry.detached();
-				tint = detached ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
-				accent = detached ? ListChrome.ACCENT_ATTENTION : ListChrome.ACCENT_ACTIVE;
-				badge = VersionedText
-						.text(detached ? "automodpack.packManager.badgeSyncOff" : "automodpack.packManager.badgeActive")
-						.withStyle(tint);
-			} else if (entry.pending()) {
-				tint = ChatFormatting.YELLOW;
-				accent = ListChrome.ACCENT_PENDING;
-				badge = VersionedText.text("automodpack.packManager.badgePending").withStyle(tint);
-			} else {
-				accent = ListChrome.ACCENT_INACTIVE;
-				badge = VersionedText.text("automodpack.packManager.badgeInactive").withStyle(ChatFormatting.GRAY);
-			}
-			if (entry.trusted()) {
-				badge.append(
-						VersionedText.literal(" · " + VersionedText.str("automodpack.packManager.badgeTrusted"))
-								.withStyle(ChatFormatting.YELLOW));
-			}
+			if (entry.active()) activeIndex = index;
+			PackStatus status = PackStatus.of(entry, entry.trusted());
 			MutableComponent name = VersionedText.literal(entry.name())
-					.withStyle(active ? ChatFormatting.BOLD : ChatFormatting.WHITE)
-					.withStyle(tint);
+					.withStyle(entry.active() ? ChatFormatting.BOLD : ChatFormatting.WHITE)
+					.withStyle(status.nameColor());
 			rows.add(
 					new RowListWidget.Row(
-							List.of(name, VersionedText.literal(sourceSubtitle(entry)).withStyle(ChatFormatting.GRAY)),
-							null, null, badge, accent));
+							List.of(
+									name,
+									VersionedText.literal(sourceSubtitle(entry, status))
+											.withStyle(ChatFormatting.GRAY)),
+							null, null, status.badge(), status.accent()));
 		}
 		return rows;
 	}
 
-	private static String sourceSubtitle(InstalledPacks.Pack entry) {
-		if (entry.connectionAvailable() && entry.connectionOrigin() != null && !entry.connectionOrigin().isBlank()) {
-			return PackConfirmCopy.displayOrigin(entry.connectionOrigin());
-		}
+	private static String sourceSubtitle(InstalledPacks.Pack entry, PackStatus status) {
+		if (!status.origin().isEmpty()) return InstalledPacks.displayOrigin(status.origin());
 		return VersionedText.str(
 				entry.connectionAvailable() ? "automodpack.packManager.sourceServer"
 						: "automodpack.packManager.sourceLocal");
@@ -125,30 +95,19 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 		rebuild();
 	}
 
-	private void fail(Throwable exception) {
-		ScreenManager.failure(
-				FailureRequest.of(
-						exception, "automodpack.error.storage", FailureCategory.STORAGE,
-						FailureDestination.CURRENT_SCREEN, null));
-	}
-
 	private void open(InstalledPacks.Pack entry) {
 		if (taskBusy()) return;
 		task(
 				() -> controller.workspace().packFacts(entry),
-				facts -> ScreenImpl.setScreen(new ModpackSettingsScreen(this, controller, entry, facts)), this::fail);
+				facts -> ScreenImpl.setScreen(new ModpackSettingsScreen(this, controller, entry, facts)),
+				InstalledModpackController::storageFailure);
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		String description;
-		if (loading) {
-			description = "automodpack.packManager.loading";
-		} else if (entries.isEmpty()) {
-			description = "automodpack.packManager.empty";
-		} else {
-			description = "automodpack.packManager.description";
-		}
-		drawPageHeader(matrices, this.title, VersionedText.text(description), 0, mouseX, mouseY);
+		String description = entries.isEmpty() ? "empty" : "description";
+		if (loading) description = "loading";
+		drawPageHeader(
+				matrices, this.title, VersionedText.text("automodpack.packManager." + description), 0, mouseX, mouseY);
 	}
 }

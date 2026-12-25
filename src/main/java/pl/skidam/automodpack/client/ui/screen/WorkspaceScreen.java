@@ -23,7 +23,6 @@ import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack.client.ui.widget.TextScrollWidget;
 import pl.skidam.automodpack.client.ui.widget.TimelineList;
 import pl.skidam.automodpack.client.ui.widget.UniformList;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /**
  * The page frame the pack manager's list screens share: the header band, one pick list that fills the gap
@@ -32,8 +31,6 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
  */
 abstract class WorkspaceScreen extends VersionedScreen {
 	private static final int RAIL_BOTTOM = 28;
-	/** Half of the smallest supported page (480 wide), so the tooltip never covers it. */
-	private static final int TOOLTIP_WIDTH = 240;
 
 	private final Screen parent;
 	private final Runnable closed;
@@ -179,22 +176,22 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		matrices.fill(left, totalTop, left + width, totalTop + 1, DIVIDER);
 	}
 
-	/** The band behind a list and its details, and the line between them. */
-	protected final void drawSplitFrame(VersionedMatrices matrices, int top, int bottom, int linesBottom) {
+	/** The dark band vanilla draws behind a list, for a page that puts more on it. */
+	protected final void drawBand(VersionedMatrices matrices, int top, int bottom) {
 		ListChrome.drawBackdrop(matrices, 0, top, this.width, bottom);
 		ListChrome.drawSeparators(matrices, 0, top, this.width, bottom);
+	}
+
+	/** The band behind a list and its details, and the line between them. */
+	protected final void drawSplitFrame(VersionedMatrices matrices, int top, int bottom, int linesBottom) {
+		drawBand(matrices, top, bottom);
 		int line = splitLeft() + timelineWidth() + SPLIT_GAP * 2 / 3;
 		matrices.fill(line, PAGE_TOP + DETAILS_TOP, line + 1, linesBottom - DETAILS_TOP, DIVIDER);
 	}
 
 	/** The bold title of a details column, cut to {@code width}. */
 	protected final void drawDetailsTitle(VersionedMatrices matrices, String text, int left, int top, int width) {
-		MutableComponent title = bold(VersionedText.literal(text));
-		if (this.font.width(title) > width) {
-			// Bold letters are a pixel wider each, so the cut leaves room for them.
-			title = bold(VersionedText.literal(truncateToWidth(this.font, text, Math.max(1, width * 5 / 6))));
-		}
-		drawTextWithShadow(matrices, this.font, title, left, top, TextColors.WHITE);
+		matrices.text(boldToWidth(this.font, text, width), left, top);
 	}
 
 	/** The details' title, date and totals; a screen with a timeline draws them with its header. */
@@ -204,14 +201,18 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		int width = detailsWidth();
 		int top = PAGE_TOP + DETAILS_TOP;
 		drawDetailsTitle(matrices, shownDetails.title().getString(), left, top, width);
-		drawTextWithShadow(matrices, this.font, shownDetails.when(), left, top + DETAILS_WHEN, TextColors.LIGHT_GRAY);
-		drawTextWithShadow(
-				matrices, this.font, shownDetails.total(), left, detailsBottom - DETAILS_TOTAL + 8, TextColors.WHITE);
+		matrices.text(shownDetails.when(), left, top + DETAILS_WHEN, TextColors.LIGHT_GRAY);
+		matrices.text(shownDetails.total(), left, detailsBottom - DETAILS_TOTAL + 8);
+	}
+
+	/** Says why the page has no rows. */
+	protected final void drawEmpty(VersionedMatrices matrices, String key) {
+		matrices.centeredText(VersionedText.text(key).withStyle(ChatFormatting.GRAY), this.width / 2, PAGE_TOP + 24);
 	}
 
 	/** The line under a details title: when it was, then its badge. */
 	protected static MutableComponent when(Instant at, Component badge) {
-		MutableComponent line = VersionedText.literal(UiFormat.formatDay(at) + " " + UiFormat.formatTime(at));
+		MutableComponent line = VersionedText.literal(UiFormat.formatDayTime(at));
 		return badge == null ? line : line.append(VersionedText.literal("   ")).append(badge);
 	}
 
@@ -221,7 +222,7 @@ abstract class WorkspaceScreen extends VersionedScreen {
 	}
 
 	protected final ActionDefinition seeChangesAction(Runnable open) {
-		return optionalAction(VersionedText.text("automodpack.history.seeChanges"), press -> open.run());
+		return action("automodpack.history.seeChanges", open);
 	}
 
 	/** Adds the page's list with the scroll of the one it replaces. */
@@ -235,16 +236,7 @@ abstract class WorkspaceScreen extends VersionedScreen {
 
 	/** One centered line saying how an action went; one too long for the page keeps its full text in a tooltip. */
 	protected final void drawOutcome(VersionedMatrices matrices, Component outcome, int y, int mouseX, int mouseY) {
-		String full = outcome.getString();
-		String line = truncateToWidth(this.font, full, pageWidth());
-		drawCenteredTextWithShadow(
-				matrices, this.font, VersionedText.literal(line).withStyle(outcome.getStyle()), this.width / 2, y,
-				TextColors.WHITE);
-		if (!line.equals(full) && mouseY >= y && mouseY < y + LINE_HEIGHT) {
-			showComponentTooltip(
-					VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, TOOLTIP_WIDTH))), mouseX,
-					mouseY);
-		}
+		drawCenteredCut(matrices, outcome, y, mouseX, mouseY);
 	}
 
 	/** The page header, whose description gives way to the running action or to how the last one went. */
@@ -275,12 +267,12 @@ abstract class WorkspaceScreen extends VersionedScreen {
 
 	/** The Back button that leads every page's footer row. */
 	protected final ActionDefinition backAction() {
-		return secondaryAction(VersionedText.text("automodpack.back"), press -> back());
+		return action("automodpack.back", this::back);
 	}
 
 	/** A footer row holding only Back, for pages with no other actions. */
 	protected final ActionRow backRow() {
-		return actionRow(ActionAreaLayout.RowKind.FOOTER, backAction());
+		return row(backAction());
 	}
 
 	/** Runs the close callback at most once, then returns to the parent screen. */

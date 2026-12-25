@@ -1,7 +1,5 @@
 package pl.skidam.automodpack.client.ui.screen;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 
 import net.minecraft.ChatFormatting;
@@ -11,9 +9,7 @@ import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.ChangeSummary;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.host.HostCommands.Notice;
 import pl.skidam.automodpack_core.host.ServerScreenJsons;
@@ -26,9 +22,8 @@ import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** Confirms the next version of the server's pack, or going back to an older one, on what the server says it changes. */
-final class ServerPublishScreen extends VersionedScreen {
+final class ServerPublishScreen extends DialogScreen {
 	private final ServerScreen server;
-	private final Screen back;
 	/** The version to go back to, or 0 for a new one. */
 	private final long seq;
 	private boolean asked;
@@ -36,14 +31,12 @@ final class ServerPublishScreen extends VersionedScreen {
 	private MutableComponent failure;
 	private String notes = "";
 	private Notice notice = Notice.ONLINE;
-	private int titleTop;
 	private int stackTop;
 
 	ServerPublishScreen(ServerScreen server, Screen back, long seq, String when) {
-		super(seq == 0 ? VersionedText.text("automodpack.server.publish")
+		super(back, seq == 0 ? VersionedText.text("automodpack.server.publish")
 				: VersionedText.text("automodpack.server.revertTitle", when));
 		this.server = server;
-		this.back = back;
 		this.seq = seq;
 	}
 
@@ -63,26 +56,18 @@ final class ServerPublishScreen extends VersionedScreen {
 		MutableComponent review = VersionedText.text("automodpack.browser.reviewFiles");
 		MutableComponent players = VersionedText
 				.text("automodpack.server.notice." + notice.name().toLowerCase(Locale.ROOT));
-		ActionRow[] rows = {
-				actionRow(ActionAreaLayout.RowKind.AUXILIARY, optionalAction(players, press -> nextNotice())),
-				actionRow(
-						ActionAreaLayout.RowKind.FOOTER,
-						secondaryAction(VersionedText.text("automodpack.cancel"), press -> onClose()),
-						preview == null ? disabledAction(review) : optionalAction(review, press -> openFiles()),
-						ready ? primaryAction(confirm, press -> confirm()) : disabledAction(confirm))};
-		List<MutableComponent> body = body();
-		Dialog dialog = layoutDialog(
-				LINE_HEIGHT, body.size() * LINE_HEIGHT, LINE_HEIGHT + ActionAreaLayout.BUTTON_HEIGHT, rows);
-		titleTop = dialog.titleTop();
-		stackTop = dialog.stackTop();
-		addDialogBody(dialog, body);
-		int rail = Math.min(ActionAreaLayout.RAIL, dialogWidth());
-		EditBox field = fieldWidget(
-				(this.width - rail) / 2, stackTop + LINE_HEIGHT, rail, VersionedText.text("automodpack.server.notes"),
-				null, ServerScreenJsons.MAX_NOTES);
-		field.setValue(notes);
-		field.setResponder(value -> notes = value);
-		addActionAreaAt(dialog.actionsTop(), rows);
+		ActionRow[] rows = {row(action(players, this::nextNotice)),
+				row(
+						action("automodpack.cancel", this::onClose),
+						preview == null ? disabled(review) : action(review, this::openFiles),
+						ready ? action(confirm, this::confirm) : disabled(confirm))};
+		addWords();
+		show(LINE_HEIGHT + ActionAreaLayout.BUTTON_HEIGHT, top -> {
+			stackTop = top;
+			EditBox field = dialogField(top + LINE_HEIGHT, "automodpack.server.notes", ServerScreenJsons.MAX_NOTES);
+			field.setValue(notes);
+			field.setResponder(value -> notes = value);
+		}, rows);
 	}
 
 	private void previewed(Reply reply) {
@@ -92,36 +77,23 @@ final class ServerPublishScreen extends VersionedScreen {
 		if (ScreenImpl.currentScreen() == this) rebuild();
 	}
 
-	private List<MutableComponent> body() {
-		if (failure != null) {
-			return wrapParagraph(this.font, failure.getString(), dialogWidth(), ChatFormatting.RED);
+	private void addWords() {
+		if (failure != null || preview == null) {
+			if (failure != null) paragraph(failure, ChatFormatting.RED);
+			fillTo(1);
+			return;
 		}
-		// The empty line is where the busy status draws itself.
-		if (preview == null) return List.of(blankLine());
-		List<MutableComponent> lines = new ArrayList<>();
-		lines.add(ChangeSummary.diffLine(this.font, dialogWidth(), preview.added, preview.modified, preview.removed));
-		if (preview.refusal != null) {
-			lines.add(blankLine());
-			lines.addAll(wrapParagraph(this.font, preview.refusal, dialogWidth(), ChatFormatting.RED));
-		}
+		line(ChangeSummary.diffLine(this.font, dialogWidth(), preview.added, preview.modified, preview.removed));
+		if (preview.refusal != null) paragraph(VersionedText.literal(preview.refusal), ChatFormatting.RED);
 		for (Problem problem : preview.problems) {
-			lines.add(blankLine());
-			lines.addAll(
-					wrapParagraph(
-							this.font, problem.headline, dialogWidth(),
-							problem.byDefault ? ChatFormatting.RED : ChatFormatting.YELLOW));
-			for (String line : problem.lines) {
-				lines.addAll(wrapParagraph(this.font, line, dialogWidth(), ChatFormatting.WHITE));
-			}
+			paragraph(
+					VersionedText.literal(problem.headline),
+					problem.byDefault ? ChatFormatting.RED : ChatFormatting.YELLOW);
+			for (String line : problem.lines) say(VersionedText.literal(line), ChatFormatting.WHITE);
 		}
 		if (preview.notesFromFile) {
-			lines.add(blankLine());
-			lines.addAll(
-					wrapParagraph(
-							this.font, VersionedText.str("automodpack.server.notesFromFile"), dialogWidth(),
-							ChatFormatting.GRAY));
+			paragraph(VersionedText.text("automodpack.server.notesFromFile"), ChatFormatting.GRAY);
 		}
-		return lines;
 	}
 
 	private void nextNotice() {
@@ -148,7 +120,7 @@ final class ServerPublishScreen extends VersionedScreen {
 		ScreenImpl.setScreen(
 				new ChangeBrowserScreen(
 						this, this.title, filesDescription("automodpack.server.publishFiles", preview.hiddenChanges),
-						preview.changes, preview.groupNames, null, "", 0, "").withoutLocalLookups());
+						preview.changes, preview.groupNames).withoutLocalLookups());
 	}
 
 	/** The usual description, or how many files of a very large list the server left out. */
@@ -157,24 +129,10 @@ final class ServerPublishScreen extends VersionedScreen {
 	}
 
 	@Override
-	public void tick() {
-		super.tick();
-		tickBusy(null);
-	}
-
-	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(
-				matrices, this.font, this.title.copy().withStyle(ChatFormatting.BOLD), this.width / 2, titleTop,
-				TextColors.WHITE);
-		drawBusyStatus(matrices, titleTop + 2 * LINE_HEIGHT);
-		drawCenteredTextWithShadow(
-				matrices, this.font, VersionedText.text("automodpack.server.notes").withStyle(ChatFormatting.GRAY),
-				this.width / 2, stackTop, TextColors.WHITE);
-	}
-
-	@Override
-	public void onClose() {
-		ScreenImpl.setScreen(back);
+		super.versionedRender(matrices, mouseX, mouseY, delta);
+		matrices.centeredText(
+				VersionedText.text("automodpack.server.notes").withStyle(ChatFormatting.GRAY), this.width / 2,
+				stackTop);
 	}
 }

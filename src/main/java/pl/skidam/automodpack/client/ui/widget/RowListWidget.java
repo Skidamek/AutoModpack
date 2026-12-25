@@ -4,13 +4,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 
-import org.jetbrains.annotations.NotNull;
-
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -81,75 +80,48 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 			this.row = Objects.requireNonNull(row, "row");
 		}
 
-		private Row row() {
-			return row;
-		}
-
 		@Override
 		protected boolean lightsUp() {
-			return pickable(RowListWidget.this.children().indexOf(this));
-		}
-
-		/** Pins the row's hit-test rectangle to its live position, so tooling can click a row that has not rendered yet. */
-		private void layoutEntry(int x, int y, int width) {
-			setBounds(x, y, width, rowHeight());
+			return pickable(index());
 		}
 
 		@Override
-		public @NotNull Component getNarration() {
-			return VersionedText.literal(row.text());
-		}
-
-		@Override
-		protected void versionedRender(
-				VersionedMatrices matrices,
-				int x,
-				int y,
-				int width,
-				int mouseX,
-				int mouseY,
-				boolean hovered,
-				float tickDelta) {
+		protected void versionedRender(VersionedMatrices matrices, Slot at) {
 			boolean checkboxRow = row.state() != null;
 			if (row.accentColor() != 0) {
-				int top = y + ListChrome.CARD_MARGIN;
-				matrices.fill(x, top, x + 2, top + ListChrome.cardHeight(rowHeight()), row.accentColor());
+				int top = at.y() + ListChrome.CARD_MARGIN;
+				matrices.fill(at.x(), top, at.x() + 2, top + ListChrome.cardHeight(rowHeight()), row.accentColor());
 			}
 			int badgeWidth = row.badge() == null ? 0 : minecraft.font.width(row.badge()) + 10;
-			int leftPad;
-			if (checkboxRow) {
-				leftPad = CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING + 4;
-			} else {
-				leftPad = TEXT_MARGIN + (row.accentColor() != 0 ? 4 : 2);
-			}
-			int lineWidth = Math.max(1, width - leftPad - TEXT_MARGIN - badgeWidth);
+			int leftPad = TEXT_MARGIN + (row.accentColor() != 0 ? 4 : 2);
+			if (checkboxRow) leftPad = CHECKBOX_RESERVE + 4;
+			int lineWidth = Math.max(1, at.width() - leftPad - TEXT_MARGIN - badgeWidth);
 			int lines = row.lines().size();
-			int textY = y + Math.max(0, (rowHeight() - lines * LINE_STEP) / 2) + 1;
+			int textY = at.y() + Math.max(0, (rowHeight() - lines * LINE_STEP) / 2) + 1;
 			if (checkboxRow) {
 				CheckboxWidget.drawBox(
-						matrices, x + 4, y + Math.max(0, (rowHeight() - CheckboxWidget.BOX_SIZE) / 2), row.state());
+						matrices, at.x() + 4, at.y() + Math.max(0, (rowHeight() - CheckboxWidget.BOX_SIZE) / 2),
+						row.state());
 			}
 			for (MutableComponent line : row.lines()) {
-				MutableComponent drawn = line;
-				if (minecraft.font.width(line) > lineWidth) {
-					drawn = VersionedText.literal(
-							showsPaths
-									? VersionedScreen.truncateStartToWidth(minecraft.font, line.getString(), lineWidth)
-									: VersionedScreen.truncateToWidth(minecraft.font, line.getString(), lineWidth))
+				MutableComponent drawn = UiText.cut(minecraft.font, line, lineWidth);
+				if (showsPaths && minecraft.font.width(line) > lineWidth) {
+					drawn = VersionedText
+							.literal(UiText.truncateStartToWidth(minecraft.font, line.getString(), lineWidth))
 							.withStyle(line.getStyle());
-					if (showsPaths && hovered) VersionedScreen.showComponentTooltip(line, mouseX, mouseY);
+					if (at.hovered()) VersionedScreen.showComponentTooltip(line, at.mouseX(), at.mouseY());
 				}
-				VersionedScreen
-						.drawTextWithShadow(matrices, minecraft.font, drawn, x + leftPad, textY, TextColors.WHITE);
+				matrices.text(drawn, at.x() + leftPad, textY);
 				textY += LINE_STEP;
 			}
 			if (row.badge() != null) {
-				int badgeX = x + width - TEXT_MARGIN - minecraft.font.width(row.badge());
-				int badgeY = y + Math.max(0, (rowHeight() - minecraft.font.lineHeight) / 2);
-				VersionedScreen.drawTextWithShadow(
-						matrices, minecraft.font, row.badge().copy(), badgeX, badgeY, TextColors.GRAY);
+				int badgeX = at.x() + at.width() - TEXT_MARGIN - minecraft.font.width(row.badge());
+				int badgeY = at.y() + Math.max(0, (rowHeight() - minecraft.font.lineHeight) / 2);
+				matrices.text(row.badge().copy(), badgeX, badgeY, TextColors.GRAY);
 			}
-			if (hovered && row.tooltip() != null) VersionedScreen.showComponentTooltip(row.tooltip(), mouseX, mouseY);
+			if (at.hovered() && row.tooltip() != null) {
+				VersionedScreen.showComponentTooltip(row.tooltip(), at.mouseX(), at.mouseY());
+			}
 		}
 
 		@Override
@@ -159,25 +131,19 @@ public class RowListWidget extends UniformList<RowListWidget.RowEntry> {
 
 		@Override
 		protected boolean onRowClicked(boolean primaryButton) {
-			activate(this);
+			RowListWidget.this.setSelected(this);
+			rowPicked.accept(index());
 			return true;
 		}
-	}
 
-	private void activate(RowEntry entry) {
-		this.setSelected(entry);
-		rowPicked.accept(this.children().indexOf(entry));
-	}
+		private int index() {
+			return RowListWidget.this.children().indexOf(this);
+		}
 
-	@Override
-	public RowView rowView(int index) {
-		Row row = this.children().get(index).row();
-		return new RowView(
-				row.text(), pickable(index), row.state() == null ? null : row.state() == CheckboxWidget.State.CHECKED);
-	}
-
-	@Override
-	protected void pinEntry(RowEntry entry, int index) {
-		entry.layoutEntry(getRowLeft(), getRowTop(index), getRowWidth());
+		@Override
+		protected RowView view() {
+			Boolean checked = row.state() == null ? null : row.state() == CheckboxWidget.State.CHECKED;
+			return new RowView(row.text(), pickable(index()), checked);
+		}
 	}
 }

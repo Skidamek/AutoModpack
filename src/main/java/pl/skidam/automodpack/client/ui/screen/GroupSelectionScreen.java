@@ -18,14 +18,16 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
+import pl.skidam.automodpack.client.ui.widget.GroupSelectionList.Item;
+import pl.skidam.automodpack.client.ui.widget.GroupSelectionList.Kind;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.CategoryPickMode;
@@ -51,78 +53,21 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private static final int ACCENT_SELECTED = 0xFF55FF55;
 	private static final int ACCENT_ERROR = 0xFFFF5555;
 
-	interface Session {
-		String submitLabelKey();
-
-		boolean allowSubmitUnchanged();
-
-		String unchangedTooltipKey();
-
-		SelectionIntent initialSelection();
-
-		String origin();
-
-		/** Groups updates brought that the player has yet to look at, marked in the list. */
-		Set<String> newGroups();
-
-		void groupSeen(String groupId);
-
-		boolean isCancelled();
-
-		SourceAvailability sourceAvailability();
-
-		void submit(SelectionIntent intent, Runnable release);
-
-		void cancel();
-	}
-
 	@FunctionalInterface
 	private interface Submit {
 		void accept(SelectionIntent intent, Runnable release);
 	}
 
-	private record SessionData(
-			String submitLabelKey,
-			boolean allowSubmitUnchanged,
-			String unchangedTooltipKey,
+	/** What a save does and where the selection came from; {@code newGroups} are the ones the player has yet to look at. */
+	private record Session(
 			SelectionIntent initialSelection,
 			String origin,
 			Set<String> newGroups,
 			BooleanSupplier cancelled,
-			Supplier<SourceAvailability> availability,
-			Submit onSubmit,
-			Consumer<String> onGroupSeen,
-			Runnable onCancel) implements Session {
-		SessionData {
-			origin = origin == null ? "" : origin;
-			onCancel = onCancel == null ? () -> {} : onCancel;
-		}
-
-		@Override
-		public boolean isCancelled() {
-			return cancelled.getAsBoolean();
-		}
-
-		@Override
-		public SourceAvailability sourceAvailability() {
-			return availability.get();
-		}
-
-		@Override
-		public void submit(SelectionIntent intent, Runnable release) {
-			onSubmit.accept(intent, release);
-		}
-
-		@Override
-		public void groupSeen(String groupId) {
-			onGroupSeen.accept(groupId);
-		}
-
-		@Override
-		public void cancel() {
-			onCancel.run();
-		}
-	}
+			Supplier<SourceAvailability> sources,
+			Submit submit,
+			Consumer<String> groupSeen,
+			Runnable cancel) {}
 
 	private static Submit previewSubmit(Consumer<SelectionIntent> selectionAction) {
 		return (intent, release) -> {
@@ -144,6 +89,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private final Map<String, GroupManifest.Group> groups;
 	private final String origin;
 	private final Session session;
+	/** Whether saving leads to a preview, which then also takes an unchanged selection. */
+	private final boolean preview;
 	private final SelectionIntent initialSelection;
 	private final ClientPlatform detectedPlatform;
 
@@ -155,7 +102,6 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private boolean submitting;
 	private boolean leaving;
-	private AbstractWidget saveButton;
 	private GroupSelectionList groupList;
 	private double scrollAmount;
 	private DropdownWidget platformDropdown;
@@ -170,12 +116,12 @@ public class GroupSelectionScreen extends VersionedScreen {
 			Consumer<SelectionIntent> selectionAction) {
 		Objects.requireNonNull(target, "target");
 		Objects.requireNonNull(selectionAction, "selectionAction");
-		Session session = new SessionData(
-				"automodpack.selection.preview", true, null, target.selection().intent(), origin == null ? "" : origin,
-				newGroups, () -> actions != null && actions.reviewClosed().getAsBoolean(),
+		Session session = new Session(
+				target.selection().intent(), origin, newGroups,
+				() -> actions != null && actions.reviewClosed().getAsBoolean(),
 				() -> actions == null ? null : actions.sourceAvailability().get(), previewSubmit(selectionAction),
-				groupId -> {}, null);
-		return new GroupSelectionScreen(parent, target.manifest(), session);
+				groupId -> {}, () -> {});
+		return new GroupSelectionScreen(parent, target.manifest(), session, true);
 	}
 
 	public static GroupSelectionScreen repair(
@@ -185,10 +131,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 			Consumer<SelectionIntent> selectionAction,
 			Runnable cancelAction) {
 		Objects.requireNonNull(selectionAction, "selectionAction");
-		Session session = new SessionData(
-				"automodpack.selection.preview", true, null, savedSelection, "", Set.of(), () -> false, () -> null,
-				previewSubmit(selectionAction), groupId -> {}, cancelAction);
-		return new GroupSelectionScreen(parent, manifest, session);
+		Session session = new Session(
+				savedSelection, "", Set.of(), () -> false, () -> null, previewSubmit(selectionAction), groupId -> {},
+				cancelAction);
+		return new GroupSelectionScreen(parent, manifest, session, true);
 	}
 
 	static GroupSelectionScreen forInstalled(
@@ -201,28 +147,26 @@ public class GroupSelectionScreen extends VersionedScreen {
 		Objects.requireNonNull(controller, "controller");
 		Objects.requireNonNull(record, "record");
 		GroupManifest manifest = record.manifest();
-		Session session = new SessionData(
-				"automodpack.selection.save", false, "automodpack.selection.noChanges", savedSelection, origin,
-				newGroups, () -> false, () -> null,
+		Session session = new Session(
+				savedSelection, origin, newGroups, () -> false, () -> null,
 				(intent, release) -> controller.switchSelection(record, intent, manifest.modpackName(), release),
-				groupId -> controller.workspace().markGroupSeen(manifest.modpackId(), groupId), null);
-		return new GroupSelectionScreen(parent, manifest, session);
+				groupId -> controller.workspace().markGroupSeen(manifest.modpackId(), groupId), () -> {});
+		return new GroupSelectionScreen(parent, manifest, session, false);
 	}
 
-	private GroupSelectionScreen(Screen parent, GroupManifest manifest, Session session) {
+	private GroupSelectionScreen(Screen parent, GroupManifest manifest, Session session, boolean preview) {
 		super(VersionedText.text("automodpack.selection.title"));
 		this.parent = parent;
 		this.manifest = Objects.requireNonNull(manifest, "manifest");
 		this.session = Objects.requireNonNull(session, "session");
+		this.preview = preview;
 		this.unseenGroups = new HashSet<>(session.newGroups());
 		this.modpackName = manifest.modpackName();
 		this.groups = manifest.groups();
-		this.origin = session.origin();
+		this.origin = Objects.requireNonNullElse(session.origin(), "");
 		this.detectedPlatform = ClientPlatform.current();
-		SelectionIntent initial = session.initialSelection();
-		if (initial == null) initial = SelectionIntent.DEFAULTS;
-		this.initialSelection = initial;
-		this.draft = initial;
+		this.initialSelection = Objects.requireNonNullElse(session.initialSelection(), SelectionIntent.DEFAULTS);
+		this.draft = initialSelection;
 		try {
 			useSelection(SelectedModpackTarget.resolve(manifest, draft, effectivePlatform()));
 		} catch (SelectionResolutionException e) {
@@ -238,18 +182,15 @@ public class GroupSelectionScreen extends VersionedScreen {
 		super.init();
 
 		int actionY = this.height - 28;
-		ActionRow footer = actionRow(
-				ActionAreaLayout.RowKind.FOOTER,
-				secondaryAction(VersionedText.text("automodpack.back"), press -> back()),
-				optionalAction(VersionedText.text("automodpack.selection.reset"), press -> resetToDefaults()),
-				primaryAction(VersionedText.text(session.submitLabelKey()), press -> save()));
+		ActionRow footer = row(
+				action("automodpack.back", this::back), action("automodpack.selection.reset", this::resetToDefaults),
+				action(preview ? "automodpack.selection.preview" : "automodpack.selection.save", this::save));
 		List<AbstractWidget> actionButtons = this.addActionArea(actionY, footer);
 		actionButtons.get(1).active = !submitting && !draft.isDefaults();
-		this.saveButton = actionButtons.get(2);
-		this.saveButton.active = canSave();
-		String unchangedTooltip = session.unchangedTooltipKey();
-		if (unchangedTooltip != null && !submitting && resolutionError.isEmpty() && !this.saveButton.active) {
-			setTooltip(this.saveButton, VersionedText.text(unchangedTooltip));
+		AbstractWidget save = actionButtons.get(2);
+		save.active = canSave();
+		if (!preview && !submitting && resolutionError.isEmpty() && !save.active) {
+			setTooltip(save, VersionedText.text("automodpack.selection.noChanges"));
 		}
 
 		int listBottom = actionAreaTop(actionY, footer) - GroupCards.LIST_FOOTER_GAP;
@@ -262,7 +203,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 		this.platformDropdown = null;
 		if (manifest.hasDeclaredPlatforms()) {
-			String platformLabel = platformLabel();
+			String platformLabel = VersionedText
+					.str("automodpack.selection.platformButton", GroupCards.platformName(effectivePlatform()));
 			int platformButtonWidth = Math.max(90, Math.min(160, this.font.width(platformLabel) + 26));
 			this.platformDropdown = dropdownWidget(
 					pageLeft() + pageWidth() - platformButtonWidth, PAGE_TOP, platformButtonWidth, 20,
@@ -298,39 +240,24 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return options;
 	}
 
-	private List<GroupSelectionList.Item> listItems() {
+	private List<Item> listItems() {
 		List<String> included = groups.keySet()
 				.stream()
 				.filter(id -> !groups.get(id).selection().choosable() && resolution.selectedGroups().contains(id))
 				.toList();
-		return GroupCards.sections(manifest, included, new GroupCards.Cards() {
-			@Override
-			public GroupSelectionList.Item header(String categoryId, GroupManifest.Category category) {
-				return categoryHeaderItem(categoryId, category);
+		return GroupCards.sections(manifest, included, this::categoryHeaderItem, (categoryId, groupIds) -> {
+			GroupManifest.Category category = manifest.categories().get(categoryId);
+			List<Item> items = new ArrayList<>();
+			if (category != null && category.pick() == CategoryPickMode.AT_MOST_ONE) {
+				items.add(noneRadioItem(categoryId, groupIds));
 			}
-
-			@Override
-			public List<GroupSelectionList.Item> choices(
-					String categoryId,
-					GroupManifest.Category category,
-					List<String> groupIds) {
-				List<GroupSelectionList.Item> items = new ArrayList<>();
-				if (category != null && category.pick() == CategoryPickMode.AT_MOST_ONE) {
-					items.add(noneRadioItem(categoryId, groupIds));
-				}
-				boolean exclusive = category != null && category.pick().isExclusive();
-				for (String groupId : groupIds) items.add(groupItem(groupId, exclusive));
-				return items;
-			}
-
-			@Override
-			public GroupSelectionList.Item included(String groupId) {
-				return includedGroupItem(groupId);
-			}
-		});
+			Kind kind = category != null && category.pick().isExclusive() ? Kind.RADIO_GROUP : Kind.CHECKBOX_GROUP;
+			for (String groupId : groupIds) items.add(groupItem(groupId, kind));
+			return items;
+		}, this::includedGroupItem);
 	}
 
-	private GroupSelectionList.Item includedGroupItem(String groupId) {
+	private Item includedGroupItem(String groupId) {
 		GroupManifest.Group group = groups.get(groupId);
 		GroupSelection.Explanation explanation = resolution.explanation(groupId);
 		Component title = VersionedText.literal(manifest.displayName(groupId));
@@ -340,43 +267,36 @@ public class GroupSelectionScreen extends VersionedScreen {
 				? VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups()))
 				: VersionedText.text("automodpack.selection.required");
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
-		return GroupSelectionList.Item.included(groupId, group.category(), title, subtitle, badge, tooltip);
+		return Item.card(Kind.INCLUDED_GROUP, groupId, group.category(), title, subtitle, badge, tooltip);
 	}
 
-	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat) {
+	private Item categoryHeaderItem(String catId) {
 		CheckboxWidget.State bulk = null;
-		if (!cat.pick().isExclusive()) {
+		if (!manifest.categories().get(catId).pick().isExclusive()) {
 			List<String> toggleable = SelectedModpackTarget
 					.bulkToggleTargets(manifest, resolution, catId, effectivePlatform());
 			if (toggleable.size() >= 2) {
 				long selected = toggleable.stream().filter(resolution.selectedGroups()::contains).count();
-				if (selected == 0) {
-					bulk = CheckboxWidget.State.UNCHECKED;
-				} else if (selected == toggleable.size()) {
-					bulk = CheckboxWidget.State.CHECKED;
-				} else {
-					bulk = CheckboxWidget.State.PARTIAL;
-				}
+				bulk = selected == 0 ? CheckboxWidget.State.UNCHECKED : CheckboxWidget.State.PARTIAL;
+				if (selected == toggleable.size()) bulk = CheckboxWidget.State.CHECKED;
 			}
 		}
-		return GroupSelectionList.Item.header(
-				catId, GroupCards.heading(VersionedText.literal(manifest.categoryDisplayName(catId))),
-				GroupCards.headerSubtitle(cat), bulk, SelectedModpackTarget.categoryModified(manifest, draft, catId));
+		return GroupCards.header(manifest, catId, bulk, SelectedModpackTarget.categoryModified(manifest, draft, catId));
 	}
 
-	private GroupSelectionList.Item noneRadioItem(String catId, List<String> members) {
+	private Item noneRadioItem(String catId, List<String> members) {
 		boolean noneSelected = members.stream().noneMatch(resolution.selectedGroups()::contains);
 		boolean locked = members.stream()
 				.anyMatch(id -> resolution.selectedGroups().contains(id) && resolution.requiredGroups().contains(id));
-		return GroupSelectionList.Item.radio(
-				"", catId,
+		return new Item(
+				Kind.RADIO_GROUP, "", catId,
 				VersionedText.text("automodpack.selection.noneOption")
 						.withStyle(noneSelected ? ChatFormatting.WHITE : ChatFormatting.GRAY),
 				VersionedText.text("automodpack.selection.noneSubtitle"), VersionedText.literal(""), null, noneSelected,
-				!locked, noneSelected ? ACCENT_SELECTED : 0, false);
+				!locked, noneSelected ? ACCENT_SELECTED : 0, null, false, false);
 	}
 
-	private GroupSelectionList.Item groupItem(String groupId, boolean radio) {
+	private Item groupItem(String groupId, Kind kind) {
 		GroupManifest.Group group = groups.get(groupId);
 		boolean selected = resolution.selectedGroups().contains(groupId);
 		boolean canToggle = canToggle(groupId, group);
@@ -387,11 +307,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 		boolean isNew = unseenGroups.contains(groupId);
 		Component subtitle = cardSubtitle(groupId, group, explanation);
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
-		return radio ? GroupSelectionList.Item.radio(
-				groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent(), isNew)
-				: GroupSelectionList.Item.checkable(
-						groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent(),
-						isNew);
+		return new Item(
+				kind, groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent(),
+				null, false, isNew);
 	}
 
 	private Component cardSubtitle(String groupId, GroupManifest.Group group, GroupSelection.Explanation explanation) {
@@ -406,10 +324,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 					.withStyle(ChatFormatting.RED);
 		}
 		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED) {
-			String text = explanation.relatedGroups().isEmpty()
-					? VersionedText.str("automodpack.selection.status.dependencyUnavailable")
-					: VersionedText.str("automodpack.selection.blockedBy", names(explanation.relatedGroups()));
-			return VersionedText.literal(text).withStyle(ChatFormatting.RED);
+			return VersionedText.literal(blockedBy(explanation)).withStyle(ChatFormatting.RED);
 		}
 		if (resolution.requiredGroups().contains(groupId)) {
 			return VersionedText.text("automodpack.selection.alwaysIncluded").withStyle(ChatFormatting.GRAY);
@@ -437,16 +352,19 @@ public class GroupSelectionScreen extends VersionedScreen {
 			lines.add(VersionedText.str("automodpack.selection.dependencyNamed", names(explanation.relatedGroups())));
 		}
 		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED) {
-			lines.add(
-					explanation.relatedGroups().isEmpty()
-							? VersionedText.str("automodpack.selection.status.dependencyUnavailable")
-							: VersionedText.str("automodpack.selection.blockedBy", names(explanation.relatedGroups())));
+			lines.add(blockedBy(explanation));
 		} else if (!group.supports(effectivePlatform())) {
 			lines.add(
 					VersionedText
 							.str("automodpack.selection.unavailableOn", GroupCards.platformName(effectivePlatform())));
 		}
 		return GroupCards.tooltip(lines, subtitle, this.font, pageWidth());
+	}
+
+	private String blockedBy(GroupSelection.Explanation explanation) {
+		return explanation.relatedGroups().isEmpty()
+				? VersionedText.str("automodpack.selection.status.dependencyUnavailable")
+				: VersionedText.str("automodpack.selection.blockedBy", names(explanation.relatedGroups()));
 	}
 
 	private record RowStyle(ChatFormatting color, int accent) {}
@@ -465,9 +383,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 				|| explanation.reasons().contains(GroupSelection.Reason.EXPLICIT_ENABLE_UNAVAILABLE));
 	}
 
-	private void onListToggle(GroupSelectionList.Item item) {
+	private void onListToggle(Item item) {
 		if (submitting) return;
-		if (item.kind() == GroupSelectionList.Kind.HEADER) {
+		if (item.kind() == Kind.HEADER) {
 			List<String> toggleable = SelectedModpackTarget
 					.bulkToggleTargets(manifest, resolution, item.categoryId(), effectivePlatform());
 			boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
@@ -476,12 +394,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 							.setCategoryAll(manifest, draft, item.categoryId(), !allSelected, effectivePlatform()));
 			return;
 		}
-		if (item.kind() == GroupSelectionList.Kind.RADIO_GROUP) {
-			if (carriesUninstalledAsk(item.id())) {
-				// A radio pick this platform cannot install has no choice to re-pick; clicking it forgets the ask.
-				applyUpdate(SelectedModpackTarget.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
-				return;
-			}
+		// A radio pick this platform cannot install has no choice to re-pick; clicking it forgets the ask.
+		if (item.kind() == Kind.RADIO_GROUP && !carriesUninstalledAsk(item.id())) {
 			String chosen = item.id().isEmpty() ? null : item.id();
 			applyUpdate(
 					SelectedModpackTarget
@@ -517,30 +431,27 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (submitting) return;
 		SelectionIntent reset = SelectionIntent.DEFAULTS;
 		try {
-			GroupSelection resolved = SelectedModpackTarget.resolve(manifest, reset, ClientPlatform.effective(reset));
+			useSelection(SelectedModpackTarget.resolve(manifest, reset, ClientPlatform.effective(reset)));
 			this.draft = reset;
-			useSelection(resolved);
 			this.resolutionError = "";
 			this.notice = "";
-			rebuild();
 		} catch (SelectionResolutionException e) {
 			this.resolutionError = String.join("; ", e.errors());
-			rebuild();
 		}
+		rebuild();
 	}
 
-	private void onCategoryReset(GroupSelectionList.Item item) {
-		if (submitting || item.kind() != GroupSelectionList.Kind.HEADER) return;
+	private void onCategoryReset(Item item) {
+		if (submitting || item.kind() != Kind.HEADER) return;
 		applyUpdate(SelectedModpackTarget.resetCategory(manifest, draft, item.categoryId(), effectivePlatform()));
 	}
 
-	private void onGroupSeen(GroupSelectionList.Item item) {
-		if (unseenGroups.remove(item.id())) session.groupSeen(item.id());
+	private void onGroupSeen(Item item) {
+		if (unseenGroups.remove(item.id())) session.groupSeen().accept(item.id());
 	}
 
-	private void onListInspect(GroupSelectionList.Item item) {
-		if (submitting) return;
-		if (item.kind() != GroupSelectionList.Kind.HEADER && !item.id().isEmpty()) inspect(item.id());
+	private void onListInspect(Item item) {
+		if (!submitting) inspect(item.id());
 	}
 
 	private void inspect(String groupId) {
@@ -549,13 +460,13 @@ public class GroupSelectionScreen extends VersionedScreen {
 				new ChangeBrowserScreen(
 						this, VersionedText.literal(manifest.displayName(groupId)),
 						VersionedText.text("automodpack.browser.groupDescription"), ChangeSet.catalogue(manifest),
-						PackWorkspace.groupNames(manifest), null, "", 0, groupId).withMerged(manifest.mergedPaths()));
+						PackWorkspace.groupNames(manifest)).withGroup(groupId).withMerged(manifest.mergedPaths()));
 	}
 
 	@Override
 	public void tick() {
 		super.tick();
-		if (session.isCancelled()) ScreenImpl.multiplayer();
+		if (session.cancelled().getAsBoolean()) ScreenImpl.multiplayer();
 	}
 
 	private boolean canToggle(String groupId, GroupManifest.Group group) {
@@ -583,7 +494,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (!canSave()) return;
 		submitting = true;
 		rebuild();
-		session.submit(draft, this::releaseSubmit);
+		session.submit().accept(draft, this::releaseSubmit);
 	}
 
 	private void releaseSubmit() {
@@ -598,7 +509,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private void back() {
 		if (isScreenClosed() || leaving) return;
 		leaving = true;
-		session.cancel();
+		session.cancel().run();
 		ScreenImpl.setScreen(parent);
 	}
 
@@ -611,10 +522,6 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return ClientPlatform.effective(draft);
 	}
 
-	private String platformLabel() {
-		return VersionedText.str("automodpack.selection.platformButton", GroupCards.platformName(effectivePlatform()));
-	}
-
 	private void pickPlatform(ClientPlatform platform) {
 		if (submitting) return;
 		ClientPlatform nextOverride = Objects.equals(detectedPlatform, platform) ? null : platform;
@@ -625,7 +532,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private boolean canSave() {
 		boolean platformChanged = !Objects.equals(ClientPlatform.effective(initialSelection), effectivePlatform());
 		return !submitting && resolutionError.isEmpty()
-				&& (session.allowSubmitUnchanged() || !draft.equals(initialSelection) || platformChanged);
+				&& (preview || !draft.equals(initialSelection) || platformChanged);
 	}
 
 	private static MutableComponent metrics(GroupManifest.Group group) {
@@ -688,16 +595,11 @@ public class GroupSelectionScreen extends VersionedScreen {
 			drawStatusLine(
 					matrices, VersionedText.literal(notice).withStyle(ChatFormatting.YELLOW), STATUS_Y, mouseX, mouseY);
 		} else {
-			SourceAvailability availability = session.sourceAvailability();
+			SourceAvailability availability = session.sources().get();
 			if (availability != null && availability.totalFiles() > 0) {
-				String sourceKey;
-				if (availability.cancelled()) {
-					sourceKey = "automodpack.selection.sourcesCancelled";
-				} else if (!availability.complete()) {
-					sourceKey = "automodpack.selection.sourcesResolving";
-				} else {
-					sourceKey = "automodpack.selection.sourcesResolved";
-				}
+				String sourceKey = availability.complete() ? "automodpack.selection.sourcesResolved"
+						: "automodpack.selection.sourcesResolving";
+				if (availability.cancelled()) sourceKey = "automodpack.selection.sourcesCancelled";
 				String sourceStatus = VersionedText
 						.str(sourceKey, availability.resolvedFiles(), availability.totalFiles());
 				drawStatusLine(
@@ -711,17 +613,11 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private void drawStatusLine(VersionedMatrices matrices, MutableComponent text, int y, int mouseX, int mouseY) {
 		int width = pageWidth() - (platformDropdown != null ? platformDropdown.getWidth() + ActionAreaLayout.GAP : 0);
 		String full = text.getString();
-		String shown = truncateToWidth(this.font, full, width);
+		String shown = UiText.truncateToWidth(this.font, full, width);
 		int shownWidth = this.font.width(shown);
 		int left = pageLeft() + Math.min((pageWidth() - shownWidth) / 2, width - shownWidth);
-		drawTextWithShadow(
-				matrices, this.font, VersionedText.literal(shown).withStyle(text.getStyle()), left, y,
-				TextColors.WHITE);
-		if (!shown.equals(full) && mouseY >= y && mouseY < y + LINE_HEIGHT && mouseX >= left
-				&& mouseX < left + shownWidth) {
-			showComponentTooltip(
-					VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);
-		}
+		String whole = String.join("\n", UiText.wrapToWidth(this.font, full, CUT_TOOLTIP_WIDTH));
+		drawCut(matrices, text, shown, whole, left, y, mouseX, mouseY);
 	}
 
 	@Override

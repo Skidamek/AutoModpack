@@ -6,8 +6,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.TextColors;
-
 /**
  * The one tooltip implementation for every Minecraft version: the vanilla 26.1 tooltip - its exact panel sprites,
  * padding and line metrics - wrapped to the window and anchored below the pointer so it never flips off-screen.
@@ -35,7 +33,7 @@ public final class VersionedTooltips {
 			int anchorY,
 			int screenWidth,
 			int screenHeight) {
-		List<MutableComponent> lines = VersionedScreen
+		List<MutableComponent> lines = UiText
 				.wrapParagraph(font, tooltip.getString(), Math.max(MIN_WRAP_WIDTH, screenWidth / 2));
 		int textWidth = 0;
 		for (MutableComponent line : lines) textWidth = Math.max(textWidth, font.width(line));
@@ -49,7 +47,7 @@ public final class VersionedTooltips {
 				textHeight + 2 * SPRITE_MARGIN);
 		int textY = y;
 		for (int index = 0; index < lines.size(); index++) {
-			VersionedScreen.drawTextWithShadow(matrices, font, lines.get(index), x, textY, TextColors.WHITE);
+			matrices.text(lines.get(index), x, textY);
 			textY += index == 0 ? VersionedScreen.LINE_HEIGHT + 2 : VersionedScreen.LINE_HEIGHT;
 		}
 		VersionedPanels.endOverlay(matrices);

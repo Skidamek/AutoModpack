@@ -100,8 +100,7 @@ class ChangeTextTest {
 		ChangeBrowserProjection.FolderRow folder = (ChangeBrowserProjection.FolderRow) projection.rows().get(0);
 		assertEquals(1, folder.aggregate().fileCount());
 		assertEquals(8, folder.aggregate().byteCount());
-		assertEquals(
-				new ChangeBrowserProjection.KindAggregate(1, 8), folder.aggregate().forKind(ChangeSet.Kind.MODIFIED));
+		assertEquals(1, folder.aggregate().count(ChangeSet.Kind.MODIFIED));
 		assertEquals(1, projection.total().fileCount());
 	}
 
@@ -149,10 +148,8 @@ class ChangeTextTest {
 		assertEquals(ChangeSet.Kind.PRESERVED, row.kind());
 		assertEquals(Set.of("mod"), row.contentKinds());
 		assertEquals(
-				new ChangeBrowserProjection.KindAggregate(1, 5),
-				ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Filter.all())
-						.total()
-						.forKind(ChangeSet.Kind.PRESERVED));
+				new ChangeBrowserProjection.Aggregate(1, 5, Map.of(ChangeSet.Kind.PRESERVED, 1L)),
+				ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Filter.all()).total());
 	}
 
 	@Test
@@ -223,12 +220,7 @@ class ChangeTextTest {
 	@Test
 	void ignoresDeletedCurseForgePlaceholderPages() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(
-					NEW_HASH,
-					new ModrinthAPI(
-							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
-							NEW_HASH),
-					MODRINTH_PAGE);
+			putModrinthPage(cache);
 			cache.putCurseForge(
 					NEW_HASH,
 					new CurseForgeAPI(
@@ -271,12 +263,7 @@ class ChangeTextTest {
 	@Test
 	void attachesCachedPagesWhenACatalogueOccurrenceHasOnlyAnAfterHash() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(
-					NEW_HASH,
-					new ModrinthAPI(
-							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
-							NEW_HASH),
-					MODRINTH_PAGE);
+			putModrinthPage(cache);
 			cache.putCurseForge(
 					NEW_HASH,
 					new CurseForgeAPI(
@@ -291,12 +278,7 @@ class ChangeTextTest {
 	@Test
 	void diffOccurrencesLookUpTheirAfterHashButRemovalsKeepTheirBeforeHash() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(
-					NEW_HASH,
-					new ModrinthAPI(
-							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
-							NEW_HASH),
-					MODRINTH_PAGE);
+			putModrinthPage(cache);
 			ChangeSet edited = PlatformReferences.withCachedReferences(
 					ChangeSet.of(
 							List.of(
@@ -323,12 +305,7 @@ class ChangeTextTest {
 	@Test
 	void editedAfterHashWithoutAHitDoesNotInheritBeforeHashPages() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(
-					NEW_HASH,
-					new ModrinthAPI(
-							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
-							NEW_HASH),
-					MODRINTH_PAGE);
+			putModrinthPage(cache);
 			ChangeSet referenced = PlatformReferences.withCachedReferences(
 					ChangeSet.of(
 							List.of(
@@ -338,6 +315,14 @@ class ChangeTextTest {
 					cache);
 			assertEquals(List.of(), occurrences(referenced).get(0).references());
 		}
+	}
+
+	private static void putModrinthPage(PlatformCache cache) throws Exception {
+		cache.putModrinth(
+				NEW_HASH,
+				new ModrinthAPI(
+						"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH),
+				MODRINTH_PAGE);
 	}
 
 	private static ChangeSet changes() {

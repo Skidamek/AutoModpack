@@ -1,18 +1,11 @@
 package pl.skidam.automodpack.client.ui.versioned;
 
 /*? if <1.20 {*/
-/*import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiComponent;
-*//*?} elif >=1.21.6 {*/
-import net.minecraft.client.gui.GuiPipeline;
-/*?} else {*/
-/*import net.minecraft.client.renderer.RenderType;
+/*import net.minecraft.client.Minecraft;
 *//*?}*/
 
 import net.minecraft.resources.Identifier;
 
-import pl.skidam.automodpack.client.ClientTextures;
 import pl.skidam.automodpack.init.Common;
 
 /** Draws the tooltip panel - the dark sprite with the purple frame - nine-sliced over any rectangle, and owns the
@@ -53,7 +46,6 @@ public final class VersionedPanels {
 	}
 
 	public static void drawTooltipPanel(VersionedMatrices matrices, int x, int y, int width, int height) {
-		ClientTextures.ensureRegistered();
 		drawNineSlice(panelSprite(true), matrices, x, y, width, height, 10);
 		drawNineSlice(panelSprite(false), matrices, x, y, width, height, 9);
 	}
@@ -65,38 +57,14 @@ public final class VersionedPanels {
 	/** Draws the panel sprite nine-sliced over the rectangle: four crisp corners, stretched edges and center, from the bundled 100x100 texture. */
 	private static void drawNineSlice(Identifier texture, VersionedMatrices matrices, int x, int y, int width, int height, int border) {
 		int b = Math.min(border, Math.min(width, height) / 2);
-		int right = x + width;
-		int bottom = y + height;
-		int innerW = 100 - 2 * b;
-		int innerH = 100 - 2 * b;
-		blitPatch(texture, matrices, x, y, b, b, 0, 0, b, b, 100, 100);
-		blitPatch(texture, matrices, right - b, y, b, b, 100 - b, 0, b, b, 100, 100);
-		blitPatch(texture, matrices, x, bottom - b, b, b, 0, 100 - b, b, b, 100, 100);
-		blitPatch(texture, matrices, right - b, bottom - b, b, b, 100 - b, 100 - b, b, b, 100, 100);
-		blitPatch(texture, matrices, x + b, y, width - 2 * b, b, b, 0, innerW, b, 100, 100);
-		blitPatch(texture, matrices, x + b, bottom - b, width - 2 * b, b, b, 100 - b, innerW, b, 100, 100);
-		blitPatch(texture, matrices, x, y + b, b, height - 2 * b, 0, b, b, innerH, 100, 100);
-		blitPatch(texture, matrices, right - b, y + b, b, height - 2 * b, 100 - b, b, b, innerH, 100, 100);
-		blitPatch(texture, matrices, x + b, y + b, width - 2 * b, height - 2 * b, b, b, innerW, innerH, 100, 100);
+		int[] xs = {x, x + b, x + width - b, x + width};
+		int[] ys = {y, y + b, y + height - b, y + height};
+		int[] cuts = {0, b, 100 - b, 100};
+		for (int row = 0; row < 3; row++) {
+			for (int column = 0; column < 3; column++) {
+				matrices.blit(texture, xs[column], ys[row], xs[column + 1] - xs[column], ys[row + 1] - ys[row],
+						cuts[column], cuts[row], cuts[column + 1] - cuts[column], cuts[row + 1] - cuts[row], 100, 100);
+			}
+		}
 	}
-
-	/** One nine-slice patch: texture region (u, v, srcWidth, srcHeight) stretched into (x, y, destWidth, destHeight). */
-	/*? if <1.20 {*/
-	/*private static void blitPatch(Identifier texture, VersionedMatrices matrices, int x, int y, int destWidth, int destHeight, int u, int v, int srcWidth, int srcHeight, int textureWidth, int textureHeight) {
-		RenderSystem.setShaderTexture(0, texture);
-		GuiComponent.blit(matrices.getContext(), x, y, destWidth, destHeight, (float) u, (float) v, srcWidth, srcHeight, textureWidth, textureHeight);
-	}
-	*//*?} elif <1.21.2 {*/
-	/*private static void blitPatch(Identifier texture, VersionedMatrices matrices, int x, int y, int destWidth, int destHeight, int u, int v, int srcWidth, int srcHeight, int textureWidth, int textureHeight) {
-		matrices.getContext().blit(texture, x, y, destWidth, destHeight, (float) u, (float) v, srcWidth, srcHeight, textureWidth, textureHeight);
-	}
-	*//*?} elif <1.21.6 {*/
-	/*private static void blitPatch(Identifier texture, VersionedMatrices matrices, int x, int y, int destWidth, int destHeight, int u, int v, int srcWidth, int srcHeight, int textureWidth, int textureHeight) {
-		matrices.getContext().blit(RenderType::guiTextured, texture, x, y, (float) u, (float) v, destWidth, destHeight, srcWidth, srcHeight, textureWidth, textureHeight);
-	}
-	*//*?} else {*/
-	private static void blitPatch(Identifier texture, VersionedMatrices matrices, int x, int y, int destWidth, int destHeight, int u, int v, int srcWidth, int srcHeight, int textureWidth, int textureHeight) {
-		matrices.getContext().blit(GuiPipeline.TEXTURED, texture, x, y, (float) u, (float) v, destWidth, destHeight, srcWidth, srcHeight, textureWidth, textureHeight);
-	}
-	/*?}*/
 }

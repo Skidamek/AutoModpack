@@ -5,37 +5,27 @@ import java.util.List;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.function.Consumer;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.Countdown;
 import pl.skidam.automodpack.client.ui.widget.ListChrome;
-import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.UnverifiedJarList;
+import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.PackWorkspace;
-import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
-import pl.skidam.automodpack_core.screen.Changelogs;
-import pl.skidam.automodpack_core.screen.FailureCategory;
-import pl.skidam.automodpack_core.screen.FailureDestination;
-import pl.skidam.automodpack_core.screen.FailureRequest;
-import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
-import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
@@ -43,7 +33,7 @@ import pl.skidam.automodpack_core.update.ActivePacks;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
 /** Confirm before an update starts; unverified jars show a list and gate the primary button behind a read countdown. */
-public final class PackConfirmScreen extends VersionedScreen {
+public final class PackConfirmScreen extends ReviewScreen {
 	/** The unverified jar list shows at most five rows and scrolls past that. */
 	private static final int JAR_ROWS = 5;
 	private static final int TIMER_SECONDS = 10;
@@ -56,26 +46,20 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private static final int NOTICE_INDENT = 8;
 	private static final int TIGHT_BUTTON_GAP = 6;
 	private final ReviewPayload welcome;
-	private final PreviewPayload later;
-	private final ReviewConsent actions;
 	private final boolean firstInstall;
 	private final List<String> ownMods;
 	private final boolean unverified;
 	private final Screen parent;
 	private final UpdatePreview laterPreview;
+	private final SelectedModpackTarget target;
+	private final Set<DownloadSource.Provider> unreachable;
+	private final String origin;
 	private final Runnable laterContinue;
 	private final Runnable laterCancel;
 	private final Countdown countdown = new Countdown(TIMER_SECONDS);
-	private final List<UnverifiedJarList.UnverifiedFile> unverifiedFiles = new ArrayList<>();
+	private final List<UnverifiedJarList.UnverifiedFile> unverifiedFiles;
 	private boolean keepExistingMods;
-	private boolean launchWrites;
-	private boolean finished;
-	private Component primaryBaseLabel;
-	private AbstractWidget cancelButton;
-	private AbstractWidget primaryButton;
-	private CheckboxWidget leftoverCheckbox;
-	private CheckboxWidget launchWritesCheckbox;
-	private String originFull = "";
+	private ActionDefinition primary;
 	private String headerTitle = "";
 	private String headerSubtitle = "";
 	private String headerSize = "";
@@ -90,22 +74,23 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private int noticeBottom;
 	private List<MutableComponent> existingModsLines = List.of();
 	private int existingModsTop;
-	private int historyWidth;
 
 	/** One row of the card: a label at the left and its value at the right. */
 	private record Fact(MutableComponent label, MutableComponent value, int indent) {}
 
 	/** First-install confirm; every selected jar matched Modrinth or CurseForge unless unverified jars were picked. */
 	public PackConfirmScreen(ReviewPayload payload) {
-		super(VersionedText.text("automodpack.firstConnect.title"));
-		this.welcome = Objects.requireNonNull(payload, "payload");
-		this.later = null;
-		this.actions = payload.actions();
+		super(VersionedText.text("automodpack.firstConnect.title"), payload.actions(),
+				payload.launchWritesUnverified());
+		this.welcome = payload;
 		this.firstInstall = true;
+		this.target = payload.target();
+		this.unreachable = Objects.requireNonNullElse(payload.unreachableProviders(), Set.of());
+		this.origin = Objects.requireNonNullElse(payload.origin(), "");
 		this.unverified = !payload.unverifiedJarPaths().isEmpty();
+		this.unverifiedFiles = unverifiedFiles(payload.unverifiedJarPaths());
 		this.ownMods = payload.firstInstallLocalModPaths();
 		this.keepExistingMods = payload.keepExistingMods();
-		this.launchWrites = payload.launchWritesUnverified();
 		this.parent = null;
 		this.laterPreview = null;
 		this.laterContinue = null;
@@ -114,106 +99,69 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 	/** Confirm before writing unverified jars on a later update or generation rollback. */
 	public PackConfirmScreen(Screen parent, PreviewPayload payload) {
-		super(VersionedText.text(UpdatePreviewScreen.titleKey(payload.preview().mode())));
+		super(VersionedText.literal(ModeText.of(payload.preview().mode()).title("")), payload.actions(),
+				payload.launchWritesUnverified());
 		this.welcome = null;
-		this.later = Objects.requireNonNull(payload, "payload");
-		this.actions = Objects.requireNonNull(payload.actions(), "actions");
 		this.firstInstall = false;
+		this.target = payload.target();
+		this.unreachable = Objects.requireNonNullElse(payload.unreachableProviders(), Set.of());
+		this.origin = Objects.requireNonNullElse(payload.origin(), "");
 		this.unverified = true;
-		this.launchWrites = payload.launchWritesUnverified();
+		this.unverifiedFiles = unverifiedFiles(payload.unverifiedJarPaths());
 		this.parent = parent;
-		this.laterPreview = Objects.requireNonNull(payload.preview(), "preview");
+		this.laterPreview = payload.preview();
 		this.ownMods = laterPreview.mode() == UpdatePreview.Mode.UPDATE ? laterPreview.unownedLocalMods() : List.of();
 		this.keepExistingMods = !actions.localModArchive().getAsBoolean();
 		this.laterContinue = Objects.requireNonNull(payload.continueAction(), "continueAction");
 		this.laterCancel = Objects.requireNonNull(payload.cancelAction(), "cancelAction");
 	}
 
-	private SelectedModpackTarget target() {
-		return firstInstall ? welcome.target() : later.target();
-	}
-
-	private List<String> unverifiedJarPaths() {
-		return firstInstall ? welcome.unverifiedJarPaths() : later.unverifiedJarPaths();
-	}
-
-	private Set<DownloadSource.Provider> unreachableProviders() {
-		Set<DownloadSource.Provider> unreachable = firstInstall ? welcome.unreachableProviders()
-				: later.unreachableProviders();
-		return unreachable == null ? Set.of() : unreachable;
+	private List<UnverifiedJarList.UnverifiedFile> unverifiedFiles(List<String> paths) {
+		return paths.stream()
+				.map(path -> new UnverifiedJarList.UnverifiedFile(path, PackConfirmCopy.selectedJarSize(target, path)))
+				.toList();
 	}
 
 	@Override
 	protected void init() {
 		super.init();
-		originFull = Objects.requireNonNullElse(firstInstall ? welcome.origin() : later.origin(), "");
-		refreshUnverifiedFiles();
-		if (unverified && !unverifiedFiles.isEmpty()) countdown.restart();
-		else countdown.finish();
+		if (unverifiedFiles.isEmpty()) countdown.finish();
+		else countdown.restart();
 
-		headerTitle = buildTitle();
-		headerSubtitle = PackConfirmCopy.displayOrigin(originFull);
+		String packName = target.manifest().modpackName();
+		headerTitle = firstInstall ? packName : ModeText.of(laterPreview.mode()).title(packName);
+		if (headerTitle.isBlank()) headerTitle = this.title.getString();
+		headerSubtitle = InstalledPacks.displayOrigin(origin);
 		headerSize = buildSize();
 
-		boolean customize = PackConfirmCopy.canCustomize(target().manifest())
-				&& (firstInstall || actions.reviewActive().getAsBoolean());
-		boolean notes = firstInstall ? Changelogs.hasNotes(welcome.patchNotes())
-				: laterPreview != null && Changelogs.hasNotes(laterPreview.journal());
+		List<ActionDefinition> buttons = new ArrayList<>();
+		buttons.add(action("automodpack.back", this::cancel));
+		if (PackConfirmCopy.canCustomize(target.manifest())
+				&& (firstInstall || actions.reviewActive().getAsBoolean())) {
+			buttons.add(action("automodpack.confirm.customize", this::customize));
+		}
+		buttons.add(action("automodpack.browser.reviewFiles", this::openFiles));
+		primary = action(
+				firstInstall ? "automodpack.firstConnect.download" : ModeText.of(laterPreview.mode()).action(),
+				this::confirm);
+		buttons.add(primary);
 
-		Component cancelLabel = VersionedText.text("automodpack.back");
-		primaryBaseLabel = VersionedText.text(
-				firstInstall ? "automodpack.firstConnect.download"
-						: UpdatePreviewScreen.actionKey(laterPreview.mode()));
-		ActionDefinition cancelAction = secondaryAction(cancelLabel, button -> cancel());
-		ActionDefinition customizeAction = customize
-				? optionalAction(PackConfirmCopy.customizeLabel(), button -> customize())
-				: null;
-		ActionDefinition reviewAction = optionalAction(
-				VersionedText.text("automodpack.browser.reviewFiles"), button -> openFiles());
-		ActionDefinition primaryDef = primaryAction(primaryBaseLabel, button -> confirm());
-
-		List<ActionDefinition> footerActions = new ArrayList<>();
-		footerActions.add(cancelAction);
-		if (customizeAction != null) footerActions.add(customizeAction);
-		footerActions.add(reviewAction);
-		footerActions.add(primaryDef);
-		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER, footerActions.toArray(ActionDefinition[]::new));
-
-		leftoverCheckbox = null;
+		List<CheckboxWidget> stack = new ArrayList<>();
 		if (!ownMods.isEmpty()) {
-			leftoverCheckbox = new CheckboxWidget(
-					this.font, checkboxLeft(), 0, checkboxWidth(), PackConfirmCopy.leftoverLabel(ownMods.size()),
-					!keepExistingMods, value -> {
-						keepExistingMods = !value;
-						(firstInstall ? actions.setFirstInstallLocalModCleanup() : actions.setLocalModCleanup())
-								.accept(value);
-						rebuild();
-					});
-			String joined = String.join("\n", wrapToWidth(this.font, String.join(", ", ownMods), 240, 8));
-			VersionedScreen.setTooltip(
-					leftoverCheckbox, VersionedText.text("automodpack.confirm.moveExistingTooltip", joined));
+			stack.add(leftoverBox(ownMods, !keepExistingMods, value -> {
+				keepExistingMods = !value;
+				(firstInstall ? actions.setFirstInstallLocalModCleanup() : actions.setLocalModCleanup()).accept(value);
+				rebuild();
+			}));
 		}
-		launchWritesCheckbox = null;
-		if (actions != null && unverified) {
-			launchWritesCheckbox = new CheckboxWidget(
-					this.font, checkboxLeft(), 0, checkboxWidth(), PackConfirmCopy.launchWritesLabel(), launchWrites,
-					value -> {
-						launchWrites = value;
-						actions.setLaunchWritesUnverified().accept(value);
-					});
-			VersionedScreen.setTooltip(launchWritesCheckbox, PackConfirmCopy.launchWritesTooltip());
+		if (unverified) {
+			CheckboxWidget launchWritesBox = launchWritesBox();
+			setTooltip(launchWritesBox, VersionedText.text("automodpack.confirm.launchWritesTooltip"));
+			stack.add(launchWritesBox);
 		}
-
-		layoutBody(footer, notes);
-		cancelButton = cancelAction.widget();
-		primaryButton = primaryDef.widget();
+		layoutBody(row(buttons), stack);
 		updatePrimaryButton();
-		if (unverified) this.setFocused(cancelButton);
-	}
-
-	@Override
-	protected boolean card() {
-		return true;
+		if (unverified) this.setFocused(buttons.get(0).widget());
 	}
 
 	@Override
@@ -226,16 +174,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 		return tight ? ActionAreaLayout.SEAM : LINE_HEIGHT;
 	}
 
-	private String buildTitle() {
-		String packName = target().manifest().modpackName();
-		if (firstInstall) return packName.isBlank() ? this.title.getString() : packName;
-		return UpdatePreviewScreen.title(laterPreview.mode(), packName);
-	}
-
 	private String buildSize() {
 		OptionalLong download = firstInstall ? welcome.uncachedTargetBytes()
 				: OptionalLong.of(laterPreview.uncachedAcquisitionBytes());
-		if (download.isEmpty()) return UiFormat.formatSize(PackConfirmCopy.selectedBytes(target()));
+		if (download.isEmpty()) return UiFormat.formatSize(PackConfirmCopy.selectedBytes(target));
 		if (download.getAsLong() <= 0) return "";
 		return VersionedText.str("automodpack.browser.downloadCost", UiFormat.formatSize(download.getAsLong()));
 	}
@@ -243,9 +185,9 @@ public final class PackConfirmScreen extends VersionedScreen {
 	/** The pack in numbers, the most important rows first; a short screen joins the rows after the mods into one line. */
 	private List<Fact> buildFacts() {
 		List<Fact> rows = new ArrayList<>();
-		int mods = PackConfirmCopy.selectedJarCount(target());
+		int mods = PackConfirmCopy.selectedJarCount(target);
 		int unlisted = unverifiedFiles.size();
-		boolean lookedUp = unreachableProviders().isEmpty();
+		boolean lookedUp = unreachable.isEmpty();
 		rows.add(fact("automodpack.confirm.mods", mods));
 		if (mods > 0) {
 			if (mods > unlisted || lookedUp) {
@@ -264,13 +206,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 			}
 		}
 		modFacts = rows.size();
-		int resourcePacks = resourcePacks();
-		if (resourcePacks > 0) rows.add(fact("automodpack.confirm.resourcePacks", resourcePacks));
-		int shaders = shaderPacks();
-		if (shaders > 0) rows.add(fact("automodpack.confirm.shaders", shaders));
-		int others = PackConfirmCopy.selectedOtherCount(target());
-		if (others > 0) rows.add(fact("automodpack.confirm.otherFiles", others));
-		String groups = PackConfirmCopy.selectedGroups(target());
+		addFact(rows, "automodpack.confirm.resourcePacks", resourcePacks());
+		addFact(rows, "automodpack.confirm.shaders", shaderPacks());
+		addFact(rows, "automodpack.confirm.otherFiles", PackConfirmCopy.selectedOtherCount(target));
+		String groups = PackConfirmCopy.selectedGroups(target);
 		if (!groups.isEmpty()) rows.add(fact("automodpack.confirm.groups", groups));
 		return rows;
 	}
@@ -278,51 +217,38 @@ public final class PackConfirmScreen extends VersionedScreen {
 	/** "2 resource packs, 1 shader pack, 4 other files", for a screen without room for a row each. */
 	private String otherContents() {
 		List<String> parts = new ArrayList<>();
-		addCount(parts, resourcePacks(), "automodpack.confirm.count.resourcePacks");
-		addCount(parts, shaderPacks(), "automodpack.confirm.count.shaders");
-		addCount(parts, PackConfirmCopy.selectedOtherCount(target()), "automodpack.stateHistory.otherFiles");
+		UiFormat.addCount(parts, resourcePacks(), "automodpack.confirm.count.resourcePacks");
+		UiFormat.addCount(parts, shaderPacks(), "automodpack.confirm.count.shaders");
+		UiFormat.addCount(parts, PackConfirmCopy.selectedOtherCount(target), "automodpack.stateHistory.otherFiles");
 		return String.join(", ", parts);
 	}
 
-	private static void addCount(List<String> parts, int count, String key) {
-		if (count > 0) parts.add(UiFormat.plural(count, key).getString());
-	}
-
 	private int resourcePacks() {
-		return PackConfirmCopy.selectedPackCount(target(), ActivePacks::resourcePackName);
+		return PackConfirmCopy.selectedPackCount(target, ActivePacks::resourcePackName);
 	}
 
 	private int shaderPacks() {
-		return PackConfirmCopy.selectedPackCount(target(), ActivePacks::shaderPackName);
+		return PackConfirmCopy.selectedPackCount(target, ActivePacks::shaderPackName);
+	}
+
+	private static void addFact(List<Fact> rows, String key, int count) {
+		if (count > 0) rows.add(fact(key, count));
 	}
 
 	private static Fact fact(String key, Object value) {
 		return new Fact(VersionedText.text(key), VersionedText.literal(String.valueOf(value)), 0);
 	}
 
-	private void refreshUnverifiedFiles() {
-		unverifiedFiles.clear();
-		for (String path : unverifiedJarPaths()) {
-			unverifiedFiles
-					.add(new UnverifiedJarList.UnverifiedFile(path, PackConfirmCopy.selectedJarSize(target(), path)));
-		}
-	}
-
 	private boolean locked() {
-		return unverified && !unverifiedFiles.isEmpty() && countdown.running();
+		return !unverifiedFiles.isEmpty() && countdown.running();
 	}
 
 	private void updatePrimaryButton() {
-		if (primaryButton == null) return;
-		boolean locked = locked();
-		primaryButton.active = !locked;
-		if (locked) {
-			primaryButton.setMessage(
-					countdownLabel(
-							this.font, primaryBaseLabel, countdown.secondsRemaining(), primaryButton.getWidth()));
-		} else {
-			primaryButton.setMessage(primaryBaseLabel);
-		}
+		AbstractWidget button = primary.widget();
+		button.active = !locked();
+		button.setMessage(
+				locked() ? countdownLabel(this.font, primary.label(), countdown.secondsRemaining(), button.getWidth())
+						: primary.label());
 	}
 
 	/**
@@ -330,16 +256,12 @@ public final class PackConfirmScreen extends VersionedScreen {
 	 * and the buttons. A short screen gives the notice its room first: the list shrinks and scrolls, then the
 	 * numbers after the mods share one line. The mod counts always stay.
 	 */
-	private void layoutBody(ActionRow footer, boolean notes) {
-		int bodyLeft = dialogLeft();
+	private void layoutBody(ActionRow footer, List<CheckboxWidget> stack) {
 		int bodyWidth = dialogWidth();
 		tight = false;
 		List<MutableComponent> lines = noticeLines(bodyWidth - 2 * NOTICE_INDENT, false);
-		List<CheckboxWidget> stack = new ArrayList<>();
-		if (leftoverCheckbox != null) stack.add(leftoverCheckbox);
-		if (launchWritesCheckbox != null) stack.add(launchWritesCheckbox);
 		existingModsLines = existingModsLines();
-		facts = new ArrayList<>(buildFacts());
+		facts = buildFacts();
 		int jarRows = Math.min(unverifiedFiles.size(), JAR_ROWS);
 		int noticeHeight = lines.size() * LINE_HEIGHT;
 		int room = dialogRoom() - noticeHeight - dialogFrameHeight(stackHeight(stack), footer);
@@ -354,7 +276,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 			facts.subList(modFacts, facts.size()).clear();
 			String line = otherContents();
 			if (!line.isEmpty()) {
-				MutableComponent label = VersionedText.literal(truncateToWidth(this.font, line, bodyWidth))
+				MutableComponent label = VersionedText.literal(UiText.truncateToWidth(this.font, line, bodyWidth))
 						.withStyle(ChatFormatting.GRAY);
 				facts.add(new Fact(label, VersionedText.literal(""), 0));
 			}
@@ -369,15 +291,9 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 		Dialog dialog = layoutDialog(contentHeight(jarRows), noticeHeight, stackHeight(stack), footer);
 		int titleTop = dialog.titleTop();
-		historyWidth = 0;
-		if (notes) {
-			Component historyText = VersionedText.text("automodpack.management.history");
-			historyWidth = Math.max(54, this.font.width(historyText) + 14);
-			this.addRenderableWidget(
-					ListControlButton.label(
-							this.font, bodyLeft + bodyWidth - historyWidth, titleTop - 5, historyWidth, 16, historyText,
-							button -> openHistory()));
-		}
+		addHistoryButton(
+				titleTop, firstInstall ? welcome.patchNotes() : laterPreview.journal(),
+				target.manifest().modpackName());
 		factsTop = titleTop + cardHeaderHeight(!headerSubtitle.isEmpty()) + factsGap();
 		listTop = factsTop + facts.size() * FACT_HEIGHT + LIST_GAP;
 		listBottom = listTop;
@@ -428,23 +344,26 @@ public final class PackConfirmScreen extends VersionedScreen {
 			lines.addAll(malwareLines(wrapWidth));
 			lines.add(blankLine());
 		}
-		appendVersionSwitchLines(lines, wrapWidth);
-		if (laterPreview != null && laterPreview.mode() == UpdatePreview.Mode.ROLLBACK) {
-			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth));
-			lines.add(blankLine());
-		}
+		VersionSwitchNotice notice = firstInstall ? welcome.versionSwitch()
+				: VersionSwitchNotice.of(laterPreview.restartReasons());
+		lines.addAll(
+				openingLines(
+						PackConfirmCopy.versionSwitch(notice, target), firstInstall ? null : laterPreview.mode(),
+						wrapWidth));
 		int before = lines.size();
-		appendGroupLines(lines, wrapWidth);
+		for (String groups : List
+				.of(PackConfirmCopy.staleRequestedGroups(target), PackConfirmCopy.requestedUnavailableGroups(target))) {
+			lines.addAll(UiText.wrapParagraph(this.font, groups, wrapWidth, ChatFormatting.RED));
+		}
 		if (lines.size() > before) lines.add(blankLine());
 		if (unverifiedFiles.isEmpty()) {
-			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.listed"), wrapWidth));
+			lines.addAll(UiText.wrapParagraph(this.font, VersionedText.str("automodpack.confirm.listed"), wrapWidth));
 			return lines;
 		}
 		lines.addAll(
-				wrapParagraph(
-						this.font,
-						unreachableProviders().isEmpty() ? PackConfirmCopy.unlistedNotice(unverifiedFiles.size())
-								: PackConfirmCopy.unreachableNotice(unreachableProviders()),
+				UiText.wrapParagraph(
+						this.font, unreachable.isEmpty() ? PackConfirmCopy.unlistedNotice(unverifiedFiles.size())
+								: PackConfirmCopy.unreachableNotice(unreachable),
 						wrapWidth));
 		if (!malwareFirst) {
 			lines.add(blankLine());
@@ -457,95 +376,46 @@ public final class PackConfirmScreen extends VersionedScreen {
 		return accentParagraph(this.font, VersionedText.str("automodpack.confirm.malware"), wrapWidth);
 	}
 
-	private void appendVersionSwitchLines(List<MutableComponent> lines, int wrapWidth) {
-		VersionSwitchNotice notice = firstInstall ? welcome.versionSwitch()
-				: VersionSwitchNotice.of(laterPreview.restartReasons());
-		String text = PackConfirmCopy.versionSwitch(notice, target());
-		if (text.isEmpty()) return;
-		lines.addAll(accentParagraph(this.font, text, wrapWidth));
-		lines.add(blankLine());
-	}
-
-	private void appendGroupLines(List<MutableComponent> lines, int wrapWidth) {
-		String stale = PackConfirmCopy.staleRequestedGroups(target());
-		if (!stale.isEmpty()) lines.addAll(wrapParagraph(this.font, stale, wrapWidth, ChatFormatting.RED));
-		String unavailable = PackConfirmCopy.requestedUnavailableGroups(target());
-		if (!unavailable.isEmpty()) lines.addAll(wrapParagraph(this.font, unavailable, wrapWidth, ChatFormatting.RED));
-	}
-
 	/** What happens to the player's own mods, right above the checkbox that decides it so it never scrolls away. */
 	private List<MutableComponent> existingModsLines() {
-		if (leftoverCheckbox == null) return List.of();
-		return wrapParagraph(
+		if (ownMods.isEmpty()) return List.of();
+		return UiText.wrapParagraph(
 				this.font, PackConfirmCopy.existingMods(keepExistingMods, ownMods.size()), dialogWidth(),
 				ChatFormatting.GRAY);
 	}
 
 	private void confirm() {
-		if (finished) return;
-		if (unverified && !unverifiedFiles.isEmpty() && countdown.running()) return;
-		if (firstInstall) {
-			if (!actions.reviewActive().getAsBoolean()) return;
-			finished = true;
-			actions.setFirstInstallLocalModCleanup().accept(!keepExistingMods);
-			ScreenManager.waiting(actions.cancelFromPlayer());
-			actions.startConfirmedUpdate().run();
-			return;
-		}
+		if (finished || locked()) return;
+		if (firstInstall && !actions.reviewActive().getAsBoolean()) return;
 		finished = true;
+		if (firstInstall) actions.setFirstInstallLocalModCleanup().accept(!keepExistingMods);
 		ScreenManager.waiting(actions.cancelFromPlayer());
-		laterContinue.run();
+		(firstInstall ? actions.startConfirmedUpdate() : laterContinue).run();
 	}
 
 	private void customize() {
 		if (finished) return;
-		Consumer<SelectionIntent> action = intent -> {
-			try {
-				if (!unverified && !actions.reviewActive().getAsBoolean()) {
-					throw new IllegalStateException("Modpack confirmation is no longer active");
-				}
-				if (firstInstall) actions.setFirstInstallLocalModCleanup().accept(!keepExistingMods);
-				actions.reselectAndPreview().accept(intent);
-			} catch (RuntimeException e) {
-				finished = false;
-				ScreenManager.failure(
-						FailureRequest.of(
-								e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.MULTIPLAYER,
-								null));
+		Set<String> newGroups = firstInstall ? Set.of() : laterPreview.groupConsequences().newGroups();
+		openGroups(target, headerSubtitle, newGroups, intent -> {
+			if (!unverified && !actions.reviewActive().getAsBoolean()) {
+				throw new IllegalStateException("Modpack confirmation is no longer active");
 			}
-		};
-		ScreenImpl.setScreen(
-				GroupSelectionScreen.forReview(
-						this, target(), originFull.isBlank() ? "" : PackConfirmCopy.displayOrigin(originFull),
-						laterPreview == null ? Set.of() : laterPreview.groupConsequences().newGroups(), actions,
-						action));
+			if (firstInstall) actions.setFirstInstallLocalModCleanup().accept(!keepExistingMods);
+			actions.reselectAndPreview().accept(intent);
+		});
 	}
 
 	private void openFiles() {
-		if (firstInstall) {
-			ScreenImpl.setScreen(
-					new ChangeBrowserScreen(
-							this, VersionedText.text("automodpack.browser.previewTitle"),
-							VersionedText.text("automodpack.firstConnect.description"), welcome.catalogue(),
-							PackWorkspace.groupNames(target().manifest()), null, "",
-							PackConfirmCopy.selectedBytes(target()), "").withMerged(target().manifest().mergedPaths()));
+		if (!firstInstall) {
+			openFiles(laterPreview);
 			return;
 		}
-		ChangeBrowserScreen browser = new ChangeBrowserScreen(
-				this, VersionedText.text("automodpack.browser.previewTitle"),
-				VersionedText.text(UpdatePreviewScreen.reviewKey(laterPreview.mode())), laterPreview.changeSet(),
-				laterPreview.featureNames(), null, "", laterPreview.uncachedAcquisitionBytes(), "")
-				.withMerged(laterPreview.mergedPaths());
-		if (laterPreview.mode() == UpdatePreview.Mode.UPDATE || laterPreview.mode() == UpdatePreview.Mode.ROLLBACK) {
-			browser.withAllFiles(laterPreview.finalContents());
-		}
-		ScreenImpl.setScreen(browser);
-	}
-
-	private void openHistory() {
-		var history = firstInstall ? welcome.patchNotes() : laterPreview.journal();
-		String name = target().manifest().modpackName();
-		ScreenImpl.setScreen(new ContentHistoryScreen(this, new HistoryViewRequest(history, -1, name, () -> {})));
+		ScreenImpl.setScreen(
+				new ChangeBrowserScreen(
+						this, VersionedText.text("automodpack.browser.previewTitle"),
+						VersionedText.text("automodpack.firstConnect.description"), welcome.catalogue(),
+						PackWorkspace.groupNames(target.manifest())).withDownload(PackConfirmCopy.selectedBytes(target))
+						.withMerged(target.manifest().mergedPaths()));
 	}
 
 	private void cancel() {
@@ -591,16 +461,11 @@ public final class PackConfirmScreen extends VersionedScreen {
 		int right = left + dialogWidth();
 		int y = factsTop;
 		for (Fact fact : facts) {
-			drawTextWithShadow(matrices, this.font, fact.label(), left + fact.indent(), y, TextColors.WHITE);
-			drawTextWithShadow(
-					matrices, this.font, fact.value(), right - this.font.width(fact.value()), y, TextColors.WHITE);
+			matrices.text(fact.label(), left + fact.indent(), y);
+			matrices.text(fact.value(), right - this.font.width(fact.value()), y);
 			y += FACT_HEIGHT;
 		}
-		for (int line = 0; line < existingModsLines.size(); line++) {
-			drawTextWithShadow(
-					matrices, this.font, existingModsLines.get(line), left, existingModsTop + line * LINE_HEIGHT,
-					TextColors.WHITE);
-		}
+		drawLines(matrices, existingModsLines, left, existingModsTop);
 	}
 
 	@Override

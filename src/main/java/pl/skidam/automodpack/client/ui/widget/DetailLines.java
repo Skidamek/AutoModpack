@@ -11,7 +11,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -97,12 +97,6 @@ public final class DetailLines extends UniformList<DetailLines.Entry> {
 		return true;
 	}
 
-	@Override
-	public RowView rowView(int index) {
-		Line line = this.children().get(index).line;
-		return new RowView((line.label() + " " + line.mark().sign + " " + line.full()).strip(), false, null);
-	}
-
 	public final class Entry extends Row<Entry> {
 		private final Line line;
 
@@ -120,46 +114,38 @@ public final class DetailLines extends UniformList<DetailLines.Entry> {
 		}
 
 		@Override
-		protected void versionedRender(
-				VersionedMatrices matrices,
-				int x,
-				int y,
-				int width,
-				int mouseX,
-				int mouseY,
-				boolean hovered,
-				float tickDelta) {
+		protected RowView view() {
+			return new RowView((line.label() + " " + line.mark().sign + " " + line.full()).strip(), false, null);
+		}
+
+		@Override
+		protected void versionedRender(VersionedMatrices matrices, Slot at) {
 			Font font = minecraft.font;
 			if (line.boxed()) {
-				matrices.fill(textLeft, y, textLeft + textRoom, y + ROW_HEIGHT, BOX_FILL);
+				matrices.fill(textLeft, at.y(), textLeft + textRoom, at.y() + ROW_HEIGHT, BOX_FILL);
 				if (line.tinted()) {
 					matrices.fill(
-							textLeft, y, textLeft + textRoom, y + ROW_HEIGHT,
+							textLeft, at.y(), textLeft + textRoom, at.y() + ROW_HEIGHT,
 							line.mark() == Mark.ADDED ? ADDED_FILL : REMOVED_FILL);
 				}
 				if (line.mark() != Mark.NONE) {
-					VersionedScreen.drawTextWithShadow(
-							matrices, font, VersionedText.literal(line.mark().sign).withStyle(color(line.mark())),
-							textLeft + BOX_MARKER, y + textTop, TextColors.WHITE);
+					matrices.text(
+							VersionedText.literal(line.mark().sign).withStyle(color(line.mark())),
+							textLeft + BOX_MARKER, at.y() + textTop);
 				}
 			}
 			if (!line.label().isEmpty()) {
-				VersionedScreen.drawTextWithShadow(
-						matrices, font, VersionedText.literal(line.label()).withStyle(ChatFormatting.GRAY), textLeft,
-						y + textTop, TextColors.WHITE);
+				matrices.text(
+						VersionedText.literal(line.label()).withStyle(ChatFormatting.GRAY), textLeft, at.y() + textTop);
 			}
 			int room = Math.max(1, textRoom - line.indent() - (line.boxed() ? BOX_MARKER : 0));
-			MutableComponent drawn = line.text();
-			if (font.width(drawn) > room) {
-				drawn = VersionedText.literal(VersionedScreen.truncateToWidth(font, drawn.getString(), room))
-						.withStyle(line.text().getStyle());
-			}
-			VersionedScreen
-					.drawTextWithShadow(matrices, font, drawn, textLeft + line.indent(), y + textTop, TextColors.WHITE);
-			boolean over = mouseX >= textLeft && mouseX < textLeft + textRoom && mouseY >= y && mouseY < y + ROW_HEIGHT
-					&& mouseY >= viewportTop() && mouseY < viewportBottom();
+			MutableComponent drawn = UiText.cut(font, line.text(), room);
+			matrices.text(drawn, textLeft + line.indent(), at.y() + textTop);
+			boolean over = at.mouseX() >= textLeft && at.mouseX() < textLeft + textRoom && at.mouseY() >= at.y()
+					&& at.mouseY() < at.y() + ROW_HEIGHT && at.mouseY() >= viewportTop()
+					&& at.mouseY() < viewportBottom();
 			if (over && !drawn.getString().equals(line.full())) {
-				VersionedScreen.showComponentTooltip(VersionedText.literal(line.full()), mouseX, mouseY);
+				VersionedScreen.showComponentTooltip(VersionedText.literal(line.full()), at.mouseX(), at.mouseY());
 			}
 		}
 	}

@@ -6,19 +6,13 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
-import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack_core.client.PackWorkspace;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership.MissingInstance;
 import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 
@@ -27,7 +21,7 @@ import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
  * older than the point they selected on the timeline, and so does everything a missing instance kept unless they pick
  * that instance; the text and the list of files always describe that choice.
  */
-final class CleanUpScreen extends VersionedScreen {
+final class CleanUpScreen extends DialogScreen {
 	/** The selected point: its snapshot, its name, and how many points are older than it. */
 	record Cutoff(long seq, String name, int older) {}
 
@@ -41,11 +35,10 @@ final class CleanUpScreen extends VersionedScreen {
 	private CleanUpChoice measured = CleanUpChoice.ONLY_UNNEEDED;
 	/** What the {@link #measured} choice deletes in bytes, or null until that is known. */
 	private Long freeable;
-	private int titleTop;
 
 	CleanUpScreen(StateHistoryScreen timeline, PackWorkspace workspace, Cutoff cutoff,
 			PackWorkspace.StorageUse storage) {
-		super(VersionedText.text("automodpack.storage.cleanupTitle"));
+		super(timeline, VersionedText.text("automodpack.storage.cleanupTitle"));
 		this.timeline = timeline;
 		this.workspace = workspace;
 		this.cutoff = cutoff;
@@ -58,64 +51,44 @@ final class CleanUpScreen extends VersionedScreen {
 		super.init();
 		// Also runs on the way back from the list of missing instances, where the choice may have changed.
 		measure();
+		ActionDefinition seeFiles = action("automodpack.storage.seeFiles", this::seeFiles);
+		ActionDefinition cleanUp = action("automodpack.storage.cleanupShort", this::cleanUp);
 		List<ActionRow> rows = new ArrayList<>();
 		if (!missingInstances.isEmpty()) {
-			rows.add(
-					actionRow(
-							ActionAreaLayout.RowKind.AUXILIARY,
-							secondaryAction(
-									VersionedText.text("automodpack.storage.missingInstances"),
-									button -> chooseInstances())));
+			rows.add(row(action("automodpack.storage.missingInstances", this::chooseInstances)));
 		}
-		ActionRow footer = actionRow(
-				ActionAreaLayout.RowKind.FOOTER,
-				secondaryAction(VersionedText.text("automodpack.cancel"), button -> onClose()),
-				optionalAction(VersionedText.text("automodpack.storage.seeFiles"), button -> seeFiles()),
-				primaryAction(VersionedText.text("automodpack.storage.cleanupShort"), button -> cleanUp()));
-		rows.add(footer);
-		ActionRow[] actions = rows.toArray(ActionRow[]::new);
-		List<MutableComponent> body = new ArrayList<>(
-				wrapParagraph(this.font, VersionedText.str("automodpack.storage.cleanupDeletes"), dialogWidth()));
-		paragraph(
-				body,
-				forgetsOlder ? UiFormat.plural(cutoff.older(), "automodpack.storage.cleanupForgets")
-						: VersionedText.text("automodpack.storage.cleanupKeepsAll"),
-				forgetsOlder ? ChatFormatting.YELLOW : ChatFormatting.WHITE);
+		rows.add(row(action("automodpack.cancel", this::onClose), seeFiles, cleanUp));
+		paragraph(VersionedText.text("automodpack.storage.cleanupDeletes"), ChatFormatting.WHITE);
+		if (forgetsOlder) {
+			paragraph(UiFormat.plural(cutoff.older(), "automodpack.storage.cleanupForgets"), ChatFormatting.YELLOW);
+		} else {
+			paragraph(VersionedText.text("automodpack.storage.cleanupKeepsAll"), ChatFormatting.WHITE);
+		}
 		if (!forgottenInstances.isEmpty()) {
 			paragraph(
-					body, UiFormat.plural(forgottenInstances.size(), "automodpack.storage.forgetsInstances"),
+					UiFormat.plural(forgottenInstances.size(), "automodpack.storage.forgetsInstances"),
 					ChatFormatting.YELLOW);
 		}
-		paragraph(body, freed(), ChatFormatting.GRAY);
+		paragraph(freed(), ChatFormatting.GRAY);
 		List<CheckboxWidget> stack = cutoff.older() == 0 ? List.of()
 				: List.of(
 						new CheckboxWidget(
-								this.font, checkboxLeft(), 0, checkboxWidth(),
+								this.font, 0, 0, checkboxWidth(),
 								VersionedText.text("automodpack.storage.cleanupOlder", cutoff.name()), forgetsOlder,
 								forgets -> {
 									forgetsOlder = forgets;
 									rebuild();
 								}));
-		Dialog dialog = layoutDialog(LINE_HEIGHT, body.size() * LINE_HEIGHT, checkboxStackHeight(stack), actions);
-		addDialogBody(dialog, body);
-		this.titleTop = dialog.titleTop();
-		addCheckboxStack(stack, dialog.stackTop());
-		List<AbstractWidget> buttons = addActionAreaAt(dialog.actionsTop(), actions);
-		buttons = buttons.subList(buttons.size() - footer.actions().size(), buttons.size());
+		show(stack, rows.toArray(ActionRow[]::new));
 		boolean frees = freeable != null && freeable > 0;
-		buttons.get(1).active = frees;
-		buttons.get(2).active = freeable != null && (frees || !choice().equals(CleanUpChoice.ONLY_UNNEEDED));
+		seeFiles.widget().active = frees;
+		cleanUp.widget().active = freeable != null && (frees || !choice().equals(CleanUpChoice.ONLY_UNNEEDED));
 	}
 
 	private Component freed() {
 		if (freeable == null) return VersionedText.text("automodpack.storage.measuring");
 		return freeable == 0 ? VersionedText.text("automodpack.storage.cleanupNothing")
 				: VersionedText.text("automodpack.storage.frees", UiFormat.formatSize(freeable));
-	}
-
-	private void paragraph(List<MutableComponent> body, Component text, ChatFormatting color) {
-		body.add(blankLine());
-		body.addAll(wrapParagraph(this.font, text.getString(), dialogWidth(), color));
 	}
 
 	private void chooseInstances() {
@@ -149,7 +122,7 @@ final class CleanUpScreen extends VersionedScreen {
 		}, failure -> {
 			// Coming back from the failure measures again.
 			if (choice.equals(measured)) measured = null;
-			StateHistoryScreen.showFailure(failure);
+			InstalledModpackController.storageFailure(failure);
 		});
 	}
 
@@ -161,17 +134,5 @@ final class CleanUpScreen extends VersionedScreen {
 	private void cleanUp() {
 		CleanUpChoice choice = choice();
 		timeline.free(() -> workspace.cleanUp(choice));
-	}
-
-	@Override
-	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(
-				matrices, this.font, this.title.copy().withStyle(ChatFormatting.BOLD), this.width / 2, titleTop,
-				TextColors.WHITE);
-	}
-
-	@Override
-	public void onClose() {
-		ScreenImpl.setScreen(timeline);
 	}
 }

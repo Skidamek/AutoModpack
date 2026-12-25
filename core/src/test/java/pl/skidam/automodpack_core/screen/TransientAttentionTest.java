@@ -18,15 +18,8 @@ class TransientAttentionTest {
 		TransientAttention attention = new TransientAttention();
 		long token = attention.beginEpisode();
 		assertTrue(attention.isCurrent(token));
-		assertFalse(attention.successorCommitted());
-	}
-
-	@Test
-	void staleEpisodeIsRejectedAfterSupersede() {
-		TransientAttention attention = new TransientAttention();
-		long first = attention.beginEpisode();
 		attention.supersede();
-		assertFalse(attention.isCurrent(first));
+		assertFalse(attention.isCurrent(token));
 		assertFalse(attention.successorCommitted());
 	}
 

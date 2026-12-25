@@ -1,5 +1,6 @@
 package pl.skidam.automodpack.client.ui.screen;
 
+import net.minecraft.network.chat.Component;
 import java.io.UncheckedIOException;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -14,7 +15,6 @@ import java.util.function.Consumer;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 /*? if >=26.3 {*/
@@ -27,8 +27,8 @@ import net.minecraft.client.gui.screens.WorldOptionsScreen;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ActivityTimeline;
@@ -162,7 +162,6 @@ public final class ServerScreen extends WorkspaceScreen {
 	@Override
 	public void tick() {
 		super.tick();
-		tickBusy(null);
 		if (asking || denied || System.currentTimeMillis() - answeredAt < REFRESH_MILLIS) return;
 		asking = true;
 		Request request = request(Action.STATE);
@@ -249,11 +248,10 @@ public final class ServerScreen extends WorkspaceScreen {
 
 	private void addInviteRow(int y) {
 		if (ownWorldClosed()) {
-			Button open = buttonWidget(
+			inviteButton(
 					(this.width - ActionAreaLayout.LONE_BUTTON) / 2, y, ActionAreaLayout.LONE_BUTTON,
-					ActionAreaLayout.BUTTON_HEIGHT, VersionedText.translatable(OPEN_TO_LAN), press -> openToLan());
-			setTooltip(open, VersionedText.text("automodpack.server.openToLan"));
-			this.addRenderableWidget(open);
+					VersionedText.translatable(OPEN_TO_LAN), VersionedText.text("automodpack.server.openToLan"),
+					this::openToLan);
 			return;
 		}
 		if (address.isBlank()) address = worldAddress();
@@ -266,7 +264,7 @@ public final class ServerScreen extends WorkspaceScreen {
 		int fieldWidth = rail - buttons;
 		addressField = fieldWidget(
 				left, y, fieldWidth, VersionedText.text("automodpack.server.address"), null, ADDRESS_MAX_LENGTH);
-		String hint = truncateToWidth(this.font, VersionedText.str("automodpack.server.address"), fieldWidth - 8);
+		String hint = UiText.truncateToWidth(this.font, VersionedText.str("automodpack.server.address"), fieldWidth - 8);
 		addressField.setValue(address);
 		addressField.setSuggestion(address.isEmpty() ? hint : "");
 		addressField.setResponder(value -> {
@@ -274,66 +272,55 @@ public final class ServerScreen extends WorkspaceScreen {
 			addressField.setSuggestion(value.isEmpty() ? hint : "");
 		});
 		setTooltip(addressField, VersionedText.text("automodpack.server.addressTooltip"));
-		Button invite = buttonWidget(
-				left + fieldWidth + ActionAreaLayout.SEAM, y, buttonWidth, ActionAreaLayout.BUTTON_HEIGHT,
-				VersionedText.text("automodpack.server.copyInvite"), press -> copyInvite());
-		setTooltip(
-				invite,
+		inviteButton(
+				left + fieldWidth + ActionAreaLayout.SEAM, y, buttonWidth,
+				VersionedText.text("automodpack.server.copyInvite"),
 				VersionedText.text(
 						"automodpack.server.fingerprint",
-						NetUtils.shortenFingerprint(state.fingerprint, SHORT_FINGERPRINT)));
-		this.addRenderableWidget(invite);
+						NetUtils.shortenFingerprint(state.fingerprint, SHORT_FINGERPRINT)),
+				this::copyInvite);
 		if (!dns) return;
-		Button record = buttonWidget(
-				left + rail - buttonWidth, y, buttonWidth, ActionAreaLayout.BUTTON_HEIGHT,
-				VersionedText.text("automodpack.server.copyDns"), press -> copyDns());
-		setTooltip(record, VersionedText.text("automodpack.server.copyDnsTooltip"));
-		this.addRenderableWidget(record);
+		inviteButton(
+				left + rail - buttonWidth, y, buttonWidth, VersionedText.text("automodpack.server.copyDns"),
+				VersionedText.text("automodpack.server.copyDnsTooltip"), this::copyDns);
+	}
+
+	private void inviteButton(int x, int y, int width, Component label, Component tooltip, Runnable press) {
+		setTooltip(
+				this.addRenderableWidget(
+						buttonWidget(x, y, width, ActionAreaLayout.BUTTON_HEIGHT, label, button -> press.run())),
+				tooltip);
 	}
 
 	private ActionRow[] rail() {
 		List<ActionDefinition> pack = new ArrayList<>();
 		List<ActionDefinition> footer = new ArrayList<>();
 		footer.add(backAction());
-		if (allows(Action.PUBLISH)) {
-			pack.add(
-					enabled(
-							"automodpack.server.publishConfirm",
-							() -> ScreenImpl.setScreen(new ServerPublishScreen(this, this, 0, null))));
-		}
-		if (allows(Action.HISTORY)) {
-			pack.add(enabled("automodpack.server.history", () -> ScreenImpl.setScreen(new ServerHistoryScreen(this))));
-		}
-		if (allows(Action.GROUPS)) {
-			pack.add(enabled("automodpack.server.groups", () -> ScreenImpl.setScreen(new ServerGroupsScreen(this))));
-		}
-		if (allows(Action.RELOAD)) {
-			pack.add(
-					enabled(
-							"automodpack.server.reload",
-							() -> act(request(Action.RELOAD), VersionedText.text("automodpack.server.reloaded"))));
-		}
+		offer(
+				pack, Action.PUBLISH, "automodpack.server.publishConfirm",
+				() -> ScreenImpl.setScreen(new ServerPublishScreen(this, this, 0, null)));
+		offer(
+				pack, Action.HISTORY, "automodpack.server.history",
+				() -> ScreenImpl.setScreen(new ServerHistoryScreen(this)));
+		offer(
+				pack, Action.GROUPS, "automodpack.server.groups",
+				() -> ScreenImpl.setScreen(new ServerGroupsScreen(this)));
+		offerRun(pack, Action.RELOAD, "automodpack.server.reload", "automodpack.server.reloaded");
 		if (allows(Action.SHARE)) footer.add(shareAction(state.sharing));
-		if (allows(Action.START)) {
-			footer.add(
-					enabled(
-							"automodpack.server.start",
-							() -> act(request(Action.START), VersionedText.text("automodpack.server.started"))));
-		}
-		if (allows(Action.RESTART)) {
-			footer.add(
-					enabled(
-							"automodpack.server.restart",
-							() -> act(request(Action.RESTART), VersionedText.text("automodpack.server.restarted"))));
-		}
-		if (allows(Action.STOP)) {
-			footer.add(
-					enabled(
-							"automodpack.server.stop",
-							() -> act(request(Action.STOP), VersionedText.text("automodpack.server.stopped"))));
-		}
-		return new ActionRow[]{actionRow(ActionAreaLayout.RowKind.AUXILIARY, pack.toArray(ActionDefinition[]::new)),
-				actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
+		offerRun(footer, Action.START, "automodpack.server.start", "automodpack.server.started");
+		offerRun(footer, Action.RESTART, "automodpack.server.restart", "automodpack.server.restarted");
+		offerRun(footer, Action.STOP, "automodpack.server.stop", "automodpack.server.stopped");
+		return new ActionRow[]{row(pack), row(footer)};
+	}
+
+	/** Adds a button for something the server lets this player do. */
+	private void offer(List<ActionDefinition> row, Action action, String key, Runnable press) {
+		if (allows(action)) row.add(enabled(key, press));
+	}
+
+	/** An {@link #offer} that runs right away and then says {@code doneKey}. */
+	private void offerRun(List<ActionDefinition> row, Action action, String key, String doneKey) {
+		offer(row, action, key, () -> act(request(action), VersionedText.text(doneKey)));
 	}
 
 	/** Whether the server offers this right now. */
@@ -342,8 +329,7 @@ public final class ServerScreen extends WorkspaceScreen {
 	}
 
 	private ActionDefinition enabled(String key, Runnable press) {
-		return isBusy() ? disabledAction(VersionedText.text(key))
-				: optionalAction(VersionedText.text(key), button -> press.run());
+		return isBusy() ? disabled(key) : action(key, press);
 	}
 
 	private ActionDefinition shareAction(Sharing sharing) {
@@ -370,7 +356,7 @@ public final class ServerScreen extends WorkspaceScreen {
 
 	private List<MutableComponent> lines() {
 		if (denied) {
-			return wrapParagraph(
+			return UiText.wrapParagraph(
 					this.font, VersionedText.str("automodpack.server.denied"), pageWidth(), ChatFormatting.RED);
 		}
 		if (state == null) {
@@ -378,7 +364,7 @@ public final class ServerScreen extends WorkspaceScreen {
 		}
 		List<MutableComponent> lines = new ArrayList<>();
 		if (headline() == null) {
-			lines.addAll(wrapParagraph(this.font, status(), pageWidth(), ChatFormatting.YELLOW));
+			lines.addAll(UiText.wrapParagraph(this.font, status(), pageWidth(), ChatFormatting.YELLOW));
 		}
 		if (served()) {
 			lines.add(
@@ -402,7 +388,7 @@ public final class ServerScreen extends WorkspaceScreen {
 	}
 
 	private MutableComponent fitted(MutableComponent line, ChatFormatting color) {
-		return VersionedText.literal(truncateToWidth(this.font, line.getString(), pageWidth())).withStyle(color);
+		return VersionedText.literal(UiText.truncateToWidth(this.font, line.getString(), pageWidth())).withStyle(color);
 	}
 
 	private String status() {
@@ -529,10 +515,7 @@ public final class ServerScreen extends WorkspaceScreen {
 		if (timeline != null) {
 			timeline.drawGraph(matrices, graphTop, mouseX, mouseY);
 		} else if (served() && !state.external) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.text("automodpack.server.noDownloads").withStyle(ChatFormatting.GRAY), this.width / 2,
-					(listTop + listBottom - LINE_HEIGHT) / 2, TextColors.WHITE);
+			matrices.centeredText(VersionedText.text("automodpack.server.noDownloads").withStyle(ChatFormatting.GRAY), this.width / 2, (listTop + listBottom - LINE_HEIGHT) / 2);
 		}
 	}
 }

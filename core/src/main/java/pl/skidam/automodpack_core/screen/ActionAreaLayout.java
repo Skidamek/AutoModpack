@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.screen;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Pure geometry for the action areas shared by the custom screens. Every row sits on one 308px rail, the
@@ -21,40 +20,10 @@ public final class ActionAreaLayout {
 
 	private ActionAreaLayout() {}
 
-	public enum RowKind {
-		AUXILIARY, FOOTER
-	}
+	public record Placement(int x, int y, int width) {}
 
-	public enum Role {
-		SECONDARY, OPTIONAL, PRIMARY
-	}
-
-	public record Action(String id, Role role) {
-		public Action {
-			Objects.requireNonNull(id, "action id");
-			Objects.requireNonNull(role, "action role");
-			if (id.isBlank()) throw new IllegalArgumentException("action id must not be blank");
-		}
-	}
-
-	public record Row(RowKind kind, List<Action> actions) {
-		public Row {
-			Objects.requireNonNull(kind, "row kind");
-			actions = List.copyOf(actions);
-			if (actions.size() > MAX_PER_ROW) {
-				throw new IllegalArgumentException(
-						"a row holds at most " + MAX_PER_ROW + " buttons, got " + actions.size());
-			}
-		}
-	}
-
-	public record Placement(String id, int x, int y, int width, int height, RowKind rowKind, Role role) {}
-
-	public record Layout(List<Placement> placements, int top, int bottom) {
-		public Layout {
-			placements = List.copyOf(placements);
-		}
-	}
+	/** Where every button goes, row by row from the top. */
+	public record Layout(List<Placement> placements, int top, int bottom) {}
 
 	/** The width each of {@code count} buttons gets on a rail of {@code width}: 200, 152, 100, 74 on the full rail. */
 	public static int buttonWidth(int count, int width) {
@@ -62,67 +31,33 @@ public final class ActionAreaLayout {
 		return (width - SEAM * (count - 1)) / count;
 	}
 
-	/** Lays rows out from top to bottom on a rail centered in {@code [left, left + width)}. */
-	public static Layout fromTop(int left, int top, int width, int rowGap, List<Row> rows) {
-		return fromTop(left, top, width, RAIL, rowGap, rows);
-	}
-
-	/** The same rows on a rail of at most {@code maxRail}, for a card whose buttons are as wide as its text. */
-	public static Layout fromTop(int left, int top, int width, int maxRail, int rowGap, List<Row> rows) {
+	/**
+	 * Lays rows of {@code counts} buttons out from top to bottom on a rail of at most {@code maxRail}, centered in
+	 * {@code [left, left + width)}. On a rail narrower than 308 a row's last button absorbs the rounding remainder.
+	 */
+	public static Layout fromTop(int left, int top, int width, int maxRail, List<Integer> counts) {
 		int rail = Math.max(1, Math.min(maxRail, width));
 		int railLeft = left + (Math.max(1, width) - rail) / 2;
-		int safeGap = Math.max(0, rowGap);
 		List<Placement> placements = new ArrayList<>();
-		int cursor = top;
-		for (Row row : rows) {
-			if (row.actions().isEmpty()) continue;
-			if (!placements.isEmpty()) cursor += safeGap;
-			placements.addAll(layoutRow(railLeft, cursor, rail, row));
-			cursor += BUTTON_HEIGHT;
+		int y = top;
+		for (int count : counts) {
+			if (count > MAX_PER_ROW) {
+				throw new IllegalArgumentException("a row holds at most " + MAX_PER_ROW + " buttons, got " + count);
+			}
+			if (count == 0) continue;
+			if (!placements.isEmpty()) y += GAP;
+			int button = buttonWidth(count, rail);
+			int x = count == 1 ? railLeft + (rail - button) / 2 : railLeft;
+			for (int i = 1; i < count; i++, x += button + SEAM) placements.add(new Placement(x, y, button));
+			placements.add(new Placement(x, y, count == 1 ? button : railLeft + rail - x));
+			y += BUTTON_HEIGHT;
 		}
-		return new Layout(placements, top, cursor);
+		return new Layout(placements, top, y);
 	}
 
-	/** Lays rows out above a fixed bottom edge, preserving the supplied top-to-bottom row order. */
-	public static Layout fromBottom(int left, int bottom, int width, int rowGap, List<Row> rows) {
-		return fromBottom(left, bottom, width, RAIL, rowGap, rows);
-	}
-
-	/** The same rows on a rail of at most {@code maxRail}, for a page whose four labels need more room. */
-	public static Layout fromBottom(int left, int bottom, int width, int maxRail, int rowGap, List<Row> rows) {
-		Layout unanchored = fromTop(left, 0, width, maxRail, rowGap, rows);
-		int shift = bottom - unanchored.bottom();
-		List<Placement> placements = new ArrayList<>(unanchored.placements().size());
-		for (Placement placement : unanchored.placements()) {
-			placements.add(
-					new Placement(
-							placement.id(), placement.x(), placement.y() + shift, placement.width(), placement.height(),
-							placement.rowKind(), placement.role()));
-		}
-		return new Layout(placements, unanchored.top() + shift, bottom);
-	}
-
-	/** Splits the rail evenly; on a rail narrower than 308 the last button absorbs the rounding remainder. */
-	private static List<Placement> layoutRow(int left, int top, int rail, Row row) {
-		List<Action> actions = row.actions();
-		int count = actions.size();
-		int base = buttonWidth(count, rail);
-		if (count == 1) {
-			Action action = actions.get(0);
-			return List.of(
-					new Placement(
-							action.id(), left + (rail - base) / 2, top, base, BUTTON_HEIGHT, row.kind(),
-							action.role()));
-		}
-		int extra = rail - SEAM * (count - 1) - base * count;
-		List<Placement> placements = new ArrayList<>(count);
-		int x = left;
-		for (int i = 0; i < count; i++) {
-			Action action = actions.get(i);
-			int width = i == count - 1 ? base + extra : base;
-			placements.add(new Placement(action.id(), x, top, width, BUTTON_HEIGHT, row.kind(), action.role()));
-			x += width + SEAM;
-		}
-		return placements;
+	/** The same rows above a fixed bottom edge. */
+	public static Layout fromBottom(int left, int bottom, int width, int maxRail, List<Integer> counts) {
+		int height = fromTop(left, 0, width, maxRail, counts).bottom();
+		return fromTop(left, bottom - height, width, maxRail, counts);
 	}
 }

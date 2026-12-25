@@ -27,7 +27,8 @@ class L10nBundleTest {
 		assertTrue(Files.isRegularFile(bundle), "Run :packLangBundle before this test: " + bundle);
 
 		Map<String, Map<String, String>> locales = LangCatalogFixture.load().locales();
-		L10n.Catalog loose = new L10n.Catalog(Set.copyOf(locales.keySet()), locales, null);
+		L10n.Catalog loose = new L10n.Catalog(
+				Set.copyOf(locales.keySet()), code -> locales.getOrDefault(code, Map.of()));
 		L10n.Catalog packed;
 		try (InputStream input = Files.newInputStream(bundle)) {
 			packed = L10n.catalogFromBundle(input);

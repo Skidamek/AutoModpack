@@ -12,7 +12,7 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
@@ -108,19 +108,12 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	}
 
 	private List<MutableComponent> rowLines(Row row, int width) {
-		ChatFormatting idColor;
-		if (key(row).equals(selectedKey)) {
-			idColor = ChatFormatting.GREEN;
-		} else if (row.present) {
-			idColor = ChatFormatting.WHITE;
-		} else {
-			idColor = ChatFormatting.YELLOW;
-		}
-		MutableComponent title = VersionedText.literal(truncateToWidth(this.font, row.id, width)).withStyle(idColor);
-		String subtitleText = row.present ? row.fileName : VersionedText.str("automodpack.pinnedMods.missingSubtitle");
-		MutableComponent subtitle = VersionedText.literal(truncateToWidth(this.font, subtitleText, width))
-				.withStyle(ChatFormatting.GRAY);
-		return List.of(title, subtitle);
+		ChatFormatting color = row.present ? ChatFormatting.WHITE : ChatFormatting.YELLOW;
+		if (key(row).equals(selectedKey)) color = ChatFormatting.GREEN;
+		String subtitle = row.present ? row.fileName : VersionedText.str("automodpack.pinnedMods.missingSubtitle");
+		return List.of(
+				UiText.cut(this.font, VersionedText.literal(row.id), width).withStyle(color),
+				UiText.cut(this.font, VersionedText.literal(subtitle), width).withStyle(ChatFormatting.GRAY));
 	}
 
 	private void toggle(Row row) {
@@ -170,10 +163,9 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 		drawPageHeader(
 				matrices, this.title, VersionedText.text("automodpack.pinnedMods.description"), 0, mouseX, mouseY);
 		if (!loading && rows().isEmpty()) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
+			matrices.centeredText(
 					VersionedText.text("automodpack.pinnedMods.empty").withStyle(ChatFormatting.GRAY), this.width / 2,
-					listTop + 8, TextColors.WHITE);
+					listTop + 8);
 		}
 	}
 

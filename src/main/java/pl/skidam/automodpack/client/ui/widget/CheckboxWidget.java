@@ -10,7 +10,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 
-import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
@@ -74,7 +74,7 @@ public class CheckboxWidget extends VersionedControl {
 	}
 
 	private List<MutableComponent> wrapLabel(Component message, int textWidth) {
-		List<MutableComponent> lines = VersionedScreen.wrapParagraph(font, message.getString(), textWidth);
+		List<MutableComponent> lines = UiText.wrapParagraph(font, message.getString(), textWidth);
 		return (lines.size() > MAX_ROWS ? List.copyOf(lines.subList(0, MAX_ROWS)) : lines).stream()
 				.<MutableComponent>map(line -> line.withStyle(message.getStyle()))
 				.toList();
@@ -98,15 +98,15 @@ public class CheckboxWidget extends VersionedControl {
 		int textX = left + BOX_SIZE + TEXT_SPACING;
 		int textY = top + BOX_SIZE / 2 - labelLines.size() * font.lineHeight / 2;
 		for (int line = 0; line < labelLines.size(); line++) {
-			VersionedScreen.drawTextWithShadow(
-					matrices, font, labelLines.get(line), textX, textY + line * font.lineHeight, TextColors.WHITE);
+			matrices.text(labelLines.get(line), textX, textY + line * font.lineHeight);
 		}
 	}
 
 	/** Draws the box in its state's cell of the shared sprite strip. */
 	protected static void drawBox(VersionedMatrices matrices, int x, int y, State state) {
-		VersionedScreen.drawTexture(
-				TEXTURE, matrices, x, y, state.ordinal() * BOX_SIZE, 0, BOX_SIZE, BOX_SIZE, BOX_SIZE * 3, BOX_SIZE);
+		matrices.blit(
+				TEXTURE, x, y, BOX_SIZE, BOX_SIZE, state.ordinal() * BOX_SIZE, 0, BOX_SIZE, BOX_SIZE, BOX_SIZE * 3,
+				BOX_SIZE);
 	}
 
 	/** Version-proof geometry access for screens that lay the checkbox out manually. */

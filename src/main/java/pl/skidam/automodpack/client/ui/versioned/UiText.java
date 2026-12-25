@@ -2,16 +2,23 @@ package pl.skidam.automodpack.client.ui.versioned;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntPredicate;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 /** Pure font-metric text helpers: wrapping, truncation and fitting, with no screen state. */
-final class UiText {
+public final class UiText {
 	private UiText() {}
 
-	static MutableComponent joinToWidth(Font font, List<MutableComponent> segments, String separator, int maxWidth) {
+	/** Styled segments joined by a gray separator; cut to gray plain text when they do not fit {@code maxWidth}. */
+	public static MutableComponent joinToWidth(
+			Font font,
+			List<MutableComponent> segments,
+			String separator,
+			int maxWidth) {
 		String plain = String.join(separator, segments.stream().map(MutableComponent::getString).toList());
 		// Styles are per segment, so a cut would land mid-color; a line too long for its colors falls back to gray.
 		if (font.width(plain) > maxWidth) {
@@ -25,7 +32,7 @@ final class UiText {
 		return line;
 	}
 
-	static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {
+	public static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {
 		List<MutableComponent> lines = new ArrayList<>();
 		for (String line : wrapToWidth(font, text, maxWidth)) {
 			MutableComponent component = VersionedText.literal(line);
@@ -35,7 +42,7 @@ final class UiText {
 		return lines;
 	}
 
-	static String truncateToWidth(Font font, String text, int maxWidth) {
+	public static String truncateToWidth(Font font, String text, int maxWidth) {
 		if (text == null || text.isEmpty() || maxWidth <= 0) return "";
 		if (font.width(text) <= maxWidth) return text;
 		String ellipsis = "…";
@@ -43,8 +50,15 @@ final class UiText {
 		return fitPrefix(font, text, maxWidth - font.width(ellipsis)).stripTrailing() + ellipsis;
 	}
 
+	/** The text in its own style, cut when it is wider than {@code maxWidth}. */
+	public static MutableComponent cut(Font font, Component text, int maxWidth) {
+		if (font.width(text) <= maxWidth) return text.copy();
+		return VersionedText.literal(truncateToWidth(font, text.getString(), Math.max(1, maxWidth)))
+				.withStyle(text.getStyle());
+	}
+
 	/** Keeps the end of the text, for paths whose start is the same everywhere. */
-	static String truncateStartToWidth(Font font, String text, int maxWidth) {
+	public static String truncateStartToWidth(Font font, String text, int maxWidth) {
 		if (font.width(text) <= maxWidth) return text;
 		String ellipsis = "…";
 		int start = 0;
@@ -54,14 +68,14 @@ final class UiText {
 		return ellipsis + text.substring(start);
 	}
 
-	static List<String> wrapToWidth(Font font, String text, int maxWidth) {
+	public static List<String> wrapToWidth(Font font, String text, int maxWidth) {
 		if (text == null || text.isBlank() || maxWidth <= 0) return new ArrayList<>();
 		List<String> lines = new ArrayList<>();
 		wrapLines(font, text, maxWidth, Integer.MAX_VALUE, lines);
 		return lines;
 	}
 
-	static List<String> wrapToWidth(Font font, String text, int maxWidth, int maxLines) {
+	public static List<String> wrapToWidth(Font font, String text, int maxWidth, int maxLines) {
 		if (maxLines <= 0 || text == null || text.isBlank() || maxWidth <= 0) return new ArrayList<>();
 		List<String> lines = new ArrayList<>();
 		boolean overflow = wrapLines(font, text, maxWidth, maxLines, lines);
@@ -97,15 +111,20 @@ final class UiText {
 		return false;
 	}
 
-	/** Largest prefix fitting maxWidth; width grows monotonically with length, so the fit binary searches in O(n log n). */
 	private static String fitPrefix(Font font, String text, int maxWidth) {
+		return text
+				.substring(0, longestFit(text.length(), length -> font.width(text.substring(0, length)) <= maxWidth));
+	}
+
+	/** Longest of the lengths up to {@code length} that fits; width grows with length, so a binary search finds it. */
+	public static int longestFit(int length, IntPredicate fits) {
 		int lo = 0;
-		int hi = text.length();
+		int hi = length;
 		while (lo < hi) {
 			int mid = (lo + hi + 1) / 2;
-			if (font.width(text.substring(0, mid)) <= maxWidth) lo = mid;
+			if (fits.test(mid)) lo = mid;
 			else hi = mid - 1;
 		}
-		return text.substring(0, lo);
+		return lo;
 	}
 }

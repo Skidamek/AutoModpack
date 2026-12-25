@@ -71,9 +71,13 @@ public final class ChangeBrowserProjection {
 	}
 
 	private static Aggregate aggregate(Collection<FileRow> files) {
-		Aggregate aggregate = Aggregate.empty();
-		for (FileRow file : files) aggregate = aggregate.merge(Aggregate.single(file.kind(), file.size()));
-		return aggregate;
+		long bytes = 0;
+		EnumMap<ChangeSet.Kind, Long> kinds = new EnumMap<>(ChangeSet.Kind.class);
+		for (FileRow file : files) {
+			bytes = Math.addExact(bytes, file.size());
+			kinds.merge(file.kind(), 1L, Long::sum);
+		}
+		return new Aggregate(files.size(), bytes, Collections.unmodifiableMap(kinds));
 	}
 
 	/** A file query. Empty sets mean no restriction; {@code source} is {@code null} for no restriction, TRUE for occurrences with references, FALSE for mods, resource packs and shader packs without one. */
@@ -116,12 +120,9 @@ public final class ChangeBrowserProjection {
 
 		private static Set<String> normalized(Collection<String> values, boolean lowerCase) {
 			TreeSet<String> normalized = new TreeSet<>();
-			if (values != null) {
-				for (String value : values) {
-					if (value != null && !value.isBlank()) {
-						normalized.add(lowerCase ? value.trim().toLowerCase(Locale.ROOT) : value.trim());
-					}
-				}
+			for (String value : values == null ? List.<String>of() : values) {
+				if (value == null || value.isBlank()) continue;
+				normalized.add(lowerCase ? value.trim().toLowerCase(Locale.ROOT) : value.trim());
 			}
 			return Collections.unmodifiableSet(normalized);
 		}
@@ -179,21 +180,16 @@ public final class ChangeBrowserProjection {
 		}
 
 		public long size() {
-			long size = 0;
-			for (ChangeSet.Occurrence occurrence : occurrences) size = Math.max(size, occurrence.size());
-			return size;
+			return occurrences.stream().mapToLong(ChangeSet.Occurrence::size).max().orElse(0);
 		}
 
 		/** The largest recorded size of the state this row replaces, or {@code null} when no occurrence knows its before-state. */
 		public Long beforeSize() {
-			Long beforeSize = null;
-			for (ChangeSet.Occurrence occurrence : occurrences) {
-				if (occurrence.beforeSize() != null) {
-					beforeSize = beforeSize == null ? occurrence.beforeSize()
-							: Math.max(beforeSize, occurrence.beforeSize());
-				}
-			}
-			return beforeSize;
+			return occurrences.stream()
+					.map(ChangeSet.Occurrence::beforeSize)
+					.filter(Objects::nonNull)
+					.max(Comparator.naturalOrder())
+					.orElse(null);
 		}
 
 		public Set<String> contentKinds() {
@@ -223,53 +219,10 @@ public final class ChangeBrowserProjection {
 		}
 	}
 
-	/** File and byte counts, in total and per change kind. */
-	public record Aggregate(long fileCount, long byteCount, Map<ChangeSet.Kind, KindAggregate> byKind) {
-		public Aggregate {
-			EnumMap<ChangeSet.Kind, KindAggregate> normalized = new EnumMap<>(ChangeSet.Kind.class);
-			if (byKind != null) {
-				for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : byKind.entrySet()) {
-					if (entry.getValue() != null && entry.getValue().fileCount() > 0) {
-						normalized
-								.put(Objects.requireNonNull(entry.getKey(), "aggregate change kind"), entry.getValue());
-					}
-				}
-			}
-			byKind = Collections.unmodifiableMap(normalized);
-		}
-
-		public static Aggregate empty() {
-			return new Aggregate(0, 0, Map.of());
-		}
-
-		private static Aggregate single(ChangeSet.Kind kind, long size) {
-			return new Aggregate(1, size, Map.of(kind, new KindAggregate(1, size)));
-		}
-
-		public KindAggregate forKind(ChangeSet.Kind kind) {
-			return byKind.getOrDefault(kind, KindAggregate.EMPTY);
-		}
-
-		private Aggregate merge(Aggregate other) {
-			EnumMap<ChangeSet.Kind, KindAggregate> merged = new EnumMap<>(ChangeSet.Kind.class);
-			merged.putAll(byKind);
-			for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : other.byKind.entrySet()) {
-				merged.merge(entry.getKey(), entry.getValue(), KindAggregate::merge);
-			}
-			return new Aggregate(
-					Math.addExact(fileCount, other.fileCount), Math.addExact(byteCount, other.byteCount), merged);
-		}
-	}
-
-	public record KindAggregate(long fileCount, long byteCount) {
-		private static final KindAggregate EMPTY = new KindAggregate(0, 0);
-
-		public KindAggregate {
-		}
-
-		private static KindAggregate merge(KindAggregate first, KindAggregate second) {
-			return new KindAggregate(
-					Math.addExact(first.fileCount, second.fileCount), Math.addExact(first.byteCount, second.byteCount));
+	/** How many files there are, in total and per change kind, and their bytes. */
+	public record Aggregate(long fileCount, long byteCount, Map<ChangeSet.Kind, Long> byKind) {
+		public long count(ChangeSet.Kind kind) {
+			return byKind.getOrDefault(kind, 0L);
 		}
 	}
 }

@@ -113,7 +113,7 @@ class PromptsTest {
 	private static boolean hasAnswerLabelKey(Prompt prompt, String answer, String key) {
 		return prompt.rows()
 				.stream()
-				.flatMap(row -> row.actions().stream())
+				.flatMap(List::stream)
 				.anyMatch(
 						action -> answer.equals(action.answer()) && action.label() instanceof Prompt.Text text
 								&& key.equals(text.key()));
@@ -128,15 +128,12 @@ class PromptsTest {
 	private static boolean hasLiteralAnswer(Prompt prompt, String answer) {
 		return prompt.rows()
 				.stream()
-				.flatMap(row -> row.actions().stream())
+				.flatMap(List::stream)
 				.anyMatch(action -> answer.equals(action.answer()) && action.label() instanceof Prompt.Literal);
 	}
 
 	private static boolean hasAnswer(Prompt prompt, String answer) {
-		return prompt.rows()
-				.stream()
-				.flatMap(row -> row.actions().stream())
-				.anyMatch(action -> answer.equals(action.answer()));
+		return prompt.rows().stream().flatMap(List::stream).anyMatch(action -> answer.equals(action.answer()));
 	}
 
 	private static ChangeSet.Change kept(String path) {

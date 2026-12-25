@@ -13,6 +13,7 @@ import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.audio.AudioManager;
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedIconButton;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
@@ -60,12 +61,6 @@ public class DownloadScreen extends VersionedScreen {
 		this.onCancel = onCancel;
 	}
 
-	@Override
-	protected void init() {
-		super.init();
-		initWidgets();
-	}
-
 	/** Hands the still-visible wait screen the live download, so the staged view and the waiting music never restart. */
 	public void attach(DownloadView download, String header, Runnable onCancel) {
 		this.download = download;
@@ -74,13 +69,10 @@ public class DownloadScreen extends VersionedScreen {
 		if (cancelButton != null) cancelButton.active = true;
 	}
 
-	private void initWidgets() {
-		ActionRow cancelRow = actionRow(
-				ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.cancel"), button -> {
-					cancelButton.active = false;
-					cancelDownload();
-					AudioManager.stopMusic();
-				}));
+	@Override
+	protected void init() {
+		super.init();
+		ActionRow cancelRow = row(action("automodpack.cancel", this::onClose));
 		downloadDialog = layoutDialog(0, DOWNLOAD_BLOCK, 0, cancelRow);
 		statusDialog = layoutDialog(0, STATUS_BLOCK, 0, cancelRow);
 		cancelButton = addActionAreaAt(downloadDialog.actionsTop(), cancelRow).get(0);
@@ -88,7 +80,7 @@ public class DownloadScreen extends VersionedScreen {
 		// The music toggle is one square icon button 4px right of Cancel, the vanilla icon-button idiom.
 		// No label on the button: the icon speaks and the tooltip names it - a text label inside a 20px button scissor-clips mid-word.
 		musicButton = addRenderableWidget(
-				VersionedScreen.iconButtonWidget(
+				iconButtonWidget(
 						0, 0, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note",
 						VersionedText.text("automodpack.music.play")));
 		placeButtons(downloadDialog);
@@ -104,158 +96,113 @@ public class DownloadScreen extends VersionedScreen {
 
 	/** Unlike the details screen's preview, this choice is the player's real one and is remembered for the next download. */
 	private void toggleMusic() {
-		if (AudioManager.isMusicPlaying()) {
-			AudioManager.stopMusic();
-			controller.workspace().setMusicEnabled(false);
-		} else {
-			AudioManager.playMusic();
-			controller.workspace().setMusicEnabled(true);
-		}
+		boolean play = !AudioManager.isMusicPlaying();
+		if (play) AudioManager.playMusic();
+		else AudioManager.stopMusic();
+		controller.workspace().setMusicEnabled(play);
 	}
 
-	private void updateUIState() {
-		if (download == null || !download.isRunning()) return;
-
+	private void updateDownloadTexts() {
 		long now = System.currentTimeMillis();
-		if (now - lastTextUpdate >= TEXT_UPDATE_INTERVAL) {
-			lastTextUpdate = now;
-
-			cachedStage = download.getStage();
-			cachedPercentage = download.getPrecisePercentage();
-			cachedSpeed = ByteFormat.formatSpeed(download.getDownloadSpeed());
-			cachedETA = ByteFormat.formatETA(download.getETA());
-		}
+		if (now - lastTextUpdate < TEXT_UPDATE_INTERVAL) return;
+		lastTextUpdate = now;
+		cachedStage = download.getStage();
+		cachedPercentage = download.getPrecisePercentage();
+		cachedSpeed = ByteFormat.formatSpeed(download.getDownloadSpeed());
+		cachedETA = ByteFormat.formatETA(download.getETA());
 	}
 
-	private boolean downloadsInProgress() {
-		return download != null && !download.downloadingNames().isEmpty();
+	private void line(VersionedMatrices matrices, Component text, int y, ChatFormatting style) {
+		matrices.centeredText(text.copy().withStyle(style), this.width / 2, y);
+	}
+
+	private void drawHeader(VersionedMatrices matrices, int y) {
+		line(
+				matrices, VersionedText.literal(UiText.truncateToWidth(this.font, header, dialogWidth())), y,
+				ChatFormatting.BOLD);
 	}
 
 	private void drawDownloadingFiles(VersionedMatrices matrices, int top) {
-		int y = top + 16;
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.text("automodpack.download.downloading").withStyle(ChatFormatting.BOLD), this.width / 2,
-				y, TextColors.WHITE);
 		List<String> names = download.downloadingNames();
+		if (names.isEmpty()) return;
+		line(matrices, VersionedText.text("automodpack.download.downloading"), top + 16, ChatFormatting.BOLD);
 		int shown = Math.min(3, names.size());
-		int currentY = y + 14;
-		for (int index = 0; index < shown; index++) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.literal(truncateToWidth(this.font, names.get(index), Math.max(1, dialogWidth() - 20)))
-							.withStyle(ChatFormatting.GRAY),
-					this.width / 2, currentY, TextColors.WHITE);
-			currentY += 10;
+		int y = top + 30;
+		for (String name : names.subList(0, shown)) {
+			String cut = UiText.truncateToWidth(this.font, name, Math.max(1, dialogWidth() - 20));
+			line(matrices, VersionedText.literal(cut), y, ChatFormatting.GRAY);
+			y += 10;
 		}
 		if (names.size() > shown) {
-			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.text("automodpack.download.moreFiles", names.size() - shown)
-							.withStyle(ChatFormatting.GRAY),
-					this.width / 2, currentY, TextColors.WHITE);
+			Component more = VersionedText.text("automodpack.download.moreFiles", names.size() - shown);
+			line(matrices, more, y, ChatFormatting.GRAY);
 		}
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		updateUIState();
 		AudioManager.updateVolume();
-
 		if (download != null && download.isRunning()) {
 			placeButtons(downloadDialog);
-			int top = downloadDialog.bodyTop();
-			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header, dialogWidth()))
-							.withStyle(ChatFormatting.BOLD),
-					this.width / 2, top, TextColors.WHITE);
-			if (downloadsInProgress()) drawDownloadingFiles(matrices, top);
-			boolean complete = cachedPercentage >= 99.9;
-			if (complete) {
-				drawCenteredTextWithShadow(
-						matrices, this.font,
-						VersionedText.text("automodpack.download.saving").withStyle(ChatFormatting.GRAY),
-						this.width / 2, top + 76, TextColors.WHITE);
-				drawCenteredTextWithShadow(
-						matrices, this.font,
-						VersionedText.text("automodpack.download.savingDetail").withStyle(ChatFormatting.GRAY),
-						this.width / 2, top + 92, TextColors.WHITE);
-			} else {
-				drawCenteredTextWithShadow(
-						matrices, this.font,
-						VersionedText.text("automodpack.download.files", cachedStage)
-								.append(" · " + (int) cachedPercentage + "%"),
-						this.width / 2, top + 76, TextColors.WHITE);
-				Component eta = "-1".equals(cachedETA) ? null
-						: VersionedText.text("automodpack.download.eta", cachedETA);
-				if (eta != null) {
-					drawCenteredTextWithShadow(matrices, this.font, eta, this.width / 2, top + 92, TextColors.WHITE);
-				}
-			}
-
-			// The same bar as the work status below, so the screen keeps one bar size through every phase.
-			ProgressBar.draw(matrices, this.width / 2, top + 104, cachedPercentage * 0.01);
-
-			if (!complete) {
-				drawCenteredTextWithShadow(
-						matrices, this.font,
-						"-1".equals(cachedSpeed) ? VersionedText.text("automodpack.download.calculating")
-								: VersionedText.literal(cachedSpeed),
-						this.width / 2, top + 120, TextColors.WHITE);
-			}
-			Component failed = download.failed() > 0
-					? VersionedText.text("automodpack.download.failedCount", download.failed())
-					: null;
-			if (failed != null) {
-				drawCenteredTextWithShadow(matrices, this.font, failed, this.width / 2, top + 132, TextColors.GRAY);
-			}
-			cancelButton.active = !complete && !download.isCancelled();
+			drawDownload(matrices, downloadDialog.bodyTop());
 		} else {
 			placeButtons(statusDialog);
 			drawWorkStatus(matrices);
 			cancelButton.active = cancellablePhase() && (download == null || !download.isCancelled());
 		}
-
 		checkAndStartMusic();
 		updateMusicButton();
+	}
+
+	private void drawDownload(VersionedMatrices matrices, int top) {
+		updateDownloadTexts();
+		drawHeader(matrices, top);
+		drawDownloadingFiles(matrices, top);
+		boolean complete = cachedPercentage >= 99.9;
+		if (complete) {
+			line(matrices, VersionedText.text("automodpack.download.saving"), top + 76, ChatFormatting.GRAY);
+			line(matrices, VersionedText.text("automodpack.download.savingDetail"), top + 92, ChatFormatting.GRAY);
+		} else {
+			MutableComponent files = VersionedText.text("automodpack.download.files", cachedStage);
+			line(matrices, files.append(" · " + (int) cachedPercentage + "%"), top + 76, ChatFormatting.WHITE);
+			if (!"-1".equals(cachedETA)) {
+				line(
+						matrices, VersionedText.text("automodpack.download.eta", cachedETA), top + 92,
+						ChatFormatting.WHITE);
+			}
+		}
+		// The same bar as the work status below, so the screen keeps one bar size through every phase.
+		ProgressBar.draw(matrices, this.width / 2, top + 104, cachedPercentage * 0.01);
+		if (!complete) {
+			Component speed = "-1".equals(cachedSpeed) ? VersionedText.text("automodpack.download.calculating")
+					: VersionedText.literal(cachedSpeed);
+			line(matrices, speed, top + 120, ChatFormatting.WHITE);
+		}
+		if (download.failed() > 0) {
+			Component failed = VersionedText.text("automodpack.download.failedCount", download.failed());
+			matrices.centeredText(failed, this.width / 2, top + 132, TextColors.GRAY);
+		}
+		cancelButton.active = !complete && !download.isCancelled();
 	}
 
 	private void drawWorkStatus(VersionedMatrices matrices) {
 		updateVisiblePhase();
 		int center = this.width / 2;
 		int titleY = statusDialog.bodyTop() + 14;
-		if (!header.isBlank()) {
-			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header, dialogWidth()))
-							.withStyle(ChatFormatting.BOLD),
-					center, titleY - 14, TextColors.WHITE);
-		}
-		drawCenteredTextWithShadow(
-				matrices, this.font, VersionedText.text("automodpack.progress.title").withStyle(ChatFormatting.BOLD),
-				center, titleY, TextColors.WHITE);
-		drawCenteredTextWithShadow(
-				matrices, this.font, phaseLabel(visiblePhase).withStyle(ChatFormatting.GRAY), center, titleY + 16,
-				TextColors.WHITE);
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.text("automodpack.progress.detail." + visiblePhase.name().toLowerCase(Locale.ROOT))
-						.withStyle(ChatFormatting.GRAY),
-				center, titleY + 27, TextColors.WHITE);
+		String phase = visiblePhase.name().toLowerCase(Locale.ROOT);
+		if (!header.isBlank()) drawHeader(matrices, titleY - 14);
+		line(matrices, VersionedText.text("automodpack.progress.title"), titleY, ChatFormatting.BOLD);
+		line(matrices, VersionedText.text("automodpack.progress." + phase), titleY + 16, ChatFormatting.GRAY);
+		line(matrices, VersionedText.text("automodpack.progress.detail." + phase), titleY + 27, ChatFormatting.GRAY);
 		long total = WorkStatus.total();
 		long completed = WorkStatus.completed();
-		if (total > 0) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.text("automodpack.progress.count", Math.min(completed, total), total)
-							.withStyle(ChatFormatting.GRAY),
-					center, titleY + 40, TextColors.WHITE);
-			ProgressBar.draw(matrices, center, titleY + 54, (double) completed / total);
-		} else {
+		if (total <= 0) {
 			ProgressBar.drawMoving(matrices, center, titleY + 54);
+			return;
 		}
-	}
-
-	private MutableComponent phaseLabel(WorkStatus.Phase phase) {
-		return VersionedText.text("automodpack.progress." + phase.name().toLowerCase(Locale.ROOT));
+		Component count = VersionedText.text("automodpack.progress.count", Math.min(completed, total), total);
+		line(matrices, count, titleY + 40, ChatFormatting.GRAY);
+		ProgressBar.draw(matrices, center, titleY + 54, (double) completed / total);
 	}
 
 	/** The engine's phase can change faster than a player reads it; hold each label long enough to be seen. */
@@ -316,11 +263,10 @@ public class DownloadScreen extends VersionedScreen {
 
 	@Override
 	public void onClose() {
-		if (cancelButton != null && cancelButton.active && VersionedControl.isVisible(cancelButton)) {
-			cancelButton.active = false;
-			cancelDownload();
-			AudioManager.stopMusic();
-		}
+		if (!shouldCloseOnEsc()) return;
+		cancelButton.active = false;
+		cancelDownload();
+		AudioManager.stopMusic();
 	}
 
 	public void cancelDownload() {

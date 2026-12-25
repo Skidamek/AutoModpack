@@ -10,6 +10,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedPanels;
@@ -131,7 +132,7 @@ public final class DropdownWidget extends VersionedControl {
 	}
 
 	private RowListWidget.Row menuRow(String text, ChatFormatting color) {
-		String shown = VersionedScreen.truncateToWidth(font, text, Math.max(1, menuWidth - 12));
+		String shown = UiText.truncateToWidth(font, text, Math.max(1, menuWidth - 12));
 		return new RowListWidget.Row(List.of(VersionedText.literal(shown).withStyle(color)));
 	}
 
@@ -186,10 +187,10 @@ public final class DropdownWidget extends VersionedControl {
 		int arrowLeft = left + width - 6 - ListChrome.ARROW_SIZE;
 		int textRight = arrowLeft - 4;
 		int maxLabelWidth = Math.max(1, textRight - (left + 6));
-		String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), maxLabelWidth);
+		String label = UiText.truncateToWidth(font, getMessage().getString(), maxLabelWidth);
 		int textY = top + (height - font.lineHeight + 1) / 2;
 		int labelColor = this.active ? TextColors.WHITE : ListChrome.TEXT_MUTED;
-		VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + 6, textY, labelColor);
+		matrices.text(VersionedText.literal(label), left + 6, textY, labelColor);
 		ListChrome.drawArrow(
 				matrices, menu != null ? ListChrome.Arrow.UP : ListChrome.Arrow.DOWN, arrowLeft, textY + 1,
 				this.active ? TextColors.LIGHT_GRAY : ListChrome.TEXT_MUTED);

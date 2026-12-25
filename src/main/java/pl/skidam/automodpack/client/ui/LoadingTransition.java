@@ -4,7 +4,6 @@ import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -18,8 +17,11 @@ import java.util.function.Consumer;
 public final class LoadingTransition {
 	static final long MINIMUM_VISIBLE_MILLIS = 400;
 
-	private static final ScheduledExecutorService TIMER = Executors
-			.newSingleThreadScheduledExecutor(new LoadingThreadFactory());
+	private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "automodpack-loading-timer");
+		thread.setDaemon(true);
+		return thread;
+	});
 
 	private final Consumer<Runnable> clientExecutor;
 	private ScheduledFuture<?> scheduled;
@@ -44,38 +46,26 @@ public final class LoadingTransition {
 
 	public void complete(Runnable displayNext) {
 		Objects.requireNonNull(displayNext, "next display");
-		long token;
-		long delayNanos;
-		boolean displayImmediately;
 		synchronized (this) {
-			token = ++generation;
+			long token = ++generation;
 			cancelScheduled();
-			if (!active) {
-				displayImmediately = true;
-				delayNanos = 0;
-			} else {
-				active = false;
-				long elapsedNanos = Math.max(0, System.nanoTime() - visibleAtNanos);
-				delayNanos = Math.max(0, TimeUnit.MILLISECONDS.toNanos(MINIMUM_VISIBLE_MILLIS) - elapsedNanos);
-				visibleAtNanos = 0;
-				displayImmediately = delayNanos == 0;
-				if (!displayImmediately) {
-					scheduled = TIMER.schedule(
-							() -> clientExecutor.accept(() -> finish(token, displayNext)), delayNanos,
-							TimeUnit.NANOSECONDS);
-				}
+			long shownNanos = System.nanoTime() - visibleAtNanos;
+			long delayNanos = active ? TimeUnit.MILLISECONDS.toNanos(MINIMUM_VISIBLE_MILLIS) - shownNanos : 0;
+			active = false;
+			if (delayNanos > 0) {
+				scheduled = TIMER.schedule(
+						() -> clientExecutor.accept(() -> finish(token, displayNext)), delayNanos,
+						TimeUnit.NANOSECONDS);
+				return;
 			}
 		}
-		if (displayImmediately) clientExecutor.accept(displayNext);
+		clientExecutor.accept(displayNext);
 	}
 
-	public void cancel() {
-		synchronized (this) {
-			++generation;
-			cancelScheduled();
-			active = false;
-			visibleAtNanos = 0;
-		}
+	public synchronized void cancel() {
+		++generation;
+		cancelScheduled();
+		active = false;
 	}
 
 	private void finish(long token, Runnable displayNext) {
@@ -90,15 +80,6 @@ public final class LoadingTransition {
 		if (scheduled != null) {
 			scheduled.cancel(false);
 			scheduled = null;
-		}
-	}
-
-	private static final class LoadingThreadFactory implements ThreadFactory {
-		@Override
-		public Thread newThread(Runnable runnable) {
-			Thread thread = new Thread(runnable, "automodpack-loading-timer");
-			thread.setDaemon(true);
-			return thread;
 		}
 	}
 }

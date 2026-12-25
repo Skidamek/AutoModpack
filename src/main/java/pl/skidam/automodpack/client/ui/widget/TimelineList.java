@@ -10,8 +10,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
 /**
@@ -148,22 +148,6 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 		selected.accept(entry.event);
 	}
 
-	@Override
-	public RowView rowView(int index) {
-		Entry entry = this.children().get(index);
-		Event event = events.get(entry.event);
-		return switch (entry.part) {
-			case HEADING -> new RowView(event.day(), false, null);
-			case EVENT -> new RowView(event.describe(), true, null);
-			case EVENT_LOWER -> null;
-		};
-	}
-
-	@Override
-	protected void pinEntry(Entry entry, int index) {
-		entry.pin(getRowLeft(), getRowTop(index), getRowWidth());
-	}
-
 	public final class Entry extends UniformList.Row<Entry> {
 		private final Part part;
 		private final int event;
@@ -173,14 +157,20 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 			this.event = event;
 		}
 
-		private void pin(int x, int y, int width) {
-			setBounds(x, y, width, ENTRY_HEIGHT);
-		}
-
 		@Override
 		public Component getNarration() {
 			Event narrated = events.get(event);
 			return VersionedText.literal(part == Part.HEADING ? narrated.day() : narrated.describe());
+		}
+
+		@Override
+		protected RowView view() {
+			Event shown = events.get(event);
+			return switch (part) {
+				case HEADING -> new RowView(shown.day(), false, null);
+				case EVENT -> new RowView(shown.describe(), true, null);
+				case EVENT_LOWER -> null;
+			};
 		}
 
 		@Override
@@ -202,19 +192,13 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 		}
 
 		@Override
-		protected void versionedRender(
-				VersionedMatrices matrices,
-				int x,
-				int y,
-				int width,
-				int mouseX,
-				int mouseY,
-				boolean hovered,
-				float tickDelta) {
+		protected void versionedRender(VersionedMatrices matrices, Slot at) {
 			if (part == Part.HEADING) {
 				MutableComponent day = VersionedText.literal(events.get(event).day());
-				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, day, x + 2, y + 3, TextColors.LIGHT_GRAY);
-				matrices.fill(x + 8 + minecraft.font.width(day), y + 7, x + width, y + 8, HEADING_LINE);
+				matrices.text(day, at.x() + 2, at.y() + 3, TextColors.LIGHT_GRAY);
+				matrices.fill(
+						at.x() + 8 + minecraft.font.width(day), at.y() + 7, at.x() + at.width(), at.y() + 8,
+						HEADING_LINE);
 				return;
 			}
 			boolean upper = part == Part.EVENT;
@@ -223,7 +207,7 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 				return;
 			}
 			drawn = upper ? event : -1;
-			drawEvent(matrices, x, upper ? y : y - ENTRY_HEIGHT, width, mouseX, mouseY);
+			drawEvent(matrices, at.x(), upper ? at.y() : at.y() - ENTRY_HEIGHT, at.width(), at.mouseX(), at.mouseY());
 		}
 
 		private void drawEvent(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY) {
@@ -247,27 +231,15 @@ public final class TimelineList extends UniformList<TimelineList.Entry> {
 			if (!shown.here()) {
 				matrices.fill(dotX + 1, y + DOT_Y + 1, dotX + DOT_SIZE - 1, y + DOT_Y + DOT_SIZE - 1, DOT_HOLE);
 			}
-			VersionedScreen.drawTextWithShadow(
-					matrices, minecraft.font, VersionedText.literal(shown.time()), x + 8, y + 5, TextColors.LIGHT_GRAY);
+			matrices.text(VersionedText.literal(shown.time()), x + 8, y + 5, TextColors.LIGHT_GRAY);
 			int textWidth = textWidth(minecraft.font, width, shown.badge());
 			if (showsBadge(width, shown.badge())) {
 				int badgeWidth = minecraft.font.width(shown.badge());
-				VersionedScreen.drawTextWithShadow(
-						matrices, minecraft.font, shown.badge().copy(), x + width - 8 - badgeWidth, y + 10,
-						TextColors.WHITE);
+				matrices.text(shown.badge().copy(), x + width - 8 - badgeWidth, y + 10);
 			}
-			drawCut(matrices, shown.title(), x + TEXT_X, y + 5, textWidth, TextColors.WHITE);
-			drawCut(matrices, shown.subtitle(), x + TEXT_X, y + 15, textWidth, TextColors.LIGHT_GRAY);
-		}
-
-		private void drawCut(VersionedMatrices matrices, MutableComponent text, int x, int y, int width, int color) {
-			MutableComponent shown = text;
-			if (minecraft.font.width(text) > width) {
-				shown = VersionedText
-						.literal(VersionedScreen.truncateToWidth(minecraft.font, text.getString(), Math.max(1, width)))
-						.withStyle(text.getStyle());
-			}
-			VersionedScreen.drawTextWithShadow(matrices, minecraft.font, shown, x, y, color);
+			matrices.text(UiText.cut(minecraft.font, shown.title(), textWidth), x + TEXT_X, y + 5);
+			matrices.text(
+					UiText.cut(minecraft.font, shown.subtitle(), textWidth), x + TEXT_X, y + 15, TextColors.LIGHT_GRAY);
 		}
 	}
 }

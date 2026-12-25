@@ -65,8 +65,8 @@ class PromptCatalogTest {
 	void everyPromptClosesOnAnAnswer() {
 		for (Prompt prompt : samplePrompts()) {
 			Set<String> answers = new TreeSet<>();
-			for (Prompt.ActionRow row : prompt.rows()) {
-				for (Prompt.Action action : row.actions()) answers.add(action.answer());
+			for (List<Prompt.Action> row : prompt.rows()) {
+				for (Prompt.Action action : row) answers.add(action.answer());
 			}
 			assertTrue(
 					answers.contains(prompt.closeAnswer()),

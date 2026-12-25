@@ -5,9 +5,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -27,15 +28,11 @@ final class PackConfirmCopy {
 
 	/** Why jars still read as unverified: a platform that never answered is not the same as a platform that answered with nothing. */
 	static String unreachableNotice(Set<DownloadSource.Provider> unreachable) {
-		if (unreachable == null || unreachable.isEmpty()) return "";
-		boolean modrinth = unreachable.contains(DownloadSource.Provider.MODRINTH);
-		boolean curseforge = unreachable.contains(DownloadSource.Provider.CURSEFORGE);
-		if (modrinth && curseforge) {
-			return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth and CurseForge");
-		}
-		if (modrinth) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth");
-		if (curseforge) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "CurseForge");
-		return "";
+		String platforms = Stream.of(DownloadSource.Provider.MODRINTH, DownloadSource.Provider.CURSEFORGE)
+				.filter(unreachable::contains)
+				.map(provider -> provider == DownloadSource.Provider.MODRINTH ? "Modrinth" : "CurseForge")
+				.collect(Collectors.joining(" and "));
+		return platforms.isEmpty() ? "" : VersionedText.str("automodpack.confirm.unreachablePlatforms", platforms);
 	}
 
 	/**
@@ -56,26 +53,21 @@ final class PackConfirmCopy {
 				required, current);
 	}
 
-	static String displayOrigin(String originFull) {
-		if (originFull == null || originFull.isBlank()) return "";
-		return originFull.endsWith(":25565") ? originFull.substring(0, originFull.length() - 6) : originFull;
-	}
-
 	/** The download cost of the selected target: the sum of every selected file's size. */
 	static long selectedBytes(SelectedModpackTarget target) {
-		if (target.flatTarget().list == null) return 0;
-		long bytes = 0;
-		for (var item : target.flatTarget().list) bytes += item.size;
-		return bytes;
+		return files(target).mapToLong(item -> item.size).sum();
+	}
+
+	private static Stream<ModpackJsons.ModpackContentFields.ModpackContentItem> files(SelectedModpackTarget target) {
+		return target.flatTarget().list == null ? Stream.of() : target.flatTarget().list.stream();
 	}
 
 	/** The selected target's size for one file path, or 0 when the path is not part of the target. */
 	static long selectedJarSize(SelectedModpackTarget target, String path) {
-		if (target.flatTarget().list == null) return 0;
-		for (var item : target.flatTarget().list) {
-			if (path.equals(item.file)) return Math.max(0, item.size);
-		}
-		return 0;
+		return files(target).filter(item -> path.equals(item.file))
+				.findFirst()
+				.map(item -> Math.max(0, item.size))
+				.orElse(0L);
 	}
 
 	/** "3 of 5" optional groups, or "" when the pack has none. */
@@ -120,38 +112,22 @@ final class PackConfirmCopy {
 		return String.join(", ", names.subList(0, MAX_INLINE_GROUPS)) + " (+" + extra + ")";
 	}
 
-	static MutableComponent customizeLabel() {
-		return VersionedText.text("automodpack.confirm.customize");
-	}
-
 	static String unlistedNotice(int unlisted) {
 		return VersionedText.str(UiFormat.pluralKey(unlisted, "automodpack.confirm.unlisted"), unlisted);
 	}
 
 	static int selectedJarCount(SelectedModpackTarget target) {
-		if (target.flatTarget().list == null) return 0;
-		int count = 0;
-		for (var item : target.flatTarget().list) {
-			if (JarUtils.hasJarExtension(item.file)) count++;
-		}
-		return count;
+		return (int) files(target).filter(item -> JarUtils.hasJarExtension(item.file)).count();
 	}
 
 	/** How many packs {@code packName} finds; a pack kept as a folder of loose files counts once. */
 	static int selectedPackCount(SelectedModpackTarget target, UnaryOperator<String> packName) {
-		if (target.flatTarget().list == null) return 0;
-		return (int) target.flatTarget().list.stream()
-				.map(item -> packName.apply(item.file))
-				.filter(Objects::nonNull)
-				.distinct()
-				.count();
+		return (int) files(target).map(item -> packName.apply(item.file)).filter(Objects::nonNull).distinct().count();
 	}
 
 	/** The selected files that are neither mods, resource packs nor shaders. */
 	static int selectedOtherCount(SelectedModpackTarget target) {
-		if (target.flatTarget().list == null) return 0;
-		return (int) target.flatTarget().list.stream()
-				.filter(item -> !JarUtils.hasJarExtension(item.file))
+		return (int) files(target).filter(item -> !JarUtils.hasJarExtension(item.file))
 				.filter(item -> !ActivePacks.isResourcePackPath(item.file) && !ActivePacks.isShaderPackPath(item.file))
 				.count();
 	}
@@ -164,13 +140,5 @@ final class PackConfirmCopy {
 
 	static Component leftoverLabel(int count) {
 		return UiFormat.plural(count, "automodpack.confirm.moveExistingMods");
-	}
-
-	static MutableComponent launchWritesLabel() {
-		return VersionedText.text("automodpack.confirm.launchWrites");
-	}
-
-	static MutableComponent launchWritesTooltip() {
-		return VersionedText.text("automodpack.confirm.launchWritesTooltip");
 	}
 }

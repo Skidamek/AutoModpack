@@ -18,18 +18,15 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen.BrowserFileAction;
+import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen.BrowserView;
 import pl.skidam.automodpack.client.ui.screen.CleanUpScreen.Cutoff;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.TimelineList;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.PackWorkspace;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
-import pl.skidam.automodpack_core.screen.FailureCategory;
-import pl.skidam.automodpack_core.screen.FailureDestination;
-import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.FreeableFile;
@@ -50,9 +47,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private final InstalledModpackController controller;
 	private List<TimelinePoint> points;
 	private Long selectedSeq;
-	private AbstractWidget goBackButton;
-	private AbstractWidget cleanUpButton;
-	private AbstractWidget seeChangesButton;
+	/** Back, clean up, see changes, go back to this. */
+	private List<ActionDefinition> buttons = List.of();
 	private boolean loading = true;
 	private boolean revealSelection;
 	private PackWorkspace.StorageUse storage;
@@ -68,16 +64,12 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		ActionRow page = actionRow(
-				ActionAreaLayout.RowKind.FOOTER, backAction(),
-				optionalAction(VersionedText.text("automodpack.storage.cleanupShort"), press -> askToCleanUp()),
-				seeChangesAction(this::openSelected),
-				primaryAction(VersionedText.text("automodpack.stateHistory.restore"), press -> askToGoBack()));
+		ActionRow page = row(
+				backAction(), action("automodpack.storage.cleanupShort", this::askToCleanUp),
+				seeChangesAction(this::openSelected), action("automodpack.stateHistory.restore", this::askToGoBack));
 		buildTimeline(page);
-		List<AbstractWidget> buttons = rail(page);
-		this.cleanUpButton = buttons.get(1);
-		this.seeChangesButton = buttons.get(2);
-		this.goBackButton = buttons.get(3);
+		rail(page);
+		buttons = page.actions();
 		updateButtons();
 		if (loading && load == null) load();
 	}
@@ -128,7 +120,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(
 					question, VersionedText.text("automodpack.storage.seeFilesTitle"),
 					VersionedText.text("automodpack.storage.seeFilesDescription"),
-					FreeableFile.removals(freeable.files()), freeable.packNames(), null, "", 0, "");
+					FreeableFile.removals(freeable.files()), freeable.packNames());
 			browser.withFileActions(
 					null,
 					saveFileAction(
@@ -198,14 +190,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		if (isScreenClosed()) return;
 		endBusy();
 		runClosed();
-		showFailure(exception);
-	}
-
-	static void showFailure(Throwable exception) {
-		ScreenManager.failure(
-				FailureRequest.of(
-						exception, "automodpack.error.storage", FailureCategory.STORAGE,
-						FailureDestination.CURRENT_SCREEN, null));
+		InstalledModpackController.storageFailure(exception);
 	}
 
 	// ---- rows ----
@@ -283,38 +268,28 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private String startedFrom(TimelinePoint point) {
 		if (point.wentBackTo() == null) return "";
 		Instant at = point.wentBackTo().createdAt();
-		String day = UiFormat.formatDay(at);
-		String time = UiFormat.formatTime(at);
+		boolean sameDay = UiFormat.formatDay(at).equals(UiFormat.formatDay(point.event().createdAt()));
 		return " · " + VersionedText.str(
-				"automodpack.stateHistory.wentBackTo",
-				day.equals(UiFormat.formatDay(point.event().createdAt())) ? time : day + " " + time);
+				"automodpack.stateHistory.wentBackTo", sameDay ? UiFormat.formatTime(at) : UiFormat.formatDayTime(at));
 	}
 
 	/** "2 mods updated, 1 config", or with {@code verbs} off "2 mods, 1 config". */
 	private static String counts(InstanceChanges changes, boolean verbs) {
 		List<String> parts = new ArrayList<>();
 		if (verbs) {
-			addCount(parts, changes.modsAdded().size(), "automodpack.stateHistory.modsAdded");
-			addCount(parts, changes.modsUpdated().size(), "automodpack.stateHistory.modsUpdated");
-			addCount(parts, changes.modsRemoved().size(), "automodpack.stateHistory.modsRemoved");
+			UiFormat.addCount(parts, changes.modsAdded().size(), "automodpack.stateHistory.modsAdded");
+			UiFormat.addCount(parts, changes.modsUpdated().size(), "automodpack.stateHistory.modsUpdated");
+			UiFormat.addCount(parts, changes.modsRemoved().size(), "automodpack.stateHistory.modsRemoved");
 		} else {
-			addCount(parts, changes.mods(), "automodpack.stateHistory.mods");
+			UiFormat.addCount(parts, changes.mods(), "automodpack.stateHistory.mods");
 		}
-		addCount(parts, changes.configs().size(), "automodpack.stateHistory.configs");
-		addCount(parts, changes.otherFiles().size(), "automodpack.stateHistory.otherFiles");
+		UiFormat.addCount(parts, changes.configs().size(), "automodpack.stateHistory.configs");
+		UiFormat.addCount(parts, changes.otherFiles().size(), "automodpack.stateHistory.otherFiles");
 		return String.join(", ", parts);
 	}
 
-	private static void addCount(List<String> parts, int count, String key) {
-		if (count > 0) parts.add(UiFormat.plural(count, key).getString());
-	}
-
 	private String describe(TimelinePoint point) {
-		return title(point).getString() + " · " + when(point);
-	}
-
-	private static String when(TimelinePoint point) {
-		return UiFormat.formatDay(point.event().createdAt()) + " " + UiFormat.formatTime(point.event().createdAt());
+		return title(point).getString() + " · " + UiFormat.formatDayTime(point.event().createdAt());
 	}
 
 	private String packName(String modpackId) {
@@ -351,32 +326,30 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	private TimelinePoint selected() {
 		if (selectedSeq == null || points == null) return null;
-		for (TimelinePoint point : points) {
-			if (seq(point) == selectedSeq) return point;
-		}
-		return null;
+		return points.stream().filter(point -> seq(point) == selectedSeq).findFirst().orElse(null);
 	}
 
 	/** The point the game is at now. */
 	private TimelinePoint here() {
-		for (TimelinePoint point : points) {
-			if (point.view().restorability() == Restorability.CURRENT) return point;
-		}
-		return null;
+		return points.stream()
+				.filter(point -> point.view().restorability() == Restorability.CURRENT)
+				.findFirst()
+				.orElse(null);
 	}
 
 	private void updateButtons() {
 		TimelinePoint point = selected();
 		boolean idle = point != null && !isBusy();
 		Restorability restorability = point == null ? Restorability.CURRENT : point.view().restorability();
-		goBackButton.active = idle && restorability == Restorability.READY;
-		setTooltip(goBackButton, VersionedText.text(switch (restorability) {
+		AbstractWidget goBack = buttons.get(3).widget();
+		goBack.active = idle && restorability == Restorability.READY;
+		setTooltip(goBack, VersionedText.text(switch (restorability) {
 			case CURRENT -> "automodpack.stateHistory.restoreCurrent";
 			case READY -> "automodpack.stateHistory.restoreReady";
 			case NOT_KEPT -> "automodpack.stateHistory.restoreNotKept";
 		}));
-		cleanUpButton.active = idle;
-		seeChangesButton.active = idle;
+		buttons.get(1).widget().active = idle;
+		buttons.get(2).widget().active = idle;
 	}
 
 	private void askToGoBack() {
@@ -425,50 +398,39 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		}
 		long seq = view.snapshot().seq();
 		String heading = describe(point);
-		task(() -> {
-			Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of()
-					: controller.workspace().stateFileGates(gameDirPaths);
-			return gates;
-		}, gates -> {
-			List<ChangeBrowserScreen.BrowserView> browserViews = new ArrayList<>();
-			if (!changes.changes().isEmpty()) {
-				browserViews.add(
-						new ChangeBrowserScreen.BrowserView(
-								VersionedText.text("automodpack.browser.view.changes"),
-								VersionedText.text("automodpack.stateHistory.filesDescription"), changes));
-			}
-			if (restoreChanges != null) {
-				browserViews.add(
-						new ChangeBrowserScreen.BrowserView(
-								VersionedText.text("automodpack.browser.view.restoreDiff"),
-								VersionedText.text("automodpack.stateHistory.restoreDiffDescription"), restoreChanges));
-			}
-			browserViews.add(
-					new ChangeBrowserScreen.BrowserView(
-							VersionedText.text("automodpack.browser.view.allFiles"),
-							VersionedText.text("automodpack.stateHistory.allFilesDescription"), allFiles));
-			ChangeBrowserScreen browser = new ChangeBrowserScreen(
-					this, VersionedText.literal(heading), browserViews.get(0).description(),
-					browserViews.get(0).changes(), Map.of(), null, "", 0, "").withViews(browserViews)
-					.withBroughtBack(broughtBack);
-			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, filesByPath.keySet(), path -> {
-				TrackedFile file = filesByPath.get(path);
-				controller.workspace().saveStateFileCopy(seq, file.root(), file.path());
-			});
-			if (!gameDirFiles.isEmpty()) {
-				browser.withFileActions(restoreFileAction(browser, seq, gates), save);
-			} else if (!view.tree().files().isEmpty()) {
-				browser.withFileActions(null, save);
-			}
-			ScreenImpl.setScreen(browser);
-		});
+		task(
+				() -> gameDirPaths.isEmpty() ? Map.<String, FileGate>of()
+						: controller.workspace().stateFileGates(gameDirPaths),
+				gates -> {
+					List<BrowserView> views = new ArrayList<>();
+					if (!changes.changes().isEmpty()) views.add(view("changes", "files", changes));
+					if (restoreChanges != null) views.add(view("restoreDiff", "restoreDiff", restoreChanges));
+					views.add(view("allFiles", "allFiles", allFiles));
+					BrowserView first = views.get(0);
+					ChangeBrowserScreen browser = new ChangeBrowserScreen(
+							this, VersionedText.literal(heading), first.description(), first.changes(), Map.of())
+							.withViews(views)
+							.withBroughtBack(broughtBack);
+					BrowserFileAction save = saveFileAction(browser, filesByPath.keySet(), path -> {
+						TrackedFile file = filesByPath.get(path);
+						controller.workspace().saveStateFileCopy(seq, file.root(), file.path());
+					});
+					if (!gameDirFiles.isEmpty()) {
+						browser.withFileActions(restoreFileAction(browser, seq, gates), save);
+					} else if (!view.tree().files().isEmpty()) {
+						browser.withFileActions(null, save);
+					}
+					ScreenImpl.setScreen(browser);
+				});
 	}
 
-	private ChangeBrowserScreen.BrowserFileAction restoreFileAction(
-			ChangeBrowserScreen browser,
-			long seq,
-			Map<String, FileGate> gates) {
-		return new ChangeBrowserScreen.BrowserFileAction(
+	private static BrowserView view(String kind, String descriptionKey, ChangeSet changes) {
+		return new BrowserView(
+				kind, VersionedText.text("automodpack.stateHistory." + descriptionKey + "Description"), changes);
+	}
+
+	private BrowserFileAction restoreFileAction(ChangeBrowserScreen browser, long seq, Map<String, FileGate> gates) {
+		return new BrowserFileAction(
 				VersionedText.text("automodpack.browser.restoreFile"), path -> gates.get(path) == FileGate.AVAILABLE,
 				path -> fileRestoreReason(gates.get(path)), path -> restoreFileFromBrowser(browser, seq, path));
 	}
@@ -478,11 +440,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		void save(String path) throws Exception;
 	}
 
-	private ChangeBrowserScreen.BrowserFileAction saveFileAction(
-			ChangeBrowserScreen browser,
-			Set<String> stored,
-			FileCopy copy) {
-		return new ChangeBrowserScreen.BrowserFileAction(
+	private BrowserFileAction saveFileAction(ChangeBrowserScreen browser, Set<String> stored, FileCopy copy) {
+		return new BrowserFileAction(
 				VersionedText.text("automodpack.browser.saveCopy"), stored::contains,
 				path -> stored.contains(path) ? null : VersionedText.text("automodpack.browser.saveCopyMissing"),
 				path -> hostTask(browser, () -> {
@@ -524,27 +483,18 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				T result = work.call();
 				ScreenManager.clientThread(() -> { if (ScreenImpl.currentScreen() == host) done.accept(result); });
 			} catch (Exception failure) {
-				ScreenManager.clientThread(() -> { if (ScreenImpl.currentScreen() == host) showFailure(failure); });
+				ScreenManager.clientThread(() -> {
+					if (ScreenImpl.currentScreen() == host) InstalledModpackController.storageFailure(failure);
+				});
 			}
 		});
-	}
-
-	@Override
-	public void tick() {
-		super.tick();
-		tickBusy(null);
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		drawPageHeader(matrices, this.title, statusLine(), 0, mouseX, mouseY);
 		drawDetails(matrices);
-		if (points != null && points.isEmpty()) {
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.text("automodpack.stateHistory.empty").withStyle(ChatFormatting.GRAY), this.width / 2,
-					PAGE_TOP + 24, TextColors.WHITE);
-		}
+		if (points != null && points.isEmpty()) drawEmpty(matrices, "automodpack.stateHistory.empty");
 	}
 
 	/** The line under the title: running work, the last result, or the space used. */

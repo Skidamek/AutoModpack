@@ -7,7 +7,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
 /**
@@ -36,9 +36,9 @@ public final class ChangeSummary {
 		}
 		String words = String.join(" · ", parts.stream().map(MutableComponent::getString).toList());
 		if (font.width(words) > maxWidth && added + modified + removed > 0) {
-			return VersionedScreen.joinToWidth(font, counts(added, modified, removed, 0, false), " ", maxWidth);
+			return UiText.joinToWidth(font, counts(added, modified, removed, 0, false), " ", maxWidth);
 		}
-		return VersionedScreen.joinToWidth(font, parts, " · ", maxWidth);
+		return UiText.joinToWidth(font, parts, " · ", maxWidth);
 	}
 
 	/** The hover legend for {@link #diffLine}: one meaning per glyph, built from the translated kind words. */

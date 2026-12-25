@@ -8,7 +8,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.UiFormat;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.DetailLines;
 import pl.skidam.automodpack.client.ui.widget.DetailLines.Line;
@@ -49,7 +49,7 @@ final class FileDetailLines {
 	}
 
 	private void wrap(String text, ChatFormatting color) {
-		for (MutableComponent line : VersionedScreen.wrapParagraph(font, text, width, color)) {
+		for (MutableComponent line : UiText.wrapParagraph(font, text, width, color)) {
 			lines.add(Line.plain(line));
 		}
 	}
@@ -141,6 +141,6 @@ final class FileDetailLines {
 			String shorter = path.substring(0, end) + "/.../" + leaf;
 			if (font.width(shorter) <= room) return shorter;
 		}
-		return VersionedScreen.truncateStartToWidth(font, path, room);
+		return UiText.truncateStartToWidth(font, path, room);
 	}
 }

@@ -14,8 +14,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen.BrowserAction;
+import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen.BrowserView;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.TimelineList;
@@ -27,7 +28,6 @@ import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Result;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Version;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** The versions this server published, newest first; opening one shows its files and offers to go back to it. */
 final class ServerHistoryScreen extends WorkspaceScreen {
@@ -60,11 +60,11 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 		if (selected >= 0) buttons.add(seeChangesAction(() -> open(selected)));
 		if (entries != null && server.allows(Action.STORAGE)) {
 			buttons.add(
-					optionalAction(
-							VersionedText.text("automodpack.server.storage"),
-							press -> ScreenImpl.setScreen(new ServerStorageScreen(server, this, guard))));
+					action(
+							"automodpack.server.storage",
+							() -> ScreenImpl.setScreen(new ServerStorageScreen(server, this, guard))));
 		}
-		ActionRow rail = actionRow(ActionAreaLayout.RowKind.FOOTER, buttons.toArray(ActionDefinition[]::new));
+		ActionRow rail = row(buttons);
 		if (entries != null) {
 			showTimeline(
 					entries.stream().map(this::event).toList(), rail, selected, revealSelection, this::select,
@@ -154,37 +154,26 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 		String when = UiFormat.formatInstant(Instant.parse(entry.createdAt));
 		MutableComponent description = ServerPublishScreen
 				.filesDescription("automodpack.history.detailsDescription", version.hiddenChanges);
-		List<ChangeBrowserScreen.BrowserView> views = new ArrayList<>();
-		views.add(
-				new ChangeBrowserScreen.BrowserView(
-						VersionedText.text("automodpack.browser.view.changes"), description, version.changes));
-		ChangeBrowserScreen.BrowserAction action = null;
+		List<BrowserView> views = new ArrayList<>(List.of(new BrowserView("changes", description, version.changes)));
+		ChangeBrowserScreen browser = new ChangeBrowserScreen(
+				this, VersionedText.text("automodpack.history.detailsTitle", when), description, version.changes,
+				Map.of()).withNotes(version.notes).withoutLocalLookups();
 		if (entry.restorable && version.restore != null) {
-			views.add(
-					new ChangeBrowserScreen.BrowserView(
-							VersionedText.text("automodpack.browser.view.restoreDiff"), ServerPublishScreen
-									.filesDescription("automodpack.server.restoreDescription", version.hiddenRestore),
-							version.restore));
-			action = new ChangeBrowserScreen.BrowserAction(
-					VersionedText.text("automodpack.history.restore"),
-					screen -> ScreenImpl.setScreen(new ServerPublishScreen(server, screen, entry.seq, when)), true);
+			MutableComponent restore = ServerPublishScreen
+					.filesDescription("automodpack.server.restoreDescription", version.hiddenRestore);
+			views.add(new BrowserView("restoreDiff", restore, version.restore));
+			browser.withAction(
+					new BrowserAction(
+							VersionedText.text("automodpack.history.restore"),
+							screen -> ScreenImpl.setScreen(new ServerPublishScreen(server, screen, entry.seq, when))));
 		}
 		if (entry.seq == currentSeq && server.allows(Action.NOTES)) {
-			action = new ChangeBrowserScreen.BrowserAction(
-					VersionedText.text("automodpack.server.editNotes"),
-					screen -> ScreenImpl
-							.setScreen(new ServerNotesScreen(server, screen, guard, version.notes, notesFromFile)),
-					true);
+			browser.withAction(
+					new BrowserAction(
+							VersionedText.text("automodpack.server.editNotes"), screen -> ScreenImpl.setScreen(
+									new ServerNotesScreen(server, screen, guard, version.notes, notesFromFile))));
 		}
-		return new ChangeBrowserScreen(
-				this, VersionedText.text("automodpack.history.detailsTitle", when), description, version.changes,
-				Map.of(), action, version.notes, 0, "").withViews(views).withoutLocalLookups();
-	}
-
-	@Override
-	public void tick() {
-		super.tick();
-		tickBusy(null);
+		return browser.withViews(views);
 	}
 
 	@Override
@@ -193,10 +182,6 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 				: UiFormat.plural(entries.size(), "automodpack.history.versions");
 		drawStatusHeader(matrices, versions, failure, mouseX, mouseY);
 		drawDetails(matrices);
-		if (entries != null && entries.isEmpty()) {
-			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),
-					this.width / 2, PAGE_TOP + 24, TextColors.WHITE);
-		}
+		if (entries != null && entries.isEmpty()) drawEmpty(matrices, "automodpack.history.empty");
 	}
 }

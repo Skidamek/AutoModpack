@@ -1,8 +1,6 @@
 package pl.skidam.automodpack.client.ui.screen;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -10,9 +8,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
@@ -21,7 +18,7 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
  * Warns before a singleplayer world opens under a different modpack or an older pack generation.
  * The screen is dumb: the caller hands it a {@link Model} and the four outcomes, and it never reads pack storage.
  */
-public final class WorldModpackWarningScreen extends VersionedScreen {
+public final class WorldModpackWarningScreen extends DialogScreen {
 	/** Why the world and the active modpack disagree; picks the body paragraph and the primary action label. */
 	public enum Reason {
 		DIFFERENT_PACK, NO_ACTIVE_PACK, OLDER_GENERATION
@@ -42,7 +39,6 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 		void run() throws Exception;
 	}
 
-	private final Screen parent;
 	private final Model model;
 	private final Runnable onBack;
 	private final Runnable onContinue;
@@ -53,24 +49,18 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 	private boolean backingUp;
 	private boolean finished;
 	private String backupError;
-	private Component titleComponent;
-	private List<Component> headerComponents = List.of();
 	private List<MutableComponent> statusLines = List.of();
-	private int titleTop;
 	private int statusTop;
-	private CheckboxWidget backupCheckbox;
-	private AbstractWidget middleButton;
 	private AbstractWidget switchButton;
 
 	public WorldModpackWarningScreen(Screen parent, Model model, Runnable onBack, Runnable onContinue,
 			BackupTask onBackup, Runnable onSwitch) {
-		super(title(Objects.requireNonNull(model, "model").reason()));
-		this.parent = parent;
+		super(parent, reasonText(model, "title"));
 		this.model = model;
-		this.onBack = Objects.requireNonNull(onBack, "onBack");
-		this.onContinue = Objects.requireNonNull(onContinue, "onContinue");
-		this.onBackup = Objects.requireNonNull(onBackup, "onBackup");
-		this.onSwitch = Objects.requireNonNull(onSwitch, "onSwitch");
+		this.onBack = onBack;
+		this.onContinue = onContinue;
+		this.onBackup = onBackup;
+		this.onSwitch = onSwitch;
 	}
 
 	public Screen parent() {
@@ -80,112 +70,74 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
-		int bodyWidth = dialogWidth();
+		paragraph(reasonText(model, "body", model.expectedPackName(), model.currentPackName()), ChatFormatting.WHITE);
+		paragraph(VersionedText.text("automodpack.worldGuard.body.disclaimer"), ChatFormatting.GRAY);
+		statusLines = statusLines(dialogWidth());
 
-		titleComponent = title(model.reason()).withStyle(ChatFormatting.BOLD);
-		headerComponents = headers(bodyWidth);
-		List<MutableComponent> bodyLines = new ArrayList<>(
-				wrapParagraph(this.font, reasonText(), bodyWidth, ChatFormatting.WHITE));
-		bodyLines.add(blankLine());
-		bodyLines.addAll(
-				wrapParagraph(
-						this.font, VersionedText.str("automodpack.worldGuard.body.disclaimer"), bodyWidth,
-						ChatFormatting.GRAY));
-		statusLines = statusLines(bodyWidth);
-
-		backupCheckbox = new CheckboxWidget(
-				this.font, checkboxLeft(), 0, checkboxWidth(),
-				VersionedText.text("automodpack.worldGuard.backupCheckbox"), backupChecked, value -> {
+		ActionDefinition back = action("automodpack.worldGuard.action.back", this::back);
+		ActionDefinition proceed = action(proceedLabel(), this::proceed);
+		ActionDefinition switchPack = action(
+				model.reason() == Reason.OLDER_GENERATION ? "automodpack.worldGuard.action.switchVersion"
+						: "automodpack.worldGuard.action.switchPack",
+				this::switchPack);
+		CheckboxWidget backup = new CheckboxWidget(
+				this.font, 0, 0, checkboxWidth(), VersionedText.text("automodpack.worldGuard.backupCheckbox"),
+				backupChecked, value -> {
 					backupChecked = value;
-					if (middleButton != null) middleButton.setMessage(middleLabel());
+					proceed.widget().setMessage(proceedLabel());
 				});
-		backupCheckbox.active = !backingUp;
-		this.addRenderableWidget(backupCheckbox);
-
-		ActionDefinition backAction = secondaryAction(
-				VersionedText.text("automodpack.worldGuard.action.back"), button -> back());
-		ActionDefinition middleAction = optionalAction(middleLabel(), button -> proceed());
-		ActionDefinition switchAction = primaryAction(switchLabel(), button -> switchPack());
-		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER, backAction, middleAction, switchAction);
-
 		// The stack under the body: the backup status, when there is one, then the backup checkbox.
 		int statusHeight = statusLines.isEmpty() ? 0 : statusLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM;
-		Dialog dialog = layoutDialog(
-				(1 + headerComponents.size()) * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT,
-				statusHeight + backupCheckbox.boxHeight(), footer);
-		titleTop = dialog.titleTop();
-		addDialogBody(dialog, bodyLines);
-		statusTop = dialog.stackTop();
-		backupCheckbox.moveTo(checkboxLeft(), dialog.stackTop() + statusHeight);
-		addActionAreaAt(dialog.actionsTop(), footer);
+		show(statusHeight + backup.boxHeight(), top -> {
+			statusTop = top;
+			addCheckboxStack(List.of(backup), top + statusHeight);
+		}, row(back, proceed, switchPack));
 
-		middleButton = middleAction.widget();
-		switchButton = switchAction.widget();
-		backAction.widget().active = !backingUp;
-		middleButton.active = !backingUp;
+		switchButton = switchPack.widget();
+		for (AbstractWidget widget : List.of(backup, back.widget(), proceed.widget())) widget.active = !backingUp;
 		switchButton.active = model.switchAvailable() && !backingUp;
-		setFocused(backAction.widget());
+		setFocused(back.widget());
 	}
 
-	private List<Component> headers(int width) {
+	@Override
+	protected List<Component> subtitles() {
 		String expected = model.expectedPackName() == null ? "" : model.expectedPackName();
 		if (!blank(model.lastOpenedAt())) expected = expected + " (" + model.lastOpenedAt() + ")";
 		String current = blank(model.currentPackName()) ? VersionedText.str("automodpack.worldGuard.header.noPack")
 				: model.currentPackName();
-		List<Component> headers = new ArrayList<>(3);
-		headers.add(header("automodpack.worldGuard.header.world", model.worldName(), width));
-		headers.add(header("automodpack.worldGuard.header.expected", expected, width));
-		headers.add(header("automodpack.worldGuard.header.current", current, width));
-		return headers;
+		return List.of(header("world", model.worldName()), header("expected", expected), header("current", current));
 	}
 
-	private Component header(String key, String value, int width) {
-		String line = VersionedText.str(key, value == null ? "" : value);
-		return VersionedText.literal(truncateToWidth(this.font, line, width));
+	private Component header(String key, String value) {
+		String line = VersionedText.str("automodpack.worldGuard.header." + key, value == null ? "" : value);
+		return VersionedText.literal(UiText.truncateToWidth(this.font, line, dialogWidth()));
 	}
 
-	private static MutableComponent title(Reason reason) {
-		return switch (reason) {
-			case DIFFERENT_PACK -> VersionedText.text("automodpack.worldGuard.title.differentPack");
-			case NO_ACTIVE_PACK -> VersionedText.text("automodpack.worldGuard.title.noActivePack");
-			case OLDER_GENERATION -> VersionedText.text("automodpack.worldGuard.title.olderGeneration");
-		};
-	}
-
-	private String reasonText() {
-		String expected = model.expectedPackName();
-		return switch (model.reason()) {
-			case DIFFERENT_PACK ->
-				VersionedText.str("automodpack.worldGuard.body.differentPack", expected, model.currentPackName());
-			case NO_ACTIVE_PACK -> VersionedText.str("automodpack.worldGuard.body.noActivePack", expected);
-			case OLDER_GENERATION -> VersionedText.str("automodpack.worldGuard.body.olderGeneration", expected);
-		};
+	private static MutableComponent reasonText(Model model, String part, Object... args) {
+		return VersionedText.text("automodpack.worldGuard." + part + switch (model.reason()) {
+			case DIFFERENT_PACK -> ".differentPack";
+			case NO_ACTIVE_PACK -> ".noActivePack";
+			case OLDER_GENERATION -> ".olderGeneration";
+		}, args);
 	}
 
 	private List<MutableComponent> statusLines(int wrapWidth) {
 		if (backingUp) {
-			return wrapParagraph(
+			return UiText.wrapParagraph(
 					this.font, VersionedText.str("automodpack.worldGuard.backingUp"), wrapWidth, ChatFormatting.GRAY);
 		}
 		if (backupError != null) {
-			return wrapParagraph(
+			return UiText.wrapParagraph(
 					this.font, VersionedText.str("automodpack.worldGuard.backupFailed", backupError), wrapWidth,
 					ChatFormatting.RED);
 		}
 		return List.of();
 	}
 
-	private Component middleLabel() {
+	private Component proceedLabel() {
 		return VersionedText.text(
 				backupChecked ? "automodpack.worldGuard.action.backupAndContinue"
 						: "automodpack.worldGuard.action.continueAnyway");
-	}
-
-	private Component switchLabel() {
-		return switch (model.reason()) {
-			case DIFFERENT_PACK, NO_ACTIVE_PACK -> VersionedText.text("automodpack.worldGuard.action.switchPack");
-			case OLDER_GENERATION -> VersionedText.text("automodpack.worldGuard.action.switchVersion");
-		};
 	}
 
 	private void back() {
@@ -236,12 +188,7 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(matrices, this.font, titleComponent, this.width / 2, titleTop, TextColors.WHITE);
-		int y = titleTop;
-		for (Component header : headerComponents) {
-			y += LINE_HEIGHT;
-			drawCenteredTextWithShadow(matrices, this.font, header, this.width / 2, y, TextColors.WHITE);
-		}
+		super.versionedRender(matrices, mouseX, mouseY, delta);
 		drawCenteredLines(matrices, statusLines, statusTop);
 		// Vanilla skips hover on inactive widgets, so the unavailable reason is claimed by bounds instead.
 		if (switchButton != null && hovered(switchButton, mouseX, mouseY)) {

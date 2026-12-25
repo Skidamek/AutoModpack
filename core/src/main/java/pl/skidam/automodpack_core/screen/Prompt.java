@@ -1,17 +1,18 @@
 package pl.skidam.automodpack_core.screen;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * A standard dialog as data: every title, paragraph, action and gate that the client renders lives here, so wording
  * and argument binding are covered by core tests instead of the Minecraft adapter.
  *
  * <p>
- * The record is deliberately UI free. Tones, roles and effects name intent; the adapter maps them to Minecraft
+ * The record is deliberately UI free. Tones and effects name intent; the adapter maps them to Minecraft
  * colours and widgets. {@link #closeAnswer()} is always one of the action answers, never a validating or destructive
  * one, so pressing Esc can only take the safe path.
  * </p>
@@ -20,11 +21,11 @@ public record Prompt(
 		Kind kind,
 		Line title,
 		Tone titleTone,
-		List<Header> headers,
+		List<Line> headers,
 		List<Paragraph> body,
 		List<Paragraph> stack,
 		List<Paragraph> fieldHint,
-		List<ActionRow> rows,
+		List<List<Action>> rows,
 		Field field,
 		boolean holdsLogin,
 		int enabledAfterSeconds,
@@ -42,19 +43,19 @@ public record Prompt(
 		body = List.copyOf(Objects.requireNonNull(body, "body"));
 		stack = List.copyOf(Objects.requireNonNull(stack, "stack"));
 		fieldHint = List.copyOf(Objects.requireNonNull(fieldHint, "field hint"));
-		rows = List.copyOf(Objects.requireNonNull(rows, "rows"));
+		rows = Objects.requireNonNull(rows, "rows").stream().map(List::copyOf).toList();
+		if (rows.stream().anyMatch(List::isEmpty)) throw new IllegalArgumentException("Prompt action row is empty");
 		if (Objects.requireNonNull(closeAnswer, "close answer").isBlank()) {
 			throw new IllegalArgumentException("Prompt close answer is blank");
 		}
 		if (enabledAfterSeconds < 0) throw new IllegalArgumentException("Prompt countdown is negative");
 		parentAnswers = Set.copyOf(Objects.requireNonNull(parentAnswers, "parent answers"));
 		Objects.requireNonNull(returnTarget, "return target");
-		Set<String> answerIds = new HashSet<>();
-		for (ActionRow row : rows) {
-			for (Action action : row.actions()) {
-				if (action.effect() == Effect.ANSWER) answerIds.add(action.answer());
-			}
-		}
+		Set<String> answerIds = rows.stream()
+				.flatMap(List::stream)
+				.filter(action -> action.effect() == Effect.ANSWER)
+				.map(Action::answer)
+				.collect(Collectors.toSet());
 		if (!answerIds.contains(closeAnswer)) {
 			throw new IllegalArgumentException("Prompt close answer " + closeAnswer + " is not an answer action");
 		}
@@ -73,14 +74,6 @@ public record Prompt(
 	/** The adapter maps a tone to a colour; core never depends on the game palette. */
 	public enum Tone {
 		NORMAL, MUTED, WARNING, DANGER, CRITICAL, SUCCESS
-	}
-
-	public enum Role {
-		PRIMARY, SECONDARY, OPTIONAL
-	}
-
-	public enum RowKind {
-		FOOTER, AUXILIARY
 	}
 
 	public enum Effect {
@@ -148,57 +141,39 @@ public record Prompt(
 		}
 	}
 
-	public record Header(Line line, Tone tone, boolean bold) {
-		public Header {
-			Objects.requireNonNull(line, "line");
-			Objects.requireNonNull(tone, "tone");
-		}
-	}
-
-	public record Action(Line label, Role role, String answer, Effect effect, String value, boolean bold) {
+	public record Action(Line label, String answer, Effect effect, String value, boolean bold) {
 		public Action {
 			Objects.requireNonNull(label, "label");
-			Objects.requireNonNull(role, "role");
+			Objects.requireNonNull(answer, "answer");
 			Objects.requireNonNull(effect, "effect");
-			if (answer == null) answer = "";
-			if (value == null) value = "";
+			Objects.requireNonNull(value, "value");
 		}
 
-		public static Action answer(Line label, Role role, String answer) {
-			return new Action(label, role, answer, Effect.ANSWER, "", false);
+		public static Action answer(Line label, String answer) {
+			return new Action(label, answer, Effect.ANSWER, "", false);
 		}
 
 		public static Action copy(Line label) {
-			return new Action(label, Role.OPTIONAL, "", Effect.COPY, "", false);
+			return new Action(label, "", Effect.COPY, "", false);
 		}
 
 		public static Action openLogs(Line label) {
-			return new Action(label, Role.OPTIONAL, "", Effect.OPEN_LOGS, "", false);
+			return new Action(label, "", Effect.OPEN_LOGS, "", false);
 		}
 
 		public static Action openUri(Line label, String uri) {
-			return new Action(label, Role.OPTIONAL, "", Effect.OPEN_URI, Objects.requireNonNull(uri, "uri"), false);
+			return new Action(label, "", Effect.OPEN_URI, uri, false);
 		}
 
 		public Action withBold() {
-			return new Action(label, role, answer, effect, value, true);
+			return new Action(label, answer, effect, value, true);
 		}
 	}
 
-	public record ActionRow(RowKind kind, List<Action> actions) {
-		public ActionRow {
-			Objects.requireNonNull(kind, "kind");
-			actions = List.copyOf(Objects.requireNonNull(actions, "actions"));
-			if (actions.isEmpty()) throw new IllegalArgumentException("Prompt action row is empty");
-		}
-
-		public static ActionRow footer(Action... actions) {
-			return new ActionRow(RowKind.FOOTER, List.of(actions));
-		}
-
-		public static ActionRow auxiliary(Action... actions) {
-			return new ActionRow(RowKind.AUXILIARY, List.of(actions));
-		}
+	/** The accepting action, always the last button: the read countdown and the text field guard it. */
+	public Action primary() {
+		List<Action> last = rows.get(rows.size() - 1);
+		return last.get(last.size() - 1);
 	}
 
 	/** A text field gate; the adapter checks it before accepting the primary answer. The empty field shows {@code placeholder}. */
@@ -216,13 +191,9 @@ public record Prompt(
 	public List<Text> texts() {
 		List<Text> texts = new ArrayList<>();
 		collect(title, texts);
-		for (Header header : headers) collect(header.line(), texts);
-		for (Paragraph paragraph : body) collect(paragraph.line(), texts);
-		for (Paragraph paragraph : stack) collect(paragraph.line(), texts);
-		for (Paragraph paragraph : fieldHint) collect(paragraph.line(), texts);
-		for (ActionRow row : rows) {
-			for (Action action : row.actions()) collect(action.label(), texts);
-		}
+		headers.forEach(header -> collect(header, texts));
+		Stream.of(body, stack, fieldHint).flatMap(List::stream).forEach(paragraph -> collect(paragraph.line(), texts));
+		rows.stream().flatMap(List::stream).forEach(action -> collect(action.label(), texts));
 		if (copyText != null) collect(copyText, texts);
 		if (field != null) {
 			collect(field.label(), texts);

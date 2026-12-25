@@ -3,13 +3,11 @@ package pl.skidam.automodpack.client.ui.widget;
 import java.util.List;
 import java.util.Objects;
 
-import org.jetbrains.annotations.NotNull;
-
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -60,12 +58,6 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 		return VersionedText.literal(line.getString());
 	}
 
-	@Override
-	public RowView rowView(int index) {
-		// Text rows are never interactive: enabled stays false, so click-style selectors cannot land on a body line.
-		return new RowView(this.children().get(index).line().getString(), false, null);
-	}
-
 	public final class Entry extends Row<Entry> {
 		private final MutableComponent line;
 
@@ -73,38 +65,21 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 			this.line = line;
 		}
 
-		Component line() {
-			return line;
+		@Override
+		protected RowView view() {
+			// Text rows are never interactive: enabled stays false, so click-style selectors cannot land on a body line.
+			return new RowView(line.getString(), false, null);
 		}
 
 		@Override
-		public @NotNull Component getNarration() {
-			return line;
-		}
-
-		@Override
-		protected void versionedRender(
-				VersionedMatrices matrices,
-				int x,
-				int y,
-				int width,
-				int mouseX,
-				int mouseY,
-				boolean hovered,
-				float tickDelta) {
+		protected void versionedRender(VersionedMatrices matrices, Slot at) {
 			if (center) {
-				VersionedScreen.drawCenteredTextWithShadow(
-						matrices, minecraft.font, line, TextScrollWidget.this.width / 2, y, TextColors.WHITE);
+				matrices.centeredText(line, TextScrollWidget.this.width / 2, at.y());
 				return;
 			}
-			int maxWidth = Math.max(1, textLeft < 0 ? width - 4 : textRoom);
-			MutableComponent drawn = line;
-			if (minecraft.font.width(line) > maxWidth) {
-				drawn = VersionedText
-						.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), maxWidth));
-			}
-			VersionedScreen.drawTextWithShadow(
-					matrices, minecraft.font, drawn, textLeft < 0 ? x + 2 : textLeft, y, TextColors.WHITE);
+			int maxWidth = Math.max(1, textLeft < 0 ? at.width() - 4 : textRoom);
+			MutableComponent drawn = UiText.cut(minecraft.font, line, maxWidth);
+			matrices.text(drawn, textLeft < 0 ? at.x() + 2 : textLeft, at.y());
 		}
 	}
 }

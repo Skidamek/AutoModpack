@@ -8,21 +8,19 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen.BrowserView;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.TimelineList;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 
 /**
@@ -36,7 +34,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	private final String modpackName;
 	private final Set<Long> restorableSeqs;
 	private final BiConsumer<JournalEntry, Runnable> restore;
-	private AbstractWidget useButton;
+	private ActionDefinition use;
 	private int selected;
 	private boolean revealSelection = true;
 	private boolean restoreInFlight;
@@ -57,19 +55,14 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	protected void init() {
 		super.init();
 		ActionDefinition seeChanges = seeChangesAction(() -> openEntry(entries.get(selected)));
-		ActionRow page = restore == null ? actionRow(ActionAreaLayout.RowKind.FOOTER, backAction(), seeChanges)
-				: actionRow(
-						ActionAreaLayout.RowKind.FOOTER, backAction(), seeChanges,
-						primaryAction(
-								VersionedText.text("automodpack.history.restore"),
-								press -> restore(entries.get(selected))));
+		use = restore == null ? null : action("automodpack.history.restore", () -> restore(entries.get(selected)));
+		ActionRow page = use == null ? row(backAction(), seeChanges) : row(backAction(), seeChanges, use);
 		showTimeline(
 				entries.stream().map(this::event).toList(), page, selected, revealSelection, this::select,
 				index -> openEntry(entries.get(index)), index -> details(entries.get(index)));
 		revealSelection = false;
-		List<AbstractWidget> buttons = rail(page);
+		rail(page);
 		seeChanges.widget().active = selected >= 0;
-		useButton = restore == null ? null : buttons.get(2);
 		updateButton();
 	}
 
@@ -104,17 +97,14 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	}
 
 	private void updateButton() {
-		if (useButton == null) return;
+		if (use == null) return;
 		JournalEntry entry = selected < 0 ? null : entries.get(selected);
-		useButton.active = entry != null && canRestore(entry);
+		use.widget().active = entry != null && canRestore(entry);
 		if (entry == null) return;
 		String reason = "automodpack.history.notRestorableTooltip";
-		if (isCurrent(entry)) {
-			reason = "automodpack.stateHistory.restoreCurrent";
-		} else if (canRestore(entry)) {
-			reason = "automodpack.stateHistory.restoreReady";
-		}
-		setTooltip(useButton, VersionedText.text(reason));
+		if (canRestore(entry)) reason = "automodpack.stateHistory.restoreReady";
+		if (isCurrent(entry)) reason = "automodpack.stateHistory.restoreCurrent";
+		setTooltip(use.widget(), VersionedText.text(reason));
 	}
 
 	private boolean canRestore(JournalEntry entry) {
@@ -132,62 +122,43 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		return entry.seq() == currentSeq;
 	}
 
-	private void openEntry(JournalEntry entry) {
-		Component heading = VersionedText
-				.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
-		ChangeBrowserScreen.BrowserAction restoreAction = canRestore(entry)
-				? new ChangeBrowserScreen.BrowserAction(
-						VersionedText.text("automodpack.history.restore"), screen -> restore(entry), true)
-				: null;
-		openBrowserScreen(
-				heading, VersionedText.text("automodpack.history.detailsDescription"), entry.notes(),
-				PackWorkspace.journalChangeSet(entry.changes()), restoreAction, entry);
-	}
-
-	private JournalEntry currentEntry() {
-		for (JournalEntry candidate : entries) {
-			if (isCurrent(candidate)) return candidate;
-		}
-		return null;
-	}
-
 	/** Loads the restore diff and full generation contents off the render thread; the browser resolves cached references. */
-	private void openBrowserScreen(
-			Component heading,
-			Component description,
-			String notes,
-			ChangeSet changes,
-			ChangeBrowserScreen.BrowserAction restoreAction,
-			JournalEntry entry) {
-		JournalEntry current = restoreAction != null ? currentEntry() : null;
+	private void openEntry(JournalEntry entry) {
+		boolean restorable = canRestore(entry);
+		JournalEntry current = restorable ? currentEntry() : null;
+		ChangeSet changes = PackWorkspace.journalChangeSet(entry.changes());
 		task(() -> {
-			ChangeSet restoreDiff = current == null ? null : controller.workspace().generationDiff(current, entry);
-			ChangeSet allFiles = controller.workspace().generationContents(entry);
-			return new BrowserData(restoreDiff, allFiles);
-		}, data -> {
-			List<ChangeBrowserScreen.BrowserView> views = new ArrayList<>();
-			views.add(
-					new ChangeBrowserScreen.BrowserView(
-							VersionedText.text("automodpack.browser.view.changes"), description, changes));
-			if (data.restoreDiff() != null) {
-				views.add(
-						new ChangeBrowserScreen.BrowserView(
-								VersionedText.text("automodpack.browser.view.restoreDiff"),
-								VersionedText.text("automodpack.history.restoreDiffDescription"), data.restoreDiff()));
-			}
-			if (data.allFiles() != null) {
-				views.add(
-						new ChangeBrowserScreen.BrowserView(
-								VersionedText.text("automodpack.browser.view.allFiles"),
-								VersionedText.text("automodpack.history.allFilesDescription"), data.allFiles()));
-			}
+			List<BrowserView> views = new ArrayList<>();
+			views.add(view("changes", "details", changes));
+			PackWorkspace workspace = controller.workspace();
+			ChangeSet restoreDiff = current == null ? null : workspace.generationDiff(current, entry);
+			if (restoreDiff != null) views.add(view("restoreDiff", "restoreDiff", restoreDiff));
+			ChangeSet allFiles = workspace.generationContents(entry);
+			if (allFiles != null) views.add(view("allFiles", "allFiles", allFiles));
+			return views;
+		}, views -> {
+			Component heading = VersionedText
+					.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(
-					this, heading, description, changes, Map.of(), restoreAction, notes, 0, "").withViews(views);
+					this, heading, views.get(0).description(), changes, Map.of()).withNotes(entry.notes())
+					.withViews(views);
+			if (restorable) {
+				browser.withAction(
+						new ChangeBrowserScreen.BrowserAction(
+								VersionedText.text("automodpack.history.restore"), screen -> restore(entry)));
+			}
 			ScreenImpl.setScreen(browser);
 		});
 	}
 
-	private record BrowserData(ChangeSet restoreDiff, ChangeSet allFiles) {}
+	private static BrowserView view(String kind, String descriptionKey, ChangeSet changes) {
+		return new BrowserView(
+				kind, VersionedText.text("automodpack.history." + descriptionKey + "Description"), changes);
+	}
+
+	private JournalEntry currentEntry() {
+		return entries.stream().filter(this::isCurrent).findFirst().orElse(null);
+	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
@@ -197,10 +168,6 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 				matrices, VersionedText.literal(title), UiFormat.plural(entries.size(), "automodpack.history.versions"),
 				0, mouseX, mouseY);
 		drawDetails(matrices);
-		if (entries.isEmpty()) {
-			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),
-					this.width / 2, PAGE_TOP + 24, TextColors.WHITE);
-		}
+		if (entries.isEmpty()) drawEmpty(matrices, "automodpack.history.empty");
 	}
 }

@@ -5,8 +5,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import org.jetbrains.annotations.NotNull;
-
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -14,6 +12,7 @@ import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
+import pl.skidam.automodpack.client.ui.versioned.UiText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -102,24 +101,19 @@ public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerR
 
 		int timesY = bottom + 3;
 		String oldest = time(state.now - state.rangeMillis);
-		VersionedScreen
-				.drawTextWithShadow(matrices, font, VersionedText.literal(oldest), left, timesY, TextColors.LIGHT_GRAY);
-		VersionedScreen.drawCenteredTextWithShadow(
-				matrices, font, VersionedText.literal(time(state.now - state.rangeMillis / 2)), left + plotWidth() / 2,
-				timesY, TextColors.LIGHT_GRAY);
-		String newest = time(state.now);
-		VersionedScreen.drawTextWithShadow(
-				matrices, font, VersionedText.literal(newest), plotRight() - font.width(newest), timesY,
+		matrices.text(VersionedText.literal(oldest), left, timesY, TextColors.LIGHT_GRAY);
+		matrices.centeredText(
+				VersionedText.literal(time(state.now - state.rangeMillis / 2)), left + plotWidth() / 2, timesY,
 				TextColors.LIGHT_GRAY);
+		String newest = time(state.now);
+		matrices.text(VersionedText.literal(newest), plotRight() - font.width(newest), timesY, TextColors.LIGHT_GRAY);
 
 		if (publishShown()) {
 			drawPublished(matrices, top, bottom);
 			Component label = VersionedText.text("automodpack.server.publishedMark").withStyle(ChatFormatting.YELLOW);
 			int x = xOf(state.publishedMillis);
 			boolean fits = x + LABEL_GAP + font.width(label) <= plotRight();
-			VersionedScreen.drawTextWithShadow(
-					matrices, font, label.copy(), fits ? x + LABEL_GAP : x - LABEL_GAP - font.width(label), top + 2,
-					TextColors.WHITE);
+			matrices.text(label.copy(), fits ? x + LABEL_GAP : x - LABEL_GAP - font.width(label), top + 2);
 		}
 		if (mouseY < top || mouseY >= bottom || mouseX < rowLeft() || mouseX >= plotRight()) return;
 		VersionedScreen
@@ -139,8 +133,8 @@ public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerR
 	}
 
 	private void drawLeft(VersionedMatrices matrices, String text, int y, int color) {
-		String shown = VersionedScreen.truncateToWidth(minecraft.font, text, NAME_WIDTH - 6);
-		VersionedScreen.drawTextWithShadow(matrices, minecraft.font, VersionedText.literal(shown), rowLeft(), y, color);
+		String shown = UiText.truncateToWidth(minecraft.font, text, NAME_WIDTH - 6);
+		matrices.text(VersionedText.literal(shown), rowLeft(), y, color);
 	}
 
 	private void drawPublished(VersionedMatrices matrices, int top, int bottom) {
@@ -153,11 +147,6 @@ public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerR
 	@Override
 	protected boolean interactiveRows() {
 		return false;
-	}
-
-	@Override
-	public RowView rowView(int index) {
-		return new RowView(this.children().get(index).text(), true, null);
 	}
 
 	/** One player: the name in the color of their state, and a bar for each download. */
@@ -189,37 +178,24 @@ public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerR
 			return facts;
 		}
 
-		private String text() {
-			return name() + " | " + String.join(" | ", facts());
+		@Override
+		protected RowView view() {
+			return new RowView(name() + " | " + String.join(" | ", facts()), true, null);
 		}
 
 		@Override
-		public @NotNull Component getNarration() {
-			return VersionedText.literal(text());
-		}
-
-		@Override
-		protected void versionedRender(
-				VersionedMatrices matrices,
-				int x,
-				int y,
-				int width,
-				int mouseX,
-				int mouseY,
-				boolean hovered,
-				float tickDelta) {
+		protected void versionedRender(VersionedMatrices matrices, Slot at) {
 			Font font = minecraft.font;
-			int top = y + ListChrome.CARD_MARGIN;
+			int top = at.y() + ListChrome.CARD_MARGIN;
 			int bottom = top + ListChrome.cardHeight(rowHeight());
-			ListChrome.drawReadOnlyRow(matrices, x, top, width, bottom - top);
-			int textY = y + (rowHeight() - font.lineHeight) / 2 + 1;
-			VersionedScreen.drawTextWithShadow(
-					matrices, font,
-					VersionedText.literal(VersionedScreen.truncateToWidth(font, name(), NAME_WIDTH - 10)), x + 4, textY,
+			ListChrome.drawReadOnlyRow(matrices, at.x(), top, at.width(), bottom - top);
+			int textY = at.y() + (rowHeight() - font.lineHeight) / 2 + 1;
+			matrices.text(
+					VersionedText.literal(UiText.truncateToWidth(font, name(), NAME_WIDTH - 10)), at.x() + 4, textY,
 					color());
 			if (publishShown()) drawPublished(matrices, top, bottom);
 
-			int barTop = y + (rowHeight() - BAR_HEIGHT) / 2;
+			int barTop = at.y() + (rowHeight() - BAR_HEIGHT) / 2;
 			int free = plotLeft();
 			int firstUsed = plotRight();
 			Transfer pointed = null;
@@ -230,18 +206,16 @@ public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerR
 				int end = Math.max(start + MIN_BAR, xOf(transfer.end));
 				matrices.fill(
 						start, barTop, end, barTop + BAR_HEIGHT, last && download.file != null ? BAR_RUNNING : BAR);
-				if (hovered && mouseX >= start - 1 && mouseX <= end) pointed = transfer;
+				if (at.hovered() && at.mouseX() >= start - 1 && at.mouseX() <= end) pointed = transfer;
 				Component size = VersionedText.literal(UiFormat.formatSize(transfer.bytes));
 				int room = last ? plotRight() : xOf(download.transfers.get(i + 1).start) - LABEL_GAP;
 				int needed = font.width(size) + LABEL_GAP;
 				if (end + needed <= room) {
-					VersionedScreen
-							.drawTextWithShadow(matrices, font, size.copy(), end + LABEL_GAP, textY, TextColors.WHITE);
+					matrices.text(size.copy(), end + LABEL_GAP, textY);
 					end += needed;
 				} else if (start - needed >= free) {
 					firstUsed = Math.min(firstUsed, start - needed);
-					VersionedScreen
-							.drawTextWithShadow(matrices, font, size.copy(), start - needed, textY, TextColors.WHITE);
+					matrices.text(size.copy(), start - needed, textY);
 				}
 				firstUsed = Math.min(firstUsed, start);
 				free = end + LABEL_GAP;
@@ -252,18 +226,14 @@ public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerR
 				// A recent bar takes the usual place at the right end, so the words move to the left one.
 				int left = plotRight() - needed >= free ? plotRight() - needed : plotLeft();
 				if (left >= free || left + needed <= firstUsed) {
-					VersionedScreen.drawTextWithShadow(matrices, font, behind.copy(), left, textY, TextColors.WHITE);
+					matrices.text(behind.copy(), left, textY);
 				}
 			}
-			if (!hovered) return;
+			if (!at.hovered()) return;
 			String tooltip = pointed == null ? name() + "\n" + String.join("\n", facts())
 					: time(pointed.start) + " - " + time(pointed.end) + " · " + UiFormat.formatSize(pointed.bytes);
-			VersionedScreen.showComponentTooltip(VersionedText.literal(tooltip), mouseX, mouseY);
+			VersionedScreen.showComponentTooltip(VersionedText.literal(tooltip), at.mouseX(), at.mouseY());
 		}
 	}
 
-	@Override
-	protected void pinEntry(PlayerRow entry, int index) {
-		entry.setBounds(getRowLeft(), getRowTop(index), getRowWidth(), rowHeight());
-	}
 }

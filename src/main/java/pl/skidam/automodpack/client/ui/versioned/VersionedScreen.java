@@ -1,7 +1,9 @@
 package pl.skidam.automodpack.client.ui.versioned;
 
+import pl.skidam.automodpack_core.screen.Prompts;
+import java.util.Arrays;
+import java.util.Iterator;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +28,6 @@ import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.TextColor;
-import net.minecraft.resources.Identifier;
 
 /*? if <1.19.4 {*/
 /*import net.minecraft.client.gui.components.Widget;
@@ -45,26 +46,15 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 /*?}*/
 
-/*? if >=1.21.6 {*/
-import net.minecraft.client.gui.GuiPipeline;
-/*?} else if >=1.21.2 {*/
-/*import net.minecraft.client.renderer.RenderType;
-import java.util.function.Function;
-*//*?}*/
-
 /*? if <1.20 {*/
-/*import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.PoseStack;
-import net.minecraft.client.gui.GuiComponent;
+/*import com.mojang.blaze3d.vertex.PoseStack;
 *//*?} elif >=26.1 {*/
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*?} else {*/
 /*import net.minecraft.client.gui.GuiGraphics;
 *//*?}*/
 
-import pl.skidam.automodpack.client.ClientTextures;
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.net.UriOpener;
@@ -358,34 +348,6 @@ public class VersionedScreen extends Screen {
 	}
 
 
-	/*? if >=1.20 {*/
-	public static void drawCenteredTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int centerX, int y, int color) {
-		/*? if >=26.1 {*/
-		matrices.getContext().text(textRenderer, text, centerX - textRenderer.width(text) / 2, y, color, true);
-		/*?} else {*/
-		/*matrices.getContext().drawCenteredString(textRenderer, text, centerX, y, color);
-		*//*?}*/
-	}
-	/*?} else {*/
-	/*public static void drawCenteredTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int centerX, int y, int color) {
-		textRenderer.drawShadow(matrices.getContext(), text, (float)(centerX - textRenderer.width(text) / 2), (float)y, color);
-	}
-	*//*?}*/
-
-	/*? if >=1.20 {*/
-	public static void drawTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int x, int y, int color) {
-		/*? if >=26.1 {*/
-		matrices.getContext().text(textRenderer, text, x, y, color, true);
-		/*?} else {*/
-		/*matrices.getContext().drawString(textRenderer, text, x, y, color, true);
-		*//*?}*/
-	}
-	/*?} else {*/
-	/*public static void drawTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int x, int y, int color) {
-		textRenderer.drawShadow(matrices.getContext(), text, (float)x, (float)y, color);
-	}
-	*//*?}*/
-
 	protected final int panelWidth(int preferredWidth) {
 		return Math.min(preferredWidth, Math.max(1, this.width - 24));
 	}
@@ -394,28 +356,29 @@ public class VersionedScreen extends Screen {
 		return (this.width - panelWidth(preferredWidth)) / 2;
 	}
 
-	protected final ActionDefinition secondaryAction(Component message, Button.OnPress onPress) {
-		return action(message, onPress, ActionAreaLayout.Role.SECONDARY, true);
+	protected static ActionDefinition action(String key, Runnable press) {
+		return action(VersionedText.text(key), press);
 	}
 
-	protected final ActionDefinition optionalAction(Component message, Button.OnPress onPress) {
-		return action(message, onPress, ActionAreaLayout.Role.OPTIONAL, true);
+	protected static ActionDefinition action(Component label, Runnable press) {
+		return new ActionDefinition(label, press);
 	}
 
-	protected final ActionDefinition primaryAction(Component message, Button.OnPress onPress) {
-		return action(message, onPress, ActionAreaLayout.Role.PRIMARY, true);
+	/** An action that shows but cannot be pressed. */
+	protected static ActionDefinition disabled(String key) {
+		return disabled(VersionedText.text(key));
 	}
 
-	protected final ActionDefinition disabledAction(Component message) {
-		return action(message, button -> {}, ActionAreaLayout.Role.OPTIONAL, false);
+	protected static ActionDefinition disabled(Component label) {
+		return action(label, null);
 	}
 
-	private ActionDefinition action(Component message, Button.OnPress onPress, ActionAreaLayout.Role role, boolean enabled) {
-		return new ActionDefinition(message, onPress, role, enabled);
+	protected static ActionRow row(ActionDefinition... actions) {
+		return new ActionRow(List.of(actions));
 	}
 
-	protected final ActionRow actionRow(ActionAreaLayout.RowKind kind, ActionDefinition... actions) {
-		return new ActionRow(kind, List.of(actions));
+	protected static ActionRow row(List<ActionDefinition> actions) {
+		return new ActionRow(actions);
 	}
 
 	/** The height the rows take once laid out. */
@@ -432,7 +395,7 @@ public class VersionedScreen extends Screen {
 	}
 
 	protected final int actionAreaTop(int bottomY, ActionRow... rows) {
-		return buildActionArea(bottomY, false, rows).layout().top();
+		return layoutActions(bottomY, false, rows).top();
 	}
 
 	/** Page lists and cards span min(screen - 20, 440), so a row never leaves the screen. */
@@ -449,6 +412,9 @@ public class VersionedScreen extends Screen {
 	protected final int pageLeft() {
 		return (this.width - pageWidth()) / 2;
 	}
+
+	/** Half of the smallest supported page (480 wide), so the tooltip never covers it. */
+	protected static final int CUT_TOOLTIP_WIDTH = 240;
 
 	/** Receives the header text cut to fit; the test bridge installs its recorder. */
 	public interface HeaderCutListener {
@@ -468,8 +434,8 @@ public class VersionedScreen extends Screen {
 	protected final void drawPageHeader(VersionedMatrices matrices, Component title, Component subtitle, int reserve, int mouseX, int mouseY) {
 		int titleWidth = Math.max(1, pageWidth() - 2 * reserve);
 		String titleText = title.getString();
-		String titleShown = truncateToWidth(this.font, titleText, titleWidth);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(titleShown).withStyle(ChatFormatting.BOLD), this.width / 2, PAGE_TITLE_Y, TextColors.WHITE);
+		String titleShown = UiText.truncateToWidth(this.font, titleText, titleWidth);
+		matrices.centeredText(VersionedText.literal(titleShown).withStyle(ChatFormatting.BOLD), this.width / 2, PAGE_TITLE_Y);
 		HeaderCutListener listener = headerCutListener;
 		List<String> cut = listener == null ? null : new ArrayList<>(2);
 		if (cut != null && !titleShown.equals(titleText)) cut.add(titleText);
@@ -478,32 +444,44 @@ public class VersionedScreen extends Screen {
 			return;
 		}
 		String full = subtitle.getString();
-		String shown = truncateToWidth(this.font, full, pageWidth());
-		if (cut != null && !shown.equals(full)) cut.add(full);
+		if (cut != null && this.font.width(full) > pageWidth()) cut.add(full);
 		reportHeaderCut(listener, cut);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY).withStyle(subtitle.getStyle()), this.width / 2, PAGE_SUBTITLE_Y, TextColors.WHITE);
-		int shownWidth = this.font.width(shown);
-		if (!shown.equals(full) && mouseY >= PAGE_SUBTITLE_Y && mouseY < PAGE_SUBTITLE_Y + LINE_HEIGHT && Math.abs(mouseX - this.width / 2) <= shownWidth / 2) {
-			showComponentTooltip(VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);
-		}
+		drawCenteredCut(matrices, VersionedText.literal(full).withStyle(ChatFormatting.GRAY).withStyle(subtitle.getStyle()), PAGE_SUBTITLE_Y, mouseX, mouseY);
+	}
+
+	/** One centered line cut to the page; hovering a cut one shows it whole. */
+	protected final void drawCenteredCut(VersionedMatrices matrices, Component line, int y, int mouseX, int mouseY) {
+		String shown = UiText.truncateToWidth(this.font, line.getString(), pageWidth());
+		String whole = String.join("\n", UiText.wrapToWidth(this.font, line.getString(), CUT_TOOLTIP_WIDTH));
+		drawCut(matrices, line, shown, whole, this.width / 2 - this.font.width(shown) / 2, y, mouseX, mouseY);
+	}
+
+	/** One line cut to {@code room}; hovering a cut one shows it whole. */
+	protected final void drawCut(VersionedMatrices matrices, Component line, int x, int y, int room, int mouseX, int mouseY) {
+		drawCut(matrices, line, UiText.truncateToWidth(this.font, line.getString(), room), line.getString(), x, y, mouseX, mouseY);
+	}
+
+	/** Draws {@code shown} in the style of {@code line}, with {@code whole} on hover when they say different things. */
+	protected final void drawCut(VersionedMatrices matrices, Component line, String shown, String whole, int x, int y, int mouseX, int mouseY) {
+		matrices.text(VersionedText.literal(shown).withStyle(line.getStyle()), x, y);
+		boolean hovered = mouseX >= x && mouseX < x + this.font.width(shown) && mouseY >= y && mouseY < y + LINE_HEIGHT;
+		if (hovered && !shown.equals(line.getString())) showComponentTooltip(VersionedText.literal(whole), mouseX, mouseY);
+	}
+
+	/** Bold {@code text}, cut to {@code room}; bold letters are a pixel wider each, so the cut leaves room for them. */
+	protected static MutableComponent boldToWidth(Font font, String text, int room) {
+		MutableComponent bold = VersionedText.literal(text).withStyle(ChatFormatting.BOLD);
+		if (font.width(bold) <= room) return bold;
+		return VersionedText.literal(UiText.truncateToWidth(font, text, Math.max(1, room * 5 / 6))).withStyle(ChatFormatting.BOLD);
 	}
 
 	/** The page header at the left edge, for a page with controls at the right; hovering a cut line shows it whole. */
 	protected final void drawPageHeaderAt(VersionedMatrices matrices, String title, Component subtitle, int left, int room, int mouseX, int mouseY) {
-		String titleShown = title;
-		if (this.font.width(VersionedText.literal(title).withStyle(ChatFormatting.BOLD)) > room) {
-			titleShown = truncateToWidth(this.font, title, Math.max(1, room * 5 / 6));
-		}
-		drawTextWithShadow(matrices, this.font, VersionedText.literal(titleShown).withStyle(ChatFormatting.BOLD), left, PAGE_TITLE_Y, TextColors.WHITE);
-		String full = subtitle.getString();
-		String shown = truncateToWidth(this.font, full, room);
-		drawTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY).withStyle(subtitle.getStyle()), left, PAGE_SUBTITLE_Y, TextColors.WHITE);
-		if (mouseX < left || mouseX >= left + room) return;
-		if (!titleShown.equals(title) && mouseY >= PAGE_TITLE_Y && mouseY < PAGE_TITLE_Y + LINE_HEIGHT) {
-			showComponentTooltip(VersionedText.literal(title), mouseX, mouseY);
-		} else if (!shown.equals(full) && mouseY >= PAGE_SUBTITLE_Y && mouseY < PAGE_SUBTITLE_Y + LINE_HEIGHT) {
-			showComponentTooltip(VersionedText.literal(full), mouseX, mouseY);
-		}
+		MutableComponent shown = boldToWidth(this.font, title, room);
+		matrices.text(shown, left, PAGE_TITLE_Y);
+		boolean overTitle = mouseX >= left && mouseX < left + room && mouseY >= PAGE_TITLE_Y && mouseY < PAGE_TITLE_Y + LINE_HEIGHT;
+		if (overTitle && !shown.getString().equals(title)) showComponentTooltip(VersionedText.literal(title), mouseX, mouseY);
+		drawCut(matrices, VersionedText.literal(subtitle.getString()).withStyle(ChatFormatting.GRAY).withStyle(subtitle.getStyle()), left, PAGE_SUBTITLE_Y, room, mouseX, mouseY);
 	}
 
 	private void reportHeaderCut(HeaderCutListener listener, List<String> cut) {
@@ -579,20 +557,13 @@ public class VersionedScreen extends Screen {
 		int noteWidth = note.isEmpty() ? 0 : this.font.width(note) + GAP_TEXT;
 		boolean noteBelow = reserve > 0;
 		int titleRoom = Math.max(1, width - (noteBelow ? reserve + GAP_TEXT : noteWidth));
-		Component bold = VersionedText.literal(title).withStyle(ChatFormatting.BOLD);
-		if (this.font.width(bold) > titleRoom) {
-			// Bold letters are a pixel wider each, so the cut leaves room for them.
-			String cut = truncateToWidth(this.font, title, Math.max(1, titleRoom - titleRoom / 6));
-			bold = VersionedText.literal(cut).withStyle(ChatFormatting.BOLD);
-		}
-		drawTextWithShadow(matrices, this.font, bold, left, top, TextColors.WHITE);
+		matrices.text(boldToWidth(this.font, title, titleRoom), left, top);
 		if (!note.isEmpty()) {
-			drawTextWithShadow(matrices, this.font, VersionedText.literal(note).withStyle(ChatFormatting.GRAY),
-					left + width - noteWidth + GAP_TEXT, top + (noteBelow ? CARD_SUBTITLE_Y : 0), TextColors.WHITE);
+			matrices.text(VersionedText.literal(note).withStyle(ChatFormatting.GRAY), left + width - noteWidth + GAP_TEXT, top + (noteBelow ? CARD_SUBTITLE_Y : 0));
 		}
 		if (subtitle.isEmpty()) return;
-		String shown = truncateToWidth(this.font, subtitle, Math.max(1, width - (noteBelow ? noteWidth : 0)));
-		drawTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY), left, top + CARD_SUBTITLE_Y, TextColors.WHITE);
+		String shown = UiText.truncateToWidth(this.font, subtitle, Math.max(1, width - (noteBelow ? noteWidth : 0)));
+		matrices.text(VersionedText.literal(shown).withStyle(ChatFormatting.GRAY), left, top + CARD_SUBTITLE_Y);
 	}
 
 	/** The space between two texts on one card row. */
@@ -605,7 +576,7 @@ public class VersionedScreen extends Screen {
 	/** Wrapped lines in the card's accent color. */
 	protected static List<MutableComponent> accentParagraph(Font font, String text, int maxWidth) {
 		List<MutableComponent> lines = new ArrayList<>();
-		for (MutableComponent line : wrapParagraph(font, text, maxWidth)) lines.add(accented(line));
+		for (MutableComponent line : UiText.wrapParagraph(font, text, maxWidth)) lines.add(accented(line));
 		return lines;
 	}
 
@@ -736,41 +707,27 @@ public class VersionedScreen extends Screen {
 	}
 
 	private List<AbstractWidget> addActionArea(int anchorY, boolean fromTop, ActionRow... rows) {
-		ActionArea area = buildActionArea(anchorY, fromTop, rows);
-		List<AbstractWidget> widgets = new ArrayList<>(area.layout().placements().size());
-		for (ActionAreaLayout.Placement placement : area.layout().placements()) {
-			ActionDefinition definition = area.definitions().get(placement.id());
-			AbstractWidget widget = buttonWidget(placement.x(), placement.y(), placement.width(), placement.height(), definition.message, definition.onPress);
-			widget.active = definition.enabled;
-			definition.widget = widget;
-			this.addRenderableWidget(widget);
-			widgets.add(widget);
+		List<AbstractWidget> widgets = new ArrayList<>();
+		Iterator<ActionAreaLayout.Placement> places = layoutActions(anchorY, fromTop, rows).placements().iterator();
+		for (ActionRow row : rows) {
+			for (ActionDefinition action : row.actions()) {
+				ActionAreaLayout.Placement place = places.next();
+				action.widget = buttonWidget(place.x(), place.y(), place.width(), ActionAreaLayout.BUTTON_HEIGHT, action.label, button -> action.press.run());
+				action.widget.active = action.press != null;
+				widgets.add(this.addRenderableWidget(action.widget));
+			}
 		}
 		return widgets;
 	}
 
-	private ActionArea buildActionArea(int anchorY, boolean fromTop, ActionRow... rows) {
-		List<ActionAreaLayout.Row> geometryRows = new ArrayList<>();
-		Map<String, ActionDefinition> definitions = new HashMap<>();
-		for (int rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-			ActionRow row = rows[rowIndex];
-			List<ActionAreaLayout.Action> geometryActions = new ArrayList<>();
-			for (int actionIndex = 0; actionIndex < row.actions().size(); actionIndex++) {
-				String id = rowIndex + ":" + actionIndex;
-				ActionDefinition definition = row.actions().get(actionIndex);
-				geometryActions.add(new ActionAreaLayout.Action(id, definition.role));
-				definitions.put(id, definition);
-			}
-			geometryRows.add(new ActionAreaLayout.Row(row.kind(), geometryActions));
-		}
-
+	private ActionAreaLayout.Layout layoutActions(int anchorY, boolean fromTop, ActionRow... rows) {
+		List<Integer> counts = Arrays.stream(rows).map(row -> row.actions().size()).toList();
 		int rail = actionRail();
 		int left = card() ? dialogLeft() : panelLeft(rail);
 		int width = card() ? dialogWidth() : panelWidth(rail);
-		ActionAreaLayout.Layout layout = fromTop
-				? ActionAreaLayout.fromTop(left, anchorY, width, rail, ActionAreaLayout.GAP, geometryRows)
-				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, rail, ActionAreaLayout.GAP, geometryRows);
-		return new ActionArea(layout, definitions);
+		return fromTop
+				? ActionAreaLayout.fromTop(left, anchorY, width, rail, counts)
+				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, rail, counts);
 	}
 
 	/** Claims the frame's tooltip at the pointer; works as a static twin too, so list rows outside the screen hierarchy can call it. */
@@ -871,9 +828,6 @@ public class VersionedScreen extends Screen {
 	/** One input row shared by every screen: the field on the rail, an optional square help button at its right. */
 	protected static final int HELP_BUTTON_SIZE = 20;
 
-	/** The published security docs every in-game link points at; the path stays in step with docs/security.mdx. */
-	public static final String SECURITY_DOCS_URL = "https://moddedmc.wiki/en/project/automodpack/latest/docs/security";
-
 	protected final EditBox fieldWidget(int x, int y, int railWidth, Component label, Component helpHint, int maxLength) {
 		int helpSize = helpHint == null ? 0 : HELP_BUTTON_SIZE + ActionAreaLayout.SEAM;
 		int fieldWidth = Math.max(1, railWidth - helpSize);
@@ -882,16 +836,11 @@ public class VersionedScreen extends Screen {
 		this.addRenderableWidget(field);
 		if (helpHint != null) {
 			Button help = buttonWidget(x + fieldWidth + ActionAreaLayout.SEAM, y, HELP_BUTTON_SIZE, HELP_BUTTON_SIZE, VersionedText.literal("?"),
-					button -> UriOpener.openUri(SECURITY_DOCS_URL));
+					button -> UriOpener.openUri(Prompts.SECURITY_DOCS_URL));
 			setTooltip(help, helpHint);
 			this.addRenderableWidget(help);
 		}
 		return field;
-	}
-
-	/** A page body: left-aligned lines across the page width, scrolling only when they overflow the window. */
-	protected final TextScrollWidget addPageBody(int topY, int bottomY, List<? extends Component> lines) {
-		return addScrollBodyAt(pageWidth(), topY, bottomY, lines, false);
 	}
 
 	/** Left-aligned lines in a column of their own, with room for a scrollbar inside its right edge. */
@@ -940,10 +889,14 @@ public class VersionedScreen extends Screen {
 	/** Draws centered lines advancing by LINE_HEIGHT and returns the y below the last line. */
 	protected final int drawCenteredLines(VersionedMatrices matrices, List<? extends Component> lines, int y) {
 		for (Component line : lines) {
-			drawCenteredTextWithShadow(matrices, this.font, line, this.width / 2, y, TextColors.WHITE);
+			matrices.centeredText(line, this.width / 2, y);
 			y += LINE_HEIGHT;
 		}
 		return y;
+	}
+
+	protected static void drawLines(VersionedMatrices matrices, List<? extends Component> lines, int x, int y) {
+		for (int line = 0; line < lines.size(); line++) matrices.text(lines.get(line), x, y + line * LINE_HEIGHT);
 	}
 
 	/** A gated button's label while its countdown runs, in the longest form that fits; two digits are measured so the form never changes midway. */
@@ -952,31 +905,6 @@ public class VersionedScreen extends Screen {
 		if (font.width(label.copy().append(" (00s)")) <= room) return label.copy().append(" (" + seconds + "s)");
 		if (font.width(label.copy().append(" 00s")) <= room) return label.copy().append(" " + seconds + "s");
 		return VersionedText.literal(seconds + "s");
-	}
-
-	public static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {
-		return UiText.wrapParagraph(font, text, maxWidth, styles);
-	}
-
-	public static String truncateToWidth(Font font, String text, int maxWidth) {
-		return UiText.truncateToWidth(font, text, maxWidth);
-	}
-
-	public static String truncateStartToWidth(Font font, String text, int maxWidth) {
-		return UiText.truncateStartToWidth(font, text, maxWidth);
-	}
-
-	/** Styled segments joined by a gray separator; cut to gray plain text when they do not fit {@code maxWidth}. */
-	public static MutableComponent joinToWidth(Font font, List<MutableComponent> segments, String separator, int maxWidth) {
-		return UiText.joinToWidth(font, segments, separator, maxWidth);
-	}
-
-	protected static List<String> wrapToWidth(Font font, String text, int maxWidth) {
-		return UiText.wrapToWidth(font, text, maxWidth);
-	}
-
-	protected static List<String> wrapToWidth(Font font, String text, int maxWidth, int maxLines) {
-		return UiText.wrapToWidth(font, text, maxWidth, maxLines);
 	}
 
 	protected final boolean isEnterKey(int keyCode) {
@@ -989,17 +917,21 @@ public class VersionedScreen extends Screen {
 	}
 
 	protected static final class ActionDefinition {
-		private final Component message;
-		private final Button.OnPress onPress;
-		private final ActionAreaLayout.Role role;
-		private final boolean enabled;
+		private final Component label;
+		private final Runnable press;
 		private AbstractWidget widget;
 
-		private ActionDefinition(Component message, Button.OnPress onPress, ActionAreaLayout.Role role, boolean enabled) {
-			this.message = message;
-			this.onPress = onPress;
-			this.role = role;
-			this.enabled = enabled;
+		private ActionDefinition(Component label, Runnable press) {
+			this.label = label;
+			this.press = press;
+		}
+
+		public Component label() {
+			return label;
+		}
+
+		public void press() {
+			press.run();
 		}
 
 		/** The widget this action was built into by the last {@code addActionArea} call, so screens never replay row conditionals as indices. */
@@ -1008,29 +940,7 @@ public class VersionedScreen extends Screen {
 		}
 	}
 
-	protected record ActionRow(ActionAreaLayout.RowKind kind, List<ActionDefinition> actions) {}
-
-	private record ActionArea(ActionAreaLayout.Layout layout, Map<String, ActionDefinition> definitions) {}
-
-	/*? if <=1.20 {*/
-	/*public static void drawTexture(Identifier textureID, VersionedMatrices matrices, int x, int y, int u, int v, int width, int height, int textureWidth, int textureHeight) {
-		ClientTextures.ensureRegistered();
-		RenderSystem.setShaderTexture(0, textureID);
-		GuiComponent.blit(matrices.getContext(), x, y, u, v, width, height, textureWidth, textureHeight);
-	}
-	*//*?} else {*/
-	public static void drawTexture(Identifier textureID, VersionedMatrices matrices, int x, int y, int u, int v, int width, int height, int textureWidth, int textureHeight) {
-		ClientTextures.ensureRegistered();
-		/*? if >=1.21.6 {*/
-		matrices.getContext().blit(GuiPipeline.TEXTURED, textureID, x, y, u, v, width, height, textureWidth, textureHeight);
-		/*?} elif >=1.21.2 {*/
-		/*Function<Identifier, RenderType> RenderTypes = RenderType::guiTextured;
-		matrices.getContext().blit(RenderTypes, textureID, x, y, u, v, width, height, textureWidth, textureHeight);
-		*//*?} else {*/
-		/*matrices.getContext().blit(textureID, x, y, u, v, width, height, textureWidth, textureHeight);
-		*//*?}*/
-	}
-	/*?}*/
+	protected record ActionRow(List<ActionDefinition> actions) {}
 
 	// One consistent, non-flashing, non-layout-shifting busy indicator shared by every async screen button.
 	protected final void beginBusy() {
@@ -1052,17 +962,22 @@ public class VersionedScreen extends Screen {
 		return busyShown;
 	}
 
-	/** Advances the deferred busy timer; calls {@code onVisible} once when the indicator crosses 500ms. */
-	protected final void tickBusy(Runnable onVisible) {
+	/** Shows the busy indicator once the work has run for 500ms. */
+	@Override
+	public void tick() {
+		super.tick();
 		if (!busyPending || busyShown || System.currentTimeMillis() - busyStartedAt < BUSY_DEFER_MILLIS) return;
 		busyShown = true;
-		if (onVisible != null) onVisible.run();
+		onBusyShown();
 	}
+
+	/** Called when the busy indicator appears, for a screen that locks its controls with it. */
+	protected void onBusyShown() {}
 
 	/** Draws a calm, fixed-position animated busy indicator without shifting any widgets or scroll content. */
 	protected final void drawBusyStatus(VersionedMatrices matrices, int y) {
 		if (!busyShown) return;
-		drawCenteredTextWithShadow(matrices, this.font, busyStatus(), this.width / 2, y, TextColors.WHITE);
+		matrices.centeredText(busyStatus(), this.width / 2, y);
 	}
 
 	/** The animated busy line, for screens that place it themselves; only meaningful while {@link #isBusyVisible()}. */

@@ -3,6 +3,7 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -16,6 +17,8 @@ import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
+import pl.skidam.automodpack.client.ui.widget.GroupSelectionList.Item;
+import pl.skidam.automodpack.client.ui.widget.GroupSelectionList.Kind;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Action;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Group;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.GroupDetail;
@@ -23,7 +26,6 @@ import pl.skidam.automodpack_core.host.ServerScreenJsons.GroupRules;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Reply;
 import pl.skidam.automodpack_core.host.ServerScreenJsons.Request;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** The groups the server's pack is made of, laid out like the player's picker but with nothing to choose; opening one shows its rules and files. */
 final class ServerGroupsScreen extends WorkspaceScreen {
@@ -52,7 +54,7 @@ final class ServerGroupsScreen extends WorkspaceScreen {
 		footer.add(enabled("automodpack.browser.view.allFiles", () -> open(null)));
 		boolean imports = server.allows(Action.IMPORT);
 		if (imports) footer.add(enabled("automodpack.server.import", () -> importFolders(null)));
-		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
+		ActionRow[] rail = {row(footer)};
 		if (manifest != null) {
 			showList(
 					new GroupSelectionList(
@@ -67,61 +69,45 @@ final class ServerGroupsScreen extends WorkspaceScreen {
 	}
 
 	private ActionDefinition enabled(String key, Runnable press) {
-		return isBusy() || manifest == null ? disabledAction(VersionedText.text(key))
-				: optionalAction(VersionedText.text(key), button -> press.run());
+		return isBusy() || manifest == null ? disabled(key) : action(key, press);
 	}
 
 	// ------------------------------------------------------------------ cards
 
-	private List<GroupSelectionList.Item> cards() {
+	private List<Item> cards() {
 		List<String> included = groups.keySet()
 				.stream()
 				.filter(id -> !manifest.groups().get(id).selection().choosable())
 				.toList();
-		List<GroupSelectionList.Item> items = new ArrayList<>();
+		List<Item> items = new ArrayList<>();
 		// First, because a folder waiting here is what the host came to look at.
 		if (!newFolders.isEmpty()) {
 			items.add(GroupCards.section("automodpack.server.newFolders"));
 			for (String folder : newFolders) {
 				items.add(
-						GroupSelectionList.Item.folder(folder, VersionedText.text("automodpack.server.newFolderAdd")));
+						Item.card(
+								Kind.NEW_FOLDER, folder, "", VersionedText.literal(folder),
+								VersionedText.text("automodpack.server.newFolderAdd"), null, null));
 			}
 		}
-		items.addAll(GroupCards.sections(manifest, included, new GroupCards.Cards() {
-			@Override
-			public GroupSelectionList.Item header(String categoryId, GroupManifest.Category category) {
-				return GroupSelectionList.Item.header(
-						categoryId, GroupCards.heading(VersionedText.literal(manifest.categoryDisplayName(categoryId))),
-						GroupCards.headerSubtitle(category));
-			}
-
-			@Override
-			public List<GroupSelectionList.Item> choices(
-					String categoryId,
-					GroupManifest.Category category,
-					List<String> groupIds) {
-				return groupIds.stream().map(ServerGroupsScreen.this::card).toList();
-			}
-
-			@Override
-			public GroupSelectionList.Item included(String groupId) {
-				return card(groupId);
-			}
-		}));
+		items.addAll(
+				GroupCards.sections(
+						manifest, included, categoryId -> GroupCards.header(manifest, categoryId, null, false),
+						(categoryId, groupIds) -> groupIds.stream().map(this::card).toList(), this::card));
 		return items;
 	}
 
-	private void press(GroupSelectionList.Item item) {
-		if (item.kind() == GroupSelectionList.Kind.NEW_FOLDER) importFolders(item.id());
+	private void press(Item item) {
+		if (item.kind() == Kind.NEW_FOLDER) importFolders(item.id());
 		else open(item.id());
 	}
 
-	private GroupSelectionList.Item card(String groupId) {
+	private Item card(String groupId) {
 		Group group = groups.get(groupId);
 		Component subtitle = subtitle(group, manifest.groups().get(groupId));
-		return GroupSelectionList.Item.viewed(
-				groupId, group.category, VersionedText.literal(manifest.displayName(groupId)), subtitle,
-				group.files == 0 ? VersionedText.literal("") : GroupCards.metrics(group.files, group.bytes),
+		return Item.card(
+				Kind.VIEWED_GROUP, groupId, group.category, VersionedText.literal(manifest.displayName(groupId)),
+				subtitle, group.files == 0 ? VersionedText.literal("") : GroupCards.metrics(group.files, group.bytes),
 				GroupCards.tooltip(GroupCards.facts(manifest, groupId), subtitle, this.font, pageWidth()));
 	}
 
@@ -210,18 +196,13 @@ final class ServerGroupsScreen extends WorkspaceScreen {
 		return new ChangeBrowserScreen(
 				this, VersionedText.literal(heading),
 				ServerPublishScreen.filesDescription(warning == null ? about : warning, detail.hiddenFiles),
-				detail.files, detail.groupNames, null, groupId == null ? "" : settings(groupId, detail), 0, "")
+				detail.files, detail.groupNames).withNotes(groupId == null ? "" : settings(groupId, detail))
 				.withoutLocalLookups();
 	}
 
 	/** What server.toml says about one group, as Markdown. */
 	private String settings(String groupId, GroupDetail detail) {
-		String selection = switch (manifest.groups().get(groupId).selection()) {
-			case REQUIRED -> "required";
-			case RECOMMENDED -> "recommended";
-			case OPTIONAL -> "optional";
-			case AUTOMATIC -> "automatic";
-		};
+		String selection = manifest.groups().get(groupId).selection().name().toLowerCase(Locale.ROOT);
 		List<String> lines = new ArrayList<>();
 		lines.add(VersionedText.str("automodpack.server.group." + selection));
 		lines.addAll(GroupCards.facts(manifest, groupId));
@@ -253,12 +234,6 @@ final class ServerGroupsScreen extends WorkspaceScreen {
 	}
 
 	// ------------------------------------------------------------------ frame
-
-	@Override
-	public void tick() {
-		super.tick();
-		tickBusy(null);
-	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
