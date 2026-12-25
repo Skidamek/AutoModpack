@@ -68,7 +68,7 @@ class ProjectionOwnershipCommitTest {
 		UpdatePlan installed = plan(target, files, null);
 		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commit(storage, installed, target));
 		new ProjectionOwnership(storage).declareDetached(PACK);
-		StateHistory.snapshotApplied(storage, installed, ClientStateJournal.Kind.UPDATE, PACK, "detached-install");
+		StateRecorder.snapshotApplied(storage, installed, ClientStateJournal.Kind.UPDATE, PACK, "detached-install");
 		long detachedSeq = ClientStateJournal.open(storage).head().seq();
 		Files.delete(storage.activePath("mods/one.jar"));
 		Files.writeString(storage.activePath("config/two.toml"), "player edit", StandardCharsets.UTF_8);

@@ -40,8 +40,10 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StateRecorder;
+import pl.skidam.automodpack_core.update.StateRestore;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
+import pl.skidam.automodpack_core.update.Timeline;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -191,9 +193,9 @@ class PackWorkspaceTest {
 
 		List<TimelinePoint> points = workspace.timeline();
 		assertEquals(2, points.size());
-		assertEquals(StateHistory.Restorability.CURRENT, points.get(0).view().restorability());
+		assertEquals(Timeline.Restorability.CURRENT, points.get(0).view().restorability());
 		assertEquals(
-				StateHistory.FileGate.AVAILABLE,
+				StateRestore.FileGate.AVAILABLE,
 				workspace.stateFileGates(List.of("mods/live.jar")).get("mods/live.jar"));
 
 		long newest = points.get(0).view().snapshot().seq();
@@ -304,7 +306,7 @@ class PackWorkspaceTest {
 		Files.createDirectories(file.getParent());
 		Files.write(file, bytes);
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
-		StateHistory.snapshotIfDirty(
+		StateRecorder.snapshotIfDirty(
 				storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "mods/live.jar")),
 				ClientStateJournal.Kind.LIVE, "", "txn-" + content);
 	}

@@ -216,7 +216,7 @@ class MergedFileLifecycleTest {
 		Merge presets = new Merge(OPTIONS, "fov:0.8\nguiScale:2\nresourcePacks:[\"...\",\"file/A.zip\"]\n", true);
 		sync(presets);
 		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.6"));
-		StateHistory.recordNow(storage);
+		StateRecorder.recordNow(storage);
 
 		restore(1);
 		assertEquals(OWN_OPTIONS, read(OPTIONS));
@@ -244,7 +244,7 @@ class MergedFileLifecycleTest {
 		sync(FOV);
 		long untouched = ClientStateJournal.open(storage).head().seq();
 		write(OPTIONS, read(OPTIONS).replace("fov:0.8", "fov:0.6"));
-		StateHistory.recordNow(storage);
+		StateRecorder.recordNow(storage);
 
 		restore(untouched);
 		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
@@ -278,7 +278,7 @@ class MergedFileLifecycleTest {
 		assertEquals("fov:0.8\n", read(OPTIONS), "a deleted file starts over from the pack");
 		Files.delete(gameDir.resolve(OPTIONS));
 
-		StateHistory.restoreFile(storage, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
+		StateRestore.restoreFile(storage, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
 		ConfigMergeEndToEndTest.commitRemoval(storage);
 		assertEquals(OWN_OPTIONS, read(OPTIONS));
 		assertEquals(OWN_FML, read(FML));
@@ -300,10 +300,10 @@ class MergedFileLifecycleTest {
 		if (crash != UpdateCommit.Step.PROJECTION_CONVERGED) {
 			assertThrows(
 					IllegalStateException.class,
-					() -> StateHistory.restoreFile(storage, crashes, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS));
+					() -> StateRestore.restoreFile(storage, crashes, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS));
 			new UpdateCommit(storage).run(new UpdateCommit.Recover());
 		} else {
-			StateHistory.restoreFile(storage, crashes, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
+			StateRestore.restoreFile(storage, crashes, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
 		}
 
 		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
@@ -320,7 +320,7 @@ class MergedFileLifecycleTest {
 		storage.writePendingInstall("abc1234");
 		Files.delete(gameDir.resolve(OPTIONS));
 
-		StateHistory.restoreFile(storage, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
+		StateRestore.restoreFile(storage, withPack, UpdatePlan.Root.GAME_DIR, OPTIONS);
 		assertEquals(OWN_OPTIONS.replace("fov:0.5", "fov:0.8"), read(OPTIONS));
 		assertEquals("abc1234", storage.pendingInstallId());
 		assertNull(storage.activePointer());
@@ -344,7 +344,7 @@ class MergedFileLifecycleTest {
 		ConfigMergeEndToEndTest.commitUpdate(storage, target(packId, FOV), true);
 		assertFalse(Files.exists(gameDir.resolve("config/own.cfg")));
 
-		StateHistory.restoreFile(
+		StateRestore.restoreFile(
 				storage, new UpdateCommit(storage).gameRunning(true), withFile, UpdatePlan.Root.GAME_DIR,
 				"config/own.cfg");
 		write("config/own.cfg", "what the game saved");
@@ -355,7 +355,7 @@ class MergedFileLifecycleTest {
 	@Test
 	void aRefusedFileRestoreKeepsWhatIsKnownAboutTheFile() throws Exception {
 		sync(FOV);
-		assertThrows(IOException.class, () -> StateHistory.restoreFile(storage, 1, UpdatePlan.Root.GAME_DIR, OPTIONS));
+		assertThrows(IOException.class, () -> StateRestore.restoreFile(storage, 1, UpdatePlan.Root.GAME_DIR, OPTIONS));
 		ConfigMergeEndToEndTest.commitRemoval(storage);
 		assertEquals(OWN_OPTIONS, read(OPTIONS));
 	}
@@ -468,7 +468,7 @@ class MergedFileLifecycleTest {
 		new UpdateCommit(storage)
 				.run(
 						new UpdateCommit.Fresh(
-								() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq)), null))
+								() -> UpdateCommit.Built.of(StateRestore.buildRestoreTransaction(storage, seq)), null))
 				.requireApplied();
 	}
 

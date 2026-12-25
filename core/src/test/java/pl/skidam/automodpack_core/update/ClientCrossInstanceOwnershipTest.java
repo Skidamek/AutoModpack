@@ -23,7 +23,7 @@ import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 
 /**
  * Cross-instance object ownership receipts and the publish ordering that keeps a newer commit from being
@@ -103,15 +103,15 @@ class ClientCrossInstanceOwnershipTest {
 		FileTrees.delete(unplugged.gameDirectory());
 		assertEquals(List.of(deleted.gameDirectory().toString(), unplugged.gameDirectory().toString()), missing(here));
 
-		assertEquals(0, StateHistory.cleanUp(here, CleanUpChoice.ONLY_UNNEEDED).deletedBytes());
+		assertEquals(0, StorageCleanUp.cleanUp(here, CleanUpChoice.ONLY_UNNEEDED).deletedBytes());
 		assertTrue(Files.exists(here.objectFile(leaving)), "missing alone never costs an instance its files");
 
 		CleanUpChoice choice = new CleanUpChoice(null, Set.of(deleted.gameDirectory().toString()));
 		assertEquals(
-				List.of(leaving), StateHistory.cleanUpFiles(here, choice).stream().map(FreeableFile::sha1).toList());
-		long announced = StateHistory.cleanUpBytes(here, choice);
+				List.of(leaving), StorageCleanUp.cleanUpFiles(here, choice).stream().map(FreeableFile::sha1).toList());
+		long announced = StorageCleanUp.cleanUpBytes(here, choice);
 		assertEquals("only in the deleted one".length() + "half".length() + "m".length(), announced);
-		assertEquals(announced, StateHistory.cleanUp(here, choice).deletedBytes());
+		assertEquals(announced, StorageCleanUp.cleanUp(here, choice).deletedBytes());
 
 		assertFalse(Files.exists(here.objectFile(leaving)));
 		assertFalse(Files.exists(deleted.stagingDirectory()));
@@ -131,7 +131,7 @@ class ClientCrossInstanceOwnershipTest {
 		assertEquals(Set.of(away.gameDirectory().toString()), choice.missingInstances());
 		Files.move(elsewhere, away.gameDirectory());
 
-		StateHistory.cleanUp(here, choice);
+		StorageCleanUp.cleanUp(here, choice);
 
 		assertTrue(Files.exists(here.objectFile(kept)));
 	}
@@ -146,7 +146,7 @@ class ClientCrossInstanceOwnershipTest {
 		instance("new-folder");
 
 		assertEquals(List.of(oldFolder), missing(here));
-		StateHistory.cleanUp(here, new CleanUpChoice(null, Set.of(oldFolder)));
+		StorageCleanUp.cleanUp(here, new CleanUpChoice(null, Set.of(oldFolder)));
 
 		assertTrue(Files.exists(here.objectFile(kept)));
 	}
@@ -165,10 +165,10 @@ class ClientCrossInstanceOwnershipTest {
 		ClientStorage now = instance("reused");
 		String staying = keep(now, "the one there now");
 
-		List<SharedObjectOwnership.MissingInstance> missing = StateHistory.missingInstances(here);
+		List<SharedObjectOwnership.MissingInstance> missing = StorageCleanUp.missingInstances(here);
 		assertEquals(List.of(folder), missing.stream().map(SharedObjectOwnership.MissingInstance::folder).toList());
 		assertTrue(missing.get(0).replaced());
-		StateHistory.cleanUp(here, new CleanUpChoice(null, Set.of(folder)));
+		StorageCleanUp.cleanUp(here, new CleanUpChoice(null, Set.of(folder)));
 		assertFalse(Files.exists(here.objectFile(leaving)));
 		assertTrue(Files.exists(here.objectFile(staying)));
 	}
@@ -190,7 +190,7 @@ class ClientCrossInstanceOwnershipTest {
 
 		ClientStorage.forget(upgraded.gameDirectory());
 		instance("upgraded");
-		StateHistory.cleanUp(upgraded, CleanUpChoice.ONLY_UNNEEDED);
+		StorageCleanUp.cleanUp(upgraded, CleanUpChoice.ONLY_UNNEEDED);
 
 		assertFalse(Files.exists(upgraded.objectFile(outdated)));
 		assertTrue(Files.exists(upgraded.objectFile(hosted)), "hosting has not published under the new ID yet");
@@ -202,13 +202,13 @@ class ClientCrossInstanceOwnershipTest {
 		ClientStorage here = instance("here");
 		Path stray = Files.createFile(here.dataLocation().layout().objectOwnersDirectory().resolve("stray"));
 
-		assertThrows(IOException.class, () -> StateHistory.cleanUpBytes(here, CleanUpChoice.ONLY_UNNEEDED));
+		assertThrows(IOException.class, () -> StorageCleanUp.cleanUpBytes(here, CleanUpChoice.ONLY_UNNEEDED));
 
 		assertFalse(Files.exists(stray));
 	}
 
 	private static List<String> missing(ClientStorage storage) throws Exception {
-		return StateHistory.missingInstances(storage)
+		return StorageCleanUp.missingInstances(storage)
 				.stream()
 				.map(SharedObjectOwnership.MissingInstance::folder)
 				.toList();

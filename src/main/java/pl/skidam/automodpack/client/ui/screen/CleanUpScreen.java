@@ -14,7 +14,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership.MissingInstance;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 
 /**
  * Asks before stored files are deleted. Every point stays unless the player ticks the box that also deletes the ones

@@ -52,8 +52,8 @@ import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Publication, restore, collection, recovery, and shared-root behaviour of the server generation store. */
@@ -518,7 +518,7 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		host.publish(sharedCandidate(state, "ccccccc", "first-bytes"), "first", null);
 		host.publish(sharedCandidate(state, "ccccccc", "second-bytes"), "second", null);
 
-		StateHistory.cleanUp(TestDataRoot.open(tempDir.resolve("client"), shared), CleanUpChoice.ONLY_UNNEEDED);
+		StorageCleanUp.cleanUp(TestDataRoot.open(tempDir.resolve("client"), shared), CleanUpChoice.ONLY_UNNEEDED);
 
 		assertEquals(Set.of(1L, 2L), host.restorableVersions());
 		host.publishRestore(1, "back");

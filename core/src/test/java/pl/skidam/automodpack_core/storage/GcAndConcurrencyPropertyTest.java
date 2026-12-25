@@ -65,8 +65,8 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
 import pl.skidam.automodpack_core.update.PackMirror;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -751,9 +751,10 @@ class GcAndConcurrencyPropertyTest {
 								ClientStateJournal.Kind.UPDATE, "", "txn-" + seed + "-" + step);
 				state.snapshots++;
 			} else if (operation == 9) {
-				StateHistory.autoPrune(instance, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+				StorageCleanUp
+						.autoPrune(instance, Instant.now().plus(StorageCleanUp.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 			} else if (operation == 10) {
-				StateHistory.cleanUp(instance, CleanUpChoice.ONLY_UNNEEDED);
+				StorageCleanUp.cleanUp(instance, CleanUpChoice.ONLY_UNNEEDED);
 			} else {
 				ClientObjectStore.pruneUnreachableObjects(instances[random.nextInt(instances.length)]);
 			}
@@ -762,8 +763,8 @@ class GcAndConcurrencyPropertyTest {
 		}
 		// Converge both instances through automatic retention and two collection passes so every receipt is current.
 		for (int index = 0; index < instances.length; index++) {
-			StateHistory
-					.autoPrune(instances[index], Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+			StorageCleanUp.autoPrune(
+					instances[index], Instant.now().plus(StorageCleanUp.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 			ClientObjectStore.pruneUnreachableObjects(instances[index]);
 		}
 		for (int pass = 0; pass < 2; pass++) {
@@ -825,7 +826,7 @@ class GcAndConcurrencyPropertyTest {
 				objectCount <= unionRoots.size(),
 				"collection leaves no unpinned objects: objects=" + objectCount + " roots=" + unionRoots.size());
 		int boundedMaximum = instances.length
-				* ((RetentionPolicy.PACK_VERSIONS + 1) * 2 + StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 2);
+				* ((RetentionPolicy.PACK_VERSIONS + 1) * 2 + StorageCleanUp.AUTO_PRUNE_KEEP_SNAPSHOTS + 2);
 		assertTrue(
 				objectCount <= boundedMaximum, "CAS object count " + objectCount
 						+ " must stay bounded by the retention window, max " + boundedMaximum);

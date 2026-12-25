@@ -55,12 +55,12 @@ class ProjectionObservationTest {
 		Files.writeString(file, "one", StandardCharsets.UTF_8);
 		Files.setLastModifiedTime(file, ORIGINAL);
 		InstanceTree.Key key = new InstanceTree.Key(Root.PROJECTION, "", LogicalPath.normalize("config/pack.toml"));
-		StateHistory.snapshotIfDirty(storage, Set.of(key), ClientStateJournal.Kind.LIVE, "abc1234", "before-edit");
+		StateRecorder.snapshotIfDirty(storage, Set.of(key), ClientStateJournal.Kind.LIVE, "abc1234", "before-edit");
 		int recorded = ClientStateJournal.open(storage).entries().size();
 		assertEquals(1, recorded);
 		Files.writeString(file, "two", StandardCharsets.UTF_8);
 		Files.setLastModifiedTime(file, ORIGINAL);
-		StateHistory.snapshotIfDirty(storage, Set.of(key), ClientStateJournal.Kind.LIVE, "abc1234", "before-apply");
+		StateRecorder.snapshotIfDirty(storage, Set.of(key), ClientStateJournal.Kind.LIVE, "abc1234", "before-apply");
 		assertEquals(recorded + 1, ClientStateJournal.open(storage).entries().size());
 	}
 

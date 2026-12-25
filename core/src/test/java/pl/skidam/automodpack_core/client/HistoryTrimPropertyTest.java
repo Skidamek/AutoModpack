@@ -24,8 +24,10 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.FreeableFile;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StateRecorder;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
+import pl.skidam.automodpack_core.update.Timeline;
 
 /**
  * Forgetting history costs the player only the history. Two instances live the same random life of installs, updates,
@@ -74,7 +76,7 @@ class HistoryTrimPropertyTest {
 					for (ClientScenario client : List.of(trimmed, whole)) {
 						if (delete) client.delete(mod);
 						else client.write(mod, "own " + context);
-						StateHistory.recordModsFolder(client.storage);
+						StateRecorder.recordModsFolder(client.storage);
 					}
 				} else if (operation < 13) {
 					if (whole.storage.activePointer() != null) {
@@ -117,11 +119,11 @@ class HistoryTrimPropertyTest {
 
 	private static void cleanUp(ClientStorage storage, String context) throws Exception {
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
-		long announced = StateHistory.cleanUpBytes(storage, CleanUpChoice.ONLY_UNNEEDED);
-		List<FreeableFile> files = StateHistory.cleanUpFiles(storage, CleanUpChoice.ONLY_UNNEEDED);
-		assertEquals(announced, StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED).deletedBytes(), context);
+		long announced = StorageCleanUp.cleanUpBytes(storage, CleanUpChoice.ONLY_UNNEEDED);
+		List<FreeableFile> files = StorageCleanUp.cleanUpFiles(storage, CleanUpChoice.ONLY_UNNEEDED);
+		assertEquals(announced, StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED).deletedBytes(), context);
 		assertDeleted(storage, files, announced, context);
-		assertEquals(0, StateHistory.cleanUpBytes(storage, CleanUpChoice.ONLY_UNNEEDED), context);
+		assertEquals(0, StorageCleanUp.cleanUpBytes(storage, CleanUpChoice.ONLY_UNNEEDED), context);
 		assertEquals(seqs(entries), assertUntouched(storage, entries, context), context);
 	}
 
@@ -138,23 +140,23 @@ class HistoryTrimPropertyTest {
 	/** Forgets below a random row and returns how many rows went. */
 	private static int forgetOlder(ClientStorage storage, SplittableRandom random, String context) throws Exception {
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
-		List<StateHistory.TimelineState> before = StateHistory.states(StateHistory.views(storage));
+		List<Timeline.TimelineState> before = Timeline.states(Timeline.views(storage));
 		int picked = random.nextInt(before.size());
 		List<Set<Long>> expected = new ArrayList<>();
 		for (int row = 0; row < before.size(); row++) {
-			StateHistory.TimelineState state = before.get(row);
-			boolean here = state.latest().restorability() == StateHistory.Restorability.CURRENT;
+			Timeline.TimelineState state = before.get(row);
+			boolean here = state.latest().restorability() == Timeline.Restorability.CURRENT;
 			boolean newest = state.latest().snapshot().seq() == entries.get(entries.size() - 1).seq();
 			if (row <= picked || here || newest) expected.add(seqs(state));
 		}
 		long seq = before.get(picked).origin().snapshot().seq();
-		long announced = StateHistory.cleanUpBytes(storage, new CleanUpChoice(seq, Set.of()));
-		List<FreeableFile> files = StateHistory.cleanUpFiles(storage, new CleanUpChoice(seq, Set.of()));
+		long announced = StorageCleanUp.cleanUpBytes(storage, new CleanUpChoice(seq, Set.of()));
+		List<FreeableFile> files = StorageCleanUp.cleanUpFiles(storage, new CleanUpChoice(seq, Set.of()));
 		assertEquals(
-				announced, StateHistory.cleanUp(storage, new CleanUpChoice(seq, Set.of())).deletedBytes(), context);
+				announced, StorageCleanUp.cleanUp(storage, new CleanUpChoice(seq, Set.of())).deletedBytes(), context);
 		assertDeleted(storage, files, announced, context);
 		assertUntouched(storage, entries, context);
-		List<StateHistory.TimelineState> after = StateHistory.states(StateHistory.views(storage));
+		List<Timeline.TimelineState> after = Timeline.states(Timeline.views(storage));
 		assertEquals(expected, after.stream().map(HistoryTrimPropertyTest::seqs).toList(), context);
 		return before.size() - after.size();
 	}
@@ -171,7 +173,7 @@ class HistoryTrimPropertyTest {
 		for (String modpackId : Set.copyOf(newest.keySet())) {
 			if (!modpackId.isEmpty() && !generations.hasLocalState(modpackId)) newest.remove(modpackId);
 		}
-		int pruned = StateHistory.autoPrune(storage, Duration.ZERO, Instant.now().plusSeconds(1)).prunedSnapshots();
+		int pruned = StorageCleanUp.autoPrune(storage, Duration.ZERO, Instant.now().plusSeconds(1)).prunedSnapshots();
 		assertTrue(assertUntouched(storage, entries, context).containsAll(newest.values()), context);
 		return pruned;
 	}
@@ -183,16 +185,16 @@ class HistoryTrimPropertyTest {
 			String context) throws Exception {
 		Map<Long, String> trees = new HashMap<>();
 		for (ClientStateJournal.Snapshot entry : before) trees.put(entry.seq(), entry.treeSha1());
-		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
-		for (StateHistory.SnapshotView view : views) {
+		List<Timeline.SnapshotView> views = Timeline.views(storage);
+		for (Timeline.SnapshotView view : views) {
 			assertEquals(trees.get(view.snapshot().seq()), view.snapshot().treeSha1(), context);
 			assertEquals(0, view.missingObjects(), context);
 		}
-		return seqs(views.stream().map(StateHistory.SnapshotView::snapshot).toList());
+		return seqs(views.stream().map(Timeline.SnapshotView::snapshot).toList());
 	}
 
-	private static Set<Long> seqs(StateHistory.TimelineState state) {
-		return seqs(state.views().stream().map(StateHistory.SnapshotView::snapshot).toList());
+	private static Set<Long> seqs(Timeline.TimelineState state) {
+		return seqs(state.views().stream().map(Timeline.SnapshotView::snapshot).toList());
 	}
 
 	private static Set<Long> seqs(List<ClientStateJournal.Snapshot> snapshots) {

@@ -28,7 +28,8 @@ import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.OfflineRepair;
-import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateRecorder;
+import pl.skidam.automodpack_core.update.StateRestore;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -121,7 +122,7 @@ final class ClientScenario {
 	}
 
 	private UpdateCommit.Built restoring(long seq) throws IOException {
-		return UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq));
+		return UpdateCommit.Built.of(StateRestore.buildRestoreTransaction(storage, seq));
 	}
 
 	private void removeOrDeactivate(boolean remove) throws Exception {
@@ -149,7 +150,7 @@ final class ClientScenario {
 		new UpdateCommit(storage).run(new UpdateCommit.Recover());
 		assertFalse(Files.exists(storage.transactionFile()), "a restart finishes every waiting change");
 		InGameSession.settle(storage);
-		StateHistory.recordModsFolder(storage);
+		StateRecorder.recordModsFolder(storage);
 		return this;
 	}
 

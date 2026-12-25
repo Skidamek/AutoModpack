@@ -183,6 +183,19 @@ public final class InstanceTree {
 		return keys;
 	}
 
+	/** Every instance file by where it sits; none for a null tree. */
+	static Map<Key, TrackedFile> byKey(InstanceTree tree) {
+		Map<Key, TrackedFile> files = new HashMap<>();
+		if (tree != null) {
+			for (TrackedFile file : tree.instanceFiles()) files.put(file.key(), file);
+		}
+		return files;
+	}
+
+	static boolean sameContents(TrackedFile before, TrackedFile after) {
+		return before != null && after != null && before.sha1().equals(after.sha1()) && before.size() == after.size();
+	}
+
 	public TrackedFile file(Root root, String path) {
 		return instanceFiles().stream()
 				.filter(file -> file.root() == root && file.path().equals(path))

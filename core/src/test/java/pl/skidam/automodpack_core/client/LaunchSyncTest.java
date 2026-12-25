@@ -84,7 +84,7 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
-import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateRecorder;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -1038,7 +1038,7 @@ class LaunchSyncTest {
 		long installed = ClientStateJournal.open(storage).head().seq();
 		Path own = storage.gamePath("mods/jade.jar");
 		Files.write(own, modJar("jade", "1.0.0"));
-		StateHistory.recordNow(storage);
+		StateRecorder.recordNow(storage);
 		AskedLiveMods live = new AskedLiveMods();
 
 		goTo(storage, installed - 1, live);

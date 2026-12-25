@@ -21,7 +21,7 @@ public final class TimelineSnapshotChild {
 		Path live = storage.gamePath(SNAPSHOT_PATH);
 		Files.createDirectories(live.getParent());
 		Files.writeString(live, SNAPSHOT_CONTENT, StandardCharsets.UTF_8);
-		StateHistory.snapshotIfDirty(
+		StateRecorder.snapshotIfDirty(
 				storage, Set.of(new InstanceTree.Key(Root.GAME_DIR, "", SNAPSHOT_PATH)), ClientStateJournal.Kind.LIVE,
 				"", "player-edit");
 	}

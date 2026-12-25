@@ -41,7 +41,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 
@@ -621,7 +621,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, fetched);
 		storage.writeActiveState(new ActivePointer(kept, null));
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		ClientObjectStore.PruneResult result = StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertEquals(List.of(FIRST_PACK), generations.installedPackIds());
 		assertFalse(Files.exists(storage.historyPackDirectory(SECOND_PACK)));
 		assertTrue(Files.exists(storage.objectFile(keptHash)));
@@ -708,7 +708,7 @@ class ClientGenerationStoreTest {
 		long deletedBytes = Files.size(storage.objectFile(secondHash)) + Files.size(storage.objectFile(orphanHash))
 				+ Files.size(storage.objectFile(second.policySha1()));
 		for (JournalEntry entry : entries) assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entry));
-		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		ClientObjectStore.PruneResult result = StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertTrue(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(thirdHash)));
 		assertTrue(
@@ -747,7 +747,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(first.policySha1())));
-		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(second.policySha1())));
 		assertFalse(Files.exists(storage.objectFile(first.policySha1())));
@@ -766,7 +766,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
-		assertThrows(IOException.class, () -> StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED));
+		assertThrows(IOException.class, () -> StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED));
 		assertTrue(Files.exists(storage.objectFile(hash)));
 	}
 
@@ -799,7 +799,7 @@ class ClientGenerationStoreTest {
 		ClientObjectStore.pruneUnreachableObjects(storage);
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(installedHash)));
-		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(installedHash)));
 		assertTrue(Files.exists(storage.objectFile(newLineageHash)));

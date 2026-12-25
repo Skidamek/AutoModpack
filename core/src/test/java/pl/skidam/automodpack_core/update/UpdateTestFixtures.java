@@ -80,7 +80,7 @@ final class UpdateTestFixtures {
 		return commits(storage)
 				.run(
 						new UpdateCommit.Fresh(
-								() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, seq)), null))
+								() -> UpdateCommit.Built.of(StateRestore.buildRestoreTransaction(storage, seq)), null))
 				.requireApplied();
 	}
 

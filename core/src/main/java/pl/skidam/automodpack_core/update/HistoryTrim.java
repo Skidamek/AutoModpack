@@ -68,7 +68,7 @@ final class HistoryTrim {
 		Objects.requireNonNull(maxAge, "maxAge");
 		Objects.requireNonNull(now, "now");
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
-		int firstKept = RetentionPolicy.newestOrRecent(StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS, maxAge, now)
+		int firstKept = RetentionPolicy.newestOrRecent(StorageCleanUp.AUTO_PRUNE_KEEP_SNAPSHOTS, maxAge, now)
 				.firstKept(entries, entry -> entry.tree().stateKey(), Snapshot::createdAt);
 		Set<Snapshot> keep = identities(entries.subList(firstKept, entries.size()));
 		Set<String> forgotten = new HashSet<>();

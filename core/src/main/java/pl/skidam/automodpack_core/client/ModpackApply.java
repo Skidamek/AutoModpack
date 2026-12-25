@@ -36,6 +36,8 @@ import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.PackVisit;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateRestore;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
@@ -296,7 +298,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	/** Plans going back to one timeline snapshot, whichever pack, or none, the instance had then. */
 	Prepared planRestore(long seq) throws IOException {
-		return track(Prepared.restoring(StateHistory.buildRestoreTransaction(storage, seq)));
+		return track(Prepared.restoring(StateRestore.buildRestoreTransaction(storage, seq)));
 	}
 
 	private boolean switchAlreadyApplied(SelectedModpackTarget target) throws IOException {
@@ -385,7 +387,7 @@ public final class ModpackApply implements AutoCloseable {
 	/** Builds the move again from what is on disk now; one the player reviewed must come out the same. */
 	private UpdateCommit.Built rebuild(Prepared plan, UpdateCommit.Cause cause) throws IOException {
 		if (plan.restore != null) {
-			UpdateTransaction rebuilt = StateHistory.buildRestoreTransaction(storage, plan.restore.restoreSeq);
+			UpdateTransaction rebuilt = StateRestore.buildRestoreTransaction(storage, plan.restore.restoreSeq);
 			recordRestoreChangelogs(plan, rebuilt);
 			return UpdateCommit.Built.of(rebuilt);
 		}
@@ -404,7 +406,7 @@ public final class ModpackApply implements AutoCloseable {
 	private void prune() {
 		if (!storage.clientConfig().current().autoPruneStorage) return;
 		try {
-			StateHistory.autoPrune(storage);
+			StorageCleanUp.autoPrune(storage);
 		} catch (IOException e) {
 			LOGGER.warn("The modpack change is committed, but automatic storage pruning failed", e);
 		}
@@ -476,7 +478,7 @@ public final class ModpackApply implements AutoCloseable {
 	private void recordRestoreChangelogs(Prepared plan, UpdateTransaction restore) throws IOException {
 		plan.changelogs.replaceWith(restore.plan().consequences());
 		if (!restore.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) return;
-		LauncherVersionSwapper.Versions ran = StateHistory.versionsAt(storage, restore.restoreSeq);
+		LauncherVersionSwapper.Versions ran = StateRestore.versionsAt(storage, restore.restoreSeq);
 		plan.changelogs.setRestartReasons(List.of(RestartReason.MANUAL_VERSION_SWITCH.name()));
 		plan.changelogs.setRequiredLauncherVersions(ran.mcVersion(), ran.loader(), ran.loaderVersion());
 	}

@@ -18,7 +18,7 @@ public final class HeldFiles {
 	/** Puts one file back through {@code commit}; true when it still waits. */
 	public static boolean restoreFile(ClientStorage storage, UpdateCommit commit, long seq, String path)
 			throws IOException {
-		return StateHistory.restoreFile(storage, commit, seq, UpdatePlan.Root.GAME_DIR, path);
+		return StateRestore.restoreFile(storage, commit, seq, UpdatePlan.Root.GAME_DIR, path);
 	}
 
 	/** Puts every changed file of the active pack back through {@code commit}. */

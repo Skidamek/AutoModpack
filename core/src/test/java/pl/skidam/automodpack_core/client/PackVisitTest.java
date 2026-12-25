@@ -64,8 +64,10 @@ import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StateRestore;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
+import pl.skidam.automodpack_core.update.Timeline;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -357,8 +359,8 @@ class PackVisitTest {
 		for (int version = 2; version < 9; version++) old = pack(OWN_PACK, "own " + version, old, "jade");
 		join(pack(SERVER_PACK, "theirs", null, "zoomify"));
 
-		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
-		StateHistory.cleanUp(storage, new CleanUpChoice(StateHistory.timeline(storage).get(0).event().seq(), Set.of()));
+		StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		StorageCleanUp.cleanUp(storage, new CleanUpChoice(Timeline.points(storage).get(0).event().seq(), Set.of()));
 		leave();
 
 		assertEquals(OWN_PACK, storage.activeModpackId());
@@ -515,7 +517,7 @@ class PackVisitTest {
 				HeldFiles.inGame(storage, held::equals)
 						.run(
 								new UpdateCommit.Fresh(
-										() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)),
+										() -> UpdateCommit.Built.of(StateRestore.buildRestoreTransaction(storage, 1)),
 										null)));
 		assertTrue(client.exists("mods/own.jar"), "what is not held lands at once");
 		assertEquals("", storage.activeModpackId(), "the undo counts as done");

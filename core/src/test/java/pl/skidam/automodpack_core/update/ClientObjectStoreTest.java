@@ -34,7 +34,7 @@ import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageJsons;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -202,7 +202,7 @@ class ClientObjectStoreTest {
 		String orphan = store(storage, "orphan");
 		Files.createDirectories(storage.historyJournalFile(FIRST_PACK).getParent());
 		Files.writeString(storage.historyJournalFile(FIRST_PACK), "{not a journal", StandardCharsets.UTF_8);
-		ClientObjectStore.PruneResult result = StateHistory.autoPrune(storage).collection();
+		ClientObjectStore.PruneResult result = StorageCleanUp.autoPrune(storage).collection();
 		assertEquals(1, result.deletedObjectCount());
 		assertFalse(Files.exists(storage.objectFile(orphan)));
 		assertTrue(Files.notExists(storage.historyJournalFile(FIRST_PACK)));
@@ -339,7 +339,7 @@ class ClientObjectStoreTest {
 		Path live = storage.gamePath("config/player-edit.toml");
 		Files.createDirectories(live.getParent());
 		Files.write(live, bytes);
-		StateHistory.snapshotIfDirty(
+		StateRecorder.snapshotIfDirty(
 				storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "config/player-edit.toml")),
 				ClientStateJournal.Kind.LIVE, "", "dirty");
 		assertTrue(Files.exists(storage.objectFile(hash)));
@@ -423,7 +423,7 @@ class ClientObjectStoreTest {
 												bytes.length))),
 						ClientStateJournal.Kind.UPDATE, FIRST_PACK, "txn-archive");
 
-		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		ClientObjectStore.PruneResult result = StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 
 		assertEquals(0, result.deletedObjectCount(), "a contradictory server mirror size must not fail Clean up");
 		assertTrue(Files.exists(storage.objectFile(hash)), "the locally verified receipt still pins the object");
@@ -473,8 +473,8 @@ class ClientObjectStoreTest {
 		long start = System.nanoTime();
 		ClientObjectStore.publishOwnership(storage);
 		long sweepMillis = (System.nanoTime() - start) / 1_000_000;
-		StateHistory.autoPrune(
-				storage, ClientStateJournal.open(storage).head().createdAt().plus(StateHistory.AUTO_PRUNE_MAX_AGE));
+		StorageCleanUp.autoPrune(
+				storage, ClientStateJournal.open(storage).head().createdAt().plus(StorageCleanUp.AUTO_PRUNE_MAX_AGE));
 		assertTrue(
 				sweepMillis < 5_000,
 				"The reference sweep took " + sweepMillis + "ms for a 200-entry journal and 201-snapshot timeline");

@@ -25,8 +25,8 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -69,7 +69,7 @@ class ObjectBatchLeaseTest {
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
 			ClientStateJournal journal = ClientStateJournal.open(storage);
-			int entries = StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 2;
+			int entries = StorageCleanUp.AUTO_PRUNE_KEEP_SNAPSHOTS + 2;
 			for (int index = 0; index < entries; index++) {
 				journal.append(
 						InstanceTree.of(
@@ -80,14 +80,14 @@ class ObjectBatchLeaseTest {
 												8))),
 						ClientStateJournal.Kind.LIVE, "", "lease-" + index);
 			}
-			StateHistory.AutoPruneResult pruned = StateHistory
-					.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+			StorageCleanUp.AutoPruneResult pruned = StorageCleanUp
+					.autoPrune(storage, Instant.now().plus(StorageCleanUp.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 			assertEquals(2, pruned.prunedSnapshots());
 			assertEquals(0, pruned.collection().deletedObjectCount(), "autoPrune must keep the batch's leased object");
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 
 			assertEquals(
-					0, StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED).deletedObjectCount(),
+					0, StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED).deletedObjectCount(),
 					"Clean up must keep the batch's leased object");
 			assertTrue(Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS));
 		} finally {

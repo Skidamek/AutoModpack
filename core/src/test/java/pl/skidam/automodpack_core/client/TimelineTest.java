@@ -31,8 +31,11 @@ import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.InstanceChanges;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StateRecorder;
+import pl.skidam.automodpack_core.update.StateRestore;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
+import pl.skidam.automodpack_core.update.Timeline;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -76,7 +79,7 @@ class TimelineTest {
 		points = timeline(client);
 		assertEquals(List.of("Jade", "Mouse Tweaks"), points.get(0).made().modsAdded());
 		assertFalse(points.get(0).beforeInstall());
-		assertEquals(StateHistory.Restorability.CURRENT, points.get(0).view().restorability());
+		assertEquals(Timeline.Restorability.CURRENT, points.get(0).view().restorability());
 		assertEquals(List.of("Jade", "Mouse Tweaks"), points.get(1).goingBack().modsRemoved());
 
 		client.delete("mods/sodium-1.jar");
@@ -92,7 +95,7 @@ class TimelineTest {
 		assertFalse(client.exists("mods/sodium-2.jar"));
 		points = timeline(client);
 		assertEquals(4, points.size());
-		assertEquals(StateHistory.Restorability.CURRENT, points.get(1).view().restorability());
+		assertEquals(Timeline.Restorability.CURRENT, points.get(1).view().restorability());
 	}
 
 	/** The point before the update never looked at the player's file, so it says nothing about it. */
@@ -113,7 +116,7 @@ class TimelineTest {
 			assertEquals(Map.of("config/own.txt", "mine", "config/pack.txt", "a"), client.tree());
 			List<TimelinePoint> after = timeline(client);
 			assertEquals(events(before), events(after));
-			assertEquals(StateHistory.Restorability.CURRENT, after.get(1).view().restorability());
+			assertEquals(Timeline.Restorability.CURRENT, after.get(1).view().restorability());
 		}
 	}
 
@@ -139,7 +142,7 @@ class TimelineTest {
 		assertEquals(seqs(before), seqs(points.subList(1, 4)));
 		TimelinePoint other = points.get(0);
 		assertEquals("packbb2", other.event().modpackId());
-		assertEquals(StateHistory.Restorability.CURRENT, other.view().restorability());
+		assertEquals(Timeline.Restorability.CURRENT, other.view().restorability());
 		assertEquals(
 				new InstanceChanges(List.of(), List.of(), List.of(), List.of("config/other.txt"), List.of()),
 				other.made());
@@ -209,7 +212,7 @@ class TimelineTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.apply(client.pack("packaa1", Map.of("config/pack.txt", "a")));
 		mod(client, "jade.jar", "jade", "Jade", "1");
-		StateHistory.cleanUp(client.storage, new CleanUpChoice(timeline(client).get(0).event().seq(), Set.of()));
+		StorageCleanUp.cleanUp(client.storage, new CleanUpChoice(timeline(client).get(0).event().seq(), Set.of()));
 
 		List<TimelinePoint> points = timeline(client);
 		assertEquals(1, points.size());
@@ -230,22 +233,22 @@ class TimelineTest {
 			Files.write(object, orphan);
 		}
 
-		List<FreeableFile> files = StateHistory.cleanUpFiles(client.storage, CleanUpChoice.ONLY_UNNEEDED);
+		List<FreeableFile> files = StorageCleanUp.cleanUpFiles(client.storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertEquals(
 				Set.of("unknown/sodium.jar", "unknown/" + HashUtils.sha1("loose".getBytes(StandardCharsets.UTF_8))),
 				Set.copyOf(files.stream().map(FreeableFile::path).toList()));
 
 		FreeableFile sodium = files.stream().filter(file -> file.path().endsWith(".jar")).findFirst().orElseThrow();
-		Path saved = StateHistory.saveFileCopy(client.storage, sodium);
-		StateHistory.cleanUp(client.storage, CleanUpChoice.ONLY_UNNEEDED);
+		Path saved = StateRestore.saveFileCopy(client.storage, sodium);
+		StorageCleanUp.cleanUp(client.storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertFalse(Files.exists(client.storage.objectFile(sodium.sha1())));
 		assertTrue(saved.startsWith(client.storage.recoveredDirectory()));
 		assertArrayEquals(jar, Files.readAllBytes(saved));
 	}
 
 	private static List<TimelinePoint> timeline(ClientScenario client) throws Exception {
-		StateHistory.recordNow(client.storage);
-		return StateHistory.timeline(client.storage);
+		StateRecorder.recordNow(client.storage);
+		return Timeline.points(client.storage);
 	}
 
 	private static List<Long> seqs(List<TimelinePoint> points) {

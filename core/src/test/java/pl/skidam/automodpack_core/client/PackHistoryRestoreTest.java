@@ -44,7 +44,8 @@ import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.GenerationHistory;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PackMirror;
-import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.Timeline;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -83,14 +84,14 @@ class PackHistoryRestoreTest {
 		v2Groups.put("main", new Group(GroupSelectionMode.REQUIRED, "config/main.txt", "main-content-v2\n"));
 		v2Groups.put("sky", new Group(GroupSelectionMode.OPTIONAL, "config/sky.txt", "sky-content\n"));
 		client.apply(generation(client.storage, v1, 1, v2Groups));
-		StateHistory.autoPrune(client.storage);
+		StorageCleanUp.autoPrune(client.storage);
 
-		StateHistory.SnapshotView installed = StateHistory.views(client.storage)
+		Timeline.SnapshotView installed = Timeline.views(client.storage)
 				.stream()
 				.filter(view -> view.snapshot().kind() == ClientStateJournal.Kind.INSTALL)
 				.findFirst()
 				.orElseThrow();
-		assertEquals(StateHistory.Restorability.READY, installed.restorability(), "the instance timeline keeps v1");
+		assertEquals(Timeline.Restorability.READY, installed.restorability(), "the instance timeline keeps v1");
 		assertEquals(64, installed.treeBytes(), "the four selected v1 files, as the timeline reports them");
 
 		JournalEntry v1Entry = journal(client.storage).get(0);
@@ -201,7 +202,7 @@ class PackHistoryRestoreTest {
 						republished, first.selection().intent(), SelectionIntent.DEFAULTS, ClientPlatform.current()));
 		client.apply(stableGeneration(client.storage, policyOnly, 2));
 
-		StateHistory.SnapshotView installed = StateHistory.views(client.storage)
+		Timeline.SnapshotView installed = Timeline.views(client.storage)
 				.stream()
 				.filter(view -> view.snapshot().kind() == ClientStateJournal.Kind.INSTALL)
 				.findFirst()

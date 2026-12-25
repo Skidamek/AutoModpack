@@ -59,8 +59,11 @@ import pl.skidam.automodpack_core.update.PackLifecycle;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RelayConsent;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StateRecorder;
+import pl.skidam.automodpack_core.update.StateRestore;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
+import pl.skidam.automodpack_core.update.Timeline;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
@@ -385,23 +388,23 @@ public final class PackWorkspace {
 
 	/** The timeline, with the instance as it is now as its newest entry. */
 	public List<TimelinePoint> timeline() throws IOException {
-		StateHistory.recordNow(storage());
-		return StateHistory.timeline(storage());
+		StateRecorder.recordNow(storage());
+		return Timeline.points(storage());
 	}
 
-	public Map<String, StateHistory.FileGate> stateFileGates(Collection<String> paths) throws IOException {
-		return StateHistory.fileRestoreGates(storage(), paths);
+	public Map<String, StateRestore.FileGate> stateFileGates(Collection<String> paths) throws IOException {
+		return StateRestore.fileRestoreGates(storage(), paths);
 	}
 
 	/** Puts one file of a timeline point back; true when it goes back only once the game closes. */
 	public boolean restoreStateFile(long seq, Root root, String path) throws IOException {
-		boolean waits = StateHistory.restoreFile(storage(), seq, root, path);
+		boolean waits = StateRestore.restoreFile(storage(), seq, root, path);
 		if (UpdateCommit.transactionPending(storage())) UpdateRecovery.handoffToHelper();
 		return waits;
 	}
 
 	public Path saveStateFileCopy(long seq, Root root, String path) throws IOException {
-		return StateHistory.saveFileCopy(storage(), seq, root, path);
+		return StateRestore.saveFileCopy(storage(), seq, root, path);
 	}
 
 	/** What the cache holds, what a plain Clean up would free, and the instances whose files it could free too. */
@@ -413,26 +416,26 @@ public final class PackWorkspace {
 	public StorageUse inspectStorage() throws IOException {
 		return new StorageUse(
 				ClientObjectStore.measure(storage()), cleanUpBytes(CleanUpChoice.ONLY_UNNEEDED),
-				StateHistory.missingInstances(storage()));
+				StorageCleanUp.missingInstances(storage()));
 	}
 
 	/** The bytes {@link #cleanUp} would free now. */
 	public long cleanUpBytes(CleanUpChoice choice) throws IOException {
-		return StateHistory.cleanUpBytes(storage(), choice);
+		return StorageCleanUp.cleanUpBytes(storage(), choice);
 	}
 
 	/** The stored files {@link #cleanUp} would delete now. */
 	public List<FreeableFile> cleanUpFiles(CleanUpChoice choice) throws IOException {
-		return StateHistory.cleanUpFiles(storage(), choice);
+		return StorageCleanUp.cleanUpFiles(storage(), choice);
 	}
 
 	/** Deletes what the timeline does not need, plus what {@code choice} adds, and returns the freed bytes. */
 	public long cleanUp(CleanUpChoice choice) throws IOException {
-		return StateHistory.cleanUp(storage(), choice).deletedBytes();
+		return StorageCleanUp.cleanUp(storage(), choice).deletedBytes();
 	}
 
 	public Path saveFileCopy(FreeableFile file) throws IOException {
-		return StateHistory.saveFileCopy(storage(), file);
+		return StateRestore.saveFileCopy(storage(), file);
 	}
 
 	/**

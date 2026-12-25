@@ -200,7 +200,7 @@ public final class InGameSession {
 				String modpackId = activeModpackId(storage);
 				Set<String> kept = new HashSet<>();
 				Set<String> remerged = recognizeMerged(storage, current, diverged.keySet(), merged, kept);
-				StateHistory.snapshotIfDirty(
+				StateRecorder.snapshotIfDirty(
 						storage, keys, ClientStateJournal.Kind.LIVE, modpackId, "before-session-settle");
 				int restored = mergeAgain(storage, cache, remerged);
 				for (SessionWrites.Entry written : diverged.keySet()) {
@@ -212,7 +212,7 @@ public final class InGameSession {
 					}
 				}
 				if (restored > 0) {
-					StateHistory.snapshotIfDirty(
+					StateRecorder.snapshotIfDirty(
 							storage, keys, ClientStateJournal.Kind.SYNC_BACK, modpackId, "session-settle-" + restored);
 				}
 			}

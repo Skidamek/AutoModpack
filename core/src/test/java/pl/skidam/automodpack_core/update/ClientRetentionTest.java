@@ -34,7 +34,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Unified client retention, fetched head pinning, and staging protection. */
@@ -152,8 +152,8 @@ class ClientRetentionTest {
 		byte[] headBefore = Files.readAllBytes(storage.historyHeadFile(FIRST_PACK));
 		byte[] journalBefore = Files.readAllBytes(storage.historyJournalFile(FIRST_PACK));
 
-		StateHistory.AutoPruneResult automatic = StateHistory
-				.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+		StorageCleanUp.AutoPruneResult automatic = StorageCleanUp
+				.autoPrune(storage, Instant.now().plus(StorageCleanUp.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 		assertEquals(0, automatic.prunedSnapshots());
 		int keptAutomatic = RetentionPolicy.PACK_VERSIONS;
 		List<PackDocument> unretainedAutomatic = documents.subList(1, documents.size() - keptAutomatic);
@@ -194,7 +194,7 @@ class ClientRetentionTest {
 		assertArrayEquals(journalBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(2 * unretainedAutomatic.size(), automatic.collection().deletedObjectCount());
 
-		ClientObjectStore.PruneResult cleaned = StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		ClientObjectStore.PruneResult cleaned = StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		for (int index = 0; index < documents.size(); index++) {
 			PackDocument document = documents.get(index);
 			boolean retained = index == 0 || index == 11;
@@ -270,12 +270,12 @@ class ClientRetentionTest {
 					ClientStateJournal.Kind.UPDATE, FIRST_PACK, "update-" + index);
 		}
 
-		StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
+		StorageCleanUp.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		// The four snapshots stay with the versions they name, and version 5 is the pack's newest.
 		assertEquals(4, ClientStateJournal.open(storage).entries().size());
 		assertKept(storage, documents, Set.of(0, 1, 2, 3, 5));
 
-		StateHistory
+		StorageCleanUp
 				.cleanUp(storage, new CleanUpChoice(ClientStateJournal.open(storage).entries().get(2).seq(), Set.of()));
 		assertEquals(2, ClientStateJournal.open(storage).entries().size());
 		assertKept(storage, documents, Set.of(2, 3, 5));
@@ -319,7 +319,7 @@ class ClientRetentionTest {
 		storage.writeActiveState(new ActivePointer(previous.document(), first.selection().intent()));
 		storage.selections().put(FIRST_PACK, first.selection().intent());
 
-		StateHistory.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+		StorageCleanUp.autoPrune(storage, Instant.now().plus(StorageCleanUp.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 
 		assertEquals(
 				ClientGenerationCatalog.LookupStatus.FOUND,

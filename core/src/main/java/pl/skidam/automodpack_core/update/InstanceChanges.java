@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
-import pl.skidam.automodpack_core.update.StateHistory.FileDiff;
+import pl.skidam.automodpack_core.update.Timeline.FileDiff;
 
 /**
  * A set of file changes the way a player thinks of them: mods by name, so a jar whose file name carries a new version is

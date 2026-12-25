@@ -32,9 +32,9 @@ import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.FreeableFile;
 import pl.skidam.automodpack_core.update.InstanceChanges;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.FileGate;
-import pl.skidam.automodpack_core.update.StateHistory.Restorability;
+import pl.skidam.automodpack_core.update.StateRestore.FileGate;
+import pl.skidam.automodpack_core.update.Timeline;
+import pl.skidam.automodpack_core.update.Timeline.Restorability;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
@@ -99,7 +99,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private void askToCleanUp() {
 		TimelinePoint point = selected();
 		if (point == null || isBusy()) return;
-		int older = StateHistory.older(points.stream().map(TimelinePoint::state).toList(), seq(point)).size();
+		int older = Timeline.older(points.stream().map(TimelinePoint::state).toList(), seq(point)).size();
 		ScreenImpl.setScreen(
 				new CleanUpScreen(
 						this, controller.workspace(), new Cutoff(seq(point), describe(point), older), storage));
@@ -377,8 +377,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	/** Opens the point in the shared browser: its changes, with restore and save copy for single files. */
 	private void openFiles(TimelinePoint point) {
-		StateHistory.SnapshotView view = point.view();
-		boolean showRestoreDiff = view.restorability() != StateHistory.Restorability.CURRENT;
+		Timeline.SnapshotView view = point.view();
+		boolean showRestoreDiff = view.restorability() != Timeline.Restorability.CURRENT;
 		ChangeSet restoreChanges = showRestoreDiff ? view.restoreChanges() : null;
 		ChangeSet changes = point.state().origin().changes();
 		ChangeSet allFiles = view.allFiles();
@@ -391,7 +391,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		}
 		List<String> gameDirPaths = gameDirFiles.stream().map(TrackedFile::path).toList();
 		Set<String> broughtBack = new HashSet<>();
-		for (StateHistory.FileDiff diff : point.state().origin().diffs()) {
+		for (Timeline.FileDiff diff : point.state().origin().diffs()) {
 			if (!diff.broughtBackToPack()) continue;
 			TrackedFile file = diff.after() == null ? diff.before() : diff.after();
 			if (file != null) broughtBack.add(file.path());

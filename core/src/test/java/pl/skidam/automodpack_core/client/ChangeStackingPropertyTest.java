@@ -28,8 +28,9 @@ import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
+import pl.skidam.automodpack_core.update.Timeline;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
@@ -177,7 +178,7 @@ class ChangeStackingPropertyTest {
 		}
 		if (pick == 11) {
 			return new Change(
-					"clean up", player -> StateHistory.cleanUp(player.game.storage, CleanUpChoice.ONLY_UNNEEDED));
+					"clean up", player -> StorageCleanUp.cleanUp(player.game.storage, CleanUpChoice.ONLY_UNNEEDED));
 		}
 		String path = OWN.get(random.nextInt(OWN.size()));
 		// The player edits what they see, so both must see the same file.
@@ -235,7 +236,7 @@ class ChangeStackingPropertyTest {
 		}
 
 		private boolean isAt(long seq) throws IOException {
-			return StateHistory.views(game.storage)
+			return Timeline.views(game.storage)
 					.stream()
 					.anyMatch(view -> view.snapshot().seq() == seq && view.restoreDiff().isEmpty());
 		}

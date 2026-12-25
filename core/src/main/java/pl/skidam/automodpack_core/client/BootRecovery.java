@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
-import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateRecorder;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateJournal;
@@ -100,7 +100,7 @@ public final class BootRecovery {
 
 	private void recordOwnMods() {
 		try {
-			StateHistory.recordModsFolder(storage);
+			StateRecorder.recordModsFolder(storage);
 		} catch (IOException e) {
 			// The game runs on what is in the folder either way, and the next launch or apply records it.
 			LOGGER.error("The mods folder changed, but the timeline could not record it", e);

@@ -36,7 +36,7 @@ import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.update.SessionWrites;
-import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateRecorder;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdatePlan;
@@ -175,7 +175,7 @@ class InGameEditableWritesTest {
 		String jar = "mods/own.jar";
 		SelectedModpackTarget first = client.apply(client.pack(PACK, files(G, "g")));
 		client.write(jar, "own");
-		StateHistory.recordModsFolder(client.storage);
+		StateRecorder.recordModsFolder(client.storage);
 		long withJar = ClientStateJournal.open(client.storage).head().seq();
 		client.delete(jar);
 		interrupt(client, client.next(first, files(G, "g", jar, "from the pack")));
@@ -208,7 +208,7 @@ class InGameEditableWritesTest {
 		String jar = "mods/own.jar";
 		SelectedModpackTarget first = client.apply(client.pack(PACK, files(E, "a1", G, "g")));
 		client.write(jar, "own");
-		StateHistory.recordModsFolder(client.storage);
+		StateRecorder.recordModsFolder(client.storage);
 		long withJar = ClientStateJournal.open(client.storage).head().seq();
 		client.delete(jar);
 		client.playing(path -> path.equals(client.storage.gamePath(G)));

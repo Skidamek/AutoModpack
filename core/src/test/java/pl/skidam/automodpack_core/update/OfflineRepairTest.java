@@ -512,7 +512,7 @@ class OfflineRepairTest {
 		write(storage.gamePath("config/delta.txt"), delta);
 		write(storage.gamePath("config/shared.txt"), shared);
 		Path unowned = write(storage.modsDirectory().resolve("local-unowned.jar"), "unowned");
-		StateHistory.snapshotIfDirty(storage, Set.of(), ClientStateJournal.Kind.INSTALL, modpackId, "install");
+		StateRecorder.snapshotIfDirty(storage, Set.of(), ClientStateJournal.Kind.INSTALL, modpackId, "install");
 		write(storage.gamePath("config/shared.txt"), edited);
 		String editedHash = HashUtils.sha1(edited);
 		ClientObjectStore.storeObject(storage, editedHash, edited);

@@ -327,8 +327,8 @@ public final class UpdateCommit {
 			try {
 				requireLauncherWritable(transaction);
 				capturePinnedBytes(transaction);
-				StateHistory.snapshotIfDirty(
-						storage, StateHistory.planPaths(transaction.plan()), Kind.LIVE, transaction.plan().modpackId(),
+				StateRecorder.snapshotIfDirty(
+						storage, StateRecorder.planPaths(transaction.plan()), Kind.LIVE, transaction.plan().modpackId(),
 						transaction.transactionId, transaction.plan());
 				// The files are still the active pack's; once the state is committed the ones that wait no longer are.
 				InGameSession.start(storage);
@@ -514,7 +514,7 @@ public final class UpdateCommit {
 			}
 			case REPAIR -> applyMergeReceipts(transaction);
 		}
-		StateHistory.snapshotApplied(
+		StateRecorder.snapshotApplied(
 				storage, transaction.plan(), snapshotKind(transaction), transaction.plan().modpackId(),
 				transaction.transactionId);
 		if (transaction.purpose == Purpose.MODPACK_REMOVAL) {
@@ -562,11 +562,11 @@ public final class UpdateCommit {
 		boolean drifted = false;
 		for (FileEdit row : owed.rows()) drifted |= owed.drifted(row);
 		if (!drifted) return;
-		Set<InstanceTree.Key> paths = StateHistory.planPaths(transaction.plan());
+		Set<InstanceTree.Key> paths = StateRecorder.planPaths(transaction.plan());
 		String modpackId = transaction.plan().modpackId();
 		String id = "before-landing-" + transaction.transactionId;
-		StateHistory.snapshotIfDirty(storage, paths, Kind.LIVE, modpackId, id);
-		StateHistory.snapshotIfDirty(storage, paths, Kind.SYNC_BACK, modpackId, id);
+		StateRecorder.snapshotIfDirty(storage, paths, Kind.LIVE, modpackId, id);
+		StateRecorder.snapshotIfDirty(storage, paths, Kind.SYNC_BACK, modpackId, id);
 	}
 
 	/** Writes every owed file, then the projection, then the launcher versions; a stage with a held path leaves the later ones owed too. */

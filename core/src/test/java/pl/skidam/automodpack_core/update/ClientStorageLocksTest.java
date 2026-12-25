@@ -249,10 +249,10 @@ class ClientStorageLocksTest {
 
 	private static void assertReadsComplete(ExecutorService pool, ClientStorage storage, Path live, byte[] content)
 			throws Exception {
-		Future<List<StateHistory.SnapshotView>> views = pool.submit(() -> StateHistory.views(storage));
-		List<StateHistory.SnapshotView> entries = views.get(10, TimeUnit.SECONDS);
+		Future<List<Timeline.SnapshotView>> views = pool.submit(() -> Timeline.views(storage));
+		List<Timeline.SnapshotView> entries = views.get(10, TimeUnit.SECONDS);
 		assertFalse(entries.isEmpty());
-		Future<Path> copy = pool.submit(() -> StateHistory.saveFileCopy(storage, 1, Root.GAME_DIR, "options.txt"));
+		Future<Path> copy = pool.submit(() -> StateRestore.saveFileCopy(storage, 1, Root.GAME_DIR, "options.txt"));
 		Path restored = copy.get(10, TimeUnit.SECONDS);
 		assertArrayEquals(content, Files.readAllBytes(restored));
 		assertTrue(Files.isRegularFile(live));
@@ -264,7 +264,7 @@ class ClientStorageLocksTest {
 		Files.createDirectories(storage.modsDirectory());
 		Path live = storage.gamePath("options.txt");
 		Files.write(live, "options-content".getBytes(StandardCharsets.UTF_8));
-		StateHistory.snapshotIfDirty(
+		StateRecorder.snapshotIfDirty(
 				storage, Set.of(new InstanceTree.Key(Root.GAME_DIR, "", "options.txt")), ClientStateJournal.Kind.LIVE,
 				"", "txn-options");
 		return storage;

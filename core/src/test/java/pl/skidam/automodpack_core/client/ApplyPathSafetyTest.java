@@ -35,8 +35,8 @@ import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.StateHistory;
-import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
+import pl.skidam.automodpack_core.update.StorageCleanUp;
+import pl.skidam.automodpack_core.update.StorageCleanUp.CleanUpChoice;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 
@@ -173,7 +173,7 @@ class ApplyPathSafetyTest {
 		client.apply(first);
 		client.apply(client.next(first, files(F, "b")));
 
-		StateHistory.cleanUp(
+		StorageCleanUp.cleanUp(
 				client.storage, new CleanUpChoice(ClientStateJournal.open(client.storage).head().seq(), Set.of()));
 		assertEquals(1, ClientStateJournal.open(client.storage).entries().size());
 		client.remove();

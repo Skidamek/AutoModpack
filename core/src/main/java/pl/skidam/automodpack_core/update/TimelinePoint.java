@@ -7,8 +7,8 @@ import java.util.Map;
 
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
-import pl.skidam.automodpack_core.update.StateHistory.SnapshotView;
-import pl.skidam.automodpack_core.update.StateHistory.TimelineState;
+import pl.skidam.automodpack_core.update.Timeline.SnapshotView;
+import pl.skidam.automodpack_core.update.Timeline.TimelineState;
 
 /**
  * One row of the timeline screen. {@code made} is what the event that made this state changed; when nothing before it is
@@ -36,10 +36,10 @@ public record TimelinePoint(
 
 	/** Every point of the timeline, newest first. */
 	static List<TimelinePoint> read(ClientStorage storage) throws IOException {
-		List<SnapshotView> views = StateHistory.views(storage);
+		List<SnapshotView> views = Timeline.views(storage);
 		InstanceChanges.Reader changes = new InstanceChanges.Reader(storage);
 		List<TimelinePoint> points = new ArrayList<>();
-		List<TimelineState> states = StateHistory.states(views);
+		List<TimelineState> states = Timeline.states(views);
 		for (int row = 0; row < states.size(); row++) {
 			TimelineState state = states.get(row);
 			TimelineState below = row + 1 < states.size() ? states.get(row + 1) : null;
@@ -49,8 +49,7 @@ public record TimelinePoint(
 			points.add(
 					new TimelinePoint(
 							state, start, event.kind() == Kind.LIVE && cameBeforeInstall(views, event),
-							changes.read(
-									start ? StateHistory.diff(null, event.tree(), Map.of(), false) : origin.diffs()),
+							changes.read(start ? Timeline.diff(null, event.tree(), Map.of(), false) : origin.diffs()),
 							changes.read(state.latest().restoreDiff()),
 							start ? null : wentBackTo(views, states, origin, below)));
 		}
