@@ -66,6 +66,11 @@ public final class HttpClientPool {
 
 	private HttpClientPool() {}
 
+	/** The pooled redirect-following client. */
+	public static HttpClient redirects() {
+		return REDIRECT_CLIENT;
+	}
+
 	/**
 	 * One streaming exchange on a pooled client, for a caller whose body is too large to buffer. {@code followRedirects}
 	 * picks the client, so a credential-bearing request stays on the never-following one; the request carries its own

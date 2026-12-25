@@ -5,8 +5,6 @@ import java.security.GeneralSecurityException;
 
 import com.google.gson.annotations.SerializedName;
 
-import pl.skidam.automodpack_core.json.ConfigTools;
-
 /**
  * The {@code /head.sig} document: a hybrid signature binding the exact {@code /head} and {@code /journal} bytes, and
  * the TLS leaf of the listener serving this copy, to one signing key. {@link #parse} returns only a document whose
@@ -31,18 +29,13 @@ public final class HeadSignature {
 	}
 
 	/** The wire shape; Gson 2.8.9 needs the no-arg constructors and mutable fields. */
-	public static final class Fields {
-		public int schema;
-		public String suite;
-		public String fingerprint;
-		public SignatureEnvelope.KeyFields keys;
+	public static final class Fields extends SignatureEnvelope.Fields {
 		@SerializedName("head_sha256")
 		public String headSha256;
 		@SerializedName("journal_sha256")
 		public String journalSha256;
 		@SerializedName("tls_leaf_sha256")
 		public String tlsLeafSha256;
-		public SignatureEnvelope.SignatureFields signatures;
 
 		public Fields() {}
 	}
@@ -57,27 +50,18 @@ public final class HeadSignature {
 			throw new GeneralSecurityException("the TLS leaf must be empty or 64 lowercase hex characters");
 		}
 		HybridPublicKey key = signer.publicKey();
-		String headSha256 = sha256Hex(head);
-		String journalSha256 = sha256Hex(journal);
-		HybridSignature signature = signer
-				.sign(payload(key.suite(), key.fingerprint(), headSha256, journalSha256, tlsLeafSha256));
-
 		Fields fields = new Fields();
-		fields.schema = SCHEMA;
-		fields.suite = key.suite();
-		fields.fingerprint = key.fingerprint();
-		fields.keys = SignatureEnvelope.keys(key);
-		fields.headSha256 = headSha256;
-		fields.journalSha256 = journalSha256;
+		fields.headSha256 = sha256Hex(head);
+		fields.journalSha256 = sha256Hex(journal);
 		fields.tlsLeafSha256 = tlsLeafSha256;
-		fields.signatures = SignatureEnvelope.signatures(signature);
-		return ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8);
+		return SignatureEnvelope.seal(
+				signer, fields,
+				payload(key.suite(), key.fingerprint(), fields.headSha256, fields.journalSha256, tlsLeafSha256));
 	}
 
 	/** Parses and verifies one document; throws on any non-canonical field, a fingerprint the keys do not hash to, or a signature that does not verify. */
 	public static HeadSignature parse(byte[] json) throws GeneralSecurityException {
 		Fields fields = SignatureEnvelope.read(DOCUMENT, json, Fields.class);
-		SignatureEnvelope.requireHeader(DOCUMENT, fields.schema, fields.suite, fields.fingerprint);
 		SignatureEnvelope.requireHash("head_sha256", fields.headSha256);
 		SignatureEnvelope.requireHash("journal_sha256", fields.journalSha256);
 		if (!isLeaf(fields.tlsLeafSha256)) {
@@ -85,8 +69,7 @@ public final class HeadSignature {
 		}
 		byte[] message = payload(
 				fields.suite, fields.fingerprint, fields.headSha256, fields.journalSha256, fields.tlsLeafSha256);
-		HybridPublicKey key = SignatureEnvelope
-				.verify(DOCUMENT, fields.suite, fields.fingerprint, fields.keys, fields.signatures, message);
+		HybridPublicKey key = SignatureEnvelope.verify(DOCUMENT, fields, message);
 		return new HeadSignature(key, fields.headSha256, fields.journalSha256, fields.tlsLeafSha256);
 	}
 
@@ -104,7 +87,7 @@ public final class HeadSignature {
 
 	/** Lowercase hex SHA-256, the form every hash field of a signed document carries. */
 	public static String sha256Hex(byte[] bytes) {
-		return SignatureEnvelope.sha256Hex(bytes);
+		return HybridPublicKey.sha256Hex(bytes);
 	}
 
 	public HybridPublicKey key() {

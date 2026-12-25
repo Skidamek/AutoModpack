@@ -19,9 +19,7 @@ public class AddressHelpers {
 	public static String formatAddress(InetSocketAddress address) {
 		Objects.requireNonNull(address, "address");
 		InetSocketAddress normalized = format(address.getHostString(), address.getPort());
-		String host = normalized.getHostString();
-		if (host.contains(":")) host = "[" + host + "]";
-		return host + ":" + normalized.getPort();
+		return hostPort(normalized.getHostString(), normalized.getPort());
 	}
 
 	/** Formats the resolved bytes, so a PTR hostname carried by the socket address cannot reappear in a diagnostic. */
@@ -29,9 +27,11 @@ public class AddressHelpers {
 		Objects.requireNonNull(address, "address");
 		InetAddress inetAddress = address.getAddress();
 		if (inetAddress == null) return formatAddress(address);
-		String host = inetAddress.getHostAddress();
-		if (host.contains(":")) host = "[" + host + "]";
-		return host + ":" + address.getPort();
+		return hostPort(inetAddress.getHostAddress(), address.getPort());
+	}
+
+	private static String hostPort(String host, int port) {
+		return (host.contains(":") ? "[" + host + "]" : host) + ":" + port;
 	}
 
 	public static InetSocketAddress parseOrigin(String address) {
@@ -112,11 +112,7 @@ public class AddressHelpers {
 		if (host == null) return false;
 		String value = stripIpv6Brackets(host.trim());
 		if (value.contains(":")) return true;
-		if (!value.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return false;
-		for (String octet : value.split("\\.")) {
-			if (Integer.parseInt(octet) > 255) return false;
-		}
-		return true;
+		return IpLiteral.parse(value) != null;
 	}
 
 	/** A loopback address written as a literal, so diagnostics can name a local tunnel without resolving a hostname. */
@@ -152,10 +148,9 @@ public class AddressHelpers {
 		if (normalized.isEmpty()) throw new IllegalArgumentException("Host is blank");
 
 		if (normalized.contains(":")) return normalizeIpv6(normalized);
-		if (normalized.matches("[0-9.]+")) {
-			String ipv4 = tryNormalizeIpv4(normalized);
-			if (ipv4 != null) return ipv4;
-		}
+		// Brackets belong to IPv6 only, so a bracketed IPv4 stays an invalid name instead of being unwrapped.
+		byte[] ipv4 = normalized.startsWith("[") ? null : IpLiteral.parse(normalized);
+		if (ipv4 != null) return IpLiteral.format(ipv4);
 
 		if (normalized.endsWith(".")) normalized = normalized.substring(0, normalized.length() - 1);
 		if (normalized.isEmpty()) throw new IllegalArgumentException("Host is blank");
@@ -164,25 +159,6 @@ public class AddressHelpers {
 		} catch (IllegalArgumentException e) {
 			throw new IllegalArgumentException("Invalid DNS host: " + host, e);
 		}
-	}
-
-	private static String tryNormalizeIpv4(String host) {
-		String[] parts = host.split("\\.", -1);
-		if (parts.length != 4) return null;
-		StringBuilder normalized = new StringBuilder();
-		for (String part : parts) {
-			if (part.isEmpty() || !part.chars().allMatch(Character::isDigit)) return null;
-			int value;
-			try {
-				value = Integer.parseInt(part);
-			} catch (NumberFormatException e) {
-				return null;
-			}
-			if (value > 255) return null;
-			if (!normalized.isEmpty()) normalized.append('.');
-			normalized.append(value);
-		}
-		return normalized.toString();
 	}
 
 	private static String normalizeIpv6(String host) {

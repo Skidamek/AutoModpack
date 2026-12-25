@@ -10,7 +10,6 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -68,34 +67,16 @@ public class SecretsStore {
 		}
 	}
 
-	static class SecretsCache {
+	static class SecretsCache extends WatchedFile<Map<String, IssuedSecret>> {
 		private static final Pattern KEY_SHAPE = Pattern.compile("[0-9a-f]{64}");
 		private static final String DESCRIPTION = "Host secrets";
 
-		private volatile Map<String, IssuedSecret> secrets = Map.of();
-		private volatile FileStamp stamp = FileStamp.ABSENT;
-		private volatile ScheduledExecutorService refresher;
-		private volatile boolean stopped;
-		private boolean ioFailing;
-		private final Path file;
 		private final Durable.Rebuildable<SecretsFields> document;
 
 		SecretsCache(Path file) {
-			this.file = file;
+			super(file, "the shared host secrets", "AutoModpack Secrets Refresher #%d", Map.of());
 			this.document = Durable.rebuildable(file, SecretsFields.class, DESCRIPTION, SecretsCache::validated);
-			try {
-				FileLocks.withLock(document.lockPath(), () -> {
-					reload(FileStamp.read(file));
-					return null;
-				});
-			} catch (IOException e) {
-				ioFailed(e);
-			} catch (RuntimeException e) {
-				secrets = Map.of();
-				LOGGER.error(
-						"Failed to read the shared host secrets, every host secret stays rejected until the document is readable",
-						e);
-			}
+			refresh();
 			startRefresher();
 		}
 
@@ -105,7 +86,7 @@ public class SecretsStore {
 		 * This call only reads that snapshot: no file IO, no file lock, and no blocking on the caller's thread.
 		 */
 		public IssuedSecret bySecret(String secret) {
-			return secret == null ? null : secrets.get(hash(secret));
+			return secret == null ? null : value().get(hash(secret));
 		}
 
 		public synchronized void save(String playerId, Secrets.Secret secret, String playerName)
@@ -131,7 +112,6 @@ public class SecretsStore {
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to save the host secrets", e);
 			}
-			resumeRefresher();
 		}
 
 		public synchronized void removeByPlayer(String playerId) {
@@ -143,106 +123,29 @@ public class SecretsStore {
 			} catch (IOException e) {
 				LOGGER.warn("Failed to revoke unused host secret for {}", playerId, e);
 			}
-			resumeRefresher();
 		}
 
-		/** Starts the one daemon that keeps the snapshot current; hosting starts it before any listener answers. */
-		public synchronized void startRefresher() {
-			stopped = false;
-			if (refresher != null) return;
-			refresher = RefreshLoop.start("AutoModpack Secrets Refresher #%d", this::refresh);
-		}
-
-		/** A save or revoke keeps the daemon alive, but never revives it after the hosting it served stopped. */
-		private synchronized void resumeRefresher() {
-			if (stopped) return;
-			startRefresher();
-		}
-
-		/** Stops the daemon on server stop; only an explicit hosting start brings it back. */
-		public synchronized void stopRefresher() {
-			stopped = true;
-			ScheduledExecutorService executor = refresher;
-			refresher = null;
-			if (executor != null) executor.shutdownNow();
-		}
-
-		/** One refresh pass: stat first, and only take the file lock and read when the document actually changed. */
-		synchronized void refresh() {
-			FileStamp current;
-			try {
-				current = FileStamp.read(file);
-			} catch (IOException e) {
-				ioFailed(e);
-				return;
-			}
-			if (stamp.matches(current)) {
-				ioFailing = false;
-				return;
-			}
-			if (current.equals(FileStamp.ABSENT)) {
-				stamp = current;
-				secrets = Map.of();
-				ioFailing = false;
-				return;
-			}
-			try {
-				FileLocks.withLock(document.lockPath(), () -> {
-					reload(FileStamp.read(file));
-					return null;
-				});
-			} catch (IOException e) {
-				// Leave the stamp stale so the next tick retries an unreadable document instead of latching on its failed read.
-				ioFailed(e);
-			} catch (RuntimeException e) {
-				secrets = Map.of();
-				stamp = current;
-				ioFailing = false;
-				LOGGER.error(
-						"Failed to refresh the shared host secrets, every host secret stays rejected until the document is readable",
-						e);
-			}
-		}
-
-		private void ioFailed(IOException failure) {
-			secrets = Map.of();
-			stamp = FileStamp.ABSENT;
-			if (ioFailing) return;
-			ioFailing = true;
-			LOGGER.error(
-					"Failed to refresh the shared host secrets, every host secret stays rejected until the document is readable",
-					failure);
+		@Override
+		protected Map<String, IssuedSecret> read() throws IOException {
+			return FileLocks.withLock(document.lockPath(), () -> Map.copyOf(readUnlocked()));
 		}
 
 		/** Applies one change under the file lock and republishes the secrets; false leaves the file untouched. */
 		private void mutate(Function<Map<String, IssuedSecret>, Boolean> change) throws IOException {
 			FileLocks.withLock(document.lockPath(), () -> {
-				Map<String, IssuedSecret> fresh = readSecrets();
+				Map<String, IssuedSecret> fresh = readUnlocked();
 				if (!change.apply(fresh)) return null;
-				write(fresh);
-				secrets = Map.copyOf(fresh);
-				stamp = FileStamp.read(file);
-				ioFailing = false;
+				SecretsFields fields = new SecretsFields();
+				fields.secrets = fresh;
+				// The issuing side trusts its caller and writes without the read validator; the validating fate boundary is the read. Same bytes as Durable's pretty serializer.
+				document.writeUnlockedUnvalidated(fields);
+				publish(Map.copyOf(fresh));
 				return null;
 			});
 		}
 
-		private void reload(FileStamp current) throws IOException {
-			Map<String, IssuedSecret> fresh = current.equals(FileStamp.ABSENT) ? Map.of() : readSecrets();
-			stamp = current;
-			secrets = current.equals(FileStamp.ABSENT) ? Map.of() : Map.copyOf(fresh);
-			ioFailing = false;
-		}
-
-		private Map<String, IssuedSecret> readSecrets() throws IOException {
+		private Map<String, IssuedSecret> readUnlocked() throws IOException {
 			return new ConcurrentHashMap<>(document.readUnlocked().map(fields -> fields.secrets).orElseGet(Map::of));
-		}
-
-		private void write(Map<String, IssuedSecret> secrets) throws IOException {
-			SecretsFields fields = new SecretsFields();
-			fields.secrets = new ConcurrentHashMap<>(secrets);
-			// The issuing side trusts its caller and writes without the read validator; the validating fate boundary is the read. Same bytes as Durable's pretty serializer.
-			document.writeUnlockedUnvalidated(fields);
 		}
 
 		private static SecretsFields validated(SecretsFields fields) {

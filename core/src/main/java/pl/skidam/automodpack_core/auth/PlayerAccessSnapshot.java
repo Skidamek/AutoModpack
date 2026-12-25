@@ -3,10 +3,12 @@ package pl.skidam.automodpack_core.auth;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.util.HashSet;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.net.IpLiteral;
 
@@ -23,11 +25,11 @@ public record PlayerAccessSnapshot(
 		Set<String> bannedNames,
 		Set<String> bannedIps) {
 	public PlayerAccessSnapshot {
-		whitelistedIds = copyIds(whitelistedIds);
-		whitelistedNames = copyNames(whitelistedNames);
-		bannedIds = copyIds(bannedIds);
-		bannedNames = copyNames(bannedNames);
-		bannedIps = copyIps(bannedIps);
+		whitelistedIds = copy(whitelistedIds, id -> id);
+		whitelistedNames = copy(whitelistedNames, PlayerAccessSnapshot::presentName);
+		bannedIds = copy(bannedIds, id -> id);
+		bannedNames = copy(bannedNames, PlayerAccessSnapshot::presentName);
+		bannedIps = copy(bannedIps, PlayerAccessSnapshot::normalizeIp);
 	}
 
 	public static PlayerAccessSnapshot unavailable() {
@@ -57,36 +59,21 @@ public record PlayerAccessSnapshot(
 		return normalized != null && bannedIps.contains(normalized);
 	}
 
-	private static Set<UUID> copyIds(Set<UUID> input) {
-		if (input == null || input.isEmpty()) return Set.of();
-		Set<UUID> copy = new HashSet<>();
-		for (UUID id : input) {
-			if (id != null) copy.add(id);
-		}
-		return Set.copyOf(copy);
+	/** Drops null entries and those {@code normalize} answers null for; Minecraft's lists are not ours to trust. */
+	private static <T> Set<T> copy(Set<T> input, UnaryOperator<T> normalize) {
+		if (input == null) return Set.of();
+		return input.stream()
+				.filter(Objects::nonNull)
+				.map(normalize)
+				.filter(Objects::nonNull)
+				.collect(Collectors.toUnmodifiableSet());
 	}
 
-	private static Set<String> copyNames(Set<String> input) {
-		if (input == null || input.isEmpty()) return Set.of();
-		Set<String> copy = new HashSet<>();
-		for (String name : input) {
-			if (name != null && !name.isBlank()) copy.add(name);
-		}
-		return Set.copyOf(copy);
-	}
-
-	private static Set<String> copyIps(Set<String> input) {
-		if (input == null || input.isEmpty()) return Set.of();
-		Set<String> copy = new HashSet<>();
-		for (String ip : input) {
-			String normalized = normalizeIp(ip);
-			if (normalized != null) copy.add(normalized);
-		}
-		return Set.copyOf(copy);
+	private static String presentName(String name) {
+		return name.isBlank() ? null : name;
 	}
 
 	private static String normalizeIp(String raw) {
-		if (raw == null) return null;
 		String value = raw.trim();
 		if (value.length() >= 2 && value.charAt(0) == '[' && value.charAt(value.length() - 1) == ']') {
 			value = value.substring(1, value.length() - 1).trim();

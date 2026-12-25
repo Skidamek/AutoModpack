@@ -46,21 +46,16 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		synchronized (lock(normalizedHash)) {
 			Record record = readOrCreateRecord(normalizedHash);
 			ModrinthEntry previous = record.modrinth;
-			String page;
-			if (mainPageUrl != null) {
-				page = mainPageUrl;
-			} else if (previous != null) {
-				page = previous.mainPageUrl;
-			} else {
-				page = null;
+			String page = mainPageUrl != null || previous == null ? mainPageUrl : previous.mainPageUrl;
+			String environment = info.environment();
+			// An answer that names no environment never erases one a richer answer gave.
+			if ((environment == null || environment.isBlank()) && previous != null && previous.environment != null
+					&& !previous.environment.isBlank()) {
+				environment = previous.environment;
 			}
-			ModrinthEntry entry = new ModrinthEntry(info, page);
-			if ((entry.environment == null || entry.environment.isBlank()) && previous != null
-					&& previous.environment != null && !previous.environment.isBlank()) {
-				entry.environment = previous.environment;
-			}
-			record.modrinth = entry;
-			writeRecord(normalizedHash, record);
+			ModrinthEntry entry = new ModrinthEntry(
+					info.downloadUrl(), info.fileVersion(), info.fileName(), info.fileSize(), page, environment);
+			writeRecord(normalizedHash, new Record(normalizedHash, entry, record.curseforge, record.availability));
 		}
 	}
 
@@ -69,8 +64,10 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
 		synchronized (lock(normalizedHash)) {
 			Record record = readOrCreateRecord(normalizedHash);
-			record.curseforge = new CurseForgeEntry(info);
-			writeRecord(normalizedHash, record);
+			CurseForgeEntry entry = new CurseForgeEntry(
+					info.downloadUrl(), info.fileVersion(), info.fileName(), info.fileSize(), info.projectPageUrl(),
+					info.fileId());
+			writeRecord(normalizedHash, new Record(normalizedHash, record.modrinth, entry, record.availability));
 		}
 	}
 
@@ -80,8 +77,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 			synchronized (lock(sha1)) {
 				Record record = readOrCreateRecord(sha1);
 				if (record.availability == availability) return;
-				record.availability = availability;
-				writeRecord(sha1, record);
+				writeRecord(sha1, new Record(sha1, record.modrinth, record.curseforge, availability));
 			}
 		});
 	}
@@ -109,16 +105,21 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 	private Record readOrCreateRecord(String normalizedHash) {
 		Record record = sanitize(readRecord(normalizedHash));
-		return record != null ? record : new Record(normalizedHash);
+		return record != null ? record : new Record(normalizedHash, null, null, null);
 	}
 
 	/** An unlisted CurseForge project has no usable public page: only the page goes, the rest of the entry stays. */
 	private Record sanitize(Record record) {
-		if (record != null && record.curseforge != null
-				&& CurseForgeAPI.isPlaceholderProjectPage(record.curseforge.projectPageUrl)) {
-			record.curseforge.projectPageUrl = null;
+		if (record == null || record.curseforge == null
+				|| !CurseForgeAPI.isPlaceholderProjectPage(record.curseforge.projectPageUrl)) {
+			return record;
 		}
-		return record;
+		CurseForgeEntry listed = record.curseforge;
+		return new Record(
+				record.sha1, record.modrinth,
+				new CurseForgeEntry(
+						listed.downloadUrl, listed.fileVersion, listed.fileName, listed.fileSize, null, listed.fileId),
+				record.availability);
 	}
 
 	@Override
@@ -152,30 +153,18 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 	@Override
 	protected Record readValue(DataInputStream in) throws IOException {
-		Record record = new Record(readString(in));
-		if (in.readBoolean()) {
-			ModrinthEntry m = new ModrinthEntry();
-			m.downloadUrl = readString(in);
-			m.fileVersion = readString(in);
-			m.fileName = readString(in);
-			m.fileSize = in.readLong();
-			m.mainPageUrl = readString(in);
-			m.environment = readString(in);
-			record.modrinth = m;
-		}
-		if (in.readBoolean()) {
-			CurseForgeEntry c = new CurseForgeEntry();
-			c.downloadUrl = readString(in);
-			c.fileVersion = readString(in);
-			c.fileName = readString(in);
-			c.fileSize = readString(in);
-			c.projectPageUrl = readString(in);
-			c.fileId = in.readInt();
-			record.curseforge = c;
-		}
+		// Arguments evaluate left to right, so each entry reads its fields in the order writeValue wrote them.
+		String sha1 = readString(in);
+		ModrinthEntry modrinth = in.readBoolean()
+				? new ModrinthEntry(
+						readString(in), readString(in), readString(in), in.readLong(), readString(in), readString(in))
+				: null;
+		CurseForgeEntry curseforge = in.readBoolean()
+				? new CurseForgeEntry(
+						readString(in), readString(in), readString(in), readString(in), readString(in), in.readInt())
+				: null;
 		String availability = readString(in);
-		if (availability != null) record.availability = Availability.valueOf(availability);
-		return record;
+		return new Record(sha1, modrinth, curseforge, availability == null ? null : Availability.valueOf(availability));
 	}
 
 	@Override
@@ -183,26 +172,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		return key.equals(record.sha1);
 	}
 
-	public static final class Record {
-		private String sha1;
-		private ModrinthEntry modrinth;
-		private CurseForgeEntry curseforge;
-		private Availability availability;
-
-		private Record() {}
-
-		private Record(String sha1) {
-			this.sha1 = sha1;
-		}
-
-		public ModrinthEntry modrinth() {
-			return modrinth;
-		}
-
-		public CurseForgeEntry curseforge() {
-			return curseforge;
-		}
-
+	public record Record(String sha1, ModrinthEntry modrinth, CurseForgeEntry curseforge, Availability availability) {
 		/** A file nobody classified yet still counts as a platform's when a lookup once found it there. */
 		private Availability lastAvailability() {
 			if (availability != null) return availability;
@@ -213,89 +183,21 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		}
 	}
 
-	public static final class ModrinthEntry {
-		private String downloadUrl;
-		private String fileVersion;
-		private String fileName;
-		private long fileSize;
-		private String mainPageUrl;
-		private String environment;
+	public record ModrinthEntry(
+			String downloadUrl,
+			String fileVersion,
+			String fileName,
+			long fileSize,
+			String mainPageUrl,
+			String environment) {}
 
-		private ModrinthEntry() {}
-
-		private ModrinthEntry(ModrinthAPI info, String mainPageUrl) {
-			downloadUrl = info.downloadUrl();
-			fileVersion = info.fileVersion();
-			fileName = info.fileName();
-			fileSize = info.fileSize();
-			this.mainPageUrl = mainPageUrl;
-			environment = info.environment();
-		}
-
-		public String downloadUrl() {
-			return downloadUrl;
-		}
-
-		public String fileVersion() {
-			return fileVersion;
-		}
-
-		public String fileName() {
-			return fileName;
-		}
-
-		public long fileSize() {
-			return fileSize;
-		}
-
-		public String mainPageUrl() {
-			return mainPageUrl;
-		}
-
-		public String environment() {
-			return environment;
-		}
-	}
-
-	public static final class CurseForgeEntry {
-		private String downloadUrl;
-		private String fileVersion;
-		private String fileName;
-		private String fileSize;
-		private String projectPageUrl;
-		private int fileId;
-
-		private CurseForgeEntry() {}
-
-		private CurseForgeEntry(CurseForgeAPI info) {
-			downloadUrl = info.downloadUrl();
-			fileVersion = info.fileVersion();
-			fileName = info.fileName();
-			fileSize = info.fileSize();
-			projectPageUrl = info.projectPageUrl();
-			fileId = info.fileId();
-		}
-
-		public String downloadUrl() {
-			return downloadUrl;
-		}
-
-		public String fileVersion() {
-			return fileVersion;
-		}
-
-		public String fileName() {
-			return fileName;
-		}
-
-		public String fileSize() {
-			return fileSize;
-		}
-
-		public String projectPageUrl() {
-			return projectPageUrl;
-		}
-
+	public record CurseForgeEntry(
+			String downloadUrl,
+			String fileVersion,
+			String fileName,
+			String fileSize,
+			String projectPageUrl,
+			int fileId) {
 		/** See {@link CurseForgeAPI#browserDownloadUrl()}. */
 		public String browserDownloadUrl() {
 			return CurseForgeAPI.browserDownloadUrl(projectPageUrl, fileId);

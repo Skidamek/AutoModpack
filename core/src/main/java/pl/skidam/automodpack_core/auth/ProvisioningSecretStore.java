@@ -7,25 +7,22 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.concurrent.ScheduledExecutorService;
-
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
 
 /** Operator provisioning secret. Lives in credentials/, not server.conf. */
 public final class ProvisioningSecretStore {
-	private static final Logger LOGGER = LogManager.getLogger(ProvisioningSecretStore.class);
-
-	private static volatile String cached;
+	private static final WatchedFile<String> SECRET = new WatchedFile<>(
+			PROVISIONING_SECRET_FILE, "the provisioning secret", "AutoModpack Provisioning Secret Refresher #%d",
+			null) {
+		@Override
+		protected String read() throws IOException {
+			return readFile(PROVISIONING_SECRET_FILE);
+		}
+	};
 	private static volatile boolean loaded;
-	// Guarded by the class lock, together with the refresher and the non-volatile fields below.
-	private static boolean inMemory;
-	private static FileStamp stamp = FileStamp.ABSENT;
-	private static boolean ioFailing;
-	private static ScheduledExecutorService refresher;
+	private static boolean inMemory; // guarded by the class lock
 
 	private ProvisioningSecretStore() {}
 
@@ -35,41 +32,32 @@ public final class ProvisioningSecretStore {
 	 */
 	public static String get() {
 		if (!loaded) initialize();
-		return cached;
+		return SECRET.value();
 	}
 
 	private static synchronized void initialize() {
 		if (loaded) return;
-		FileStamp current;
-		String value;
 		try {
-			current = FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
-			value = current.equals(FileStamp.ABSENT) ? null : readFile();
+			SECRET.load();
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to read provisioning secret", e);
 		}
-		cached = value;
-		stamp = current;
 		loaded = true;
 		inMemory = false;
-		ioFailing = false;
-		startRefresher();
+		SECRET.startRefresher();
 	}
 
 	public static synchronized String ensure() {
 		if (!loaded) initialize();
 		else refresh();
-		if (cached != null) return cached;
-		cached = Secrets.generateSecret().secret();
-		writeFile(PROVISIONING_SECRET_FILE, cached);
-		try {
-			stamp = FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
-		} catch (IOException e) {
-			stamp = FileStamp.ABSENT;
-		}
+		String current = SECRET.value();
+		if (current != null) return current;
+		String generated = Secrets.generateSecret().secret();
+		writeFile(PROVISIONING_SECRET_FILE, generated);
+		SECRET.publish(generated);
 		inMemory = false;
-		startRefresher();
-		return cached;
+		SECRET.startRefresher();
+		return generated;
 	}
 
 	/** The secret stored at {@code file}, creating and persisting one when absent; a game-directory-aware sibling of {@link #ensure()}. */
@@ -89,83 +77,21 @@ public final class ProvisioningSecretStore {
 	}
 
 	static synchronized void load(String secret) {
-		stopRefresher();
-		cached = secret == null ? null : Secrets.normalizeProvisioningSecret(secret);
+		SECRET.stopRefresher();
+		SECRET.override(secret == null ? null : Secrets.normalizeProvisioningSecret(secret));
 		loaded = true;
 		inMemory = true;
-		stamp = FileStamp.ABSENT;
 	}
 
 	static synchronized void reset() {
-		stopRefresher();
-		cached = null;
+		SECRET.stopRefresher();
+		SECRET.override(null);
 		loaded = false;
 		inMemory = false;
-		stamp = FileStamp.ABSENT;
 	}
 
-	/** One refresh pass: stat first, and only read the file when its stamp actually changed. Deletions revoke; creations appear. */
 	static synchronized void refresh() {
-		if (!loaded || inMemory) return;
-		FileStamp current;
-		try {
-			current = FileStamp.read(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
-		} catch (IOException e) {
-			ioFailed(e);
-			return;
-		}
-		if (current.matches(stamp)) {
-			ioFailing = false;
-			return;
-		}
-		if (current.equals(FileStamp.ABSENT)) {
-			stamp = current;
-			cached = null;
-			ioFailing = false;
-			return;
-		}
-		String value;
-		try {
-			value = readFile();
-		} catch (IOException e) {
-			// Leave the stamp stale so the next tick retries an unreadable file instead of latching on its failed read.
-			ioFailed(e);
-			return;
-		} catch (RuntimeException e) {
-			// A bad rotation must revoke, not keep the previous secret alive; the next file change retries the read.
-			stamp = current;
-			cached = null;
-			ioFailing = false;
-			LOGGER.error("Failed to refresh the provisioning secret; it stays rejected until the file is fixed", e);
-			return;
-		}
-		stamp = current;
-		cached = value;
-		ioFailing = false;
-	}
-
-	private static void ioFailed(IOException failure) {
-		cached = null;
-		stamp = FileStamp.ABSENT;
-		if (ioFailing) return;
-		ioFailing = true;
-		LOGGER.error("Failed to read the provisioning secret; it stays rejected until it is readable", failure);
-	}
-
-	private static void startRefresher() {
-		if (inMemory || refresher != null) return;
-		refresher = RefreshLoop
-				.start("AutoModpack Provisioning Secret Refresher #%d", ProvisioningSecretStore::refresh);
-	}
-
-	private static void stopRefresher() {
-		ScheduledExecutorService executor = refresher;
-		refresher = null;
-		if (executor != null) executor.shutdownNow();
-	}
-
-	private static String readFile() throws IOException {
-		return readFile(PROVISIONING_SECRET_FILE);
+		if (loaded && !inMemory) SECRET.refresh();
 	}
 
 	private static String readFile(Path file) throws IOException {

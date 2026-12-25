@@ -1,13 +1,10 @@
 package pl.skidam.automodpack_core.platforms;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,7 +17,6 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
@@ -63,16 +59,10 @@ public record ModrinthAPI(
 	}
 
 	/** The body parsed as JSON on 200; null on any other status or transport failure - both are already retried and status-logged by the pool. */
-	@SuppressWarnings("deprecation")
 	private static JsonElement element(String url, Map<String, String> headers, byte[] body) {
 		try {
 			HttpClientPool.Response response = HttpClientPool.request(url, headers, body, true);
-			if (response.statusCode() == 200) {
-				try (InputStreamReader reader = new InputStreamReader(
-						new ByteArrayInputStream(response.body()), StandardCharsets.UTF_8)) {
-					return new JsonParser().parse(reader); // Needed to parse by deprecated method because of older minecraft versions (<1.17.1)
-				}
-			}
+			if (response.statusCode() == 200) return PlatformBatches.json(response);
 			LOGGER.warn("{} responded {} code", url, response.statusCode());
 		} catch (IOException e) {
 			LOGGER.warn("Failed to fetch {}", url, e);
@@ -151,7 +141,7 @@ public record ModrinthAPI(
 			LOGGER.warn("Modrinth could not be asked about {} hashes at {}", listOfSha1.size(), requestUrl);
 			return null;
 		}
-		List<ModrinthAPI> hits = new LinkedList<>();
+		List<ModrinthAPI> hits = new ArrayList<>();
 		for (Map.Entry<String, JsonElement> requested : versions.entrySet()) {
 			if (!requested.getValue().isJsonObject()) continue;
 			// The map key names the exact requested hash, so a version carrying several files resolves each hash to its own file.

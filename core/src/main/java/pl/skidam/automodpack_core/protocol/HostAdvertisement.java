@@ -35,21 +35,20 @@ public final class HostAdvertisement {
 		Environment env = Environment.installed();
 		ad.version = env == null ? null : env.modVersion();
 		ad.mcVersion = env == null ? null : nullIfBlank(env.mcVersion());
-		boolean advertiseVersions = config == null || config.advertiseVersionsToSync;
-		ad.loader = env == null || !advertiseVersions ? null : nullIfBlank(env.loader());
-		ad.loaderVersion = env == null || !advertiseVersions ? null : nullIfBlank(env.loaderVersion());
+		boolean versions = env != null && (config == null || config.advertiseVersionsToSync);
+		ad.loader = versions ? nullIfBlank(env.loader()) : null;
+		ad.loaderVersion = versions ? nullIfBlank(env.loaderVersion()) : null;
 		ad.required = config != null && config.requireAutoModpack;
 		ad.secretRequired = config != null && config.validateSecrets;
 	}
 
 	public static void describeConnect(WireJsons.ConnectFields connect) {
-		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.installed();
-		Environment env = Environment.installed();
-		connect.version = env == null ? null : env.modVersion();
-		connect.mcVersion = env == null ? null : nullIfBlank(env.mcVersion());
-		boolean advertiseVersions = config == null || config.advertiseVersionsToSync;
-		connect.loader = env == null || !advertiseVersions ? null : nullIfBlank(env.loader());
-		connect.required = config != null && config.requireAutoModpack;
+		WireJsons.AdvertiseFields ad = new WireJsons.AdvertiseFields();
+		describeHost(ad);
+		connect.version = ad.version;
+		connect.mcVersion = ad.mcVersion;
+		connect.loader = ad.loader;
+		connect.required = ad.required;
 	}
 
 	private static String nullIfBlank(String value) {

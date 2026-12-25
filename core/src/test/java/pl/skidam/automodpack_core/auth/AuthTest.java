@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.auth;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -10,7 +9,6 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -517,24 +515,6 @@ class AuthTest {
 			store.stopRefresher();
 			if (Files.isDirectory(lockFile)) Files.deleteIfExists(lockFile);
 		}
-	}
-
-	@Test
-	void fileStampFollowsSymlinksOnlyWhenAsked(@TempDir Path directory) throws Exception {
-		Path target = directory.resolve("target");
-		Files.writeString(target, "one", StandardCharsets.UTF_8);
-		Path link = directory.resolve("link");
-		try {
-			Files.createSymbolicLink(link, target.getFileName());
-		} catch (UnsupportedOperationException | IOException e) {
-			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
-		}
-		FileStamp unfollowed = FileStamp.read(link, LinkOption.NOFOLLOW_LINKS);
-		FileStamp followed = FileStamp.read(link);
-		assertEquals(FileStamp.read(target), followed);
-		Files.writeString(target, "a longer secret", StandardCharsets.UTF_8);
-		assertFalse(followed.matches(FileStamp.read(link)));
-		assertEquals(unfollowed, FileStamp.read(link, LinkOption.NOFOLLOW_LINKS));
 	}
 
 	@Test

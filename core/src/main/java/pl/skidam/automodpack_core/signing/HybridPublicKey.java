@@ -108,7 +108,15 @@ public final class HybridPublicKey {
 			out.writeBytes(ByteBuffer.allocate(Integer.BYTES).putInt(field.length).array());
 			out.writeBytes(field);
 		}
-		return HexFormat.of().formatHex(sha256().digest(out.toByteArray()));
+		return sha256Hex(out.toByteArray());
+	}
+
+	static String sha256Hex(byte[] bytes) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("every JDK ships SHA-256", e);
+		}
 	}
 
 	static void requireSuite(String suite) throws GeneralSecurityException {
@@ -169,14 +177,6 @@ public final class HybridPublicKey {
 		verifier.init(false, key);
 		verifier.update(message, 0, message.length);
 		return verifier.verifySignature(signature);
-	}
-
-	private static MessageDigest sha256() {
-		try {
-			return MessageDigest.getInstance("SHA-256");
-		} catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException("every JDK ships SHA-256", e);
-		}
 	}
 
 	private static ECParameterSpec p384() {

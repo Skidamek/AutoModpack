@@ -38,11 +38,6 @@ public final class IpLiteral {
 	}
 
 	private static byte[] parseIpv6(String literal) {
-		for (int index = 0; index < literal.length(); index++) {
-			char c = literal.charAt(index);
-			if (!isHexDigit(c) && c != ':' && c != '.') return null;
-		}
-
 		String hexText = literal;
 		byte[] ipv4 = null;
 		int lastColon = literal.lastIndexOf(':');
@@ -58,44 +53,32 @@ public final class IpLiteral {
 			hexText = beforeIpv4;
 		}
 		if (hexText.isEmpty()) return null;
-		for (int index = 0; index < hexText.length(); index++) {
-			char c = hexText.charAt(index);
-			if (!isHexDigit(c) && c != ':') return null;
-		}
-
 		int compression = hexText.indexOf("::");
 		if (compression != hexText.lastIndexOf("::")) return null;
-		String[] headParts;
-		String[] tailParts;
-		if (compression >= 0) {
-			String headText = hexText.substring(0, compression);
-			String tailText = hexText.substring(compression + 2);
-			headParts = headText.isEmpty() ? new String[0] : headText.split(":", -1);
-			tailParts = tailText.isEmpty() ? new String[0] : tailText.split(":", -1);
-		} else {
-			headParts = hexText.split(":", -1);
-			tailParts = new String[0];
-		}
-
-		int units = ipv4 == null ? 0 : 2;
+		boolean compressed = compression >= 0;
+		String[] headParts = groups(compressed ? hexText.substring(0, compression) : hexText);
+		String[] tailParts = compressed ? groups(hexText.substring(compression + 2)) : new String[0];
 		for (String part : headParts) {
 			if (!isHexGroup(part)) return null;
-			units++;
 		}
 		for (String part : tailParts) {
 			if (!isHexGroup(part)) return null;
-			units++;
 		}
+		int units = (ipv4 == null ? 0 : 2) + headParts.length + tailParts.length;
 		// "::" stands for at least one zero group, so it may not sit beside eight explicit groups.
-		if (compression >= 0 ? units >= 8 : units != 8) return null;
+		if (compressed ? units >= 8 : units != 8) return null;
 
 		byte[] address = new byte[16];
 		int position = 0;
 		for (String part : headParts) position = writeGroup(address, position, Integer.parseInt(part, 16));
-		if (compression >= 0) position += (8 - units) * 2;
+		if (compressed) position += (8 - units) * 2;
 		for (String part : tailParts) position = writeGroup(address, position, Integer.parseInt(part, 16));
 		if (ipv4 != null) System.arraycopy(ipv4, 0, address, position, ipv4.length);
 		return address;
+	}
+
+	private static String[] groups(String text) {
+		return text.isEmpty() ? new String[0] : text.split(":", -1);
 	}
 
 	private static int writeGroup(byte[] address, int position, int value) {

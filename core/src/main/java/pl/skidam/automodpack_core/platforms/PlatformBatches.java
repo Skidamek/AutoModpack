@@ -1,16 +1,19 @@
 package pl.skidam.automodpack_core.platforms;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+
 import pl.skidam.automodpack_core.protocol.DownloadClient;
+import pl.skidam.automodpack_core.protocol.HttpClientPool;
 
 /** Asks one bulk platform endpoint about a whole set of hashes, in cap-sized partitions issued together on the shared network pool, a lone partition asked inline. */
 final class PlatformBatches {
@@ -39,28 +42,29 @@ final class PlatformBatches {
 		for (int start = 0; start < items.size(); start += batchSize) {
 			partitions.add(List.copyOf(items.subList(start, Math.min(items.size(), start + batchSize))));
 		}
-		if (partitions.size() == 1) {
-			List<T> answered = askOne(platform, partitions.get(0), round);
-			return answered == null ? notAsked(platform, 1, 1, items.size()) : answered;
-		}
-
 		List<T> hits = new ArrayList<>();
 		int failed = 0;
-		for (CompletableFuture<List<T>> asked : partitions.stream()
-				.map(
-						partition -> CompletableFuture
-								.supplyAsync(() -> askOne(platform, partition, round), DownloadClient.NET_EXECUTOR))
-				.toList()) {
-			try {
-				List<T> answered = asked.join();
+		if (partitions.size() == 1) {
+			List<T> answered = askOne(platform, partitions.get(0), round);
+			if (answered != null) return answered;
+			failed = 1;
+		} else {
+			List<CompletableFuture<List<T>>> asked = partitions.stream()
+					.map(
+							partition -> CompletableFuture
+									.supplyAsync(() -> askOne(platform, partition, round), DownloadClient.NET_EXECUTOR))
+					.toList();
+			for (CompletableFuture<List<T>> answer : asked) {
+				List<T> answered = answer.join();
 				if (answered == null) failed++;
 				else hits.addAll(answered);
-			} catch (CompletionException | CancellationException e) {
-				failed++;
 			}
 		}
 		if (failed == 0) return hits;
-		return notAsked(platform, failed, partitions.size(), items.size());
+		LOGGER.warn(
+				"{} could not answer {} of {} batches over {} hashes; the round counts as not asked", platform, failed,
+				partitions.size(), items.size());
+		return null;
 	}
 
 	/** One partition on this thread; a body that throws instead of answering is a platform that could not be asked, never an empty answer. */
@@ -73,10 +77,9 @@ final class PlatformBatches {
 		}
 	}
 
-	private static <T> List<T> notAsked(String platform, int failed, int batches, int hashes) {
-		LOGGER.warn(
-				"{} could not answer {} of {} batches over {} hashes; the round counts as not asked", platform, failed,
-				batches, hashes);
-		return null;
+	/** A platform answer's body as JSON. Old Minecraft versions (before 1.17.1) ship a Gson without the static parser. */
+	@SuppressWarnings("deprecation")
+	static JsonElement json(HttpClientPool.Response response) {
+		return new JsonParser().parse(new String(response.body(), StandardCharsets.UTF_8));
 	}
 }

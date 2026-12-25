@@ -181,6 +181,20 @@ public class HttpFileDownloader {
 		void onComplete(long start, long endExclusive) throws IOException;
 	}
 
+	/** The ranged fetch at full width with a default already-counted state. */
+	public void fetchRanges(
+			DownloadSource source,
+			Path file,
+			long fileSize,
+			List<long[]> ranges,
+			IntConsumer progressAction,
+			AttemptControl control,
+			Executor executor) throws IOException, InterruptedException {
+		fetchRanges(
+				source, file, fileSize, ranges, progressAction, control, executor,
+				new RangeState(new AtomicBoolean(true), null));
+	}
+
 	/** The ranged fetch at full width, for a rebuild whose ranges are not tiles. */
 	public void fetchRanges(
 			DownloadSource source,

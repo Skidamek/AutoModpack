@@ -14,7 +14,6 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
@@ -153,7 +152,7 @@ class SecretRefreshTest {
 			String second = Secrets.generateSecret().secret();
 			Files.writeString(file, second + "\n", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, FileTime.from(Instant.now().plusSeconds(2)));
-			FileStamp stamp = FileStamp.read(file, LinkOption.NOFOLLOW_LINKS);
+			FileTime modified = Files.getLastModifiedTime(file);
 			assumeTrue(
 					file.getFileSystem().supportedFileAttributeViews().contains("posix"),
 					"requires POSIX file permissions");
@@ -161,7 +160,7 @@ class SecretRefreshTest {
 			try {
 				Files.setPosixFilePermissions(file, Set.of());
 				assertUnreadable(file);
-				try (LogCapture logs = LogCapture.attach(ProvisioningSecretStore.class)) {
+				try (LogCapture logs = LogCapture.attach(WatchedFile.class)) {
 					synchronized (ProvisioningSecretStore.class) {
 						ProvisioningSecretStore.refresh();
 						ProvisioningSecretStore.refresh();
@@ -170,7 +169,7 @@ class SecretRefreshTest {
 						assertEquals(
 								1, logs.errors().size(), () -> "one error per IO failure streak: " + logs.errors());
 						Files.setPosixFilePermissions(file, readable);
-						assertEquals(stamp, FileStamp.read(file, LinkOption.NOFOLLOW_LINKS));
+						assertEquals(modified, Files.getLastModifiedTime(file));
 						ProvisioningSecretStore.refresh();
 						assertEquals(
 								second, ProvisioningSecretStore.get(),
@@ -199,21 +198,21 @@ class SecretRefreshTest {
 			assertNotNull(store.bySecret(first));
 			writeHostSecrets(file, second);
 			Files.setLastModifiedTime(file, FileTime.from(Instant.now().plusSeconds(2)));
-			FileStamp stamp = FileStamp.read(file);
+			FileTime modified = Files.getLastModifiedTime(file);
 			assumeTrue(
 					file.getFileSystem().supportedFileAttributeViews().contains("posix"),
 					"requires POSIX file permissions");
 			readable = Files.getPosixFilePermissions(file);
 			Files.setPosixFilePermissions(file, Set.of());
 			assertUnreadable(file);
-			try (LogCapture logs = LogCapture.attach(SecretsStore.class)) {
+			try (LogCapture logs = LogCapture.attach(WatchedFile.class)) {
 				store.refresh();
 				store.refresh();
 				store.refresh();
 				assertNull(store.bySecret(first));
 				assertEquals(1, logs.errors().size(), () -> "one error per IO failure streak: " + logs.errors());
 				Files.setPosixFilePermissions(file, readable);
-				assertEquals(stamp, FileStamp.read(file));
+				assertEquals(modified, Files.getLastModifiedTime(file));
 				store.refresh();
 				assertNotNull(
 						store.bySecret(second),

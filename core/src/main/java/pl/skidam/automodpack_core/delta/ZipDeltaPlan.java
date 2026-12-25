@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToLongFunction;
 
 /**
  * How one target archive is rebuilt: its local headers and data descriptors written from the central directory, every
@@ -120,8 +121,13 @@ final class ZipDeltaPlan {
 		if (cursor < directoryOffset) fetches.add(new long[]{cursor, directoryOffset});
 		List<long[]> plannedFetches = cap(coalesce(clipRanges(fetches, knownFrom)));
 		return new ZipDeltaPlan(
-				excludeLiterals(clipLiterals(literals, knownFrom), plannedFetches),
-				coalesceCopies(excludeCopies(clipCopies(copies, knownFrom), plannedFetches)), plannedFetches);
+				excludeFetched(
+						clipLiterals(literals, knownFrom), plannedFetches, Literal::targetOffset,
+						literal -> literal.bytes().length),
+				coalesceCopies(
+						excludeFetched(
+								clipCopies(copies, knownFrom), plannedFetches, Copy::targetOffset, Copy::length)),
+				plannedFetches);
 	}
 
 	/**
@@ -198,32 +204,18 @@ final class ZipDeltaPlan {
 		return clipped;
 	}
 
-	/** Drops any literal covered by a coalesced fetch range so local writes and network fetches are strictly disjoint. */
-	private static List<Literal> excludeLiterals(List<Literal> literals, List<long[]> fetches) {
-		if (fetches.isEmpty() || literals.isEmpty()) return literals;
-		List<Literal> out = new ArrayList<>(literals.size());
+	/** Drops any piece covered by a coalesced fetch range so local writes and network fetches never touch the same bytes. */
+	private static <T> List<T> excludeFetched(
+			List<T> pieces,
+			List<long[]> fetches,
+			ToLongFunction<T> targetOffset,
+			ToLongFunction<T> length) {
+		List<T> out = new ArrayList<>(pieces.size());
 		int f = 0;
-		for (Literal literal : literals) {
-			long start = literal.targetOffset();
-			long end = start + literal.bytes().length;
+		for (T piece : pieces) {
+			long start = targetOffset.applyAsLong(piece);
 			while (f < fetches.size() && fetches.get(f)[1] <= start) f++;
-			if (f < fetches.size() && fetches.get(f)[0] < end) continue;
-			out.add(literal);
-		}
-		return out;
-	}
-
-	/** Drops any copy covered by a coalesced fetch range so local copies and network fetches never touch the same bytes. */
-	private static List<Copy> excludeCopies(List<Copy> copies, List<long[]> fetches) {
-		if (fetches.isEmpty() || copies.isEmpty()) return copies;
-		List<Copy> out = new ArrayList<>(copies.size());
-		int f = 0;
-		for (Copy copy : copies) {
-			long start = copy.targetOffset();
-			long end = start + copy.length();
-			while (f < fetches.size() && fetches.get(f)[1] <= start) f++;
-			if (f < fetches.size() && fetches.get(f)[0] < end) continue;
-			out.add(copy);
+			if (f == fetches.size() || fetches.get(f)[0] >= start + length.applyAsLong(piece)) out.add(piece);
 		}
 		return out;
 	}
