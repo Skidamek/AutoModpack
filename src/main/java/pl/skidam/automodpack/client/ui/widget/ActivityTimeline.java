@@ -23,8 +23,8 @@ import pl.skidam.automodpack_core.host.ServerScreenJsons.Transfer;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 
 /**
- * Who downloaded the pack and when: one row per player, under a graph of the server's speed. Both share one time axis,
- * so a peak in the graph sits right above the players who caused it.
+ * Who downloaded the pack and when, and who has not asked for the current version: one row per player, under a graph of
+ * the server's speed. Both share one time axis, so a peak in the graph sits right above the players who caused it.
  */
 public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerRow> {
 	/** The names' column, which the graph leaves free for its own numbers. */
@@ -186,9 +186,6 @@ public final class ActivityTimeline extends UniformList<ActivityTimeline.PlayerR
 				facts.add(VersionedText.str("automodpack.server.downloaded", size, time(download.lastMillis)));
 			}
 			if (download.behind) facts.add(VersionedText.str("automodpack.server.notUpdated"));
-			if (download.checkedMillis > 0) {
-				facts.add(VersionedText.str("automodpack.server.checked", time(download.checkedMillis)));
-			}
 			return facts;
 		}
 

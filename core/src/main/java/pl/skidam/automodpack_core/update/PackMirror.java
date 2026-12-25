@@ -65,12 +65,6 @@ public final class PackMirror {
 		}
 	}
 
-	public String installedHeadSha1(String modpackId) throws IOException {
-		GenerationJsons.HeadDocumentFields head = headDocument(modpackId);
-		if (head == null || head.contentToken == null || head.contentToken.isBlank()) return null;
-		return HashUtils.getHash(storage.historyHeadFile(modpackId));
-	}
-
 	public void replaceHeadFrom(Path fetchedFile) throws IOException {
 		GenerationJsons.HeadDocumentFields head = ModpackContentTools.readHeadDocument(fetchedFile);
 		if (head == null) throw new IOException("Fetched head document is empty: " + fetchedFile);

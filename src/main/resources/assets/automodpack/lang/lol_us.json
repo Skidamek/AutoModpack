@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "nobody downlodd da pack since da start.",
   "automodpack.server.downloading": "downlodin · %s · %s",
   "automodpack.server.downloaded": "downlodd %s · %s",
-  "automodpack.server.checked": "last chekd: %s",
   "automodpack.server.peak": "moast %s",
   "automodpack.server.lastHalfHour": "last 30 min",
   "automodpack.server.lastDay": "last 24 h",

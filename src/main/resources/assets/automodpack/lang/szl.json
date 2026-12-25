@@ -567,7 +567,6 @@
   "automodpack.server.noDownloads": "Ôd sztartu żodyn niy sebrał modpaka.",
   "automodpack.server.downloading": "Sebiyro · %s · %s",
   "automodpack.server.downloaded": "Sebrane %s · %s",
-  "automodpack.server.checked": "Ôstatnio sprawdzōne: %s",
   "automodpack.server.peak": "Szczyt %s",
   "automodpack.server.lastHalfHour": "Ôstatnie 30 min",
   "automodpack.server.lastDay": "Ôstatnie 24 h",

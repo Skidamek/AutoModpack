@@ -12,12 +12,13 @@ import java.util.Map;
 import java.util.function.LongSupplier;
 
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * One server's request activity for the {@code activity} command: exact counters plus a bounded ring of transfers that
  * moved bytes or failed, and for the Server screen how fast bytes left over time and when each player downloaded.
- * Unchanged (304) checks count but never ring. All in memory, wiped on restart.
+ * Routine checks (a 304, a served signature or advertisement) count but never ring. All in memory, wiped on restart.
  */
 public final class ActivityTracker {
 	// 256 completed transfers is ≈25 KB resident: the useful window is "what happened today", not an audit log.
@@ -84,7 +85,8 @@ public final class ActivityTracker {
 
 	/**
 	 * What one player did here. The name is null for a downloader without a secret, {@code file} is the one on its way
-	 * right now, and {@code checkedMillis} is when they last got the pack's current head document, or 0.
+	 * right now, and {@code checkedMillis} is when they last asked for the pack's head document, or 0. A client whose
+	 * installed pack is still the signed one does not ask, so it only tells who has asked since a publish.
 	 */
 	public record PlayerStats(
 			String name,
@@ -100,7 +102,6 @@ public final class ActivityTracker {
 			long nowMillis,
 			long totalRequests,
 			long totalBytes,
-			long unchangedChecks,
 			long unauthorized,
 			long lastUnauthorizedMillis,
 			long writeThroughput,
@@ -205,7 +206,6 @@ public final class ActivityTracker {
 	private final Map<Range, SpeedHistory> speeds = new EnumMap<>(Range.class);
 	private long totalRequests;
 	private long totalBytes;
-	private long unchangedChecks;
 	private long unauthorized;
 	private long lastUnauthorizedMillis;
 	private long writeThroughput;
@@ -250,6 +250,13 @@ public final class ActivityTracker {
 		return HashUtils.isSha1(span.routeKey);
 	}
 
+	/** What anyone may read without a secret: the signatures and the advertisement every check and ping asks for. */
+	private static boolean isPublicDocument(Span span) {
+		return ContractRoutes.HEAD_SIGNATURE_KEY.equals(span.routeKey)
+				|| ContractRoutes.ADVERTISE_KEY.equals(span.routeKey)
+				|| ContractRoutes.ADVERTISE_SIGNATURE_KEY.equals(span.routeKey);
+	}
+
 	/** A client opens several connections, so without a name one address is one player whatever the port. */
 	private static String playerKey(Span span) {
 		return span.actor != null ? span.actor
@@ -279,13 +286,12 @@ public final class ActivityTracker {
 			sent(span, bytes, endMillis);
 			totalRequests++;
 			totalBytes += bytes;
-			if (status == STATUS_UNCHANGED) {
-				unchangedChecks++;
-			} else {
-				if (status == 401) {
-					unauthorized++;
-					lastUnauthorizedMillis = endMillis;
-				}
+			if (status == 401) {
+				unauthorized++;
+				lastUnauthorizedMillis = endMillis;
+			}
+			boolean answered = status >= 200 && status <= STATUS_UNCHANGED;
+			if (status != STATUS_UNCHANGED && !(answered && isPublicDocument(span))) {
 				ring.addLast(
 						new Completed(
 								span.startMillis, endMillis, bytes, status, span.routeKey, span.actor, span.address));
@@ -295,7 +301,6 @@ public final class ActivityTracker {
 				Player player = player(span);
 				player.requests++;
 				player.lastMillis = Math.max(player.lastMillis, endMillis);
-				boolean answered = status >= 200 && status <= STATUS_UNCHANGED;
 				if (answered && GenerationHosting.HEAD_DOCUMENT_KEY.equals(span.routeKey)) {
 					player.checkedMillis = endMillis;
 				}
@@ -342,9 +347,9 @@ public final class ActivityTracker {
 			Map<Range, long[]> sentSpeeds = new EnumMap<>(Range.class);
 			speeds.forEach((range, history) -> sentSpeeds.put(range, history.speeds(now)));
 			return new Snapshot(
-					startedMillis, now, totalRequests, totalBytes, unchangedChecks, unauthorized,
-					lastUnauthorizedMillis, writeThroughput, speeds.get(Range.HALF_HOUR).current(now), sentSpeeds,
-					playerStats, inFlightEntries, recent);
+					startedMillis, now, totalRequests, totalBytes, unauthorized, lastUnauthorizedMillis,
+					writeThroughput, speeds.get(Range.HALF_HOUR).current(now), sentSpeeds, playerStats, inFlightEntries,
+					recent);
 		}
 	}
 

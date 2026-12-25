@@ -312,6 +312,7 @@ public final class ServerScreenHost {
 		state.downloads = activity.players()
 				.stream()
 				.map(player -> download(player, state))
+				.filter(download -> download.bytes > 0 || download.file != null || download.behind)
 				.sorted(
 						Comparator.comparing((ServerScreenJsons.Download download) -> download.file == null)
 								.thenComparing(download -> !download.behind)
@@ -328,9 +329,9 @@ public final class ServerScreenHost {
 		download.player = player.name();
 		download.bytes = player.bytes();
 		download.lastMillis = player.lastMillis();
-		download.checkedMillis = player.checkedMillis();
 		String path = player.file();
 		download.file = path == null ? null : path.substring(path.lastIndexOf('/') + 1);
+		// A publish changes the head's signed hash, so a player who asked before it cannot skip asking for the new one.
 		download.behind = player.checkedMillis() > 0 && player.checkedMillis() < state.publishedMillis;
 		for (ActivityTracker.Transfer transfer : player.transfers()) {
 			if (transfer.endMillis() < state.now - state.rangeMillis) continue;

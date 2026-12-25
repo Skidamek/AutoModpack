@@ -567,7 +567,6 @@
   "automodpack.server.noDownloads": "С момента запуска никто не скачивал модпак.",
   "automodpack.server.downloading": "Скачивает · %s · %s",
   "automodpack.server.downloaded": "Скачано %s · %s",
-  "automodpack.server.checked": "Последняя проверка: %s",
   "automodpack.server.peak": "Пик %s",
   "automodpack.server.lastHalfHour": "За 30 мин",
   "automodpack.server.lastDay": "За 24 ч",

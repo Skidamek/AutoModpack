@@ -361,7 +361,7 @@ class HttpContractTest extends HttpContractFixtures {
 		assertTrue(response.contains("Content-Length: " + fixture.objectContent().length() + "\r\n"), response);
 		assertEquals("", bodyOf(response));
 		ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
-		assertEquals(1, snapshot.unchangedChecks());
+		assertEquals(1, snapshot.totalRequests());
 		assertEquals(0, snapshot.totalBytes(), "a 304 sends no body, so it must not count as served bytes");
 	}
 

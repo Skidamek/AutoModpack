@@ -24,7 +24,6 @@ import pl.skidam.automodpack_core.modpack.generation.Journal;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * The per-pack head document and journal mirrors: fetched replica replacement, corrupt evidence set aside, and
@@ -44,17 +43,6 @@ class ClientHeadAndJournalMirrorTest {
 		assertEquals(
 				headJson("first-pack"), Files.readString(storage.historyHeadFile(FIRST_PACK), StandardCharsets.UTF_8));
 		assertFalse(Files.exists(fetched));
-	}
-
-	@Test
-	void installedSha1VouchesForTheMirrorBytesWhileTheUpdateIsStillPending() throws Exception {
-		ClientStorage storage = storage();
-		PackMirror mirror = new PackMirror(storage);
-		assertNull(mirror.installedHeadSha1(FIRST_PACK));
-		Path fetched = fetchedHead(storage, "not-yet-applied");
-		mirror.replaceHeadFrom(fetched);
-		assertNull(storage.readActiveState());
-		assertEquals(HashUtils.getHash(storage.historyHeadFile(FIRST_PACK)), mirror.installedHeadSha1(FIRST_PACK));
 	}
 
 	@Test

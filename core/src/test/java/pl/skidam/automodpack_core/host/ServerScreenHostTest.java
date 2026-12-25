@@ -208,7 +208,7 @@ class ServerScreenHostTest extends HostHarness {
 	}
 
 	@Test
-	void namesWhoHasNotAskedSinceTheLastPublishAndNeverAnAddress() throws Exception {
+	void listsWhoDownloadedOrHasNotAskedSinceTheLastPublishAndNeverAnAddress() throws Exception {
 		publishTwoVersions();
 		server.start();
 		check("Early");
@@ -223,8 +223,8 @@ class ServerScreenHostTest extends HostHarness {
 
 		State state = ask(Action.STATE, request -> request.range = ActivityTracker.Range.DAY).state;
 		assertEquals(ActivityTracker.Range.DAY.millis(), state.rangeMillis);
-		assertEquals(Arrays.asList(null, "Early", "Late"), state.downloads.stream().map(d -> d.player).toList());
-		assertEquals(List.of(false, true, false), state.downloads.stream().map(d -> d.behind).toList());
+		assertEquals(Arrays.asList(null, "Early"), state.downloads.stream().map(d -> d.player).toList());
+		assertEquals(List.of(false, true), state.downloads.stream().map(d -> d.behind).toList());
 		assertEquals(10, state.downloads.get(0).transfers.get(0).bytes);
 		assertFalse(ConfigTools.COMPACT.toJson(state).contains("10.0.0.7"));
 	}
@@ -236,10 +236,10 @@ class ServerScreenHostTest extends HostHarness {
 		Thread.sleep(5);
 		check("Alex");
 		String guard = ask(Action.HISTORY, request -> {}).history.guard;
-		assertFalse(ask(Action.NOTES, request -> {
+		assertTrue(ask(Action.NOTES, request -> {
 			request.guard = guard;
 			request.notes = "Better";
-		}).state.downloads.get(0).behind);
+		}).state.downloads.isEmpty());
 		Thread.sleep(5);
 		String revert = ask(Action.PREVIEW, request -> request.seq = 1).preview.guard;
 		Reply reverted = ask(Action.REVERT, request -> {

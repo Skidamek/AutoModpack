@@ -225,8 +225,6 @@ public final class ServerScreenJsons {
 		public String file;
 		public long bytes;
 		public long lastMillis;
-		/** When the player last asked for the pack's current version, or 0. */
-		public long checkedMillis;
 		/** Whether the player has not asked since the current version was published. */
 		public boolean behind;
 		/** The downloads in the range, oldest first. */

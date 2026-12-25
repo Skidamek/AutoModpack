@@ -194,12 +194,17 @@ public class DownloadClient implements PackTransport, HostTiles {
 	 * here on. Nothing else is judged; the caller owns the content verdict.
 	 */
 	public CompletableFuture<HeadSignatureFetch> fetchHeadSignature() {
-		return lanes.withSlot(0, WIRE_CHUNK_BYTES, DownloadClient::headSignature).thenApply(this::bindHeadSignature);
+		long started = System.nanoTime();
+		return lanes.withSlot(0, WIRE_CHUNK_BYTES, DownloadClient::headSignature).thenApply(fetch -> {
+			recordRoundTrip(started);
+			return bindHeadSignature(fetch);
+		});
 	}
 
 	/** Session-open head fetch: single request on a fresh lane before the client is handed out. */
 	private CompletableFuture<HeadSignatureFetch> fetchInitialHeadSignature(Deadline openDeadline) {
 		Deadline headDeadline = openDeadline.phase(NetworkTimings.HEAD_SIGNATURE_TIMEOUT);
+		long started = System.nanoTime();
 		return lanes.withSlot(0, WIRE_CHUNK_BYTES, connection -> {
 			try {
 				connection.setReadTimeoutMillis(headDeadline.remainingMillisClamped());
@@ -217,7 +222,10 @@ public class DownloadClient implements PackTransport, HostTiles {
 							// The lane may already be closed by the timeout abort.
 						}
 					});
-		}).thenApply(this::bindHeadSignature);
+		}).thenApply(fetch -> {
+			recordRoundTrip(started);
+			return bindHeadSignature(fetch);
+		});
 	}
 
 	private HeadSignatureFetch bindHeadSignature(HeadSignatureFetch fetch) {

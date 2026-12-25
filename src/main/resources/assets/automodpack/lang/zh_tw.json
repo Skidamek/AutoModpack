@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "啟動以來還沒有人下載過模組包。",
   "automodpack.server.downloading": "正在下載 · %s · %s",
   "automodpack.server.downloaded": "已下載 %s · %s",
-  "automodpack.server.checked": "上次檢查：%s",
   "automodpack.server.peak": "峰值 %s",
   "automodpack.server.lastHalfHour": "最近 30 分鐘",
   "automodpack.server.lastDay": "最近 24 小時",

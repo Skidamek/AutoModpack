@@ -24,18 +24,22 @@ class ActivityTrackerTest extends HttpContractFixtures {
 	}
 
 	@Test
-	void unchangedChecksCountButNeverRingAndUnauthorizedSpansStampTheTime() {
+	void routineChecksCountButNeverRingAndUnauthorizedSpansStampTheTime() {
 		ActivityTracker tracker = new ActivityTracker();
 		tracker.complete(span(tracker, "Steve", "head"), 304, 0);
+		for (String key : List.of("head.sig", "advertise", "advertise.sig")) {
+			tracker.complete(span(tracker, null, key), 200, 8_000);
+		}
 		ActivityTracker.Snapshot snapshot = tracker.snapshot(Map.of());
-		assertEquals(1, snapshot.totalRequests());
-		assertEquals(1, snapshot.unchangedChecks());
+		assertEquals(4, snapshot.totalRequests());
 		assertTrue(snapshot.recent().isEmpty());
 		tracker.complete(span(tracker, null, null), 401, 0);
 		snapshot = tracker.snapshot(Map.of());
 		assertEquals(1, snapshot.unauthorized());
 		assertTrue(snapshot.lastUnauthorizedMillis() > 0);
 		assertNull(snapshot.recent().get(0).actor());
+		tracker.complete(span(tracker, null, "head.sig"), 404, 0);
+		assertEquals(404, tracker.snapshot(Map.of()).recent().get(0).status(), "a failed signature is worth showing");
 	}
 
 	@Test

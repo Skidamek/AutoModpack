@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "لم ينزّل أحد الحزمة منذ بدء التشغيل.",
   "automodpack.server.downloading": "يجري التنزيل · %s · %s",
   "automodpack.server.downloaded": "نُزّل %s · %s",
-  "automodpack.server.checked": "آخر تحقق: %s",
   "automodpack.server.peak": "الذروة %s",
   "automodpack.server.lastHalfHour": "آخر 30 دقيقة",
   "automodpack.server.lastDay": "آخر 24 ساعة",

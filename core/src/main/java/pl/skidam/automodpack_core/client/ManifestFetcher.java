@@ -53,6 +53,7 @@ import pl.skidam.automodpack_core.protocol.PackUpdatingException;
 import pl.skidam.automodpack_core.protocol.SigningPinMismatchException;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.signing.HeadSignature;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationCatalog;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -204,11 +205,11 @@ public final class ManifestFetcher {
 	}
 
 	/**
-	 * One conditional fetch of the head document and its journal vouch. When the selected pack's head mirror parses and
-	 * names the active generation, its sha1 rides along as the validator; a match short-circuits the transfer or is
-	 * confirmed by the body hash. The journal mirror follows the same discipline against its own file hash. The
-	 * short-circuit covers the transfer only: every caller still verifies the local projection against the content, so
-	 * a corrupted or removed file is repaired even when the server head never moved.
+	 * One conditional fetch of the head document and its journal vouch. A mirror the verified signature already names is
+	 * not requested at all (see {@link Mirrors}); otherwise the mirror's sha1 rides along as the validator, and a match
+	 * short-circuits the transfer or is confirmed by the body hash. Either way only the transfer is saved: every caller
+	 * still verifies the local projection against the content, so a corrupted or removed file is repaired even when the
+	 * server head never moved.
 	 */
 	private static CompletableFuture<GenerationJsons.HeadDocumentFields> fetchModpackContentAsync(
 			ClientStorage storage,
@@ -266,6 +267,47 @@ public final class ManifestFetcher {
 			boolean firstAttempt,
 			boolean persistSigningPin) {}
 
+	/** A document the client already holds, in the shape of a 304: the mirror stands for it and is still hashed against the signature. */
+	private static final DocumentFetch HELD_LOCALLY = new DocumentFetch(null, true, null);
+
+	/**
+	 * What the selected pack's mirrors stand in for. The sha1s are request validators, null when a mirror cannot vouch.
+	 * A held document is exactly what the verified signature names, so asking for it could only return the same bytes.
+	 * The head counts as held only while it is also the installed generation: a newer head that was fetched but never
+	 * installed still needs downloads, so the server must accept the secret again before the client acts on it.
+	 */
+	private record Mirrors(String headSha1, String journalSha1, boolean headHeld, boolean journalHeld) {
+		static final Mirrors NONE = new Mirrors(null, null, false, false);
+
+		static Mirrors read(ClientStorage storage, String modpackId, SignedHead signed) {
+			try {
+				Path headFile = storage.historyHeadFile(modpackId);
+				Path journalFile = storage.historyJournalFile(modpackId);
+				GenerationJsons.HeadDocumentFields head = new PackMirror(storage).headDocument(modpackId);
+				boolean hasJournal = Files.exists(journalFile, LinkOption.NOFOLLOW_LINKS);
+				return new Mirrors(
+						head == null ? null : HashUtils.getHash(headFile),
+						hasJournal ? HashUtils.getHash(journalFile) : null,
+						signed != null && head != null && installed(storage, head)
+								&& sha256Hex(headFile).equals(signed.signature().headSha256()),
+						signed != null && hasJournal
+								&& sha256Hex(journalFile).equals(signed.signature().journalSha256()));
+			} catch (IOException | RuntimeException e) {
+				// A mirror that cannot be read costs only the optimization: the fetch proceeds unconditionally.
+				LOGGER.warn("Cannot use cached modpack data for {}; fetching from the server", modpackId, e);
+				return NONE;
+			}
+		}
+
+		/** The policy counts beside the content token, because a publish that only changes the policy keeps the token. */
+		private static boolean installed(ClientStorage storage, GenerationJsons.HeadDocumentFields head)
+				throws IOException {
+			ActivePointerView active = storage.activePointer();
+			return active != null && active.belongsTo(head.policy.modpackId)
+					&& active.contentToken().equals(head.contentToken) && active.manifestSha1().equals(head.policySha1);
+		}
+	}
+
 	private static CompletableFuture<DownloadClient.HeadSignatureFetch> fetchHeadSignature(DownloadClient transport) {
 		return transport.fetchHeadSignature().exceptionallyCompose(error -> {
 			if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
@@ -317,26 +359,11 @@ public final class ManifestFetcher {
 			SignedHead signed) {
 		final HostValidatorCache validators = HostValidatorCache.load(storage);
 		final InetSocketAddress endpoint = connectionInfo.endpoint;
-		final String headExpected;
-		final String journalExpected;
-		if (selectedModpackId != null && conditional) {
-			String head = null;
-			String journal = null;
-			try {
-				head = new PackMirror(storage).installedHeadSha1(selectedModpackId);
-				Path journalMirror = storage.historyJournalFile(selectedModpackId);
-				journal = Files.exists(journalMirror, LinkOption.NOFOLLOW_LINKS) ? HashUtils.getHash(journalMirror)
-						: null;
-			} catch (IOException | RuntimeException e) {
-				// A mirror that cannot be read costs only the optimization: the fetch proceeds unconditionally.
-				LOGGER.warn("Cannot use cached modpack data for {}; fetching from the server", selectedModpackId, e);
-			}
-			headExpected = head;
-			journalExpected = journal;
-		} else {
-			headExpected = null;
-			journalExpected = null;
-		}
+		final Mirrors mirrors = selectedModpackId != null && conditional
+				? Mirrors.read(storage, selectedModpackId, signed)
+				: Mirrors.NONE;
+		final String headExpected = mirrors.headSha1();
+		final String journalExpected = mirrors.journalSha1();
 		// The host's own cached etag rides behind the vouched sha1 (never alone - a 304 must always stand for "the
 		// vouched mirror is current"), so foreign hosts whose ETags are not our sha1 can answer 304 too.
 		DocumentConditional headConditional = headExpected == null ? null
@@ -350,9 +377,17 @@ public final class ManifestFetcher {
 		// the gate whose answer decides everything else, and on a close-framed host its body ends the lane only after
 		// both requests are in flight.
 		Path headTemp = newFetchTemp(storage.modpackContentTempFile());
-		CompletableFuture<DocumentFetch> headFetched = fetchHead(transport, headTemp, headConditional);
-		CompletableFuture<DocumentFetch> journalFetched = headExpected == null ? null
-				: fetchPipelinedJournal(transport, storage, journalConditional);
+		CompletableFuture<DocumentFetch> headFetched = mirrors.headHeld()
+				? CompletableFuture.completedFuture(HELD_LOCALLY)
+				: fetchHead(transport, headTemp, headConditional);
+		CompletableFuture<DocumentFetch> journalFetched;
+		if (mirrors.journalHeld()) {
+			journalFetched = CompletableFuture.completedFuture(HELD_LOCALLY);
+		} else if (headExpected == null) {
+			journalFetched = null;
+		} else {
+			journalFetched = fetchPipelinedJournal(transport, storage, journalConditional);
+		}
 		return headFetched
 				.thenComposeAsync(
 						fetch -> applyFetchedHead(
@@ -361,7 +396,10 @@ public final class ManifestFetcher {
 						DownloadClient.NET_EXECUTOR)
 				.whenComplete((ignored, error) -> deleteFetchTemp(headTemp))
 				.exceptionallyCompose(error -> {
-					if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
+					// A held head used no lane: what failed is the journal, which already had its own fresh-lane retry.
+					if (mirrors.headHeld() || !classify(error).retryableLaneLoss()) {
+						return CompletableFuture.failedFuture(error);
+					}
 					LOGGER.debug(
 							"The head fetch lost its lane; fetching head and journal sequentially on a fresh one",
 							error);
@@ -370,7 +408,9 @@ public final class ManifestFetcher {
 							.thenComposeAsync(
 									fetch -> applyFetchedHead(
 											storage, connectionInfo, transport, selectedModpackId, headExpected,
-											journalExpected, fetchJournal(transport, storage, journalConditional),
+											journalExpected,
+											mirrors.journalHeld() ? CompletableFuture.completedFuture(HELD_LOCALLY)
+													: fetchJournal(transport, storage, journalConditional),
 											fetch, validators, signed),
 									DownloadClient.NET_EXECUTOR)
 							.whenComplete((ignored, failure) -> deleteFetchTemp(retryTemp));

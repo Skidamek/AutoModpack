@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "시작한 이후 모드팩을 다운로드한 플레이어가 없습니다.",
   "automodpack.server.downloading": "다운로드 중 · %s · %s",
   "automodpack.server.downloaded": "다운로드함 %s · %s",
-  "automodpack.server.checked": "마지막 확인: %s",
   "automodpack.server.peak": "최고 %s",
   "automodpack.server.lastHalfHour": "최근 30분",
   "automodpack.server.lastDay": "최근 24시간",

@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "Nadie ha descargado el modpack desde el inicio.",
   "automodpack.server.downloading": "Descargando · %s · %s",
   "automodpack.server.downloaded": "Descargado: %s · %s",
-  "automodpack.server.checked": "Última comprobación: %s",
   "automodpack.server.peak": "Pico %s",
   "automodpack.server.lastHalfHour": "Últimos 30 min",
   "automodpack.server.lastDay": "Últimas 24 h",

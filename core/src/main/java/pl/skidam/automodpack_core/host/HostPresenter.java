@@ -262,7 +262,6 @@ final class HostPresenter {
 		}
 		summary += " · 401s: " + snapshot.unauthorized() + (snapshot.lastUnauthorizedMillis() == 0 ? ""
 				: " (last " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.lastUnauthorizedMillis())) + ")");
-		summary += " · unchanged checks: " + snapshot.unchangedChecks();
 		List<String> playerLines = new ArrayList<>();
 		for (ActivityTracker.PlayerStats player : players) {
 			playerLines.add(

@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "Nobody has plundered the pack since the start.",
   "automodpack.server.downloading": "Plunderin' · %s · %s",
   "automodpack.server.downloaded": "Plundered %s · %s",
-  "automodpack.server.checked": "Last lookout: %s",
   "automodpack.server.peak": "Peak %s",
   "automodpack.server.lastHalfHour": "Last 30 min",
   "automodpack.server.lastDay": "Last 24 h",

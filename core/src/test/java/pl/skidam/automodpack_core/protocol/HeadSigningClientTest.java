@@ -48,6 +48,7 @@ import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.Journal;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
@@ -61,6 +62,7 @@ import pl.skidam.automodpack_core.signing.HeadSignature;
 import pl.skidam.automodpack_core.signing.HybridPublicKey;
 import pl.skidam.automodpack_core.signing.HybridSigner;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Throwables;
@@ -229,6 +231,159 @@ class HeadSigningClientTest {
 		var persistent = fetch(storage(), info, null, false);
 		assertInstanceOf(PackUpdatingException.class, persistent.failure());
 		assertFalse(persistent.failure() instanceof CertificatePinMismatchException);
+	}
+
+	@Test
+	void anInstalledPackTheSignatureStillNamesIsCheckedWithTheSignatureAlone() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("held", "one");
+		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
+		ConnectionJsons.ConnectionInfo bound = pinned(peer, signer.fingerprint());
+		ConnectionJsons.ConnectionInfo boundBySignature = unpinned(peer, signer.fingerprint());
+		for (ConnectionJsons.ConnectionInfo info : List.of(bound, boundBySignature)) {
+			ClientStorage storage = installed(info, pack);
+			assertEquals(List.of("/head.sig"), requestsOf(() -> {
+				var held = fetch(storage, info, secret(peer), false);
+				assertTrue(held.successful(), () -> "the held check failed: " + held.failure());
+				assertEquals(pack.fields.contentToken, held.content().contentToken);
+				assertTrue(
+						((HostTiles) held.transport()).roundTripNanos() > 0,
+						"later downloads still know the round trip");
+				held.transport().close();
+			}));
+		}
+	}
+
+	@Test
+	void aHeldPackStillRatchetsItsServerFingerprint() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("held ratchet", "one");
+		serve(peer, pack, signed(signer, pack, peer.fingerprint()));
+		ClientStorage storage = installed(pinned(peer, null), pack);
+		assertNull(OriginTrustStore.signer(storage, ORIGIN), "a session-only pin saved nothing yet");
+		OriginTrustStore.save(
+				storage, ORIGIN,
+				new ConnectionJsons.CertificateTrustEntry(peer.fingerprint(), ConnectionJsons.Reason.TOFU.name()));
+
+		assertEquals(List.of("/head.sig"), requestsOf(() -> sync(storage, pinned(peer, null))));
+		assertEquals(signer.fingerprint(), OriginTrustStore.signer(storage, ORIGIN).fingerprint);
+	}
+
+	@Test
+	void onlyTheDocumentTheSignatureNoLongerNamesIsFetched() throws Exception {
+		peer = new TlsPeer();
+		Pack first = pack("partial", "one");
+		serve(peer, first, signed(signer, first, ""));
+		ConnectionJsons.ConnectionInfo info = pinned(peer, signer.fingerprint());
+		ClientStorage storage = installed(info, first);
+
+		Pack second = pack("partial", "two");
+		Pack journalMoved = new Pack(first.fields, first.head, second.journal);
+		serve(peer, journalMoved, signed(signer, journalMoved, ""));
+		assertEquals(List.of("/head.sig", "/journal"), requestsOf(() -> sync(storage, info)));
+		assertArrayEquals(second.journal, Files.readAllBytes(storage.historyJournalFile(MODPACK_ID)));
+
+		serve(peer, second, signed(signer, second, ""));
+		assertEquals(List.of("/head.sig", "/head"), requestsOf(() -> sync(storage, info)));
+		assertArrayEquals(second.head, Files.readAllBytes(storage.historyHeadFile(MODPACK_ID)));
+	}
+
+	@Test
+	void aFetchedHeadThatWasNeverInstalledStillNeedsAnAcceptedSecret() throws Exception {
+		Pack installed = pack("installed", "one");
+		Pack newContent = pack("installed", "two");
+		Pack newPolicy = pack("renamed", "one");
+		assertEquals(installed.fields.contentToken, newPolicy.fields.contentToken);
+		assertNotEquals(installed.fields.policySha1, newPolicy.fields.policySha1);
+		for (Pack waiting : List.of(newContent, newPolicy)) {
+			try (TlsPeer host = new TlsPeer()) {
+				serve(host, installed, signed(signer, installed, ""));
+				ConnectionJsons.ConnectionInfo info = pinned(host, signer.fingerprint());
+				ClientStorage storage = installed(info, installed);
+				serve(host, waiting, signed(signer, waiting, ""));
+				sync(storage, info);
+				assertArrayEquals(waiting.head, Files.readAllBytes(storage.historyHeadFile(MODPACK_ID)));
+
+				host.requireAuth = true;
+				host.bearerSecret = "another secret";
+				var refused = fetch(storage, info, new Secrets.Secret("revoked", 0L), false);
+				var unauthorized = assertInstanceOf(HttpStatusException.class, refused.failure());
+				assertEquals(HttpStatusException.Verdict.UNAUTHORIZED, unauthorized.verdict());
+			}
+		}
+	}
+
+	@Test
+	void damagedMirrorsAreFetchedAgain() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("damaged", "one");
+		serve(peer, pack, signed(signer, pack, ""));
+		ConnectionJsons.ConnectionInfo info = pinned(peer, signer.fingerprint());
+		ClientStorage storage = installed(info, pack);
+		Path head = storage.historyHeadFile(MODPACK_ID);
+		Path journal = storage.historyJournalFile(MODPACK_ID);
+
+		for (byte[] damage : List.of(
+				"not json".getBytes(StandardCharsets.UTF_8),
+				(new String(pack.head, StandardCharsets.UTF_8) + "\n").getBytes(StandardCharsets.UTF_8))) {
+			Files.write(head, damage);
+			assertEquals(List.of("/head.sig", "/head"), requestsOf(() -> sync(storage, info)));
+			assertArrayEquals(pack.head, Files.readAllBytes(head));
+		}
+		Files.writeString(journal, "not a journal");
+		assertEquals(List.of("/head.sig", "/journal"), requestsOf(() -> sync(storage, info)));
+		assertArrayEquals(pack.journal, Files.readAllBytes(journal));
+		Files.delete(head);
+		Files.delete(journal);
+		assertEquals(List.of("/head.sig", "/head", "/journal"), requestsOf(() -> sync(storage, info)));
+	}
+
+	@Test
+	void heldMirrorsNeverExcuseAMissingOrForeignSignature() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("held identity", "one");
+		serve(peer, pack, signed(signer, pack, ""));
+		ConnectionJsons.ConnectionInfo info = pinned(peer, signer.fingerprint());
+		ClientStorage storage = installed(info, pack);
+
+		peer.store.put("head.sig", signed(foreignSigner, pack, ""));
+		assertEquals(
+				List.of("/head.sig"),
+				requestsOf(
+						() -> assertInstanceOf(
+								SigningPinMismatchException.class,
+								fetch(storage, info, secret(peer), false).failure())));
+		peer.store.remove("head.sig");
+		assertEquals(
+				List.of("/head.sig"),
+				requestsOf(
+						() -> assertInstanceOf(
+								SigningPinMismatchException.class,
+								fetch(storage, info, secret(peer), false).failure())));
+	}
+
+	/** A client that synced and installed the served {@code pack}. */
+	private ClientStorage installed(ConnectionJsons.ConnectionInfo info, Pack pack) throws Exception {
+		ClientStorage storage = storage();
+		sync(storage, info);
+		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(pack.fields), null));
+		return storage;
+	}
+
+	private static void sync(ClientStorage storage, ConnectionJsons.ConnectionInfo info) throws Exception {
+		var result = fetch(storage, info, null, false);
+		assertTrue(result.successful(), () -> "the sync failed: " + result.failure());
+		result.transport().close();
+	}
+
+	private interface Step {
+		void run() throws Exception;
+	}
+
+	private List<String> requestsOf(Step step) throws Exception {
+		int before = peer.requests.size();
+		step.run();
+		return List.copyOf(peer.requests.subList(before, peer.requests.size()));
 	}
 
 	@Test

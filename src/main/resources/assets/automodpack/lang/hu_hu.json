@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "Az indulás óta senki sem töltötte le a modpacket.",
   "automodpack.server.downloading": "Letöltés · %s · %s",
   "automodpack.server.downloaded": "Letöltve: %s · %s",
-  "automodpack.server.checked": "Utolsó ellenőrzés: %s",
   "automodpack.server.peak": "Csúcs %s",
   "automodpack.server.lastHalfHour": "Utolsó 30 perc",
   "automodpack.server.lastDay": "Utolsó 24 óra",

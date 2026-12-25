@@ -506,7 +506,6 @@
   "automodpack.server.noDownloads": "Nobody has downloaded the pack since the start.",
   "automodpack.server.downloading": "Downloading · %s · %s",
   "automodpack.server.downloaded": "Downloaded %s · %s",
-  "automodpack.server.checked": "Last checked: %s",
   "automodpack.server.peak": "Peak %s",
   "automodpack.server.lastHalfHour": "Last 30 min",
   "automodpack.server.lastDay": "Last 24 h",

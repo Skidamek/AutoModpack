@@ -567,7 +567,6 @@
   "automodpack.server.noDownloads": "Od uruchomienia nikt nie pobrał paczki.",
   "automodpack.server.downloading": "Pobiera · %s · %s",
   "automodpack.server.downloaded": "Pobrano %s · %s",
-  "automodpack.server.checked": "Ostatnio sprawdzono: %s",
   "automodpack.server.peak": "Szczyt %s",
   "automodpack.server.lastHalfHour": "Ostatnie 30 min",
   "automodpack.server.lastDay": "Ostatnie 24 h",

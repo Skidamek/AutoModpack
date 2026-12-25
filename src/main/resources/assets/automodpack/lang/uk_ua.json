@@ -567,7 +567,6 @@
   "automodpack.server.noDownloads": "Від запуску ніхто не завантажував модпак.",
   "automodpack.server.downloading": "Завантажує · %s · %s",
   "automodpack.server.downloaded": "Завантажено %s · %s",
-  "automodpack.server.checked": "Остання перевірка: %s",
   "automodpack.server.peak": "Пік %s",
   "automodpack.server.lastHalfHour": "За 30 хв",
   "automodpack.server.lastDay": "За 24 год",

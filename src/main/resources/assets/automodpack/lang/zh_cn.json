@@ -503,7 +503,6 @@
   "automodpack.server.noDownloads": "启动以来还没有人下载过整合包。",
   "automodpack.server.downloading": "正在下载 · %s · %s",
   "automodpack.server.downloaded": "已下载 %s · %s",
-  "automodpack.server.checked": "上次检查：%s",
   "automodpack.server.peak": "峰值 %s",
   "automodpack.server.lastHalfHour": "最近 30 分钟",
   "automodpack.server.lastDay": "最近 24 小时",
