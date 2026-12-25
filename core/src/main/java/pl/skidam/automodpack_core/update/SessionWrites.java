@@ -11,6 +11,7 @@ import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -47,13 +48,7 @@ public record SessionWrites(
 	 * editable version there), {@code written}, the bytes the commit left, an absent state for a removal, and whether a
 	 * pack had settings {@code merged} into the file since launch, even when none has now.
 	 */
-	public record Entry(
-			String path,
-			String pack,
-			String baseSha1,
-			long baseSize,
-			UpdatePlan.FileState written,
-			boolean merged) {
+	public record Entry(String path, String pack, String baseSha1, long baseSize, FileState written, boolean merged) {
 		public Entry {
 			path = LogicalPath.requireCanonical(path);
 			pack = pack == null || pack.isEmpty() ? "" : ModpackId.requireValid(pack);
@@ -66,7 +61,7 @@ public record SessionWrites(
 				if (!HashUtils.isSha1(written.sha1()) || written.size() < 0) {
 					throw new IllegalArgumentException("Session write content is invalid: " + path);
 				}
-				written = new UpdatePlan.FileState(HashUtils.normalizeSha1(written.sha1()), written.size(), true);
+				written = new FileState(HashUtils.normalizeSha1(written.sha1()), written.size(), true);
 			} else {
 				written = ClientOverlaySnapshot.REMOVED;
 			}
@@ -78,7 +73,7 @@ public record SessionWrites(
 		}
 
 		/** Whether {@code observed} still holds exactly what the commit wrote. */
-		public boolean holds(UpdatePlan.FileState observed) {
+		public boolean holds(FileState observed) {
 			if (!written.regularFile()) return observed == null || !observed.regularFile();
 			return observed != null && observed.regularFile() && observed.size() == written.size()
 					&& written.sha1().equalsIgnoreCase(observed.sha1());
@@ -156,10 +151,10 @@ public record SessionWrites(
 	 * the new bytes, since the running game still holds what it loaded at launch. {@code mergedKeys} are the folded paths
 	 * a pack merges settings into, or stopped to.
 	 */
-	public SessionWrites plus(Map<String, UpdatePlan.FileState> writes, Set<String> mergedKeys) {
+	public SessionWrites plus(Map<String, FileState> writes, Set<String> mergedKeys) {
 		if (!started) throw new IllegalStateException("Session writes need the launched versions first");
 		Map<String, Entry> written = new TreeMap<>(entries);
-		for (Map.Entry<String, UpdatePlan.FileState> write : writes.entrySet()) {
+		for (Map.Entry<String, FileState> write : writes.entrySet()) {
 			String path = LogicalPath.requireCanonical(write.getKey());
 			String key = PathFold.key(path);
 			Base base = launched.get(key);

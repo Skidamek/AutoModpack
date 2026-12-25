@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.update;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -9,36 +10,30 @@ import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
-import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Mutable transaction view handed to {@link ClientStateFiles#mutate}. */
 public final class MutableClientState {
-	public Map<String, SelectionIntent> selections = new TreeMap<>();
-	public Set<String> relayedPacks = new TreeSet<>();
-	public String pendingInstall = "";
-	public Map<String, List<ClientOverlaySnapshot.Row>> overlays = new TreeMap<>();
-	public Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
-	public Active active = null;
-	public PackVisit visit = null;
+	public final Map<String, SelectionIntent> selections;
+	public final Set<String> relayedPacks;
+	public String pendingInstall;
+	public final Map<String, List<ClientOverlaySnapshot.Row>> overlays = new TreeMap<>();
+	public final Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
+	public ActivePointerView active;
+	public PackVisit visit;
 
-	/** Active pointer and its manifest and ownership ledger. */
-	public static final class Active {
-		public String modpackId;
-		public String contentToken;
-		public String status = "ACTIVE";
-		public String manifestSha1 = "";
-		public String createdAt = "";
-		public SelectionIntent selection = null;
-		public String bundleSha1 = "";
-		public long bundleSize = -1;
-		public boolean detached = false;
-		GroupManifest manifest = null;
-		OwnershipLedger ownershipLedger = null;
+	MutableClientState(StateSnapshot snapshot) {
+		selections = new TreeMap<>(snapshot.selections());
+		relayedPacks = new TreeSet<>(snapshot.relayedPacks());
+		pendingInstall = snapshot.pendingInstall();
+		snapshot.overlays().forEach((id, rows) -> overlays.put(id, new ArrayList<>(rows)));
+		snapshot.merges().forEach((id, receipts) -> merges.put(id, new TreeMap<>(receipts)));
+		active = snapshot.active();
+		visit = snapshot.visit();
+	}
 
-		Active() {}
+	StateSnapshot freeze() {
+		return new StateSnapshot(active, selections, relayedPacks, pendingInstall, overlays, merges, visit);
 	}
 
 	/** Records what a resolution left merged in every file it touched; either side may be null. */
@@ -66,67 +61,21 @@ public final class MutableClientState {
 		}
 	}
 
-	public ActivePointerView activePointer() {
-		if (active == null) return null;
-		return new ActivePointerView(
-				active.modpackId, active.contentToken, active.status, active.manifestSha1, active.createdAt,
-				active.selection, active.bundleSha1, active.bundleSize, active.detached);
-	}
-
 	/** Publishes a committed generation with its manifest and ownership ledger. */
 	public void writeActive(ActivePointer pointer) {
 		Objects.requireNonNull(pointer, "active pointer");
 		PackDocument document = pointer.document();
 		String modpackId = document.manifest().modpackId();
-		boolean wasDetached = active != null && modpackId.equals(active.modpackId) && active.detached;
-		Active next = new Active();
-		next.modpackId = modpackId;
-		next.contentToken = document.contentToken();
-		next.status = "ACTIVE";
-		next.manifestSha1 = document.policySha1();
-		next.createdAt = document.createdAt().toString();
-		next.selection = pointer.applied();
-		if (pointer.bundle() != null) {
-			next.bundleSha1 = pointer.bundle().sha1();
-			next.bundleSize = pointer.bundle().size();
-		}
-		next.detached = switch (pointer.detachment()) {
-			case KEEP -> wasDetached;
-			case DETACHED -> true;
-			case ATTACHED -> false;
-		};
-		next.manifest = document.manifest();
-		next.ownershipLedger = document.ownershipLedger();
-		active = next;
+		boolean wasDetached = active != null && active.belongsTo(modpackId) && active.detached();
+		active = new ActivePointerView(
+				modpackId, document.contentToken(), document.policySha1(), document.createdAt().toString(),
+				pointer.applied(), pointer.bundle() == null ? "" : pointer.bundle().sha1(),
+				pointer.bundle() == null ? -1 : pointer.bundle().size(), switch (pointer.detachment()) {
+					case KEEP -> wasDetached;
+					case DETACHED -> true;
+					case ATTACHED -> false;
+				}, document.manifest(), document.ownershipLedger());
 		if (visit != null && !visit.modpackId().equals(modpackId)) visit = null;
-	}
-
-	/** Sets one active pointer whose manifest and ledger already came from a legacy document. */
-	void writeLegacyActive(
-			String modpackId,
-			String contentToken,
-			String status,
-			String manifestSha1,
-			String createdAt,
-			SelectionIntent selection,
-			String bundleSha1,
-			long bundleSize,
-			boolean detached,
-			GroupManifest manifest,
-			OwnershipLedger ownershipLedger) {
-		Active next = new Active();
-		next.modpackId = modpackId;
-		next.contentToken = contentToken;
-		next.status = status;
-		next.manifestSha1 = manifestSha1;
-		next.createdAt = createdAt;
-		next.selection = selection;
-		next.bundleSha1 = bundleSha1;
-		next.bundleSize = bundleSize;
-		next.detached = detached;
-		next.manifest = manifest;
-		next.ownershipLedger = ownershipLedger;
-		active = next;
 	}
 
 	public void clearActive() {
@@ -134,20 +83,8 @@ public final class MutableClientState {
 		visit = null;
 	}
 
-	public void attachBundle(String modpackId, String contentToken, String bundleSha1, long bundleSize) {
-		if (active == null || !Objects.equals(active.modpackId, modpackId)
-				|| !Objects.equals(active.contentToken, contentToken)) {
-			return;
-		}
-		String hash = HashUtils.normalizeSha1(bundleSha1);
-		if (bundleSize < 0) throw new IllegalArgumentException("Generated bundle size is invalid");
-		if (!active.bundleSha1.isEmpty() && !active.bundleSha1.equalsIgnoreCase(hash)) return;
-		active.bundleSha1 = hash;
-		active.bundleSize = bundleSize;
-	}
-
 	public void setDetached(String modpackId, boolean detached) {
-		if (active == null || !Objects.equals(active.modpackId, modpackId) || active.detached == detached) return;
-		active.detached = detached;
+		if (active == null || !active.belongsTo(modpackId) || active.detached() == detached) return;
+		active = active.withDetached(detached);
 	}
 }

@@ -24,7 +24,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
@@ -32,7 +31,6 @@ import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
-import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ExistingMods;
@@ -558,8 +556,7 @@ class InGameEditableWritesTest {
 
 		// A later reconcile while the game's bytes are still on disk must not mislabel them as an edit of a2.
 		SelectedModpackTarget third = client.next(second, files(E, "a3", G, "g2"), E);
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.plan(client.storage, third, new ClientConfigJsons.ClientConfigFieldsV3());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(client.storage, third);
 		ClientGenerationReconcile.reconcile(client.storage, observed);
 		assertNull(OverlayRows.row(client.storage, PACK, E, sha1("a2"), 2));
 		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());

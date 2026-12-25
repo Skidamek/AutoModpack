@@ -36,6 +36,7 @@ import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.StorageLeftovers;
+import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -86,20 +87,20 @@ public final class ClientStorage {
 		this.selectionStore = new ClientSelectionStore(new ClientSelectionStore.Backing() {
 			@Override
 			public Optional<SelectionIntent> get(String modpackId) throws IOException {
-				return stateFiles.selection(modpackId);
+				return Optional.ofNullable(stateSnapshot().selections().get(ModpackId.requireValid(modpackId)));
 			}
 
 			@Override
 			public void put(String modpackId, SelectionIntent target) throws IOException {
-				stateFiles.putSelection(modpackId, target);
+				ModpackId.requireValid(modpackId);
+				stateFiles.mutate(state -> state.selections.put(modpackId, Objects.requireNonNull(target)));
 			}
 
 			@Override
 			public void remove(String modpackId) throws IOException {
-				stateFiles.removeSelection(modpackId);
+				if (get(modpackId).isPresent()) stateFiles.mutate(state -> state.selections.remove(modpackId));
 			}
 		});
-		validateLayout();
 	}
 
 	public static synchronized ClientStorage open(Path gameDirectory) {
@@ -139,7 +140,7 @@ public final class ClientStorage {
 	}
 
 	public Path gamePath(String logicalPath) {
-		return resolveLogical(gameDirectory, logicalPath);
+		return LogicalPath.resolve(gameDirectory, logicalPath);
 	}
 
 	public Path automodpackDirectory() {
@@ -172,7 +173,7 @@ public final class ClientStorage {
 	}
 
 	public Path activePath(String logicalPath) {
-		return resolveLogical(activeDirectory, logicalPath);
+		return LogicalPath.resolve(activeDirectory, logicalPath);
 	}
 
 	/** The one physical root directory of an update-plan root. */
@@ -254,6 +255,13 @@ public final class ClientStorage {
 	 * Runs one update, offline repair, or timeline restore under the single-flight apply lock. The global lock order is
 	 * apply, then mutation, then AppendLog, then object owners, so taking apply while holding only the mutation lock throws.
 	 */
+	public void apply(ClientStorageMutation.Action action) throws IOException {
+		apply(() -> {
+			action.run();
+			return null;
+		});
+	}
+
 	public <T> T apply(ClientStorageMutation.Operation<T> operation) throws IOException {
 		Path applyLock = applyLockFile();
 		if (!ClientStorageMutation.holdsLock(applyLock) && ClientStorageMutation.holdsMutationLock(this)) {
@@ -287,23 +295,19 @@ public final class ClientStorage {
 
 	public String pendingInstallId() {
 		try {
-			String id = stateFiles.pendingInstall();
-			return id == null ? "" : id;
+			return stateSnapshot().pendingInstall();
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot read client pending install state", e);
 		}
 	}
 
 	public void writePendingInstall(String modpackId) throws IOException {
-		if (modpackId == null || modpackId.isBlank()) {
-			clearPendingInstall();
-			return;
-		}
-		stateFiles.writePendingInstall(modpackId);
+		String id = modpackId == null || modpackId.isBlank() ? "" : modpackId;
+		if (!id.equals(stateSnapshot().pendingInstall())) stateFiles.mutate(state -> state.pendingInstall = id);
 	}
 
 	public void clearPendingInstall() throws IOException {
-		stateFiles.clearPendingInstall();
+		writePendingInstall("");
 	}
 
 	public Path fileCacheFile() {
@@ -421,12 +425,12 @@ public final class ClientStorage {
 
 	/** The pack's overlay rows, each answer pointing into CAS; empty when none was persisted. */
 	public List<ClientOverlaySnapshot.Row> readOverlayRows(String modpackId) throws IOException {
-		return stateFiles.overlayRows(modpackId);
+		return stateSnapshot().overlays().getOrDefault(ModpackId.requireValid(modpackId), List.of());
 	}
 
 	/** What each pack merged into the player's config files, keyed by pack and logical path. */
 	public Map<String, Map<String, MergeReceipt>> mergeReceipts() throws IOException {
-		return stateFiles.mergeReceipts();
+		return stateSnapshot().merges();
 	}
 
 	/**
@@ -447,10 +451,9 @@ public final class ClientStorage {
 			for (ClientOverlaySnapshot.Key key : removals) rows.remove(key);
 			for (ClientOverlaySnapshot.Row row : puts) rows.put(row.key(), row);
 			// An unchanged answer set pays no durable write: reconcile runs before every plan.
-			if (rows.equals(before)) return null;
+			if (rows.equals(before)) return;
 			if (rows.isEmpty()) state.overlays.remove(pack);
 			else state.overlays.put(pack, new ArrayList<>(rows.values()));
-			return null;
 		});
 	}
 
@@ -463,21 +466,19 @@ public final class ClientStorage {
 	public void writeSessionWrites(SessionWrites session) throws IOException {
 		ClientStorageMutation.run(this, () -> {
 			if (!session.equals(stateFiles.readSessionWrites())) stateFiles.writeSessionWrites(session);
-			return null;
 		});
 	}
 
 	/** Forgets the player's edits to one pack's files and what they turned down in its merged ones. */
 	public void forgetPlayerEdits(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (!stateFiles.overlayPackIds().contains(normalizedModpackId)
+		if (!stateSnapshot().overlays().containsKey(normalizedModpackId)
 				&& !mergeReceipts().containsKey(normalizedModpackId)) {
 			return;
 		}
 		stateFiles.mutate(state -> {
 			state.overlays.remove(normalizedModpackId);
 			state.merges.remove(normalizedModpackId);
-			return null;
 		});
 	}
 
@@ -513,7 +514,6 @@ public final class ClientStorage {
 			new ClientGenerationCatalog(this).initializeExisting();
 			// A dropped instance takes its in-memory copies with it; the reopened one starts from what the files say.
 			clientConfig.adoptFromDisk();
-			return null;
 		});
 		// Republished on every open, not only when missing: another instance sharing this data root collects against
 		// it, and a receipt left by an older build or an interrupted path may name too little. Receipt: 94ms for a
@@ -545,7 +545,7 @@ public final class ClientStorage {
 
 			@Override
 			public GroupManifest latest(String modpackId) throws IOException {
-				ActiveState active = activeState();
+				ActivePointerView active = activePointer();
 				if (!Files.exists(historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS) && active != null
 						&& modpackId.equals(active.modpackId()) && active.manifest() != null) {
 					return active.manifest();
@@ -560,56 +560,58 @@ public final class ClientStorage {
 	}
 
 	public ActivePointerView activePointer() throws IOException {
-		return stateFiles.activePointer();
+		return stateFiles.snapshot().active();
 	}
 
 	/** The note of the active pack's visit, or null when the active pack is no visit. */
 	public PackVisit openVisit() throws IOException {
-		return stateFiles.openVisit();
+		return stateSnapshot().openVisit();
 	}
 
 	/** Notes the visit the next commit starts; false when {@code modpackId} is where the open visit returns to anyway. */
 	public boolean noteVisit(String modpackId) throws IOException {
-		return stateFiles.noteVisit(modpackId);
+		PackVisit open = openVisit();
+		if (open != null && open.previousModpackId().equals(modpackId)) return false;
+		// A visit that is still open passes on what it would have returned to.
+		PackVisit next = open == null ? PackVisit.from(activePointer(), modpackId)
+				: new PackVisit(
+						modpackId, open.previousModpackId(), open.previousContentToken(), open.previousDetached());
+		stateFiles.mutate(state -> state.visit = next);
+		return true;
 	}
 
 	/** Forgets the visit note, so the active pack stays however the player leaves its server. */
 	public void forgetVisit() throws IOException {
-		stateFiles.forgetVisit();
+		if (stateSnapshot().visit() != null) stateFiles.mutate(state -> state.visit = null);
 	}
 
-	public ActiveState activeState() throws IOException {
-		return stateFiles.activeState();
-	}
-
-	public long stateRevision() throws IOException {
-		return stateFiles.revision();
-	}
-
-	/** Compatibility copy of the active state as a mutable DTO; internal reads use {@link #activeState()} or {@link #activePointer()}. */
+	/** The active state as a fresh mutable DTO copy; internal reads use {@link #activePointer()}. */
 	public ClientStorageJsons.ClientGenerationStateFields readActiveState() throws IOException {
-		return stateFiles.readActive();
+		ActivePointerView active = activePointer();
+		return active == null ? null : active.toFields();
 	}
 
 	public void writeActiveState(ActivePointer pointer) throws IOException {
-		stateFiles.writeActive(pointer);
+		stateFiles.mutate(state -> state.writeActive(pointer));
 	}
 
 	/** One atomic state commit for an update: the active pointer and cleared pending install land together. */
 	public void writeActiveStateClearingPending(ActivePointer pointer) throws IOException {
-		stateFiles.writeActiveAndClearPending(pointer);
+		stateFiles.mutate(state -> {
+			state.pendingInstall = "";
+			state.writeActive(pointer);
+		});
 	}
 
 	/** The generated bundle the active pointer runs, or null when it runs none. */
-	public UpdatePlan.NestedCopy activeBundle() throws IOException {
+	public NestedCopy activeBundle() throws IOException {
 		ActivePointerView active = activePointer();
 		if (active == null || !HashUtils.isSha1(active.bundleSha1())) return null;
-		return new UpdatePlan.NestedCopy(
-				ModpackPathPolicy.generatedBundlePath(), active.bundleSha1(), active.bundleSize());
+		return new NestedCopy(ModpackPathPolicy.generatedBundlePath(), active.bundleSha1(), active.bundleSize());
 	}
 
 	public void clearActiveState() throws IOException {
-		stateFiles.clearActive();
+		stateFiles.mutate(MutableClientState::clearActive);
 	}
 
 	/**
@@ -623,45 +625,27 @@ public final class ClientStorage {
 
 	/** One atomic state commit for a removal or deactivation: the active pointer and pending install clear together. */
 	public void clearActiveStateClearingPending() throws IOException {
-		stateFiles.clearActiveAndPending();
+		stateFiles.mutate(state -> {
+			state.pendingInstall = "";
+			state.clearActive();
+		});
 	}
 
 	public boolean isDetached(String modpackId) throws IOException {
-		return stateFiles.isDetached(modpackId);
+		ActivePointerView active = activePointer();
+		return active != null && active.belongsTo(ModpackId.requireValid(modpackId)) && active.detached();
 	}
 
 	public void setDetached(String modpackId, boolean detached) throws IOException {
-		stateFiles.setDetached(modpackId, detached);
-	}
-
-	private void validateLayout() {
-		validateWithin(gameDirectory, automodpackDirectory());
-		validateWithin(
-				automodpackDirectory(), clientDirectory, clientConfigFile(), bootstrapFile(),
-				gameDirectory.resolve(RECOVERED_DIR));
-		validateWithin(
-				clientDirectory, activeDirectory, legacyIncomingDirectory(), legacyBackupDirectory(),
-				historyDirectory(), generationsDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(),
-				stateFile(), runtimeFile(), transactionFile(), mutationLockFile(), applyLockFile());
-		validateWithin(
-				dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(),
-				stagingDirectory(), modpackContentTempFile(), journalTempFile(), knownHostsFile(), knownHostsLockFile(),
-				knownSignersFile(), knownSignersLockFile());
-	}
-
-	private static void validateWithin(Path parent, Path... children) {
-		for (Path child : children) {
-			if (!child.startsWith(parent)) {
-				throw new IllegalArgumentException("Client storage path escaped " + parent + ": " + child);
-			}
+		ActivePointerView active = activePointer();
+		if (active == null || !active.belongsTo(ModpackId.requireValid(modpackId)) || active.detached() == detached) {
+			return;
 		}
+		stateFiles.mutate(state -> state.setDetached(modpackId, detached));
 	}
 
 	static Path requireDirectoryPath(Path path, String description) {
 		return Objects.requireNonNull(path, description).toAbsolutePath().normalize();
 	}
 
-	private static Path resolveLogical(Path root, String logicalPath) {
-		return LogicalPath.resolve(root, logicalPath);
-	}
 }

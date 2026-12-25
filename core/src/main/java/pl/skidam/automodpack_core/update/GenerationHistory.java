@@ -16,13 +16,12 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
-import pl.skidam.automodpack_core.storage.LogicalPath;
 
 /**
  * One lazy pass over a pack's journal mirror backed by the local generation catalog: each generation's exact document
@@ -43,46 +42,24 @@ public final class GenerationHistory {
 	private final ClientStorage storage;
 	private final String modpackId;
 	private final PackMirror mirror;
-	private final ClientGenerationCatalog catalog;
-	private List<JournalEntry> entries;
-	private ActiveState activeState;
-	private boolean activeStateLoaded;
-	private SelectionIntent desiredSelection;
-	private boolean desiredSelectionLoaded;
-	private ObjectAvailability availability;
+	/** Whether one item's bytes were found, across every generation asked about. */
+	private final Map<String, Boolean> available = new HashMap<>();
 
 	private GenerationHistory(ClientStorage storage, String modpackId) {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.modpackId = ModpackId.requireValid(modpackId);
-		this.mirror = new PackMirror(this.storage);
-		this.catalog = new ClientGenerationCatalog(this.storage);
+		this.mirror = new PackMirror(storage);
 	}
 
 	public static GenerationHistory load(ClientStorage storage, String modpackId) throws IOException {
 		return new GenerationHistory(storage, modpackId);
 	}
 
-	static GenerationHistory load(ClientStorage storage, String modpackId, ActiveState activeState) throws IOException {
-		GenerationHistory history = new GenerationHistory(storage, modpackId);
-		history.activeState = activeState;
-		history.activeStateLoaded = true;
-		return history;
-	}
-
-	static GenerationHistory load(
-			ClientStorage storage,
-			String modpackId,
-			ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
-		return load(
-				storage, modpackId, activeState == null ? null : ClientStateFiles.activeStateFromLegacy(activeState));
-	}
-
 	public HistoryView view(String activeModpackId, String activeContentToken) throws IOException {
-		List<JournalEntry> journal = entries();
-		boolean activePack = activeModpackId != null && activeModpackId.equals(modpackId);
+		List<JournalEntry> journal = mirror.journalEntries(modpackId);
 		long currentSeq = -1;
 		Set<Long> restorable = new TreeSet<>();
-		if (activePack) {
+		if (modpackId.equals(activeModpackId)) {
 			for (JournalEntry entry : journal) {
 				if (entry.contentToken().equals(activeContentToken)) {
 					currentSeq = entry.seq();
@@ -99,131 +76,57 @@ public final class GenerationHistory {
 	 * as not retained instead of guessing through a lossy ledger replay or a missing CAS policy document.
 	 */
 	public PackDocument document(JournalEntry entry) throws IOException {
-		Objects.requireNonNull(entry, "entry");
-		ClientGenerationCatalog.GenerationLookup lookup = catalog
-				.lookupPolicy(modpackId, entry.contentToken(), entry.policySha1());
-		if (lookup.status() == ClientGenerationCatalog.LookupStatus.UNREADABLE) throw lookup.failure();
-		if (lookup.status() == ClientGenerationCatalog.LookupStatus.NOT_RETAINED) {
-			throw new MissingGenerationContentException(
-					"Generation " + entry.contentToken() + " of " + modpackId + " is not retained on this computer");
-		}
-		try {
-			return lookup.generation()
-					.document(mirror.advertisedTrack(modpackId, entry.contentToken(), entry.policySha1()));
-		} catch (IOException e) {
-			throw e;
-		} catch (RuntimeException e) {
-			throw new IOException(
-					"Client generation could not be read from the client generation catalog: " + entry.contentToken(),
-					e);
-		}
+		return new ClientGenerationCatalog(storage).lookupPolicy(modpackId, entry.contentToken(), entry.policySha1())
+				.require(modpackId, entry.contentToken())
+				.document(mirror.advertisedTrack(modpackId, entry.contentToken(), entry.policySha1()));
 	}
 
-	SelectedModpackTarget rollbackTarget(JournalEntry entry) throws IOException {
-		SelectionIntent desired = desiredSelection();
-		SelectionIntent selection = desired == null ? SelectionIntent.DEFAULTS : desired;
-		return SelectedModpackTarget
-				.prepare(document(entry), appliedSelection(), selection, ClientPlatform.effective(selection));
+	/**
+	 * What restoring one older generation applies: that generation under the selection the player keeps for the pack,
+	 * so groups the player never picked are neither restored nor needed on this computer.
+	 */
+	public SelectedModpackTarget rollbackTarget(JournalEntry entry) throws IOException {
+		SelectionIntent selection = storage.selections().get(modpackId).orElse(SelectionIntent.DEFAULTS);
+		return SelectedModpackTarget.prepare(
+				document(entry), new ClientGenerationStore(storage).appliedSelection(modpackId).orElse(null), selection,
+				ClientPlatform.effective(selection));
 	}
 
-	boolean rollbackKept(JournalEntry entry) throws IOException {
+	/**
+	 * Whether restoring one older generation would find every file it needs on this computer; the pack history offer
+	 * asks this and the rollback plan refuses exactly when it is false. A policy this client never fetched, or a kept
+	 * selection that cannot resolve against that generation, cannot be restored either.
+	 */
+	public boolean rollbackKept(JournalEntry entry) throws IOException {
 		SelectedModpackTarget target;
 		try {
 			target = rollbackTarget(entry);
 		} catch (MissingGenerationContentException | SelectionResolutionException notRestorable) {
 			return false;
 		}
-		return availability().kept(target);
-	}
-
-	private List<JournalEntry> entries() throws IOException {
-		if (entries == null) entries = mirror.journalEntries(modpackId);
-		return entries;
-	}
-
-	private ActiveState activeState() throws IOException {
-		if (!activeStateLoaded) {
-			activeState = storage.activeState();
-			activeStateLoaded = true;
-		}
-		return activeState;
-	}
-
-	private SelectionIntent appliedSelection() throws IOException {
-		ActiveState state = activeState();
-		if (state == null || state.modpackId() == null || !modpackId.equals(state.modpackId())) return null;
-		if (state.selection() == null) return storage.selections().get(modpackId).orElse(null);
-		return state.selection();
-	}
-
-	private SelectionIntent desiredSelection() throws IOException {
-		if (!desiredSelectionLoaded) {
-			desiredSelection = storage.selections().get(modpackId).orElse(null);
-			desiredSelectionLoaded = true;
-		}
-		return desiredSelection;
-	}
-
-	private ObjectAvailability availability() {
-		if (availability == null) availability = new ObjectAvailability(storage);
-		return availability;
-	}
-
-	private static final class ObjectAvailability {
-		private final ClientStorage storage;
-		private final FileCache cache;
-		private final Map<CasKey, Boolean> casHits = new HashMap<>();
-		private final Map<RepresentativeKey, Boolean> representativeHits = new HashMap<>();
-
-		private ObjectAvailability(ClientStorage storage) {
-			this.storage = storage;
-			this.cache = storage.identity().files;
-		}
-
-		private boolean kept(SelectedModpackTarget target) {
-			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = ClientGenerationDiff
-					.publishedItems(target.flatTarget());
-			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> representatives = new LinkedHashMap<>();
-			for (var item : targetItems.values()) {
-				if (item == null || item.sha1 == null) continue;
-				representatives.putIfAbsent(normalize(item.sha1), item);
+		Map<String, ModpackContentItem> representatives = new LinkedHashMap<>();
+		for (var item : ClientGenerationDiff.publishedItems(target.flatTarget()).values()) {
+			if (item != null && item.sha1 != null) {
+				representatives.putIfAbsent(item.sha1.toLowerCase(Locale.ROOT), item);
 			}
-			for (var entry : representatives.entrySet()) {
-				if (!available(entry.getKey(), entry.getValue())) return false;
-			}
-			return true;
 		}
-
-		private boolean available(String hash, ModpackJsons.ModpackContentFields.ModpackContentItem item) {
-			CasKey casKey = new CasKey(hash, item.size);
-			Boolean cas = casHits.get(casKey);
-			if (cas == null) {
-				cas = FileIntegrity.matchesNamed(storage.objectFile(hash), item.size, hash, cache);
-				casHits.put(casKey, cas);
+		for (var item : representatives.entrySet()) {
+			if (!available.computeIfAbsent(
+					item.getKey() + ' ' + item.getValue().size + ' ' + item.getValue().file,
+					ignored -> available(item.getKey(), item.getValue()))) {
+				return false;
 			}
-			if (cas) return true;
-			RepresentativeKey representativeKey = new RepresentativeKey(
-					hash, item.size, LogicalPath.normalize(item.file));
-			Boolean representative = representativeHits.get(representativeKey);
-			if (representative != null) return representative;
-			Path object = storage.objectFile(hash);
-			boolean verified = false;
-			for (Path candidate : ClientGenerationDiff.candidatePaths(storage, item)) {
-				if (FileIntegrity.matchesObject(candidate, object, item.size, hash, cache)) {
-					verified = true;
-					break;
-				}
-			}
-			representativeHits.put(representativeKey, verified);
-			return verified;
 		}
+		return true;
+	}
 
-		private static String normalize(String hash) {
-			return hash == null ? "" : hash.toLowerCase(Locale.ROOT);
+	private boolean available(String hash, ModpackContentItem item) {
+		FileCache cache = storage.identity().files;
+		Path object = storage.objectFile(hash);
+		if (FileIntegrity.matchesNamed(object, item.size, hash, cache)) return true;
+		for (Path candidate : ClientGenerationDiff.candidatePaths(storage, item)) {
+			if (FileIntegrity.matchesObject(candidate, object, item.size, hash, cache)) return true;
 		}
-
-		private record CasKey(String hash, long size) {}
-
-		private record RepresentativeKey(String hash, long size, String relativePath) {}
+		return false;
 	}
 }

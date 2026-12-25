@@ -19,6 +19,7 @@ import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.Modp
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
+import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
 import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
@@ -197,7 +198,7 @@ final class PlanningSession {
 			Map<String, ModpackContentItem> targetItems,
 			OwnershipLedger ledger,
 			boolean removal,
-			Function<String, InstanceTree.TrackedFile> priorGameDir) {
+			Function<String, TrackedFile> priorGameDir) {
 		List<FileEdit> rows = names.entrySet()
 				.stream()
 				.sorted(Comparator.comparing(Map.Entry::getValue, FileKey.ORDER))
@@ -238,7 +239,7 @@ final class PlanningSession {
 			Map<String, ModpackContentItem> targetFiles,
 			OwnershipLedger ledger,
 			boolean removal,
-			Function<String, InstanceTree.TrackedFile> priorGameDir) {
+			Function<String, TrackedFile> priorGameDir) {
 		List<FileEdit> operations = work();
 		Set<FileKey> operated = operations.stream().map(operation -> file(operation.key())).collect(Collectors.toSet());
 		List<ChangeSet.Change> changes = new ArrayList<>();

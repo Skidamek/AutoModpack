@@ -30,6 +30,7 @@ import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.StoragePaths;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The one-shot rc.1-rc.7 imports of {@code state.json} and {@code runtime.json}, kept apart from their ownership. */
@@ -127,12 +128,7 @@ final class ClientStateLegacyImport {
 			DurableFiles.setAside(legacySelections, "Legacy rc.7 client group selections", unusable);
 		}
 
-		ClientStorageJsons.ClientGenerationStateFields active = Durable
-				.unique(
-						legacyActive, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
-						ClientStateFiles::validatedActive)
-				.readUnlocked()
-				.orElse(null);
+		ActivePointerView active = ClientStateFiles.legacyActive(gameDir).map(ActivePointerView::of).orElse(null);
 		SelectionJsons.ClientSelectionStoreFields selections = Durable.rebuildable(
 				legacySelections, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", fields -> {
 					if (fields.schemaVersion != 2) {
@@ -180,14 +176,14 @@ final class ClientStateLegacyImport {
 								packId,
 								new ClientOverlaySnapshot.Row(
 										ref.getKey(), "", -1,
-										new UpdatePlan.FileState(ref.getValue().sha1, ref.getValue().size, true))));
+										new FileState(ref.getValue().sha1, ref.getValue().size, true))));
 			}
 		}
 
 		boolean[] changed = {false};
 		files.mutate(state -> {
 			if (active != null && state.active == null) {
-				ClientStateFiles.setLegacyActive(state, active);
+				state.active = active;
 				changed[0] = true;
 			}
 			if (selections != null && selections.selections != null) {
@@ -212,7 +208,6 @@ final class ClientStateLegacyImport {
 			for (LegacyOverlayRow entry : overlayRows) {
 				changed[0] |= putLegacyRow(state, entry.packId, entry.row);
 			}
-			return null;
 		});
 
 		if (changed[0]) {
@@ -303,7 +298,7 @@ final class ClientStateLegacyImport {
 		Path legacyRestart = gameDir.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE).normalize();
 		Path legacyStuck = gameDir.resolve(StoragePaths.LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE).normalize();
 
-		ClientStorageJsons.ClientRuntimeFields current = files.readForUpdate();
+		ClientStorageJsons.ClientRuntimeFields current = files.readRuntimeLenient();
 
 		// Unusable sidecar content is set aside as evidence by the rebuildable fate; real IO trouble propagates so the next boot retries.
 		ClientStorageJsons.LoopGuardFields restartLoop = current.restartLoop == null

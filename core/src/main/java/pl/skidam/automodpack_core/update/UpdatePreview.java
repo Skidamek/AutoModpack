@@ -14,6 +14,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelection;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
@@ -103,7 +104,7 @@ public final class UpdatePreview {
 	/** The complete file set the decision would leave on disk, for the browser's Show all files view. */
 	public ChangeSet finalContents() {
 		List<ChangeSet.Change> changes = new ArrayList<>();
-		for (UpdatePlan.FileEdit file : decision.files()) {
+		for (FileEdit file : decision.files()) {
 			if (file.after() == null) continue;
 			String location = file.root().name();
 			changes.add(

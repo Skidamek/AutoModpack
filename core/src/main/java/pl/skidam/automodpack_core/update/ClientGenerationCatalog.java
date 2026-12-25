@@ -77,8 +77,29 @@ public final class ClientGenerationCatalog {
 			}
 		}
 
+		private static final GenerationLookup NOT_RETAINED = new GenerationLookup(
+				LookupStatus.NOT_RETAINED, null, null);
+
+		private static GenerationLookup of(RetainedGeneration generation) {
+			return generation == null ? NOT_RETAINED : new GenerationLookup(LookupStatus.FOUND, generation, null);
+		}
+
+		private static GenerationLookup unreadable(String modpackId, Exception cause) {
+			return new GenerationLookup(
+					LookupStatus.UNREADABLE, null, cause instanceof IOException io ? io
+							: new IOException("Client generation record is unreadable for " + modpackId, cause));
+		}
+
 		public boolean found() {
 			return status == LookupStatus.FOUND;
+		}
+
+		/** The generation, or why this computer cannot answer for it. */
+		public RetainedGeneration require(String modpackId, String contentToken) throws IOException {
+			if (status == LookupStatus.UNREADABLE) throw failure;
+			if (found()) return generation;
+			throw new MissingGenerationContentException(
+					"Generation " + contentToken + " of " + modpackId + " is not retained on this computer");
 		}
 	}
 
@@ -106,7 +127,7 @@ public final class ClientGenerationCatalog {
 		}
 
 		/** Whether the active pointer names this generation; a pointer without a known policy matches by content alone. */
-		boolean isActive(ActiveState active) {
+		boolean isActive(ActivePointerView active) {
 			return active != null && modpackId.equals(active.modpackId()) && contentToken.equals(active.contentToken())
 					&& (!HashUtils.isSha1(active.manifestSha1())
 							|| policySha1.equals(HashUtils.normalizeSha1(active.manifestSha1())));
@@ -141,12 +162,8 @@ public final class ClientGenerationCatalog {
 		@Override
 		public void close() throws IOException {
 			if (closed) return;
-			try {
-				ClientObjectStore.publishOwnership(storage);
-			} catch (IOException publishFailure) {
-				// Keep the lease open so the fetched policy stays pinned until a later publish succeeds.
-				throw publishFailure;
-			}
+			// A failed publish keeps the lease open, so the fetched policy stays pinned until a later one succeeds.
+			ClientObjectStore.publishOwnership(storage);
 			closed = true;
 			lease.close();
 		}
@@ -169,56 +186,38 @@ public final class ClientGenerationCatalog {
 	/** Distinguishes a retained generation from one never retained and from a corrupt local record. */
 	public GenerationLookup lookup(String modpackId, String contentToken) throws IOException {
 		String normalizedPack = ModpackId.requireValid(modpackId);
-		if (!HashUtils.isSha1(contentToken)) return new GenerationLookup(LookupStatus.NOT_RETAINED, null, null);
+		if (!HashUtils.isSha1(contentToken)) return GenerationLookup.NOT_RETAINED;
 		String normalizedToken = HashUtils.normalizeSha1(contentToken);
 		try {
-			List<RetainedGeneration> records = generations(normalizedPack);
 			RetainedGeneration match = null;
-			for (RetainedGeneration record : records) {
+			for (RetainedGeneration record : generations(normalizedPack)) {
 				if (record.contentToken().equals(normalizedToken)) match = record;
 			}
-			return match == null ? new GenerationLookup(LookupStatus.NOT_RETAINED, null, null)
-					: new GenerationLookup(LookupStatus.FOUND, match, null);
+			return GenerationLookup.of(match);
 		} catch (IOException | RuntimeException unreadable) {
-			IOException failure = unreadable instanceof IOException io ? io
-					: new IOException("Client generation record is unreadable for " + normalizedPack, unreadable);
-			return new GenerationLookup(LookupStatus.UNREADABLE, null, failure);
+			return GenerationLookup.unreadable(normalizedPack, unreadable);
 		}
 	}
 
 	/** Exact lookup used by journal entries, where a policy-only republish keeps the content token and changes the policy. */
 	public GenerationLookup lookupPolicy(String modpackId, String contentToken, String policySha1) throws IOException {
 		String normalizedPack = ModpackId.requireValid(modpackId);
-		if (!HashUtils.isSha1(contentToken) || !HashUtils.isSha1(policySha1)) {
-			return new GenerationLookup(LookupStatus.NOT_RETAINED, null, null);
-		}
-		String normalizedToken = HashUtils.normalizeSha1(contentToken);
-		String normalizedPolicy = HashUtils.normalizeSha1(policySha1);
+		if (!HashUtils.isSha1(contentToken) || !HashUtils.isSha1(policySha1)) return GenerationLookup.NOT_RETAINED;
 		try {
 			// Records are named by policy hash, so one read answers; history asks once per journal entry.
 			seedIfNeeded(normalizedPack);
 			Path directory = storage.generationPackDirectory(normalizedPack);
-			if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-				return new GenerationLookup(LookupStatus.NOT_RETAINED, null, null);
-			}
+			if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return GenerationLookup.NOT_RETAINED;
 			FileTrees.requireDirectory(directory, "client generation catalog");
-			Path file = storage.generationRecordFile(normalizedPack, normalizedPolicy);
-			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-				return new GenerationLookup(LookupStatus.NOT_RETAINED, null, null);
-			}
-			RetainedGeneration record;
-			try {
-				record = readRecord(normalizedPack, file);
-			} catch (NoSuchFileException retired) {
-				return new GenerationLookup(LookupStatus.NOT_RETAINED, null, null);
-			}
-			return record.contentToken().equals(normalizedToken)
-					? new GenerationLookup(LookupStatus.FOUND, record, null)
-					: new GenerationLookup(LookupStatus.NOT_RETAINED, null, null);
+			Path file = storage.generationRecordFile(normalizedPack, policySha1);
+			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return GenerationLookup.NOT_RETAINED;
+			RetainedGeneration record = readRecord(normalizedPack, file);
+			return GenerationLookup
+					.of(record.contentToken().equals(HashUtils.normalizeSha1(contentToken)) ? record : null);
+		} catch (NoSuchFileException retired) {
+			return GenerationLookup.NOT_RETAINED;
 		} catch (IOException | RuntimeException unreadable) {
-			IOException failure = unreadable instanceof IOException io ? io
-					: new IOException("Client generation record is unreadable for " + normalizedPack, unreadable);
-			return new GenerationLookup(LookupStatus.UNREADABLE, null, failure);
+			return GenerationLookup.unreadable(normalizedPack, unreadable);
 		}
 	}
 
@@ -230,11 +229,8 @@ public final class ClientGenerationCatalog {
 	}
 
 	private void seedIfNeeded(String modpackId) throws IOException {
-		if (isInitialized(modpackId)) return;
-		ClientStorageMutation.run(storage, () -> {
-			ensureInitialized(modpackId);
-			return null;
-		});
+		if (hasMarker(storage.generationPackDirectory(modpackId))) return;
+		ClientStorageMutation.run(storage, () -> { ensureInitialized(modpackId); });
 	}
 
 	/** Read-only generation listing for lock-free reference scans; never seeds or mutates the catalog. */
@@ -306,16 +302,19 @@ public final class ClientGenerationCatalog {
 
 	private record RecordClaims(String policySha1, List<ContentRef> contentRefs) {}
 
-	private static RecordClaims readClaims(String modpackId, Path file) throws IOException {
+	private static <T> T parseRecord(Path file, Class<T> type) throws IOException {
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Client generation record is not a regular file: " + file);
 		}
-		ClientStorageJsons.RetainedGenerationClaimFields fields;
 		try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-			fields = ConfigTools.COMPACT.fromJson(reader, ClientStorageJsons.RetainedGenerationClaimFields.class);
+			return ConfigTools.COMPACT.fromJson(reader, type);
 		} catch (RuntimeException invalid) {
 			throw new IOException("Client generation record is unreadable: " + file, invalid);
 		}
+	}
+
+	private static RecordClaims readClaims(String modpackId, Path file) throws IOException {
+		var fields = parseRecord(file, ClientStorageJsons.RetainedGenerationClaimFields.class);
 		if (fields == null || fields.schemaVersion != SCHEMA_VERSION) {
 			throw new IOException("Client generation record has an unsupported schema: " + file);
 		}
@@ -329,10 +328,6 @@ public final class ClientGenerationCatalog {
 		return new RecordClaims(fields.policySha1, contentRefs(fields.contentRefs, file));
 	}
 
-	private boolean isInitialized(String modpackId) {
-		return hasMarker(storage.generationPackDirectory(modpackId));
-	}
-
 	/** Records one exact generation locally when it is fetched, installed, or committed. */
 	public void record(PackDocument document) throws IOException {
 		Objects.requireNonNull(document, "document");
@@ -340,7 +335,6 @@ public final class ClientGenerationCatalog {
 		ClientStorageMutation.run(storage, () -> {
 			ensureInitialized(generation.modpackId());
 			writeRecord(generation);
-			return null;
 		});
 	}
 
@@ -402,7 +396,7 @@ public final class ClientGenerationCatalog {
 	Map<String, Set<String>> retained(RetentionPolicy policy, Map<String, Set<String>> namedTokens) throws IOException {
 		Objects.requireNonNull(policy, "policy");
 		requireMutationLock();
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		Set<String> packs = new TreeSet<>(allPackIds());
 		packs.addAll(mirror.mirroredPackIds());
 		if (active != null && ModpackId.isValid(active.modpackId())) packs.add(active.modpackId());
@@ -443,7 +437,6 @@ public final class ClientGenerationCatalog {
 		ClientStorageMutation.run(storage, () -> {
 			Path directory = storage.generationPackDirectory(normalizedPack);
 			if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.delete(directory);
-			return null;
 		});
 	}
 
@@ -455,7 +448,6 @@ public final class ClientGenerationCatalog {
 			ActivePointerView active = storage.activePointer();
 			if (active != null && ModpackId.isValid(active.modpackId())) packs.add(active.modpackId());
 			for (String modpackId : packs) ensureInitialized(modpackId);
-			return null;
 		});
 	}
 
@@ -474,15 +466,19 @@ public final class ClientGenerationCatalog {
 
 	/** Every pack with a generation catalog directory. */
 	public List<String> allPackIds() throws IOException {
-		Path root = storage.generationsDirectory();
+		return packIds(storage.generationsDirectory(), "client generation catalog");
+	}
+
+	/** The per-pack directories under {@code root}, by name. */
+	static List<String> packIds(Path root, String description) throws IOException {
 		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		FileTrees.requireDirectory(root, "client generation catalog");
+		FileTrees.requireDirectory(root, description);
 		try (Stream<Path> paths = Files.list(root)) {
 			List<String> ids = new ArrayList<>();
 			for (Path path : paths.sorted().toList()) {
-				FileTrees.requireNoSymbolicLink(path, "client generation catalog");
+				FileTrees.requireNoSymbolicLink(path, description);
 				if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-					throw new IOException("Client generation catalog contains an unsupported entry: " + path);
+					throw new IOException("Unsupported entry in " + description + ": " + path);
 				}
 				ids.add(ModpackId.requireValid(path.getFileName().toString()));
 			}
@@ -490,29 +486,26 @@ public final class ClientGenerationCatalog {
 		}
 	}
 
-	private void ensureActiveRecord(ActiveState active, String modpackId) throws IOException {
-		if (active == null || !modpackId.equals(active.modpackId()) || active.manifest() == null
-				|| !HashUtils.isSha1(active.manifestSha1()) || !HashUtils.isSha1(active.contentToken())) {
-			return;
-		}
-		String policySha1 = HashUtils.normalizeSha1(active.manifestSha1());
-		Path file = storage.generationRecordFile(modpackId, policySha1);
-		if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return;
-		Instant createdAt = activeCreatedAt(active, policySha1);
-		PackDocument document = new PackDocument(
-				active.manifest(), HashUtils.normalizeSha1(active.contentToken()), policySha1, createdAt,
-				active.ownershipLedger(), mirror.advertisedTrack(modpackId, active.contentToken(), policySha1));
-		writeRecord(fromDocument(document));
+	private void ensureActiveRecord(ActivePointerView active, String modpackId) throws IOException {
+		if (!carriesGeneration(active, modpackId)) return;
+		Path file = storage.generationRecordFile(modpackId, active.manifestSha1());
+		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) writeRecord(activeGeneration(active));
 	}
 
-	private Instant activeCreatedAt(ActiveState active, String policySha1) throws IOException {
-		if (!active.createdAt().isBlank()) {
-			try {
-				return Instant.parse(active.createdAt());
-			} catch (DateTimeParseException ignored) {
-				throw new IOException("Client active state has an invalid creation timestamp");
-			}
-		}
+	private static boolean carriesGeneration(ActivePointerView active, String modpackId) {
+		return active != null && active.belongsTo(modpackId) && active.manifest() != null
+				&& HashUtils.isSha1(active.manifestSha1());
+	}
+
+	private RetainedGeneration activeGeneration(ActivePointerView active) throws IOException {
+		String policySha1 = HashUtils.normalizeSha1(active.manifestSha1());
+		return new RetainedGeneration(
+				active.modpackId(), active.contentToken(), policySha1, activeCreatedAt(active, policySha1),
+				active.manifest(), active.ownershipLedger(), contentRefs(active.manifest()));
+	}
+
+	private Instant activeCreatedAt(ActivePointerView active, String policySha1) throws IOException {
+		if (!active.createdAt().isBlank()) return Instant.parse(active.createdAt());
 		for (JournalEntry entry : mirror.journalEntries(active.modpackId())) {
 			if (entry.policySha1().equals(policySha1)) return entry.createdAt();
 		}
@@ -532,22 +525,16 @@ public final class ClientGenerationCatalog {
 		Path directory = storage.generationPackDirectory(modpackId);
 		boolean directoryExists = Files.exists(directory, LinkOption.NOFOLLOW_LINKS);
 		if (directoryExists) FileTrees.requireDirectory(directory, "client generation catalog");
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		List<JournalEntry> entries = mirror.journalEntries(modpackId);
 		GenerationJsons.HeadDocumentFields head = mirror.headDocumentForCollection(modpackId);
 		boolean hadSource = !entries.isEmpty() || head != null
 				|| (active != null && modpackId.equals(active.modpackId()));
 		Map<String, RetainedGeneration> seeded = new TreeMap<>();
-		if (active != null && modpackId.equals(active.modpackId()) && active.manifest() != null
-				&& HashUtils.isSha1(active.manifestSha1()) && HashUtils.isSha1(active.contentToken())) {
-			String policySha1 = HashUtils.normalizeSha1(active.manifestSha1());
+		if (carriesGeneration(active, modpackId)) {
 			try {
-				seeded.put(
-						policySha1,
-						fromDocument(
-								new PackDocument(
-										active.manifest(), HashUtils.normalizeSha1(active.contentToken()), policySha1,
-										activeCreatedAt(active, policySha1), active.ownershipLedger(), "")));
+				RetainedGeneration generation = activeGeneration(active);
+				seeded.put(generation.policySha1(), generation);
 			} catch (RuntimeException | IOException invalid) {
 				// An unusable active generation is left to its own readers; seeding other witnessed generations still helps.
 			}
@@ -571,7 +558,7 @@ public final class ClientGenerationCatalog {
 			}
 			GroupManifest manifest;
 			try {
-				manifest = PolicyCatalog.read(storage, entry.policySha1());
+				manifest = mirror.policyDocument(entry.policySha1());
 			} catch (IOException | RuntimeException unavailable) {
 				continue;
 			}
@@ -609,16 +596,7 @@ public final class ClientGenerationCatalog {
 	}
 
 	private RetainedGeneration readRecord(String modpackId, Path file) throws IOException {
-		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-			throw new IOException("Client generation record is not a regular file: " + file);
-		}
-		ClientStorageJsons.RetainedGenerationFields fields;
-		try {
-			String json = Files.readString(file, StandardCharsets.UTF_8);
-			fields = ConfigTools.COMPACT.fromJson(json, ClientStorageJsons.RetainedGenerationFields.class);
-		} catch (RuntimeException invalid) {
-			throw new IOException("Client generation record is unreadable: " + file, invalid);
-		}
+		var fields = parseRecord(file, ClientStorageJsons.RetainedGenerationFields.class);
 		if (fields == null || fields.schemaVersion != SCHEMA_VERSION) {
 			throw new IOException("Client generation record has an unsupported schema: " + file);
 		}
@@ -653,7 +631,7 @@ public final class ClientGenerationCatalog {
 				throw new IOException("Client generation record content token does not match its manifest: " + file);
 			}
 			List<ContentRef> refs = contentRefs(fields.contentRefs, file);
-			if (!new TreeSet<>(refs).equals(new TreeSet<>(allRefs(tree)))) {
+			if (!new TreeSet<>(refs).equals(new TreeSet<>(contentRefs(manifest)))) {
 				throw new IOException("Client generation record content references do not match its manifest: " + file);
 			}
 			return new RetainedGeneration(
@@ -711,12 +689,6 @@ public final class ClientGenerationCatalog {
 	private static List<ContentRef> contentRefs(GroupManifest manifest) {
 		TreeSet<ContentRef> refs = new TreeSet<>();
 		ContentTree tree = ContentTree.fromManifest(manifest);
-		for (NavigableSet<ContentRef> variants : tree.files().values()) refs.addAll(variants);
-		return List.copyOf(refs);
-	}
-
-	private static List<ContentRef> allRefs(ContentTree tree) {
-		TreeSet<ContentRef> refs = new TreeSet<>();
 		for (NavigableSet<ContentRef> variants : tree.files().values()) refs.addAll(variants);
 		return List.copyOf(refs);
 	}

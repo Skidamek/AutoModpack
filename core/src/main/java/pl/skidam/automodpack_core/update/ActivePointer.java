@@ -5,13 +5,10 @@ import java.util.Objects;
 
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
 
 /** What the active pointer will name: the generation, the selection it was committed under, its generated bundle, and how its detachment moves. */
-public record ActivePointer(
-		PackDocument document,
-		SelectionIntent applied,
-		UpdatePlan.NestedCopy bundle,
-		Detachment detachment) {
+public record ActivePointer(PackDocument document, SelectionIntent applied, NestedCopy bundle, Detachment detachment) {
 	/** KEEP: the pack stays detached only if the pointer already names it detached. DETACHED: an explicit detach (decline, rollback, restore). ATTACHED: an explicit sync. */
 	public enum Detachment {
 		KEEP, DETACHED, ATTACHED
@@ -31,7 +28,7 @@ public record ActivePointer(
 	public static ActivePointer committed(
 			PackDocument document,
 			SelectionIntent applied,
-			List<UpdatePlan.NestedCopy> generatedCopies,
+			List<NestedCopy> generatedCopies,
 			Detachment detachment) {
 		if (generatedCopies.size() > 1) {
 			throw new IllegalArgumentException("A generation holds at most one generated bundle");

@@ -78,7 +78,6 @@ class StateFilesRc9CompatibilityTest {
 			state.pendingInstall = "";
 			state.relayedPacks.add("ghi9012");
 			state.setDetached("abc1234", false);
-			return null;
 		});
 		ClientStorage.forget(game);
 		ClientStorage reopened = TestDataRoot.open(game, data);

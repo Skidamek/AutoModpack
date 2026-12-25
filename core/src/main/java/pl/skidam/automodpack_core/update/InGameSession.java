@@ -21,10 +21,11 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.merge.ConfigMerger;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
@@ -57,7 +58,7 @@ public final class InGameSession {
 		SessionWrites session = storage.sessionWrites();
 		Set<String> tracked = new HashSet<>(session.entries().keySet());
 		Set<String> merged = new HashSet<>();
-		ModpackJsons.ModpackContentFields flat = null;
+		ModpackContentFields flat = null;
 		try {
 			flat = activeTarget(storage);
 		} catch (MissingGenerationContentException gone) {
@@ -75,14 +76,14 @@ public final class InGameSession {
 		for (String path : receiptPaths(transaction.mergeReceiptPuts)) merged.add(PathFold.key(path));
 		addMergeRemovalPaths(merged, transaction.mergeReceiptRemovals);
 		tracked.addAll(merged);
-		Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
+		Map<String, FileState> writes = new TreeMap<>();
 		for (FileEdit operation : landed) {
 			if (operation.root() != Root.GAME_DIR) continue;
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
 			if (!session.launchedEditable(path) && !tracked.contains(PathFold.key(path))) continue;
 			writes.put(
 					path, operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
-							: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true));
+							: new FileState(operation.expectedHash(), operation.expectedSize(), true));
 		}
 		storage.writeSessionWrites(session.plus(writes, merged));
 	}
@@ -116,7 +117,7 @@ public final class InGameSession {
 	/** What a game that starts on the active pack has. */
 	private static SessionWrites activeVersions(ClientStorage storage) throws IOException {
 		Map<String, Map<String, MergeReceipt>> merges = storage.mergeReceipts();
-		ModpackJsons.ModpackContentFields active;
+		ModpackContentFields active;
 		try {
 			active = activeTarget(storage);
 		} catch (MissingGenerationContentException gone) {
@@ -141,7 +142,7 @@ public final class InGameSession {
 		return behind.isEmpty() ? SessionWrites.NONE : session.caughtUp(behind::contains, activeVersions(storage));
 	}
 
-	private static ModpackJsons.ModpackContentFields activeTarget(ClientStorage storage) throws IOException {
+	private static ModpackContentFields activeTarget(ClientStorage storage) throws IOException {
 		return new ClientGenerationStore(storage).readActiveTarget()
 				.map(SelectedModpackTarget::flatTarget)
 				.orElse(null);
@@ -159,7 +160,7 @@ public final class InGameSession {
 		if (!storage.sessionWrites().started()) return;
 		storage.apply(() -> {
 			SessionWrites current = storage.sessionWrites();
-			if (!current.started()) return null;
+			if (!current.started()) return;
 			Set<String> owed = new HashSet<>();
 			Set<String> merged = new TreeSet<>();
 			current.merges().values().forEach(pack -> merged.addAll(MergeReceipt.mergedPaths(pack)));
@@ -216,7 +217,6 @@ public final class InGameSession {
 				}
 			}
 			storage.writeSessionWrites(forNextGame(storage, current, retained));
-			return null;
 		});
 	}
 
@@ -238,7 +238,7 @@ public final class InGameSession {
 			Set<SessionWrites.Entry> diverged,
 			Set<String> merged,
 			Set<String> kept) throws IOException {
-		ModpackJsons.ModpackContentFields target;
+		ModpackContentFields target;
 		try {
 			target = activeTarget(storage);
 		} catch (MissingGenerationContentException e) {
@@ -269,10 +269,8 @@ public final class InGameSession {
 			if (!fromWritten) launched.add(path);
 		}
 		if (!launched.isEmpty()) {
-			storage.stateFiles().mutate(state -> {
-				for (String path : launched) state.takeMerges(session.merges(), path);
-				return null;
-			});
+			storage.stateFiles()
+					.mutate(state -> { for (String path : launched) state.takeMerges(session.merges(), path); });
 		}
 		return recognized;
 	}
@@ -292,10 +290,8 @@ public final class InGameSession {
 		ClientMergeResolver.Resolution resolution = ClientMergeResolver
 				.resolve(storage, activeTarget(storage), paths::contains);
 		// The receipts go first: what a crash leaves is still the launched copy, which the next boot recognizes again.
-		storage.stateFiles().mutate(state -> {
-			state.applyMerges(resolution.receiptPuts(), resolution.receiptRemovals());
-			return null;
-		});
+		storage.stateFiles()
+				.mutate(state -> { state.applyMerges(resolution.receiptPuts(), resolution.receiptRemovals()); });
 		int changed = 0;
 		for (var entry : resolution.edits().entrySet()) {
 			ClientMergeResolver.ResolvedEdit edit = entry.getValue();
@@ -361,7 +357,7 @@ public final class InGameSession {
 	}
 
 	static FileState observeLive(Path live, FileCache cache) throws IOException {
-		FileCache.StatSnapshot snapshot;
+		StatSnapshot snapshot;
 		try {
 			snapshot = FileCache.statSnapshot(live);
 		} catch (NoSuchFileException missing) {

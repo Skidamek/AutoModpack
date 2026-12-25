@@ -25,11 +25,10 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.PackTransport;
-import pl.skidam.automodpack_core.update.ActiveState;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
-import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
@@ -317,7 +316,7 @@ public final class ModpackSync {
 	 * A pending install is never held back: a launcher switch must be able to install the pack it was switched to.
 	 */
 	private boolean refuseIncompatibleActive() throws IOException {
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		if (active == null || active.manifest() == null || Environment.installed() == null) return false;
 		Environment environment = Environment.current();
 		if (ProjectionAvailability
@@ -455,14 +454,12 @@ public final class ModpackSync {
 		boolean filesChanged = observed.installed() == null
 				|| !observed.installed().modpackId.equals(target.flatTarget().modpackId)
 				|| !observed.targetItems().equals(observed.installedItems());
-		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE
-				&& observed.projectionChanged();
-		boolean needsWork = projectionChanged || identityChanged;
+		boolean needsWork = observed.projectionChanged() || identityChanged;
 		boolean silent = ApplyPolicy.silentCorrection(needsWork, filesChanged, observed.owed().transactionId() != null);
 		return new Verdict(needsWork, false, false, silent);
 	}
 
 	private ClientGenerationDiff.Result observe(SelectedModpackTarget target) throws IOException {
-		return ClientGenerationVerdict.read(storage, target, storage.clientConfig().current());
+		return ClientGenerationDiff.verdict(storage, target);
 	}
 }

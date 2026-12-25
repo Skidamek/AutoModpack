@@ -64,6 +64,7 @@ import pl.skidam.automodpack_core.update.StateHistory.CleanUpChoice;
 import pl.skidam.automodpack_core.update.TimelinePoint;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
 /**
@@ -393,13 +394,13 @@ public final class PackWorkspace {
 	}
 
 	/** Puts one file of a timeline point back; true when it goes back only once the game closes. */
-	public boolean restoreStateFile(long seq, UpdatePlan.Root root, String path) throws IOException {
+	public boolean restoreStateFile(long seq, Root root, String path) throws IOException {
 		boolean waits = StateHistory.restoreFile(storage(), seq, root, path);
 		if (UpdateCommit.transactionPending(storage())) UpdateRecovery.handoffToHelper();
 		return waits;
 	}
 
-	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String path) throws IOException {
+	public Path saveStateFileCopy(long seq, Root root, String path) throws IOException {
 		return StateHistory.saveFileCopy(storage(), seq, root, path);
 	}
 

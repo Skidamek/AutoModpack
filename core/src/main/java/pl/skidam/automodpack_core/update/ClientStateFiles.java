@@ -6,41 +6,30 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonParseException;
 
-import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
-import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.SelectionIntent;
-import pl.skidam.automodpack_core.modpack.SelectionJsons;
-import pl.skidam.automodpack_core.modpack.generation.ContentTree;
-import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.storage.StoragePaths;
-import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 
 /**
  * Owns the two durable client documents and the one lock both are written under:
@@ -78,121 +67,52 @@ public final class ClientStateFiles {
 
 	/** Compatibility view: a fresh mutable DTO copy of the full state. */
 	ClientStorageJsons.ClientStateFields read() throws IOException {
-		return toLegacyFields(snapshot());
-	}
-
-	/** Compatibility view: a fresh mutable DTO copy of the active state. */
-	ClientStorageJsons.ClientGenerationStateFields readActive() throws IOException {
-		ActiveState active = activeState();
-		return active == null ? null : toLegacyActive(active);
-	}
-
-	ActiveState activeState() throws IOException {
-		return snapshot().active();
-	}
-
-	public ActivePointerView activePointer() throws IOException {
-		return snapshot().activePointer();
+		return snapshot().toFields();
 	}
 
 	public StateSnapshot snapshot() throws IOException {
-		FileCache.StatSnapshot stats;
+		StatSnapshot stats;
 		try {
 			stats = FileCache.statSnapshot(stateFile);
 		} catch (NoSuchFileException missing) {
 			cached = null;
-			return emptySnapshot();
+			return StateSnapshot.EMPTY;
 		}
 		FileCache.FileFingerprint fingerprint = stats.fingerprint();
-		if (!stats.isTrackedRegularFile() || fingerprint.fileKey() == null || fingerprint.fileKey().isEmpty()) {
-			return readSnapshotFromDisk(revisionOf(fingerprint));
-		}
 		Cached hit = cached;
 		if (hit != null && hit.fingerprint.equals(fingerprint)) return hit.snapshot;
-		ClientStorageJsons.ClientStateFields fields = stateDocument.readUnlocked()
-				.orElseGet(ClientStateFiles::emptyFields);
-		StateSnapshot snapshot = toSnapshot(fields, revisionOf(fingerprint));
-		cached = new Cached(fingerprint, snapshot);
+		StateSnapshot snapshot = stateDocument.readUnlocked().map(StateSnapshot::of).orElse(StateSnapshot.EMPTY);
+		remember(stats, snapshot);
 		return snapshot;
 	}
 
-	private StateSnapshot readSnapshotFromDisk(long revision) throws IOException {
-		return toSnapshot(stateDocument.readUnlocked().orElseGet(ClientStateFiles::emptyFields), revision);
-	}
-
-	long revision() throws IOException {
-		return snapshot().revision();
-	}
-
-	boolean isRelayed(String modpackId) throws IOException {
-		return snapshot().relayedPacks().contains(ModpackId.requireValid(modpackId));
-	}
-
-	String pendingInstall() throws IOException {
-		return snapshot().pendingInstall();
-	}
-
-	List<ClientOverlaySnapshot.Row> overlayRows(String modpackId) throws IOException {
-		return snapshot().overlays().getOrDefault(ModpackId.requireValid(modpackId), List.of());
-	}
-
-	Map<String, Map<String, MergeReceipt>> mergeReceipts() throws IOException {
-		return snapshot().merges();
-	}
-
-	Set<String> overlayPackIds() throws IOException {
-		return snapshot().overlays().keySet();
+	/** A file without an identity could be replaced unseen, so its content is never cached. */
+	private void remember(StatSnapshot stats, StateSnapshot snapshot) {
+		FileCache.FileFingerprint fingerprint = stats.fingerprint();
+		boolean tracked = stats.isTrackedRegularFile() && fingerprint.fileKey() != null
+				&& !fingerprint.fileKey().isEmpty();
+		cached = tracked ? new Cached(fingerprint, snapshot) : null;
 	}
 
 	/**
 	 * One read-modify-write under the mutation lock: every section shares this file, so an unlocked writer of one
 	 * section (a selection saved from the UI) would otherwise drop a concurrent write of another (the active pointer).
 	 */
-	public <T> T mutate(Function<MutableClientState, T> edit) throws IOException {
-		Objects.requireNonNull(edit, "state edit");
-		return ClientStorageMutation.run(mutationLockFile, () -> {
+	public void mutate(Consumer<MutableClientState> edit) throws IOException {
+		ClientStorageMutation.run(mutationLockFile, () -> {
 			StateSnapshot current = snapshot();
-			MutableClientState state = mutableFromSnapshot(current);
-			T result = edit.apply(state);
-			normalizeMutable(state);
-			if (isEmptyState(state)) {
+			MutableClientState state = new MutableClientState(current);
+			edit.accept(state);
+			StateSnapshot next = state.freeze();
+			if (next.isEmpty()) {
 				Files.deleteIfExists(stateFile);
 				cached = null;
-				return result;
+				return;
 			}
-			ClientStorageJsons.ClientStateFields next = toStateFields(state);
-			validatedState(next);
-			if (ConfigTools.COMPACT.toJson(next).equals(ConfigTools.COMPACT.toJson(toLegacyFields(current)))) {
-				return result;
-			}
-			stateDocument.writeUnlocked(next);
-			FileCache.FileFingerprint fingerprint = fingerprintOrNull(stateFile);
-			cached = fingerprint == null ? null : new Cached(fingerprint, toSnapshot(next, revisionOf(fingerprint)));
-			return result;
-		});
-	}
-
-	void writeActive(ActivePointer pointer) throws IOException {
-		mutate(state -> {
-			state.writeActive(pointer);
-			return null;
-		});
-	}
-
-	/** One atomic state commit for an update or removal: the active pointer and pending install land together. */
-	void writeActiveAndClearPending(ActivePointer pointer) throws IOException {
-		mutate(state -> {
-			state.pendingInstall = "";
-			if (pointer != null) state.writeActive(pointer);
-			else state.clearActive();
-			return null;
-		});
-	}
-
-	void clearActive() throws IOException {
-		mutate(state -> {
-			state.clearActive();
-			return null;
+			ClientStorageJsons.ClientStateFields fields = next.toFields();
+			if (ConfigTools.COMPACT.toJson(fields).equals(ConfigTools.COMPACT.toJson(current.toFields()))) return;
+			stateDocument.writeUnlocked(fields);
+			remember(FileCache.statSnapshot(stateFile), next);
 		});
 	}
 
@@ -203,136 +123,13 @@ public final class ClientStateFiles {
 	 */
 	Path retireActivePointerForEvidence() throws IOException {
 		return ClientStorageMutation.run(mutationLockFile, () -> {
-			ClientStorageJsons.ClientStateFields current = read();
-			if (current.active == null) return null;
+			ActivePointerView active = snapshot().active();
+			if (active == null) return null;
 			Path file = stateFile.resolveSibling(
 					stateFile.getFileName() + ACTIVE_POINTER_EVIDENCE_INFIX + UUID.randomUUID() + ".json");
-			byte[] pointer = ConfigTools.GSON.toJson(current.active).getBytes(StandardCharsets.UTF_8);
-			DurableFiles.writeAtomic(file, pointer);
-			mutate(state -> {
-				state.clearActive();
-				return null;
-			});
+			DurableFiles.writeAtomic(file, ConfigTools.GSON.toJson(active.toFields()).getBytes(StandardCharsets.UTF_8));
+			mutate(MutableClientState::clearActive);
 			return file;
-		});
-	}
-
-	void clearActiveAndPending() throws IOException {
-		writeActiveAndClearPending(null);
-	}
-
-	/** Attaches a bundle a legacy record named to the pointer that already names the same generation. */
-	void attachBundle(String modpackId, String contentToken, String bundleSha1, long bundleSize) throws IOException {
-		String pack = ModpackId.requireValid(modpackId);
-		String token = HashUtils.requireDigest(contentToken, "generation ID");
-		String hash = HashUtils.normalizeSha1(bundleSha1);
-		if (bundleSize < 0) throw new IllegalArgumentException("Generated bundle size is invalid");
-		mutate(state -> {
-			state.attachBundle(pack, token, hash, bundleSize);
-			return null;
-		});
-	}
-
-	Optional<SelectionIntent> selection(String modpackId) throws IOException {
-		ModpackId.requireValid(modpackId);
-		return Optional.ofNullable(snapshot().selections().get(modpackId));
-	}
-
-	void putSelection(String modpackId, SelectionIntent target) throws IOException {
-		ModpackId.requireValid(modpackId);
-		Objects.requireNonNull(target);
-		mutate(state -> {
-			state.selections.put(modpackId, target);
-			return null;
-		});
-	}
-
-	void removeSelection(String modpackId) throws IOException {
-		ModpackId.requireValid(modpackId);
-		if (!snapshot().selections().containsKey(modpackId)) return;
-		mutate(state -> {
-			state.selections.remove(modpackId);
-			return null;
-		});
-	}
-
-	void writePendingInstall(String modpackId) throws IOException {
-		mutate(state -> {
-			state.pendingInstall = modpackId;
-			return null;
-		});
-	}
-
-	void clearPendingInstall() throws IOException {
-		if (pendingInstall().isBlank()) return;
-		mutate(state -> {
-			state.pendingInstall = "";
-			return null;
-		});
-	}
-
-	void putRelayed(String modpackId, boolean relayed) throws IOException {
-		String id = ModpackId.requireValid(modpackId);
-		if (isRelayed(id) == relayed) return;
-		mutate(state -> {
-			if (relayed) state.relayedPacks.add(id);
-			else state.relayedPacks.remove(id);
-			return null;
-		});
-	}
-
-	/** Whether the active pack runs detached: local sovereignty over server enforcement. Packs without the pointer never are. */
-	boolean isDetached(String modpackId) throws IOException {
-		ActivePointerView active = activePointer();
-		return active != null && active.modpackId().equals(ModpackId.requireValid(modpackId)) && active.detached();
-	}
-
-	/** Sets the detachment flag; a no-op for packs without the pointer, since the flag lives there. */
-	void setDetached(String modpackId, boolean detached) throws IOException {
-		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		ActivePointerView active = activePointer();
-		if (active == null || !active.modpackId().equals(normalizedModpackId) || active.detached() == detached) return;
-		mutate(state -> {
-			state.setDetached(normalizedModpackId, detached);
-			return null;
-		});
-	}
-
-	/** The note of the active pack's visit, or null when the active pack is no visit or none is active. */
-	PackVisit openVisit() throws IOException {
-		StateSnapshot current = snapshot();
-		PackVisit visit = current.visit();
-		return visit != null && current.activeMatches(visit.modpackId()) ? visit : null;
-	}
-
-	/**
-	 * Notes that the commit about to run activates {@code modpackId} for a visit. A visit that is still open passes on
-	 * what it would have returned to; joining that very pack is no visit, it is the way back.
-	 */
-	boolean noteVisit(String modpackId) throws IOException {
-		PackVisit open = openVisit();
-		ActivePointerView active = activePointer();
-		PackVisit next;
-		if (open != null) {
-			if (open.previousModpackId().equals(modpackId)) return false;
-			next = new PackVisit(
-					modpackId, open.previousModpackId(), open.previousContentToken(), open.previousDetached());
-		} else {
-			next = PackVisit.from(active, modpackId);
-		}
-		mutate(state -> {
-			state.visit = next;
-			return null;
-		});
-		return true;
-	}
-
-	/** Forgets the visit note; the pack that is active stays. */
-	void forgetVisit() throws IOException {
-		if (snapshot().visit() == null) return;
-		mutate(state -> {
-			state.visit = null;
-			return null;
 		});
 	}
 
@@ -350,13 +147,18 @@ public final class ClientStateFiles {
 			boolean visited = state.visit != null && state.active.modpackId.equals(state.visit.modpackId);
 			return visited ? null : state.active;
 		}
+		return legacyActive(gameDirectory).orElse(null);
+	}
+
+	/** The rc.1-rc.7 {@code active-state.json}. */
+	static Optional<ClientStorageJsons.ClientGenerationStateFields> legacyActive(Path gameDirectory)
+			throws IOException {
 		Path legacy = gameDirectory.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE).normalize();
 		return Durable
 				.unique(
 						legacy, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
 						ClientStateFiles::validatedActive)
-				.readUnlocked()
-				.orElse(null);
+				.readUnlocked();
 	}
 
 	private static Durable.Unique<ClientStorageJsons.ClientStateFields> stateDocument(
@@ -367,363 +169,27 @@ public final class ClientStateFiles {
 				options);
 	}
 
-	private static FileCache.FileFingerprint fingerprintOrNull(Path file) throws IOException {
-		try {
-			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
-			if (!snapshot.isTrackedRegularFile()) return null;
-			return snapshot.fingerprint();
-		} catch (NoSuchFileException missing) {
-			return null;
-		}
-	}
-
-	private static StateSnapshot emptySnapshot() {
-		return new StateSnapshot(0L, null, Map.of(), Set.of(), "", Map.of());
-	}
-
-	private static long revisionOf(FileCache.FileFingerprint fingerprint) {
-		if (fingerprint == null) return 0L;
-		return Objects.hash(
-				fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(), fingerprint.changeTimeNanos(),
-				fingerprint.size(), fingerprint.fileKey());
-	}
-
-	private static ClientStorageJsons.ClientStateFields emptyFields() {
-		return new ClientStorageJsons.ClientStateFields();
-	}
-
-	private static StateSnapshot toSnapshot(ClientStorageJsons.ClientStateFields fields, long revision) {
-		Map<String, SelectionIntent> selections = new TreeMap<>();
-		for (var entry : fields.selections.entrySet()) {
-			selections.put(entry.getKey(), entry.getValue().toIntent());
-		}
-		Set<String> relayed = new TreeSet<>(fields.relayedPacks);
-		Map<String, List<ClientOverlaySnapshot.Row>> overlays = new TreeMap<>();
-		for (var pack : fields.overlays.entrySet()) {
-			List<ClientOverlaySnapshot.Row> rows = new ArrayList<>(pack.getValue().size());
-			for (ClientStorageJsons.OverlayRowFields row : pack.getValue()) rows.add(row(row));
-			overlays.put(pack.getKey(), List.copyOf(rows));
-		}
-		ActiveState active = fields.active == null ? null : activeStateFromLegacy(fields.active);
-		return new StateSnapshot(
-				revision, active, selections, relayed, fields.pendingInstall, overlays, fields.merges,
-				visit(fields.visit));
-	}
-
-	private static MutableClientState mutableFromSnapshot(StateSnapshot snapshot) {
-		MutableClientState mutable = new MutableClientState();
-		mutable.selections = new TreeMap<>(snapshot.selections());
-		mutable.relayedPacks = new TreeSet<>(snapshot.relayedPacks());
-		mutable.pendingInstall = snapshot.pendingInstall();
-		for (var pack : snapshot.overlays().entrySet()) {
-			mutable.overlays.put(pack.getKey(), new ArrayList<>(pack.getValue()));
-		}
-		for (var pack : snapshot.merges().entrySet()) {
-			mutable.merges.put(pack.getKey(), new TreeMap<>(pack.getValue()));
-		}
-		mutable.visit = snapshot.visit();
-		ActiveState active = snapshot.active();
-		if (active != null) {
-			ActivePointerView pointer = active.pointer();
-			MutableClientState.Active next = new MutableClientState.Active();
-			next.modpackId = pointer.modpackId();
-			next.contentToken = pointer.contentToken();
-			next.status = pointer.status();
-			next.manifestSha1 = pointer.manifestSha1();
-			next.createdAt = pointer.createdAt();
-			next.selection = pointer.selection();
-			next.bundleSha1 = pointer.bundleSha1();
-			next.bundleSize = pointer.bundleSize();
-			next.detached = pointer.detached();
-			next.manifest = active.manifest();
-			next.ownershipLedger = active.ownershipLedger();
-			mutable.active = next;
-		}
-		return mutable;
-	}
-
-	private static ClientStorageJsons.ClientStateFields toStateFields(MutableClientState state) {
-		ClientStorageJsons.ClientStateFields fields = new ClientStorageJsons.ClientStateFields();
-		fields.schemaVersion = 1;
-		if (state.active != null) {
-			ClientStorageJsons.ClientGenerationStateFields active = new ClientStorageJsons.ClientGenerationStateFields();
-			active.modpackId = state.active.modpackId;
-			active.contentToken = state.active.contentToken;
-			active.status = state.active.status;
-			active.manifestSha1 = state.active.manifestSha1 == null ? "" : state.active.manifestSha1;
-			active.createdAt = state.active.createdAt == null ? "" : state.active.createdAt;
-			active.selection = state.active.selection == null ? null
-					: SelectionJsons.SelectionFields.from(state.active.selection);
-			active.bundleSha1 = state.active.bundleSha1 == null ? "" : state.active.bundleSha1;
-			active.bundleSize = state.active.bundleSize;
-			active.detached = state.active.detached;
-			active.manifest = state.active.manifest == null ? null : state.active.manifest.toFields();
-			active.ownershipLedger = state.active.ownershipLedger.toFields();
-			fields.active = active;
-		}
-		for (var entry : state.selections.entrySet()) {
-			fields.selections.put(entry.getKey(), SelectionJsons.SelectionFields.from(entry.getValue()));
-		}
-		fields.relayedPacks = new TreeSet<>(state.relayedPacks);
-		fields.pendingInstall = state.pendingInstall == null ? "" : state.pendingInstall;
-		for (var pack : state.overlays.entrySet()) {
-			List<ClientStorageJsons.OverlayRowFields> rows = new ArrayList<>(pack.getValue().size());
-			for (ClientOverlaySnapshot.Row row : pack.getValue()) rows.add(fields(row));
-			fields.overlays.put(pack.getKey(), rows);
-		}
-		fields.merges = state.merges.isEmpty() ? null : state.merges;
-		fields.visit = fields(state.visit);
-		return fields;
-	}
-
-	private static void normalizeMutable(MutableClientState state) {
-		Map<String, SelectionIntent> selections = new TreeMap<>();
-		for (var entry : state.selections.entrySet()) {
-			String id = ModpackId.requireValid(entry.getKey());
-			if (entry.getValue() == null) throw new IllegalArgumentException("Selection entry for " + id + " is null");
-			selections.put(id, validatedSelection(entry.getValue()));
-		}
-		state.selections = selections;
-
-		Set<String> relayed = new TreeSet<>();
-		for (String id : state.relayedPacks) relayed.add(ModpackId.requireValid(id));
-		state.relayedPacks = relayed;
-		state.pendingInstall = state.pendingInstall == null ? "" : state.pendingInstall;
-
-		Map<String, List<ClientOverlaySnapshot.Row>> overlays = new TreeMap<>();
-		for (var pack : new TreeMap<>(state.overlays).entrySet()) {
-			String id = ModpackId.requireValid(pack.getKey());
-			if (pack.getValue() == null) throw new IllegalArgumentException("Overlay of " + id + " is null");
-			Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> rows = new TreeMap<>(
-					ClientOverlaySnapshot.Key.ORDER);
-			for (ClientOverlaySnapshot.Row row : pack.getValue()) {
-				if (row == null) throw new IllegalArgumentException("Overlay row is null");
-				rows.put(row.key(), row);
-			}
-			if (!rows.isEmpty()) overlays.put(id, List.copyOf(rows.values()));
-		}
-		state.overlays = overlays;
-
-		Map<String, Map<String, MergeReceipt>> merges = new TreeMap<>();
-		for (var pack : new TreeMap<>(state.merges).entrySet()) {
-			String id = ModpackId.requireValid(pack.getKey());
-			if (pack.getValue() == null) throw new IllegalArgumentException("Merges of " + id + " is null");
-			Map<String, MergeReceipt> paths = new TreeMap<>(pack.getValue());
-			paths.values().removeIf(MergeReceipt::isEmpty);
-			if (!paths.isEmpty()) merges.put(id, paths);
-		}
-		state.merges = merges;
-
-		if (state.active != null) normalizeActive(state.active);
-	}
-
-	private static SelectionIntent validatedSelection(SelectionIntent selection) {
-		if (selection == null) throw new IllegalArgumentException("Selection is null");
-		return new SelectionIntent(selection.enabled(), selection.disabled(), selection.platform());
-	}
-
-	private static void normalizeActive(MutableClientState.Active active) {
-		if (!ModpackId.isValid(active.modpackId) || !HashUtils.isSha1(active.contentToken)
-				|| !"ACTIVE".equals(active.status)) {
-			throw new IllegalArgumentException("Client active state identity is invalid");
-		}
-		active.contentToken = HashUtils.normalizeSha1(active.contentToken);
-		active.manifestSha1 = active.manifestSha1 == null ? "" : active.manifestSha1;
-		active.createdAt = active.createdAt == null ? "" : active.createdAt;
-		if (!active.createdAt.isBlank()) Instant.parse(active.createdAt);
-		if (active.selection != null) active.selection = validatedSelection(active.selection);
-		active.bundleSha1 = active.bundleSha1 == null ? "" : active.bundleSha1;
-		if (active.bundleSha1.isEmpty()) {
-			if (active.bundleSize != -1) {
-				throw new IllegalArgumentException("A generation without a generated bundle has no bundle size");
-			}
-		} else {
-			if (!HashUtils.isSha1(active.bundleSha1) || active.bundleSize < 0) {
-				throw new IllegalArgumentException("Client active state bundle is invalid");
-			}
-			active.bundleSha1 = HashUtils.normalizeSha1(active.bundleSha1);
-		}
-		if (active.ownershipLedger == null) {
-			throw new IllegalArgumentException("Client active state ownership ledger is missing");
-		}
-		if (!active.modpackId.equals(active.ownershipLedger.modpackId())) {
-			throw new IllegalArgumentException("Client active state and its ledger belong to different modpacks");
-		}
-		if (active.manifest != null && !ContentTree.fromManifest(active.manifest).token().equals(active.contentToken)) {
-			throw new IllegalArgumentException("Client active state carries a manifest that is not its own generation");
-		}
-	}
-
-	private static boolean isEmptyState(MutableClientState state) {
-		return state.active == null && state.selections.isEmpty() && state.relayedPacks.isEmpty()
-				&& (state.pendingInstall == null || state.pendingInstall.isBlank()) && state.overlays.isEmpty()
-				&& state.merges.isEmpty() && state.visit == null;
-	}
-
 	static ClientStorageJsons.ClientStateFields validatedState(ClientStorageJsons.ClientStateFields state) {
-		if (state == null || state.schemaVersion != 1) {
-			throw new IllegalArgumentException("Client state schema version is not supported");
-		}
-		if (state.active != null) validatedActive(state.active);
-		if (state.selections == null) state.selections = new LinkedHashMap<>();
-		for (var entry : state.selections.entrySet()) {
-			ModpackId.requireValid(entry.getKey());
-			SelectionJsons.SelectionFields value = entry.getValue();
-			if (value == null || value.enabled == null || value.disabled == null) {
-				throw new IllegalArgumentException("Selection entry for " + entry.getKey() + " is incomplete");
-			}
-			value.toIntent();
-		}
-		if (state.relayedPacks == null) state.relayedPacks = new TreeSet<>();
-		for (String id : state.relayedPacks) ModpackId.requireValid(id);
-		if (state.pendingInstall == null) state.pendingInstall = "";
-		if (state.overlays == null) state.overlays = new LinkedHashMap<>();
-		for (var pack : state.overlays.entrySet()) {
-			ModpackId.requireValid(pack.getKey());
-			if (pack.getValue() == null) throw new IllegalArgumentException("Overlay of " + pack.getKey() + " is null");
-			for (ClientStorageJsons.OverlayRowFields row : pack.getValue()) row(row);
-		}
-		if (state.merges != null) {
-			for (String pack : state.merges.keySet()) ModpackId.requireValid(pack);
-			MergeReceipt.requireComplete(state.merges);
-		}
-		visit(state.visit);
+		StateSnapshot.of(state);
 		return state;
-	}
-
-	private static PackVisit visit(ClientStorageJsons.VisitFields fields) {
-		return fields == null ? null
-				: new PackVisit(
-						fields.modpackId, fields.previousModpackId, fields.previousContentToken,
-						fields.previousDetached);
-	}
-
-	private static ClientStorageJsons.VisitFields fields(PackVisit visit) {
-		if (visit == null) return null;
-		ClientStorageJsons.VisitFields fields = new ClientStorageJsons.VisitFields();
-		fields.modpackId = visit.modpackId();
-		fields.previousModpackId = visit.previousModpackId();
-		fields.previousContentToken = visit.previousContentToken();
-		fields.previousDetached = visit.previousDetached();
-		return fields;
-	}
-
-	/** The one parse of a stored overlay row; unusable content fails this boot in place so an edit never silently vanishes. */
-	static ClientOverlaySnapshot.Row row(ClientStorageJsons.OverlayRowFields row) {
-		if (row == null) throw new IllegalArgumentException("Overlay row is null");
-		UpdatePlan.FileState state = row.deleted ? ClientOverlaySnapshot.REMOVED
-				: new UpdatePlan.FileState(row.sha1, row.size, true);
-		return new ClientOverlaySnapshot.Row(
-				row.path, row.baseSha1 == null || row.baseSha1.isEmpty() ? "" : row.baseSha1, row.baseSize, state);
-	}
-
-	static ClientStorageJsons.OverlayRowFields fields(ClientOverlaySnapshot.Row row) {
-		ClientStorageJsons.OverlayRowFields fields = new ClientStorageJsons.OverlayRowFields();
-		fields.path = row.path();
-		fields.baseSha1 = row.baseSha1();
-		fields.baseSize = row.baseSize();
-		fields.deleted = row.removal();
-		fields.sha1 = row.removal() ? "" : row.state().sha1();
-		fields.size = row.removal() ? -1 : row.state().size();
-		return fields;
-	}
-
-	private static ActiveState legacyActiveState(ClientStorageJsons.ClientGenerationStateFields active) {
-		validatedActive(active);
-		GroupManifest manifest = active.manifest == null ? null : GroupManifestValidator.validate(active.manifest);
-		if (manifest != null && !ContentTree.fromManifest(manifest).token().equals(active.contentToken)) {
-			throw new IllegalArgumentException("Client active state carries a manifest that is not its own generation");
-		}
-		OwnershipLedger ledger = OwnershipLedger.fromFields(active.ownershipLedger);
-		if (!ledger.modpackId().equals(active.modpackId)) {
-			throw new IllegalArgumentException("Client active state and its ledger belong to different modpacks");
-		}
-		SelectionIntent selection = active.selection == null ? null : active.selection.toIntent();
-		ActivePointerView pointer = new ActivePointerView(
-				active.modpackId, active.contentToken, active.status, active.manifestSha1, active.createdAt, selection,
-				active.bundleSha1, active.bundleSize, active.detached);
-		return new ActiveState(pointer, manifest, ledger);
-	}
-
-	static ActiveState activeStateFromLegacy(ClientStorageJsons.ClientGenerationStateFields active) {
-		return legacyActiveState(active);
-	}
-
-	static void setLegacyActive(MutableClientState state, ClientStorageJsons.ClientGenerationStateFields active) {
-		ActiveState parsed = legacyActiveState(active);
-		state.writeLegacyActive(
-				parsed.modpackId(), parsed.contentToken(), parsed.status(), parsed.manifestSha1(), parsed.createdAt(),
-				parsed.selection(), parsed.bundleSha1(), parsed.bundleSize(), parsed.detached(), parsed.manifest(),
-				parsed.ownershipLedger());
-	}
-
-	private static ClientStorageJsons.ClientGenerationStateFields toLegacyActive(ActiveState active) {
-		ClientStorageJsons.ClientGenerationStateFields fields = new ClientStorageJsons.ClientGenerationStateFields();
-		fields.modpackId = active.modpackId();
-		fields.contentToken = active.contentToken();
-		fields.status = active.status();
-		fields.ownershipLedger = active.ownershipLedger().toFields();
-		fields.manifest = active.manifest() == null ? null : active.manifest().toFields();
-		fields.manifestSha1 = active.manifestSha1();
-		fields.createdAt = active.createdAt();
-		fields.selection = active.selection() == null ? null : SelectionJsons.SelectionFields.from(active.selection());
-		fields.bundleSha1 = active.bundleSha1();
-		fields.bundleSize = active.bundleSize();
-		fields.detached = active.detached();
-		return fields;
-	}
-
-	private static ClientStorageJsons.ClientStateFields toLegacyFields(StateSnapshot snapshot) {
-		ClientStorageJsons.ClientStateFields fields = new ClientStorageJsons.ClientStateFields();
-		fields.schemaVersion = 1;
-		fields.active = snapshot.active() == null ? null : toLegacyActive(snapshot.active());
-		for (var entry : snapshot.selections().entrySet()) {
-			fields.selections.put(entry.getKey(), SelectionJsons.SelectionFields.from(entry.getValue()));
-		}
-		fields.relayedPacks = new TreeSet<>(snapshot.relayedPacks());
-		fields.pendingInstall = snapshot.pendingInstall();
-		for (var pack : snapshot.overlays().entrySet()) {
-			fields.overlays.put(pack.getKey(), pack.getValue().stream().map(ClientStateFiles::fields).toList());
-		}
-		fields.merges = snapshot.merges().isEmpty() ? null : snapshot.merges();
-		fields.visit = fields(snapshot.visit());
-		return fields;
 	}
 
 	static ClientStorageJsons.ClientGenerationStateFields validatedActive(
 			ClientStorageJsons.ClientGenerationStateFields state) {
-		if (!ModpackId.isValid(state.modpackId) || !HashUtils.isSha1(state.contentToken)
-				|| !"ACTIVE".equals(state.status)) {
-			throw new IllegalArgumentException("Client active state identity is invalid");
-		}
-		OwnershipLedger.fromFields(state.ownershipLedger);
-		if (!state.modpackId.equals(state.ownershipLedger.modpackId)) {
-			throw new IllegalArgumentException("Client active state and its ledger belong to different modpacks");
-		}
-		if (state.bundleSha1 == null) state.bundleSha1 = "";
-		if (state.bundleSha1.isEmpty()) {
-			if (state.bundleSize != -1) {
-				throw new IllegalArgumentException("A generation without a generated bundle has no bundle size");
-			}
-		} else {
-			if (!HashUtils.isSha1(state.bundleSha1) || state.bundleSize < 0) {
-				throw new IllegalArgumentException("Client active state bundle is invalid");
-			}
-			state.bundleSha1 = HashUtils.normalizeSha1(state.bundleSha1);
-		}
-		if (state.manifest != null && !ContentTree.fromManifest(GroupManifestValidator.validate(state.manifest))
-				.token()
-				.equals(state.contentToken)) {
-			throw new IllegalArgumentException("Client active state carries a manifest that is not its own generation");
-		}
-		if (state.createdAt != null && !state.createdAt.isBlank()) Instant.parse(state.createdAt);
+		ActivePointerView.of(state);
 		return state;
 	}
 
 	/** Lenient read for rebuildable guards/indexes: missing or corrupt content reads as empty. */
 	ClientStorageJsons.ClientRuntimeFields readRuntimeLenient() {
 		try {
-			return parseRuntime(Files.readString(runtimeFile, StandardCharsets.UTF_8));
+			ClientStorageJsons.ClientRuntimeFields fields = ConfigTools.COMPACT.fromJson(
+					Files.readString(runtimeFile, StandardCharsets.UTF_8),
+					ClientStorageJsons.ClientRuntimeFields.class);
+			if (fields == null || fields.schemaVersion != 1) {
+				throw new JsonParseException("Client runtime state is invalid: " + runtimeFile);
+			}
+			return fields;
 		} catch (NoSuchFileException missing) {
 			return new ClientStorageJsons.ClientRuntimeFields();
 		} catch (IOException | JsonParseException | IllegalStateException e) {
@@ -746,25 +212,11 @@ public final class ClientStateFiles {
 			fields.schemaVersion = 1;
 			if (isEmpty(fields)) {
 				Files.deleteIfExists(runtimeFile);
-				return null;
+				return;
 			}
 			Files.createDirectories(runtimeFile.getParent());
 			DurableFiles.writeAtomic(runtimeFile, ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8));
-			return null;
 		});
-	}
-
-	ClientStorageJsons.ClientRuntimeFields readForUpdate() {
-		return readRuntimeLenient();
-	}
-
-	private ClientStorageJsons.ClientRuntimeFields parseRuntime(String text) throws JsonParseException {
-		ClientStorageJsons.ClientRuntimeFields fields = ConfigTools.COMPACT
-				.fromJson(text, ClientStorageJsons.ClientRuntimeFields.class);
-		if (fields == null || fields.schemaVersion != 1) {
-			throw new JsonParseException("Client runtime state is invalid: " + runtimeFile);
-		}
-		return fields;
 	}
 
 	String readStandardModsFingerprint() {
@@ -795,12 +247,12 @@ public final class ClientStateFiles {
 						: row.modpackId;
 				launched.add(new SessionWrites.Base(modpackId, row.path, row.sha1, row.size));
 			}
-			Map<String, UpdatePlan.FileState> writes = new TreeMap<>();
+			Map<String, FileState> writes = new TreeMap<>();
 			Set<String> merged = new HashSet<>();
 			for (ClientStorageJsons.SessionWriteFields row : fields.writes) {
 				writes.put(
-						row.path, row.deleted ? ClientOverlaySnapshot.REMOVED
-								: new UpdatePlan.FileState(row.sha1, row.size, true));
+						row.path,
+						row.deleted ? ClientOverlaySnapshot.REMOVED : new FileState(row.sha1, row.size, true));
 				if (row.merged) merged.add(PathFold.key(row.path));
 			}
 			return SessionWrites.launched(launched, fields.merges == null ? Map.of() : fields.merges)

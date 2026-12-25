@@ -20,7 +20,7 @@ import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.LiveModService;
@@ -34,6 +34,8 @@ import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
@@ -276,9 +278,9 @@ final class LiveLoad {
 			Shadow shadow) {
 		Map<String, String> next = new LinkedHashMap<>(projected);
 		Set<String> written = new LinkedHashSet<>();
-		for (UpdatePlan.FileEdit edit : update.files()) {
+		for (FileEdit edit : update.files()) {
 			if (!ModpackPathPolicy.isModPath(edit.relativePath())) continue;
-			if (edit.root() != UpdatePlan.Root.PROJECTION) continue;
+			if (edit.root() != Root.PROJECTION) continue;
 			if (!edit.hasWork()) continue;
 			written.add(edit.relativePath());
 			if (edit.after() == null) {
@@ -393,7 +395,7 @@ final class LiveLoad {
 	 */
 	private static Shadow shadow(ClientStorage storage, FileCache cache, ModFileCache mods) {
 		ProjectionLoader.LiveMods live = ProjectionLoader.readLiveMods(storage, cache, mods);
-		ClientConfigJsons.ClientConfigFieldsV3 config = storage.clientConfig().current();
+		ClientConfigFieldsV3 config = storage.clientConfig().current();
 		List<String> pinned = config == null || config.pinnedModIds == null ? List.of() : config.pinnedModIds;
 		return (
 				relativePath,

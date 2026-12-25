@@ -9,6 +9,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.GenerationHistory;
 
 /**
  * The public client entry type over {@link PackSession}: it keeps the static lifecycle factories the loader and screens
@@ -66,8 +67,8 @@ public class ModpackUpdater extends PackSession {
 			Runnable released,
 			ModpackLoaderService modpackLoader) {
 		rollBack(
-				storage, () -> new ClientGenerationStore(storage).rollbackTarget(modpackId, entry), modpackName,
-				released, modpackLoader);
+				storage, () -> GenerationHistory.load(storage, modpackId).rollbackTarget(entry), modpackName, released,
+				modpackLoader);
 	}
 
 	/** Goes to a version kept on this computer, always behind a preview, and leaves the pack detached. */

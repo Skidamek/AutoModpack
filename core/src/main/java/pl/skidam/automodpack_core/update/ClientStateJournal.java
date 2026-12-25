@@ -34,6 +34,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -186,7 +187,7 @@ public final class ClientStateJournal {
 
 	private static FileCache.FileFingerprint regularFingerprint(Path file) {
 		try {
-			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
+			StatSnapshot snapshot = FileCache.statSnapshot(file);
 			return snapshot.isTrackedRegularFile() ? snapshot.fingerprint() : null;
 		} catch (IOException missing) {
 			return null;

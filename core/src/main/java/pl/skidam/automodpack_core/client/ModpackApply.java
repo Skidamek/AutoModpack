@@ -36,7 +36,8 @@ import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -54,9 +55,7 @@ import pl.skidam.automodpack_core.screen.SourceAvailability;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.ActivePointerView;
-import pl.skidam.automodpack_core.update.ActiveState;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
-import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
@@ -68,6 +67,11 @@ import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
+import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
@@ -98,7 +102,7 @@ public final class ModpackApply implements AutoCloseable {
 	record Applied(
 			Changelogs changelogs,
 			InstallKind installKind,
-			Set<UpdatePlan.RestartReason> restartReasons,
+			Set<RestartReason> restartReasons,
 			boolean touchedStandardEarlyServiceMod,
 			Set<String> changedPaths,
 			Set<String> handledPaths,
@@ -157,7 +161,7 @@ public final class ModpackApply implements AutoCloseable {
 			return update;
 		}
 
-		ModpackJsons.ModpackContentFields installed() {
+		ModpackContentFields installed() {
 			if (restore != null) return null;
 			return update != null ? update.installed() : removal.installed();
 		}
@@ -306,7 +310,6 @@ public final class ModpackApply implements AutoCloseable {
 			if (wasDetached) {
 				LOGGER.info("Modpack {} is attached again: syncing to the server's current generation", modpackId);
 			}
-			return null;
 		});
 	}
 
@@ -378,8 +381,7 @@ public final class ModpackApply implements AutoCloseable {
 		AtomicBoolean stopped = new AtomicBoolean();
 		Thread worker = new Thread(() -> {
 			try {
-				ClientGenerationDiff.Result diff = ClientGenerationInventory
-						.plan(storage, target, storage.clientConfig().current());
+				ClientGenerationDiff.Result diff = ClientGenerationDiff.plan(storage, target);
 				acquire(diff.objects(), storage.identity().files, false, stopped);
 			} catch (Exception e) {
 				LOGGER.debug("Background update download stopped; the approved update downloads what is left", e);
@@ -473,7 +475,7 @@ public final class ModpackApply implements AutoCloseable {
 	Optional<Prepared> planRollback() throws Exception {
 		SelectedModpackTarget target = requireTarget();
 		if (switchAlreadyApplied(target)) return Optional.empty();
-		if (!ClientGenerationInventory.kept(storage, target)) {
+		if (!ClientGenerationDiff.kept(storage, target)) {
 			throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
 		}
 		startSourceFetch();
@@ -668,7 +670,7 @@ public final class ModpackApply implements AutoCloseable {
 	 * target already made it the newest entry there.
 	 */
 	private Set<String> newlyAddedChoosableGroups(SelectedModpackTarget target) throws IOException {
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		if (active == null || active.manifest() == null || !active.modpackId().equals(target.manifest().modpackId())) {
 			return Set.of();
 		}
@@ -693,8 +695,8 @@ public final class ModpackApply implements AutoCloseable {
 	private void recordUpdateChangelogs(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
 		UpdatePreview applied = previewFor(plan, false).withReferences(resolveMainPageReferences(update));
 		plan.changelogs.replaceWith(applied);
-		if (update.plan().restartReasons().contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH)) {
-			ModpackJsons.ModpackContentFields pack = plan.target.flatTarget();
+		if (update.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) {
+			ModpackContentFields pack = plan.target.flatTarget();
 			plan.changelogs.setRequiredLauncherVersions(pack.mcVersion, pack.loader, pack.loaderVersion);
 		}
 		ChangeSet.Summary summary = plan.changelogs.changeSet().summary();
@@ -725,23 +727,21 @@ public final class ModpackApply implements AutoCloseable {
 	long remainingSelectedBytes() throws IOException {
 		SelectedModpackTarget target = requireTarget();
 		if (target.flatTarget() == null) throw new IOException("Selected modpack target is unavailable");
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.objects(storage, target, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.objects(storage, target);
 		return remainingBytes(observed.objects().fetchItems());
 	}
 
 	/** Acquires the first install's target objects before the welcome, so the review does not move under the player. */
 	void preacquire() throws Exception {
 		SelectedModpackTarget target = requireTarget();
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.objects(storage, target, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.objects(storage, target);
 		acquire(observed.objects(), storage.identity().files, false);
 	}
 
 	// --- acquisition: verified local copies, platform lookup, and the missing-object downloads ---
 
 	/** Remaining wire cost of the diff's missing objects, counting finished staging slices as already fetched. */
-	long remainingBytes(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) throws IOException {
+	long remainingBytes(Collection<ModpackContentItem> items) throws IOException {
 		long bytes = 0;
 		for (var item : items) bytes += PartialResume.remainingBytes(storage.stagingDirectory(), item.sha1, item.size);
 		return bytes;
@@ -758,10 +758,10 @@ public final class ModpackApply implements AutoCloseable {
 			AtomicBoolean stopped) throws Exception {
 		if (playerFacing) WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		reserveObjects(objects.targetHashes());
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = objects.items();
-		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missing = new LinkedHashSet<>();
+		Map<String, ModpackContentItem> itemsByHash = objects.items();
+		Set<ModpackContentItem> missing = new LinkedHashSet<>();
 		for (String hash : objects.unresolved()) {
-			ModpackJsons.ModpackContentFields.ModpackContentItem item = itemsByHash.get(hash);
+			ModpackContentItem item = itemsByHash.get(hash);
 			if (item == null) continue;
 			ClientObjectStore.Acquisition acquisition = ClientObjectStore.acquireVerified(
 					storage.objectFile(hash), hash, item.size, objects.sources().getOrDefault(hash, List.of()), cache,
@@ -803,7 +803,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private boolean downloadModpack(
-			Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files,
+			Set<ModpackContentItem> files,
 			PackTransport transport,
 			long startFetching,
 			long totalBytes,
@@ -831,7 +831,7 @@ public final class ModpackApply implements AutoCloseable {
 			manager.finish();
 			throw downloadStopped();
 		}
-		Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
+		Map<ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 		try {
 			if (playerFacing) showDownload();
 			manager.attachTransport(transport);
@@ -889,11 +889,9 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	/** The failed files as browser downloads, or nothing when any of them has no page to download it from. */
-	private List<ManualDownloadView.Item> manualDownloads(
-			Set<ModpackJsons.ModpackContentFields.ModpackContentItem> failed,
-			FetchManager fetchManager) {
+	private List<ManualDownloadView.Item> manualDownloads(Set<ModpackContentItem> failed, FetchManager fetchManager) {
 		List<ManualDownloadView.Item> items = new ArrayList<>();
-		for (ModpackJsons.ModpackContentFields.ModpackContentItem item : failed) {
+		for (ModpackContentItem item : failed) {
 			String url = fetchManager.manualDownloadUrlFor(item.sha1);
 			if (url == null) return List.of();
 			String cfName = fetchManager.curseForgeFileNameFor(item.sha1);
@@ -932,7 +930,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	/** The installed object each missing archive most likely updates: the active pack's files still in the store. */
-	private Map<String, Path> deltaBases(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files) {
+	private Map<String, Path> deltaBases(Set<ModpackContentItem> files) {
 		Map<String, String> targets = new HashMap<>();
 		for (var item : files) {
 			if (ZipDelta.eligible(item.file, item.size)) targets.put(item.file, item.sha1);
@@ -1026,7 +1024,7 @@ public final class ModpackApply implements AutoCloseable {
 		if (sourceFetchManager != null && sourceFetchManager.isCancelled()) sourceFetchManager = null;
 		if (sourceFetchManager == null) {
 			SelectedModpackTarget target = selectedTarget;
-			ModpackJsons.ModpackContentFields catalogue = target == null ? null : target.completeTarget();
+			ModpackContentFields catalogue = target == null ? null : target.completeTarget();
 			List<FetchManager.FetchData> fetchData = catalogue == null || catalogue.list == null ? List.of()
 					: fetchData(catalogue.list);
 			if (!fetchData.isEmpty()) beginSourceFetch(fetchData);
@@ -1087,9 +1085,9 @@ public final class ModpackApply implements AutoCloseable {
 
 	int planUnverifiedJarCount(UpdatePlan plan) {
 		if (plan == null) return 0;
-		List<UpdatePlan.FileEdit> jarEdits = new ArrayList<>();
+		List<FileEdit> jarEdits = new ArrayList<>();
 		Set<String> hashes = new LinkedHashSet<>();
-		for (UpdatePlan.FileEdit operation : plan.files()) {
+		for (FileEdit operation : plan.files()) {
 			if (operation.after() == null || !operation.hasWork() || operation.landed()) continue;
 			if (!JarUtils.hasJarExtension(operation.relativePath())) continue;
 			jarEdits.add(operation);
@@ -1099,7 +1097,7 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
 		int count = 0;
-		for (UpdatePlan.FileEdit operation : jarEdits) {
+		for (FileEdit operation : jarEdits) {
 			if (!firstPartyHit(operation.expectedHash(), records)) count++;
 		}
 		return count;
@@ -1115,7 +1113,7 @@ public final class ModpackApply implements AutoCloseable {
 		return manager == null ? Set.of() : manager.unreachableProviders();
 	}
 
-	FetchManager sourceFetch(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
+	FetchManager sourceFetch(Collection<ModpackContentItem> items) {
 		List<FetchManager.FetchData> fetchData = fetchData(items);
 		FetchManager current = sourceFetchManager;
 		if (current != null && !current.isCancelled()
@@ -1126,8 +1124,7 @@ public final class ModpackApply implements AutoCloseable {
 		return beginSourceFetch(fetchData);
 	}
 
-	private static List<FetchManager.FetchData> fetchData(
-			Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
+	private static List<FetchManager.FetchData> fetchData(Collection<ModpackContentItem> items) {
 		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
 		for (var item : items) addSourceFetchData(unique, item.file, item.sha1, item.murmur);
 		return new ArrayList<>(unique.values());
@@ -1152,27 +1149,26 @@ public final class ModpackApply implements AutoCloseable {
 	ChangeSet.ReferenceProvider resolveMainPageReferences(ApplyPlan.PreparedPlan prepared) {
 		FetchManager manager = sourceFetchManager;
 		if (manager == null) return (location, path) -> List.of();
-		Map<UpdatePlan.FileKey, String> hashes = new LinkedHashMap<>();
-		for (UpdatePlan.FileEdit operation : prepared.plan().files()) {
+		Map<FileKey, String> hashes = new LinkedHashMap<>();
+		for (FileEdit operation : prepared.plan().files()) {
 			if (!operation.hasWork() || operation.landed()) continue;
-			UpdatePlan.FileKey file = new UpdatePlan.FileKey(operation.root(), operation.relativePath());
+			FileKey file = new FileKey(operation.root(), operation.relativePath());
 			if (operation.after() != null) hashes.put(file, operation.expectedHash());
 			else {
-				UpdatePlan.FileState original = prepared.originalFiles().get(file);
+				FileState original = prepared.originalFiles().get(file);
 				if (original != null && original.sha1() != null) hashes.put(file, original.sha1());
 			}
 		}
-		Map<UpdatePlan.FileKey, List<String>> resolved = new LinkedHashMap<>();
+		Map<FileKey, List<String>> resolved = new LinkedHashMap<>();
 		for (var entry : hashes.entrySet()) {
 			List<String> mainPageUrls = manager.mainPageUrlsFor(entry.getValue());
 			if (mainPageUrls.isEmpty()) continue;
 			resolved.put(entry.getKey(), mainPageUrls);
 		}
-		Map<UpdatePlan.FileKey, List<String>> references = Map.copyOf(resolved);
+		Map<FileKey, List<String>> references = Map.copyOf(resolved);
 		return (location, path) -> {
 			try {
-				return references
-						.getOrDefault(new UpdatePlan.FileKey(UpdatePlan.Root.valueOf(location), path), List.of());
+				return references.getOrDefault(new FileKey(Root.valueOf(location), path), List.of());
 			} catch (IllegalArgumentException e) {
 				return List.of();
 			}

@@ -21,6 +21,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.json.AppendLog;
@@ -163,7 +164,7 @@ public final class OwedFiles {
 	private Content onDisk(Root root, String path) throws IOException {
 		FileCache cache = storage.identity().files;
 		Path file = storage.rootedPath(root, path);
-		FileCache.StatSnapshot snapshot;
+		StatSnapshot snapshot;
 		try {
 			snapshot = FileCache.statSnapshot(file);
 		} catch (NoSuchFileException missing) {

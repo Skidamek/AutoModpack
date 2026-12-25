@@ -47,7 +47,7 @@ public final class RelayHosting {
 	 * in its place.
 	 */
 	public static Relayed of(ClientStorage storage, String modpackId) throws IOException {
-		ActiveState state = ClientGenerationStore.requireActive(storage, modpackId);
+		ActivePointerView state = ClientGenerationStore.requireActive(storage, modpackId);
 		Path head = storage.historyHeadFile(state.modpackId());
 		Path journal = storage.historyJournalFile(state.modpackId());
 		if (!isStored(head) || !isStored(journal)) {
@@ -173,7 +173,7 @@ public final class RelayHosting {
 	 * another lineage for the same pack, and then its head describes something this client does not run; serving it
 	 * would hand guests a pack the host never installed.
 	 */
-	private static boolean sameGeneration(ActiveState state, GenerationJsons.HeadDocumentFields head) {
+	private static boolean sameGeneration(ActivePointerView state, GenerationJsons.HeadDocumentFields head) {
 		if (!HashUtils.isSha1(head.contentToken)
 				|| !HashUtils.normalizeSha1(head.contentToken).equals(HashUtils.normalizeSha1(state.contentToken()))) {
 			return false;

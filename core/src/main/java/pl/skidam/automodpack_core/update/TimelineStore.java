@@ -12,11 +12,13 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
+import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -80,7 +82,7 @@ final class TimelineStore {
 
 	/** The timeline's pinned object references for a receipt, parsed straight from the schema-3 delta lines without proving trees. */
 	static Map<String, Long> receiptPins(Path file, Path clockAnchor) throws IOException {
-		FileCache.StatSnapshot snapshot;
+		StatSnapshot snapshot;
 		try {
 			snapshot = FileCache.statSnapshot(file);
 		} catch (NoSuchFileException missing) {
@@ -174,7 +176,7 @@ final class TimelineStore {
 		}
 
 		private void pin(ClientStorageJsons.InstanceTreeFields.FileFields row) {
-			InstanceTree.TrackedFile file = InstanceTree.tracked(row);
+			TrackedFile file = InstanceTree.tracked(row);
 			String hash = HashUtils.normalizeSha1(file.sha1());
 			long size = file.size();
 			Long previous = pins.get(hash);

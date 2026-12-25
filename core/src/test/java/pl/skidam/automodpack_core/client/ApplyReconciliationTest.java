@@ -33,9 +33,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
-import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
-import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OverlayRows;
@@ -125,7 +123,7 @@ class ApplyReconciliationTest {
 		write(storage.gamePath(EDITABLE_PATH), rewrite);
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			ClientGenerationReconcile.putBackDrift(
-					storage, ClientGenerationVerdict.read(storage, packTarget, storage.clientConfig().current()));
+					storage, ClientGenerationDiff.verdict(storage, packTarget));
 		}
 		assertArrayEquals(
 				"server-default".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(storage.gamePath(EDITABLE_PATH)));
@@ -149,8 +147,7 @@ class ApplyReconciliationTest {
 	private static void reconcile(ClientStorage storage, SelectedModpackTarget target) throws Exception {
 		try (FileCache cache = new FileCache(storage.fileCacheFile());
 				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationInventory
-					.plan(storage, target, storage.clientConfig().current());
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(storage, target);
 			ClientGenerationReconcile.reconcile(storage, observed);
 		}
 	}

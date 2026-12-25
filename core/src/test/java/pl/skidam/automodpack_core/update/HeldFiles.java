@@ -25,7 +25,7 @@ public final class HeldFiles {
 	public static void putBackDrift(ClientStorage storage, UpdateCommit commit, SelectedModpackTarget active)
 			throws IOException {
 		ClientGenerationReconcile.putBackDrift(
-				storage, commit, ClientGenerationVerdict.read(storage, active, storage.clientConfig().current()));
+				storage, commit, ClientGenerationDiff.verdict(storage, active));
 	}
 
 	public static OfflineRepair repair(ClientStorage storage, Predicate<Path> held) {

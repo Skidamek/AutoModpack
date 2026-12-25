@@ -15,7 +15,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.PathFold;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
@@ -46,12 +46,12 @@ public final class ClientGenerationReconcile {
 	public static Result reconcile(ClientStorage storage, Result observed) throws IOException {
 		Objects.requireNonNull(storage, "storage");
 		Objects.requireNonNull(observed, "observed");
-		ModpackJsons.ModpackContentFields installed = observed.installed();
+		ModpackContentFields installed = observed.installed();
 		InGameSession.captureOwed(storage, observed.owed());
 		if (installed == null || installed.list == null) {
 			if (observed.target() == null) return observed;
 			ClientOverlaySnapshot overlay = storage.overlaySnapshot(observed.target().modpackId);
-			return observed.toBuilder().overlays(overlay, overlay).build();
+			return observed.reconciled(observed.sameFiles(), overlay, overlay);
 		}
 
 		Map<FileKey, FileState> files = observed.files();
@@ -97,13 +97,7 @@ public final class ClientGenerationReconcile {
 		ClientOverlaySnapshot installedOverlay = storage.overlaySnapshot(installed.modpackId);
 		ClientOverlaySnapshot targetOverlay = observed.target() == null || samePackTarget ? installedOverlay
 				: storage.overlaySnapshot(observed.target().modpackId);
-		UpdatePlanner.SelectionContext selection = observed.selection();
-		if (selection != null) selection = selection.withInstalledOverlay(installedOverlay);
-		return observed.toBuilder()
-				.sameFiles(sameFiles(storage, observed))
-				.overlays(targetOverlay, installedOverlay)
-				.selection(selection)
-				.build();
+		return observed.reconciled(sameFiles(storage, observed), targetOverlay, installedOverlay);
 	}
 
 	/**
@@ -120,7 +114,7 @@ public final class ClientGenerationReconcile {
 			throws IOException {
 		Objects.requireNonNull(storage, "storage");
 		Objects.requireNonNull(observed, "observed");
-		ModpackJsons.ModpackContentFields installed = observed.installed();
+		ModpackContentFields installed = observed.installed();
 		if (installed == null || observed.target() == null
 				|| !observed.target().modpackId.equals(installed.modpackId)) {
 			return null;

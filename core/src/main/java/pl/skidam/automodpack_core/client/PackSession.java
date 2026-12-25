@@ -21,14 +21,14 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.LiveModService;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
@@ -62,7 +62,7 @@ import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateLoopDetector;
-import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.WorkStatus;
@@ -629,8 +629,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			return new LaunchDecision(ApplyPolicy.LaunchAction.SKIP_MANUAL_DOWNLOAD, null);
 		}
 		ApplyPolicy.LaunchAction action = ApplyPolicy.launchDecision(
-				prepared.installKind(),
-				prepared.plan().restartReasons().contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH),
+				prepared.installKind(), prepared.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH),
 				leavesNewLocalMods(prepared), apply.planWritesUnverifiedJar(prepared.plan()), trustedBootstrap,
 				launchWritesUnverified(), ApplyPolicy.needsReview(prepared));
 		if (action == ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION) {
@@ -984,7 +983,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		return apply.consent(prepared, ModpackApply.Consent.APPROVE);
 	}
 
-	private ModpackJsons.ModpackContentFields storedTarget() throws IOException {
+	private ModpackContentFields storedTarget() throws IOException {
 		return new ClientGenerationStore(storage).readActiveTarget()
 				.map(SelectedModpackTarget::flatTarget)
 				.orElse(null);
@@ -1259,7 +1258,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	private VersionSwitchNotice firstInstallVersionSwitch(SelectedModpackTarget target) {
 		LauncherVersionSwapper.Versions advertised = LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget());
 		if (advertised == null) return VersionSwitchNotice.NONE;
-		ClientConfigJsons.ClientConfigFieldsV3 config = storage.clientConfig().current();
+		ClientConfigFieldsV3 config = storage.clientConfig().current();
 		boolean syncVersions = config == null || config.syncVersions;
 		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
 				advertised.loader(), advertised.loaderVersion(), advertised.mcVersion(), syncVersions,

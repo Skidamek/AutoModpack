@@ -554,7 +554,7 @@ class StateFilesTest {
 
 		PackVisit afterRestart = new ClientStateFiles(
 				storage.stateFile(), storage.gameDirectory().resolve(StoragePaths.CLIENT_RUNTIME_FILE),
-				storage.gameDirectory().resolve(StoragePaths.CLIENT_MUTATION_LOCK_FILE)).openVisit();
+				storage.gameDirectory().resolve(StoragePaths.CLIENT_MUTATION_LOCK_FILE)).snapshot().openVisit();
 
 		assertEquals(
 				new PackVisit(visited.manifest().modpackId(), home.manifest().modpackId(), home.contentToken(), true),

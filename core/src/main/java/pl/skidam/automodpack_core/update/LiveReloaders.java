@@ -14,6 +14,8 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
  * Runs the registered {@link LiveReloader}s in {@link LiveReloader.Phase} order after game-directory files land and
@@ -116,8 +118,8 @@ public final class LiveReloaders {
 	public static Map<String, LiveReloader.ChangeKind> plannedGameDirChanges(UpdatePlan plan) {
 		if (plan == null) return Map.of();
 		Map<String, LiveReloader.ChangeKind> changes = new LinkedHashMap<>();
-		for (UpdatePlan.FileEdit file : plan.files()) {
-			if (file.root() != UpdatePlan.Root.GAME_DIR || !file.hasWork()) continue;
+		for (FileEdit file : plan.files()) {
+			if (file.root() != Root.GAME_DIR || !file.hasWork()) continue;
 			if (file.relativePath() == null || file.relativePath().isBlank()) continue;
 			String path = LogicalPath.normalize(file.relativePath());
 			changes.put(path, file.after() == null ? LiveReloader.ChangeKind.DELETED : LiveReloader.ChangeKind.WRITTEN);

@@ -58,7 +58,7 @@ public final class CasCollector {
 	private static ExpectedSizes roots(ClientStorage storage, boolean receiptOnly, HistoryTrim trim)
 			throws IOException {
 		ExpectedSizes retained = new ExpectedSizes();
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		if (active != null && active.manifest() != null) {
 			if (HashUtils.isSha1(active.manifestSha1())) {
 				retained.optional(HashUtils.normalizeSha1(active.manifestSha1()), -1, "active generation policy");
@@ -94,7 +94,7 @@ public final class CasCollector {
 
 	private static void collectRetainedGenerationClaims(
 			ClientStorage storage,
-			ActiveState active,
+			ActivePointerView active,
 			HistoryTrim trim,
 			ExpectedSizes retained) throws IOException {
 		ClientGenerationCatalog catalog = new ClientGenerationCatalog(storage);
@@ -116,7 +116,7 @@ public final class CasCollector {
 
 	private static void collectRelayClaims(
 			ClientStorage storage,
-			ActiveState active,
+			ActivePointerView active,
 			HistoryTrim trim,
 			ExpectedSizes retained) throws IOException {
 		PackMirror mirror = new PackMirror(storage);

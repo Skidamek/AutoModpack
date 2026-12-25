@@ -11,6 +11,8 @@ import java.util.function.Function;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -69,7 +71,7 @@ public final class UpdateJournal {
 				throw new UnusablePendingTransactionException(unusable);
 			}
 			if (pending == null) return;
-			for (UpdatePlan.FileEdit file : pending.transaction().plan().files()) {
+			for (FileEdit file : pending.transaction().plan().files()) {
 				if (file.after() != null) {
 					retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
 				}
@@ -155,8 +157,7 @@ public final class UpdateJournal {
 										.stream()
 										.map(
 												file -> phase == UpdateTransaction.Phase.COMMITTED
-														|| file.root() != UpdatePlan.Root.PROJECTION ? file.done()
-																: file.owed())
+														|| file.root() != Root.PROJECTION ? file.done() : file.owed())
 										.toList()));
 		return new Cursor(transaction, UpdateTransaction.Phase.PREPARING);
 	}

@@ -23,6 +23,17 @@ public final class ClientStorageMutation {
 		return run(storage.mutationLockFile(), operation);
 	}
 
+	public static void run(ClientStorage storage, Action action) throws IOException {
+		run(storage.mutationLockFile(), action);
+	}
+
+	static void run(Path lockFile, Action action) throws IOException {
+		run(lockFile, () -> {
+			action.run();
+			return null;
+		});
+	}
+
 	static <T> T run(Path lockFile, Operation<T> operation) throws IOException {
 		// One key per physical file: a second key for the same file would make this JVM's own FileLock overlap.
 		Path path = lockFile.toAbsolutePath().normalize();
@@ -72,6 +83,11 @@ public final class ClientStorageMutation {
 		ReentrantLock jvmLock = JVM_LOCKS.get(path);
 		return jvmLock != null && jvmLock.isHeldByCurrentThread() ? path : null;
 	}
+	@FunctionalInterface
+	public interface Action {
+		void run() throws IOException;
+	}
+
 	@FunctionalInterface
 	public interface Operation<T> {
 		T run() throws IOException;

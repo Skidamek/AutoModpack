@@ -21,6 +21,7 @@ import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.PathFold;
@@ -29,6 +30,10 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.UpdatePlan.Content;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
+import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -231,7 +236,7 @@ public final class OfflineRepair {
 	/** One durable REPAIR transaction: the pinned generation, the plan's exact rows, and the current player choices. */
 	private UpdateCommit.Outcome commitRepair(
 			Analysis current,
-			List<UpdatePlan.FileEdit> rows,
+			List<FileEdit> rows,
 			ClientMergeResolver.Resolution merges) throws IOException {
 		UpdateTransaction transaction = changing(
 				storage, current.observations().owed, current.prepared().request().activeTarget(), rows);
@@ -245,7 +250,7 @@ public final class OfflineRepair {
 			ClientStorage storage,
 			OwedFiles owed,
 			SelectedModpackTarget target,
-			List<UpdatePlan.FileEdit> rows) throws IOException {
+			List<FileEdit> rows) throws IOException {
 		String modpackId = target.manifest().modpackId();
 		UpdatePlan plan = owed.rebased(
 				new UpdatePlan(
@@ -261,7 +266,7 @@ public final class OfflineRepair {
 			throws IOException {
 		FileCache fileCache = storage.identity().files;
 		long repairedCas = healCasObjects(current);
-		List<UpdatePlan.FileEdit> rows = new ArrayList<>();
+		List<FileEdit> rows = new ArrayList<>();
 		long repairedFiles = 0;
 		for (Expected expected : current.expected()
 				.values()
@@ -277,7 +282,7 @@ public final class OfflineRepair {
 				continue;
 			}
 			rows.add(
-					new UpdatePlan.FileEdit(
+					new FileEdit(
 							rootOf(expected.place()), expected.logicalPath(), before(observation),
 							content(expected.content()), Boolean.TRUE, null, null, null));
 			repairedFiles++;
@@ -292,7 +297,7 @@ public final class OfflineRepair {
 			ClientObjectStore.storeForPlan(storage, edit.getValue().sha1(), edit.getValue().content());
 			boolean reset = editableResetPaths.contains(edit.getKey());
 			rows.add(
-					new UpdatePlan.FileEdit(
+					new FileEdit(
 							Root.GAME_DIR, edit.getKey(), before(observation),
 							content(edit.getValue().sha1(), edit.getValue().size()), Boolean.TRUE,
 							reset ? UpdatePlan.PreservationProof.PLAYER_CONSENT : null, null, null));
@@ -304,7 +309,7 @@ public final class OfflineRepair {
 			Observation observation = current.observations().get(target);
 			if (observation == null || observation.unsupported()) continue;
 			rows.add(
-					new UpdatePlan.FileEdit(
+					new FileEdit(
 							Root.PROJECTION, extraPath, before(observation), null, Boolean.TRUE, null, null, null));
 			repairedFiles++;
 		}
@@ -322,7 +327,7 @@ public final class OfflineRepair {
 				continue;
 			}
 			rows.add(
-					new UpdatePlan.FileEdit(
+					new FileEdit(
 							Root.GAME_DIR, candidate.logicalPath(), before(candidate),
 							content(candidate.defaultHash(), candidate.defaultSize()), Boolean.TRUE,
 							UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null));
@@ -343,14 +348,14 @@ public final class OfflineRepair {
 			}
 			RecoveredFiles.keepFile(storage, observation.path(), path, observation.hash(), observation.size());
 			rows.add(
-					new UpdatePlan.FileEdit(
+					new FileEdit(
 							Root.GAME_DIR, path, before(observation), null, Boolean.TRUE,
 							UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null));
 			archived++;
 		}
 		rows.sort(
-				Comparator.comparingInt((UpdatePlan.FileEdit file) -> file.root().ordinal())
-						.thenComparing(UpdatePlan.FileEdit::relativePath));
+				Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
+						.thenComparing(FileEdit::relativePath));
 		return new RepairWork(List.copyOf(rows), merges, repairedCas, repairedFiles, resets, archived);
 	}
 
@@ -391,21 +396,21 @@ public final class OfflineRepair {
 		return place == Place.PROJECTION ? Root.PROJECTION : Root.GAME_DIR;
 	}
 
-	private static UpdatePlan.Content before(Observation observation) {
+	private static Content before(Observation observation) {
 		return observation == null || observation.unsupported() ? null
-				: new UpdatePlan.Content(observation.hash(), observation.size());
+				: new Content(observation.hash(), observation.size());
 	}
 
-	private static UpdatePlan.Content before(EditableResetCandidate candidate) {
-		return candidate.absent() ? null : new UpdatePlan.Content(candidate.currentHash(), candidate.currentSize());
+	private static Content before(EditableResetCandidate candidate) {
+		return candidate.absent() ? null : new Content(candidate.currentHash(), candidate.currentSize());
 	}
 
-	private static UpdatePlan.Content content(ContentRef content) {
-		return new UpdatePlan.Content(content.sha1(), content.size());
+	private static Content content(ContentRef content) {
+		return new Content(content.sha1(), content.size());
 	}
 
-	private static UpdatePlan.Content content(String sha1, long size) {
-		return new UpdatePlan.Content(sha1, size);
+	private static Content content(String sha1, long size) {
+		return new Content(sha1, size);
 	}
 
 	private static Set<String> normalizedSelection(Set<String> paths) {
@@ -497,7 +502,7 @@ public final class OfflineRepair {
 										live == null));
 					}
 					// An edit is owed its stored copy only while the player still has it.
-					UpdatePlan.FileState kept = overlay.intent(logicalPath, item.sha1, item.size);
+					FileState kept = overlay.intent(logicalPath, item.sha1, item.size);
 					if (kept != null && kept.regularFile()) {
 						addExpected(
 								expected,
@@ -517,7 +522,7 @@ public final class OfflineRepair {
 		}
 
 		String selectionDigest = UpdateTransaction.digest(request.activeTarget().selection().intent());
-		UpdatePlan.NestedCopy generated = storage.activeBundle();
+		NestedCopy generated = storage.activeBundle();
 		if (generated != null) {
 			String logicalPath = ModpackPathPolicy.generatedBundlePath();
 			ContentRef content = new ContentRef(generated.sha1(), generated.size());
@@ -541,7 +546,7 @@ public final class OfflineRepair {
 		// Editable mod files keep a live copy in the game directory; until the player removes one, that copy belongs to the pack, not to the unowned-mod archive.
 		for (var item : request.activeTarget().flatTarget().list) {
 			String editablePath = LogicalPath.normalize(item.file);
-			UpdatePlan.FileState kept = item.editable ? overlay.intent(editablePath, item.sha1, item.size) : null;
+			FileState kept = item.editable ? overlay.intent(editablePath, item.sha1, item.size) : null;
 			if (item.editable && (kept == null || kept.regularFile())
 					&& ModpackPathPolicy.isActiveCanonicalMod(editablePath)) {
 				ownedLiveMods.add(editablePath);
@@ -645,7 +650,7 @@ public final class OfflineRepair {
 		List<String> extras = new ArrayList<>();
 		FileCache.walkTree(projectionRoot, new FileCache.TreeVisitor() {
 			@Override
-			public void regularFile(Path file, FileCache.StatSnapshot snapshot) throws IOException {
+			public void regularFile(Path file, StatSnapshot snapshot) throws IOException {
 				String logicalPath = LogicalPath.normalize(projectionRoot.relativize(file).toString());
 				if (expectedProjectionKeys.contains(PathFold.key(logicalPath))) return;
 				if (observations.observe(file, projectionRoot) != null) extras.add(logicalPath);
@@ -826,7 +831,7 @@ public final class OfflineRepair {
 			List<String> extraProjectionPaths) {}
 
 	private record RepairWork(
-			List<UpdatePlan.FileEdit> rows,
+			List<FileEdit> rows,
 			ClientMergeResolver.Resolution merges,
 			long repairedCasObjects,
 			long repairedMaterializedFiles,

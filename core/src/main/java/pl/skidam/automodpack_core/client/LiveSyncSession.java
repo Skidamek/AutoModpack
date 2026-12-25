@@ -10,7 +10,7 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -114,7 +114,7 @@ public final class LiveSyncSession {
 			}
 			try {
 				SelectedModpackTarget target = sync.resolve(fetched, null);
-				ModpackJsons.ModpackContentFields flat = target.flatTarget();
+				ModpackContentFields flat = target.flatTarget();
 				String modpackId = flat.modpackId;
 				String displayName = displayName(target);
 				String token = target.document().contentToken();

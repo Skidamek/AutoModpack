@@ -240,7 +240,7 @@ class ClientStorageLocksTest {
 					"the committed pack's catalog record survives");
 			assertTrue(Files.exists(storage.historyJournalFile(modpackId)), "the committed pack's mirror survives");
 			assertTrue(storage.selections().get(modpackId).isPresent(), "the committed pack's selection survives");
-			assertEquals(target.document().contentToken(), storage.activeState().contentToken());
+			assertEquals(target.document().contentToken(), storage.activePointer().contentToken());
 		} finally {
 			releaseBuild.countDown();
 			pool.shutdownNow();

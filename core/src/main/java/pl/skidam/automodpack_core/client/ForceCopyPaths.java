@@ -11,7 +11,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.loader.ModFileCache;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 
@@ -25,14 +25,14 @@ final class ForceCopyPaths {
 	private ForceCopyPaths() {}
 
 	static Set<String> ofActiveMods(
-			Iterable<ModpackJsons.ModpackContentFields.ModpackContentItem> items,
+			Iterable<ModpackContentItem> items,
 			Set<String> services,
-			Function<ModpackJsons.ModpackContentFields.ModpackContentItem, Path> resolve,
+			Function<ModpackContentItem, Path> resolve,
 			ModFileCache mods,
 			FileCache cache) {
 		if (services == null || services.isEmpty()) return Set.of();
 		Set<String> paths = new TreeSet<>();
-		for (ModpackJsons.ModpackContentFields.ModpackContentItem item : items) {
+		for (ModpackContentItem item : items) {
 			String relative = LogicalPath.normalize(item.file);
 			if (!ModpackPathPolicy.isActiveCanonicalMod(relative)) continue;
 			Path source = resolve.apply(item);

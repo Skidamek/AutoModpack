@@ -17,12 +17,8 @@ public final class PackLifecycle {
 	/** Deletes every retained local artifact for one inactive modpack and collects objects no longer referenced by another pack. */
 	public void forgetModpack(String modpackId) throws IOException {
 		storage.apply(() -> {
-			ClientStorageMutation.run(storage, () -> {
-				forgetModpackLocked(modpackId);
-				return null;
-			});
+			ClientStorageMutation.run(storage, () -> { forgetModpackLocked(modpackId); });
 			ClientObjectStore.pruneUnreachableObjects(storage);
-			return null;
 		});
 	}
 
@@ -36,7 +32,6 @@ public final class PackLifecycle {
 			state.relayedPacks.remove(normalizedModpackId);
 			state.selections.remove(normalizedModpackId);
 			if (normalizedModpackId.equals(state.pendingInstall)) state.pendingInstall = "";
-			return null;
 		});
 		// The player's edits live as long as the pack's history: a timeline that can still restore the pack keeps them.
 		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) {

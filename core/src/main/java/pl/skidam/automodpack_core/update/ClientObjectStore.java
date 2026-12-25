@@ -18,6 +18,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
@@ -293,19 +294,17 @@ public final class ClientObjectStore {
 		throw new IOException("Client state kept changing while reading its ownership references");
 	}
 
-	/** Root revision plus the timeline, pending journal, and generation catalog detects any durable state advance during a sweep. */
+	/** The state file plus the timeline, pending journal, and generation catalog detects any durable state advance during a sweep. */
 	private static String observationRevision(ClientStorage storage) throws IOException {
-		return storage.stateRevision() + "|" + fileFingerprint(storage.stateFile()) + "|"
-				+ fileFingerprint(storage.stateHistoryJournalFile()) + "|" + fileFingerprint(storage.transactionFile())
-				+ "|" + CasCollector.catalogFingerprint(storage);
+		return fileFingerprint(storage.stateFile()) + "|" + fileFingerprint(storage.stateHistoryJournalFile()) + "|"
+				+ fileFingerprint(storage.transactionFile()) + "|" + CasCollector.catalogFingerprint(storage);
 	}
 
 	private static String fileFingerprint(Path file) throws IOException {
 		try {
-			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
+			StatSnapshot snapshot = FileCache.statSnapshot(file);
 			if (!snapshot.isTrackedRegularFile()) return "other";
-			FileCache.FileFingerprint fp = snapshot.fingerprint();
-			return fp.size() + ":" + fp.lastModifiedNanos() + ":" + fp.fileKey();
+			return snapshot.fingerprint().toString();
 		} catch (NoSuchFileException missing) {
 			return "absent";
 		}

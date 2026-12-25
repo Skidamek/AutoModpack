@@ -17,7 +17,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -224,7 +223,7 @@ final class PlannerTableFixtures {
 			ModpackJsons.ModpackContentFields installed,
 			ModpackJsons.ModpackContentFields target,
 			Map<FileKey, FileState> files) {
-		return UpdatePlanner.Input.builder(installed, target, files).planInputs(config()).build();
+		return new UpdatePlanner.Input(installed, target, files);
 	}
 
 	static UpdatePlan planWithGeneratedCopies(
@@ -233,11 +232,9 @@ final class PlannerTableFixtures {
 			List<NestedCopy> previous,
 			List<NestedCopy> generated) {
 		return UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(null, target, files)
+				new UpdatePlanner.Input(null, target, files)
 						.previousNestedCopies(previous)
-						.nestedCandidates(generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList())
-						.planInputs(config())
-						.build());
+						.nestedCandidates(generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList()));
 	}
 
 	static UpdatePlan caseFoldPlan(String targetHash, boolean oneFile) {
@@ -256,10 +253,8 @@ final class PlannerTableFixtures {
 				? Map.of(new FileKey(Root.GAME_DIR, after), new FileKey(Root.GAME_DIR, before))
 				: Map.of();
 		return UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(installed, target, files)
-						.planInputs(config())
-						.sameFiles(sameFiles)
-						.build());
+				new UpdatePlanner.Input(installed, target, files)
+						.sameFiles(sameFiles));
 	}
 
 	static List<FileEdit> gameOps(UpdatePlan plan) {
@@ -380,8 +375,7 @@ final class PlannerTableFixtures {
 	}
 
 	static ClientGenerationDiff.Result read(ClientStorage storage, SelectedModpackTarget target) throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.plan(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(storage, target);
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		return ClientGenerationMods.afterAcquisition(storage, observed, request -> {});
 	}

@@ -36,6 +36,22 @@ public record PackVisit(
 				: new PackVisit(modpackId, active.modpackId(), active.contentToken(), active.detached());
 	}
 
+	static PackVisit of(ClientStorageJsons.VisitFields fields) {
+		return fields == null ? null
+				: new PackVisit(
+						fields.modpackId, fields.previousModpackId, fields.previousContentToken,
+						fields.previousDetached);
+	}
+
+	ClientStorageJsons.VisitFields toFields() {
+		ClientStorageJsons.VisitFields fields = new ClientStorageJsons.VisitFields();
+		fields.modpackId = modpackId;
+		fields.previousModpackId = previousModpackId;
+		fields.previousContentToken = previousContentToken;
+		fields.previousDetached = previousDetached;
+		return fields;
+	}
+
 	public boolean hasPrevious() {
 		return !previousModpackId.isEmpty();
 	}

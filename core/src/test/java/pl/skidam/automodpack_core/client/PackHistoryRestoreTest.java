@@ -237,7 +237,7 @@ class PackHistoryRestoreTest {
 		PackDocument exact = GenerationHistory.load(retained.storage, PACK).document(retainedEntries.get(0));
 		assertEquals(retainedFirst.document().manifest(), exact.manifest());
 		assertEquals(retainedFirst.document().ownershipLedger(), exact.ownershipLedger());
-		assertTrue(new ClientGenerationStore(retained.storage).rollbackKept(PACK, retainedEntries.get(0)));
+		assertTrue(GenerationHistory.load(retained.storage, PACK).rollbackKept(retainedEntries.get(0)));
 		assertEquals(retainedSecond.document().contentToken(), retained.storage.readActiveState().contentToken);
 
 		ClientScenario unretained = ClientScenario.open(temporaryDirectory.resolve("history-unretained"));
@@ -255,7 +255,7 @@ class PackHistoryRestoreTest {
 				MissingGenerationContentException.class,
 				() -> GenerationHistory.load(unretained.storage, PACK).document(unretainedEntries.get(0)));
 		assertTrue(notRetained.getMessage().contains("not retained"));
-		assertFalse(new ClientGenerationStore(unretained.storage).rollbackKept(PACK, unretainedEntries.get(0)));
+		assertFalse(GenerationHistory.load(unretained.storage, PACK).rollbackKept(unretainedEntries.get(0)));
 
 		ClientScenario unreadable = ClientScenario.open(temporaryDirectory.resolve("history-unreadable"));
 		SelectedModpackTarget unreadableFirst = unreadable.apply(stableGeneration(unreadable.storage, null, 0));
@@ -293,7 +293,7 @@ class PackHistoryRestoreTest {
 			for (JournalEntry entry : entries) {
 				if (entry.contentToken().equals(active.contentToken)) {
 					currentSeq = entry.seq();
-				} else if (generations.rollbackKept(PACK, entry)) {
+				} else if (GenerationHistory.load(storage, PACK).rollbackKept(entry)) {
 					expectedRestorable.add(entry.seq());
 				}
 			}
@@ -461,7 +461,7 @@ class PackHistoryRestoreTest {
 
 	private static Optional<ModpackApply.Prepared> planRollback(ClientScenario client, JournalEntry entry)
 			throws Exception {
-		SelectedModpackTarget target = new ClientGenerationStore(client.storage).rollbackTarget(PACK, entry);
+		SelectedModpackTarget target = GenerationHistory.load(client.storage, PACK).rollbackTarget(entry);
 		try (ModpackApply apply = ModpackApply.open(target, client.storage, null, null, null, false, client.loader)) {
 			return apply.planRollback();
 		}

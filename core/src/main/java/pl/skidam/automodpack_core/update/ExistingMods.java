@@ -12,7 +12,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
@@ -61,10 +61,10 @@ public record ExistingMods(boolean keepExisting, Set<String> archived) {
 		Environment environment = Environment.installed();
 		Path thisModJar = environment == null ? null : environment.thisModJar();
 		Path loadedMod = thisModJar == null ? null : thisModJar.toAbsolutePath().normalize();
-		ActiveState activeState = storage.activeState();
+		ActivePointerView activeState = storage.activePointer();
 		OwnershipLedger installedLedger = activeState == null ? null : activeState.ownershipLedger();
 		TreeSet<String> observed = new TreeSet<>();
-		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
+		ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		Set<String> listedPins = PinnedMods.index(currentConfig == null ? List.of() : currentConfig.pinnedModIds);
 		FileCache cache = storage.identity().files;
 		ModFileCache modCache = storage.identity().mods;

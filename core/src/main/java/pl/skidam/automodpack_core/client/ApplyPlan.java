@@ -26,13 +26,13 @@ import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupSelection;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
-import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationMods;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -43,8 +43,11 @@ import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.PlannedAgainst;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
+import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdatePlanner;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
@@ -67,7 +70,7 @@ final class ApplyPlan {
 			Map<String, FileState> unownedLocalMods,
 			String overlayDigest,
 			PlannedAgainst plannedAgainst,
-			ModpackJsons.ModpackContentFields installed,
+			ModpackContentFields installed,
 			ClientMergeResolver.Resolution mergeResolution) {
 		PreparedPlan {
 			originalFiles = Map.copyOf(originalFiles);
@@ -82,7 +85,7 @@ final class ApplyPlan {
 
 	record Removal(
 			UpdatePlan plan,
-			ModpackJsons.ModpackContentFields installed,
+			ModpackContentFields installed,
 			SelectionIntent expectedPriorIntent,
 			PlannedAgainst plannedAgainst,
 			GroupSelection selection,
@@ -114,8 +117,7 @@ final class ApplyPlan {
 			boolean playerFacing,
 			BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		FileCache cache = storage.identity().files;
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.plan(storage, target, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(storage, target);
 		if (acquire) {
 			Objects.requireNonNull(acquisition, "acquisition").acquire(observed.objects(), cache, playerFacing);
 			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
@@ -157,15 +159,14 @@ final class ApplyPlan {
 	}
 
 	Removal prepareRemoval() throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.removal(storage, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.removal(storage);
 		if (observed.active() == null || observed.installed() == null) {
 			throw new IOException("Active modpack generation state is missing");
 		}
 		ClientGenerationDiff.Result reconciled = ClientGenerationReconcile.reconcile(storage, observed);
 		ClientMergeResolver.Resolution mergeResolution = ClientMergeResolver.resolve(storage, null);
 		UpdatePlan plan = withSwitchConsequences(
-				UpdatePlanner.planRemoval(reconciled.removalInput(mergeResolution.edits())), null,
+				UpdatePlanner.planRemoval(reconciled.plannerInput(ExistingMods.NONE, mergeResolution.edits())), null,
 				reconciled.owed().launcherSwitch(), reconciled.planInputs().syncVersions,
 				PrismMeta::isVersionResolvable);
 		plan = reconciled.owed().rebased(plan);
@@ -205,7 +206,7 @@ final class ApplyPlan {
 		if (switchPlan.refused()) throw new IOException(switchPlan.refusedReason());
 		if (!switchPlan.required()) return plan.withLauncherSwitch(owed);
 		if (switchPlan.manual()) {
-			return plan.withLauncherSwitch(owed).withRestartReason(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);
+			return plan.withLauncherSwitch(owed).withRestartReason(RestartReason.MANUAL_VERSION_SWITCH);
 		}
 		EnumSet<LauncherVersionSwapper.Axis> axes = switchPlan.axes();
 		LauncherVersionSwapper.Versions last = new LauncherVersionSwapper.Switch(axes, target).over(switched);
@@ -222,8 +223,8 @@ final class ApplyPlan {
 	void requireFileSlots(UpdatePlan plan) throws IOException {
 		FileTrees.Confinement confinement = FileTrees.Confinement
 				.under(storage.gameDirectory(), FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
-		for (UpdatePlan.FileEdit file : plan.files()) {
-			if (file.root() != UpdatePlan.Root.GAME_DIR) continue;
+		for (FileEdit file : plan.files()) {
+			if (file.root() != Root.GAME_DIR) continue;
 			Path path = confinement.resolve(file.relativePath(), "Pack path");
 			if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)
 					&& !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -236,11 +237,11 @@ final class ApplyPlan {
 	/** The switch/timeline prebuild: every planned destination's object must already be in CAS or a verified live source. */
 	void preparePlanObjects(
 			UpdatePlan plan,
-			ModpackJsons.ModpackContentFields targetManifest,
+			ModpackContentFields targetManifest,
 			ClientMergeResolver.Resolution mergeResolution) throws IOException {
 		FileCache cache = storage.identity().files;
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = null;
-		for (UpdatePlan.FileEdit operation : plan.files()) {
+		Map<String, ModpackContentItem> itemsByHash = null;
+		for (FileEdit operation : plan.files()) {
 			if (!operation.hasWork() || operation.landed() || operation.after() == null) continue;
 			if (mergeResolution != null && mergeResolution.hasDerivedObject(operation.expectedHash())) {
 				continue;
@@ -326,8 +327,8 @@ final class ApplyPlan {
 	boolean touchesStandardEarlyServiceMod(UpdatePlan update) {
 		FileCache cache = storage.identity().files;
 		ModFileCache modCache = storage.identity().mods;
-		for (UpdatePlan.FileEdit op : update.operations()) {
-			if (op.root() != UpdatePlan.Root.GAME_DIR || !ModpackPathPolicy.isModPath(op.relativePath())) continue;
+		for (FileEdit op : update.operations()) {
+			if (op.root() != Root.GAME_DIR || !ModpackPathPolicy.isModPath(op.relativePath())) continue;
 			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT
 					&& hasEarlyService(storage.objectFile(op.expectedHash()), op.expectedHash(), cache, modCache)) {
 				return true;
@@ -351,9 +352,7 @@ final class ApplyPlan {
 		}
 	}
 
-	private static GroupSelection removalSelection(
-			ModpackJsons.ModpackContentFields installed,
-			SelectionIntent intent) {
+	private static GroupSelection removalSelection(ModpackContentFields installed, SelectionIntent intent) {
 		if (intent == null) return null;
 		Set<String> selected = installed.selectedGroups == null ? Set.of() : installed.selectedGroups;
 		Set<String> stale = new TreeSet<>(intent.enabled());

@@ -29,6 +29,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
@@ -353,10 +354,7 @@ public final class UpdateCommit {
 		try {
 			commitState(pending.transaction(), null);
 		} catch (MissingGenerationContentException gone) {
-			ClientStorageMutation.run(storage, () -> {
-				journal.setAside(gone);
-				return null;
-			});
+			ClientStorageMutation.run(storage, () -> { journal.setAside(gone); });
 			return;
 		}
 		advance(pending.transaction());
@@ -378,10 +376,7 @@ public final class UpdateCommit {
 	}
 
 	private void retireJournal() throws IOException {
-		ClientStorageMutation.run(storage, () -> {
-			journal.retire();
-			return null;
-		});
+		ClientStorageMutation.run(storage, () -> { journal.retire(); });
 	}
 
 	/** Commits the state unless the journal says it is, then lands the owed files. Runs under the apply lock; each durable write takes the mutation lock only for itself. */
@@ -503,7 +498,6 @@ public final class UpdateCommit {
 									target.document(), chosen, transaction.plan().generatedCopies(),
 									transaction.detachment()));
 					state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
-					return null;
 				});
 			}
 			case MODPACK_REMOVAL, MODPACK_DEACTIVATION -> storage.stateFiles().mutate(state -> {
@@ -513,7 +507,6 @@ public final class UpdateCommit {
 					state.selections.remove(transaction.plan().modpackId());
 				}
 				state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
-				return null;
 			});
 			case TIMELINE_RESTORE -> {
 				if (!transaction.keepsActiveClaim()) {
@@ -543,7 +536,6 @@ public final class UpdateCommit {
 		if (transaction.mergeReceiptPuts == null && transaction.mergeReceiptRemovals == null) return;
 		storage.stateFiles().mutate(state -> {
 			state.applyMerges(transaction.mergeReceiptPuts, transaction.mergeReceiptRemovals);
-			return null;
 		});
 	}
 
@@ -702,7 +694,7 @@ public final class UpdateCommit {
 	}
 
 	private InFlight inFlight(Path live, FileEdit operation) throws IOException {
-		FileCache.StatSnapshot snapshot;
+		StatSnapshot snapshot;
 		try {
 			snapshot = FileCache.statSnapshot(live);
 		} catch (NoSuchFileException e) {

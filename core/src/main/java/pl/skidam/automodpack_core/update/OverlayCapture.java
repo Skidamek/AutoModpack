@@ -14,7 +14,9 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
+import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The overlay rows one reconcile pass changes, per pack, written in one state mutation each. */
@@ -93,7 +95,7 @@ final class OverlayCapture {
 	 */
 	static void settleLegacyBases(ClientStorage storage) throws IOException {
 		Map<String, List<ClientOverlaySnapshot.Row>> legacy = new TreeMap<>();
-		for (var pack : storage.stateFiles().overlayPackIds()) {
+		for (var pack : storage.stateSnapshot().overlays().keySet()) {
 			for (ClientOverlaySnapshot.Row row : storage.readOverlayRows(pack)) {
 				if (row.baseSha1().isEmpty()) legacy.computeIfAbsent(pack, ignored -> new ArrayList<>()).add(row);
 			}
@@ -107,15 +109,15 @@ final class OverlayCapture {
 				if (pack.getKey().equals(tree.identity().activeModpackId())) last = tree;
 			}
 			if (last == null) continue;
-			Map<String, InstanceTree.TrackedFile> projected = new HashMap<>();
-			for (InstanceTree.TrackedFile file : last.instanceFiles()) {
-				if (file.root() == UpdatePlan.Root.PROJECTION) projected.put(PathFold.key(file.path()), file);
+			Map<String, TrackedFile> projected = new HashMap<>();
+			for (TrackedFile file : last.instanceFiles()) {
+				if (file.root() == Root.PROJECTION) projected.put(PathFold.key(file.path()), file);
 			}
 			List<ClientOverlaySnapshot.Row> puts = new ArrayList<>();
 			Set<ClientOverlaySnapshot.Key> removals = new TreeSet<>(ClientOverlaySnapshot.Key.ORDER);
 			ClientOverlaySnapshot overlay = storage.overlaySnapshot(pack.getKey());
 			for (ClientOverlaySnapshot.Row row : pack.getValue()) {
-				InstanceTree.TrackedFile base = projected.get(PathFold.key(row.path()));
+				TrackedFile base = projected.get(PathFold.key(row.path()));
 				if (base == null) continue;
 				removals.add(row.key());
 				ClientOverlaySnapshot.Key exact = ClientOverlaySnapshot.Key.of(row.path(), base.sha1(), base.size());

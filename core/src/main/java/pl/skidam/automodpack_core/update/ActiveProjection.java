@@ -25,6 +25,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
@@ -129,8 +130,8 @@ final class ActiveProjection {
 	static volatile boolean resealSharedObjectsOnDelete = PlatformUtils
 			.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS;
 
-	private record Observed(Path path, String relative, FileCache.StatSnapshot snapshot) {}
-	private record Removal(Path path, String relative, FileCache.StatSnapshot snapshot, boolean junk) {}
+	private record Observed(Path path, String relative, StatSnapshot snapshot) {}
+	private record Removal(Path path, String relative, StatSnapshot snapshot, boolean junk) {}
 	private record Install(Row row, Path destination) {}
 	private record InstallOutcome(
 			Row row,
@@ -166,7 +167,7 @@ final class ActiveProjection {
 			}
 
 			@Override
-			public void regularFile(Path file, FileCache.StatSnapshot snapshot) {
+			public void regularFile(Path file, StatSnapshot snapshot) {
 				if (!matched[0]) return;
 				if (snapshot == null || !snapshot.isTrackedRegularFile() || snapshot.isRedirectingLink()) {
 					matched[0] = false;
@@ -183,7 +184,7 @@ final class ActiveProjection {
 			}
 
 			@Override
-			public void other(Path path, FileCache.StatSnapshot snapshot) {
+			public void other(Path path, StatSnapshot snapshot) {
 				matched[0] = false;
 			}
 		});
@@ -256,12 +257,12 @@ final class ActiveProjection {
 			}
 
 			@Override
-			public void regularFile(Path file, FileCache.StatSnapshot snapshot) {
+			public void regularFile(Path file, StatSnapshot snapshot) {
 				files.add(new Observed(file, LogicalPath.normalize(active.relativize(file).toString()), snapshot));
 			}
 
 			@Override
-			public void other(Path path, FileCache.StatSnapshot snapshot) {
+			public void other(Path path, StatSnapshot snapshot) {
 				otherEntries.add(path);
 			}
 		});
@@ -399,7 +400,7 @@ final class ActiveProjection {
 		}
 	}
 
-	private void deleteRegular(Path file, FileCache.StatSnapshot snapshot) throws IOException {
+	private void deleteRegular(Path file, StatSnapshot snapshot) throws IOException {
 		if (!resealSharedObjectsOnDelete) {
 			ImmutableFiles.deleteIfExists(file);
 			return;
@@ -415,7 +416,7 @@ final class ActiveProjection {
 	}
 
 	/** The CAS object and projection file share an inode; resolved from the immutable cache, never from new work. */
-	private Path sharedObject(Path file, FileCache.StatSnapshot snapshot) {
+	private Path sharedObject(Path file, StatSnapshot snapshot) {
 		String hash = cache.getImmutableHashCachedOnly(file, snapshot);
 		if (hash == null) hash = HashUtils.getHash(file);
 		if (!HashUtils.isSha1(hash)) return null;
@@ -613,7 +614,7 @@ final class ActiveProjection {
 
 	private FileCache.FileFingerprint verifiedObjectFingerprint(Path object, Row row) {
 		try {
-			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(object);
+			StatSnapshot snapshot = FileCache.statSnapshot(object);
 			if (FileIntegrity.matchesNamed(object, row.size(), row.sha1(), cache, snapshot)) {
 				return snapshot.fingerprint();
 			}

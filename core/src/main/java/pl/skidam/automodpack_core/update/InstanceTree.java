@@ -34,6 +34,7 @@ import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.fs.PathFold;
@@ -46,6 +47,7 @@ import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -394,13 +396,13 @@ public final class InstanceTree {
 		Set<Key> recorded = journal.entries().isEmpty() ? Set.of() : journal.head().tree().keys();
 		paths.addAll(recorded);
 		Set<Key> written = new HashSet<>();
-		for (UpdatePlan.FileEdit row : owed.rows()) {
+		for (FileEdit row : owed.rows()) {
 			Key key = new Key(row.root(), "", LogicalPath.normalize(row.relativePath()));
 			paths.add(key);
 			if (row.after() != null) written.add(key);
 		}
 		// Bulk-walk active/ once so Windows avoids per-file CreateFileW opens.
-		Map<String, FileCache.StatSnapshot> activeSnapshots = new HashMap<>();
+		Map<String, StatSnapshot> activeSnapshots = new HashMap<>();
 		Path activeDir = storage.activeDirectory();
 		if (paths.stream().anyMatch(key -> key.root() == Root.PROJECTION)
 				&& Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
@@ -411,13 +413,13 @@ public final class InstanceTree {
 		Map<String, Object> objectKeys = new HashMap<>();
 		List<TrackedFile> files = new ArrayList<>();
 		for (TrackedFile mod : observeModsFolder(storage, owed)) {
-			UpdatePlan.FileEdit row = asDrifted ? owed.row(Root.GAME_DIR, mod.path()) : null;
+			FileEdit row = asDrifted ? owed.row(Root.GAME_DIR, mod.path()) : null;
 			if (row != null && owed.drifted(row)) continue;
 			files.add(mod);
 			paths.remove(mod.key());
 		}
 		for (Key key : paths) {
-			FileCache.StatSnapshot snapshot = activeSnapshots.get(key.path());
+			StatSnapshot snapshot = activeSnapshots.get(key.path());
 			if (key.root() == Root.PROJECTION && owed.row(Root.PROJECTION, key.path()) == null) {
 				if (snapshot == null) continue;
 				Path disk = storage.activePath(key.path());
@@ -437,7 +439,7 @@ public final class InstanceTree {
 
 	private static TrackedFile observeFile(ClientStorage storage, OwedFiles owed, Key key, boolean asDrifted)
 			throws IOException {
-		UpdatePlan.FileEdit row = owed.row(key.root(), key.path());
+		FileEdit row = owed.row(key.root(), key.path());
 		if (row != null && !(asDrifted && owed.drifted(row))) {
 			return row.after() == null ? null
 					: new TrackedFile(
@@ -500,7 +502,7 @@ public final class InstanceTree {
 			ClientStorage storage,
 			FileCache cache,
 			Path disk,
-			FileCache.StatSnapshot snapshot,
+			StatSnapshot snapshot,
 			Map<String, Object> objectKeys) {
 		String immutable = cache.getImmutableHashCachedOnly(disk, snapshot);
 		if (HashUtils.isSha1(immutable)) {
@@ -509,7 +511,7 @@ public final class InstanceTree {
 			if (diskKey != null) {
 				Object canonicalKey = objectKeys.computeIfAbsent(normalized, hash -> {
 					try {
-						FileCache.StatSnapshot canonical = FileCache.statSnapshot(storage.objectFile(hash));
+						StatSnapshot canonical = FileCache.statSnapshot(storage.objectFile(hash));
 						return canonical.isTrackedRegularFile() ? canonical.fileKey() : null;
 					} catch (IOException e) {
 						return null;

@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.client;
 
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -22,8 +23,7 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.ActiveState;
-import pl.skidam.automodpack_core.update.ClientGenerationInventory;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -177,7 +177,7 @@ public final class WorldModpackGuard {
 		Objects.requireNonNull(storage, "client storage");
 		Path stampFile = worldDir.resolve(STAMP_FILE_NAME);
 		try {
-			ActiveState active = storage.activeState();
+			ActivePointerView active = storage.activePointer();
 			if (active == null) {
 				Files.deleteIfExists(stampFile);
 				return;
@@ -209,9 +209,9 @@ public final class WorldModpackGuard {
 		if (read.isEmpty()) return Decision.ALLOW;
 		WorldStamp world = read.get();
 
-		ActiveState active;
+		ActivePointerView active;
 		try {
-			active = storage.activeState();
+			active = storage.activePointer();
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn(
 					"Could not evaluate the world modpack stamp {} because client state is unreadable; allowing the world",
@@ -313,7 +313,7 @@ public final class WorldModpackGuard {
 			SelectionIntent expectedPrior = generations.appliedSelection(world.modpackId()).orElse(null);
 			SelectedModpackTarget target = SelectedModpackTarget
 					.prepare(document, expectedPrior, selection, ClientPlatform.effective(selection));
-			boolean available = ClientGenerationInventory.objects(storage, target, storage.clientConfig().current())
+			boolean available = ClientGenerationDiff.objects(storage, target)
 					.objects()
 					.fetchItems()
 					.isEmpty();
@@ -338,7 +338,7 @@ public final class WorldModpackGuard {
 		return generations.appliedSelection(modpackId).orElse(SelectionIntent.DEFAULTS);
 	}
 
-	private static String resolveModpackName(ActiveState active) {
+	private static String resolveModpackName(ActivePointerView active) {
 		if (active.manifest() != null && active.manifest().modpackName() != null
 				&& !active.manifest().modpackName().isBlank()) {
 			return active.manifest().modpackName();

@@ -442,15 +442,15 @@ class ClientGenerationStoreTest {
 		PackMirror mirror = new PackMirror(storage);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
-		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
-		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(1)));
+		assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(0)));
+		assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(1)));
 		Files.delete(storage.objectFile(firstHash));
-		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(0)));
+		assertFalse(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(0)));
 		Files.createDirectories(storage.gamePath("mods/test.jar").getParent());
 		Files.writeString(storage.gamePath("mods/test.jar"), "first-object", StandardCharsets.UTF_8);
-		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
+		assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(0)));
 		assertTrue(Files.deleteIfExists(storage.generationRecordFile(FIRST_PACK, first.policySha1())));
-		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(0)));
+		assertFalse(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(0)));
 	}
 
 	@Test
@@ -741,7 +741,7 @@ class ClientGenerationStoreTest {
 		byte[] mirrorBefore = Files.readAllBytes(storage.historyJournalFile(FIRST_PACK));
 		long deletedBytes = Files.size(storage.objectFile(secondHash)) + Files.size(storage.objectFile(orphanHash))
 				+ Files.size(storage.objectFile(second.policySha1()));
-		for (JournalEntry entry : entries) assertTrue(generations.rollbackKept(FIRST_PACK, entry));
+		for (JournalEntry entry : entries) assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entry));
 		ClientObjectStore.PruneResult result = StateHistory.cleanUp(storage, CleanUpChoice.ONLY_UNNEEDED);
 		assertTrue(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(thirdHash)));
@@ -762,9 +762,9 @@ class ClientGenerationStoreTest {
 				new ClientGenerationCatalog(storage)
 						.lookupPolicy(FIRST_PACK, entries.get(1).contentToken(), entries.get(1).policySha1())
 						.status());
-		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
-		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(1)));
-		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(2)));
+		assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(0)));
+		assertFalse(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(1)));
+		assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(2)));
 	}
 
 	@Test

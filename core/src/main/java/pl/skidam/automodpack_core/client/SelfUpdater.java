@@ -12,12 +12,12 @@ import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.identity.Identity;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
@@ -58,7 +58,7 @@ public class SelfUpdater {
 	}
 
 	/** Returns whether a restart into the new build is due. After a failed update the game goes on with this jar, so the caller still has a pack to load. */
-	public static boolean update(ModpackJsons.ModpackContentFields serverModpackContent) {
+	public static boolean update(ModpackContentFields serverModpackContent) {
 		Optional<ModrinthAPI> update = findUpdate(serverModpackContent);
 		if (update.isEmpty()) return false;
 		InstallOutcome outcome = installModVersion(update.get());
@@ -70,14 +70,12 @@ public class SelfUpdater {
 		return true;
 	}
 
-	public static Optional<ModrinthAPI> findUpdate(ModpackJsons.ModpackContentFields serverModpackContent) {
+	public static Optional<ModrinthAPI> findUpdate(ModpackContentFields serverModpackContent) {
 		return findUpdate(serverModpackContent, false);
 	}
 
 	/** When explicitOptIn is true, the player is choosing the update from a prompt, so sync-automodpack-version = false does not suppress the lookup. */
-	public static Optional<ModrinthAPI> findUpdate(
-			ModpackJsons.ModpackContentFields serverModpackContent,
-			boolean explicitOptIn) {
+	public static Optional<ModrinthAPI> findUpdate(ModpackContentFields serverModpackContent, boolean explicitOptIn) {
 		if (Environment.current().development()) return Optional.empty();
 
 		if (Environment.current().isServer() && !ServerConfigStore.current().selfUpdater) {
@@ -88,7 +86,7 @@ public class SelfUpdater {
 		boolean gettingServerVersion = serverModpackContent != null && serverModpackContent.automodpackVersion != null
 				&& !serverModpackContent.automodpackVersion.isBlank();
 
-		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = Environment.current().isClient()
+		ClientConfigFieldsV3 clientConfig = Environment.current().isClient()
 				? ClientStorage.current().clientConfig().current()
 				: null;
 		if (!gettingServerVersion && clientConfig != null && !clientConfig.selfUpdater) {

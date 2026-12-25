@@ -130,8 +130,7 @@ class ConfigMergeEndToEndTest {
 			Files.writeString(gameDir.resolve("config/fml.toml"), initialFml, StandardCharsets.UTF_8);
 
 			// Re-syncing must detect work (fml.toml drifted), keep PackA disabled, and re-enforce fml.toml!
-			ClientGenerationDiff.Result verdict = ClientGenerationVerdict
-					.read(storage, target, storage.clientConfig().current());
+			ClientGenerationDiff.Result verdict = ClientGenerationDiff.verdict(storage, target);
 			assertEquals(ClientGenerationDiff.Verdict.UPDATE, verdict.verdict());
 
 			commitUpdate(storage, target);
@@ -359,8 +358,7 @@ class ConfigMergeEndToEndTest {
 
 	static void commitUpdate(ClientStorage storage, SelectedModpackTarget target, UpdateCommit commits)
 			throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.plan(storage, target, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(storage, target);
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolve(storage, target.flatTarget());
 		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE, merges.edits()));
@@ -380,11 +378,10 @@ class ConfigMergeEndToEndTest {
 	}
 
 	static void commitRemoval(ClientStorage storage, boolean gameRunning) throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.removal(storage, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationDiff.removal(storage);
 		observed = ClientGenerationReconcile.reconcile(storage, observed);
 		ClientMergeResolver.Resolution merges = ClientMergeResolver.resolve(storage, null);
-		UpdatePlan plan = UpdatePlanner.planRemoval(observed.removalInput(merges.edits()));
+		UpdatePlan plan = UpdatePlanner.planRemoval(observed.plannerInput(ExistingMods.NONE, merges.edits()));
 		ClientMergeResolver.materializeToCas(storage, merges);
 		ModpackJsons.ModpackContentFields installed = observed.installed();
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);

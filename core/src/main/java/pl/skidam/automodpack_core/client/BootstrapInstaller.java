@@ -14,7 +14,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.NetUtils;
@@ -26,9 +26,7 @@ public final class BootstrapInstaller {
 
 	private BootstrapInstaller() {}
 
-	public static Optional<Receipt> importIfPresent(
-			ClientStorage storage,
-			ClientConfigJsons.ClientConfigFieldsV3 clientConfig) {
+	public static Optional<Receipt> importIfPresent(ClientStorage storage, ClientConfigFieldsV3 clientConfig) {
 		Path instanceRootBootstrap = storage.gameDirectory().resolve(BOOTSTRAP_FILE.getFileName());
 		if (Files.isRegularFile(instanceRootBootstrap) && !instanceRootBootstrap.equals(storage.bootstrapFile())) {
 			LOGGER.warn(
@@ -130,7 +128,7 @@ public final class BootstrapInstaller {
 		return Optional.of(new Receipt(bootstrap, clientConfig));
 	}
 
-	public record Receipt(BootstrapConfig.Validated bootstrap, ClientConfigJsons.ClientConfigFieldsV3 clientConfig) {
+	public record Receipt(BootstrapConfig.Validated bootstrap, ClientConfigFieldsV3 clientConfig) {
 		public boolean installsModpack() {
 			return bootstrap.installsModpack();
 		}

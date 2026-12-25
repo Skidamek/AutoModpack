@@ -17,7 +17,7 @@ import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.JarUtils;
@@ -28,10 +28,11 @@ import pl.skidam.automodpack_core.loader.ModpackLoadSelection;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.ServiceJarIndex;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
-import pl.skidam.automodpack_core.update.ActiveState;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 
@@ -51,7 +52,7 @@ final class ProjectionLoader {
 	 */
 	@FunctionalInterface
 	interface StoredTarget {
-		ModpackJsons.ModpackContentFields get() throws IOException;
+		ModpackContentFields get() throws IOException;
 	}
 
 	private final ClientStorage storage;
@@ -76,13 +77,13 @@ final class ProjectionLoader {
 			PreloadErrors.error(LOGGER, "Not loading the modpack projection because {}", refusal.reason());
 			return;
 		}
-		if (refuseIncompatibleActive(storage.activeState())) return;
+		if (refuseIncompatibleActive(storage.activePointer())) return;
 		loadModpackMods();
 	}
 
 	void loadSelectedActiveProjection() throws Exception {
 		if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return;
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		if (active == null) {
 			LOGGER.warn("Skipping active modpack load after preload because the active state is missing");
 			return;
@@ -116,7 +117,7 @@ final class ProjectionLoader {
 	}
 
 	/** True when the active pack names a game this process cannot run, after telling the player once. */
-	private static boolean refuseIncompatibleActive(ActiveState active) {
+	private static boolean refuseIncompatibleActive(ActivePointerView active) {
 		if (active == null || active.manifest() == null) return false;
 		Environment installed = Environment.installed();
 		if (installed == null) return false;
@@ -191,7 +192,7 @@ final class ProjectionLoader {
 		Set<String> liveModPaths = live.paths();
 
 		Set<String> editableActiveModPaths = new HashSet<>();
-		ModpackJsons.ModpackContentFields target = storedTarget.get();
+		ModpackContentFields target = storedTarget.get();
 		if (target != null && target.list != null) {
 			for (var item : target.list) {
 				if (!item.editable) continue;
@@ -204,7 +205,7 @@ final class ProjectionLoader {
 				if (ModpackPathPolicy.isActiveCanonicalMod(relative)) editableActiveModPaths.add(relative);
 			}
 		}
-		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
+		ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of()
 				: currentConfig.pinnedModIds;
 		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();

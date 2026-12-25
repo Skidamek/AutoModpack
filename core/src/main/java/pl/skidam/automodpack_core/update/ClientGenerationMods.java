@@ -33,12 +33,18 @@ import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.loader.NestedConflicts.PackRoot;
+import pl.skidam.automodpack_core.loader.NestedConflicts.StandardRoot;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff.ModCensus;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff.ObjectCensus;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff.Result;
+import pl.skidam.automodpack_core.update.UpdatePlan.ModInfo;
+import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
+import pl.skidam.automodpack_core.update.UpdatePlanner.NestedCandidate;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -63,43 +69,35 @@ public final class ClientGenerationMods {
 		FileCache cache = storage.identity().files;
 		if (observed.target() == null) return observed;
 		Set<String> unresolved = observed.objects().unresolved();
-		Set<String> verified = new TreeSet<>();
+		int absent = 0;
 		for (String hash : unresolved) {
-			var item = observed.objects().items().get(normalize(hash));
-			if (item != null && FileIntegrity.matchesNamed(storage.objectFile(hash), item.size, hash, cache)) {
-				verified.add(hash);
-			}
+			var item = observed.objects().items().get(hash);
+			if (item == null || !FileIntegrity.matchesNamed(storage.objectFile(hash), item.size, hash, cache)) absent++;
 		}
-		if (verified.size() != unresolved.size()) {
-			throw new IOException(
-					"Verified selected-target objects are still missing after acquisition: "
-							+ (unresolved.size() - verified.size()));
+		if (absent != 0) {
+			throw new IOException("Verified selected-target objects are still missing after acquisition: " + absent);
 		}
-		ObjectCensus objects = observed.objects().verified(verified);
+		ObjectCensus objects = observed.objects().acquired();
 		ActiveModInspection activeMods = inspectActiveMods(storage, observed.targetItems(), objects, loader);
-		List<UpdatePlanner.NestedCandidate> nestedCandidates = inspectNestedCopies(
+		List<NestedCandidate> nestedCandidates = inspectNestedCopies(
 				storage, activeMods.targetMods(), activeMods.packRoots(), observed.mods().standardRoots(),
 				observed.previousCopies(), activeMods.forceCopyServices(), loader, observed.owed());
 		ModCensus mods = new ModCensus(
 				activeMods.forceCopyServices(), activeMods.targetMods(), observed.mods().standardRoots(),
 				observed.mods().standardMods(), nestedCandidates);
-		return observed.toBuilder().objects(objects).mods(mods).build();
+		return observed.inspected(objects, mods);
 	}
 
 	private record ActiveModInspection(
 			Set<String> forceCopyServices,
-			List<UpdatePlan.ModInfo> targetMods,
-			List<NestedConflicts.PackRoot> packRoots) {}
+			List<ModInfo> targetMods,
+			List<PackRoot> packRoots) {}
 
-	private record ActiveModEntry(
-			ModpackJsons.ModpackContentFields.ModpackContentItem item,
-			String relative,
-			Path source,
-			JarFacts cached) {}
+	private record ActiveModEntry(ModpackContentItem item, String relative, Path source, JarFacts cached) {}
 
 	private static ActiveModInspection inspectActiveMods(
 			ClientStorage storage,
-			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems,
+			Map<String, ModpackContentItem> targetItems,
 			ObjectCensus objects,
 			ModpackLoaderService loader) throws InterruptedIOException {
 		FileCache cache = storage.identity().files;
@@ -139,43 +137,43 @@ public final class ClientGenerationMods {
 			}
 		}
 		Set<String> forceCopyPaths = new TreeSet<>();
-		List<UpdatePlan.ModInfo> mods = new ArrayList<>();
-		List<NestedConflicts.PackRoot> packRoots = new ArrayList<>();
+		List<ModInfo> mods = new ArrayList<>();
+		List<PackRoot> packRoots = new ArrayList<>();
 		for (ActiveModEntry entry : entries) {
 			JarFacts inspection = entry.cached() != null ? entry.cached() : inspectedMisses.get(entry.relative());
 			if (inspection == null) continue;
 			if (checkServices && inspection.providesAny(requiredServices)) forceCopyPaths.add(entry.relative());
 			if (!inspection.hasMetadata()) continue;
 			mods.add(
-					new UpdatePlan.ModInfo(
+					new ModInfo(
 							entry.relative(), entry.item().sha1, entry.item().size, inspection.version(),
 							inspection.ids(), inspection.deps()));
 			if (collectPackRoots && !ModpackPathPolicy.isSelfMod(inspection.ids())) {
-				packRoots.add(new NestedConflicts.PackRoot(entry.relative(), inspection));
+				packRoots.add(new PackRoot(entry.relative(), inspection));
 			}
 		}
 		return new ActiveModInspection(Set.copyOf(forceCopyPaths), mods, packRoots);
 	}
 
-	private static List<UpdatePlanner.NestedCandidate> inspectNestedCopies(
+	private static List<NestedCandidate> inspectNestedCopies(
 			ClientStorage storage,
-			List<UpdatePlan.ModInfo> targetMods,
-			List<NestedConflicts.PackRoot> packRoots,
-			List<NestedConflicts.StandardRoot> standardRoots,
-			List<UpdatePlan.NestedCopy> previousCopies,
+			List<ModInfo> targetMods,
+			List<PackRoot> packRoots,
+			List<StandardRoot> standardRoots,
+			List<NestedCopy> previousCopies,
 			Set<String> forceCopyPaths,
 			ModpackLoaderService loader,
 			OwedFiles owed) throws IOException {
 		FileCache cache = storage.identity().files;
 		if (!loader.discoversNestedConflicts()) return List.of();
 		Set<String> packRootIds = new HashSet<>();
-		for (UpdatePlan.ModInfo mod : targetMods) {
+		for (ModInfo mod : targetMods) {
 			if (!ModpackPathPolicy.isSelfMod(mod.ids())) packRootIds.addAll(mod.ids());
 		}
 		List<GeneratedBundle.Item> items = new ArrayList<>();
 		Set<NestedConflicts.Collider> colliders = new LinkedHashSet<>();
 		Set<String> previouslyCopiedPaths = previousCopies.stream()
-				.map(UpdatePlan.NestedCopy::relativePath)
+				.map(NestedCopy::relativePath)
 				.collect(Collectors.toSet());
 		for (NestedConflicts.Candidate candidate : NestedConflicts
 				.detect(packRoots, standardRoots, packRootIds, previouslyCopiedPaths, forceCopyPaths)) {
@@ -207,7 +205,7 @@ public final class ClientGenerationMods {
 			Files.deleteIfExists(staging);
 		}
 		String relativePath = ModpackPathPolicy.generatedBundlePath();
-		Path liveBundle = owed.file(UpdatePlan.Root.GAME_DIR, relativePath);
+		Path liveBundle = owed.file(Root.GAME_DIR, relativePath);
 		if (liveBundle != null && Files.exists(liveBundle, LinkOption.NOFOLLOW_LINKS)
 				&& !isGeneratedBundle(liveBundle, relativePath, hash, previousCopies, cache)) {
 			LOGGER.warn(
@@ -215,20 +213,19 @@ public final class ClientGenerationMods {
 					relativePath);
 			return List.of();
 		}
-		return List
-				.of(new UpdatePlanner.NestedCandidate(new UpdatePlan.NestedCopy(relativePath, hash, size), colliders));
+		return List.of(new NestedCandidate(new NestedCopy(relativePath, hash, size), colliders));
 	}
 
 	private static boolean isGeneratedBundle(
 			Path liveBundle,
 			String relativePath,
 			String bundleHash,
-			List<UpdatePlan.NestedCopy> previousCopies,
+			List<NestedCopy> previousCopies,
 			FileCache cache) throws IOException {
 		if (!Files.isRegularFile(liveBundle, LinkOption.NOFOLLOW_LINKS)) return false;
 		String observed = cache.getOrComputeHash(liveBundle);
 		if (observed.equalsIgnoreCase(bundleHash)) return true;
-		for (UpdatePlan.NestedCopy previous : previousCopies) {
+		for (NestedCopy previous : previousCopies) {
 			if (previous.relativePath().equalsIgnoreCase(relativePath) && previous.sha1().equalsIgnoreCase(observed)) {
 				return true;
 			}

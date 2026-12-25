@@ -35,13 +35,11 @@ final class GeneratedCopyLegacyImport {
 			if (active != null && !HashUtils.isSha1(active.bundleSha1())) {
 				Candidate chosen = choose(storage, active, sidecar, tree);
 				if (chosen != null) {
-					storage.stateFiles()
-							.attachBundle(active.modpackId(), active.contentToken(), chosen.sha1, chosen.size);
+					storage.stateFiles().mutate(state -> state.active = active.withBundle(chosen.sha1, chosen.size));
 				}
 			}
 			Files.deleteIfExists(sidecar);
 			FileTrees.delete(tree);
-			return null;
 		});
 	}
 

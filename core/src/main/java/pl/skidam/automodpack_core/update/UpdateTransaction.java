@@ -30,6 +30,7 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The single write-ahead record: the reviewed plan, the context it was planned against, and the execution result. */
@@ -83,7 +84,7 @@ public final class UpdateTransaction {
 		if (current != transaction.plan) {
 			transaction.replacePlan(current);
 		}
-		for (UpdatePlan.FileEdit file : transaction.plan.files()) LogicalPath.requireCanonical(file.relativePath());
+		for (FileEdit file : transaction.plan.files()) LogicalPath.requireCanonical(file.relativePath());
 		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
 			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null
 					|| transaction.restoreSeq < 1) {
@@ -280,7 +281,7 @@ public final class UpdateTransaction {
 	}
 
 	/** Marks exactly {@code rows} landed, so a replay writes only what is still owed. */
-	void complete(List<UpdatePlan.FileEdit> rows) {
+	void complete(List<FileEdit> rows) {
 		replacePlan(plan.withCompletedRows(rows));
 	}
 

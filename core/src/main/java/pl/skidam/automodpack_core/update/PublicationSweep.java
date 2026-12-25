@@ -15,10 +15,7 @@ public final class PublicationSweep {
 	private PublicationSweep() {}
 
 	public static void sweepUnpinnedDirectories(ClientStorage storage) throws IOException {
-		storage.apply(() -> {
-			settleLegacyDirectories(storage);
-			return null;
-		});
+		storage.apply(() -> { settleLegacyDirectories(storage); });
 	}
 
 	/**
@@ -33,7 +30,6 @@ public final class PublicationSweep {
 				if (Files.exists(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) FileTrees.delete(backup);
 				else FileTrees.moveRecoverableDirectory(backup, storage.activeDirectory());
 			}
-			return null;
 		});
 	}
 }

@@ -24,8 +24,8 @@ import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.GenerationHistory;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.UpdateCommit;
@@ -83,8 +83,8 @@ class ApplyClaimsTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget first = client.apply(client.pack(PACK, Map.of(FILE, "v1")));
 		client.apply(client.next(first, Map.of(FILE, "v2")));
-		SelectedModpackTarget back = new ClientGenerationStore(client.storage)
-				.rollbackTarget(PACK, new PackMirror(client.storage).journalEntries(PACK).get(0));
+		SelectedModpackTarget back = GenerationHistory.load(client.storage, PACK)
+				.rollbackTarget(new PackMirror(client.storage).journalEntries(PACK).get(0));
 
 		try (ModpackApply apply = open(client, back)) {
 			ModpackApply.Prepared plan = apply.planRollback().orElseThrow();

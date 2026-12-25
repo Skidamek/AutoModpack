@@ -18,8 +18,10 @@ import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.config.merge.ConfigMerger;
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields.ModpackContentItem;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -84,28 +86,25 @@ public final class ClientMergeResolver {
 	 * whichever pack is active. Pure with respect to CAS: call {@link #materializeToCas(ClientStorage, Resolution)} only
 	 * when committing a confirmed transaction.
 	 */
-	public static Resolution resolve(ClientStorage storage, ModpackJsons.ModpackContentFields target)
-			throws IOException {
+	public static Resolution resolve(ClientStorage storage, ModpackContentFields target) throws IOException {
 		return resolve(storage, target, path -> true);
 	}
 
-	static Resolution resolve(
-			ClientStorage storage,
-			ModpackJsons.ModpackContentFields target,
-			Predicate<String> considered) throws IOException {
+	static Resolution resolve(ClientStorage storage, ModpackContentFields target, Predicate<String> considered)
+			throws IOException {
 		return resolve(storage, target, considered, path -> false);
 	}
 
 	/** Resolves the files in {@code considered}. In those in {@code reset}, what the player changed or removed comes back. */
 	static Resolution resolve(
 			ClientStorage storage,
-			ModpackJsons.ModpackContentFields target,
+			ModpackContentFields target,
 			Predicate<String> considered,
 			Predicate<String> reset) throws IOException {
 		OwedFiles owed = OwedFiles.observe(storage);
 		Map<String, Map<String, MergeReceipt>> receipts = storage.mergeReceipts();
 		String targetPack = target == null ? null : target.modpackId;
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = mergedItems(target);
+		Map<String, ModpackContentItem> merged = mergedItems(target);
 		Set<String> paths = new TreeSet<>(merged.keySet());
 		for (var pack : receipts.values()) paths.addAll(MergeReceipt.mergedPaths(pack));
 		paths.removeIf(considered.negate());
@@ -157,9 +156,8 @@ public final class ClientMergeResolver {
 		}
 	}
 
-	static Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> mergedItems(
-			ModpackJsons.ModpackContentFields target) {
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> merged = new TreeMap<>();
+	static Map<String, ModpackContentItem> mergedItems(ModpackContentFields target) {
+		Map<String, ModpackContentItem> merged = new TreeMap<>();
 		if (target == null || target.list == null) return merged;
 		for (var item : target.list) {
 			if (item != null && item.merge && item.file != null) merged.put(LogicalPath.normalize(item.file), item);
@@ -178,10 +176,9 @@ public final class ClientMergeResolver {
 		}
 	}
 
-	private static List<ConfigMerger.Layer> readPatchLayers(
-			ClientStorage storage,
-			ModpackJsons.ModpackContentFields.ModpackContentItem item) throws IOException {
-		List<ModpackJsons.ModpackContentFields.MergeSource> sources = item.effectiveMergeSources();
+	private static List<ConfigMerger.Layer> readPatchLayers(ClientStorage storage, ModpackContentItem item)
+			throws IOException {
+		List<ModpackContentFields.MergeSource> sources = item.effectiveMergeSources();
 		List<ConfigMerger.Layer> layers = new ArrayList<>(sources.size());
 		for (var source : sources) {
 			if (source.sha1 == null || !HashUtils.isSha1(source.sha1)) return null;
@@ -195,7 +192,7 @@ public final class ClientMergeResolver {
 	}
 
 	private static byte[] readLiveBytes(OwedFiles owed, String logicalPath) throws IOException {
-		Path live = owed.file(UpdatePlan.Root.GAME_DIR, logicalPath);
+		Path live = owed.file(Root.GAME_DIR, logicalPath);
 		if (live == null || !Files.isRegularFile(live, LinkOption.NOFOLLOW_LINKS)) return null;
 		return Files.readAllBytes(live);
 	}

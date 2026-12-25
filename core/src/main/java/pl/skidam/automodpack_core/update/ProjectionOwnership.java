@@ -31,6 +31,9 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
+import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Who owns the active projection's files: the store (attached, sealed hard links) or the player (detached, private copies). */
@@ -54,9 +57,8 @@ public final class ProjectionOwnership {
 	public void detachOnDeclinedAdvance(String modpackId, String offeredToken) throws IOException {
 		storage.apply(() -> {
 			String activeToken = generations.activeToken(modpackId);
-			if (activeToken == null || activeToken.equals(HashUtils.normalizeSha1(offeredToken))) return null;
+			if (activeToken == null || activeToken.equals(HashUtils.normalizeSha1(offeredToken))) return;
 			declareDetachedLocked(modpackId);
-			return null;
 		});
 	}
 
@@ -69,7 +71,7 @@ public final class ProjectionOwnership {
 	 */
 	void reconcileActiveClaim(InstanceTree target) throws IOException {
 		InstanceTree.LiveIdentity identity = target.identity();
-		ActiveState current = storage.activeState();
+		ActivePointerView current = storage.activePointer();
 		String modpackId = identity.activeModpackId();
 		if (modpackId.isEmpty()) {
 			clearActivePointer(current);
@@ -97,19 +99,17 @@ public final class ProjectionOwnership {
 			storage.clearPendingInstall();
 			return;
 		}
-		InstanceTree.TrackedFile bundle = target
-				.file(UpdatePlan.Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath());
+		TrackedFile bundle = target.file(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath());
 		ActivePointer pointer = new ActivePointer(
 				document, applied,
 				bundle == null ? null
-						: new UpdatePlan.NestedCopy(
-								ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
+						: new NestedCopy(ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
 				ActivePointer.Detachment.DETACHED);
 		new ClientGenerationCatalog(storage).record(document);
 		storage.writeActiveStateClearingPending(pointer);
 	}
 
-	private void clearActivePointer(ActiveState current) throws IOException {
+	private void clearActivePointer(ActivePointerView current) throws IOException {
 		if (current == null) storage.clearPendingInstall();
 		else storage.clearActiveStateClearingPending();
 	}
@@ -148,10 +148,7 @@ public final class ProjectionOwnership {
 	 * next projection commit re-links, where the other order would leave a detached pack that silently stays sealed.
 	 */
 	public void declareDetached(String modpackId) throws IOException {
-		storage.apply(() -> {
-			declareDetachedLocked(modpackId);
-			return null;
-		});
+		storage.apply(() -> { declareDetachedLocked(modpackId); });
 	}
 
 	private void declareDetachedLocked(String modpackId) throws IOException {

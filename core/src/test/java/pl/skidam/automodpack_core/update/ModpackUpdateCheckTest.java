@@ -11,7 +11,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
@@ -60,8 +59,7 @@ class ModpackUpdateCheckTest {
 
 	private static boolean requiresUpdate(ClientStorage storage, SelectedModpackTarget target) throws Exception {
 		try (var cache = new FileCache(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationVerdict
-					.read(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.verdict(storage, target);
 			return observed.verdict() == ClientGenerationDiff.Verdict.UPDATE;
 		}
 	}

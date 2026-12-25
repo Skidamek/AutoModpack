@@ -3,13 +3,11 @@ package pl.skidam.automodpack_core.update;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,6 +30,7 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
@@ -48,158 +47,108 @@ public final class UpdatePlanner {
 
 	private UpdatePlanner() {}
 
-	public record Input(
-			ModpackContentFields installedManifest,
-			ModpackContentFields targetManifest,
-			Map<FileKey, FileState> files,
-			Set<String> forceCopyServicePaths,
-			List<ModInfo> targetMods,
-			List<ModInfo> standardMods,
-			List<NestedCopy> previousNestedCopies,
-			List<NestedCandidate> nestedCandidates,
-			SelectionContext selection,
-			PlanInputs planInputs,
-			ExistingMods existingMods,
-			Map<FileKey, FileKey> sameFiles,
-			Map<String, ModpackContentItem> targetItems,
-			Map<String, ModpackContentItem> installedItems,
-			ClientOverlaySnapshot targetOverlay,
-			Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
-		public Input(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
-				Map<FileKey, FileState> files, Set<String> forceCopyServicePaths, List<ModInfo> targetMods,
-				List<ModInfo> standardMods, List<NestedCopy> previousNestedCopies,
-				List<NestedCandidate> nestedCandidates, SelectionContext selection, PlanInputs planInputs,
-				ExistingMods existingMods, Map<FileKey, FileKey> sameFiles, Map<String, ModpackContentItem> targetItems,
-				Map<String, ModpackContentItem> installedItems, ClientOverlaySnapshot targetOverlay) {
-			this(installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-					previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, sameFiles, targetItems,
-					installedItems, targetOverlay, Map.of());
+	/**
+	 * What one plan decides from: the manifests, the observed files, and every fact about them. A fact nobody names is
+	 * empty; without a target manifest it is the input of a removal.
+	 */
+	public static final class Input {
+		private final ModpackContentFields installed;
+		private final ModpackContentFields target;
+		private final Map<FileKey, FileState> files;
+		private Set<String> forceCopyServicePaths = Set.of();
+		private List<ModInfo> targetMods = List.of();
+		private List<ModInfo> standardMods = List.of();
+		private List<NestedCopy> previousNestedCopies = List.of();
+		private List<NestedCandidate> nestedCandidates = List.of();
+		private Set<String> listedPins = Set.of();
+		private ExistingMods existingMods = ExistingMods.NONE;
+		private Map<FileKey, FileKey> sameFiles = Map.of();
+		private ClientOverlaySnapshot targetOverlay = ClientOverlaySnapshot.EMPTY;
+		private ClientOverlaySnapshot installedOverlay = ClientOverlaySnapshot.EMPTY;
+		private Map<String, TrackedFile> priorGameDir = Map.of();
+		private Set<String> baselineObjects = Set.of();
+		private Set<String> deselectedPaths = Set.of();
+		private Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits = Map.of();
+
+		public Input(ModpackContentFields installed, ModpackContentFields target, Map<FileKey, FileState> files) {
+			this.installed = installed;
+			this.target = target;
+			this.files = files;
 		}
 
-		public Input {
-			files = Collections.unmodifiableMap(new LinkedHashMap<>(files));
-			forceCopyServicePaths = Collections.unmodifiableSet(new LinkedHashSet<>(forceCopyServicePaths));
-			targetMods = List.copyOf(targetMods);
-			standardMods = List.copyOf(standardMods);
-			previousNestedCopies = List.copyOf(previousNestedCopies);
-			nestedCandidates = List.copyOf(nestedCandidates);
-			existingMods = existingMods == null ? ExistingMods.NONE : existingMods;
-			sameFiles = Map.copyOf(sameFiles == null ? Map.of() : sameFiles);
-			targetItems = targetItems == null ? null : Collections.unmodifiableMap(new TreeMap<>(targetItems));
-			installedItems = installedItems == null ? null : Collections.unmodifiableMap(new TreeMap<>(installedItems));
-			targetOverlay = targetOverlay == null ? ClientOverlaySnapshot.EMPTY : targetOverlay;
-			mergeEdits = mergeEdits == null ? Map.of() : Collections.unmodifiableMap(new TreeMap<>(mergeEdits));
+		public Input forceCopyServicePaths(Set<String> paths) {
+			forceCopyServicePaths = paths;
+			return this;
 		}
 
-		/** An input for planning {@code targetManifest} over {@code files}; every other field starts empty. */
-		public static Builder builder(
-				ModpackContentFields installedManifest,
-				ModpackContentFields targetManifest,
-				Map<FileKey, FileState> files) {
-			return new Builder(installedManifest, targetManifest, files);
+		public Input targetMods(List<ModInfo> mods) {
+			targetMods = mods;
+			return this;
 		}
 
-		/** Names each optional planner fact, so two of the same type can never swap places. */
-		public static final class Builder {
-			private final ModpackContentFields installedManifest;
-			private final ModpackContentFields targetManifest;
-			private final Map<FileKey, FileState> files;
-			private Set<String> forceCopyServicePaths = Set.of();
-			private List<ModInfo> targetMods = List.of();
-			private List<ModInfo> standardMods = List.of();
-			private List<NestedCopy> previousNestedCopies = List.of();
-			private List<NestedCandidate> nestedCandidates = List.of();
-			private SelectionContext selection;
-			private PlanInputs planInputs;
-			private ExistingMods existingMods = ExistingMods.NONE;
-			private Map<FileKey, FileKey> sameFiles = Map.of();
-			private Map<String, ModpackContentItem> targetItems;
-			private Map<String, ModpackContentItem> installedItems;
-			private ClientOverlaySnapshot targetOverlay = ClientOverlaySnapshot.EMPTY;
-			private Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits = Map.of();
+		/** The jars in the standard mods folder. */
+		public Input standardMods(List<ModInfo> mods) {
+			standardMods = mods;
+			return this;
+		}
 
-			private Builder(ModpackContentFields installedManifest, ModpackContentFields targetManifest,
-					Map<FileKey, FileState> files) {
-				this.installedManifest = installedManifest;
-				this.targetManifest = targetManifest;
-				this.files = files;
-			}
+		public Input previousNestedCopies(List<NestedCopy> copies) {
+			previousNestedCopies = copies;
+			return this;
+		}
 
-			public Builder forceCopyServicePaths(Set<String> paths) {
-				this.forceCopyServicePaths = paths;
-				return this;
-			}
+		public Input nestedCandidates(List<NestedCandidate> candidates) {
+			nestedCandidates = candidates;
+			return this;
+		}
 
-			public Builder targetMods(List<ModInfo> mods) {
-				this.targetMods = mods;
-				return this;
-			}
+		/** The player's pins: a pinned jar and what it depends on stay. */
+		public Input pins(Collection<String> modIds) {
+			listedPins = PinnedMods.index(modIds);
+			return this;
+		}
 
-			public Builder standardMods(List<ModInfo> mods) {
-				this.standardMods = mods;
-				return this;
-			}
+		public Input existingMods(ExistingMods mods) {
+			existingMods = mods == null ? ExistingMods.NONE : mods;
+			return this;
+		}
 
-			public Builder previousNestedCopies(List<NestedCopy> copies) {
-				this.previousNestedCopies = copies;
-				return this;
-			}
+		public Input sameFiles(Map<FileKey, FileKey> spellings) {
+			sameFiles = spellings;
+			return this;
+		}
 
-			public Builder nestedCandidates(List<NestedCandidate> candidates) {
-				this.nestedCandidates = candidates;
-				return this;
-			}
+		/** The player's rows for the target pack, which answer its editable files. */
+		public Input targetOverlay(ClientOverlaySnapshot overlay) {
+			targetOverlay = overlay == null ? ClientOverlaySnapshot.EMPTY : overlay;
+			return this;
+		}
 
-			public Builder selection(SelectionContext selection) {
-				this.selection = selection;
-				return this;
-			}
+		/** The player's rows for the installed pack, which say which live copies are the player's edits. */
+		public Input installedOverlay(ClientOverlaySnapshot overlay) {
+			installedOverlay = overlay == null ? ClientOverlaySnapshot.EMPTY : overlay;
+			return this;
+		}
 
-			public Builder planInputs(PlanInputs inputs) {
-				this.planInputs = inputs;
-				return this;
-			}
+		/** The player's own game-directory files from before the pack held each path, and which of their bytes CAS still has. */
+		public Input baseline(Map<String, TrackedFile> files, Set<String> availableObjects) {
+			priorGameDir = files;
+			baselineObjects = availableObjects.stream()
+					.map(hash -> hash.toLowerCase(Locale.ROOT))
+					.collect(Collectors.toSet());
+			return this;
+		}
 
-			public Builder existingMods(ExistingMods existingMods) {
-				this.existingMods = existingMods;
-				return this;
-			}
+		/** The paths the player lets go of by deselecting groups of the same pack that still ship them. */
+		public Input deselectedPaths(Set<String> paths) {
+			deselectedPaths = paths;
+			return this;
+		}
 
-			public Builder sameFiles(Map<FileKey, FileKey> sameFiles) {
-				this.sameFiles = sameFiles;
-				return this;
-			}
-
-			/** The target manifest's items by path, when the caller already sorted them; null sorts them again. */
-			public Builder targetItems(Map<String, ModpackContentItem> items) {
-				this.targetItems = items;
-				return this;
-			}
-
-			/** The installed manifest's items by path, when the caller already sorted them; null sorts them again. */
-			public Builder installedItems(Map<String, ModpackContentItem> items) {
-				this.installedItems = items;
-				return this;
-			}
-
-			/** The player's rows for the target pack, which answer its editable files. */
-			public Builder targetOverlay(ClientOverlaySnapshot overlay) {
-				this.targetOverlay = overlay;
-				return this;
-			}
-
-			/** Resolved {@code GAME_DIR} merge/revert edits for partial-config {@code merge = [...]} paths. */
-			public Builder mergeEdits(Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
-				this.mergeEdits = mergeEdits == null ? Map.of() : mergeEdits;
-				return this;
-			}
-
-			public Input build() {
-				return new Input(
-						installedManifest, targetManifest, files, forceCopyServicePaths, targetMods, standardMods,
-						previousNestedCopies, nestedCandidates, selection, planInputs, existingMods, sameFiles,
-						targetItems, installedItems, targetOverlay, mergeEdits);
-			}
+		/** Resolved {@code GAME_DIR} merge and revert edits for partial-config {@code merge = [...]} paths. */
+		public Input mergeEdits(Map<String, ClientMergeResolver.ResolvedEdit> edits) {
+			mergeEdits = new TreeMap<>(edits);
+			return this;
 		}
 	}
 
@@ -217,145 +166,16 @@ public final class UpdatePlanner {
 		}
 	}
 
-	/**
-	 * Where the plan starts: the installed manifest and its pack's overlay ({@code installedOverlay}), which says which
-	 * live copies are the player's edits. {@code deselectedPaths}: paths the player lets go of by deselecting groups of the
-	 * same pack that still ship them.
-	 */
-	public record SelectionContext(
-			String previousModpackId,
-			ModpackContentFields previousManifest,
-			ClientOverlaySnapshot installedOverlay,
-			Map<String, InstanceTree.TrackedFile> priorGameDir,
-			Set<String> availableBaselineObjects,
-			Set<String> deselectedPaths) {
-		public SelectionContext(String previousModpackId, ModpackContentFields previousManifest) {
-			this(previousModpackId, previousManifest, ClientOverlaySnapshot.EMPTY, null, Set.of(), Set.of());
-		}
-
-		public SelectionContext(String previousModpackId, ModpackContentFields previousManifest,
-				ClientOverlaySnapshot installedOverlay) {
-			this(previousModpackId, previousManifest, installedOverlay, null, Set.of(), Set.of());
-		}
-
-		public SelectionContext {
-			installedOverlay = installedOverlay == null ? ClientOverlaySnapshot.EMPTY : installedOverlay;
-			priorGameDir = priorGameDir == null ? null : Map.copyOf(priorGameDir);
-			availableBaselineObjects = lowercase(availableBaselineObjects);
-			deselectedPaths = Set.copyOf(deselectedPaths == null ? Set.of() : deselectedPaths);
-		}
-
-		public SelectionContext withInstalledOverlay(ClientOverlaySnapshot overlay) {
-			return new SelectionContext(
-					previousModpackId, previousManifest, overlay, priorGameDir, availableBaselineObjects,
-					deselectedPaths);
-		}
-
-		/** The player's bytes the installed live copy of {@code item} holds as an edit, or null when it holds none. */
-		FileState installedEdit(ModpackContentItem item) {
-			FileState edit = installedOverlay.intent(item.file, item.sha1, item.size);
-			return edit != null && edit.regularFile() ? edit : null;
-		}
-	}
-
-	public record RemovalInput(
-			ModpackContentFields installedManifest,
-			Map<String, InstanceTree.TrackedFile> priorGameDir,
-			Map<FileKey, FileState> files,
-			Set<String> availableBaselineObjects,
-			Map<FileKey, FileKey> sameFiles,
-			ClientOverlaySnapshot installedOverlay,
-			List<ModInfo> standardMods,
-			Set<String> pinnedModIds,
-			Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
-		public RemovalInput(ModpackContentFields installedManifest, Map<String, InstanceTree.TrackedFile> priorGameDir,
-				Map<FileKey, FileState> files, Set<String> availableBaselineObjects, Map<FileKey, FileKey> sameFiles,
-				ClientOverlaySnapshot installedOverlay, List<ModInfo> standardMods, Set<String> pinnedModIds) {
-			this(installedManifest, priorGameDir, files, availableBaselineObjects, sameFiles, installedOverlay,
-					standardMods, pinnedModIds, Map.of());
-		}
-
-		public RemovalInput {
-			installedOverlay = installedOverlay == null ? ClientOverlaySnapshot.EMPTY : installedOverlay;
-			standardMods = List.copyOf(standardMods == null ? List.of() : standardMods);
-			pinnedModIds = Set.copyOf(pinnedModIds == null ? Set.of() : pinnedModIds);
-			sameFiles = Map.copyOf(sameFiles == null ? Map.of() : sameFiles);
-			priorGameDir = Map.copyOf(priorGameDir == null ? Map.of() : priorGameDir);
-			files = Collections.unmodifiableMap(new LinkedHashMap<>(files));
-			availableBaselineObjects = lowercase(availableBaselineObjects);
-			mergeEdits = mergeEdits == null ? Map.of() : Collections.unmodifiableMap(new TreeMap<>(mergeEdits));
-		}
-
-		/** A removal of {@code installedManifest} over {@code files}; every other field starts empty. */
-		public static Builder builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files) {
-			return new Builder(installedManifest, files);
-		}
-
-		public static final class Builder {
-			private final ModpackContentFields installedManifest;
-			private final Map<FileKey, FileState> files;
-			private Map<String, InstanceTree.TrackedFile> priorGameDir = Map.of();
-			private Set<String> availableBaselineObjects = Set.of();
-			private Map<FileKey, FileKey> sameFiles = Map.of();
-			private ClientOverlaySnapshot installedOverlay = ClientOverlaySnapshot.EMPTY;
-			private List<ModInfo> standardMods = List.of();
-			private Collection<String> pinnedModIds = List.of();
-			private Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits = Map.of();
-
-			private Builder(ModpackContentFields installedManifest, Map<FileKey, FileState> files) {
-				this.installedManifest = installedManifest;
-				this.files = files;
-			}
-
-			/** The player's own game-directory files from before the pack held each path, and which of their bytes CAS still has. */
-			public Builder baseline(Map<String, InstanceTree.TrackedFile> priorGameDir, Set<String> availableObjects) {
-				this.priorGameDir = priorGameDir;
-				this.availableBaselineObjects = availableObjects;
-				return this;
-			}
-
-			public Builder sameFiles(Map<FileKey, FileKey> sameFiles) {
-				this.sameFiles = sameFiles;
-				return this;
-			}
-
-			public Builder installedOverlay(ClientOverlaySnapshot overlay) {
-				this.installedOverlay = overlay;
-				return this;
-			}
-
-			/** The jars in the standard mods folder and the player's pins: a pinned jar and what it depends on stay. */
-			public Builder pins(List<ModInfo> standardMods, Collection<String> pinnedModIds) {
-				this.standardMods = standardMods;
-				this.pinnedModIds = pinnedModIds;
-				return this;
-			}
-
-			/** Resolved {@code GAME_DIR} revert edits for partial-config {@code merge = [...]} paths. */
-			public Builder mergeEdits(Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits) {
-				this.mergeEdits = mergeEdits == null ? Map.of() : mergeEdits;
-				return this;
-			}
-
-			public RemovalInput build() {
-				return new RemovalInput(
-						installedManifest, priorGameDir, files, availableBaselineObjects, sameFiles, installedOverlay,
-						standardMods, PinnedMods.index(pinnedModIds), mergeEdits);
-			}
-		}
-	}
-
-	public static UpdatePlan planRemoval(RemovalInput input) {
-		Objects.requireNonNull(input);
-		ModpackContentFields installed = Objects.requireNonNull(input.installedManifest());
+	public static UpdatePlan planRemoval(Input input) {
+		ModpackContentFields installed = Objects.requireNonNull(input.installed);
 		ModpackId.requireValid(installed.modpackId);
 		PackTarget packTarget = PackTarget.fromFlat(installed);
 		OwnershipLedger ledger = OwnershipLedger.fromFields(installed.ownershipLedger);
 		if (!installed.modpackId.equals(ledger.modpackId())) {
 			throw new IllegalArgumentException("Removal ledger modpack ID does not match installed modpack");
 		}
-		PlanningSession session = new PlanningSession(input.files(), input.sameFiles());
-		Function<String, InstanceTree.TrackedFile> priorGameDir = session.byFile(input.priorGameDir());
+		PlanningSession session = new PlanningSession(input.files, input.sameFiles);
+		Function<String, TrackedFile> priorGameDir = session.byFile(input.priorGameDir);
 		session.restart(RestartReason.SELECTED_MODPACK);
 		if (installed.list != null) {
 			for (var item : installed.list) {
@@ -376,17 +196,17 @@ public final class UpdatePlanner {
 				session.restart(RestartReason.FIXED_NESTED_MODS);
 			}
 		}
-		Set<String> pinned = pinnedWithDependencies(input.standardMods(), input.pinnedModIds());
-		planMergeReverts(input.mergeEdits(), Set.of(), session);
+		Set<String> pinned = pinnedWithDependencies(input.standardMods, input.listedPins);
+		planMergeReverts(input.mergeEdits, Set.of(), session);
 		for (OwnershipLedger.Entry ledgerEntry : ledger.entries().values()) {
 			String normalized = LogicalPath.normalize(ledgerEntry.logicalPath());
-			if (pinned.contains(normalized) || input.mergeEdits().containsKey(normalized)) continue;
+			if (pinned.contains(normalized) || input.mergeEdits.containsKey(normalized)) continue;
 			Optional<FileKey> key = managedCleanupKey(ledgerEntry.logicalPath());
 			if (key.isEmpty()) continue;
 			FileState state = session.projected(key.get());
 			if (state == null || !state.regularFile() || state.sha1() == null || !owned(ledgerEntry, state)) continue;
 			restoreOwnedLiveFile(
-					key.get(), state, priorGameDir.apply(ledgerEntry.logicalPath()), input.availableBaselineObjects(),
+					key.get(), state, priorGameDir.apply(ledgerEntry.logicalPath()), input.baselineObjects,
 					true, session);
 		}
 		if (installed.list != null) {
@@ -394,14 +214,14 @@ public final class UpdatePlanner {
 				if (!item.editable || item.merge) continue;
 				FileKey liveKey = liveKey(item);
 				FileState live = session.projected(liveKey);
-				FileState overlay = input.installedOverlay().intent(item.file, item.sha1, item.size);
-				if (session.hasOperation(liveKey) || overlay == null || !overlay.regularFile() || live == null
+				FileState overlay = installedEdit(input, item);
+				if (session.hasOperation(liveKey) || overlay == null || live == null
 						|| !hashesEqual(live.sha1(), overlay.sha1())) {
 					continue;
 				}
-				InstanceTree.TrackedFile prior = priorGameDir.apply(LogicalPath.normalize(item.file));
+				TrackedFile prior = priorGameDir.apply(LogicalPath.normalize(item.file));
 				if (!matches(live, prior)) {
-					retireEditedCopy(liveKey, live.sha1(), prior, input.availableBaselineObjects(), session);
+					retireEditedCopy(liveKey, live.sha1(), prior, input.baselineObjects, session);
 				}
 			}
 		}
@@ -411,81 +231,67 @@ public final class UpdatePlanner {
 	}
 
 	public static UpdatePlan plan(Input input) {
-		Objects.requireNonNull(input);
-		ModpackContentFields target = Objects.requireNonNull(input.targetManifest());
+		ModpackContentFields target = Objects.requireNonNull(input.target);
+		ModpackContentFields installed = input.installed;
 		ModpackId.requireValid(target.modpackId);
 		PackTarget packTarget = PackTarget.fromFlat(target);
 		OwnershipLedger ledger = OwnershipLedger.fromFields(target.ownershipLedger);
 		if (!target.modpackId.equals(ledger.modpackId())) {
 			throw new IllegalArgumentException("Target ledger modpack ID does not match target");
 		}
-		if (input.installedManifest() != null) PackTarget.fromFlat(input.installedManifest());
+		if (installed != null) PackTarget.fromFlat(installed);
 		if (target.list == null) throw new IllegalArgumentException("Target manifest list is missing");
-		Map<String, ModpackContentItem> targetItems = input.targetItems() == null ? sortedItems(target.list)
-				: input.targetItems();
-		Map<String, ModpackContentItem> installedItems;
-		if (input.installedItems() != null) {
-			installedItems = input.installedItems();
-		} else if (input.installedManifest() == null || input.installedManifest().list == null) {
-			installedItems = Map.of();
-		} else {
-			installedItems = sortedItems(input.installedManifest().list);
-		}
-		OwnershipLedger installedLedger = input.installedManifest() == null ? null
-				: OwnershipLedger.fromFields(input.installedManifest().ownershipLedger);
-		PlanningSession session = new PlanningSession(input.files(), input.sameFiles());
-		Map<String, ModInfo> targetModsByPath = modsByPath(input.targetMods());
-		Map<String, ModInfo> standardModsByPath = modsByPath(input.standardMods());
-		Set<String> listedPins = listedPins(input);
-		boolean switchesPack = input.installedManifest() != null
-				&& !input.installedManifest().modpackId.equals(target.modpackId);
-		Function<String, InstanceTree.TrackedFile> priorGameDir = session.byFile(
-				input.selection() == null || input.selection().priorGameDir() == null ? Map.of()
-						: input.selection().priorGameDir());
+		Map<String, ModpackContentItem> targetItems = sortedItems(target.list);
+		Map<String, ModpackContentItem> installedItems = installed == null || installed.list == null ? Map.of()
+				: sortedItems(installed.list);
+		OwnershipLedger installedLedger = installed == null ? null
+				: OwnershipLedger.fromFields(installed.ownershipLedger);
+		PlanningSession session = new PlanningSession(input.files, input.sameFiles);
+		Map<String, ModInfo> targetModsByPath = modsByPath(input.targetMods);
+		Map<String, ModInfo> standardModsByPath = modsByPath(input.standardMods);
+		Set<String> listedPins = input.listedPins;
+		boolean switchesPack = installed != null && !installed.modpackId.equals(target.modpackId);
+		Function<String, TrackedFile> priorGameDir = session.byFile(input.priorGameDir);
 		// The target may respell a deselected path; a pack never ships two names one folds to, so the folded name is the path.
-		Set<String> deselectedKeys = new HashSet<>();
-		if (input.selection() != null) {
-			for (String path : input.selection().deselectedPaths()) deselectedKeys.add(PathFold.key(path));
-		}
+		Set<String> deselectedKeys = input.deselectedPaths.stream().map(PathFold::key).collect(Collectors.toSet());
 		// The player's own file comes back only when the player leaves the path, by switching packs or deselecting its group; a path the pack dropped or moved away is just dropped.
-		Function<String, InstanceTree.TrackedFile> baselines = path -> switchesPack
-				|| deselectedKeys.contains(PathFold.key(path)) ? priorGameDir.apply(path) : null;
-		Set<String> baselineObjects = input.selection() == null ? Set.of()
-				: input.selection().availableBaselineObjects();
+		Function<String, TrackedFile> baselines = path -> switchesPack || deselectedKeys.contains(PathFold.key(path))
+				? priorGameDir.apply(path)
+				: null;
+		Set<String> baselineObjects = input.baselineObjects;
 		planArchivedLocalMods(input, standardModsByPath, session);
 		planInstalledRemovals(
 				input, targetItems, installedItems, baselines, baselineObjects, listedPins, standardModsByPath,
 				session);
-		planMergeReverts(input.mergeEdits(), targetItems.keySet(), session);
+		planMergeReverts(input.mergeEdits, targetItems.keySet(), session);
 		if (installedLedger != null) {
 			planLedgerCleanup(
-					installedLedger, installedItems.keySet(), targetItems.keySet(), input.mergeEdits().keySet(),
+					installedLedger, installedItems.keySet(), targetItems.keySet(), input.mergeEdits.keySet(),
 					baselines, baselineObjects, switchesPack, listedPins, standardModsByPath, session);
 		}
 		planServerKnownCleanup(
 				ledger.tombstonesSince(installedLedger, targetItems.keySet()), listedPins, standardModsByPath, session);
-		if (input.installedManifest() != null
-				&& !Objects.equals(input.installedManifest().selectedGroups, target.selectedGroups)) {
+		if (installed != null && !Objects.equals(installed.selectedGroups, target.selectedGroups)) {
 			session.restart(RestartReason.CHANGED_GROUP_SELECTION);
 		}
-		if (input.installedManifest() == null || isSelectionChange(input.selection(), target.modpackId)) {
+		if (installed == null || switchesPack) {
 			session.restart(RestartReason.SELECTED_MODPACK);
 		}
-		Set<String> liveCopyPaths = new HashSet<>(input.forceCopyServicePaths());
+		Set<String> liveCopyPaths = new HashSet<>(input.forceCopyServicePaths);
 		for (var entry : targetItems.entrySet()) {
 			if (entry.getValue().editable) liveCopyPaths.add(entry.getKey());
 		}
 		Set<String> protectedIds = PinnedMods
-				.protectedIds(listedPins, input.standardMods().stream().map(ModInfo::ids).toList());
+				.protectedIds(listedPins, input.standardMods.stream().map(ModInfo::ids).toList());
 		planTargetInstalls(input, targetItems, liveCopyPaths, protectedIds, targetModsByPath, session);
 		// Duplicate disposition must precede nested-copy planning so a candidate's colliders are judged against
 		// the plan that already decided the fate of the standard roots they collide with.
-		planDuplicates(target.modpackId, input.targetMods(), input.standardMods(), liveCopyPaths, session, listedPins);
-		List<NestedCopy> generatedCopies = survivingNestedCandidates(input.nestedCandidates(), session).stream()
+		planDuplicates(target.modpackId, input.targetMods, input.standardMods, liveCopyPaths, session, listedPins);
+		List<NestedCopy> generatedCopies = survivingNestedCandidates(input.nestedCandidates, session).stream()
 				.map(NestedCandidate::copy)
 				.sorted(Comparator.comparing(NestedCopy::relativePath))
 				.toList();
-		planNestedCopies(input.previousNestedCopies(), generatedCopies, session);
+		planNestedCopies(input.previousNestedCopies, generatedCopies, session);
 		return session.finalState(target.modpackId, packTarget, targetItems, ledger, false, path -> null);
 	}
 
@@ -497,7 +303,7 @@ public final class UpdatePlanner {
 			Input input,
 			Map<String, ModpackContentItem> targetItems,
 			Map<String, ModpackContentItem> installedItems,
-			Function<String, InstanceTree.TrackedFile> baselines,
+			Function<String, TrackedFile> baselines,
 			Set<String> baselineObjects,
 			Set<String> listedPins,
 			Map<String, ModInfo> standardModsByPath,
@@ -509,8 +315,7 @@ public final class UpdatePlanner {
 			// The overlay row stays: the edit answers again whenever this version of the path comes back.
 			FileKey liveKey = liveKey(entry.getValue());
 			FileState live = session.projected(liveKey);
-			FileState previousOverlay = input.selection() == null || !entry.getValue().editable ? null
-					: input.selection().installedEdit(entry.getValue());
+			FileState previousOverlay = entry.getValue().editable ? installedEdit(input, entry.getValue()) : null;
 			if (previousOverlay == null || live == null || !hashesEqual(live.sha1(), previousOverlay.sha1())) {
 				continue;
 			}
@@ -546,7 +351,7 @@ public final class UpdatePlanner {
 			FileState existing = session.projected(modpackKey);
 			// The player's answer to exactly this version of the path; a row made against another version is set aside.
 			// Plans only read rows: reconcile records them, and nothing a plan does deletes one.
-			FileState overlay = item.editable ? input.targetOverlay().intent(relative, item.sha1, item.size) : null;
+			FileState overlay = item.editable ? input.targetOverlay.intent(relative, item.sha1, item.size) : null;
 			if (ModpackPathPolicy.isSelfMod(idsForPath(targetModsByPath, relative))) {
 				if (existing != null && existing.regularFile()) {
 					session.delete(modpackKey, existing.sha1());
@@ -563,7 +368,7 @@ public final class UpdatePlanner {
 			FileKey liveKey = liveKey(item);
 			FileState live = session.projected(liveKey);
 			if (item.merge) {
-				applyMergeEdit(liveKey, live, input.mergeEdits().get(relative), session);
+				applyMergeEdit(liveKey, live, input.mergeEdits.get(relative), session);
 				continue;
 			}
 			if (overlay != null && !overlay.regularFile()) {
@@ -579,18 +384,23 @@ public final class UpdatePlanner {
 		}
 	}
 
+	/** The player's bytes the installed live copy of {@code item} holds as an edit, or null when it holds none. */
+	private static FileState installedEdit(Input input, ModpackContentItem item) {
+		FileState edit = input.installedOverlay.intent(item.file, item.sha1, item.size);
+		return edit != null && edit.regularFile() ? edit : null;
+	}
+
 	private static void planArchivedLocalMods(
 			Input input,
 			Map<String, ModInfo> standardModsByPath,
 			PlanningSession session) {
-		Set<String> listedPins = listedPins(input);
-		for (String relative : input.existingMods().archived()) {
+		for (String relative : input.existingMods.archived()) {
 			Path path = Path.of(relative);
 			if (path.getNameCount() != 2 || !path.getName(0).toString().equals(ModpackPathPolicy.MODS_ROOT)) {
 				throw new IllegalArgumentException(
 						"First-install consent path must be a direct mods child: " + relative);
 			}
-			if (pinnedLiveMod(listedPins, standardModsByPath, relative)) continue;
+			if (pinnedLiveMod(input.listedPins, standardModsByPath, relative)) continue;
 			FileKey key = new FileKey(Root.GAME_DIR, relative);
 			FileState current = session.projected(key);
 			// The folder moved since the review: the path no longer holds a file, and the answer has nothing to move.
@@ -601,7 +411,7 @@ public final class UpdatePlanner {
 		}
 	}
 
-	static boolean matches(FileState current, InstanceTree.TrackedFile prior) {
+	static boolean matches(FileState current, TrackedFile prior) {
 		return prior != null && current.regularFile() && prior.size() == current.size()
 				&& prior.sha1().equalsIgnoreCase(current.sha1());
 	}
@@ -610,7 +420,6 @@ public final class UpdatePlanner {
 			Map<String, ClientMergeResolver.ResolvedEdit> mergeEdits,
 			Set<String> targetPaths,
 			PlanningSession session) {
-		if (mergeEdits == null || mergeEdits.isEmpty()) return;
 		for (var entry : mergeEdits.entrySet()) {
 			String relative = entry.getKey();
 			if (targetPaths.contains(relative)) continue;
@@ -639,7 +448,7 @@ public final class UpdatePlanner {
 			Set<String> installedPaths,
 			Set<String> targetPaths,
 			Set<String> mergedPaths,
-			Function<String, InstanceTree.TrackedFile> baselines,
+			Function<String, TrackedFile> baselines,
 			Set<String> baselineObjects,
 			boolean preserveReplacedBytes,
 			Set<String> listedPins,
@@ -663,7 +472,7 @@ public final class UpdatePlanner {
 	private static void retireEditedCopy(
 			FileKey liveKey,
 			String copyHash,
-			InstanceTree.TrackedFile prior,
+			TrackedFile prior,
 			Set<String> baselineObjects,
 			PlanningSession session) {
 		if (originalLost(prior, baselineObjects)) return;
@@ -673,14 +482,14 @@ public final class UpdatePlanner {
 	}
 
 	/** The player had a file here but the store can no longer give it back, so the copy on disk is all that is left of it and stays. */
-	private static boolean originalLost(InstanceTree.TrackedFile prior, Set<String> baselineObjects) {
+	private static boolean originalLost(TrackedFile prior, Set<String> baselineObjects) {
 		return prior != null && !baselineObjects.contains(prior.sha1());
 	}
 
 	private static boolean restoreOwnedLiveFile(
 			FileKey key,
 			FileState state,
-			InstanceTree.TrackedFile prior,
+			TrackedFile prior,
 			Set<String> availableBaselineObjects,
 			boolean preserveReplacedBytes,
 			PlanningSession session) {
@@ -745,11 +554,6 @@ public final class UpdatePlanner {
 		}
 		if (ModpackPathPolicy.isClientOwnedPath(normalized)) return Optional.empty();
 		return Optional.of(new FileKey(Root.GAME_DIR, normalized));
-	}
-
-	private static boolean isSelectionChange(SelectionContext selection, String targetModpackId) {
-		return selection != null && selection.previousModpackId() != null && !selection.previousModpackId().isBlank()
-				&& !selection.previousModpackId().equals(targetModpackId);
 	}
 
 	private static void planNestedCopies(
@@ -972,20 +776,6 @@ public final class UpdatePlanner {
 
 	private static boolean intersects(Set<String> first, Set<String> second) {
 		return first.stream().anyMatch(second::contains);
-	}
-
-	private static Set<String> listedPins(Input input) {
-		return input.planInputs() == null ? Set.of() : PinnedMods.index(input.planInputs().pinnedModIds);
-	}
-
-	private static Set<String> lowercase(Collection<String> values) {
-		Set<String> normalized = new LinkedHashSet<>();
-		if (values != null) {
-			for (String value : values) {
-				if (value != null) normalized.add(value.toLowerCase(Locale.ROOT));
-			}
-		}
-		return Collections.unmodifiableSet(normalized);
 	}
 
 	/** Indexes scanned mods by normalized logical path once per plan; the first mod on a path wins, matching the linear-scan lookups this replaces. */

@@ -47,7 +47,7 @@ class PlannerGenerationTest {
 		UpdatePlan plan;
 		ClientGenerationDiff.Result observed;
 		observed = read(storage, next);
-		plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE));
+		plan = UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE, Map.of()));
 		assertTrue(
 				plan.files()
 						.stream()
@@ -104,7 +104,7 @@ class PlannerGenerationTest {
 		assertEquals("mod-two", Files.readString(storage.activePath("mods/model.jar"), StandardCharsets.UTF_8));
 
 		ClientGenerationDiff.Result current = read(storage, next);
-		assertTrue(UpdatePlanner.plan(current.plannerInput(ExistingMods.NONE)).operations().isEmpty());
+		assertTrue(UpdatePlanner.plan(current.plannerInput(ExistingMods.NONE, Map.of())).operations().isEmpty());
 	}
 
 	@Test
@@ -116,7 +116,7 @@ class PlannerGenerationTest {
 		read(storage, target);
 		FileCache.resetComputedHashCount();
 		ClientGenerationDiff.Result observed = read(storage, target);
-		assertTrue(UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE)).operations().isEmpty());
+		assertTrue(UpdatePlanner.plan(observed.plannerInput(ExistingMods.NONE, Map.of())).operations().isEmpty());
 		assertEquals(0, FileCache.computedHashCount());
 	}
 }

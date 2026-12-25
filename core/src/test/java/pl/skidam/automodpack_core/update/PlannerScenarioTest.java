@@ -72,27 +72,20 @@ class PlannerScenarioTest {
 		Map<FileKey, FileState> initial = files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(local, 1)));
 		ClientOverlaySnapshot aOverlay = overlay(a, Map.of("config/shared.json", state(editedA, 1)));
 		UpdatePlan first = UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(null, a, initial)
+				new UpdatePlanner.Input(null, a, initial)
 						.targetMods(List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")))
-						.standardMods(List.of(mod("mods/local.jar", local, "local")))
-						.planInputs(config())
-						.build());
+						.standardMods(List.of(mod("mods/local.jar", local, "local"))));
 		Map<FileKey, FileState> afterA = projectedFiles(first);
 		UpdatePlan second = UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(a, b, afterA)
+				new UpdatePlanner.Input(a, b, afterA)
 						.targetMods(List.of(mod("mods/shared.jar", sharedB, "shared"), mod("mods/b.jar", bOnly, "b")))
 						.standardMods(List.of(mod("mods/local.jar", local, "local")))
-						.selection(new UpdatePlanner.SelectionContext("packaa1", a, aOverlay))
-						.planInputs(config())
-						.build());
+						.installedOverlay(aOverlay));
 		UpdatePlan third = UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(b, a, projectedFiles(second))
+				new UpdatePlanner.Input(b, a, projectedFiles(second))
 						.targetMods(List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")))
 						.standardMods(List.of(mod("mods/local.jar", local, "local")))
-						.selection(new UpdatePlanner.SelectionContext("packbb1", b))
-						.planInputs(config())
-						.targetOverlay(aOverlay)
-						.build());
+						.targetOverlay(aOverlay));
 
 		assertTrue(
 				second.files()
@@ -171,23 +164,19 @@ class PlannerScenarioTest {
 				new NestedCopy("mods/provider.jar", T, 9), Set.of(new NestedConflicts.Collider("mods/local.jar", O)));
 
 		UpdatePlan dropped = UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(null, targetWithDuplicate, files)
+				new UpdatePlanner.Input(null, targetWithDuplicate, files)
 						.targetMods(List.of(mod("mods/server.jar", T, "r")))
 						.standardMods(List.of(mod("mods/local.jar", O, "r")))
-						.nestedCandidates(List.of(candidate))
-						.planInputs(config())
-						.build());
+						.nestedCandidates(List.of(candidate)));
 		assertTrue(dropped.conflicts().stream().anyMatch(conflict -> conflict.sourcePath().equals("mods/local.jar")));
 		assertTrue(dropped.operations().stream().noneMatch(op -> op.relativePath().equals("mods/provider.jar")));
 		assertTrue(dropped.generatedCopies().isEmpty());
 
 		UpdatePlan kept = UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(null, targetWithoutDuplicate, files)
+				new UpdatePlanner.Input(null, targetWithoutDuplicate, files)
 						.targetMods(List.of(mod("mods/other.jar", X, "unrelated")))
 						.standardMods(List.of(mod("mods/local.jar", O, "r")))
-						.nestedCandidates(List.of(candidate))
-						.planInputs(config())
-						.build());
+						.nestedCandidates(List.of(candidate)));
 		FileEdit install = kept.operations()
 				.stream()
 				.filter(value -> value.relativePath().equals("mods/provider.jar"))
@@ -215,11 +204,9 @@ class PlannerScenarioTest {
 		}
 		ClientOverlaySnapshot rows = overlay(installed, removals);
 		UpdatePlan plan = UpdatePlanner.plan(
-				UpdatePlanner.Input.builder(installed, target, files)
-						.selection(new UpdatePlanner.SelectionContext(installed.modpackId, installed, rows))
-						.planInputs(config())
-						.targetOverlay(rows)
-						.build());
+				new UpdatePlanner.Input(installed, target, files)
+						.installedOverlay(rows)
+						.targetOverlay(rows));
 		assertTrue(
 				plan.operations()
 						.stream()

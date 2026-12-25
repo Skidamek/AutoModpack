@@ -2,12 +2,12 @@ package pl.skidam.automodpack_core.client;
 
 import java.util.Set;
 
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.RestartPolicy;
-import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 
 /**
  * The client apply decision table: the review gate, the switch preview gate, the launch gate, the restart demand and
@@ -41,16 +41,16 @@ final class ApplyPolicy {
 		boolean impact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty()
 				|| !plan.plan().restartReasons().isEmpty()
 				|| plan.update() != null && !plan.update().unownedLocalMods().isEmpty();
-		ModpackJsons.ModpackContentFields installed = plan.installed();
+		ModpackContentFields installed = plan.installed();
 		if (installed != null && !impact) return false;
 		return installed == null || !PackTarget.fromFlat(installed).equals(plan.plan().packTarget()) || impact;
 	}
 
 	/** Whether the plan carries a version switch this client cannot apply without showing the player a preview. */
-	static boolean hasFatalVersionSwitch(Set<UpdatePlan.RestartReason> reasons) {
-		return reasons.contains(UpdatePlan.RestartReason.CHANGED_GAME_VERSION)
-				|| reasons.contains(UpdatePlan.RestartReason.CHANGED_LOADER_TYPE)
-				|| reasons.contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);
+	static boolean hasFatalVersionSwitch(Set<RestartReason> reasons) {
+		return reasons.contains(RestartReason.CHANGED_GAME_VERSION)
+				|| reasons.contains(RestartReason.CHANGED_LOADER_TYPE)
+				|| reasons.contains(RestartReason.MANUAL_VERSION_SWITCH);
 	}
 
 	/**
@@ -101,7 +101,7 @@ final class ApplyPolicy {
 	/** The preload restart demand; standard mods mutations are absorbed only when preload can hot-load them. */
 	static RestartPlan launchRestartPlan(
 			InstallKind installKind,
-			Set<UpdatePlan.RestartReason> reasons,
+			Set<RestartReason> reasons,
 			boolean absorbStandardModsMutations) {
 		return new RestartPlan(
 				RestartPolicy.atPreload(reasons, absorbStandardModsMutations), launchRestartType(installKind, reasons),
@@ -111,7 +111,7 @@ final class ApplyPolicy {
 	/** The in-game restart demand and type; a silent correction may downgrade it afterwards. */
 	static RestartPlan inGameRestartPlan(
 			InstallKind installKind,
-			Set<UpdatePlan.RestartReason> reasons,
+			Set<RestartReason> reasons,
 			Set<String> changedPaths) {
 		return new RestartPlan(
 				RestartPolicy.inGame(reasons, changedPaths), inGameRestartType(installKind, reasons),
@@ -128,9 +128,9 @@ final class ApplyPolicy {
 	 * Launch restart type: a first install reads as a full download even though the fresh pack also matches
 	 * {@code SELECTED_MODPACK}; only a later changed selection counts as a select.
 	 */
-	static UpdateType launchRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
+	static UpdateType launchRestartType(InstallKind installKind, Set<RestartReason> reasons) {
 		if (installKind == InstallKind.FIRST_INSTALL) return UpdateType.FULL;
-		if (reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK)) return UpdateType.SELECT;
+		if (reasons.contains(RestartReason.SELECTED_MODPACK)) return UpdateType.SELECT;
 		return UpdateType.UPDATE;
 	}
 
@@ -138,8 +138,8 @@ final class ApplyPolicy {
 	 * In-game restart type: an explicit stable pack selection outranks a full download because the player chose it; that
 	 * is the opposite priority of {@link #launchRestartType}, and both orderings are load-bearing.
 	 */
-	static UpdateType inGameRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
-		if (reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK)) return UpdateType.SELECT;
+	static UpdateType inGameRestartType(InstallKind installKind, Set<RestartReason> reasons) {
+		if (reasons.contains(RestartReason.SELECTED_MODPACK)) return UpdateType.SELECT;
 		if (installKind == InstallKind.FIRST_INSTALL) return UpdateType.FULL;
 		return UpdateType.UPDATE;
 	}
@@ -155,7 +155,7 @@ final class ApplyPolicy {
 
 	/** A login plan that moves to another generation and has something to review; a write-back of the installed one never does. */
 	static boolean reviewsNewGeneration(ModpackApply.Prepared plan) {
-		ModpackJsons.ModpackContentFields installed = plan.installed();
+		ModpackContentFields installed = plan.installed();
 		boolean sameGeneration = installed != null && PackTarget.fromFlat(installed).equals(plan.plan().packTarget());
 		return !sameGeneration && needsReview(plan);
 	}

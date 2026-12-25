@@ -47,6 +47,7 @@ import pl.skidam.automodpack_core.update.InstanceTree.Key;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -371,7 +372,7 @@ public final class StateHistory {
 	public static Map<String, FileGate> fileRestoreGates(ClientStorage storage, Collection<String> gameDirPaths)
 			throws IOException {
 		Map<String, FileGate> gates = new HashMap<>();
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		var target = active == null ? null
 				: new ClientGenerationStore(storage).readActiveTargetState(active).orElse(null);
 		Map<String, Boolean> owned = new HashMap<>();
@@ -419,7 +420,6 @@ public final class StateHistory {
 					storage, live,
 					head -> live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward), kind,
 					modpackId, transactionId);
-			return null;
 		});
 	}
 
@@ -454,7 +454,7 @@ public final class StateHistory {
 	}
 
 	/** Whether each of these game-directory files was there, with the same bytes, when {@code modpackId} last ran here. */
-	public static boolean lastRanWith(ClientStorage storage, String modpackId, Map<String, UpdatePlan.FileState> files)
+	public static boolean lastRanWith(ClientStorage storage, String modpackId, Map<String, FileState> files)
 			throws IOException {
 		if (files.isEmpty()) return true;
 		InstanceTree tree = lastTree(storage, modpackId).orElse(null);
@@ -465,10 +465,8 @@ public final class StateHistory {
 	 * Whether each of these game-directory files, with the same bytes, was there right before {@code modpackId} last
 	 * arrived here, went away as it arrived, and never came back while it ran.
 	 */
-	public static boolean lastArrivalMovedAway(
-			ClientStorage storage,
-			String modpackId,
-			Map<String, UpdatePlan.FileState> files) throws IOException {
+	public static boolean lastArrivalMovedAway(ClientStorage storage, String modpackId, Map<String, FileState> files)
+			throws IOException {
 		List<InstanceTree> trees = ClientStateJournal.open(storage).entries().stream().map(Snapshot::tree).toList();
 		int last = trees.size() - 1;
 		while (last >= 0 && !ran(trees.get(last), modpackId)) last--;
@@ -486,7 +484,7 @@ public final class StateHistory {
 		return tree.identity().activeModpackId().equals(modpackId);
 	}
 
-	private static boolean holds(InstanceTree tree, Map.Entry<String, UpdatePlan.FileState> file) {
+	private static boolean holds(InstanceTree tree, Map.Entry<String, FileState> file) {
 		return UpdatePlanner.matches(file.getValue(), tree.file(Root.GAME_DIR, file.getKey()));
 	}
 
@@ -514,7 +512,6 @@ public final class StateHistory {
 		storage.apply(() -> {
 			InstanceTree live = InstanceTree.observe(storage, planPaths(plan));
 			append(storage, live, live::sameAs, kind, modpackId, transactionId);
-			return null;
 		});
 	}
 
@@ -540,9 +537,8 @@ public final class StateHistory {
 		ClientObjectStore.publishOwnership(storage, hashes);
 		ClientStorageMutation.run(storage, () -> {
 			ClientStateJournal journal = ClientStateJournal.open(storage);
-			if (!journal.entries().isEmpty() && recorded.test(journal.head())) return null;
+			if (!journal.entries().isEmpty() && recorded.test(journal.head())) return;
 			journal.append(live, merges, kind, modpackId, transactionId);
-			return null;
 		});
 	}
 

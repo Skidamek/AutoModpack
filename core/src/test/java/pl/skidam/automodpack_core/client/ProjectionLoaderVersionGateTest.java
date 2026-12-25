@@ -127,7 +127,7 @@ class ProjectionLoaderVersionGateTest {
 	@Test
 	void newOptionalGroupsAreNamedAndStayMarkedUntilTheGroupScreenOpens() throws Exception {
 		ClientStorage storage = storageWithActive("1.20.1", "fabric", "0.16.0");
-		String group = storage.activeState().manifest().groups().keySet().iterator().next();
+		String group = storage.activePointer().manifest().groups().keySet().iterator().next();
 
 		LaunchApplyState.recordNewGroups(storage, PACK, Set.of(group));
 		LaunchApplyState.recordNewGroups(storage, PACK, Set.of("removed-since"));
@@ -136,7 +136,7 @@ class ProjectionLoaderVersionGateTest {
 
 		SessionNotices.Notice notice = SessionNotices.take().get(0);
 		assertEquals("automodpack.preload.updated.toast.newGroups", notice.message());
-		assertEquals(List.of(PACK, storage.activeState().manifest().displayName(group)), notice.args());
+		assertEquals(List.of(PACK, storage.activePointer().manifest().displayName(group)), notice.args());
 		assertEquals(Set.of(group, "removed-since"), LaunchApplyState.newGroups(storage, PACK));
 
 		LaunchApplyState.markGroupSeen(storage, PACK, group);

@@ -329,9 +329,9 @@ class ClientRetentionTest {
 				"a generation named by a kept timeline snapshot is never trimmed");
 		UpdateTestFixtures.restore(storage, 1);
 		assertEquals(
-				first.document().contentToken(), storage.activeState().contentToken(),
+				first.document().contentToken(), storage.activePointer().contentToken(),
 				"restoring the kept snapshot must keep its pack active");
-		assertTrue(storage.activeState().detached());
+		assertTrue(storage.activePointer().detached());
 	}
 
 	private static void disableAutoPrune(ClientStorage storage) {

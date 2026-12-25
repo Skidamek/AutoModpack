@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.screen.UpdateType;
@@ -44,9 +44,8 @@ public final class BootRecovery {
 
 	public BootDecision recover() throws IOException {
 		long startTime = System.currentTimeMillis();
-		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs.readOrCreate(
-				storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class,
-				ClientConfigJsons.ClientConfigFieldsV3::new);
+		ClientConfigFieldsV3 config = TomlConfigs
+				.readOrCreate(storage.clientConfigFile(), ClientConfigFieldsV3.class, ClientConfigFieldsV3::new);
 		if (config == null) throw new RuntimeException("Failed to load config!");
 		storage.clientConfig().adopt(config);
 		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);

@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
@@ -430,7 +430,7 @@ public final class JoinSession {
 			ModpackSync.Fetched fetched,
 			SelectedModpackTarget selectedTarget,
 			Resumed resumed) {
-		ModpackJsons.ModpackContentFields serverModpackContent = selectedTarget.flatTarget();
+		ModpackContentFields serverModpackContent = selectedTarget.flatTarget();
 		ConnectionJsons.ConnectionInfo stored = storedConnection(serverModpackContent.modpackId);
 		if (!resumed.originApproved && OriginApproval.needed(stored, fetched.connection().origin)) {
 			return offerOriginChange(attempt, fetched, selectedTarget, resumed, stored);

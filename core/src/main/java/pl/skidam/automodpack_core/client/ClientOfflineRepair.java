@@ -1,22 +1,22 @@
 package pl.skidam.automodpack_core.client;
 
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
-import pl.skidam.automodpack_core.loader.NestedConflicts;
+import pl.skidam.automodpack_core.loader.NestedConflicts.StandardRoot;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
@@ -62,8 +62,8 @@ public final class ClientOfflineRepair {
 		SelectedModpackTarget target = new ClientGenerationStore(storage).readActiveTarget()
 				.orElseThrow(() -> new IOException("Repair is available only for the active installed modpack"));
 		Set<String> pins = PinnedMods.index(
-				TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-						.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new).pinnedModIds);
+				TomlConfigs.read(storage.clientConfigFile(), ClientConfigFieldsV3.class)
+						.orElseGet(ClientConfigFieldsV3::new).pinnedModIds);
 		FileCache cache = storage.identity().files;
 		ModFileCache mods = storage.identity().mods;
 		Set<String> forceCopyPaths = ForceCopyPaths.ofActiveMods(
@@ -71,7 +71,7 @@ public final class ClientOfflineRepair {
 				item -> verifiedSource(item.file, item.size, item.sha1, cache), mods, cache);
 		Set<String> pinnedModPaths = new TreeSet<>();
 		if (!pins.isEmpty()) {
-			for (NestedConflicts.StandardRoot root : ClientGenerationInventory.standardRoots(storage)) {
+			for (StandardRoot root : ClientGenerationDiff.standardRoots(storage)) {
 				if (PinnedMods.matches(pins, root.mod().ids())) pinnedModPaths.add(root.logicalPath());
 			}
 		}

@@ -14,6 +14,7 @@ import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -23,7 +24,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * {@link PathFold#key}, so an edit follows the pack respelling a name.
  */
 public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
-	public static final UpdatePlan.FileState REMOVED = new UpdatePlan.FileState(null, -1, false);
+	public static final FileState REMOVED = new FileState(null, -1, false);
 	public static final ClientOverlaySnapshot EMPTY = of(List.of());
 
 	/** Where a row answers: the folded path and the exact base it was made against; a legacy row has no base. */
@@ -45,7 +46,7 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 	 * One answer: {@code state} is the player's bytes, or an absent state for a removal. {@code path} keeps the
 	 * spelling the row was captured under.
 	 */
-	public record Row(String path, String baseSha1, long baseSize, UpdatePlan.FileState state) {
+	public record Row(String path, String baseSha1, long baseSize, FileState state) {
 		public Row {
 			path = LogicalPath.requireCanonical(path);
 			baseSha1 = base(baseSha1);
@@ -57,10 +58,28 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 				if (!HashUtils.isSha1(state.sha1()) || state.size() < 0) {
 					throw new IllegalArgumentException("Overlay row content is invalid: " + path);
 				}
-				state = new UpdatePlan.FileState(HashUtils.normalizeSha1(state.sha1()), state.size(), true);
+				state = new FileState(HashUtils.normalizeSha1(state.sha1()), state.size(), true);
 			} else {
 				state = REMOVED;
 			}
+		}
+
+		/** The one parse of a stored row; unusable content fails this boot in place so an edit never silently vanishes. */
+		static Row of(ClientStorageJsons.OverlayRowFields fields) {
+			return new Row(
+					fields.path, fields.baseSha1, fields.baseSize,
+					fields.deleted ? REMOVED : new FileState(fields.sha1, fields.size, true));
+		}
+
+		ClientStorageJsons.OverlayRowFields toFields() {
+			ClientStorageJsons.OverlayRowFields fields = new ClientStorageJsons.OverlayRowFields();
+			fields.path = path;
+			fields.baseSha1 = baseSha1;
+			fields.baseSize = baseSize;
+			fields.deleted = removal();
+			fields.sha1 = removal() ? "" : state.sha1();
+			fields.size = removal() ? -1 : state.size();
+			return fields;
 		}
 
 		public Key key() {
@@ -91,7 +110,7 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 	 * What the player keeps instead of the pack's {@code baseSha1}/{@code baseSize} at {@code path}: their bytes, an
 	 * absent state for a removal, or null when the pack version applies. A legacy row answers for any base.
 	 */
-	public UpdatePlan.FileState intent(String path, String baseSha1, long baseSize) {
+	public FileState intent(String path, String baseSha1, long baseSize) {
 		Row exact = rows.get(Key.of(path, baseSha1, baseSize));
 		if (exact != null) return exact.state();
 		Row legacy = rows.get(Key.of(path, "", -1));
@@ -116,7 +135,7 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 			for (var pack : storage.stateSnapshot().overlays().entrySet()) {
 				if (!packs.test(pack.getKey())) continue;
 				for (Row row : pack.getValue()) {
-					UpdatePlan.FileState state = row.state();
+					FileState state = row.state();
 					if (state.regularFile()) retained.optional(state.sha1(), state.size(), "client overlay");
 				}
 			}
@@ -126,7 +145,7 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 	private static String digest(Map<Key, Row> rows) {
 		MessageDigest digest = HashUtils.newSha1Digest();
 		for (Row row : rows.values()) {
-			UpdatePlan.FileState state = row.state();
+			FileState state = row.state();
 			String line = row.path() + "\0" + row.baseSha1() + "\0" + row.baseSize() + "\0"
 					+ (state.regularFile() ? state.sha1() + "\0" + state.size() : "D") + "\n";
 			digest.update(line.getBytes(StandardCharsets.UTF_8));

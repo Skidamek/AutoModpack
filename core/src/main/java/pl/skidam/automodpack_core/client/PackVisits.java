@@ -8,13 +8,13 @@ import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.ActiveState;
+import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.PackVisit;
@@ -38,7 +38,7 @@ public final class PackVisits {
 	private PackVisits() {}
 
 	static boolean enabled(ClientStorage storage) {
-		ClientConfigJsons.ClientConfigFieldsV3 config = storage.clientConfig().current();
+		ClientConfigFieldsV3 config = storage.clientConfig().current();
 		return config != null && config.loadPacksOnlyOnTheirServer;
 	}
 
@@ -150,7 +150,7 @@ public final class PackVisits {
 	}
 
 	private static String name(ClientStorage storage) throws IOException {
-		ActiveState active = storage.activeState();
+		ActivePointerView active = storage.activePointer();
 		return active.manifest() == null ? active.modpackId() : InstalledPacks.noticeName(storage, active.manifest());
 	}
 
