@@ -49,12 +49,6 @@ public class ClientStorageJsons {
 		public long size = -1;
 	}
 
-	/** One content-addressed file reference: the CAS hash and the size a reader verifies it with. */
-	public static class ClientFileRefFields {
-		public String sha1 = "";
-		public long size = -1;
-	}
-
 	/**
 	 * One locally retained pack generation under {@code automodpack/client/generations/<modpackId>/}: the exact policy
 	 * manifest, cumulative ownership ledger, and content references this client keeps for rollback and offline reads.

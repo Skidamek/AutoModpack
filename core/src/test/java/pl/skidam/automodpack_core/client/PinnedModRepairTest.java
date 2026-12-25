@@ -16,14 +16,12 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -41,21 +39,11 @@ import pl.skidam.automodpack_core.update.OfflineRepair;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Pinned jars are the player's escape hatch from repair. */
+@ExtendWith(FabricEnvironment.class)
 class PinnedModRepairTest {
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	@Test
 	void pinnedJarsSurviveRepairWhileUnpinnedStaleJarsAreArchived() throws Exception {

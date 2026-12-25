@@ -12,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -27,13 +26,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
-import java.util.function.IntConsumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
@@ -41,6 +38,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -49,13 +47,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LiveModService;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
-import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -68,8 +64,6 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.platforms.CurseForgeAPI;
-import pl.skidam.automodpack_core.protocol.DocumentFetch;
-import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.LiveLoadStatus;
@@ -98,6 +92,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * The launch and join decision tables plus the in-game review surface: the real engine decides every input, the plan
  * comes from the real planner over real storage, and the screen seam records what the flow does instead of re-deciding it.
  */
+@ExtendWith(FabricEnvironment.class)
 class LaunchSyncTest {
 	private static final String PACK = "launch1";
 	private static final String CONFIG = "config/base.toml";
@@ -107,13 +102,11 @@ class LaunchSyncTest {
 	@TempDir
 	Path temporaryDirectory;
 
-	private Environment previousEnvironment;
 	private RecordingScreens screens;
 	private int worlds;
 
 	@BeforeEach
 	void installEnvironment() {
-		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 		}
@@ -133,7 +126,6 @@ class LaunchSyncTest {
 		LoaderServices.installLiveMods(null);
 		LoaderServices.setLiveReloaders(List.of());
 		RunningMods.reset();
-		TestEnvironment.restore(previousEnvironment);
 	}
 
 	private record World(ClientScenario client) {
@@ -147,7 +139,7 @@ class LaunchSyncTest {
 	}
 
 	private static SelectedModpackTarget install(World world, SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
@@ -305,7 +297,7 @@ class LaunchSyncTest {
 	void launchConsentIsWrittenOnlyByTheCommit() throws Exception {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
-		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply
 					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
 			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, true));
@@ -323,7 +315,7 @@ class LaunchSyncTest {
 	void trustLapsesNinetyDaysAfterTheLastUpdateUntilTheNextCommitRenewsIt() throws Exception {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
-		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply
 					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
 			long before = System.currentTimeMillis();
@@ -354,8 +346,8 @@ class LaunchSyncTest {
 	void anUpdateCommittedAfterTheLeaseRanOutDoesNotRenewTheLapsedTrust() throws Exception {
 		World world = world();
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
-		try (ModpackApply apply = ModpackApply
-				.open(installed, world.storage(), null, null, null, false, world.loader())) {
+		try (ModpackApply apply = new ModpackApply(
+				installed, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply
 					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, new ModpackApply.Consent(false, true)));
@@ -425,7 +417,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget next = withOptionalGroup(
 				world, install(world, target(world, null, files(CONFIG, "base"), "1.20.1")));
 
-		try (ModpackApply apply = ModpackApply.open(next, world.storage(), null, null, null, false, world.loader())) {
+		try (ModpackApply apply = new ModpackApply(next, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			assertEquals(Set.of("extras"), apply.preview(prepared).groupConsequences().newGroups());
 		}
@@ -887,23 +879,11 @@ class LaunchSyncTest {
 	void aModOnlySwitchLoadedLiveCompletesWithoutARestartPrompt() throws Exception {
 		ClientStorage storage = TestDataRoot.openWithMods(
 				temporaryDirectory.resolve("live-only-game"), temporaryDirectory.resolve("live-only-data"));
-		SelectedModpackTarget installed = installTarget(
-				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
-		SelectedModpackTarget next = target(
-				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
-		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
-		storage.selections().put(PACK, next.selection().intent());
+		SelectedModpackTarget installed = installZoomify(storage);
+		SelectedModpackTarget next = updatedZoomify(storage, installed, "v1");
 		RecordingLiveMods live = new RecordingLiveMods(storage);
-		LoaderServices.installLiveMods(live);
 
-		ModpackUpdater.switchInstalled(
-				storage, next.document(), applied, next.selection().intent(), "Flow", () -> {},
-				TestEnvironment.noopLoader());
-
-		await(() -> screens.preview != null || screens.completed || screens.restart || screens.failure != null);
-		if (screens.preview != null) screens.preview.continueAction().run();
-		await(() -> screens.completed || screens.restart || screens.failure != null);
-		assertNull(screens.failure, String.valueOf(screens.failure));
+		switchTo(storage, next, live);
 		assertTrue(screens.restart, "reviewed live-loaded changes show the post-update summary screen");
 		assertEquals(LiveLoadStatus.Kind.LOADED, screens.liveLoad.kind());
 		assertEquals(List.of(), live.off, "an update of zoomify is no off");
@@ -918,10 +898,8 @@ class LaunchSyncTest {
 	void arrivingModsStartWithThePacksNewConfigOnDisk() throws Exception {
 		ClientStorage storage = TestDataRoot.openWithMods(
 				temporaryDirectory.resolve("config-first-game"), temporaryDirectory.resolve("config-first-data"));
-		SelectedModpackTarget installed = installTarget(
-				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
-		SelectedModpackTarget next = target(
-				storage, installed.document(), "v2", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		SelectedModpackTarget installed = installZoomify(storage);
+		SelectedModpackTarget next = updatedZoomify(storage, installed, "v2");
 		RecordingLiveMods live = new RecordingLiveMods(storage);
 
 		switchTo(storage, next, live);
@@ -935,10 +913,8 @@ class LaunchSyncTest {
 	void aLiveLoadThatFailedPartWayKeepsLaterChangesFromHotwire() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("lost-game"), temporaryDirectory.resolve("lost-data"));
-		SelectedModpackTarget installed = installTarget(
-				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
-		SelectedModpackTarget second = target(
-				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		SelectedModpackTarget installed = installZoomify(storage);
+		SelectedModpackTarget second = updatedZoomify(storage, installed, "v1");
 		LiveModService halfway = (off, on, jars) -> new LiveModService.Plan() {
 			@Override
 			public String refusal() {
@@ -1006,8 +982,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget installed = installTarget(storage, "v1", Map.of("mods/zoomify-1.jar", first));
 		RunningMods
 				.booted(List.of(new RunningMods.Jar("mods/zoomify-1.jar", sha1(first), "zoomify", Set.of("zoomify"))));
-		SelectedModpackTarget second = target(
-				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		SelectedModpackTarget second = updatedZoomify(storage, installed, "v1");
 		LiveModService refusing = (off, on, jars) -> new LiveModService.Plan() {
 			@Override
 			public String refusal() {
@@ -1062,7 +1037,7 @@ class LaunchSyncTest {
 	void goingBackOverThePlayersOwnModsWaitsForARestart() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("own-game"), temporaryDirectory.resolve("own-data"));
-		installTarget(storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
+		installZoomify(storage);
 		long installed = ClientStateJournal.open(storage).head().seq();
 		Path own = storage.gamePath("mods/jade.jar");
 		Files.write(own, modJar("jade", "1.0.0"));
@@ -1183,12 +1158,8 @@ class LaunchSyncTest {
 	void hotwireOpeningPromptIsShownInAutoModpackScreenAndAcceptContinuesLive() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("prompt-game"), temporaryDirectory.resolve("prompt-data"));
-		SelectedModpackTarget installed = installTarget(
-				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
-		SelectedModpackTarget next = target(
-				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
-		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
-		storage.selections().put(PACK, next.selection().intent());
+		SelectedModpackTarget installed = installZoomify(storage);
+		SelectedModpackTarget next = updatedZoomify(storage, installed, "v1");
 		RecordingLiveMods delegate = new RecordingLiveMods(storage);
 		boolean[] accepted = new boolean[1];
 		LiveModService prompting = new LiveModService() {
@@ -1207,16 +1178,8 @@ class LaunchSyncTest {
 			}
 		};
 		screens.promptAnswer = prompt -> Prompts.HOTWIRE_ACCEPT;
-		LoaderServices.installLiveMods(prompting);
 
-		ModpackUpdater.switchInstalled(
-				storage, next.document(), applied, next.selection().intent(), "Flow", () -> {},
-				TestEnvironment.noopLoader());
-
-		await(() -> screens.preview != null || screens.completed || screens.restart || screens.failure != null);
-		if (screens.preview != null) screens.preview.continueAction().run();
-		await(() -> screens.completed || screens.restart || screens.failure != null);
-		assertNull(screens.failure, String.valueOf(screens.failure));
+		switchTo(storage, next, prompting);
 		assertNotNull(screens.shownPrompt);
 		assertEquals(Prompt.Kind.TEXT, screens.shownPrompt.kind());
 		assertEquals("Before you use Hotwire", ((Prompt.Literal) screens.shownPrompt.title()).value());
@@ -1230,12 +1193,8 @@ class LaunchSyncTest {
 	void dismissingHotwireOpeningPromptFallsBackToTheCleanRestartPrompt() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("dismiss-game"), temporaryDirectory.resolve("dismiss-data"));
-		SelectedModpackTarget installed = installTarget(
-				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
-		SelectedModpackTarget next = target(
-				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
-		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
-		storage.selections().put(PACK, next.selection().intent());
+		SelectedModpackTarget installed = installZoomify(storage);
+		SelectedModpackTarget next = updatedZoomify(storage, installed, "v1");
 		boolean[] accepted = new boolean[1];
 		boolean[] planned = new boolean[1];
 		LiveModService prompting = new LiveModService() {
@@ -1253,16 +1212,8 @@ class LaunchSyncTest {
 			}
 		};
 		screens.promptAnswer = prompt -> Prompts.CANCEL;
-		LoaderServices.installLiveMods(prompting);
 
-		ModpackUpdater.switchInstalled(
-				storage, next.document(), applied, next.selection().intent(), "Flow", () -> {},
-				TestEnvironment.noopLoader());
-
-		await(() -> screens.preview != null || screens.completed || screens.restart || screens.failure != null);
-		if (screens.preview != null) screens.preview.continueAction().run();
-		await(() -> screens.restart || screens.failure != null);
-		assertNull(screens.failure, String.valueOf(screens.failure));
+		switchTo(storage, next, prompting);
 		assertFalse(accepted[0], "dismissing must never accept Hotwire's prompt");
 		assertFalse(planned[0], "Hotwire is not planned without consent");
 		assertTrue(screens.restart, "an unaccepted change still uses the normal restart prompt");
@@ -1275,10 +1226,8 @@ class LaunchSyncTest {
 	void notReadyHotwireIsRefusedBeforeItsOpeningPrompt() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("notready-game"), temporaryDirectory.resolve("notready-data"));
-		SelectedModpackTarget installed = installTarget(
-				storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
-		SelectedModpackTarget next = target(
-				storage, installed.document(), "v1", 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
+		SelectedModpackTarget installed = installZoomify(storage);
+		SelectedModpackTarget next = updatedZoomify(storage, installed, "v1");
 		LiveModService unavailable = new LiveModService() {
 			@Override
 			public String refusal() {
@@ -1380,8 +1329,8 @@ class LaunchSyncTest {
 	private static SelectedModpackTarget installTarget(ClientStorage storage, String content, Map<String, byte[]> mods)
 			throws Exception {
 		SelectedModpackTarget target = target(storage, null, content, 0, mods);
-		try (ModpackApply apply = ModpackApply
-				.open(target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
+		try (ModpackApply apply = new ModpackApply(
+				target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
@@ -1390,8 +1339,8 @@ class LaunchSyncTest {
 
 	private static SelectedModpackTarget installTarget(ClientStorage storage, String content) throws Exception {
 		SelectedModpackTarget target = target(storage, null, content, 0);
-		try (ModpackApply apply = ModpackApply
-				.open(target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
+		try (ModpackApply apply = new ModpackApply(
+				target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
@@ -1520,7 +1469,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget target = TestPacks
 				.generation(storage, PACK, Map.of(CONFIG, "base"), Set.of(), null, TestPacks.CREATED);
 		PlanningGateLoader loader = new PlanningGateLoader();
-		NoopTransport transport = new NoopTransport();
+		OfflineTransport transport = new OfflineTransport();
 		ModpackUpdater updater = new ModpackUpdater(
 				storage, loader, target, ModpackUpdater.Source.live(connection(), transport));
 
@@ -1535,7 +1484,7 @@ class LaunchSyncTest {
 
 		awaitTrue(() -> screens.last == RecordingScreens.Kind.RESTORE);
 		assertFalse(screens.waitOpen, "the cancelled flow leaves the waiting screen");
-		assertTrue(transport.closed, "the cancelled flow releases its transport");
+		assertTrue(transport.closes.get() > 0, "the cancelled flow releases its transport");
 	}
 
 	@Test
@@ -1546,8 +1495,8 @@ class LaunchSyncTest {
 		var item = new ModpackJsons.ModpackContentFields.ModpackContentItem("config/absent.txt", 6, false, sha1, "");
 		var missing = new ClientGenerationDiff.ObjectCensus(
 				Set.of(sha1), Set.of(), Set.of(sha1), Map.of(), Map.of(sha1, item), List.of(item));
-		try (ModpackApply apply = ModpackApply
-				.open(target, world.storage(), connection(), new NoopTransport(), null, false, world.loader())) {
+		try (ModpackApply apply = new ModpackApply(
+				target, world.storage(), connection(), new OfflineTransport(), null, false, world.loader())) {
 			assertThrows(
 					InterruptedException.class,
 					() -> apply.acquire(missing, world.storage().identity().files, false, new AtomicBoolean(true)));
@@ -1748,7 +1697,8 @@ class LaunchSyncTest {
 			return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
 		}
 		return new ModpackUpdater(
-				world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
+				world.storage(), world.loader(), target,
+				ModpackUpdater.Source.live(connection(), new OfflineTransport()));
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection() {
@@ -1876,77 +1826,13 @@ class LaunchSyncTest {
 		}
 	}
 
-	/** Never reached: every object the launch plans need is already in the local store. */
-	private static final class NoopTransport implements PackTransport {
-		private volatile boolean closed;
-
-		@Override
-		public CompletableFuture<Path> downloadObject(
-				byte[] sha1Hex,
-				Path destination,
-				long fileSize,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
-		}
-
-		@Override
-		public CompletableFuture<Path> downloadSmallObject(
-				byte[] sha1Hex,
-				Path destination,
-				long maxBytes,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
-		}
-
-		@Override
-		public String windowSummary() {
-			return "";
-		}
-
-		@Override
-		public void abortTransfers() {}
-
-		@Override
-		public void close() {
-			closed = true;
-		}
+	private SelectedModpackTarget installZoomify(ClientStorage storage) throws Exception {
+		return installTarget(storage, "v1", Map.of("mods/zoomify-1.jar", modJar("zoomify", "1.0.0")));
 	}
 
-	/** Holds the approved plan inside observation so a test can cancel between approval and the commit gate. */
-	private static final class PlanningGateLoader implements ModpackLoaderService {
-		final CountDownLatch planning = new CountDownLatch(1);
-		final CountDownLatch release = new CountDownLatch(1);
-
-		@Override
-		public void loadModpack(ModpackLoadRequest request) {}
-
-		@Override
-		public Set<String> forceCopyServices() {
-			planning.countDown();
-			try {
-				release.await();
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
-			return Set.of();
-		}
+	private SelectedModpackTarget updatedZoomify(ClientStorage storage, SelectedModpackTarget installed, String config)
+			throws Exception {
+		return target(
+				storage, installed.document(), config, 1, Map.of("mods/zoomify-2.jar", modJar("zoomify", "2.0.0")));
 	}
 }

@@ -54,14 +54,13 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", false, hash, expectedBytes.length));
+		SelectedModpackTarget target = install(storage, file("config/settings.json", false, expectedBytes));
 		write(storage.activePath("config/settings.json"), expectedBytes);
-		write(storage.objectFile(hash), "broken-object".getBytes(StandardCharsets.UTF_8));
-		write(storage.gamePath("config/settings.json"), "broken-live".getBytes(StandardCharsets.UTF_8));
+		write(storage.objectFile(hash), "broken-object");
+		write(storage.gamePath("config/settings.json"), "broken-live");
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared before = repair.inspect(request(target));
 		OfflineRepair.Receipt receipt = repair.apply(before);
 
 		assertEquals(2, before.findings().size());
@@ -78,13 +77,12 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "mod-bytes".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(storage, new FileSpec("mods/a.jar", false, hash, expectedBytes.length));
+		SelectedModpackTarget target = install(storage, file("mods/a.jar", false, expectedBytes));
 		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		write(storage.activePath("mods/a.jar"), "damaged");
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Receipt receipt = repair
-				.apply(repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())));
+		OfflineRepair.Receipt receipt = repair.apply(repair.inspect(request(target)));
 
 		assertEquals(1, receipt.repairedMaterializedFiles());
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), expectedBytes.length, hash));
@@ -103,12 +101,11 @@ class OfflineRepairTest {
 		write(storage.objectFile(HashUtils.sha1(kept)), kept);
 		write(storage.objectFile(HashUtils.sha1(repaired)), repaired);
 		write(storage.activePath("mods/kept.jar"), kept);
-		write(storage.activePath("mods/lost.jar"), "damaged, and stored nowhere".getBytes(StandardCharsets.UTF_8));
-		write(storage.activePath("mods/repaired.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		write(storage.activePath("mods/lost.jar"), "damaged, and stored nowhere");
+		write(storage.activePath("mods/repaired.jar"), "damaged");
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Receipt receipt = repair
-				.apply(repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())));
+		OfflineRepair.Receipt receipt = repair.apply(repair.inspect(request(target)));
 
 		assertEquals(1, receipt.repairedMaterializedFiles());
 		assertEquals("kept", Files.readString(storage.activePath("mods/kept.jar")));
@@ -130,12 +127,10 @@ class OfflineRepairTest {
 		write(storage.objectFile(configHash), configBytes);
 		write(storage.objectFile(jarHash), jarBytes);
 		write(storage.activePath("config/settings.json"), configBytes);
-		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
-		Path liveConfig = write(
-				storage.gamePath("config/settings.json"), "my-local-edit".getBytes(StandardCharsets.UTF_8));
+		write(storage.activePath("mods/a.jar"), "damaged");
+		Path liveConfig = write(storage.gamePath("config/settings.json"), "my-local-edit");
 		Path normalizedLiveConfig = liveConfig.toAbsolutePath().normalize();
-		OfflineRepair.Prepared prepared = new OfflineRepair(storage)
-				.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared prepared = new OfflineRepair(storage).inspect(request(target));
 		OfflineRepair repair = new OfflineRepair(storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path path) throws FileSystemException {
@@ -176,14 +171,13 @@ class OfflineRepairTest {
 	void editableModCopiesAreNotOfferedForArchive() throws Exception {
 		ClientStorage storage = storage();
 		byte[] packBytes = "pack-mod".getBytes(StandardCharsets.UTF_8);
-		String hash = HashUtils.sha1(packBytes);
-		SelectedModpackTarget target = install(storage, new FileSpec("mods/edit.jar", true, hash, packBytes.length));
+		SelectedModpackTarget target = install(storage, file("mods/edit.jar", true, packBytes));
 		write(storage.activePath("mods/edit.jar"), packBytes);
 		byte[] edited = "player-mod".getBytes(StandardCharsets.UTF_8);
 		write(storage.gamePath("mods/edit.jar"), edited);
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared before = repair.inspect(request(target));
 
 		// The live copy of an editable mod belongs to the pack until the player removes it; its divergence is a reset candidate, not unowned clutter.
 		assertTrue(before.unownedModPaths().isEmpty());
@@ -200,13 +194,12 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "unavailable".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", false, hash, expectedBytes.length));
+		SelectedModpackTarget target = install(storage, file("config/settings.json", false, expectedBytes));
 		byte[] corrupt = "damaged".getBytes(StandardCharsets.UTF_8);
 		write(storage.objectFile(hash), corrupt);
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared before = repair.inspect(request(target));
 		OfflineRepair.Receipt receipt = repair.apply(before);
 
 		assertTrue(before.requiresUpdate());
@@ -220,16 +213,13 @@ class OfflineRepairTest {
 	void treatsEditableDifferenceAsResetCandidateWithoutResettingIt() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
-		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("config/settings.json"), expectedBytes);
+		SelectedModpackTarget target = install(storage, file("config/settings.json", true, expectedBytes));
+		storeAndProject(storage, "config/settings.json", expectedBytes);
 		Path live = storage.gamePath("config/settings.json");
-		write(live, "my-local-edit".getBytes(StandardCharsets.UTF_8));
+		write(live, "my-local-edit");
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared prepared = repair.inspect(request(target));
 		OfflineRepair.Receipt receipt = repair.apply(prepared);
 
 		assertTrue(prepared.healthy());
@@ -248,14 +238,11 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("config/settings.json"), expectedBytes);
-		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit".getBytes(StandardCharsets.UTF_8));
-		Path protectedJar = write(
-				storage.modsDirectory().resolve("automodpack.jar"), "self".getBytes(StandardCharsets.UTF_8));
-		Path extra = write(storage.modsDirectory().resolve("extra.jar"), "extra".getBytes(StandardCharsets.UTF_8));
+		SelectedModpackTarget target = install(storage, file("config/settings.json", true, expectedBytes));
+		storeAndProject(storage, "config/settings.json", expectedBytes);
+		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit");
+		Path protectedJar = write(storage.modsDirectory().resolve("automodpack.jar"), "self");
+		Path extra = write(storage.modsDirectory().resolve("extra.jar"), "extra");
 		OfflineRepair repair = new OfflineRepair(storage);
 
 		OfflineRepair.Prepared prepared = repair
@@ -281,9 +268,8 @@ class OfflineRepairTest {
 		String editHash = HashUtils.sha1(editBytes);
 		SelectedModpackTarget target = install(
 				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("config/settings.json"), expectedBytes);
-		write(storage.gamePath("config/settings.json"), "my-newer-edit".getBytes(StandardCharsets.UTF_8));
+		storeAndProject(storage, "config/settings.json", expectedBytes);
+		write(storage.gamePath("config/settings.json"), "my-newer-edit");
 		storage.applyOverlayRows(
 				target.manifest().modpackId(),
 				List.of(
@@ -296,7 +282,7 @@ class OfflineRepairTest {
 						storage, target.manifest().modpackId(), "config/settings.json", hash, expectedBytes.length));
 
 		OfflineRepair repair = new OfflineRepair(storage);
-		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared prepared = repair.inspect(request(target));
 		assertTrue(
 				prepared.requiresUpdate(), "the saved edit's stored copy is gone and nothing on disk holds its bytes");
 		OfflineRepair.Receipt receipt = repair.apply(prepared, Set.of("config/settings.json"), Set.of());
@@ -315,15 +301,12 @@ class OfflineRepairTest {
 	void repairDetectsAndRemovesUnexpectedExtraFilesInActiveProjection() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "expected-mod".getBytes(StandardCharsets.UTF_8);
-		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("mods/expected.jar", false, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("mods/expected.jar"), expectedBytes);
-		Path stray = write(storage.activePath("mods/stray-extra.jar"), "stray".getBytes(StandardCharsets.UTF_8));
+		SelectedModpackTarget target = install(storage, file("mods/expected.jar", false, expectedBytes));
+		storeAndProject(storage, "mods/expected.jar", expectedBytes);
+		Path stray = write(storage.activePath("mods/stray-extra.jar"), "stray");
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared prepared = repair.inspect(request(target));
 		assertFalse(prepared.healthy());
 		assertTrue(
 				prepared.findings()
@@ -345,13 +328,11 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("config/settings.json"), expectedBytes);
+		SelectedModpackTarget target = install(storage, file("config/settings.json", true, expectedBytes));
+		storeAndProject(storage, "config/settings.json", expectedBytes);
 		byte[] editedBytes = "my-local-edit".getBytes(StandardCharsets.UTF_8);
 		write(storage.gamePath("config/settings.json"), editedBytes);
-		Path extra = write(storage.modsDirectory().resolve("extra.jar"), "extra".getBytes(StandardCharsets.UTF_8));
+		Path extra = write(storage.modsDirectory().resolve("extra.jar"), "extra");
 		String extraHash = HashUtils.getHash(extra);
 		String editedHash = HashUtils.sha1(editedBytes);
 		ClientObjectStore.storeObject(storage, hash, expectedBytes);
@@ -366,9 +347,7 @@ class OfflineRepairTest {
 				.append(tree, ClientStateJournal.Kind.INSTALL, target.manifest().modpackId(), "txn-1");
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		repair.apply(
-				repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())),
-				Set.of("config/settings.json"), Set.of("mods/extra.jar"));
+		repair.apply(repair.inspect(request(target)), Set.of("config/settings.json"), Set.of("mods/extra.jar"));
 
 		assertEquals(ClientStateJournal.Kind.REPAIR, ClientStateJournal.open(storage).head().kind());
 		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
@@ -381,13 +360,11 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("config/settings.json"), expectedBytes);
-		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit".getBytes(StandardCharsets.UTF_8));
-		Path extra = write(storage.modsDirectory().resolve("extra.jar"), "extra".getBytes(StandardCharsets.UTF_8));
-		OfflineRepair.Request request = new OfflineRepair.Request(target, Set.of(), null, Set.of());
+		SelectedModpackTarget target = install(storage, file("config/settings.json", true, expectedBytes));
+		storeAndProject(storage, "config/settings.json", expectedBytes);
+		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit");
+		Path extra = write(storage.modsDirectory().resolve("extra.jar"), "extra");
+		OfflineRepair.Request request = request(target);
 		OfflineRepair.Prepared prepared = new OfflineRepair(storage).inspect(request);
 		OfflineRepair repair = new OfflineRepair(storage, new UpdateCommit.Probe() {
 			@Override
@@ -413,7 +390,7 @@ class OfflineRepairTest {
 
 		assertFalse(Files.exists(extra));
 		assertFalse(Files.exists(storage.transactionFile()));
-		String extraHash = HashUtils.sha1("extra".getBytes(StandardCharsets.UTF_8));
+		String extraHash = HashUtils.sha1("extra");
 		assertTrue(
 				Files.exists(
 						storage.recoveredDirectory()
@@ -427,13 +404,10 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("config/settings.json"), expectedBytes);
-		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit".getBytes(StandardCharsets.UTF_8));
-		OfflineRepair.Prepared prepared = new OfflineRepair(storage)
-				.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		SelectedModpackTarget target = install(storage, file("config/settings.json", true, expectedBytes));
+		storeAndProject(storage, "config/settings.json", expectedBytes);
+		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit");
+		OfflineRepair.Prepared prepared = new OfflineRepair(storage).inspect(request(target));
 		OfflineRepair repair = new OfflineRepair(storage, new UpdateCommit.Probe() {
 			@Override
 			public void reached(UpdateCommit.Step step) {
@@ -460,14 +434,10 @@ class OfflineRepairTest {
 	void reportsUnownedModsButProtectsOnlyTheExactLoadedJar() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-mod".getBytes(StandardCharsets.UTF_8);
-		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("mods/server.jar", false, hash, expectedBytes.length));
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("mods/server.jar"), expectedBytes);
-		Path protectedJar = write(
-				storage.modsDirectory().resolve("automodpack.jar"), "self".getBytes(StandardCharsets.UTF_8));
-		write(storage.modsDirectory().resolve("extra.jar"), "extra".getBytes(StandardCharsets.UTF_8));
+		SelectedModpackTarget target = install(storage, file("mods/server.jar", false, expectedBytes));
+		storeAndProject(storage, "mods/server.jar", expectedBytes);
+		Path protectedJar = write(storage.modsDirectory().resolve("automodpack.jar"), "self");
+		write(storage.modsDirectory().resolve("extra.jar"), "extra");
 		OfflineRepair repair = new OfflineRepair(storage);
 		boolean fileCacheExistedBefore = Files.exists(storage.fileCacheFile());
 		boolean modCacheExistedBefore = Files.exists(storage.modCacheFile());
@@ -486,19 +456,17 @@ class OfflineRepairTest {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "detached-generation".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", false, hash, expectedBytes.length));
+		SelectedModpackTarget target = install(storage, file("config/settings.json", false, expectedBytes));
 		storage.setDetached(target.manifest().modpackId(), true);
-		write(storage.objectFile(hash), expectedBytes);
-		write(storage.activePath("config/settings.json"), expectedBytes);
-		write(storage.gamePath("config/settings.json"), "damaged-live".getBytes(StandardCharsets.UTF_8));
+		storeAndProject(storage, "config/settings.json", expectedBytes);
+		write(storage.gamePath("config/settings.json"), "damaged-live");
 		List<JournalEntry> journalBefore = new PackMirror(storage).journalEntries(target.manifest().modpackId());
 		// The repair request is built the way ClientOfflineRepair builds it: the mirror + CAS + active-state reconstruction.
 		SelectedModpackTarget active = new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.current())
 				.orElseThrow();
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(active, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared prepared = repair.inspect(request(active));
 		OfflineRepair.Receipt receipt = repair.apply(prepared);
 
 		assertEquals(
@@ -543,8 +511,7 @@ class OfflineRepairTest {
 		write(storage.gamePath("config/beta.json"), beta);
 		write(storage.gamePath("config/delta.txt"), delta);
 		write(storage.gamePath("config/shared.txt"), shared);
-		Path unowned = write(
-				storage.modsDirectory().resolve("local-unowned.jar"), "unowned".getBytes(StandardCharsets.UTF_8));
+		Path unowned = write(storage.modsDirectory().resolve("local-unowned.jar"), "unowned");
 		StateHistory.snapshotIfDirty(storage, Set.of(), ClientStateJournal.Kind.INSTALL, modpackId, "install");
 		write(storage.gamePath("config/shared.txt"), edited);
 		String editedHash = HashUtils.sha1(edited);
@@ -558,7 +525,7 @@ class OfflineRepairTest {
 		Files.deleteIfExists(storage.gamePath("config/delta.txt"));
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared before = repair.inspect(request(target));
 		OfflineRepair.Receipt receipt = repair
 				.apply(before, Set.of("config/shared.txt"), Set.of("mods/local-unowned.jar"));
 
@@ -611,7 +578,7 @@ class OfflineRepairTest {
 		Path crashReport = write(storage.gamePath("crash-reports/crash.txt"), crash);
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared before = repair.inspect(request(target));
 		OfflineRepair.Receipt receipt = repair.apply(before, Set.of(), Set.of());
 
 		assertEquals(List.of("config/old.toml"), before.ledgerTombstonePaths());
@@ -639,7 +606,7 @@ class OfflineRepairTest {
 		if (!Files.exists(otherSpelling)) write(otherSpelling, bytes);
 
 		OfflineRepair repair = new OfflineRepair(storage);
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared before = repair.inspect(request(target));
 		repair.apply(before, Set.of(), Set.of());
 
 		assertEquals(List.of(), before.ledgerTombstonePaths());
@@ -660,7 +627,7 @@ class OfflineRepairTest {
 		assumeTrue(Files.exists(storage.gamePath("config/Foo.toml")), "needs a case-insensitive filesystem");
 
 		OfflineRepair repair = new OfflineRepair(storage);
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair.Prepared before = repair.inspect(request(target));
 		repair.apply(before, Set.of(), Set.of());
 
 		assertEquals(List.of(), before.ledgerTombstonePaths(), "the tombstoned spelling is the shipped file");
@@ -670,28 +637,18 @@ class OfflineRepairTest {
 	@Test
 	void aDirectoryAtAnEditablePathIsReportedUnsupportedAndOtherRepairsContinue() throws Exception {
 		ClientStorage storage = storage();
-		byte[] editableDefault = "server-config".getBytes(StandardCharsets.UTF_8);
-		String editableHash = HashUtils.sha1(editableDefault);
-		byte[] mod = "pack-mod".getBytes(StandardCharsets.UTF_8);
-		String modHash = HashUtils.sha1(mod);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", true, editableHash, editableDefault.length),
-				new FileSpec("mods/a.jar", false, modHash, mod.length));
-		write(storage.objectFile(editableHash), editableDefault);
-		write(storage.objectFile(modHash), mod);
-		write(storage.activePath("config/settings.json"), editableDefault);
-		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		DamagedPack pack = damagedPack(storage);
 		Path editableLive = storage.gamePath("config/settings.json");
 		Files.createDirectories(editableLive);
-		Path kept = write(editableLive.resolve("kept.txt"), "kept".getBytes(StandardCharsets.UTF_8));
+		Path kept = write(editableLive.resolve("kept.txt"), "kept");
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
-		assertUnsupportedEditableFinding(before, editableHash);
+		OfflineRepair.Prepared before = repair.inspect(request(pack.target()));
+		assertUnsupportedEditableFinding(before, pack.editableHash());
 		OfflineRepair.Receipt receipt = repair.apply(before);
 
 		assertEquals(1, receipt.repairedMaterializedFiles());
-		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), mod.length, modHash));
+		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), pack.modSize(), pack.modHash()));
 		assertTrue(Files.isDirectory(editableLive, LinkOption.NOFOLLOW_LINKS));
 		assertEquals("kept", Files.readString(kept, StandardCharsets.UTF_8));
 		assertTrue(
@@ -704,21 +661,10 @@ class OfflineRepairTest {
 	@Test
 	void aSymlinkAtAnEditablePathIsReportedUnsupportedAndOtherRepairsContinue() throws Exception {
 		ClientStorage storage = storage();
-		byte[] editableDefault = "server-config".getBytes(StandardCharsets.UTF_8);
-		String editableHash = HashUtils.sha1(editableDefault);
-		byte[] mod = "pack-mod".getBytes(StandardCharsets.UTF_8);
-		String modHash = HashUtils.sha1(mod);
-		SelectedModpackTarget target = install(
-				storage, new FileSpec("config/settings.json", true, editableHash, editableDefault.length),
-				new FileSpec("mods/a.jar", false, modHash, mod.length));
-		write(storage.objectFile(editableHash), editableDefault);
-		write(storage.objectFile(modHash), mod);
-		write(storage.activePath("config/settings.json"), editableDefault);
-		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
+		DamagedPack pack = damagedPack(storage);
 		Path editableLive = storage.gamePath("config/settings.json");
 		Files.createDirectories(editableLive.getParent());
-		Path playerFile = write(
-				temporaryDirectory.resolve("player-settings.json"), "player-owned".getBytes(StandardCharsets.UTF_8));
+		Path playerFile = write(temporaryDirectory.resolve("player-settings.json"), "player-owned");
 		try {
 			Files.createSymbolicLink(editableLive, playerFile);
 		} catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
@@ -726,12 +672,12 @@ class OfflineRepairTest {
 		}
 		OfflineRepair repair = new OfflineRepair(storage);
 
-		OfflineRepair.Prepared before = repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
-		assertUnsupportedEditableFinding(before, editableHash);
+		OfflineRepair.Prepared before = repair.inspect(request(pack.target()));
+		assertUnsupportedEditableFinding(before, pack.editableHash());
 		OfflineRepair.Receipt receipt = repair.apply(before);
 
 		assertEquals(1, receipt.repairedMaterializedFiles());
-		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), mod.length, modHash));
+		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), pack.modSize(), pack.modHash()));
 		assertTrue(Files.isSymbolicLink(editableLive), "the symlink stays untouched");
 		assertEquals("player-owned", Files.readString(playerFile, StandardCharsets.UTF_8));
 		assertTrue(
@@ -791,12 +737,6 @@ class OfflineRepairTest {
 		return storage;
 	}
 
-	private static long regularFileCount(Path root) throws Exception {
-		try (var paths = Files.walk(root)) {
-			return paths.filter(Files::isRegularFile).count();
-		}
-	}
-
 	private static GroupManifest manifest(Map<String, byte[]> contents) {
 		List<FileSpec> specs = new ArrayList<>();
 		contents.forEach((path, bytes) -> specs.add(new FileSpec(path, false, HashUtils.sha1(bytes), bytes.length)));
@@ -834,6 +774,24 @@ class OfflineRepairTest {
 		return target;
 	}
 
+	private static FileSpec file(String path, boolean editable, byte[] content) {
+		return new FileSpec(path, editable, HashUtils.sha1(content), content.length);
+	}
+
+	private static OfflineRepair.Request request(SelectedModpackTarget target) {
+		return new OfflineRepair.Request(target, Set.of(), null, Set.of());
+	}
+
+	/** Puts the pack's own bytes in the store and in the projection, as an undamaged install has them. */
+	private static void storeAndProject(ClientStorage storage, String path, byte[] content) throws Exception {
+		write(storage.objectFile(HashUtils.sha1(content)), content);
+		write(storage.activePath(path), content);
+	}
+
+	private static Path write(Path path, String content) throws Exception {
+		return write(path, content.getBytes(StandardCharsets.UTF_8));
+	}
+
 	private static Path write(Path path, byte[] bytes) throws Exception {
 		Files.createDirectories(path.getParent());
 		if (Files.exists(path) && ImmutableFiles.isProtected(path)) Files.delete(path);
@@ -841,4 +799,22 @@ class OfflineRepairTest {
 	}
 
 	private record FileSpec(String path, boolean editable, String hash, long size) {}
+
+	private record DamagedPack(SelectedModpackTarget target, String editableHash, String modHash, long modSize) {}
+
+	/** One editable config the store and projection hold, and one mod whose projection copy is damaged. */
+	private DamagedPack damagedPack(ClientStorage storage) throws Exception {
+		byte[] editableDefault = "server-config".getBytes(StandardCharsets.UTF_8);
+		String editableHash = HashUtils.sha1(editableDefault);
+		byte[] mod = "pack-mod".getBytes(StandardCharsets.UTF_8);
+		String modHash = HashUtils.sha1(mod);
+		SelectedModpackTarget target = install(
+				storage, new FileSpec("config/settings.json", true, editableHash, editableDefault.length),
+				new FileSpec("mods/a.jar", false, modHash, mod.length));
+		write(storage.objectFile(editableHash), editableDefault);
+		write(storage.objectFile(modHash), mod);
+		write(storage.activePath("config/settings.json"), editableDefault);
+		write(storage.activePath("mods/a.jar"), "damaged");
+		return new DamagedPack(target, editableHash, modHash, mod.length);
+	}
 }

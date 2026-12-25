@@ -18,32 +18,33 @@ import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
-/** Player-facing projection of one immutable reconciliation decision. */
-public final class UpdatePreview {
-	private final UpdatePlan decision;
-	private final ChangeSet changeSet;
-	private final GroupConsequences groupConsequences;
-	private final String patchNotes;
-	private final List<JournalEntry> journal;
-	private final Mode mode;
-	private final Map<String, String> featureNames;
-	private final Set<String> mergedPaths;
-	private final List<String> unownedLocalMods;
-	private final Long remainingWireBytes;
-
-	private UpdatePreview(UpdatePlan decision, GroupConsequences groupConsequences, String patchNotes,
-			List<JournalEntry> journal, Mode mode, ChangeSet changeSet, Map<String, String> featureNames,
-			Set<String> mergedPaths, List<String> unownedLocalMods, Long remainingWireBytes) {
-		this.decision = Objects.requireNonNull(decision, "reconciliation decision");
-		this.changeSet = Objects.requireNonNull(changeSet, "reconciliation consequences");
-		this.groupConsequences = Objects.requireNonNull(groupConsequences, "group consequences");
-		this.patchNotes = patchNotes == null ? "" : patchNotes.replace("\r\n", "\n");
-		this.journal = List.copyOf(Objects.requireNonNull(journal, "journal"));
-		this.mode = Objects.requireNonNull(mode, "mode");
-		this.featureNames = Map.copyOf(new TreeMap<>(featureNames == null ? Map.of() : featureNames));
-		this.mergedPaths = Set.copyOf(mergedPaths == null ? Set.of() : mergedPaths);
-		this.unownedLocalMods = List.copyOf(unownedLocalMods == null ? List.of() : unownedLocalMods);
-		this.remainingWireBytes = remainingWireBytes;
+/**
+ * Player-facing projection of one immutable reconciliation decision, the {@code plan}. {@code changeSet} is the canonical
+ * logical consequences decided during planning, {@code mergedPaths} the logical paths shipped as partial-config merges in
+ * this preview's manifest, and {@code unownedLocalMods} the direct mods files the plan leaves untouched, in display order:
+ * the review offers to keep or move them aside. {@code remainingWireBytes} is null until it was measured.
+ */
+public record UpdatePreview(
+		UpdatePlan plan,
+		ChangeSet changeSet,
+		GroupConsequences groupConsequences,
+		String latestPatchNotes,
+		List<JournalEntry> journal,
+		Mode mode,
+		Map<String, String> featureNames,
+		Set<String> mergedPaths,
+		List<String> unownedLocalMods,
+		Long remainingWireBytes) {
+	public UpdatePreview {
+		Objects.requireNonNull(plan, "reconciliation decision");
+		Objects.requireNonNull(changeSet, "reconciliation consequences");
+		Objects.requireNonNull(groupConsequences, "group consequences");
+		latestPatchNotes = latestPatchNotes == null ? "" : latestPatchNotes.replace("\r\n", "\n");
+		journal = List.copyOf(Objects.requireNonNull(journal, "journal"));
+		Objects.requireNonNull(mode, "mode");
+		featureNames = Map.copyOf(new TreeMap<>(featureNames == null ? Map.of() : featureNames));
+		mergedPaths = Set.copyOf(mergedPaths == null ? Set.of() : mergedPaths);
+		unownedLocalMods = List.copyOf(unownedLocalMods == null ? List.of() : unownedLocalMods);
 	}
 
 	public static UpdatePreview create(
@@ -56,7 +57,7 @@ public final class UpdatePreview {
 		GroupConsequences consequences = selection == null ? new GroupConsequences(Set.of(), Set.of(), Set.of())
 				: new GroupConsequences(selection.selectedGroups(), uninstalledRequests(selection), Set.of());
 		return new UpdatePreview(
-				decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), Set.of(),
+				decision, decision.consequences(), consequences, patchNotes, journal, mode, Map.of(), Set.of(),
 				List.of(), null);
 	}
 
@@ -91,20 +92,10 @@ public final class UpdatePreview {
 		return journal;
 	}
 
-	/** The canonical logical consequences decided during reconciliation planning. */
-	public ChangeSet changeSet() {
-		return changeSet;
-	}
-
-	/** The immutable reconciliation decision this preview projects. */
-	public UpdatePlan plan() {
-		return decision;
-	}
-
 	/** The complete file set the decision would leave on disk, for the browser's Show all files view. */
 	public ChangeSet finalContents() {
 		List<ChangeSet.Change> changes = new ArrayList<>();
-		for (FileEdit file : decision.files()) {
+		for (FileEdit file : plan.files()) {
 			if (file.after() == null) continue;
 			String location = file.root().name();
 			changes.add(
@@ -118,35 +109,9 @@ public final class UpdatePreview {
 		return ChangeSet.of(changes);
 	}
 
-	public GroupConsequences groupConsequences() {
-		return groupConsequences;
-	}
-
-	public List<JournalEntry> journal() {
-		return journal;
-	}
-
-	public Mode mode() {
-		return mode;
-	}
-
-	public Map<String, String> featureNames() {
-		return featureNames;
-	}
-
-	/** Logical paths shipped as partial-config merges in this preview's manifest. */
-	public Set<String> mergedPaths() {
-		return mergedPaths;
-	}
-
-	/** Direct mods files the plan leaves untouched, in display order: the review offers to keep or move them aside. */
-	public List<String> unownedLocalMods() {
-		return unownedLocalMods;
-	}
-
 	public UpdatePreview withUnownedLocalMods(List<String> paths) {
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, mergedPaths,
+				plan, changeSet, groupConsequences, latestPatchNotes, journal, mode, featureNames, mergedPaths,
 				paths == null ? List.of() : new ArrayList<>(new TreeSet<>(paths)), remainingWireBytes);
 	}
 
@@ -154,7 +119,7 @@ public final class UpdatePreview {
 		GroupConsequences updated = new GroupConsequences(
 				groupConsequences.resolvedGroups(), groupConsequences.staleGroups(), newGroups);
 		return new UpdatePreview(
-				decision, updated, patchNotes, journal, mode, changeSet, featureNames, mergedPaths, unownedLocalMods,
+				plan, changeSet, updated, latestPatchNotes, journal, mode, featureNames, mergedPaths, unownedLocalMods,
 				remainingWireBytes);
 	}
 
@@ -190,20 +155,20 @@ public final class UpdatePreview {
 									.toList()));
 		}
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, ChangeSet.of(changes, changeSet.effects()),
+				plan, ChangeSet.of(changes, changeSet.effects()), groupConsequences, latestPatchNotes, journal, mode,
 				names, manifest.mergedPaths(), unownedLocalMods, remainingWireBytes);
 	}
 
 	public UpdatePreview withReferences(ChangeSet.ReferenceProvider provider) {
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, changeSet.withReferences(provider),
+				plan, changeSet.withReferences(provider), groupConsequences, latestPatchNotes, journal, mode,
 				featureNames, mergedPaths, unownedLocalMods, remainingWireBytes);
 	}
 
 	/** Re-labels the presentation mode without changing any planned disposition. */
 	public UpdatePreview withMode(Mode mode) {
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, mergedPaths,
+				plan, changeSet, groupConsequences, latestPatchNotes, journal, mode, featureNames, mergedPaths,
 				unownedLocalMods, remainingWireBytes);
 	}
 
@@ -211,21 +176,13 @@ public final class UpdatePreview {
 	public UpdatePreview withRemainingWireBytes(long bytes) {
 		if (bytes < 0) throw new IllegalArgumentException("Remaining wire bytes cannot be negative");
 		return new UpdatePreview(
-				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, mergedPaths,
+				plan, changeSet, groupConsequences, latestPatchNotes, journal, mode, featureNames, mergedPaths,
 				unownedLocalMods, bytes);
-	}
-
-	public long addedBytes() {
-		return bytesOf(ChangeSet.Kind.ADDED);
-	}
-
-	public long changedBytes() {
-		return bytesOf(ChangeSet.Kind.MODIFIED);
 	}
 
 	public long uncachedAcquisitionBytes() {
 		if (remainingWireBytes != null) return remainingWireBytes;
-		return decision.files()
+		return plan.files()
 				.stream()
 				.filter(
 						file -> file.root() == Root.PROJECTION && file.after() != null && file.hasWork()
@@ -234,17 +191,13 @@ public final class UpdatePreview {
 				.sum();
 	}
 
-	public String latestPatchNotes() {
-		return patchNotes;
-	}
-
 	public Set<RestartReason> restartReasons() {
-		return decision.restartReasons();
+		return plan.restartReasons();
 	}
 
 	/** In-game restart demand for this preview. Preload never shows this screen. */
 	public RestartDemand restartDemand() {
-		Set<String> liveClaimed = LiveReloaders.claim(null, LiveReloaders.plannedGameDirChanges(decision));
+		Set<String> liveClaimed = LiveReloaders.claim(null, LiveReloaders.plannedGameDirChanges(plan));
 		List<String> paths = new ArrayList<>();
 		for (ChangeSet.Change change : changeSet.changes()) {
 			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED
@@ -253,20 +206,11 @@ public final class UpdatePreview {
 				paths.add(change.logicalPath());
 			}
 		}
-		return RestartPolicy.inGame(decision.restartReasons(), paths);
+		return RestartDemand.inGame(plan.restartReasons(), paths);
 	}
 
 	public List<Conflict> conflicts() {
-		return decision.conflicts();
-	}
-
-	private long bytesOf(ChangeSet.Kind kind) {
-		return changeSet.changes()
-				.stream()
-				.filter(change -> change.kind() == kind)
-				.mapToLong(
-						change -> change.occurrences().stream().mapToLong(ChangeSet.Occurrence::size).max().orElse(0))
-				.sum();
+		return plan.conflicts();
 	}
 
 	public record GroupConsequences(Set<String> resolvedGroups, Set<String> staleGroups, Set<String> newGroups) {

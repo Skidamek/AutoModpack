@@ -19,12 +19,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LiveReloader;
@@ -50,24 +48,14 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * at launch and may save that back over them before it exits. What it writes is an edit of the launched version, never
  * of the new one: the next boot keeps it against the launched version and puts the server's new file back.
  */
+@ExtendWith(FabricEnvironment.class)
 class InGameEditableWritesTest {
 	private static final String PACK = "packaa1";
 	private static final String OTHER = "packbb1";
 	private static final String RELOADED = "config/reloaded.txt";
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	@Test
 	void aFileThePlayerBroughtBackWhilePlayingIsStillThereAfterTheRestart(@TempDir Path root) throws Exception {

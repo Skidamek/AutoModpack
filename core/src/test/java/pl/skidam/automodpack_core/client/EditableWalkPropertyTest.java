@@ -15,12 +15,10 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientOverlaySnapshot;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -36,6 +34,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * </ul>
  * A failure names its seed and step, so it replays byte for byte.
  */
+@ExtendWith(FabricEnvironment.class)
 class EditableWalkPropertyTest {
 	private static final List<String> PACKS = List.of("packaa1", "packbb1");
 	private static final List<String> VERSIONS = List.of("v1", "v2", "v3");
@@ -43,20 +42,8 @@ class EditableWalkPropertyTest {
 	private static final int SEEDS = 24;
 	private static final int STEPS = 24;
 
-	private static Environment previousEnvironment;
-
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	/** One generation: what it ships at the editable path (null for nothing) and whether the player may edit it. */
 	private record Generation(String pack, SelectedModpackTarget target, String shipped, boolean editable) {}

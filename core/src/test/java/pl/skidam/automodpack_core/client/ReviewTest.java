@@ -8,47 +8,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import java.io.IOException;
-import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
-import java.util.function.IntConsumer;
 
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
-import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
-import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.DocumentFetch;
-import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.ScreenService;
+import pl.skidam.automodpack_core.storage.LogCapture;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
@@ -58,27 +40,16 @@ import pl.skidam.automodpack_core.update.ExistingMods;
  * the gate always restores the screen and closes the transport, a second confirm commits once, and the session itself
  * refuses an unverified jar without the explicit acknowledgement.
  */
+@ExtendWith(FabricEnvironment.class)
 class ReviewTest {
 	private static final String PACK = "review1";
 	private static final String CONFIG = "config/base.toml";
 	private static final String JAR = "mods/extra.jar";
 
-	private static Environment previousEnvironment;
-
 	@TempDir
 	Path temporaryDirectory;
 
 	private int worlds;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		TestEnvironment.restore(previousEnvironment);
-	}
 
 	@AfterEach
 	void awaitSessions() throws Exception {
@@ -94,7 +65,7 @@ class ReviewTest {
 	private World world(Map<String, String> files) throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory.resolve("world" + worlds++));
 		SelectedModpackTarget target = client.pack(PACK, files);
-		ModpackApply apply = ModpackApply.open(target, client.storage, null, null, null, false, client.loader);
+		ModpackApply apply = new ModpackApply(target, client.storage, null, null, null, false, client.loader);
 		return new World(client, target, apply, new PackSession(apply));
 	}
 
@@ -133,7 +104,7 @@ class ReviewTest {
 		PackSession.Review review = world.session().review(plan(world));
 		AtomicBoolean cancelledInsideCommit = new AtomicBoolean();
 
-		try (LogCapture logs = LogCapture.attach(PackSession.class)) {
+		try (LogCapture logs = LogCapture.attach(PackSession.class, Level.INFO)) {
 			Boolean committed = world.session()
 					.commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT, approved -> {
 						assertEquals(PackSession.CancelOutcome.IGNORED, world.session().cancel());
@@ -206,7 +177,7 @@ class ReviewTest {
 		SelectedModpackTarget target = TestPacks
 				.generation(storage, PACK, Map.of(CONFIG, "base"), Set.of(), null, TestPacks.CREATED);
 		PlanningGateLoader loader = new PlanningGateLoader();
-		RecordingTransport transport = new RecordingTransport();
+		OfflineTransport transport = new OfflineTransport();
 		RecordingScreens screens = new RecordingScreens();
 		ScreenManager.install(screens);
 
@@ -224,7 +195,7 @@ class ReviewTest {
 
 			await(() -> screens.last == RecordingScreens.Kind.RESTORE);
 			assertFalse(screens.waitOpen, "the cancelled flow leaves the waiting screen");
-			assertTrue(transport.closed, "the cancelled flow releases its transport");
+			assertTrue(transport.closes.get() > 0, "the cancelled flow releases its transport");
 		} finally {
 			ScreenManager.install(new ScreenService() {
 			});
@@ -273,114 +244,4 @@ class ReviewTest {
 		}
 	}
 
-	/** Keeps the first-install planning blocked so the test can cancel between confirmation and the commit gate. */
-	private static final class PlanningGateLoader implements ModpackLoaderService {
-		final CountDownLatch planning = new CountDownLatch(1);
-		final CountDownLatch release = new CountDownLatch(1);
-
-		@Override
-		public void loadModpack(ModpackLoadRequest request) {}
-
-		@Override
-		public Set<String> forceCopyServices() {
-			planning.countDown();
-			try {
-				release.await();
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
-			return Set.of();
-		}
-	}
-
-	/** Never reached: every object the plan needs is already in the local store. */
-	private static final class RecordingTransport implements PackTransport {
-		private volatile boolean closed;
-
-		@Override
-		public CompletableFuture<Path> downloadObject(
-				byte[] sha1Hex,
-				Path destination,
-				long fileSize,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
-		}
-
-		@Override
-		public CompletableFuture<Path> downloadSmallObject(
-				byte[] sha1Hex,
-				Path destination,
-				long maxBytes,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
-		}
-
-		@Override
-		public String windowSummary() {
-			return "";
-		}
-
-		@Override
-		public void abortTransfers() {}
-
-		@Override
-		public void close() {
-			closed = true;
-		}
-	}
-
-	/** Captures the gate logger's lines so the refused cancel proves its own log line. */
-	private static final class LogCapture extends AbstractAppender implements AutoCloseable {
-		private final CopyOnWriteArrayList<String> messages = new CopyOnWriteArrayList<>();
-		private final Logger logger;
-
-		private LogCapture(Logger logger) {
-			super("review-gate-capture", null, null, true, null);
-			this.logger = logger;
-		}
-
-		static LogCapture attach(Class<?> type) {
-			LoggerContext context = (LoggerContext) LogManager.getContext(false);
-			Logger logger = context.getLogger(type.getName());
-			LogCapture capture = new LogCapture(logger);
-			capture.start();
-			logger.addAppender(capture);
-			return capture;
-		}
-
-		@Override
-		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.INFO.intLevel()) {
-				messages.add(event.getMessage().getFormattedMessage());
-			}
-		}
-
-		List<String> messages() {
-			return List.copyOf(messages);
-		}
-
-		@Override
-		public void close() {
-			logger.removeAppender(this);
-			stop();
-		}
-	}
 }

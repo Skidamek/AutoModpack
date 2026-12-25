@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -13,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -109,16 +110,16 @@ final class ClientStateLegacyImport {
 		Path legacyRelay = gameDir.resolve(StoragePaths.LEGACY_CLIENT_RELAY_FILE).normalize();
 		Path legacyPending = gameDir.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE).normalize();
 		Path overlaysRoot = gameDir.resolve(StoragePaths.CLIENT_OVERLAYS_DIR).normalize();
-		List<Path> overlayFiles = legacyOverlayFiles(overlaysRoot);
-		List<Path> overlayTrees = legacyOverlayTrees(overlaysRoot);
+		List<Path> overlayFiles = children(overlaysRoot, file -> file.getFileName().toString().endsWith(".json"));
+		// rc.7 held player-edited bytes as loose files in one tree per pack; each is ingested into CAS once.
+		List<Path> overlayTrees = children(overlaysRoot, tree -> Files.isDirectory(tree, LinkOption.NOFOLLOW_LINKS));
 		List<Path> compactionFiles = legacyCompactionFiles(storage.historyDirectory());
 
-		boolean hasLegacy = Files.exists(legacyActive, LinkOption.NOFOLLOW_LINKS)
-				|| Files.exists(legacySelections, LinkOption.NOFOLLOW_LINKS)
-				|| Files.exists(legacyRelay, LinkOption.NOFOLLOW_LINKS)
-				|| Files.exists(legacyPending, LinkOption.NOFOLLOW_LINKS) || !overlayFiles.isEmpty()
-				|| !overlayTrees.isEmpty() || !compactionFiles.isEmpty();
-		if (!hasLegacy) return;
+		List<Path> sidecars = List.of(legacyActive, legacySelections, legacyRelay, legacyPending);
+		if (sidecars.stream().noneMatch(file -> Files.exists(file, LinkOption.NOFOLLOW_LINKS)) && overlayFiles.isEmpty()
+				&& overlayTrees.isEmpty() && compactionFiles.isEmpty()) {
+			return;
+		}
 
 		LegacyGroupSelectionMigration.PolicyLookup policies = storage.rc7Policies();
 		LegacyGroupSelectionMigration.migrateActiveState(legacyActive, policies);
@@ -168,15 +169,12 @@ final class ClientStateLegacyImport {
 		for (Path overlayTree : overlayTrees) {
 			String packId = overlayTree.getFileName().toString();
 			if (!ModpackId.isValid(packId)) continue;
-			Map<String, ClientStorageJsons.ClientFileRefFields> refs = ingestOverlayTree(storage, overlayTree);
+			Map<String, FileState> refs = ingestOverlayTree(storage, overlayTree);
 			importedOverlayTrees.add(overlayTree);
 			for (var ref : refs.entrySet()) {
 				overlayRows.add(
 						new LegacyOverlayRow(
-								packId,
-								new ClientOverlaySnapshot.Row(
-										ref.getKey(), "", -1,
-										new FileState(ref.getValue().sha1, ref.getValue().size, true))));
+								packId, new ClientOverlaySnapshot.Row(ref.getKey(), "", -1, ref.getValue())));
 			}
 		}
 
@@ -215,16 +213,11 @@ final class ClientStateLegacyImport {
 		}
 
 		// Delete migrated legacy files only after state.json durably holds every overlay ref; the bytes are in CAS.
-		Files.deleteIfExists(legacyActive);
-		Files.deleteIfExists(legacySelections);
-		Files.deleteIfExists(legacyRelay);
-		Files.deleteIfExists(legacyPending);
+		for (Path sidecar : sidecars) Files.deleteIfExists(sidecar);
 		for (Path overlayJson : overlayFiles) Files.deleteIfExists(overlayJson);
 		for (Path overlayTree : importedOverlayTrees) FileTrees.delete(overlayTree);
 		if (Files.isDirectory(overlaysRoot, LinkOption.NOFOLLOW_LINKS)) {
-			try (DirectoryStream<Path> remaining = Files.newDirectoryStream(overlaysRoot)) {
-				if (!remaining.iterator().hasNext()) Files.deleteIfExists(overlaysRoot);
-			}
+			if (children(overlaysRoot, any -> true).isEmpty()) Files.deleteIfExists(overlaysRoot);
 		}
 		for (Path compaction : compactionFiles) Files.deleteIfExists(compaction);
 	}
@@ -250,9 +243,7 @@ final class ClientStateLegacyImport {
 	 * Copies every file of one rc.7 overlay tree into CAS and returns its refs. The tree is only deleted after the refs
 	 * are durably in {@code state.json}, so an interrupted boot can repeat the import without losing an edit.
 	 */
-	private static Map<String, ClientStorageJsons.ClientFileRefFields> ingestOverlayTree(
-			ClientStorage storage,
-			Path root) throws IOException {
+	private static Map<String, FileState> ingestOverlayTree(ClientStorage storage, Path root) throws IOException {
 		List<Path> ordered = new ArrayList<>();
 		Files.walkFileTree(root, new SimpleFileVisitor<>() {
 			@Override
@@ -274,7 +265,7 @@ final class ClientStateLegacyImport {
 			}
 		});
 		ordered.sort(Path::compareTo);
-		Map<String, ClientStorageJsons.ClientFileRefFields> refs = new TreeMap<>();
+		Map<String, FileState> refs = new TreeMap<>();
 		for (Path file : ordered) {
 			long size = Files.size(file);
 			String hash = HashUtils.normalizeSha1(HashUtils.hashFile(file));
@@ -285,10 +276,7 @@ final class ClientStateLegacyImport {
 								file, object, size, hash, VerifiedFileTransfer.How.COPY,
 								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
 			}
-			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
-			ref.sha1 = hash;
-			ref.size = size;
-			refs.put(LogicalPath.normalize(root.relativize(file).toString()), ref);
+			refs.put(LogicalPath.normalize(root.relativize(file).toString()), new FileState(hash, size, true));
 		}
 		return refs;
 	}
@@ -336,39 +324,18 @@ final class ClientStateLegacyImport {
 				&& parsed.allowedRestarts > 0 ? parsed : null;
 	}
 
-	private static List<Path> legacyOverlayFiles(Path overlaysDir) throws IOException {
-		if (!Files.isDirectory(overlaysDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		List<Path> files = new ArrayList<>();
-		try (DirectoryStream<Path> entries = Files.newDirectoryStream(overlaysDir, "*.json")) {
-			for (Path entry : entries) files.add(entry);
-		}
-		return List.copyOf(files);
-	}
-
-	/** The rc.7 per-pack overlay trees, which held player-edited bytes as loose files; each is ingested into CAS once. */
-	private static List<Path> legacyOverlayTrees(Path overlaysDir) throws IOException {
-		if (!Files.isDirectory(overlaysDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		List<Path> directories = new ArrayList<>();
-		try (DirectoryStream<Path> entries = Files.newDirectoryStream(overlaysDir)) {
-			for (Path entry : entries) {
-				if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) directories.add(entry);
-			}
-		}
-		directories.sort(Path::compareTo);
-		return List.copyOf(directories);
-	}
-
 	/** The marker an old Clean up left per pack; nothing reads it, so it is only deleted. */
 	private static List<Path> legacyCompactionFiles(Path historyDir) throws IOException {
-		if (!Files.isDirectory(historyDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		List<Path> files = new ArrayList<>();
-		try (DirectoryStream<Path> packs = Files.newDirectoryStream(historyDir)) {
-			for (Path pack : packs) {
-				if (!Files.isDirectory(pack, LinkOption.NOFOLLOW_LINKS)) continue;
-				Path compaction = pack.resolve("compaction.json");
-				if (Files.isRegularFile(compaction, LinkOption.NOFOLLOW_LINKS)) files.add(compaction);
-			}
+		return children(historyDir, pack -> Files.isDirectory(pack, LinkOption.NOFOLLOW_LINKS)).stream()
+				.map(pack -> pack.resolve("compaction.json"))
+				.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+				.toList();
+	}
+
+	private static List<Path> children(Path directory, Predicate<Path> wanted) throws IOException {
+		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		try (Stream<Path> entries = Files.list(directory)) {
+			return entries.filter(wanted).sorted().toList();
 		}
-		return List.copyOf(files);
 	}
 }

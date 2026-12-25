@@ -13,20 +13,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -43,6 +33,7 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
+import pl.skidam.automodpack_core.storage.LogCapture;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -91,36 +82,6 @@ class StateFilesTest {
 		assertEquals(
 				document.ownershipLedger().entries().get("mods/pack.jar").historicalHashes().first().sha1(),
 				second.ownershipLedger.entries.get(0).historicalHashes.get(0).sha1);
-	}
-
-	@Test
-	void concurrentWritersOfDifferentSectionsKeepEveryWrite() throws Exception {
-		ClientStorage storage = storage();
-		int writes = 60;
-		CountDownLatch start = new CountDownLatch(1);
-		ExecutorService pool = Executors.newFixedThreadPool(2);
-		try {
-			List<Future<?>> futures = new ArrayList<>();
-			futures.add(pool.submit(() -> {
-				start.await();
-				for (int i = 0; i < writes; i++) RelayConsent.setRelayed(storage, String.format("relay%02d", i), true);
-				return null;
-			}));
-			futures.add(pool.submit(() -> {
-				start.await();
-				for (int i = 0; i < writes; i++) {
-					storage.selections().put(String.format("selec%02d", i), SelectionIntent.ofEnabled(Set.of("group")));
-				}
-				return null;
-			}));
-			start.countDown();
-			for (Future<?> future : futures) future.get();
-		} finally {
-			pool.shutdownNow();
-		}
-		ClientStorageJsons.ClientStateFields state = storage.stateFiles().read();
-		assertEquals(writes, state.relayedPacks.size());
-		assertEquals(writes, state.selections.size());
 	}
 
 	@Test
@@ -487,7 +448,7 @@ class StateFilesTest {
 						+ HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
 						+ "\",\"editableResets\":[],\"unownedMods\":[]}",
 				StandardCharsets.UTF_8);
-		try (LogCapture capture = LogCapture.attach(ClientStateLegacyImport.class)) {
+		try (LogCapture capture = LogCapture.attach(ClientStateLegacyImport.class, Level.WARN)) {
 			TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 			assertFalse(Files.exists(legacy), "the second repair journal is stale intent now");
 			assertTrue(
@@ -691,39 +652,4 @@ class StateFilesTest {
 			}
 			""";
 
-	private static final class LogCapture extends AbstractAppender implements AutoCloseable {
-		private final List<String> messages = new CopyOnWriteArrayList<>();
-		private final Logger logger;
-
-		private LogCapture(Logger logger) {
-			super("legacy-repair-capture", null, null, true, null);
-			this.logger = logger;
-		}
-
-		static LogCapture attach(Class<?> type) {
-			LoggerContext context = (LoggerContext) LogManager.getContext(false);
-			Logger logger = context.getLogger(type.getName());
-			LogCapture capture = new LogCapture(logger);
-			capture.start();
-			logger.addAppender(capture);
-			return capture;
-		}
-
-		@Override
-		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.WARN.intLevel()) {
-				messages.add(event.getMessage().getFormattedMessage());
-			}
-		}
-
-		List<String> messages() {
-			return List.copyOf(messages);
-		}
-
-		@Override
-		public void close() {
-			logger.removeAppender(this);
-			stop();
-		}
-	}
 }

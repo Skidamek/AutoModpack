@@ -16,12 +16,10 @@ import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -39,6 +37,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
  * other keeps playing with random files in use. Once the second one restarts too, both have the same files, the same
  * pack, the same choices and the same timeline.
  */
+@ExtendWith(FabricEnvironment.class)
 class ChangeStackingPropertyTest {
 	private static final int SEEDS = 40;
 	private static final int STEPS = 7;
@@ -54,20 +53,8 @@ class ChangeStackingPropertyTest {
 	private static final List<String> HOLDABLE = Stream.concat(SHIPPED.stream(), Stream.of(OPTIONS, SOUNDS)).toList();
 	private static final List<String> OWN = List.of("config/own.toml", "mods/own.jar", OPTIONS);
 
-	private static Environment previousEnvironment;
-
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	@Test
 	void stackedChangesEndLikeTheSameChangesWithARestartAfterEach() throws Exception {

@@ -82,6 +82,26 @@ public final class ConnectionStore {
 		});
 	}
 
+	/** Persists the route a live head arrived over and the secret its login issued. */
+	static void saveRoute(
+			ClientStorage storage,
+			String modpackId,
+			ConnectionJsons.ConnectionInfo connection,
+			Secrets.Secret secret) throws IOException {
+		saveConnection(storage, modpackId, connection);
+		saveClientSecret(storage, modpackId, connection.origin, secret);
+	}
+
+	/** The stored connection, or null when there is none this computer can read. */
+	static ConnectionJsons.ConnectionInfo connectionOrNull(ClientStorage storage, String modpackId) {
+		try {
+			return getConnection(storage, modpackId);
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("Cannot read the stored connection for modpack {}", modpackId, e);
+			return null;
+		}
+	}
+
 	/** Installed packs on the active pack's origin, excluding the active pack: leftovers that lost their identity. */
 	public static List<String> staleSameOriginPackIds(ClientStorage storage, String activeModpackId)
 			throws IOException {

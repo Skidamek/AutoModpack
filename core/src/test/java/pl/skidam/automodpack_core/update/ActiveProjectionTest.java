@@ -475,23 +475,6 @@ class ActiveProjectionTest {
 		}
 	}
 
-	@Test
-	void hardLinkRefusalFallsBackToCopyInAnyLocaleInsteadOfDeferringAsLocked() throws Exception {
-		for (String reason : List.of("Incorrect function", "Unzulässige Funktion", "Invalid cross-device link")) {
-			ClientStorage storage = storage("link-refused-" + Integer.toHexString(reason.hashCode()));
-			ActiveProjection.Linker failingLink = ActiveProjection.hardLinker((link, source) -> {
-				throw new FileSystemException(link.toString(), source.toString(), reason);
-			});
-			try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-				ActiveProjection.Result result = new ActiveProjection(storage, cache, null).converge(
-						ProjectionTestFixtures.rows(storage, OLD), null, ActiveProjection.Hooks.NONE, failingLink);
-				assertTrue(result.converged(), "hard-link refusal must fall back to copy, not defer: " + reason);
-				assertTrue(result.held().isEmpty(), "hard-link refusal must not report held files: " + reason);
-				assertEquals(OLD, ProjectionTestFixtures.tree(storage));
-			}
-		}
-	}
-
 	// ---- a repair ----
 
 	@Test

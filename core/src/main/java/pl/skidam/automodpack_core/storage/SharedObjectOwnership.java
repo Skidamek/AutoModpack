@@ -287,11 +287,7 @@ public final class SharedObjectOwnership {
 			String component,
 			Set<String> referencedHashes,
 			ReferencedOperation<T> operation) throws IOException {
-		Set<String> canonical = canonical(referencedHashes);
-		return withLock(location, () -> {
-			writeOwner(location, component, canonical);
-			return operation.run(readAllOwners(location.layout()));
-		});
+		return withVerifiedReferences(location, component, () -> referencedHashes, operation);
 	}
 
 	/**
@@ -429,7 +425,12 @@ public final class SharedObjectOwnership {
 			if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return;
 			throw new IOException("Shared object ownership lease is not a regular file: " + path);
 		}
-		long pid = parseLeaseNumber(lease.group(2), path);
+		long pid;
+		try {
+			pid = Long.parseLong(lease.group(2));
+		} catch (NumberFormatException e) {
+			throw new IOException("Shared object ownership lease has an unreadable identity: " + path, e);
+		}
 		if (!leaseOwnerAlive(path, pid)) {
 			Files.deleteIfExists(path);
 			return;
@@ -448,14 +449,6 @@ public final class SharedObjectOwnership {
 				throw new IOException("Shared object ownership lease is not canonical: " + path);
 			}
 			result.add(hash);
-		}
-	}
-
-	private static long parseLeaseNumber(String value, Path path) throws IOException {
-		try {
-			return Long.parseLong(value);
-		} catch (NumberFormatException e) {
-			throw new IOException("Shared object ownership lease has an unreadable identity: " + path, e);
 		}
 	}
 

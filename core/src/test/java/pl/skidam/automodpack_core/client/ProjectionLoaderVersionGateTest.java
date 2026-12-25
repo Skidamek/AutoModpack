@@ -11,49 +11,41 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.storage.LogCapture;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 /** The preload gate: an active pack built for another game never loads and tells the player once, without losing its pointer. */
+@ExtendWith(FabricEnvironment.class)
 class ProjectionLoaderVersionGateTest {
 	private static final String PACK = "abc1234";
 
 	@TempDir
 	Path temporaryDirectory;
 
-	private Environment previousEnvironment;
 	private int instances;
 
 	@BeforeEach
 	void installEnvironment() {
-		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		SessionNotices.reset();
 	}
 
 	@AfterEach
 	void restoreEnvironment() {
 		SessionNotices.reset();
-		TestEnvironment.restore(previousEnvironment);
 	}
 
 	@Test
@@ -62,7 +54,7 @@ class ProjectionLoaderVersionGateTest {
 		AtomicInteger loads = new AtomicInteger();
 		ProjectionLoader loader = new ProjectionLoader(storage, () -> null, request -> loads.incrementAndGet());
 
-		try (LogCapture logs = LogCapture.attach(ProjectionLoader.class)) {
+		try (LogCapture logs = LogCapture.attach(ProjectionLoader.class, Level.INFO)) {
 			loader.loadModpack();
 			loader.loadSelectedActiveProjection();
 			assertTrue(
@@ -95,7 +87,7 @@ class ProjectionLoaderVersionGateTest {
 			throw new AssertionError("the projection must not load while the game is not prelaunching");
 		});
 
-		try (LogCapture logs = LogCapture.attach(ProjectionLoader.class)) {
+		try (LogCapture logs = LogCapture.attach(ProjectionLoader.class, Level.INFO)) {
 			loader.loadModpack();
 			assertTrue(
 					logs.messages().stream().anyMatch(message -> message.contains("Modpack is already loaded")),
@@ -183,46 +175,8 @@ class ProjectionLoaderVersionGateTest {
 		return storage;
 	}
 
-	private static ModpackJsons.CompleteModpackContentFields versionManifest(String mcVersion, String loader) {
-		ModpackJsons.CompleteModpackContentFields manifest = new ModpackJsons.CompleteModpackContentFields();
-		manifest.mcVersion = mcVersion;
-		manifest.loader = loader;
-		return manifest;
+	private static GroupManifest versionManifest(String mcVersion, String loader) {
+		return new GroupManifest("", "", "", loader, "", mcVersion, Map.of(), Map.of());
 	}
 
-	private static final class LogCapture extends AbstractAppender implements AutoCloseable {
-		private final CopyOnWriteArrayList<String> messages = new CopyOnWriteArrayList<>();
-		private final Logger logger;
-
-		private LogCapture(Logger logger) {
-			super("projection-loader-gate-capture", null, null, true, null);
-			this.logger = logger;
-		}
-
-		static LogCapture attach(Class<?> type) {
-			LoggerContext context = (LoggerContext) LogManager.getContext(false);
-			Logger logger = context.getLogger(type.getName());
-			LogCapture capture = new LogCapture(logger);
-			capture.start();
-			logger.addAppender(capture);
-			return capture;
-		}
-
-		@Override
-		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.INFO.intLevel()) {
-				messages.add(event.getMessage().getFormattedMessage());
-			}
-		}
-
-		List<String> messages() {
-			return List.copyOf(messages);
-		}
-
-		@Override
-		public void close() {
-			logger.removeAppender(this);
-			stop();
-		}
-	}
 }

@@ -315,17 +315,29 @@ public final class ClientGenerationCatalog {
 
 	private static RecordClaims readClaims(String modpackId, Path file) throws IOException {
 		var fields = parseRecord(file, ClientStorageJsons.RetainedGenerationClaimFields.class);
-		if (fields == null || fields.schemaVersion != SCHEMA_VERSION) {
+		requireIdentity(
+				modpackId, file, fields == null ? 0 : fields.schemaVersion, fields == null ? null : fields.modpackId,
+				fields == null ? null : fields.policySha1);
+		return new RecordClaims(fields.policySha1, contentRefs(fields.contentRefs, file));
+	}
+
+	/** A record is named by its policy hash inside its pack's directory, and says the same itself. */
+	private static void requireIdentity(
+			String modpackId,
+			Path file,
+			int schemaVersion,
+			String recordedPack,
+			String policySha1) throws IOException {
+		if (schemaVersion != SCHEMA_VERSION) {
 			throw new IOException("Client generation record has an unsupported schema: " + file);
 		}
-		if (!modpackId.equals(fields.modpackId)) {
+		if (!modpackId.equals(recordedPack)) {
 			throw new IOException("Client generation record names another pack: " + file);
 		}
-		if (!HashUtils.isCanonicalSha1(fields.policySha1)
-				|| !file.getFileName().toString().equals(fields.policySha1 + ".json")) {
+		if (!HashUtils.isCanonicalSha1(policySha1)
+				|| !file.getFileName().toString().equals(policySha1 + RECORD_SUFFIX)) {
 			throw new IOException("Client generation record identity is invalid: " + file);
 		}
-		return new RecordClaims(fields.policySha1, contentRefs(fields.contentRefs, file));
 	}
 
 	/** Records one exact generation locally when it is fetched, installed, or committed. */
@@ -373,9 +385,7 @@ public final class ClientGenerationCatalog {
 			return ClientStorageMutation.run(storage, () -> {
 				byte[] policyBytes = ConfigTools.GSON.toJson(head.policy).getBytes(StandardCharsets.UTF_8);
 				ClientObjectStore.storeObject(storage, policySha1, policyBytes);
-				RetainedGeneration generation = fromDocument(document);
-				ensureInitialized(generation.modpackId());
-				writeRecord(generation);
+				record(document);
 				return new FetchedHeadPin(storage, lease, document);
 			});
 		} catch (IOException | RuntimeException failure) {
@@ -453,9 +463,7 @@ public final class ClientGenerationCatalog {
 
 	private void ensureInitialized(String modpackId) throws IOException {
 		requireMutationLock();
-		Path directory = storage.generationPackDirectory(modpackId);
-		if (hasMarker(directory)) return;
-		seedExisting(modpackId);
+		if (!hasMarker(storage.generationPackDirectory(modpackId))) seedExisting(modpackId);
 	}
 
 	private void requireMutationLock() {
@@ -597,21 +605,10 @@ public final class ClientGenerationCatalog {
 
 	private RetainedGeneration readRecord(String modpackId, Path file) throws IOException {
 		var fields = parseRecord(file, ClientStorageJsons.RetainedGenerationFields.class);
-		if (fields == null || fields.schemaVersion != SCHEMA_VERSION) {
-			throw new IOException("Client generation record has an unsupported schema: " + file);
-		}
+		requireIdentity(
+				modpackId, file, fields == null ? 0 : fields.schemaVersion, fields == null ? null : fields.modpackId,
+				fields == null ? null : fields.policySha1);
 		try {
-			String recordedPack = ModpackId.requireValid(fields.modpackId);
-			if (!recordedPack.equals(modpackId)) {
-				throw new IOException("Client generation record names another pack: " + file);
-			}
-			if (!HashUtils.isCanonicalSha1(fields.contentToken) || !HashUtils.isCanonicalSha1(fields.policySha1)) {
-				throw new IOException("Client generation record identity is invalid: " + file);
-			}
-			String expectedName = fields.policySha1 + ".json";
-			if (!file.getFileName().toString().equals(expectedName)) {
-				throw new IOException("Client generation record filename does not match its policy hash: " + file);
-			}
 			Instant createdAt;
 			try {
 				createdAt = Instant.parse(fields.createdAt);
@@ -624,7 +621,7 @@ public final class ClientGenerationCatalog {
 			GroupManifest manifest = GroupManifestValidator.validate(fields.manifest);
 			OwnershipLedger ledger = OwnershipLedger.fromFields(fields.ownershipLedger);
 			ContentTree tree = ContentTree.fromManifest(manifest);
-			if (!recordedPack.equals(manifest.modpackId()) || !recordedPack.equals(ledger.modpackId())) {
+			if (!modpackId.equals(manifest.modpackId()) || !modpackId.equals(ledger.modpackId())) {
 				throw new IOException("Client generation record embeds another pack: " + file);
 			}
 			if (!tree.token().equals(fields.contentToken)) {
@@ -635,7 +632,7 @@ public final class ClientGenerationCatalog {
 				throw new IOException("Client generation record content references do not match its manifest: " + file);
 			}
 			return new RetainedGeneration(
-					recordedPack, fields.contentToken, fields.policySha1, createdAt, manifest, ledger, refs);
+					modpackId, fields.contentToken, fields.policySha1, createdAt, manifest, ledger, refs);
 		} catch (IOException invalid) {
 			throw invalid;
 		} catch (RuntimeException invalid) {

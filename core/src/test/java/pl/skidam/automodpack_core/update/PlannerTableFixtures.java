@@ -71,18 +71,6 @@ final class PlannerTableFixtures {
 		return with(items, entries);
 	}
 
-	static ModpackJsons.ModpackContentFields withNoItems(OwnershipLedger.Entry e1, OwnershipLedger.Entry e2) {
-		return with(Map.of(), e1, e2);
-	}
-
-	static ModpackJsons.ModpackContentFields with(
-			String path,
-			ModpackJsons.ModpackContentFields.ModpackContentItem item,
-			OwnershipLedger.Entry e1,
-			OwnershipLedger.Entry e2) {
-		return with(Map.of(path, item), e1, e2);
-	}
-
 	static ModpackJsons.ModpackContentFields with(
 			String pathA,
 			ModpackJsons.ModpackContentFields.ModpackContentItem a,
@@ -131,22 +119,11 @@ final class PlannerTableFixtures {
 	static ModpackJsons.ModpackContentFields with(
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items,
 			OwnershipLedger.Entry... entries) {
-		ModpackJsons.ModpackContentFields manifest = new ModpackJsons.ModpackContentFields(
-				new LinkedHashSet<>(items.values()));
-		manifest.modpackId = PACK;
-		manifest.contentToken = "1".repeat(40);
-		manifest.policySha1 = "2".repeat(40);
-		manifest.ownershipLedger = ledger(entries);
-		return manifest;
+		return packManifest(PACK, items, entries);
 	}
 
 	static ModpackJsons.ModpackContentFields pack(String modpackId, OwnershipLedger.Entry... entries) {
-		ModpackJsons.ModpackContentFields pack = withNoItems();
-		pack.modpackId = modpackId;
-		Map<String, OwnershipLedger.Entry> values = new TreeMap<>();
-		for (OwnershipLedger.Entry entry : entries) values.put(entry.logicalPath(), entry);
-		pack.ownershipLedger = new OwnershipLedger(modpackId, values).toFields();
-		return pack;
+		return packManifest(modpackId, Map.of(), entries);
 	}
 
 	static ModpackJsons.ModpackContentFields packManifest(
@@ -207,6 +184,20 @@ final class PlannerTableFixtures {
 		return ClientOverlaySnapshot.of(rows);
 	}
 
+	/** One observed file, as an entry for {@link #files(Map.Entry...)}. */
+	static Map.Entry<FileKey, FileState> live(String path, String hash, long size) {
+		return Map.entry(new FileKey(Root.GAME_DIR, path), state(hash, size));
+	}
+
+	static Map.Entry<FileKey, FileState> projection(String path, String hash, long size) {
+		return Map.entry(new FileKey(Root.PROJECTION, path), state(hash, size));
+	}
+
+	@SafeVarargs
+	static Map<FileKey, FileState> files(Map.Entry<FileKey, FileState>... observed) {
+		return new LinkedHashMap<>(Map.ofEntries(observed));
+	}
+
 	static Map<FileKey, FileState> files(Map<FileKey, FileState> values) {
 		return new LinkedHashMap<>(values);
 	}
@@ -232,8 +223,7 @@ final class PlannerTableFixtures {
 			List<NestedCopy> previous,
 			List<NestedCopy> generated) {
 		return UpdatePlanner.plan(
-				new UpdatePlanner.Input(null, target, files)
-						.previousNestedCopies(previous)
+				new UpdatePlanner.Input(null, target, files).previousNestedCopies(previous)
 						.nestedCandidates(generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList()));
 	}
 
@@ -252,9 +242,7 @@ final class PlannerTableFixtures {
 		Map<FileKey, FileKey> sameFiles = oneFile
 				? Map.of(new FileKey(Root.GAME_DIR, after), new FileKey(Root.GAME_DIR, before))
 				: Map.of();
-		return UpdatePlanner.plan(
-				new UpdatePlanner.Input(installed, target, files)
-						.sameFiles(sameFiles));
+		return UpdatePlanner.plan(new UpdatePlanner.Input(installed, target, files).sameFiles(sameFiles));
 	}
 
 	static List<FileEdit> gameOps(UpdatePlan plan) {
@@ -272,10 +260,49 @@ final class PlannerTableFixtures {
 				.findFirst();
 	}
 
+	private static FileEdit requireOp(UpdatePlan plan, String path, OperationType type) {
+		FileEdit operation = op(plan, path).orElseThrow(() -> new AssertionError("no operation for " + path));
+		assertEquals(type, operation.operation(), path);
+		return operation;
+	}
+
 	static void assertDelete(UpdatePlan plan, String path) {
+		requireOp(plan, path, OperationType.DELETE);
+	}
+
+	/** The live file goes only while it still holds {@code existingHash}. */
+	static void assertDelete(UpdatePlan plan, String path, String existingHash) {
+		assertEquals(existingHash, requireOp(plan, path, OperationType.DELETE).expectedExistingHash(), path);
+	}
+
+	static void assertInstall(UpdatePlan plan, String path, String hash) {
+		assertEquals(hash, requireOp(plan, path, OperationType.INSTALL_OBJECT).expectedHash(), path);
+	}
+
+	/** Nothing outside the projection is written or deleted at {@code path}. */
+	static void assertUntouched(UpdatePlan plan, String path) {
 		assertEquals(
-				OperationType.DELETE,
-				op(plan, path).orElseThrow(() -> new AssertionError("no operation for " + path)).operation());
+				List.of(),
+				plan.operations().stream().filter(operation -> operation.relativePath().equals(path)).toList());
+	}
+
+	/** The plan names {@code path} as a file that is gone once it is done. */
+	static void assertRemoved(UpdatePlan plan, Root root, String path) {
+		assertEquals(
+				List.of(OperationType.DELETE),
+				rows(plan, root).stream()
+						.filter(file -> file.relativePath().equals(path))
+						.map(FileEdit::operation)
+						.toList());
+	}
+
+	/** The hash the plan leaves at {@code path}, or null when it leaves no file there or does not name it. */
+	static String finalHash(UpdatePlan plan, Root root, String path) {
+		return rows(plan, root).stream()
+				.filter(file -> file.relativePath().equals(path) && file.after() != null)
+				.map(FileEdit::expectedHash)
+				.findFirst()
+				.orElse(null);
 	}
 
 	static GenerationJsons.OwnershipLedgerFields ledger(OwnershipLedger.Entry... entries) {

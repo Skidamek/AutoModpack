@@ -19,7 +19,6 @@ import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
-import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -39,11 +38,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("projection-object");
 		String hash = store(storage, bytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "mods/new.jar", "mod", false, hash, bytes.length);
-		UpdatePlan plan = projectionPlan(target, "mods/new.jar", bytes);
-
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
+		SelectedModpackTarget target = installMod(storage, "mods/new.jar", bytes);
 		Path projection = storage.activePath("mods/new.jar");
 		assertTrue(FileIntegrity.matches(projection, bytes.length, hash));
 		Path object = storage.objectFile(hash);
@@ -67,18 +62,10 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("projection-object");
 		String hash = store(storage, bytes);
-		SelectedModpackTarget installed = UpdateTestFixtures
-				.target(storage, "mods/new.jar", "mod", false, hash, bytes.length);
-		assertInstanceOf(
-				UpdateCommit.Applied.class,
-				commit(storage, projectionPlan(installed, "mods/new.jar", bytes), installed));
+		SelectedModpackTarget installed = installMod(storage, "mods/new.jar", bytes);
 
 		// The server reorganized the policy without touching the served bytes: same content token, new policy document.
-		GroupManifest reorganized = GroupManifestValidator.validate(reorganizedFields(hash, bytes.length));
-		PackDocument advanced = PackDocument
-				.create(reorganized, TestPacks.policySha1(reorganized), TestPacks.CREATED, null);
-		SelectedModpackTarget target = SelectedModpackTarget
-				.prepare(advanced, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		SelectedModpackTarget target = reorganized(hash, bytes.length);
 		assertEquals(installed.packTarget().contentToken(), target.packTarget().contentToken());
 		UpdatePlan plan = UpdateTestFixtures.plan(
 				target, List.of(),
@@ -94,17 +81,9 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("projection-object");
 		String hash = store(storage, bytes);
-		SelectedModpackTarget installed = UpdateTestFixtures
-				.target(storage, "mods/new.jar", "mod", false, hash, bytes.length);
-		assertInstanceOf(
-				UpdateCommit.Applied.class,
-				commit(storage, projectionPlan(installed, "mods/new.jar", bytes), installed));
+		installMod(storage, "mods/new.jar", bytes);
 
-		GroupManifest advanced = GroupManifestValidator.validate(reorganizedFields(hash, bytes.length));
-		PackDocument advancedDocument = PackDocument
-				.create(advanced, TestPacks.policySha1(advanced), TestPacks.CREATED, null);
-		SelectedModpackTarget target = SelectedModpackTarget
-				.prepare(advancedDocument, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		SelectedModpackTarget target = reorganized(hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(
 				target, List.of(),
 				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
@@ -118,62 +97,23 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 	@Test
 	void commitsGeneratedCopyOwnershipWithTheGenerationTransaction() throws Exception {
 		ClientStorage storage = storage();
-		byte[] rootBytes = bytes("root-object");
-		byte[] nestedBytes = bytes("nested-object");
-		String rootHash = store(storage, rootBytes);
-		String nestedHash = store(storage, nestedBytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "mods/root.jar", "mod", false, rootHash, rootBytes.length);
-		UpdatePlan.NestedCopy generated = new UpdatePlan.NestedCopy("mods/nested.jar", nestedHash, nestedBytes.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(
-				target.manifest().modpackId(), target.packTarget(),
-				List.of(
-						PlanRows.operation(
-								Root.PROJECTION, "mods/root.jar", OperationType.INSTALL_OBJECT, rootHash,
-								rootBytes.length, null),
-						PlanRows.operation(
-								Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash,
-								nestedBytes.length, null)),
-				List.of(
-						PlanRows.projected(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
-						PlanRows.projected(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
-				Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated),
-				ChangeSet.empty());
+		NestedApply apply = nestedApply(storage);
 
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
-		assertEquals(nestedHash, storage.activeBundle().sha1());
-		assertEquals(nestedBytes.length, storage.activeBundle().size());
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, apply.plan(), apply.target()));
+		assertEquals(apply.nested().sha1(), storage.activeBundle().sha1());
+		assertEquals(apply.nested().size(), storage.activeBundle().size());
 		assertTrue(
-				FileIntegrity.matches(storage.modsDirectory().resolve("nested.jar"), nestedBytes.length, nestedHash));
+				FileIntegrity.matches(
+						storage.modsDirectory().resolve("nested.jar"), apply.nested().size(), apply.nested().sha1()));
 	}
 
 	@Test
 	void aReplannedApplyDoesNotPublishTheGenerationsBundle() throws Exception {
 		ClientStorage storage = storage();
-		byte[] rootBytes = bytes("root-object");
-		byte[] nestedBytes = bytes("nested-object");
-		String rootHash = store(storage, rootBytes);
-		String nestedHash = store(storage, nestedBytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "mods/root.jar", "mod", false, rootHash, rootBytes.length);
-		UpdatePlan.NestedCopy generated = new UpdatePlan.NestedCopy("mods/nested.jar", nestedHash, nestedBytes.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(
-				target.manifest().modpackId(), target.packTarget(),
-				List.of(
-						PlanRows.operation(
-								Root.PROJECTION, "mods/root.jar", OperationType.INSTALL_OBJECT, rootHash,
-								rootBytes.length, null),
-						PlanRows.operation(
-								Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash,
-								nestedBytes.length, null)),
-				List.of(
-						PlanRows.projected(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
-						PlanRows.projected(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
-				Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated),
-				ChangeSet.empty());
+		NestedApply apply = nestedApply(storage);
 		Files.createDirectories(storage.modsDirectory().resolve("nested.jar"));
 
-		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, plan, target));
+		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, apply.plan(), apply.target()));
 		assertNull(storage.activeBundle());
 		assertTrue(Files.isDirectory(storage.modsDirectory().resolve("nested.jar")));
 	}
@@ -242,26 +182,12 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 	void aProjectionChangeIsAScannedChangeOnceADirectoryScanTookTheOldTree() throws Exception {
 		ClientStorage storage = storage();
 		byte[] keepBytes = bytes("kept-pack-file");
-		String keepHash = store(storage, keepBytes);
+		String keepHash = HashUtils.sha1(keepBytes);
 		byte[] goneBytes = bytes("removed-pack-file");
-		String goneHash = store(storage, goneBytes);
-		SelectedModpackTarget installed = twoFileTarget(
-				storage, "mods/keep.jar", "mods/gone.jar", keepHash, keepBytes.length, goneHash, goneBytes.length);
-		UpdatePlan installedPlan = UpdateTestFixtures.plan(
-				installed,
-				List.of(
-						PlanRows.operation(
-								Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash,
-								goneBytes.length, null),
-						PlanRows.operation(
-								Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash,
-								keepBytes.length, null)),
-				List.of(
-						PlanRows.projected(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
-						PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
-		assertTrue(
-				commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied applied
-						&& !applied.scannedFilesChanged());
+		String goneHash = HashUtils.sha1(goneBytes);
+		KeepAndGone install = installKeepAndGone(storage, keepBytes, goneBytes);
+		SelectedModpackTarget installed = install.target();
+		assertFalse(install.applied().scannedFilesChanged());
 
 		try {
 			ProjectionAvailability.loadableModsDirectory(storage.gameDirectory());
@@ -345,5 +271,40 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 				.fields("mods/new.jar", "mod", false, hash, size);
 		fields.groups.get("main").description = "reorganized";
 		return fields;
+	}
+
+	/** The served bytes under a reorganized policy: the same content token, a new policy document. */
+	private static SelectedModpackTarget reorganized(String hash, long size) {
+		GroupManifest manifest = GroupManifestValidator.validate(reorganizedFields(hash, size));
+		return SelectedModpackTarget.prepare(
+				TestPacks.document(manifest), null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+	}
+
+	private record NestedApply(SelectedModpackTarget target, UpdatePlan plan, UpdatePlan.NestedCopy nested) {}
+
+	/** A pack jar in the projection plus the generated copy of the jar nested in it. */
+	private static NestedApply nestedApply(ClientStorage storage) throws Exception {
+		byte[] rootBytes = bytes("root-object");
+		byte[] nestedBytes = bytes("nested-object");
+		String rootHash = store(storage, rootBytes);
+		String nestedHash = store(storage, nestedBytes);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/root.jar", "mod", false, rootHash, rootBytes.length);
+		UpdatePlan.NestedCopy generated = new UpdatePlan.NestedCopy("mods/nested.jar", nestedHash, nestedBytes.length);
+		UpdatePlan plan = UpdateTestFixtures.plan(
+				target.manifest().modpackId(), target.packTarget(),
+				List.of(
+						PlanRows.operation(
+								Root.PROJECTION, "mods/root.jar", OperationType.INSTALL_OBJECT, rootHash,
+								rootBytes.length, null),
+						PlanRows.operation(
+								Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash,
+								nestedBytes.length, null)),
+				List.of(
+						PlanRows.projected(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
+				Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated),
+				ChangeSet.empty());
+		return new NestedApply(target, plan, generated);
 	}
 }

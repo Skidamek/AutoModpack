@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -32,11 +33,10 @@ import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
-import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
-import pl.skidam.automodpack_core.update.UpdatePlan.PreservationProof;
-import java.util.Collection;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
+import pl.skidam.automodpack_core.update.UpdatePlan.PreservationProof;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
@@ -90,7 +90,8 @@ public final class OfflineRepair {
 			String observedHash,
 			long observedSize,
 			boolean locallyRepairable) {
-		private Finding(Place place, String logicalPath, ContentRef expected, Observation observed, boolean repairable) {
+		private Finding(Place place, String logicalPath, ContentRef expected, Observation observed,
+				boolean repairable) {
 			this(place, logicalPath, expected == null ? null : expected.sha1(), expected == null ? -1 : expected.size(),
 					condition(expected, observed), observed == null ? null : observed.hash(),
 					observed == null ? -1 : observed.size(), repairable);
@@ -316,11 +317,12 @@ public final class OfflineRepair {
 		return repaired;
 	}
 
-	private static Root rootOf(Place place) {
-		return place == Place.PROJECTION ? Root.PROJECTION : Root.GAME_DIR;
-	}
-
-	private static FileEdit edit(Root root, String path, Observation before, ContentRef after, PreservationProof proof) {
+	private static FileEdit edit(
+			Root root,
+			String path,
+			Observation before,
+			ContentRef after,
+			PreservationProof proof) {
 		return new FileEdit(
 				root, path, before == null ? null : new Content(before.hash(), before.size()),
 				after == null ? null : new Content(after.sha1(), after.size()), Boolean.TRUE, proof, null, null);
@@ -394,10 +396,11 @@ public final class OfflineRepair {
 				if (kept != null && kept.regularFile()) {
 					expected.object(logicalPath, new ContentRef(kept.sha1(), kept.size()));
 				}
-			} else if (!ModpackPathPolicy.isActiveCanonicalMod(logicalPath)
-					|| request.forceCopyPaths().contains(logicalPath)) {
-				expected.live(Place.LIVE, logicalPath, content);
-			}
+			} else
+				if (!ModpackPathPolicy.isActiveCanonicalMod(logicalPath)
+						|| request.forceCopyPaths().contains(logicalPath)) {
+							expected.live(Place.LIVE, logicalPath, content);
+						}
 		}
 		NestedCopy generated = storage.activeBundle();
 		if (generated != null) {
@@ -595,8 +598,7 @@ public final class OfflineRepair {
 			Object fileKey = FileCache.statSnapshot(file).fileKey();
 			Observation observation = fileKey == null ? null : byFileKey.get(fileKey);
 			if (observation == null) {
-				observation = new Observation(
-						file, storage.identity().files.hash(file), Files.size(file), false);
+				observation = new Observation(file, storage.identity().files.hash(file), Files.size(file), false);
 				if (fileKey != null) byFileKey.put(fileKey, observation);
 			}
 			byPath.put(asked, observation);

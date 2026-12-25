@@ -10,13 +10,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.InstanceTree;
@@ -28,25 +26,15 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * one of {@code timelineSnapshots} snapshots of {@code timelineFiles} tracked files, all present on disk.
  */
 @Tag("bench")
+@ExtendWith(FabricEnvironment.class)
 class TimelineScaleBenchTest {
 	private static final int FILES = Integer.getInteger("automodpack.bench.timelineFiles", 4000);
 	private static final int SNAPSHOTS = Integer.getInteger("automodpack.bench.timelineSnapshots", 60);
 	private static final int CHANGED_PER_SNAPSHOT = 20;
 	private static final int RUNS = 5;
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	@Test
 	void applyCostWithALongTimeline() throws Exception {

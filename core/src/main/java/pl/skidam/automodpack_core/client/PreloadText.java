@@ -19,11 +19,7 @@ final class PreloadText {
 
 	/** The window shown after an update applied before the game started. */
 	static RestartWindowText restart(UpdateType updateType) {
-		String language = language();
-		return new RestartWindowText(
-				L10n.get(language, "automodpack.preload.windowTitle"),
-				L10n.get(language, "automodpack.restart.description"), L10n.get(language, "automodpack.preload.ok"),
-				L10n.get(language, "automodpack.restart." + (updateType == null ? "update" : updateType)));
+		return window(L10n.get(language(), "automodpack.restart." + (updateType == null ? "update" : updateType)));
 	}
 
 	/** The window shown when a file stayed open and the update could not finish in this boot. */
@@ -31,6 +27,11 @@ final class PreloadText {
 		String language = language();
 		String message = held == null || held.isBlank() ? L10n.get(language, "automodpack.preload.deferred")
 				: L10n.get(language, "automodpack.preload.deferredWithFile", held);
+		return window(message);
+	}
+
+	private static RestartWindowText window(String message) {
+		String language = language();
 		return new RestartWindowText(
 				L10n.get(language, "automodpack.preload.windowTitle"),
 				L10n.get(language, "automodpack.restart.description"), L10n.get(language, "automodpack.preload.ok"),

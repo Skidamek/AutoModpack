@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
 import java.nio.file.DirectoryNotEmptyException;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -99,24 +98,6 @@ final class ActiveProjection {
 	@FunctionalInterface
 	interface Linker {
 		boolean link(Path link, Path source) throws IOException;
-	}
-
-	@FunctionalInterface
-	interface LinkAction {
-		void createLink(Path link, Path source) throws IOException;
-	}
-
-	static Linker hardLinker(LinkAction createLink) {
-		return (link, source) -> {
-			try {
-				createLink.createLink(link, source);
-				return true;
-			} catch (UnsupportedOperationException | FileSystemException refused) {
-				// Fall back to copy on any link refusal; the copy path surfaces genuine locks and storage errors itself
-				// instead of misclassifying localized exFAT or cross-device refusals as held files.
-				return false;
-			}
-		};
 	}
 
 	private static final Linker HARD_LINK = (
@@ -322,8 +303,11 @@ final class ActiveProjection {
 					.map(Map.Entry::getValue)
 					.findFirst()
 					.orElse(null);
-			if (blocked != null) held.putIfAbsent(destination, blocked);
-			else if (attempt(destination, () -> createParents(destination))) installs.add(row);
+			if (blocked != null) {
+				held.putIfAbsent(destination, blocked);
+			} else if (attempt(destination, () -> createParents(destination))) {
+				installs.add(row);
+			}
 		}
 		installAll(installs, hooks, linker);
 		for (Path directory : touchedDirectories) {

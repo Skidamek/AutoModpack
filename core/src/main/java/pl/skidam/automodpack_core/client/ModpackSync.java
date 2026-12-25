@@ -25,7 +25,6 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.PackTransport;
-import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -262,6 +261,12 @@ public final class ModpackSync {
 		return SelectedModpackTarget.resolve(document, desired, applied, ClientPlatform.effective(desired));
 	}
 
+	/** What to call the pack on a screen: its name, or its id when it has none. */
+	static String displayName(SelectedModpackTarget target) {
+		String name = target.manifest().modpackName();
+		return name == null || name.isBlank() ? target.flatTarget().modpackId : name;
+	}
+
 	/** Whether the fetched head resolves a default selection under the platform; the join repair gate. */
 	public boolean resolvesDefault(Fetched fetched, ClientPlatform platform) {
 		try {
@@ -283,7 +288,10 @@ public final class ModpackSync {
 		}
 
 		boolean pendingInstall = !storage.pendingInstallId().isBlank();
-		if (!pendingInstall && !trustedBootstrapApply && refuseIncompatibleActive()) return;
+		if (!pendingInstall && !trustedBootstrapApply
+				&& ProjectionLoader.refuseIncompatibleActive(storage.activePointer())) {
+			return;
+		}
 		String followId = followId();
 		Seeded route = resolveStoredRoute(followId, pendingInstall);
 		if (route == null) {
@@ -309,26 +317,6 @@ public final class ModpackSync {
 	private String followId() {
 		String pending = storage.pendingInstallId();
 		return pending.isBlank() ? storage.activeModpackId() : pending;
-	}
-
-	/**
-	 * The active pack names a game this process cannot run, so neither the server sync nor the local load may run.
-	 * A pending install is never held back: a launcher switch must be able to install the pack it was switched to.
-	 */
-	private boolean refuseIncompatibleActive() throws IOException {
-		ActivePointerView active = storage.activePointer();
-		if (active == null || active.manifest() == null || Environment.installed() == null) return false;
-		Environment environment = Environment.current();
-		if (ProjectionAvailability
-				.isVersionCompatibleManifest(active.manifest(), environment.mcVersion(), environment.loader())) {
-			return false;
-		}
-		LOGGER.warn(
-				"Active modpack {} requires {} ({}); skipping launch sync and modpack load for this boot",
-				ProjectionLoader.packName(active.manifest()), active.manifest().mcVersion(),
-				active.manifest().loader());
-		ProjectionLoader.postVersionMismatchNotice(active.manifest());
-		return true;
 	}
 
 	private Seeded resolveStoredRoute(String followId, boolean pendingInstall) {

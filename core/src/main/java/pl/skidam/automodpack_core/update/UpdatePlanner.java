@@ -201,12 +201,10 @@ public final class UpdatePlanner {
 		for (OwnershipLedger.Entry ledgerEntry : ledger.entries().values()) {
 			String normalized = LogicalPath.normalize(ledgerEntry.logicalPath());
 			if (pinned.contains(normalized) || input.mergeEdits.containsKey(normalized)) continue;
-			Optional<FileKey> key = managedCleanupKey(ledgerEntry.logicalPath());
-			if (key.isEmpty()) continue;
-			FileState state = session.projected(key.get());
-			if (state == null || !state.regularFile() || state.sha1() == null || !owned(ledgerEntry, state)) continue;
+			FileKey key = ownedLiveFile(ledgerEntry, session);
+			if (key == null) continue;
 			restoreOwnedLiveFile(
-					key.get(), state, priorGameDir.apply(ledgerEntry.logicalPath()), input.baselineObjects,
+					key, session.projected(key), priorGameDir.apply(ledgerEntry.logicalPath()), input.baselineObjects,
 					true, session);
 		}
 		if (installed.list != null) {
@@ -458,13 +456,11 @@ public final class UpdatePlanner {
 			if (!installedPaths.contains(entry.logicalPath()) || targetPaths.contains(entry.logicalPath())) continue;
 			if (mergedPaths.contains(LogicalPath.normalize(entry.logicalPath()))) continue;
 			if (pinnedLiveMod(listedPins, standardModsByPath, entry.logicalPath())) continue;
-			Optional<FileKey> candidateKey = managedCleanupKey(entry.logicalPath());
-			if (candidateKey.isEmpty()) continue;
-			FileKey key = candidateKey.get();
-			FileState state = session.projected(key);
-			if (state == null || !state.regularFile() || state.sha1() == null || !owned(entry, state)) continue;
+			FileKey key = ownedLiveFile(entry, session);
+			if (key == null) continue;
 			restoreOwnedLiveFile(
-					key, state, baselines.apply(entry.logicalPath()), baselineObjects, preserveReplacedBytes, session);
+					key, session.projected(key), baselines.apply(entry.logicalPath()), baselineObjects,
+					preserveReplacedBytes, session);
 		}
 	}
 
@@ -516,14 +512,19 @@ public final class UpdatePlanner {
 			PlanningSession session) {
 		for (OwnershipLedger.Entry entry : tombstones) {
 			if (pinnedLiveMod(listedPins, standardModsByPath, entry.logicalPath())) continue;
-			Optional<FileKey> key = managedCleanupKey(entry.logicalPath());
-			if (key.isEmpty()) continue;
-			FileState state = session.projected(key.get());
-			if (state == null || !state.regularFile() || state.sha1() == null || !owned(entry, state)) continue;
-			session.preserve(key.get(), PreservationProof.SERVER_LEDGER);
-			session.delete(key.get(), state.sha1());
-			noteStandardModsMutation(key.get(), true, session);
+			FileKey key = ownedLiveFile(entry, session);
+			if (key == null) continue;
+			session.preserve(key, PreservationProof.SERVER_LEDGER);
+			session.delete(key, session.projected(key).sha1());
+			noteStandardModsMutation(key, true, session);
 		}
+	}
+
+	/** Where the ledger entry's own bytes still are in the instance, or null when nothing there is provably the pack's. */
+	private static FileKey ownedLiveFile(OwnershipLedger.Entry entry, PlanningSession session) {
+		FileKey key = managedCleanupKey(entry.logicalPath()).orElse(null);
+		FileState state = key == null ? null : session.projected(key);
+		return state != null && state.regularFile() && state.sha1() != null && owned(entry, state) ? key : null;
 	}
 
 	private static void noteStandardModsMutation(FileKey key, boolean deleted, PlanningSession session) {

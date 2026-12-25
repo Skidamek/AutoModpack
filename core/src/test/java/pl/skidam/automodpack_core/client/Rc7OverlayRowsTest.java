@@ -12,12 +12,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientOverlaySnapshot;
@@ -25,22 +23,12 @@ import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** An rc.7 row never recorded its version; the timeline knows which version its pack last had installed. */
+@ExtendWith(FabricEnvironment.class)
 class Rc7OverlayRowsTest {
 	private static final String PACK = "packaa1";
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	@Test
 	void anRc7EditOfAPackSwitchedAwayFromAnswersOnlyTheVersionItLastHad() throws Exception {

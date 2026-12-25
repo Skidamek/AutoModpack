@@ -1,10 +1,5 @@
 package pl.skidam.automodpack_core.update;
 
-import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
-import java.util.EnumMap;
-import pl.skidam.automodpack_core.update.UpdateTransaction.Phase;
-import pl.skidam.automodpack_core.update.UpdateTransaction.Purpose;
-import pl.skidam.automodpack_core.update.UpdateTransaction.Status;
 import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_TRANSACTION_FILE;
 
 import java.io.IOException;
@@ -14,6 +9,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -46,10 +42,14 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
+import pl.skidam.automodpack_core.update.UpdateTransaction.Phase;
+import pl.skidam.automodpack_core.update.UpdateTransaction.Purpose;
+import pl.skidam.automodpack_core.update.UpdateTransaction.Status;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
@@ -316,7 +316,7 @@ public final class UpdateCommit {
 			if (!Objects.equals(owed, transaction.supersedes)) {
 				return new ReplanRequired(null, "Another change was made after planning");
 			}
-			PublicationSweep.sweepUnpinnedDirectories(storage);
+			storage.settleLegacyDirectories();
 			validator.validate(transaction, validatedSources);
 			if (validator.configurationChanged(transaction)) {
 				return new ReplanRequired(null, "Client configuration changed after planning the update");
@@ -328,8 +328,8 @@ public final class UpdateCommit {
 				requireLauncherWritable(transaction);
 				capturePinnedBytes(transaction);
 				StateHistory.snapshotIfDirty(
-						storage, StateHistory.planPaths(transaction.plan()), Kind.LIVE,
-						transaction.plan().modpackId(), transaction.transactionId, transaction.plan());
+						storage, StateHistory.planPaths(transaction.plan()), Kind.LIVE, transaction.plan().modpackId(),
+						transaction.transactionId, transaction.plan());
 				// The files are still the active pack's; once the state is committed the ones that wait no longer are.
 				InGameSession.start(storage);
 			} catch (UpdateReplanRequiredException moved) {
@@ -361,8 +361,7 @@ public final class UpdateCommit {
 		advance(pending.transaction());
 	}
 
-	private UpdateJournal.Cursor write(UpdateTransaction transaction, Phase phase)
-			throws IOException {
+	private UpdateJournal.Cursor write(UpdateTransaction transaction, Phase phase) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			journal.write(transaction, phase);
 			return new UpdateJournal.Cursor(transaction, phase);
@@ -425,8 +424,7 @@ public final class UpdateCommit {
 				LOGGER.error(e.getMessage());
 			}
 			String operationName = operation == null ? null : operation.operation().name();
-			recordResult(
-					transaction, phase, Status.FAILED, operationName, blockedPath, e.getMessage(), e);
+			recordResult(transaction, phase, Status.FAILED, operationName, blockedPath, e.getMessage(), e);
 			throw new UpdateExecutionException(operationName, blockedPath, e);
 		}
 		if (!locks.isEmpty()) return defer(transaction, phase, locks);
@@ -471,9 +469,7 @@ public final class UpdateCommit {
 		String message = (locks.size() == 1 ? "" : locks.size() + " paths are held open, first ")
 				+ first.cause().getMessage() + (held == null ? "" : " (held: " + held + ")");
 		String operationName = first.operation() == null ? null : first.operation().operation().name();
-		recordResult(
-				transaction, phase, Status.DEFERRED_LOCKED, operationName, first.path(), message,
-				first.cause());
+		recordResult(transaction, phase, Status.DEFERRED_LOCKED, operationName, first.path(), message, first.cause());
 		return new Deferred(transaction, operationName, first.path(), message, held);
 	}
 
@@ -575,7 +571,7 @@ public final class UpdateCommit {
 
 	/** Writes every owed file, then the projection, then the launcher versions; a stage with a held path leaves the later ones owed too. */
 	private List<Lock> land(UpdateTransaction transaction, AtomicReference<FileEdit> current) throws IOException {
-		PublicationSweep.settleLegacyDirectories(storage);
+		storage.settleLegacyDirectories();
 		WorkStatus.phase(WorkStatus.Phase.APPLYING);
 		StageResult live;
 		try {
@@ -620,8 +616,7 @@ public final class UpdateCommit {
 		if (gameRunning.getAsBoolean()) InGameSession.recordWrites(storage, transaction, landed);
 		else {
 			InGameSession.supersede(
-					storage, landed,
-					OwedFiles.of(storage, new UpdateJournal.Cursor(transaction, Phase.LANDING)));
+					storage, landed, OwedFiles.of(storage, new UpdateJournal.Cursor(transaction, Phase.LANDING)));
 		}
 	}
 

@@ -88,11 +88,7 @@ final class OverlayCapture {
 		if (legacy.isEmpty()) return;
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(storage).entries();
 		for (var pack : legacy.entrySet()) {
-			InstanceTree last = null;
-			for (int index = entries.size() - 1; index >= 0 && last == null; index--) {
-				InstanceTree tree = entries.get(index).tree();
-				if (pack.getKey().equals(tree.identity().activeModpackId())) last = tree;
-			}
+			InstanceTree last = StateHistory.lastTree(entries, pack.getKey()).orElse(null);
 			if (last == null) continue;
 			Map<String, TrackedFile> projected = new HashMap<>();
 			for (TrackedFile file : last.instanceFiles()) {

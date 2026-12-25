@@ -14,12 +14,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -33,23 +31,13 @@ import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 
 /** Which pack the player has, with which groups and whether it syncs, changes together with the active pack or not at all. */
+@ExtendWith(FabricEnvironment.class)
 class ApplyClaimsTest {
 	private static final String PACK = "abc1234";
 	private static final String FILE = "config/a.txt";
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	@Test
 	void aRefusedInstallClaimsNothing() throws Exception {
@@ -157,6 +145,6 @@ class ApplyClaimsTest {
 	}
 
 	private static ModpackApply open(ClientScenario client, SelectedModpackTarget target) {
-		return ModpackApply.open(target, client.storage, null, null, null, false, client.loader);
+		return new ModpackApply(target, client.storage, null, null, null, false, client.loader);
 	}
 }

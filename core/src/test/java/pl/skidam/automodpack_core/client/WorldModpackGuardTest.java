@@ -57,8 +57,7 @@ class WorldModpackGuardTest {
 	void recordsAndRoundTripsAnAttachedWorldStamp() throws Exception {
 		ClientStorage storage = storage();
 		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("main-content"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(document, selection));
+		activate(storage, document);
 
 		Path world = world("attached");
 		WorldModpackGuard.recordWorldOpened(world, storage);
@@ -76,8 +75,7 @@ class WorldModpackGuardTest {
 	void recordsAndRoundTripsADetachedWorldStamp() throws Exception {
 		ClientStorage storage = storage();
 		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("main-content"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(document, selection));
+		activate(storage, document);
 		storage.setDetached(PACK_A, true);
 
 		Path world = world("detached");
@@ -90,32 +88,17 @@ class WorldModpackGuardTest {
 	}
 
 	@Test
-	void samePackAndSameContentTokenAreAllowed() throws Exception {
-		ClientStorage storage = storage();
-		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("main-content"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(document, selection));
-
-		Path world = world("same");
-		WorldModpackGuard.recordWorldOpened(world, storage);
-
-		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
-		assertFalse(decision.warn());
-	}
-
-	@Test
 	void samePackForwardUpdateIsAllowed() throws Exception {
 		ClientStorage storage = storage();
-		PackDocument first = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("one"), null);
-		PackDocument second = pack(storage, PACK_A, "Alpha", TestPacks.CREATED.plusSeconds(1), mainGroup("two"), first);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(first, selection));
+		PackDocument first = firstAlpha(storage);
+		PackDocument second = secondAlpha(storage, first);
+		activate(storage, first);
 
 		Path world = world("forward");
 		WorldModpackGuard.recordWorldOpened(world, storage);
 		assertEquals(1, WorldModpackGuard.readStamp(world).orElseThrow().packSeq());
 
-		storage.writeActiveState(new ActivePointer(second, selection));
+		activate(storage, second);
 
 		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
 		assertFalse(decision.warn());
@@ -124,16 +107,15 @@ class WorldModpackGuardTest {
 	@Test
 	void samePackDowngradeWarnsAboutTheOlderGeneration() throws Exception {
 		ClientStorage storage = storage();
-		PackDocument first = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("one"), null);
-		PackDocument second = pack(storage, PACK_A, "Alpha", TestPacks.CREATED.plusSeconds(1), mainGroup("two"), first);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(second, selection));
+		PackDocument first = firstAlpha(storage);
+		PackDocument second = secondAlpha(storage, first);
+		activate(storage, second);
 
 		Path world = world("downgrade");
 		WorldModpackGuard.recordWorldOpened(world, storage);
 		assertEquals(2, WorldModpackGuard.readStamp(world).orElseThrow().packSeq());
 
-		storage.writeActiveState(new ActivePointer(first, selection));
+		activate(storage, first);
 
 		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
 		assertTrue(decision.warn());
@@ -149,12 +131,11 @@ class WorldModpackGuardTest {
 		ClientStorage storage = storage();
 		PackDocument packA = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("alpha"), null);
 		PackDocument packB = pack(storage, PACK_B, "Beta", TestPacks.CREATED, mainGroup("beta"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(packA, selection));
+		activate(storage, packA);
 
 		Path world = world("different");
 		WorldModpackGuard.recordWorldOpened(world, storage);
-		storage.writeActiveState(new ActivePointer(packB, selection));
+		activate(storage, packB);
 
 		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
 		assertTrue(decision.warn());
@@ -170,8 +151,7 @@ class WorldModpackGuardTest {
 	void moddedWorldOpenedInVanillaWarnsAboutTheMissingPack() throws Exception {
 		ClientStorage storage = storage();
 		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("alpha"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(document, selection));
+		activate(storage, document);
 
 		Path world = world("vanilla");
 		WorldModpackGuard.recordWorldOpened(world, storage);
@@ -190,8 +170,7 @@ class WorldModpackGuardTest {
 	void continuingIntoVanillaDeletesTheWorldStamp() throws Exception {
 		ClientStorage storage = storage();
 		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("alpha"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(document, selection));
+		activate(storage, document);
 
 		Path world = world("vanilla-continue");
 		WorldModpackGuard.recordWorldOpened(world, storage);
@@ -246,11 +225,10 @@ class WorldModpackGuardTest {
 	@Test
 	void switchTargetPrefersTheLatestLocallyCachedGenerationAtOrAheadOfTheWorld() throws Exception {
 		ClientStorage storage = storage();
-		PackDocument first = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("one"), null);
-		PackDocument second = pack(storage, PACK_A, "Alpha", TestPacks.CREATED.plusSeconds(1), mainGroup("two"), first);
+		PackDocument first = firstAlpha(storage);
+		PackDocument second = secondAlpha(storage, first);
 		PackDocument packB = pack(storage, PACK_B, "Beta", TestPacks.CREATED, mainGroup("beta"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(packB, selection));
+		activate(storage, packB);
 
 		Path world = world("prefer-latest");
 		writeStamp(world, PACK_A, "Alpha", first.contentToken(), 1);
@@ -264,11 +242,10 @@ class WorldModpackGuardTest {
 	@Test
 	void switchTargetFallsBackToTheExactWorldGenerationWhenNoNewerOneQualifies() throws Exception {
 		ClientStorage storage = storage();
-		PackDocument first = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("one"), null);
-		pack(storage, PACK_A, "Alpha", TestPacks.CREATED.plusSeconds(1), mainGroup("two"), first);
+		PackDocument first = firstAlpha(storage);
+		secondAlpha(storage, first);
 		PackDocument packB = pack(storage, PACK_B, "Beta", TestPacks.CREATED, mainGroup("beta"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(packB, selection));
+		activate(storage, packB);
 
 		Path world = world("fallback");
 		writeStamp(world, PACK_A, "Alpha", first.contentToken(), 5);
@@ -284,8 +261,7 @@ class WorldModpackGuardTest {
 		ClientStorage storage = storage();
 		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("alpha"), null);
 		PackDocument packB = pack(storage, PACK_B, "Beta", TestPacks.CREATED, mainGroup("beta"), null);
-		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(packB, selection));
+		activate(storage, packB);
 
 		Path world = world("missing-cas");
 		writeStamp(world, PACK_A, "Alpha", document.contentToken(), 1);
@@ -356,4 +332,16 @@ class WorldModpackGuardTest {
 	}
 
 	private record GroupFixture(GroupSelectionMode mode, Map<String, String> files) {}
+
+	private static void activate(ClientStorage storage, PackDocument document) throws IOException {
+		storage.writeActiveState(new ActivePointer(document, SelectionIntent.ofEnabled(Set.of("main"))));
+	}
+
+	private static PackDocument firstAlpha(ClientStorage storage) throws Exception {
+		return pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainGroup("one"), null);
+	}
+
+	private static PackDocument secondAlpha(ClientStorage storage, PackDocument first) throws Exception {
+		return pack(storage, PACK_A, "Alpha", TestPacks.CREATED.plusSeconds(1), mainGroup("two"), first);
+	}
 }

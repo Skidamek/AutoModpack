@@ -149,8 +149,8 @@ final class ApplyPlan {
 		ModpackContentFields installed = observed.installed();
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
 		return new PreparedPlan(
-				null, plan, observed.files(), Map.of(), "",
-				plannedAgainst(observed), installed, prior, removalSelection(installed, prior), mergeResolution);
+				null, plan, observed.files(), Map.of(), "", plannedAgainst(observed), installed, prior,
+				removalSelection(installed, prior), mergeResolution);
 	}
 
 	private UpdatePlan finish(
@@ -286,15 +286,13 @@ final class ApplyPlan {
 		ClientMergeResolver.Resolution merges = prepared.mergeResolution();
 		ClientMergeResolver.materializeToCas(storage, merges);
 		SelectedModpackTarget target = prepared.target();
+		UpdateTransaction.Purpose leaving = forget ? UpdateTransaction.Purpose.MODPACK_REMOVAL
+				: UpdateTransaction.Purpose.MODPACK_DEACTIVATION;
 		UpdateTransaction transaction = target != null
-				? UpdateTransaction
-						.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst())
+				? UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst())
 				: UpdateTransaction.createLeave(
-						forget ? UpdateTransaction.Purpose.MODPACK_REMOVAL
-								: UpdateTransaction.Purpose.MODPACK_DEACTIVATION,
-						prepared.plan(), prepared.expectedPriorIntent(),
-						storage.overlayDigest(prepared.installed().modpackId),
-						prepared.plannedAgainst());
+						leaving, prepared.plan(), prepared.expectedPriorIntent(),
+						storage.overlayDigest(prepared.installed().modpackId), prepared.plannedAgainst());
 		if (stateKind != null) transaction.stateKind = stateKind;
 		transaction.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
 		return new UpdateCommit.Built(transaction, target);

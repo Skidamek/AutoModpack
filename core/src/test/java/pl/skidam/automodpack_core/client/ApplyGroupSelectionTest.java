@@ -15,13 +15,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -36,21 +34,11 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Group selection is leaving and re-claiming a path: the player's original comes back when a group is deselected. */
+@ExtendWith(FabricEnvironment.class)
 class ApplyGroupSelectionTest {
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	private record GroupSpec(
 			boolean required,
@@ -204,8 +192,8 @@ class ApplyGroupSelectionTest {
 				"main", group(true, Set.of(), files(G, "g")), "extra",
 				group(false, Set.of(), files("mods/extra.jar", "jar")));
 		SelectedModpackTarget mainOnly = grouped(client.storage, null, groups, 0, Set.of("main"));
-		try (ModpackApply apply = ModpackApply
-				.open(mainOnly, client.storage, null, null, null, false, TestEnvironment.noopLoader())) {
+		try (ModpackApply apply = new ModpackApply(
+				mainOnly, client.storage, null, null, null, false, TestEnvironment.noopLoader())) {
 			assertEquals(List.of(), apply.unverifiedSelectedJarPaths());
 			apply.reselectTarget(SelectionIntent.ofEnabled(Set.of("main", "extra")));
 			assertEquals(List.of("mods/extra.jar"), apply.unverifiedSelectedJarPaths());

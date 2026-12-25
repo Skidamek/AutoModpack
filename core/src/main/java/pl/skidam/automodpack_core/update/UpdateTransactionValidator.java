@@ -1,11 +1,8 @@
 package pl.skidam.automodpack_core.update;
 
-import java.util.EnumMap;
-import pl.skidam.automodpack_core.update.UpdatePlan.Content;
-import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
-import pl.skidam.automodpack_core.update.UpdateTransaction.Purpose;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
@@ -18,8 +15,11 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
+import pl.skidam.automodpack_core.update.UpdateTransaction.Purpose;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The persisted-file gate of one update transaction: the document parses, every required CAS object is present, the mutable inputs hold, and every path stays confined. */
@@ -46,8 +46,8 @@ final class UpdateTransactionValidator {
 				}
 				case REPAIR -> requireSamePinnedIdentity(transaction);
 				default -> {
-					if (!Objects.equals(
-							transaction.overlayDigest, storage.overlayDigest(transaction.plan().modpackId()))) {
+					if (!Objects
+							.equals(transaction.overlayDigest, storage.overlayDigest(transaction.plan().modpackId()))) {
 						throw new IOException("Client editable overlay changed after planning");
 					}
 				}
@@ -143,8 +143,7 @@ final class UpdateTransactionValidator {
 			}
 			if (!row.hasWork() || row.landed()) continue;
 			if (row.after() != null) {
-				if (!sources
-						.matches(storage.objectFile(row.expectedHash()), row.expectedSize(), row.expectedHash())) {
+				if (!sources.matches(storage.objectFile(row.expectedHash()), row.expectedSize(), row.expectedHash())) {
 					throw new IOException("Required CAS object is missing or corrupt: " + row.expectedHash());
 				}
 			} else if (row.root() != Root.PROJECTION && (!row.beforeKnown() || row.before() == null)) {

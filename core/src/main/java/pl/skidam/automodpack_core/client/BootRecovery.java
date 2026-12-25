@@ -14,7 +14,6 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InGameSession;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
-import pl.skidam.automodpack_core.update.PublicationSweep;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
@@ -111,7 +110,7 @@ public final class BootRecovery {
 		UpdateJournal.Cursor pending = journal.read();
 		if (pending == null) {
 			UpdateRecovery.clearDeferredGuard(storage);
-			PublicationSweep.sweepUnpinnedDirectories(storage);
+			storage.settleLegacyDirectories();
 			return;
 		}
 		UpdateTransaction transaction = pending.transaction();

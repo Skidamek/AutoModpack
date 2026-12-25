@@ -236,10 +236,10 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 		ModpackJsons.ModpackContentFields installed = UpdateTestFixtures.installed(storage);
 		UpdatePlan replacement = UpdatePlanner.plan(
 				new UpdatePlanner.Input(
-								installed, target.flatTarget(),
-								Map.of(
-										new UpdatePlan.FileKey(Root.GAME_DIR, preservedPath),
-										new UpdatePlan.FileState(stagedHash, stagedBytes.length, true))));
+						installed, target.flatTarget(),
+						Map.of(
+								new UpdatePlan.FileKey(Root.GAME_DIR, preservedPath),
+								new UpdatePlan.FileState(stagedHash, stagedBytes.length, true))));
 		assertEquals(
 				List.of(
 						PlanRows.preservation(

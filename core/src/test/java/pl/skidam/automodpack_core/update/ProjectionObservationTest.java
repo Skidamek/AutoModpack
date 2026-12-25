@@ -40,31 +40,14 @@ class ProjectionObservationTest {
 	}
 
 	@Test
-	void aSameSizeProjectionEditWithRestoredMtimeIsServedStale() throws Exception {
+	void aSameSizeProjectionEditWithRestoredMtimeIsRehashed() throws Exception {
 		ClientStorage storage = storage();
 		detach(storage);
-		Path file = storage.activePath("config/pack.toml");
-		Files.createDirectories(file.getParent());
-		Files.writeString(file, "one", StandardCharsets.UTF_8);
-		Files.setLastModifiedTime(file, ORIGINAL);
-		String originalHash = HashUtils.getHash(file);
-		InstanceTree.Key key = new InstanceTree.Key(Root.PROJECTION, "", LogicalPath.normalize("config/pack.toml"));
-		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			assertEquals(
-					originalHash,
-					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "config/pack.toml").sha1());
-			Files.writeString(file, "two", StandardCharsets.UTF_8);
-			Files.setLastModifiedTime(file, ORIGINAL);
-			String editedHash = HashUtils.getHash(file);
-			assertNotEquals(originalHash, editedHash);
-			assertEquals(
-					editedHash,
-					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "config/pack.toml").sha1());
-		}
+		assertSameSizeEditIsRehashed(storage, Root.PROJECTION, "config/pack.toml");
 	}
 
 	@Test
-	void thePreApplyCheckpointMissesThatEdit() throws Exception {
+	void thePreApplyCheckpointRecordsThatEdit() throws Exception {
 		ClientStorage storage = storage();
 		detach(storage);
 		Path file = storage.activePath("config/pack.toml");
@@ -88,44 +71,29 @@ class ProjectionObservationTest {
 		String hash = UpdateTestFixtures.store(storage, bytes);
 		var target = UpdateTestFixtures.target(storage, "mods/pack.jar", "mod", false, hash, bytes.length);
 		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
-		Path file = storage.activePath("config/pack.toml");
-		Files.createDirectories(file.getParent());
-		Files.writeString(file, "one", StandardCharsets.UTF_8);
-		Files.setLastModifiedTime(file, ORIGINAL);
-		String originalHash = HashUtils.getHash(file);
-		InstanceTree.Key key = new InstanceTree.Key(Root.PROJECTION, "", LogicalPath.normalize("config/pack.toml"));
-		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			assertEquals(
-					originalHash,
-					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "config/pack.toml").sha1());
-			Files.writeString(file, "two", StandardCharsets.UTF_8);
-			Files.setLastModifiedTime(file, ORIGINAL);
-			assertEquals(
-					HashUtils.getHash(file),
-					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "config/pack.toml").sha1());
-		}
+		assertSameSizeEditIsRehashed(storage, Root.PROJECTION, "config/pack.toml");
 	}
 
 	@Test
 	void aSameSizeGameFileEditWithRestoredMtimeIsRehashed() throws Exception {
 		ClientStorage storage = storage();
-		Path file = storage.gamePath("config/server.toml");
+		assertSameSizeEditIsRehashed(storage, Root.GAME_DIR, "config/server.toml");
+	}
+
+	private static void assertSameSizeEditIsRehashed(ClientStorage storage, Root root, String path) throws Exception {
+		Path file = storage.rootedPath(root, path);
 		Files.createDirectories(file.getParent());
 		Files.writeString(file, "one", StandardCharsets.UTF_8);
 		Files.setLastModifiedTime(file, ORIGINAL);
 		String originalHash = HashUtils.getHash(file);
-		InstanceTree.Key key = new InstanceTree.Key(Root.GAME_DIR, "", LogicalPath.normalize("config/server.toml"));
+		InstanceTree.Key key = new InstanceTree.Key(root, "", LogicalPath.normalize(path));
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			assertEquals(
-					originalHash,
-					InstanceTree.observe(storage, Set.of(key)).file(Root.GAME_DIR, "config/server.toml").sha1());
+			assertEquals(originalHash, InstanceTree.observe(storage, Set.of(key)).file(root, path).sha1());
 			Files.writeString(file, "two", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, ORIGINAL);
 			String editedHash = HashUtils.getHash(file);
 			assertNotEquals(originalHash, editedHash);
-			assertEquals(
-					editedHash,
-					InstanceTree.observe(storage, Set.of(key)).file(Root.GAME_DIR, "config/server.toml").sha1());
+			assertEquals(editedHash, InstanceTree.observe(storage, Set.of(key)).file(root, path).sha1());
 		}
 	}
 }

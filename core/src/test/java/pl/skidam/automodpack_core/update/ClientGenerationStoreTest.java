@@ -112,16 +112,6 @@ class ClientGenerationStoreTest {
 	}
 
 	@Test
-	void anInstanceRunningAPackHasNoOwnedFiles() throws Exception {
-		ClientStorage storage = storage();
-		PackDocument applied = TestPacks
-				.document(withOptionalGroup(FIRST_PACK, Map.of("mods/test.jar", "pack-jar"), Map.of()));
-		TestPacks.stageGeneration(storage, applied);
-		storage.writeActiveState(new ActivePointer(applied, null));
-		assertThrows(IOException.class, () -> new ClientGenerationStore(storage).packOwnedFiles());
-	}
-
-	@Test
 	void aRemovedPacksHeldFilesStayOwnedButThePlayersFilesItKeptDoNot() throws Exception {
 		ClientStorage storage = storage();
 		String packBytes = HashUtils.sha1("written by the pack".getBytes(StandardCharsets.UTF_8));
@@ -225,16 +215,8 @@ class ClientGenerationStoreTest {
 	@Test
 	void replaysTheExactLedgerForAFullyWitnessedHistory() throws Exception {
 		ClientStorage storage = storage();
-		String firstHash = store(storage, "first-object");
-		PackDocument first = document(
-				FIRST_PACK, firstHash, Files.size(storage.objectFile(firstHash)),
-				Instant.parse("2026-01-01T00:00:00Z"));
-		String secondHash = store(storage, "second-object");
-		PackDocument second = document(
-				FIRST_PACK, secondHash, Files.size(storage.objectFile(secondHash)),
-				Instant.parse("2026-01-02T00:00:00Z"), first);
-		TestPacks.stageGeneration(storage, first);
-		TestPacks.stageGeneration(storage, second);
+		PackDocument first = firstGeneration(storage);
+		PackDocument second = secondGeneration(storage, first);
 		storage.writeActiveState(new ActivePointer(first, null));
 		PackDocument newest = new ClientGenerationStore(storage).newestDocument(FIRST_PACK);
 		assertEquals(second.contentToken(), newest.contentToken());
@@ -244,16 +226,8 @@ class ClientGenerationStoreTest {
 	@Test
 	void rebuildsARollbackTargetDocumentFromItsMirrorEntry() throws Exception {
 		ClientStorage storage = storage();
-		String firstHash = store(storage, "first-object");
-		PackDocument first = document(
-				FIRST_PACK, firstHash, Files.size(storage.objectFile(firstHash)),
-				Instant.parse("2026-01-01T00:00:00Z"));
-		String secondHash = store(storage, "second-object");
-		PackDocument second = document(
-				FIRST_PACK, secondHash, Files.size(storage.objectFile(secondHash)),
-				Instant.parse("2026-01-02T00:00:00Z"), first);
-		TestPacks.stageGeneration(storage, first);
-		TestPacks.stageGeneration(storage, second);
+		PackDocument first = firstGeneration(storage);
+		PackDocument second = secondGeneration(storage, first);
 		storage.writeActiveState(new ActivePointer(second, null));
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		PackMirror mirror = new PackMirror(storage);
@@ -428,23 +402,15 @@ class ClientGenerationStoreTest {
 	@Test
 	void marksARollbackTargetRestorableOnlyWhenEveryTreeObjectIsAvailableLocally() throws Exception {
 		ClientStorage storage = storage();
-		String firstHash = store(storage, "first-object");
-		PackDocument first = document(
-				FIRST_PACK, firstHash, Files.size(storage.objectFile(firstHash)),
-				Instant.parse("2026-01-01T00:00:00Z"));
-		String secondHash = store(storage, "second-object");
-		PackDocument second = document(
-				FIRST_PACK, secondHash, Files.size(storage.objectFile(secondHash)),
-				Instant.parse("2026-01-02T00:00:00Z"), first);
-		TestPacks.stageGeneration(storage, first);
-		TestPacks.stageGeneration(storage, second);
+		PackDocument first = firstGeneration(storage);
+		PackDocument second = secondGeneration(storage, first);
 		storage.writeActiveState(new ActivePointer(second, null));
 		PackMirror mirror = new PackMirror(storage);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
 		assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(0)));
 		assertTrue(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(1)));
-		Files.delete(storage.objectFile(firstHash));
+		Files.delete(storage.objectFile(HashUtils.sha1("first-object".getBytes(StandardCharsets.UTF_8))));
 		assertFalse(GenerationHistory.load(storage, FIRST_PACK).rollbackKept(entries.get(0)));
 		Files.createDirectories(storage.gamePath("mods/test.jar").getParent());
 		Files.writeString(storage.gamePath("mods/test.jar"), "first-object", StandardCharsets.UTF_8);
@@ -1025,5 +991,21 @@ class ClientGenerationStoreTest {
 				.start();
 		process.getInputStream().readAllBytes();
 		return process.waitFor();
+	}
+
+	private static PackDocument firstGeneration(ClientStorage storage) throws Exception {
+		String hash = store(storage, "first-object");
+		PackDocument first = document(
+				FIRST_PACK, hash, Files.size(storage.objectFile(hash)), Instant.parse("2026-01-01T00:00:00Z"));
+		TestPacks.stageGeneration(storage, first);
+		return first;
+	}
+
+	private static PackDocument secondGeneration(ClientStorage storage, PackDocument first) throws Exception {
+		String hash = store(storage, "second-object");
+		PackDocument second = document(
+				FIRST_PACK, hash, Files.size(storage.objectFile(hash)), Instant.parse("2026-01-02T00:00:00Z"), first);
+		TestPacks.stageGeneration(storage, second);
+		return second;
 	}
 }

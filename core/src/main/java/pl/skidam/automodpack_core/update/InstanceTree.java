@@ -64,16 +64,9 @@ public final class InstanceTree {
 	 */
 	public record TrackedFile(Root root, String overlayPackId, String path, String sha1, long size) {
 		public TrackedFile {
-			Objects.requireNonNull(root, "root");
-			overlayPackId = overlayPackId == null || overlayPackId.isBlank() ? ""
-					: ModpackId.requireValid(overlayPackId);
-			if (root == Root.OVERLAY && overlayPackId.isEmpty()) {
-				throw new IllegalArgumentException("Overlay files need a pack id: " + path);
-			}
-			if (root != Root.OVERLAY && !overlayPackId.isEmpty()) {
-				throw new IllegalArgumentException("Only overlay files carry a pack id: " + path);
-			}
-			path = LogicalPath.requireCanonical(path);
+			Key key = new Key(root, overlayPackId, path);
+			overlayPackId = key.overlayPackId();
+			path = key.path();
 			if (!isCanonicalSha1(sha1)) throw new IllegalArgumentException("Invalid tree file hash for " + path);
 			if (size < 0) throw new IllegalArgumentException("Negative tree file size for " + path);
 		}

@@ -7,9 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,13 +22,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -161,7 +155,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 			ServerGeneration next = generation(storage, current, action, action == 1 ? action : 1);
 			UpdatePlan plan = stackedPlan(storage, current, next);
 			UpdateCommit.Outcome outcome = inGame
-					.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null));
+					.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target()), null));
 			assertInstanceOf(UpdateCommit.Deferred.class, outcome, String.valueOf(outcome));
 			assertArrayEquals(bytes(MANAGED, 0), Files.readAllBytes(storage.gamePath(MANAGED)));
 			assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)));
@@ -176,7 +170,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 							.map(FileEdit::relativePath)
 							.toList());
 			assertTrue(owed.started());
-			assertEquals(next.target.packTarget().contentToken(), storage.readActiveState().contentToken);
+			assertEquals(next.target().packTarget().contentToken(), storage.readActiveState().contentToken);
 			if (action == 1) {
 				assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
 				write(storage.gamePath(EDITABLE), edit);
@@ -188,7 +182,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertArrayEquals(bytes(MANAGED, actions), Files.readAllBytes(storage.gamePath(MANAGED)));
 		assertArrayEquals(edit, Files.readAllBytes(storage.gamePath(EDITABLE)));
 		assertArrayEquals(bytes(MOD, actions), Files.readAllBytes(storage.activePath(MOD)));
-		assertEquals(current.target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(current.target().packTarget().contentToken(), storage.readActiveState().contentToken);
 		assertFalse(Files.exists(storage.legacyIncomingDirectory()));
 		assertFalse(Files.exists(storage.legacyBackupDirectory()));
 		assertInstanceOf(UpdateCommit.Idle.class, commits(storage).run(new UpdateCommit.Recover()));
@@ -204,7 +198,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdateCommit inGame = HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(held)));
 		assertInstanceOf(
 				UpdateCommit.Deferred.class,
-				inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null)));
+				inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target()), null)));
 		byte[] rewrite = bytes("rewritten while held");
 		write(storage.gamePath(held), rewrite);
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
@@ -232,7 +226,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 				.gameRunning(true);
 		assertInstanceOf(
 				UpdateCommit.Deferred.class,
-				inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null)));
+				inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target()), null)));
 		assertTrue(storage.sessionWrites().started());
 
 		byte[] shutdownWrite = bytes("a1 saved on exit");
@@ -245,14 +239,14 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
 		byte[] launchedBase = bytes(EDITABLE, 0);
 		var overlay = OverlayRows.row(
-				storage, installed.target.manifest().modpackId(), EDITABLE, HashUtils.sha1(launchedBase),
+				storage, installed.target().manifest().modpackId(), EDITABLE, HashUtils.sha1(launchedBase),
 				launchedBase.length);
 		assertNotNull(overlay, "the game's exit write is kept against the launched version");
 		assertEquals(HashUtils.sha1(shutdownWrite), overlay.state().sha1());
 		byte[] targetBase = bytes(EDITABLE, 1);
 		assertNull(
 				OverlayRows.row(
-						storage, installed.target.manifest().modpackId(), EDITABLE, HashUtils.sha1(targetBase),
+						storage, installed.target().manifest().modpackId(), EDITABLE, HashUtils.sha1(targetBase),
 						targetBase.length));
 		assertFalse(storage.sessionWrites().started());
 	}
@@ -276,7 +270,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		}).gameRunning(true);
 		assertThrows(
 				GameStopped.class,
-				() -> quitAtCommitted.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null)));
+				() -> quitAtCommitted.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target()), null)));
 		assertEquals(UpdateTransaction.Phase.LANDING, new UpdateJournal(storage).read().phase());
 		assertFalse(storage.sessionWrites().isEmpty());
 
@@ -287,7 +281,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdatePlan newerPlan = stackedPlan(storage, next, newer);
 		assertInstanceOf(
 				UpdateCommit.Applied.class, commits(storage).gameRunning(false)
-						.run(new UpdateCommit.Fresh(() -> built(storage, newerPlan, newer.target), null)));
+						.run(new UpdateCommit.Fresh(() -> built(storage, newerPlan, newer.target()), null)));
 		assertArrayEquals(bytes(EDITABLE, 2), Files.readAllBytes(storage.gamePath(EDITABLE)));
 
 		InGameSession.settle(storage);
@@ -311,7 +305,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 				UpdateCommit.Deferred.class,
 				HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
 						.gameRunning(true)
-						.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
+						.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target()), null)));
 		assertArrayEquals(bytes(EDITABLE, 1), Files.readAllBytes(storage.gamePath(EDITABLE)));
 		ServerGeneration second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
@@ -323,7 +317,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 								path -> path.equals(storage.gamePath(MANAGED))
 										|| path.equals(storage.gamePath(EDITABLE)))
 						.gameRunning(true)
-						.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null)));
+						.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target()), null)));
 
 		InGameSession.settle(storage);
 		assertInstanceOf(
@@ -347,22 +341,14 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	void anActionReplacingAJournalWithAnOwedLivePathConvergesOntoItsOwnTarget() throws Exception {
 		ClientStorage storage = storage();
 		ServerGeneration installed = install(storage, 0);
-		ServerGeneration first = generation(storage, installed, 1, 1);
-		UpdatePlan firstPlan = stackedPlan(storage, installed, first);
-		assertInstanceOf(
-				UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
-						.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
-		ServerGeneration second = generation(storage, first, 2, 2);
-		UpdatePlan secondPlan = stackedPlan(storage, first, second);
-		assertInstanceOf(
-				UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
-						.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null)));
+		ServerGeneration first = deferredGeneration(storage, installed, 1);
+		ServerGeneration second = deferredGeneration(storage, first, 2);
 		assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)));
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(bytes(MOD, 2), Files.readAllBytes(storage.activePath(MOD)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.activePath(MANAGED)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.gamePath(MANAGED)));
-		assertEquals(second.target.packTarget().contentToken(), storage.readActiveState().contentToken);
+		assertEquals(second.target().packTarget().contentToken(), storage.readActiveState().contentToken);
 		assertNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 	}
 
@@ -370,11 +356,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	void aFreshCommitThatDoesNotNameThePendingTransactionLeavesItsJournalAlone() throws Exception {
 		ClientStorage storage = storage();
 		ServerGeneration installed = install(storage, 0);
-		ServerGeneration first = generation(storage, installed, 1, 1);
-		UpdatePlan firstPlan = stackedPlan(storage, installed, first);
-		assertInstanceOf(
-				UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
-						.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
+		ServerGeneration first = deferredGeneration(storage, installed, 1);
 		byte[] journalBefore = Files.readAllBytes(storage.transactionFile());
 		ServerGeneration second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
@@ -382,8 +364,8 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 				UpdateCommit.ReplanRequired.class,
 				commit(
 						storage,
-						UpdateTestFixtures.createTransaction(storage, secondPlan, second.target).supersedes(null),
-						second.target));
+						UpdateTestFixtures.createTransaction(storage, secondPlan, second.target()).supersedes(null),
+						second.target()));
 		assertArrayEquals(journalBefore, Files.readAllBytes(storage.transactionFile()));
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover()));
 		assertArrayEquals(bytes(MANAGED, 1), Files.readAllBytes(storage.gamePath(MANAGED)));
@@ -396,7 +378,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		ServerGeneration next = generation(storage, installed, 1, 1);
 		UpdatePlan plan = stackedPlan(storage, installed, next);
 		HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
-				.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null));
+				.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target()), null));
 		Set<String> written = keys(JsonParser.parseString(documentLine(storage.transactionFile())), "");
 		Set<String> released = new TreeSet<>();
 		for (String release : List.of(
@@ -438,11 +420,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	private Generation twoGenerations() throws Exception {
 		ClientStorage storage = storage();
 		String old = UpdateTestFixtures.store(storage, OLD_JAR);
-		SelectedModpackTarget oldTarget = UpdateTestFixtures
-				.target(storage, "mods/old.jar", "mod", false, old, OLD_JAR.length);
-		assertInstanceOf(
-				UpdateCommit.Applied.class,
-				commit(storage, projectionPlan(oldTarget, "mods/old.jar", OLD_JAR), oldTarget));
+		SelectedModpackTarget oldTarget = installMod(storage, "mods/old.jar", OLD_JAR);
 		String lf = UpdateTestFixtures.store(storage, LF);
 		var manifest = GroupManifestValidator
 				.validate(UpdateTestFixtures.fields(CONFIG, "config", true, lf, LF.length));
@@ -499,8 +477,6 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		Files.write(path, bytes);
 	}
 
-	private record ServerGeneration(SelectedModpackTarget target, Map<String, byte[]> files) {}
-
 	private static byte[] bytes(String path, int version) {
 		return (path + " v" + version).getBytes(StandardCharsets.UTF_8);
 	}
@@ -510,7 +486,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdatePlan plan = stackedPlan(storage, null, installed);
 		assertInstanceOf(
 				UpdateCommit.Applied.class,
-				commits(storage).run(new UpdateCommit.Fresh(() -> built(storage, plan, installed.target), null)));
+				commits(storage).run(new UpdateCommit.Fresh(() -> built(storage, plan, installed.target()), null)));
 		return installed;
 	}
 
@@ -523,61 +499,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		files.put(MOD, bytes(MOD, version));
 		files.put(MANAGED, bytes(MANAGED, version));
 		files.put(EDITABLE, bytes(EDITABLE, editableVersion));
-		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
-		fields.modpackId = PACK;
-		fields.modpackName = "Test";
-		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
-		group.selection = GroupSelectionMode.REQUIRED;
-		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
-		for (var entry : files.entrySet()) {
-			String hash = UpdateTestFixtures.store(storage, entry.getValue());
-			groupFiles.put(
-					entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
-							String.valueOf(entry.getValue().length), entry.getKey().equals(EDITABLE), hash, "0"));
-		}
-		group.files = groupFiles;
-		fields.groups = Map.of("main", group);
-		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		SelectionIntent main = SelectionIntent.ofEnabled(Set.of("main"));
-		PackDocument document = parent == null ? TestPacks.document(manifest)
-				: PackDocument.create(
-						manifest, TestPacks.policySha1(manifest),
-						Instant.parse("2026-01-01T00:00:00Z").plusSeconds(version),
-						parent.target.document().ownershipLedger());
-		TestPacks.stageGeneration(storage, document);
-		return new ServerGeneration(
-				SelectedModpackTarget.prepare(document, parent == null ? null : main, main, ClientPlatform.LINUX),
-				files);
-	}
-
-	private static UpdatePlan stackedPlan(ClientStorage storage, ServerGeneration previous, ServerGeneration next)
-			throws Exception {
-		List<FileEdit> operations = new ArrayList<>();
-		List<FileEdit> finalState = new ArrayList<>();
-		for (var entry : next.files.entrySet()) {
-			String path = entry.getKey();
-			String hash = HashUtils.sha1(entry.getValue());
-			long size = entry.getValue().length;
-			finalState.add(PlanRows.projected(Root.PROJECTION, path, true, hash, size));
-			if (previous == null || !Arrays.equals(previous.files.get(path), entry.getValue())) {
-				operations
-						.add(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
-			}
-			if (path.startsWith("mods/")) continue;
-			finalState.add(PlanRows.projected(Root.GAME_DIR, path, true, hash, size));
-			Path live = storage.gamePath(path);
-			byte[] observed = Files.exists(live) ? Files.readAllBytes(live) : null;
-			boolean shipped = previous != null && Arrays.equals(previous.files.get(path), entry.getValue());
-			if (shipped || Arrays.equals(observed, entry.getValue())) continue;
-			operations.add(
-					PlanRows.operation(
-							Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, size,
-							observed == null ? null : HashUtils.sha1(observed)));
-		}
-		operations.sort(FileEdit.ORDER);
-		finalState.sort(
-				Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath));
-		return UpdateTestFixtures.plan(next.target, operations, finalState);
+		return generation(storage, parent, files, version);
 	}
 
 	private static UpdateCommit.Built built(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target)
@@ -586,4 +508,15 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	}
 
 	private static final class GameStopped extends Error {}
+
+	/** Applies generation {@code number} while the game holds the managed file, so the update stays owed. */
+	private static ServerGeneration deferredGeneration(ClientStorage storage, ServerGeneration parent, int number)
+			throws Exception {
+		ServerGeneration next = generation(storage, parent, number, number);
+		UpdatePlan plan = stackedPlan(storage, parent, next);
+		assertInstanceOf(
+				UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
+						.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target()), null)));
+		return next;
+	}
 }

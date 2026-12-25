@@ -24,9 +24,9 @@ import java.util.stream.IntStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -53,15 +53,14 @@ import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Stacked in-game actions on a running game that holds pack files. */
+@ExtendWith(FabricEnvironment.class)
 class StackedInGameUpdateTest {
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
 
 	@BeforeAll
 	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
 		// These are in-game actions on a game that has been running, so preload is older than the launcher's 5.5 s
 		// save-debounce window; otherwise the first launcher switch would wait it out for a launcher that is not there.
 		Environment installed = Environment.current();
@@ -71,11 +70,6 @@ class StackedInGameUpdateTest {
 						installed.loaderVersion(), installed.modVersion(), installed.development(),
 						installed.thisModJar(), installed.runsBeforeModsDiscovery(),
 						System.currentTimeMillis() - 6_000));
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
 	}
 
 	private static final String PACK = "abc1234";
@@ -458,8 +452,8 @@ class StackedInGameUpdateTest {
 
 		UpdateCommit.Outcome remove() throws Exception {
 			ApplyPlan.PreparedPlan prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric");
-			UpdateTransaction transaction = UpdateTransaction.createLeave(UpdateTransaction.Purpose.MODPACK_REMOVAL, 
-					prepared.plan(),  prepared.expectedPriorIntent(),
+			UpdateTransaction transaction = UpdateTransaction.createLeave(
+					UpdateTransaction.Purpose.MODPACK_REMOVAL, prepared.plan(), prepared.expectedPriorIntent(),
 					storage().overlayDigest(PACK), prepared.plannedAgainst());
 			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 		}

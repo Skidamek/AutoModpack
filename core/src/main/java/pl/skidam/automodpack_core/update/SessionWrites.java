@@ -52,19 +52,12 @@ public record SessionWrites(
 		public Entry {
 			path = LogicalPath.requireCanonical(path);
 			pack = pack == null || pack.isEmpty() ? "" : ModpackId.requireValid(pack);
-			baseSha1 = baseSha1 == null || baseSha1.isEmpty() ? "" : HashUtils.normalizeSha1(baseSha1);
+			baseSha1 = ClientOverlaySnapshot.base(baseSha1);
 			if (baseSha1.isEmpty() ? baseSize != -1 : baseSize < 0 || pack.isEmpty()) {
 				throw new IllegalArgumentException("Session write base is invalid: " + path);
 			}
 			Objects.requireNonNull(written, "written");
-			if (written.regularFile()) {
-				if (!HashUtils.isSha1(written.sha1()) || written.size() < 0) {
-					throw new IllegalArgumentException("Session write content is invalid: " + path);
-				}
-				written = new FileState(HashUtils.normalizeSha1(written.sha1()), written.size(), true);
-			} else {
-				written = ClientOverlaySnapshot.REMOVED;
-			}
+			written = ClientOverlaySnapshot.content(written, "Session write", path);
 		}
 
 		/** Whether the launched game shipped an editable version here, so its writes are an edit worth keeping. */

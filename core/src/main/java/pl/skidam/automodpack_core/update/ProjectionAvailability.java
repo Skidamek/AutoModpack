@@ -170,7 +170,6 @@ public final class ProjectionAvailability {
 	}
 
 	private static boolean loadableNow(Path gameDirectory) {
-		if (of(gameDirectory).versionGated) return false;
 		if (UpdateCommit.transactionPending(gameDirectory)) return false;
 		try {
 			ClientStorageJsons.ClientGenerationStateFields state = ClientStateFiles

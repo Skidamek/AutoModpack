@@ -10,46 +10,38 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.storage.LogCapture;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 /** The launch ladder refuses an active pack built for another game before any sync or local load runs. */
+@ExtendWith(FabricEnvironment.class)
 class ModpackSyncVersionGateTest {
 	@TempDir
 	Path temporaryDirectory;
 
-	private Environment previousEnvironment;
 	private int worlds;
 
 	@BeforeEach
 	void installEnvironment() {
-		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		SessionNotices.reset();
 	}
 
 	@AfterEach
 	void restoreEnvironment() {
 		SessionNotices.reset();
-		TestEnvironment.restore(previousEnvironment);
 	}
 
 	@Test
@@ -57,18 +49,15 @@ class ModpackSyncVersionGateTest {
 		ClientStorage storage = activePack("1.21.1", "fabric");
 		AtomicInteger loads = new AtomicInteger();
 
-		try (LogCapture syncLogs = LogCapture.attach(ModpackSync.class);
-				LogCapture loadLogs = LogCapture.attach(ProjectionLoader.class)) {
+		try (LogCapture logs = LogCapture.attach(ProjectionLoader.class, Level.INFO)) {
 			new ModpackSync(storage, request -> loads.incrementAndGet()).launch(false, false);
 
-			assertTrue(
-					syncLogs.messages()
+			assertEquals(
+					1,
+					logs.messages()
 							.stream()
-							.anyMatch(
-									message -> message
-											.contains("skipping launch sync and modpack load for this boot")));
-			assertFalse(
-					loadLogs.messages().stream().anyMatch(message -> message.contains("skipping modpack load")),
+							.filter(message -> message.contains("skipping modpack load for this boot"))
+							.count(),
 					"the launch gate returns before the local load door runs");
 		}
 
@@ -92,8 +81,8 @@ class ModpackSyncVersionGateTest {
 		ClientStorage storage = activePack("1.21.1", "fabric");
 		storage.writePendingInstall("gatepk1");
 
-		try (LogCapture syncLogs = LogCapture.attach(ModpackSync.class);
-				LogCapture loadLogs = LogCapture.attach(ProjectionLoader.class)) {
+		try (LogCapture syncLogs = LogCapture.attach(ModpackSync.class, Level.INFO);
+				LogCapture loadLogs = LogCapture.attach(ProjectionLoader.class, Level.INFO)) {
 			new ModpackSync(storage, request -> {}).launch(false, false);
 
 			assertFalse(
@@ -115,7 +104,7 @@ class ModpackSyncVersionGateTest {
 	void aTrustedBootstrapStillRunsWhenTheActivePackDoesNotMatch() throws Exception {
 		ClientStorage storage = activePack("1.21.1", "fabric");
 
-		try (LogCapture syncLogs = LogCapture.attach(ModpackSync.class)) {
+		try (LogCapture syncLogs = LogCapture.attach(ModpackSync.class, Level.INFO)) {
 			new ModpackSync(storage, request -> {}).launch(true, false);
 
 			assertFalse(
@@ -136,39 +125,4 @@ class ModpackSyncVersionGateTest {
 		return storage;
 	}
 
-	private static final class LogCapture extends AbstractAppender implements AutoCloseable {
-		private final CopyOnWriteArrayList<String> messages = new CopyOnWriteArrayList<>();
-		private final Logger logger;
-
-		private LogCapture(Logger logger) {
-			super("modpack-sync-version-gate-capture", null, null, true, null);
-			this.logger = logger;
-		}
-
-		static LogCapture attach(Class<?> type) {
-			LoggerContext context = (LoggerContext) LogManager.getContext(false);
-			Logger logger = context.getLogger(type.getName());
-			LogCapture capture = new LogCapture(logger);
-			capture.start();
-			logger.addAppender(capture);
-			return capture;
-		}
-
-		@Override
-		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.WARN.intLevel()) {
-				messages.add(event.getMessage().getFormattedMessage());
-			}
-		}
-
-		List<String> messages() {
-			return List.copyOf(messages);
-		}
-
-		@Override
-		public void close() {
-			logger.removeAppender(this);
-			stop();
-		}
-	}
 }

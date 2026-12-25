@@ -5,15 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.update.ClientStoreFixtures.store;
 
-import java.io.File;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
@@ -41,7 +36,7 @@ class TimelineSnapshotOwnershipTest {
 		String orphan = store(a, "orphan-object");
 		Path childLog = temporaryDirectory.resolve("snapshot-child.log");
 		Process child = new ProcessBuilder(
-				javaCommand(), "-Xmx128m", "-cp", testClasspath(), TimelineSnapshotChild.class.getName(),
+				ChildJvm.command(), "-Xmx128m", "-cp", ChildJvm.classpath(), TimelineSnapshotChild.class.getName(),
 				gameB.toString(), sharedData.toString()).redirectErrorStream(true)
 				.redirectOutput(childLog.toFile())
 				.start();
@@ -78,31 +73,5 @@ class TimelineSnapshotOwnershipTest {
 		} catch (Exception e) {
 			return e.toString();
 		}
-	}
-
-	private static String javaCommand() {
-		boolean windows = System.getProperty("os.name").startsWith("Windows");
-		return Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString();
-	}
-
-	private static String testClasspath() {
-		LinkedHashSet<String> entries = new LinkedHashSet<>();
-		String systemPath = System.getProperty("java.class.path");
-		if (systemPath != null) Collections.addAll(entries, systemPath.split(File.pathSeparator));
-		ClassLoader loader = TimelineSnapshotOwnershipTest.class.getClassLoader();
-		while (loader != null) {
-			if (loader instanceof URLClassLoader urls) {
-				for (URL url : urls.getURLs()) {
-					if (!"file".equals(url.getProtocol())) continue;
-					try {
-						entries.add(Path.of(url.toURI()).toString());
-					} catch (Exception ignored) {
-						// Not a local classpath entry: the child only needs the file URLs.
-					}
-				}
-			}
-			loader = loader.getParent();
-		}
-		return String.join(File.pathSeparator, entries);
 	}
 }

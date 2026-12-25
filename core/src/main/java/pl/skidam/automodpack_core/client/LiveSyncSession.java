@@ -45,14 +45,6 @@ public final class LiveSyncSession {
 	}
 
 	@FunctionalInterface
-	interface Fetcher {
-		CompletableFuture<ModpackSync.Fetched> fetch(
-				ConnectionJsons.ConnectionInfo connectionInfo,
-				Secrets.Secret secret,
-				String validatorId);
-	}
-
-	@FunctionalInterface
 	interface LiveApplier {
 		PackSession.InPlay tryApply(
 				SelectedModpackTarget target,
@@ -62,18 +54,17 @@ public final class LiveSyncSession {
 
 	private final ClientStorage storage;
 	private final ModpackLoaderService loader;
-	private final Fetcher fetcher;
+	private final JoinSession.Fetcher fetcher;
 	private final LiveApplier applier;
 
 	public LiveSyncSession(ClientStorage storage, ModpackLoaderService loader) {
-		this(storage, loader,
-				(connectionInfo, secret, validatorId) -> new ModpackSync(storage, loader)
-						.fetchLive(connectionInfo, secret, validatorId),
+		this(storage, loader, new ModpackSync(storage, loader)::fetchLive,
 				(target, connection, transport) -> new ModpackUpdater(
 						storage, loader, target, PackSession.Source.live(connection, transport)).applyInPlay());
 	}
 
-	LiveSyncSession(ClientStorage storage, ModpackLoaderService loader, Fetcher fetcher, LiveApplier applier) {
+	LiveSyncSession(ClientStorage storage, ModpackLoaderService loader, JoinSession.Fetcher fetcher,
+			LiveApplier applier) {
 		this.storage = storage;
 		this.loader = loader;
 		this.fetcher = fetcher;
@@ -116,21 +107,20 @@ public final class LiveSyncSession {
 				SelectedModpackTarget target = sync.resolve(fetched, null);
 				ModpackContentFields flat = target.flatTarget();
 				String modpackId = flat.modpackId;
-				String displayName = displayName(target);
+				String displayName = ModpackSync.displayName(target);
 				String token = target.document().contentToken();
 
 				if (storage.isDetached(modpackId)) {
 					fetched.close();
 					return Outcome.of(Result.DETACHED, displayName, token);
 				}
-				ConnectionJsons.ConnectionInfo stored = storedConnection(modpackId);
+				ConnectionJsons.ConnectionInfo stored = ConnectionStore.connectionOrNull(storage, modpackId);
 				if (OriginApproval.needed(stored, fetched.connection().origin)) {
 					fetched.close();
 					return Outcome.of(Result.UPDATE_AVAILABLE, displayName, token);
 				}
 				try {
-					ConnectionStore.saveConnection(storage, modpackId, fetched.connection());
-					ConnectionStore.saveClientSecret(storage, modpackId, fetched.connection().origin, fetched.secret());
+					ConnectionStore.saveRoute(storage, modpackId, fetched.connection(), fetched.secret());
 				} catch (Exception e) {
 					LOGGER.warn("Live sync could not refresh stored connection state for {}", modpackId, e);
 				}
@@ -160,19 +150,5 @@ public final class LiveSyncSession {
 				return Outcome.of(Result.UPDATE_AVAILABLE, null, advertisedToken);
 			}
 		}, PackSession.executor());
-	}
-
-	private ConnectionJsons.ConnectionInfo storedConnection(String modpackId) {
-		try {
-			return ConnectionStore.getConnection(storage, modpackId);
-		} catch (IOException | RuntimeException e) {
-			LOGGER.warn("Cannot read stored connection for {}", modpackId, e);
-			return null;
-		}
-	}
-
-	private static String displayName(SelectedModpackTarget target) {
-		String name = target.manifest().modpackName();
-		return name == null || name.isBlank() ? target.flatTarget().modpackId : name;
 	}
 }

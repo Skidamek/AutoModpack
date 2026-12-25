@@ -14,6 +14,7 @@ import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.signing.HybridPublicKey;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ClientStorageMutation;
 
 /**
  * The game directory's pins keyed by the original Minecraft server identity: the exact certificate pin in
@@ -129,12 +130,9 @@ public final class OriginTrustStore {
 
 	public static synchronized ConnectionJsons.CertificateTrustEntry get(InetSocketAddress origin) {
 		if (origin == null) return null;
-		try {
-			return get(storage(), origin);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException(
-					"Failed to load certificate trust for " + AddressHelpers.formatAddress(origin), e);
-		}
+		return wrapped(
+				"Failed to load certificate trust for " + AddressHelpers.formatAddress(origin),
+				() -> get(storage(), origin));
 	}
 
 	public static synchronized boolean matches(InetSocketAddress origin, String fingerprint) {
@@ -145,12 +143,9 @@ public final class OriginTrustStore {
 	/** The origin's pinned Server fingerprint, or null. */
 	public static synchronized String getSigningFingerprint(InetSocketAddress origin) {
 		if (origin == null) return null;
-		try {
-			return signingFingerprint(storage(), origin);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException(
-					"Failed to load the signing pin for " + AddressHelpers.formatAddress(origin), e);
-		}
+		return wrapped(
+				"Failed to load the signing pin for " + AddressHelpers.formatAddress(origin),
+				() -> signingFingerprint(storage(), origin));
 	}
 
 	/** Replaces both pins of the origin with the values carried by an address pin or import; a null value clears that pin. */
@@ -159,30 +154,27 @@ public final class OriginTrustStore {
 			String certificateFingerprint,
 			String signingFingerprint,
 			ConnectionJsons.Reason reason) {
-		try {
+		wrapped("Failed to save server trust pins", () -> {
 			replace(storage(), origin, certificateFingerprint, signingFingerprint, reason);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to save server trust pins", e);
-		}
+			return null;
+		});
 	}
 
 	/** The player's Verify or Skip: the certificate pin, plus the Server fingerprint when the step offered one. */
 	public static synchronized void saveVerified(InetSocketAddress origin, ManualVerify verified) {
-		try {
+		wrapped("Failed to save certificate trust", () -> {
 			saveVerified(storage(), origin, verified);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to save certificate trust", e);
-		}
+			return null;
+		});
 	}
 
 	/** Forgets both pins of the origin: the certificate pin and the Server fingerprint. */
 	public static synchronized void remove(InetSocketAddress origin) {
 		if (origin == null) return;
-		try {
+		wrapped("Failed to remove certificate trust", () -> {
 			remove(storage(), origin);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to remove certificate trust", e);
-		}
+			return null;
+		});
 	}
 
 	private static Durable.Unique<ConnectionJsons.KnownHostsFields> hosts(ClientStorage storage) {
@@ -207,6 +199,14 @@ public final class OriginTrustStore {
 	private static ConnectionJsons.KnownSignersFields normalizedSigners(ConnectionJsons.KnownSignersFields fields) {
 		if (fields.hosts == null) fields.hosts = new HashMap<>();
 		return fields;
+	}
+
+	private static <T> T wrapped(String failure, ClientStorageMutation.Operation<T> operation) {
+		try {
+			return operation.run();
+		} catch (IOException e) {
+			throw new ConfigTools.ConfigException(failure, e);
+		}
 	}
 
 	private static ClientStorage storage() {

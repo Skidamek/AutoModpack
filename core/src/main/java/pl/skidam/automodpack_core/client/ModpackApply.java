@@ -205,9 +205,9 @@ public final class ModpackApply implements AutoCloseable {
 	/** The running background download and the flag that tells it not to start fetching. */
 	private record Prefetch(Thread worker, AtomicBoolean stopped) {}
 
-	private ModpackApply(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo,
-			ClientStorage storage, PackTransport transport, String storedModpackId, boolean storedMayAskUser,
-			ModpackLoaderService modpackLoader) {
+	ModpackApply(SelectedModpackTarget selectedTarget, ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, String storedModpackId,
+			boolean storedMayAskUser, ModpackLoaderService modpackLoader) {
 		this.selectedTarget = selectedTarget;
 		this.connectionInfo = connectionInfo;
 		this.fromServer = connectionInfo != null;
@@ -235,25 +235,9 @@ public final class ModpackApply implements AutoCloseable {
 				});
 	}
 
-	static ModpackApply open(
-			SelectedModpackTarget target,
-			ClientStorage storage,
-			ConnectionJsons.ConnectionInfo connectionInfo,
-			PackTransport transport,
-			String storedModpackId,
-			boolean storedMayAskUser,
-			ModpackLoaderService modpackLoader) {
-		return new ModpackApply(
-				target, connectionInfo, storage, transport, storedModpackId, storedMayAskUser, modpackLoader);
-	}
-
-	private SelectedModpackTarget requireTarget() {
+	SelectedModpackTarget target() {
 		if (selectedTarget == null) throw new IllegalStateException("Selected modpack target is unavailable");
 		return selectedTarget;
-	}
-
-	SelectedModpackTarget target() {
-		return requireTarget();
 	}
 
 	SelectedModpackTarget targetOrNull() {
@@ -276,7 +260,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	void reselectTarget(SelectionIntent intent) {
-		SelectedModpackTarget current = requireTarget();
+		SelectedModpackTarget current = target();
 		selectedTarget = SelectedModpackTarget.prepare(
 				current.document(), current.expectedPriorIntent(), Objects.requireNonNull(intent, "intent"),
 				ClientPlatform.effective(intent));
@@ -340,8 +324,7 @@ public final class ModpackApply implements AutoCloseable {
 					? InstallKind.INSTALLED
 					: InstallKind.FIRST_INSTALL;
 		}
-		return new Prepared(
-				observed, prepareObjects, acquire, mode, mirrorHeadFallback, kind, localMods, modpackName);
+		return new Prepared(observed, prepareObjects, acquire, mode, mirrorHeadFallback, kind, localMods, modpackName);
 	}
 
 	private Prepared track(Prepared next) {
@@ -360,7 +343,7 @@ public final class ModpackApply implements AutoCloseable {
 			boolean playerFacing,
 			boolean prepareObjects,
 			boolean acquire) throws Exception {
-		SelectedModpackTarget target = requireTarget();
+		SelectedModpackTarget target = target();
 		return track(
 				prepare(
 						target, localMods, playerFacing, prepareObjects, acquire, UpdatePreview.Mode.UPDATE, false,
@@ -447,7 +430,7 @@ public final class ModpackApply implements AutoCloseable {
 	 * separately: a platform-only rechoice changes the projection and must switch.
 	 */
 	Optional<Prepared> planSwitch() throws Exception {
-		SelectedModpackTarget target = requireTarget();
+		SelectedModpackTarget target = target();
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		startSourceFetch();
 		return Optional.of(planInstalled(target, UpdatePreview.Mode.UPDATE, true));
@@ -456,7 +439,7 @@ public final class ModpackApply implements AutoCloseable {
 	/** Plans the way back to a pack that was active before; its files are on this computer, so nothing is asked or shown. */
 	Prepared planReturn(boolean wasDetached) throws Exception {
 		if (wasDetached) detached = true;
-		return planInstalled(requireTarget(), UpdatePreview.Mode.UPDATE, false);
+		return planInstalled(target(), UpdatePreview.Mode.UPDATE, false);
 	}
 
 	/** Plans a move to a version of an installed pack, with every object it needs at hand. */
@@ -473,7 +456,7 @@ public final class ModpackApply implements AutoCloseable {
 	 * only head objects, so a generation whose bytes the client no longer holds fails loudly instead of syncing.
 	 */
 	Optional<Prepared> planRollback() throws Exception {
-		SelectedModpackTarget target = requireTarget();
+		SelectedModpackTarget target = target();
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		if (!ClientGenerationDiff.kept(storage, target)) {
 			throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
@@ -714,7 +697,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	/** The selected target's remaining wire cost: missing objects minus finished staging slices. */
 	long remainingSelectedBytes() throws IOException {
-		SelectedModpackTarget target = requireTarget();
+		SelectedModpackTarget target = target();
 		if (target.flatTarget() == null) throw new IOException("Selected modpack target is unavailable");
 		ClientGenerationDiff.Result observed = ClientGenerationDiff.objects(storage, target);
 		return remainingBytes(observed.objects().fetchItems());
@@ -722,7 +705,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	/** Acquires the first install's target objects before the welcome, so the review does not move under the player. */
 	void preacquire() throws Exception {
-		SelectedModpackTarget target = requireTarget();
+		SelectedModpackTarget target = target();
 		ClientGenerationDiff.Result observed = ClientGenerationDiff.objects(storage, target);
 		acquire(observed.objects(), storage.identity().files, false);
 	}
@@ -1069,10 +1052,7 @@ public final class ModpackApply implements AutoCloseable {
 	int planUnverifiedJarCount(UpdatePlan plan) {
 		if (plan == null) return 0;
 		return unlisted(
-				plan.files()
-						.stream()
-						.filter(edit -> edit.after() != null && edit.hasWork() && !edit.landed())
-						.toList(),
+				plan.files().stream().filter(edit -> edit.after() != null && edit.hasWork() && !edit.landed()).toList(),
 				FileEdit::relativePath, FileEdit::expectedHash).size();
 	}
 
@@ -1100,10 +1080,12 @@ public final class ModpackApply implements AutoCloseable {
 	private static List<FetchManager.FetchData> fetchData(Collection<ModpackContentItem> items) {
 		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
 		for (var item : items) {
-			if (!ModpackContentType.needsPlatformLookup(item.file) || item.sha1 == null || item.sha1.isBlank()) continue;
+			if (!ModpackContentType.needsPlatformLookup(item.file) || item.sha1 == null || item.sha1.isBlank()) {
+				continue;
+			}
 			unique.putIfAbsent(
-					item.sha1, new FetchManager.FetchData(item.file, item.sha1, item.murmur,
-							ModpackContentType.platformProjectKind(item.file)));
+					item.sha1, new FetchManager.FetchData(
+							item.file, item.sha1, item.murmur, ModpackContentType.platformProjectKind(item.file)));
 		}
 		return new ArrayList<>(unique.values());
 	}

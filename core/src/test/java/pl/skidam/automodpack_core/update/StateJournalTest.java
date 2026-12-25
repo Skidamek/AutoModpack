@@ -2,11 +2,8 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -15,8 +12,6 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -358,13 +353,7 @@ class StateJournalTest {
 		byte[] bytes = "mod".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
-		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(bytes.length, false, hash, null);
-		GroupManifest.Group group = new GroupManifest.Group(
-				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest(
-				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
-		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
-		TestPacks.stageGeneration(storage, document);
+		PackDocument document = optionalPack(storage, "abc1234", "test pack", "mods/test.jar", bytes);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		InstanceTree target = InstanceTree.of(
 				new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
@@ -374,7 +363,7 @@ class StateJournalTest {
 		assertEquals("", storage.activeModpackId());
 		assertNull(storage.readActiveState());
 		assertEquals("mod", Files.readString(storage.activePath("mods/test.jar"), StandardCharsets.UTF_8));
-		assertEquals(RestartDemand.REQUIRED, RestartPolicy.inGame(restored.restartReasons(), restored.changedPaths()));
+		assertEquals(RestartDemand.REQUIRED, RestartDemand.inGame(restored.restartReasons(), restored.changedPaths()));
 		assertEquals(1, restored.consequences().changes().size());
 		assertEquals(Kind.RESTORE, ClientStateJournal.open(storage).head().kind());
 	}
@@ -385,13 +374,7 @@ class StateJournalTest {
 		byte[] currentBytes = "current".getBytes(StandardCharsets.UTF_8);
 		String currentHash = HashUtils.sha1(currentBytes);
 		ClientObjectStore.storeObject(storage, currentHash, currentBytes);
-		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(currentBytes.length, false, currentHash, null);
-		GroupManifest.Group group = new GroupManifest.Group(
-				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest(
-				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
-		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
-		TestPacks.stageGeneration(storage, document);
+		PackDocument document = optionalPack(storage, "abc1234", "test pack", "mods/test.jar", currentBytes);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
 		storage.selections().put("abc1234", selection);
@@ -410,7 +393,7 @@ class StateJournalTest {
 		assertNull(storage.readActiveState());
 		assertEquals(selection, storage.selections().get("abc1234").orElseThrow());
 		assertFalse(Files.exists(projected));
-		assertEquals(RestartDemand.REQUIRED, RestartPolicy.inGame(restored.restartReasons(), restored.changedPaths()));
+		assertEquals(RestartDemand.REQUIRED, RestartDemand.inGame(restored.restartReasons(), restored.changedPaths()));
 		assertEquals(Kind.RESTORE, ClientStateJournal.open(storage).head().kind());
 		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
 		assertEquals(StateHistory.Restorability.READY, views.get(0).restorability());
@@ -423,13 +406,7 @@ class StateJournalTest {
 		byte[] bytes = "mod".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
-		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(bytes.length, false, hash, null);
-		GroupManifest.Group group = new GroupManifest.Group(
-				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest(
-				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
-		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
-		TestPacks.stageGeneration(storage, document);
+		PackDocument document = optionalPack(storage, "abc1234", "test pack", "mods/test.jar", bytes);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
 		InstanceTree installed = InstanceTree.of(
@@ -461,13 +438,7 @@ class StateJournalTest {
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
 		Path object = storage.objectFile(hash);
-		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(bytes.length, false, hash, null);
-		GroupManifest.Group group = new GroupManifest.Group(
-				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest(
-				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
-		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
-		TestPacks.stageGeneration(storage, document);
+		PackDocument document = optionalPack(storage, "abc1234", "test pack", "mods/test.jar", bytes);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
 		Path projected = storage.activePath("mods/test.jar");
@@ -500,13 +471,7 @@ class StateJournalTest {
 		ClientObjectStore.storeObject(storage, bHash, bBytes);
 		PackDocument aDocument = TestPacks.document(TestPacks.manifest("pack a", "mods/a.jar", "a"));
 		TestPacks.stageGeneration(storage, aDocument);
-		GroupManifest.GroupFile bMod = new GroupManifest.GroupFile(bBytes.length, false, bHash, null);
-		GroupManifest.Group bGroup = new GroupManifest.Group(
-				"", "pack b", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/b.jar", bMod));
-		GroupManifest bManifest = new GroupManifest(
-				"def5678", "pack b", "", "", "", "", Map.of(), Map.of("main", bGroup));
-		PackDocument bDocument = TestPacks.document(bManifest);
-		TestPacks.stageGeneration(storage, bDocument);
+		PackDocument bDocument = optionalPack(storage, "def5678", "pack b", "mods/b.jar", bBytes);
 		SelectionIntent aSelection = SelectionIntent.ofEnabled(Set.of("main"));
 		SelectionIntent bSelection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.selections().put("abc1234", aSelection);
@@ -542,13 +507,7 @@ class StateJournalTest {
 		ClientObjectStore.storeObject(storage, oneHash, one);
 		ClientObjectStore.storeObject(storage, twoHash, two);
 		PackDocument v1 = TestPacks.document(TestPacks.manifest("generation one", "mods/test.jar", "one"));
-		GroupManifest.GroupFile v2Mod = new GroupManifest.GroupFile(two.length, false, twoHash, null);
-		GroupManifest.Group v2Group = new GroupManifest.Group(
-				"", "generation two", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(),
-				Map.of("mods/test.jar", v2Mod));
-		GroupManifest v2Manifest = new GroupManifest(
-				"abc1234", "generation two", "", "", "", "", Map.of(), Map.of("main", v2Group));
-		PackDocument v2 = TestPacks.document(v2Manifest);
+		PackDocument v2 = document("abc1234", "generation two", "mods/test.jar", two);
 		TestPacks.stageGeneration(storage, v1);
 		TestPacks.stageGeneration(storage, v2);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
@@ -583,7 +542,7 @@ class StateJournalTest {
 		assertEquals("", storage.activeModpackId());
 		assertEquals("", storage.pendingInstallId());
 		assertNull(storage.readActiveState());
-		assertEquals(RestartDemand.NONE, RestartPolicy.inGame(restored.restartReasons(), restored.changedPaths()));
+		assertEquals(RestartDemand.NONE, RestartDemand.inGame(restored.restartReasons(), restored.changedPaths()));
 		assertTrue(restored.consequences().changes().isEmpty());
 		assertEquals(Kind.DEACTIVATION, ClientStateJournal.open(storage).head().kind());
 	}
@@ -1033,7 +992,7 @@ class StateJournalTest {
 		Path childGame = temporaryDirectory.resolve("child-game");
 		Path childData = temporaryDirectory.resolve("child-data");
 		Process process = new ProcessBuilder(
-				javaCommand(), "-Xmx96m", "-cp", testClasspath(), Rc7MigrationSmallHeap.class.getName(),
+				ChildJvm.command(), "-Xmx96m", "-cp", ChildJvm.classpath(), Rc7MigrationSmallHeap.class.getName(),
 				childGame.toString(), childData.toString(), stagedJournal.toString(), stagedTrees.toString())
 				.redirectErrorStream(true)
 				.start();
@@ -1184,6 +1143,25 @@ class StateJournalTest {
 
 	// ---- helpers ----
 
+	/** A stored generation whose one optional group ships {@code bytes} at {@code path}. */
+	private static PackDocument optionalPack(
+			ClientStorage storage,
+			String modpackId,
+			String name,
+			String path,
+			byte[] bytes) throws IOException {
+		PackDocument document = document(modpackId, name, path, bytes);
+		TestPacks.stageGeneration(storage, document);
+		return document;
+	}
+
+	private static PackDocument document(String modpackId, String name, String path, byte[] bytes) {
+		GroupManifest.GroupFile file = new GroupManifest.GroupFile(bytes.length, false, HashUtils.sha1(bytes), null);
+		GroupManifest.Group group = new GroupManifest.Group(
+				"", name, "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(path, file));
+		return TestPacks.document(new GroupManifest(modpackId, name, "", "", "", "", Map.of(), Map.of("main", group)));
+	}
+
 	private ClientStorage storage() throws Exception {
 		return TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 	}
@@ -1239,31 +1217,5 @@ class StateJournalTest {
 				.stream()
 				.map(line -> ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class))
 				.toList();
-	}
-
-	private static String javaCommand() {
-		boolean windows = System.getProperty("os.name").startsWith("Windows");
-		return Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString();
-	}
-
-	private static String testClasspath() {
-		LinkedHashSet<String> entries = new LinkedHashSet<>();
-		String systemPath = System.getProperty("java.class.path");
-		if (systemPath != null) Collections.addAll(entries, systemPath.split(File.pathSeparator));
-		ClassLoader loader = StateJournalTest.class.getClassLoader();
-		while (loader != null) {
-			if (loader instanceof URLClassLoader urls) {
-				for (URL url : urls.getURLs()) {
-					if (!"file".equals(url.getProtocol())) continue;
-					try {
-						entries.add(Path.of(url.toURI()).toString());
-					} catch (Exception ignored) {
-						// Not a local classpath entry: the child only needs the file URLs.
-					}
-				}
-			}
-			loader = loader.getParent();
-		}
-		return String.join(File.pathSeparator, entries);
 	}
 }

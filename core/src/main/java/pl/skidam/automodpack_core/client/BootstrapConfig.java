@@ -83,7 +83,7 @@ public final class BootstrapConfig {
 			InetSocketAddress origin,
 			String signingFingerprint,
 			String serverName) {
-		return validated(fields(origin, null, signingFingerprint, null, null, null, null, serverName));
+		return normalized(new Validated(origin, null, signingFingerprint, null, null, null, null, serverName));
 	}
 
 	public static ConnectionJsons.KnownHostsBootstrapFields install(
@@ -94,37 +94,26 @@ public final class BootstrapConfig {
 			ModpackConnectionMode connectionMode,
 			String secret,
 			String serverName) {
-		return validated(
-				fields(origin, null, signingFingerprint, modpackId, endpoint, connectionMode, secret, serverName));
+		return normalized(
+				new Validated(
+						origin, null, signingFingerprint, modpackId, endpoint, connectionMode, secret, serverName));
 	}
 
-	/** The normalized form of {@code fields}, so an export always writes what an import accepts. */
-	private static ConnectionJsons.KnownHostsBootstrapFields validated(
-			ConnectionJsons.KnownHostsBootstrapFields fields) {
-		Validated validated = validate(fields);
-		return fields(
-				validated.origin(), validated.fingerprint(), validated.signingFingerprint(), validated.modpackId(),
-				validated.endpoint(), validated.connectionMode(), validated.secret(), validated.serverName());
+	/** The fields of {@code config} as an import reads them back, so an export always writes what an import accepts. */
+	private static ConnectionJsons.KnownHostsBootstrapFields normalized(Validated config) {
+		return fields(validate(fields(config)));
 	}
 
-	private static ConnectionJsons.KnownHostsBootstrapFields fields(
-			InetSocketAddress origin,
-			String fingerprint,
-			String signingFingerprint,
-			String modpackId,
-			InetSocketAddress endpoint,
-			ModpackConnectionMode connectionMode,
-			String secret,
-			String serverName) {
+	private static ConnectionJsons.KnownHostsBootstrapFields fields(Validated config) {
 		ConnectionJsons.KnownHostsBootstrapFields fields = new ConnectionJsons.KnownHostsBootstrapFields();
-		fields.origin = AddressHelpers.formatAddress(origin);
-		fields.fingerprint = fingerprint;
-		fields.signingFingerprint = signingFingerprint;
-		fields.modpackId = modpackId;
-		fields.endpoint = endpoint == null ? null : AddressHelpers.formatAddress(endpoint);
-		fields.connectionMode = connectionMode;
-		fields.secret = secret;
-		fields.serverName = serverName;
+		fields.origin = AddressHelpers.formatAddress(config.origin());
+		fields.fingerprint = config.fingerprint();
+		fields.signingFingerprint = config.signingFingerprint();
+		fields.modpackId = config.modpackId();
+		fields.endpoint = config.endpoint() == null ? null : AddressHelpers.formatAddress(config.endpoint());
+		fields.connectionMode = config.connectionMode();
+		fields.secret = config.secret();
+		fields.serverName = config.serverName();
 		return fields;
 	}
 

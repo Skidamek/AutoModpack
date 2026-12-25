@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -27,7 +26,6 @@ import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoadSelection;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.ServiceJarIndex;
-import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.LogicalPath;
@@ -117,7 +115,7 @@ final class ProjectionLoader {
 	}
 
 	/** True when the active pack names a game this process cannot run, after telling the player once. */
-	private static boolean refuseIncompatibleActive(ActivePointerView active) {
+	static boolean refuseIncompatibleActive(ActivePointerView active) {
 		if (active == null || active.manifest() == null) return false;
 		Environment installed = Environment.installed();
 		if (installed == null) return false;
@@ -140,13 +138,6 @@ final class ProjectionLoader {
 				formatRequiredVersion(manifest));
 	}
 
-	static void postVersionMismatchNotice(ModpackJsons.CompleteModpackContentFields manifest) {
-		if (manifest == null) return;
-		SessionNotices.postKey(
-				VERSION_MISMATCH_TITLE, VERSION_MISMATCH_DESCRIPTION, packName(manifest),
-				formatRequiredVersion(manifest));
-	}
-
 	/** The fatal axes as a player-facing phrase: {@code "Minecraft 1.21.1 (fabric)"}, {@code "Minecraft 1.21.1"}, or {@code "fabric"}. */
 	static String formatRequiredVersion(GroupManifest manifest) {
 		String mcVersion = manifest == null || manifest.mcVersion() == null ? "" : manifest.mcVersion().trim();
@@ -156,24 +147,10 @@ final class ProjectionLoader {
 		return "Minecraft " + mcVersion + " (" + loader + ")";
 	}
 
-	static String formatRequiredVersion(ModpackJsons.CompleteModpackContentFields manifest) {
-		String mcVersion = manifest == null || manifest.mcVersion == null ? "" : manifest.mcVersion.trim();
-		String loader = manifest == null || manifest.loader == null ? "" : manifest.loader.trim();
-		if (mcVersion.isEmpty()) return loader;
-		if (loader.isEmpty()) return "Minecraft " + mcVersion;
-		return "Minecraft " + mcVersion + " (" + loader + ")";
-	}
-
 	static String packName(GroupManifest manifest) {
 		if (manifest == null) return "";
 		if (manifest.modpackName() != null && !manifest.modpackName().isBlank()) return manifest.modpackName().trim();
 		return manifest.modpackId() == null ? "" : manifest.modpackId();
-	}
-
-	static String packName(ModpackJsons.CompleteModpackContentFields manifest) {
-		if (manifest == null) return "";
-		if (manifest.modpackName != null && !manifest.modpackName.isBlank()) return manifest.modpackName.trim();
-		return manifest.modpackId == null ? "" : manifest.modpackId;
 	}
 
 	// Load the modpack mods that aren't already present in the standard mods
@@ -211,42 +188,30 @@ final class ProjectionLoader {
 		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 		List<ModpackLoadSelection.Jar> projectionJars = new ArrayList<>();
 		Map<Path, JarFacts> inspections = new HashMap<>();
-		if (Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
-			try {
-				FileCache.walkRegularFiles(activeModsDirectory, (path, snapshot) -> {
-					if (!path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) return;
-					String relative = activeModLogicalPath(activeModsDirectory, path);
-					if (relative == null) return;
-					// Only probe disk for nested relative paths not covered by the top-level mods/ listing above.
-					if (relative.indexOf('/', ModpackPathPolicy.MODS_ROOT.length() + 1) >= 0
-							&& Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS)) {
-						liveModPaths.add(relative);
-					}
-					Path jar = storage.activePath(relative);
-					String hash = cache.getImmutableHashCachedOnly(jar, snapshot);
-					if (hash == null) hash = cache.getOrComputeHashEditable(jar, snapshot);
-					JarFacts inspection = modCache.getCachedFactsOrNull(hash, jar);
-					if (inspection == null) {
-						try {
-							inspection = modCache.inspect(jar, hash, cache);
-						} catch (IOException e) {
-							LOGGER.error("Failed to compute mod metadata for path: {}", jar, e);
-						}
-					}
-					if (inspection != null) {
-						inspections.put(jar, inspection);
-						ServiceJarIndex.seedKnownServices(jar, inspection.services());
-					}
-					projectionJars.add(
-							new ModpackLoadSelection.Jar(
-									jar, relative, hash, editableActiveModPaths.contains(relative),
-									inspection == null ? Set.of() : inspection.ids()));
-				});
-			} catch (IOException e) {
-				LOGGER.error("Failed to list modpack mods directory", e);
+		walkProjectionMods(storage, cache, (relative, hash) -> {
+			// Only probe disk for nested relative paths not covered by the top-level mods/ listing above.
+			if (relative.indexOf('/', ModpackPathPolicy.MODS_ROOT.length() + 1) >= 0
+					&& Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS)) {
+				liveModPaths.add(relative);
 			}
-		}
-
+			Path jar = storage.activePath(relative);
+			JarFacts inspection = modCache.getCachedFactsOrNull(hash, jar);
+			if (inspection == null) {
+				try {
+					inspection = modCache.inspect(jar, hash, cache);
+				} catch (IOException e) {
+					LOGGER.error("Failed to compute mod metadata for path: {}", jar, e);
+				}
+			}
+			if (inspection != null) {
+				inspections.put(jar, inspection);
+				ServiceJarIndex.seedKnownServices(jar, inspection.services());
+			}
+			projectionJars.add(
+					new ModpackLoadSelection.Jar(
+							jar, relative, hash, editableActiveModPaths.contains(relative),
+							inspection == null ? Set.of() : inspection.ids()));
+		});
 		ModpackLoadSelection.Selection selection = ModpackLoadSelection
 				.select(projectionJars, liveModPaths, liveHashes, liveJarIds, pinnedModIds);
 		long editableMods = selection.excludedBy(ModpackLoadSelection.Reason.EDITABLE);
@@ -303,27 +268,29 @@ final class ProjectionLoader {
 	/** The projection's mod jars on disk now: logical path to content hash. */
 	static Map<String, String> projectionModHashes(ClientStorage storage, FileCache cache) {
 		Map<String, String> hashes = new LinkedHashMap<>();
-		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
-		if (!Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) return hashes;
+		walkProjectionMods(storage, cache, (relative, hash) -> { if (hash != null) hashes.put(relative, hash); });
+		return hashes;
+	}
+
+	@FunctionalInterface
+	private interface ProjectionMod {
+		void visit(String logicalPath, String sha1) throws IOException;
+	}
+
+	private static void walkProjectionMods(ClientStorage storage, FileCache cache, ProjectionMod visitor) {
+		Path mods = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
+		if (!Files.isDirectory(mods, LinkOption.NOFOLLOW_LINKS)) return;
 		try {
-			FileCache.walkRegularFiles(activeModsDirectory, (path, snapshot) -> {
-				if (!path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) return;
-				String relative = activeModLogicalPath(activeModsDirectory, path);
-				if (relative == null) return;
+			FileCache.walkRegularFiles(mods, (path, snapshot) -> {
+				if (!JarUtils.hasJarExtension(path)) return;
+				String relative = ModpackPathPolicy.MODS_ROOT + "/"
+						+ LogicalPath.normalize(mods.relativize(path.toAbsolutePath().normalize()).toString());
 				String hash = cache.getImmutableHashCachedOnly(path, snapshot);
 				if (hash == null) hash = cache.getOrComputeHashEditable(path, snapshot);
-				if (hash != null) hashes.put(relative, hash);
+				visitor.visit(relative, hash);
 			});
 		} catch (IOException e) {
 			LOGGER.error("Failed to list modpack mods directory", e);
 		}
-		return hashes;
-	}
-
-	private static String activeModLogicalPath(Path activeModsDirectory, Path path) {
-		Path normalized = path.toAbsolutePath().normalize();
-		if (!normalized.startsWith(activeModsDirectory) || normalized.equals(activeModsDirectory)) return null;
-		return ModpackPathPolicy.MODS_ROOT + "/"
-				+ LogicalPath.normalize(activeModsDirectory.relativize(normalized).toString());
 	}
 }

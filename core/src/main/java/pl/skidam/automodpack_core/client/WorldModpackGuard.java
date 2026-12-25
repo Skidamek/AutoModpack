@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -24,6 +23,7 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ActivePointerView;
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.PackMirror;
@@ -103,7 +103,6 @@ public final class WorldModpackGuard {
 			String currentModpackId,
 			String currentModpackName,
 			String currentContentToken,
-			long currentPackSeq,
 			SwitchTarget switchTarget) {
 		public Mismatch {
 			Objects.requireNonNull(kind, "kind");
@@ -219,28 +218,26 @@ public final class WorldModpackGuard {
 			return Decision.ALLOW;
 		}
 
-		if (active == null) {
-			return Decision.warn(
-					new Mismatch(
-							MismatchKind.NO_ACTIVE_MODPACK, world, "", "", "", -1,
-							resolveSwitchTarget(storage, world)));
-		}
-
+		if (active == null) return mismatch(MismatchKind.NO_ACTIVE_MODPACK, world, null, storage);
 		if (!world.modpackId().equals(active.modpackId())) {
-			return Decision.warn(
-					new Mismatch(
-							MismatchKind.DIFFERENT_MODPACK, world, active.modpackId(), resolveModpackName(active),
-							active.contentToken(), -1, resolveSwitchTarget(storage, world)));
+			return mismatch(MismatchKind.DIFFERENT_MODPACK, world, active, storage);
 		}
-
 		if (world.contentToken().equals(active.contentToken())) return Decision.ALLOW;
 		long currentSeq = findPackSeq(new PackMirror(storage), active.modpackId(), active.contentToken());
-		boolean forward = world.packSeq() >= 0 && currentSeq >= 0 && currentSeq > world.packSeq();
-		if (forward) return Decision.ALLOW;
+		boolean forward = world.packSeq() >= 0 && currentSeq > world.packSeq();
+		return forward ? Decision.ALLOW : mismatch(MismatchKind.OLDER_GENERATION, world, active, storage);
+	}
+
+	private static Decision mismatch(
+			MismatchKind kind,
+			WorldStamp world,
+			ActivePointerView active,
+			ClientStorage storage) {
 		return Decision.warn(
 				new Mismatch(
-						MismatchKind.OLDER_GENERATION, world, active.modpackId(), resolveModpackName(active),
-						active.contentToken(), currentSeq, resolveSwitchTarget(storage, world)));
+						kind, world, active == null ? "" : active.modpackId(),
+						active == null ? "" : resolveModpackName(active), active == null ? "" : active.contentToken(),
+						resolveSwitchTarget(storage, world)));
 	}
 
 	private static SwitchTarget resolveSwitchTarget(ClientStorage storage, WorldStamp world) {
@@ -313,10 +310,7 @@ public final class WorldModpackGuard {
 			SelectionIntent expectedPrior = generations.appliedSelection(world.modpackId()).orElse(null);
 			SelectedModpackTarget target = SelectedModpackTarget
 					.prepare(document, expectedPrior, selection, ClientPlatform.effective(selection));
-			boolean available = ClientGenerationDiff.objects(storage, target)
-					.objects()
-					.fetchItems()
-					.isEmpty();
+			boolean available = ClientGenerationDiff.objects(storage, target).objects().fetchItems().isEmpty();
 			if (!available) return null;
 			String modpackName = document.manifest().modpackName().isBlank() ? world.modpackName()
 					: document.manifest().modpackName();

@@ -489,7 +489,11 @@ public final class StateHistory {
 	}
 
 	private static Optional<InstanceTree> lastTree(ClientStorage storage, String modpackId) throws IOException {
-		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+		return lastTree(ClientStateJournal.open(storage).entries(), modpackId);
+	}
+
+	/** The newest tree of {@code entries} that ran {@code modpackId}. */
+	static Optional<InstanceTree> lastTree(List<Snapshot> entries, String modpackId) {
 		for (int index = entries.size() - 1; index >= 0; index--) {
 			InstanceTree tree = entries.get(index).tree();
 			if (ran(tree, modpackId)) return Optional.of(tree);
@@ -981,15 +985,12 @@ public final class StateHistory {
 		for (FileEdit file : plan.files()) {
 			projected.put(new Key(file.root(), "", file.relativePath()), file);
 		}
-		Map<Key, TrackedFile> liveFiles = new HashMap<>();
-		for (TrackedFile file : live.instanceFiles()) liveFiles.put(file.key(), file);
-		Map<Key, TrackedFile> headFiles = new HashMap<>();
-		for (TrackedFile file : head.instanceFiles()) headFiles.put(file.key(), file);
+		Map<Key, TrackedFile> liveFiles = filesByKey(live);
+		Map<Key, TrackedFile> headFiles = filesByKey(head);
 		if (!liveFiles.keySet().equals(headFiles.keySet())) return false;
 		for (Key key : liveFiles.keySet()) {
 			TrackedFile now = liveFiles.get(key);
-			TrackedFile before = headFiles.get(key);
-			if (now.sha1().equals(before.sha1()) && now.size() == before.size()) continue;
+			if (sameContents(now, headFiles.get(key))) continue;
 			FileEdit wanted = projected.get(key);
 			if (wanted == null || wanted.after() == null || !now.sha1().equalsIgnoreCase(wanted.expectedHash())
 					|| now.size() != wanted.expectedSize()) {

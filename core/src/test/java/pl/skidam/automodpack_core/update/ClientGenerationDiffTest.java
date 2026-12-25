@@ -198,7 +198,8 @@ class ClientGenerationDiffTest {
 		FileState observed = new FileState(modHash, mod.length, true);
 		Map<FileKey, FileState> files = Map.of(new FileKey(Root.PROJECTION, MOD), observed);
 		assertEquals(
-				ClientGenerationDiff.Verdict.CURRENT, ClientGenerationDiff.evaluate(target.contentToken, target, files));
+				ClientGenerationDiff.Verdict.CURRENT,
+				ClientGenerationDiff.evaluate(target.contentToken, target, files));
 		assertEquals(
 				ClientGenerationDiff.Verdict.UPDATE, ClientGenerationDiff.evaluate("1".repeat(40), target, files),
 				"the pointer must move to the new generation even when every file already matches");

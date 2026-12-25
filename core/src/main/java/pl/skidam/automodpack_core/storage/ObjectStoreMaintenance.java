@@ -58,11 +58,6 @@ public final class ObjectStoreMaintenance {
 			add(hash, size, source);
 		}
 
-		/** Adds a reference, tolerating absent metadata for optional in-flight records. */
-		public void ifPresent(String hash, long size, String source) throws IOException {
-			if (hash != null && !hash.isBlank()) add(hash, size, source);
-		}
-
 		private void add(String hash, long size, String source) throws IOException {
 			String normalized;
 			try {
@@ -81,7 +76,6 @@ public final class ObjectStoreMaintenance {
 			if (previous != null && previous == -1 && size >= 0) sizes.put(normalized, size);
 		}
 
-		/** Records an expected size discovered while verifying, with the same conflict rules. */
 		public Set<String> hashes() {
 			return Set.copyOf(sizes.keySet());
 		}

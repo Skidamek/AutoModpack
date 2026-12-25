@@ -228,6 +228,23 @@ final class PlanningSession {
 		return state == null || !state.regularFile() ? null : new Content(state.sha1(), state.size());
 	}
 
+	private static ChangeSet.Change change(
+			FileKey key,
+			ChangeSet.Kind kind,
+			long size,
+			Long beforeSize,
+			String beforeHash,
+			String afterHash,
+			String contentKind,
+			List<String> featureIds) {
+		return new ChangeSet.Change(
+				key.relativePath(), kind,
+				List.of(
+						new ChangeSet.Occurrence(
+								key.root().name(), key.relativePath(), size, beforeSize, beforeHash, afterHash,
+								contentKind, featureIds, List.of())));
+	}
+
 	private ChangeSet consequences(
 			Map<String, ModpackContentItem> targetFiles,
 			OwnershipLedger ledger,
@@ -253,22 +270,13 @@ final class PlanningSession {
 			String afterHash = deleted ? null : operation.expectedHash();
 			String contentKind = after == null ? null : ModpackContentType.kindForPath(after.file);
 			List<String> featureIds = ownership == null ? List.of() : List.copyOf(ownership.historicalGroupIds());
-			long size;
-			if (deleted) {
-				size = before == null ? 0 : Math.max(0, before.size());
-			} else {
-				size = operation.expectedSize();
-			}
+			long observedSize = before == null ? 0 : Math.max(0, before.size());
+			long size = deleted ? observedSize : operation.expectedSize();
 			Long beforeSize = kind != ChangeSet.Kind.REMOVED && before != null && before.regularFile()
 					? Math.max(0, before.size())
 					: null;
 			changes.add(
-					new ChangeSet.Change(
-							operation.relativePath(), kind,
-							List.of(
-									new ChangeSet.Occurrence(
-											operation.root().name(), operation.relativePath(), size, beforeSize,
-											beforeHash, afterHash, contentKind, featureIds, List.of()))));
+					change(operation.key(), kind, size, beforeSize, beforeHash, afterHash, contentKind, featureIds));
 		}
 		Set<String> targetPaths = targetFiles.keySet();
 		for (OwnershipLedger.Entry ledgerEntry : ledger.entries().values()) {
@@ -291,13 +299,9 @@ final class PlanningSession {
 			}
 			String beforeHash = HashUtils.isSha1(current.sha1()) ? current.sha1() : null;
 			changes.add(
-					new ChangeSet.Change(
-							key.relativePath(), kind,
-							List.of(
-									new ChangeSet.Occurrence(
-											key.root().name(), key.relativePath(), Math.max(0, current.size()), null,
-											beforeHash, null, null, List.copyOf(ledgerEntry.historicalGroupIds()),
-											List.of()))));
+					change(
+							key, kind, Math.max(0, current.size()), null, beforeHash, null, null,
+							List.copyOf(ledgerEntry.historicalGroupIds())));
 		}
 		List<ChangeSet.Effect> effects = restartReasons.stream()
 				.map(reason -> ChangeSet.Effect.restart(reason.name()))

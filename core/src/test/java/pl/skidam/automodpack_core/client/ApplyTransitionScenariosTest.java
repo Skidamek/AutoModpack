@@ -13,34 +13,22 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 
 /**
  * Whole histories of packs, switches, updates, removals and deactivations: after every action the game directory holds
  * exactly what the active pack, the player's own files and the player's edits say, never what an earlier pack left behind.
  */
+@ExtendWith(FabricEnvironment.class)
 class ApplyTransitionScenariosTest {
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	private enum Kind {
 		PACK, NEXT, NEXT_OF, SWITCH, BACK_TO, WRITE, DELETE, REMOVE, DEACTIVATE

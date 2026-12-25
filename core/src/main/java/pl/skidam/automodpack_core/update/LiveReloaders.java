@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -20,7 +19,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 /**
  * Runs the registered {@link LiveReloader}s in {@link LiveReloader.Phase} order after game-directory files land and
  * combines their reloaded paths with unnoticed (inactive) resource and shader packs. Every reloader is fail-open:
- * throwing logs a warning and consumes nothing so {@link RestartPolicy} falls back to offering a restart.
+ * throwing logs a warning and consumes nothing so {@link RestartDemand} falls back to offering a restart.
  */
 public final class LiveReloaders {
 	private static final Logger LOGGER = LogManager.getLogger(LiveReloaders.class);
@@ -30,7 +29,7 @@ public final class LiveReloaders {
 	/**
 	 * Outcome of running the pipeline: {@code reloadedPaths} were reloaded into live memory (and should be cleared from
 	 * {@link InGameSession}), {@code unnoticedPaths} are inactive packs the running game does not show, and
-	 * {@link #handledPaths()} is their union for {@link RestartPolicy#inGame}.
+	 * {@link #handledPaths()} is their union for {@link RestartDemand#inGame}.
 	 */
 	public record Result(Set<String> reloadedPaths, Set<String> unnoticedPaths) {
 		public static final Result EMPTY = new Result(Set.of(), Set.of());
@@ -51,67 +50,56 @@ public final class LiveReloaders {
 
 	/** Predicts which changed game-directory paths will be absorbed without a restart. Must not mutate game state. */
 	public static Set<String> claim(Path gameDirectory, Map<String, LiveReloader.ChangeKind> changes) {
-		if (changes == null || changes.isEmpty()) return Set.of();
 		Map<String, LiveReloader.ChangeKind> normalized = normalize(changes);
-		Set<String> claimed = new LinkedHashSet<>();
-		if (gameDirectory != null) {
-			ActivePacks packs = ActivePacks.read(gameDirectory);
-			for (String path : normalized.keySet()) {
-				if (packs.unnoticed(path)) claimed.add(path);
-			}
-		}
-		List<LiveReloader> reloaders = LoaderServices.liveReloaders();
-		if (!reloaders.isEmpty()) {
-			Map<String, LiveReloader.ChangeKind> view = Collections.unmodifiableMap(normalized);
-			for (LiveReloader reloader : reloaders) {
-				try {
-					Set<String> paths = reloader.claim(gameDirectory, view);
-					if (paths != null) {
-						for (String path : paths) {
-							String norm = LogicalPath.normalize(path);
-							if (normalized.containsKey(norm)) claimed.add(norm);
-						}
-					}
-				} catch (RuntimeException | LinkageError e) {
-					LOGGER.warn("Live reloader {} failed during claim", reloader.getClass().getSimpleName(), e);
-				}
-			}
-		}
+		Set<String> claimed = unnoticed(gameDirectory, normalized.keySet());
+		claimed.addAll(ask(normalized, "claim", (reloader, view) -> reloader.claim(gameDirectory, view)));
 		return Set.copyOf(claimed);
 	}
 
 	/** Reloads mutated game-directory paths in phase order and classifies inactive packs as unnoticed. */
 	public static Result reload(Path gameDirectory, Map<String, LiveReloader.ChangeKind> changes) {
-		if (changes == null || changes.isEmpty()) return Result.EMPTY;
 		Map<String, LiveReloader.ChangeKind> normalized = normalize(changes);
-		Set<String> reloaded = new LinkedHashSet<>();
-		List<LiveReloader> reloaders = LoaderServices.liveReloaders();
-		if (!reloaders.isEmpty()) {
-			Map<String, LiveReloader.ChangeKind> view = Collections.unmodifiableMap(normalized);
-			for (LiveReloader reloader : reloaders) {
-				try {
-					Set<String> done = reloader.reload(gameDirectory, view);
-					if (done != null) {
-						for (String path : done) {
-							String norm = LogicalPath.normalize(path);
-							if (normalized.containsKey(norm)) reloaded.add(norm);
-						}
-					}
-				} catch (RuntimeException | LinkageError e) {
-					LOGGER.warn(
-							"Live reloader {} failed; leaving its paths for a restart",
-							reloader.getClass().getSimpleName(), e);
-				}
-			}
-		}
-		Set<String> unnoticed = new LinkedHashSet<>();
-		if (gameDirectory != null) {
-			ActivePacks packs = ActivePacks.read(gameDirectory);
-			for (String path : normalized.keySet()) {
-				if (!reloaded.contains(path) && packs.unnoticed(path)) unnoticed.add(path);
-			}
-		}
+		Set<String> reloaded = ask(normalized, "reload", (reloader, view) -> reloader.reload(gameDirectory, view));
+		Set<String> unnoticed = unnoticed(gameDirectory, normalized.keySet());
+		unnoticed.removeAll(reloaded);
 		return new Result(reloaded, unnoticed);
+	}
+
+	private interface Question {
+		Set<String> ask(LiveReloader reloader, Map<String, LiveReloader.ChangeKind> changes);
+	}
+
+	/** The changed paths any reloader answered for; one that throws answers for none, so its paths wait for a restart. */
+	private static Set<String> ask(Map<String, LiveReloader.ChangeKind> changes, String step, Question question) {
+		Set<String> answered = new LinkedHashSet<>();
+		if (changes.isEmpty()) return answered;
+		Map<String, LiveReloader.ChangeKind> view = Collections.unmodifiableMap(changes);
+		for (LiveReloader reloader : LoaderServices.liveReloaders()) {
+			try {
+				Set<String> paths = question.ask(reloader, view);
+				if (paths == null) continue;
+				for (String path : paths) {
+					String normalized = LogicalPath.normalize(path);
+					if (changes.containsKey(normalized)) answered.add(normalized);
+				}
+			} catch (RuntimeException | LinkageError e) {
+				LOGGER.warn(
+						"Live reloader {} failed to {}; leaving its paths for a restart",
+						reloader.getClass().getSimpleName(), step, e);
+			}
+		}
+		return answered;
+	}
+
+	/** The paths of packs the running game does not show. */
+	private static Set<String> unnoticed(Path gameDirectory, Set<String> paths) {
+		Set<String> unnoticed = new LinkedHashSet<>();
+		if (gameDirectory == null || paths.isEmpty()) return unnoticed;
+		ActivePacks packs = ActivePacks.read(gameDirectory);
+		for (String path : paths) {
+			if (packs.unnoticed(path)) unnoticed.add(path);
+		}
+		return unnoticed;
 	}
 
 	/** Extracts game-directory file edits with work from a plan as a normalized path-to-kind map. */
@@ -128,7 +116,8 @@ public final class LiveReloaders {
 	}
 
 	private static Map<String, LiveReloader.ChangeKind> normalize(Map<String, LiveReloader.ChangeKind> changes) {
-		Map<String, LiveReloader.ChangeKind> normalized = new LinkedHashMap<>(changes.size());
+		Map<String, LiveReloader.ChangeKind> normalized = new LinkedHashMap<>();
+		if (changes == null) return normalized;
 		for (Map.Entry<String, LiveReloader.ChangeKind> entry : changes.entrySet()) {
 			if (entry.getKey() == null || entry.getKey().isBlank() || entry.getValue() == null) continue;
 			normalized.put(LogicalPath.normalize(entry.getKey()), entry.getValue());

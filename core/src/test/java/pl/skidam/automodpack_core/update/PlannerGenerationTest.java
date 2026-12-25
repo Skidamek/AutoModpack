@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.assertUntouched;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.hashOf;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.install;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.read;
@@ -78,10 +79,7 @@ class PlannerGenerationTest {
 								op -> op.root() == Root.PROJECTION && op.relativePath().equals("mods/model.jar")
 										&& op.operation() == OperationType.INSTALL_OBJECT));
 		assertFalse(plan.files().stream().anyMatch(op -> op.relativePath().equals("config/keep.toml") && op.hasWork()));
-		assertFalse(
-				plan.operations()
-						.stream()
-						.anyMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals("mods/model.jar")));
+		assertUntouched(plan, "mods/model.jar");
 
 		UpdateCommit.Outcome outcome = new UpdateCommit(storage)
 				.run(

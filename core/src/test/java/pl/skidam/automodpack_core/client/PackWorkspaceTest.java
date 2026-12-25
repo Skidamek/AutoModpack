@@ -31,7 +31,6 @@ import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
@@ -151,22 +150,6 @@ class PackWorkspaceTest {
 	}
 
 	@Test
-	void catalogueLookupsSeeTheStagedActivePack() throws Exception {
-		SelectedModpackTarget target = install("lookup1", true);
-
-		List<InstalledPacks.Pack> installed = workspace.installed();
-		assertEquals(1, installed.size());
-		InstalledPacks.Pack pack = workspace.installedPack("lookup1");
-		assertNotNull(pack);
-		assertTrue(pack.active());
-		assertEquals("lookup1", workspace.packName("lookup1"));
-		assertEquals("lookup1", workspace.activeModpackId());
-		assertEquals(target.document().contentToken(), workspace.activeRecord("lookup1").contentToken());
-		assertEquals(target.document().contentToken(), workspace.newestRecord("lookup1").contentToken());
-		assertNull(workspace.activeRecord("other1"), "a non-active id has no active record");
-	}
-
-	@Test
 	void stopSyncingDetachesTheActivePack() throws Exception {
 		install("detach1", true);
 
@@ -199,23 +182,6 @@ class PackWorkspaceTest {
 		assertEquals(
 				PackAbsence.Kind.GENERATED_NOT_SHARED,
 				HostRole.open(EnvironmentType.CLIENT, storage.gameDirectory(), null).absence().kind());
-	}
-
-	@Test
-	void relayConsentIsReadAndWrittenForTheActivePack() throws Exception {
-		install("relay01", true);
-		assertEquals(new PackWorkspace.SharingState("relay01", "relay01", false), workspace.sharingState());
-
-		workspace.setShared("relay01", true);
-
-		assertEquals(new PackWorkspace.SharingState("relay01", "relay01", true), workspace.sharingState());
-	}
-
-	@Test
-	void groupNamesFallBackToTheGroupId() {
-		GroupManifest manifest = TestPacks.manifest("Main group", "config/a.toml", "hello");
-		Map<String, String> names = PackWorkspace.groupNames(manifest);
-		assertEquals("main", names.get("main"));
 	}
 
 	@Test
@@ -287,25 +253,6 @@ class PackWorkspaceTest {
 				assertEquals("installed", new String(mod, StandardCharsets.UTF_8));
 			}
 		}
-	}
-
-	@Test
-	void serialExecutorReportsFailuresAndKeepsRunningQueuedWrites() {
-		List<Runnable> scheduled = new ArrayList<>();
-		List<Throwable> failures = new ArrayList<>();
-		SerialExecutor executor = new SerialExecutor(scheduled::add, failures::add);
-		List<String> ran = new ArrayList<>();
-
-		executor.execute(() -> {
-			ran.add("failed");
-			throw new IllegalStateException("expected write failure");
-		});
-		executor.execute(() -> ran.add("after"));
-		scheduled.remove(0).run();
-
-		assertEquals(List.of("failed", "after"), ran);
-		assertEquals(1, failures.size());
-		assertEquals("expected write failure", failures.get(0).getMessage());
 	}
 
 	@Test

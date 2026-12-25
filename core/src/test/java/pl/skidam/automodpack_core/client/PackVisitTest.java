@@ -26,6 +26,7 @@ import java.util.jar.JarOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -34,7 +35,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.LiveModService;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
@@ -69,6 +69,7 @@ import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** A pack loaded only while the player is on its server, through the real join, commit, leave and boot. */
+@ExtendWith(FabricEnvironment.class)
 class PackVisitTest {
 	private static final String SERVER_PACK = "visited";
 	private static final String OTHER_PACK = "another";
@@ -78,7 +79,6 @@ class PackVisitTest {
 	@TempDir
 	Path temporaryDirectory;
 
-	private Environment previousEnvironment;
 	private ClientScenario client;
 	private ClientStorage storage;
 	private Screens screens;
@@ -86,7 +86,6 @@ class PackVisitTest {
 
 	@BeforeEach
 	void setUp() throws Exception {
-		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 		}
@@ -114,7 +113,6 @@ class PackVisitTest {
 		RunningMods.reset();
 		PackVisits.reset();
 		SessionNotices.reset();
-		TestEnvironment.restore(previousEnvironment);
 	}
 
 	@Test
@@ -569,7 +567,7 @@ class PackVisitTest {
 	}
 
 	private SelectedModpackTarget install(SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = ModpackApply.open(target, storage, null, null, null, false, client.loader)) {
+		try (ModpackApply apply = new ModpackApply(target, storage, null, null, null, false, client.loader)) {
 			apply.apply(
 					apply.consent(
 							apply.planUpdate(null, ExistingMods.NONE, false, false), ModpackApply.Consent.APPROVE));

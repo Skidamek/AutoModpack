@@ -8,32 +8,20 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ExistingMods;
 
 /** A first install of another pack over an installed one swaps its managed files and keeps only the player's mods. */
+@ExtendWith(FabricEnvironment.class)
 class FirstInstallKeepExistingTest {
-	private static Environment previousEnvironment;
 
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	@Test
 	void keepingExistingModsOnBFirstInstallOverAKeepsOnlyThePlayersMod() throws Exception {
@@ -47,7 +35,7 @@ class FirstInstallKeepExistingTest {
 				"packbb1", Map.of("mods/b-managed.jar", "b-managed-mod", "config/b.toml", "b-config"),
 				"mods/b-managed.jar");
 
-		try (ModpackApply apply = ModpackApply.open(b, client.storage, null, null, null, false, client.loader)) {
+		try (ModpackApply apply = new ModpackApply(b, client.storage, null, null, null, false, client.loader)) {
 			ModpackApply.Prepared prepared = apply
 					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.keep(), false, false);
 			assertEquals(

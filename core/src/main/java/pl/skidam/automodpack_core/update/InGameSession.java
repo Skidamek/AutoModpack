@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -14,6 +15,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -169,9 +171,7 @@ public final class InGameSession {
 			for (SessionWrites.Entry entry : current.entries().values()) {
 				if (entry.merged()) merged.add(entry.path());
 			}
-			for (FileEdit row : OwedFiles.of(storage, pending).rows()) {
-				if (row.root() == Root.GAME_DIR) owed.add(PathFold.key(LogicalPath.normalize(row.relativePath())));
-			}
+			owed.addAll(gameKeys(OwedFiles.of(storage, pending).rows()));
 			if (pending != null && !pending.committed()) {
 				merged.addAll(receiptPaths(pending.transaction().mergeReceiptPuts));
 				for (String path : merged) owed.add(PathFold.key(path));
@@ -218,6 +218,14 @@ public final class InGameSession {
 			}
 			storage.writeSessionWrites(forNextGame(storage, current, retained));
 		});
+	}
+
+	/** The folded path of every game-directory file among {@code files}. */
+	private static Set<String> gameKeys(Collection<FileEdit> files) {
+		return files.stream()
+				.filter(file -> file.root() == Root.GAME_DIR)
+				.map(file -> PathFold.key(LogicalPath.normalize(file.relativePath())))
+				.collect(Collectors.toSet());
 	}
 
 	private static Set<String> receiptPaths(Map<String, Map<String, MergeReceipt>> receipts) {
@@ -320,17 +328,9 @@ public final class InGameSession {
 	static void supersede(ClientStorage storage, List<FileEdit> landed, OwedFiles owed) throws IOException {
 		SessionWrites session = storage.sessionWrites();
 		if (!session.started()) return;
-		Set<String> written = new HashSet<>();
-		for (FileEdit file : landed) {
-			if (file.root() == Root.GAME_DIR) {
-				written.add(PathFold.key(LogicalPath.normalize(file.relativePath())));
-			}
-		}
 		Set<String> behind = new HashSet<>(session.entries().keySet());
-		behind.removeAll(written);
-		for (FileEdit row : owed.rows()) {
-			if (row.root() == Root.GAME_DIR) behind.add(PathFold.key(LogicalPath.normalize(row.relativePath())));
-		}
+		behind.removeAll(gameKeys(landed));
+		behind.addAll(gameKeys(owed.rows()));
 		storage.writeSessionWrites(forNextGame(storage, session, behind));
 	}
 

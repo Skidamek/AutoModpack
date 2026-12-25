@@ -3,8 +3,6 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,10 +11,7 @@ import java.util.TreeMap;
 
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
-import pl.skidam.automodpack_core.json.AppendLog;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
-import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -28,34 +23,45 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  */
 final class TimelineStore {
 	private static final int MAX_ENTRIES = 64;
-	private static final Map<Path, FullEntry> FULL = new LinkedHashMap<>(16, 0.75f, true) {
-		@Override
-		protected boolean removeEldestEntry(Map.Entry<Path, FullEntry> eldest) {
-			return size() > MAX_ENTRIES;
-		}
-	};
-	private static final Map<Path, ReceiptEntry> RECEIPTS = new LinkedHashMap<>(16, 0.75f, true) {
-		@Override
-		protected boolean removeEldestEntry(Map.Entry<Path, ReceiptEntry> eldest) {
-			return size() > MAX_ENTRIES;
-		}
-	};
 
-	private record FullEntry(FileCache.FileFingerprint fingerprint, long validatedAtNanos, List<Snapshot> entries) {}
+	private static final Memo<List<Snapshot>> FULL = new Memo<>();
+	private static final Memo<Map<String, Long>> RECEIPTS = new Memo<>();
 
-	private record ReceiptEntry(FileCache.FileFingerprint fingerprint, long validatedAtNanos, Map<String, Long> pins) {}
+	/** One parse per path, answered only while the file is provably the one that was parsed. */
+	private static final class Memo<T> {
+		private record Parsed<T>(FileCache.FileFingerprint fingerprint, long validatedAtNanos, T parsed) {}
+
+		private final Map<Path, Parsed<T>> entries = new LinkedHashMap<>(16, 0.75f, true) {
+			@Override
+			protected boolean removeEldestEntry(Map.Entry<Path, Parsed<T>> eldest) {
+				return size() > MAX_ENTRIES;
+			}
+		};
+
+		synchronized T lookup(Path file, FileCache.FileFingerprint fingerprint) {
+			Parsed<T> entry = entries.get(key(file));
+			return entry != null && sameFingerprint(entry.fingerprint(), fingerprint, entry.validatedAtNanos())
+					? entry.parsed()
+					: null;
+		}
+
+		synchronized void store(Path file, FileCache.FileFingerprint fingerprint, long validatedAtNanos, T parsed) {
+			entries.put(key(file), new Parsed<>(fingerprint, validatedAtNanos, parsed));
+		}
+
+		synchronized void remove(Path file) {
+			entries.remove(key(file));
+		}
+
+		private static Path key(Path file) {
+			return file.toAbsolutePath().normalize();
+		}
+	}
 
 	private TimelineStore() {}
 
 	static List<Snapshot> lookupFull(Path file, FileCache.FileFingerprint fingerprint) {
-		Path key = key(file);
-		synchronized (FULL) {
-			FullEntry entry = FULL.get(key);
-			if (entry != null && sameFingerprint(entry.fingerprint(), fingerprint, entry.validatedAtNanos())) {
-				return entry.entries();
-			}
-		}
-		return null;
+		return FULL.lookup(file, fingerprint);
 	}
 
 	static void storeFull(
@@ -63,21 +69,12 @@ final class TimelineStore {
 			FileCache.FileFingerprint fingerprint,
 			long validatedAtNanos,
 			List<Snapshot> entries) {
-		if (fingerprint == null) return;
-		Path key = key(file);
-		synchronized (FULL) {
-			FULL.put(key, new FullEntry(fingerprint, validatedAtNanos, List.copyOf(entries)));
-		}
+		FULL.store(file, fingerprint, validatedAtNanos, List.copyOf(entries));
 	}
 
 	static void invalidate(Path file) {
-		Path key = key(file);
-		synchronized (FULL) {
-			FULL.remove(key);
-		}
-		synchronized (RECEIPTS) {
-			RECEIPTS.remove(key);
-		}
+		FULL.remove(file);
+		RECEIPTS.remove(file);
 	}
 
 	/** The timeline's pinned object references for a receipt, parsed straight from the schema-3 delta lines without proving trees. */
@@ -91,25 +88,12 @@ final class TimelineStore {
 		if (!snapshot.isTrackedRegularFile()) {
 			throw new IOException("Client instance timeline is unreadable; refusing to collect: " + file);
 		}
-		FileCache.FileFingerprint fingerprint = snapshot.fingerprint();
-		Path key = key(file);
-		synchronized (RECEIPTS) {
-			ReceiptEntry cached = RECEIPTS.get(key);
-			if (cached != null && sameFingerprint(cached.fingerprint(), fingerprint, cached.validatedAtNanos())) {
-				return cached.pins();
-			}
-		}
+		Map<String, Long> cached = RECEIPTS.lookup(file, snapshot.fingerprint());
+		if (cached != null) return cached;
 		ReceiptFold fold = new ReceiptFold();
-		try {
-			log(file).observe(fold::next);
-		} catch (AppendLog.UnusableContentException e) {
-			throw new IOException("Client instance timeline is unreadable; refusing to collect: " + file, e);
-		}
-		long validatedAt = FileCache.clockStamp(clockAnchor);
+		ClientStateJournal.observe(file, fold::next);
 		Map<String, Long> pins = Collections.unmodifiableMap(new TreeMap<>(fold.pins));
-		synchronized (RECEIPTS) {
-			RECEIPTS.put(key, new ReceiptEntry(fingerprint, validatedAt, pins));
-		}
+		RECEIPTS.store(file, snapshot.fingerprint(), FileCache.clockStamp(clockAnchor), pins);
 		return pins;
 	}
 
@@ -119,15 +103,7 @@ final class TimelineStore {
 		}
 	}
 
-	private static AppendLog log(Path file) {
-		return new AppendLog(file, "Instance timeline", AppendLog.Fate.UNIQUE);
-	}
-
-	private static Path key(Path file) {
-		return file.toAbsolutePath().normalize();
-	}
-
-	private static boolean sameFingerprint(
+	static boolean sameFingerprint(
 			FileCache.FileFingerprint left,
 			FileCache.FileFingerprint right,
 			long validatedAtNanos) {
@@ -142,36 +118,17 @@ final class TimelineStore {
 	private static final class ReceiptFold {
 		private final Map<String, Long> pins = new TreeMap<>();
 		private long previousSeq = ClientStateJournal.NO_PARENT;
-		private boolean first = true;
 
 		String next(String line) {
-			ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT
-					.fromJson(line, ClientStorageJsons.SnapshotFields.class);
-			if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
-			if (fields.schemaVersion != 3) {
-				if (fields.schemaVersion > 3) {
-					throw new AppendLog.SchemaAheadException(
-							"Instance timeline snapshot schema " + fields.schemaVersion + " is newer than 3");
-				}
-				throw new IllegalArgumentException("Unsupported snapshot schema " + fields.schemaVersion);
-			}
-			if (fields.parentSeq != previousSeq) {
-				throw new IllegalArgumentException(
-						"Snapshot " + fields.seq + " does not follow snapshot " + previousSeq);
-			}
-			if (fields.tree == null || fields.tree.files == null) {
+			ClientStorageJsons.SnapshotFields fields = ClientStateJournal.parseLine(line, previousSeq);
+			if (fields.tree.files == null) {
 				throw new IllegalArgumentException("Snapshot " + fields.seq + " carries no tree");
 			}
-			if (fields.delta && first) {
-				throw new IllegalArgumentException("The first snapshot " + fields.seq + " carries only changes");
-			}
-			Kind kind = Kind.parseDeclared(fields.kind);
-			if (kind == null) throw new IllegalArgumentException("Snapshot is missing its kind");
-			instant(fields.createdAt);
+			ClientStateJournal.kind(fields.kind);
+			ClientStateJournal.instant(fields.createdAt);
 			fields.tree.files.forEach(this::pin);
 			if (fields.replaced != null) fields.replaced.forEach(this::pin);
 			previousSeq = fields.seq;
-			first = false;
 			return line;
 		}
 
@@ -180,22 +137,10 @@ final class TimelineStore {
 			String hash = HashUtils.normalizeSha1(file.sha1());
 			long size = file.size();
 			Long previous = pins.get(hash);
-			if (previous == null) {
-				pins.put(hash, size);
-				return;
-			}
-			if (previous >= 0 && size >= 0 && previous.longValue() != size) {
+			if (previous != null && previous >= 0 && size >= 0 && previous.longValue() != size) {
 				throw new IllegalArgumentException("Conflicting object sizes for " + hash);
 			}
-			if (previous == -1 && size >= 0) pins.put(hash, size);
-		}
-
-		private static Instant instant(String value) {
-			try {
-				return Instant.parse(value);
-			} catch (DateTimeParseException | NullPointerException e) {
-				throw new IllegalArgumentException("Invalid snapshot timestamp", e);
-			}
+			if (previous == null || previous == -1 && size >= 0) pins.put(hash, size);
 		}
 	}
 }

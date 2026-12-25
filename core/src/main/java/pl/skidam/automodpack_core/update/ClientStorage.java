@@ -204,7 +204,7 @@ public final class ClientStorage {
 
 	/**
 	 * The two working directories of an older version's projection swap. Nothing writes them any more; they are read
-	 * only to roll a journal that version left behind forward, and swept ({@link PublicationSweep#settleLegacyDirectories}).
+	 * only to roll a journal that version left behind forward, and swept ({@link #settleLegacyDirectories}).
 	 */
 	public Path legacyIncomingDirectory() {
 		return gameDirectory.resolve(LEGACY_CLIENT_INCOMING_DIR).normalize();
@@ -656,4 +656,18 @@ public final class ClientStorage {
 		return Objects.requireNonNull(path, description).toAbsolutePath().normalize();
 	}
 
+	/**
+	 * Settles the two directories an older version's swap left behind: a crash between its moves left {@code backup/}
+	 * as the only complete projection, which goes back to {@code active/}; otherwise both go.
+	 */
+	public void settleLegacyDirectories() throws IOException {
+		apply(() -> {
+			FileTrees.delete(legacyIncomingDirectory());
+			Path backup = legacyBackupDirectory();
+			if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) {
+				if (Files.exists(activeDirectory(), LinkOption.NOFOLLOW_LINKS)) FileTrees.delete(backup);
+				else FileTrees.moveRecoverableDirectory(backup, activeDirectory());
+			}
+		});
+	}
 }

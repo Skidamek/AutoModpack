@@ -185,9 +185,11 @@ public final class ClientGenerationDiff {
 		return JUNK_NAMES.contains(lower) || lower.startsWith("._") || lower.startsWith(".nfs");
 	}
 
-	private static void readProjection(ClientStorage storage, ModpackContentFields installed, OwedFiles owed,
-			Map<FileKey, FileState> files)
-			throws IOException {
+	private static void readProjection(
+			ClientStorage storage,
+			ModpackContentFields installed,
+			OwedFiles owed,
+			Map<FileKey, FileState> files) throws IOException {
 		FileCache cache = storage.identity().files;
 		for (FileEdit row : owed.rows()) {
 			if (row.root() != Root.PROJECTION || row.after() == null) continue;
@@ -275,9 +277,7 @@ public final class ClientGenerationDiff {
 		files.put(key, new FileState(hash, size, true));
 	}
 
-	private static Set<FileKey> drift(
-			Map<String, ModpackContentItem> installedItems,
-			Map<FileKey, FileState> files) {
+	private static Set<FileKey> drift(Map<String, ModpackContentItem> installedItems, Map<FileKey, FileState> files) {
 		Set<FileKey> drift = new TreeSet<>(FileKey.ORDER);
 		installedItems.forEach((path, item) -> {
 			FileKey key = new FileKey(Root.PROJECTION, path);
@@ -524,8 +524,7 @@ public final class ClientGenerationDiff {
 				if (missing.contains(hash)) fetched.putIfAbsent(hash, source);
 			}
 		}
-		return new ObjectCensus(
-				targetHashes, present, missing, sources, items, List.copyOf(fetched.values()));
+		return new ObjectCensus(targetHashes, present, missing, sources, items, List.copyOf(fetched.values()));
 	}
 
 	/** The settings files a merged item is made from, each as an item of its own. */
@@ -590,8 +589,8 @@ public final class ClientGenerationDiff {
 
 	/** Whether a projection file is what the manifest item says; an editable one only has to be there. */
 	private static boolean holds(ModpackContentItem item, FileState observed) {
-		return observed != null && observed.regularFile() && (item.editable
-				|| observed.size() == item.size && item.sha1.equalsIgnoreCase(observed.sha1()));
+		return observed != null && observed.regularFile()
+				&& (item.editable || observed.size() == item.size && item.sha1.equalsIgnoreCase(observed.sha1()));
 	}
 
 	static String normalize(String hash) {

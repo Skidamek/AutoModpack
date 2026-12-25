@@ -6,18 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.storage.LogCapture;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 
 /** The next boot copies a failed or killed detached helper run into latest.log, exactly once. */
@@ -37,16 +31,16 @@ class HelperRunMirrorTest {
 				"[2026-01-01 00:00:02] [AutoModpack update helper] Update helper run ended after 1.0s",
 				"RESULT: FAILED the pending update is still not recovered");
 
-		try (Capture capture = Capture.attach()) {
+		try (LogCapture capture = LogCapture.attach(DetachedUpdateHelper.class, Level.ERROR)) {
 			DetachedUpdateHelper.mirrorRecentRuns(game);
 
-			assertEquals(1, capture.errors().size());
-			assertTrue(capture.errors().get(0).contains("still not recovered"));
-			assertTrue(capture.errors().get(0).contains("Update recovery attempt 1 failed"));
+			assertEquals(1, capture.messages().size());
+			assertTrue(capture.messages().get(0).contains("still not recovered"));
+			assertTrue(capture.messages().get(0).contains("Update recovery attempt 1 failed"));
 
 			capture.clear();
 			DetachedUpdateHelper.mirrorRecentRuns(game);
-			assertTrue(capture.errors().isEmpty());
+			assertTrue(capture.messages().isEmpty());
 		}
 		assertEquals(1, markerCount(helperLog));
 	}
@@ -60,15 +54,15 @@ class HelperRunMirrorTest {
 				"[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
 				"[2026-01-01 00:00:01] [AutoModpack update helper] Update recovery attempt 1 failed: status BLOCKED");
 
-		try (Capture capture = Capture.attach()) {
+		try (LogCapture capture = LogCapture.attach(DetachedUpdateHelper.class, Level.ERROR)) {
 			DetachedUpdateHelper.mirrorRecentRuns(game);
 
-			assertEquals(1, capture.errors().size());
-			assertTrue(capture.errors().get(0).contains("stopped before it wrote a result footer"));
+			assertEquals(1, capture.messages().size());
+			assertTrue(capture.messages().get(0).contains("stopped before it wrote a result footer"));
 
 			capture.clear();
 			DetachedUpdateHelper.mirrorRecentRuns(game);
-			assertTrue(capture.errors().isEmpty());
+			assertTrue(capture.messages().isEmpty());
 		}
 		assertEquals(1, markerCount(helperLog));
 	}
@@ -82,12 +76,12 @@ class HelperRunMirrorTest {
 				"[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
 				"[2026-01-01 00:00:01] [AutoModpack update helper] Update helper run ended after 1.0s", "RESULT: OK");
 
-		try (Capture capture = Capture.attach()) {
+		try (LogCapture capture = LogCapture.attach(DetachedUpdateHelper.class, Level.ERROR)) {
 			DetachedUpdateHelper.mirrorRecentRuns(game);
-			assertTrue(capture.errors().isEmpty());
+			assertTrue(capture.messages().isEmpty());
 
 			DetachedUpdateHelper.mirrorRecentRuns(game);
-			assertTrue(capture.errors().isEmpty());
+			assertTrue(capture.messages().isEmpty());
 		}
 		assertEquals(1, markerCount(helperLog));
 	}
@@ -111,41 +105,4 @@ class HelperRunMirrorTest {
 		return count;
 	}
 
-	private static final class Capture extends AbstractAppender implements AutoCloseable {
-		private final List<String> errors = new CopyOnWriteArrayList<>();
-		private final Logger logger;
-
-		private Capture(Logger logger) {
-			super("helper-mirror-capture", null, null, true, null);
-			this.logger = logger;
-		}
-
-		static Capture attach() {
-			LoggerContext context = (LoggerContext) LogManager.getContext(false);
-			Logger logger = context.getLogger(DetachedUpdateHelper.class.getName());
-			Capture capture = new Capture(logger);
-			capture.start();
-			logger.addAppender(capture);
-			return capture;
-		}
-
-		@Override
-		public void append(LogEvent event) {
-			if (event.getLevel() == Level.ERROR) errors.add(event.getMessage().getFormattedMessage());
-		}
-
-		List<String> errors() {
-			return List.copyOf(errors);
-		}
-
-		void clear() {
-			errors.clear();
-		}
-
-		@Override
-		public void close() {
-			logger.removeAppender(this);
-			stop();
-		}
-	}
 }

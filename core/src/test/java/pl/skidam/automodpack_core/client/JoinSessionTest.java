@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -24,18 +23,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -46,13 +44,13 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
-import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 /** The join ladder's policy: prompts, persistence, wire outcomes, transport ownership, detachment and self-check silence. */
+@ExtendWith(FabricEnvironment.class)
 class JoinSessionTest {
 	private static final String PACK = "join001";
 	private static final String FILE = "config/base.toml";
@@ -61,7 +59,6 @@ class JoinSessionTest {
 	@TempDir
 	Path temporaryDirectory;
 
-	private Environment previousEnvironment;
 	private ClientScenario client;
 	private ClientStorage storage;
 	private ScriptedFetch fetcher;
@@ -71,7 +68,6 @@ class JoinSessionTest {
 
 	@BeforeEach
 	void setUp() throws Exception {
-		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 		}
@@ -86,7 +82,6 @@ class JoinSessionTest {
 	@AfterEach
 	void tearDown() throws Exception {
 		ClientScenario.awaitSessions();
-		TestEnvironment.restore(previousEnvironment);
 	}
 
 	@Test
@@ -184,7 +179,7 @@ class JoinSessionTest {
 	void acceptingTheOfferFetchesThePackWhenTheVersionSyncFindsNothing() throws Exception {
 		SelectedModpackTarget target = installed("base");
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
-		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
+		fetcher.reply(fetched(target, connection, secret(), new OfflineTransport()));
 		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), false, () -> false);
 
 		await(() -> prompts.offers == 1);
@@ -201,7 +196,7 @@ class JoinSessionTest {
 		ConnectionStore.saveConnection(storage, PACK, storedOrigin);
 		ConnectionJsons.ConnectionInfo newOrigin = connection("new.example", "new-endpoint.example");
 
-		fetcher.reply(fetched(target, newOrigin, secret(), new CountingTransport()));
+		fetcher.reply(fetched(target, newOrigin, secret(), new OfflineTransport()));
 		CompletableFuture<JoinOutcome> first = session.reconcile(newOrigin, secret(), true, null);
 
 		assertTrue(prompts.originLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS));
@@ -217,7 +212,7 @@ class JoinSessionTest {
 		ConnectionStore.saveConnection(storage, PACK, approved);
 		prompts.reset();
 
-		fetcher.reply(fetched(target, newOrigin, secret(), new CountingTransport()));
+		fetcher.reply(fetched(target, newOrigin, secret(), new OfflineTransport()));
 		JoinOutcome second = session.reconcile(newOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CONTINUE, second);
@@ -250,17 +245,17 @@ class JoinSessionTest {
 	void transportIsClosedExactlyOnceOrOwnershipPassesToTheUpdater() throws Exception {
 		SelectedModpackTarget current = installed("base");
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
-		CountingTransport noWorkTransport = new CountingTransport();
+		OfflineTransport noWorkTransport = new OfflineTransport();
 		fetcher.reply(fetched(current, connection, secret(), noWorkTransport));
 
 		JoinOutcome noWork = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CONTINUE, noWork);
-		assertEquals(1, noWorkTransport.closes, "the flow closes an unused transport once");
+		assertEquals(1, noWorkTransport.closes.get(), "the flow closes an unused transport once");
 		assertTrue(updaters.created.isEmpty());
 
 		SelectedModpackTarget next = client.next(current, Map.of(FILE, "next"));
-		CountingTransport updateTransport = new CountingTransport();
+		OfflineTransport updateTransport = new OfflineTransport();
 		fetcher.reply(fetched(next, connection, secret(), updateTransport));
 
 		JoinOutcome update = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
@@ -269,7 +264,7 @@ class JoinSessionTest {
 		assertEquals(1, updaters.created.size());
 		RecordingUpdater updater = updaters.only();
 		assertSame(updateTransport, updater.transport, "the updater owns the transport");
-		assertEquals(0, updateTransport.closes, "the session does not close a transport it handed over");
+		assertEquals(0, updateTransport.closes.get(), "the session does not close a transport it handed over");
 		assertEquals(1, updater.updates);
 	}
 
@@ -278,13 +273,13 @@ class JoinSessionTest {
 		SelectedModpackTarget current = installed("base");
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
 		updaters.throwOnCreate = true;
-		CountingTransport transport = new CountingTransport();
+		OfflineTransport transport = new OfflineTransport();
 		fetcher.reply(fetched(client.next(current, Map.of(FILE, "next")), connection, secret(), transport));
 
 		JoinOutcome outcome = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, outcome);
-		assertEquals(1, transport.closes, "the flow closes the transport when the updater cannot take it");
+		assertEquals(1, transport.closes.get(), "the flow closes the transport when the updater cannot take it");
 		assertEquals(1, prompts.failures);
 	}
 
@@ -294,7 +289,7 @@ class JoinSessionTest {
 		storage.setDetached(PACK, true);
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
 		updaters.throwOnCreate = true;
-		CountingTransport transport = new CountingTransport();
+		OfflineTransport transport = new OfflineTransport();
 		fetcher.reply(fetched(target, connection, secret(), transport));
 
 		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), true, null);
@@ -302,7 +297,7 @@ class JoinSessionTest {
 		prompts.detachedSync.run();
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, result.get(AWAIT_SECONDS, TimeUnit.SECONDS));
-		assertEquals(1, transport.closes, "the flow closes the transport when the updater cannot take it");
+		assertEquals(1, transport.closes.get(), "the flow closes the transport when the updater cannot take it");
 		assertEquals(1, prompts.failures);
 	}
 
@@ -315,7 +310,7 @@ class JoinSessionTest {
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
 		updaters.silentResult = PackSession.SilentOutcome.NEEDS_REVIEW;
 
-		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
+		fetcher.reply(fetched(target, connection, secret(), new OfflineTransport()));
 		JoinOutcome outcome = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, outcome);
@@ -333,7 +328,7 @@ class JoinSessionTest {
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
 		updaters.silentResult = PackSession.SilentOutcome.UPDATING;
 
-		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
+		fetcher.reply(fetched(target, connection, secret(), new OfflineTransport()));
 		JoinOutcome refused = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, refused);
@@ -343,7 +338,7 @@ class JoinSessionTest {
 
 		prompts.reset();
 		updaters.silentResult = PackSession.SilentOutcome.CONTINUE;
-		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
+		fetcher.reply(fetched(target, connection, secret(), new OfflineTransport()));
 		JoinOutcome applied = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CONTINUE, applied);
@@ -366,7 +361,7 @@ class JoinSessionTest {
 		SelectedModpackTarget current = installed("base");
 		SelectedModpackTarget next = client.next(current, Map.of(FILE, "next"));
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
-		CountingTransport transport = new CountingTransport();
+		OfflineTransport transport = new OfflineTransport();
 		fetcher.reply(fetched(next, connection, secret(), transport));
 		prompts.throwOnWait = true;
 
@@ -374,7 +369,7 @@ class JoinSessionTest {
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, outcome);
 		assertEquals(1, updaters.only().closes, "the updater is closed when the connecting screen cannot be left");
-		assertEquals(1, transport.closes, "closing the updater releases the taken transport");
+		assertEquals(1, transport.closes.get(), "closing the updater releases the taken transport");
 	}
 
 	@Test
@@ -384,7 +379,7 @@ class JoinSessionTest {
 		assertTrue(storage.isDetached(PACK), "the fixture marks the active pack detached");
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
 
-		CountingTransport firstTransport = new CountingTransport();
+		OfflineTransport firstTransport = new OfflineTransport();
 		fetcher.reply(fetched(target, connection, secret(), firstTransport));
 		CompletableFuture<JoinOutcome> first = session.reconcile(connection, secret(), true, null);
 
@@ -393,9 +388,9 @@ class JoinSessionTest {
 		prompts.detachedContinue.run();
 		prompts.detachedContinue.run();
 		assertEquals(JoinOutcome.CONTINUE, first.get(AWAIT_SECONDS, TimeUnit.SECONDS));
-		assertEquals(1, firstTransport.closes, "a second click does not close or answer again");
+		assertEquals(1, firstTransport.closes.get(), "a second click does not close or answer again");
 
-		CountingTransport secondTransport = new CountingTransport();
+		OfflineTransport secondTransport = new OfflineTransport();
 		fetcher.reply(fetched(target, connection, secret(), secondTransport));
 		CompletableFuture<JoinOutcome> second = session.reconcile(connection, secret(), true, null);
 
@@ -403,7 +398,7 @@ class JoinSessionTest {
 		assertEquals(2, prompts.detachedJoins, "the next detached join warns again");
 		prompts.detachedContinue.run();
 		assertEquals(JoinOutcome.CONTINUE, second.get(AWAIT_SECONDS, TimeUnit.SECONDS));
-		assertEquals(1, secondTransport.closes);
+		assertEquals(1, secondTransport.closes.get());
 	}
 
 	@Test
@@ -413,7 +408,7 @@ class JoinSessionTest {
 		ConnectionStore.saveConnection(storage, PACK, storedOrigin);
 		ConnectionJsons.ConnectionInfo newOrigin = connection("new.example", "new-endpoint.example");
 
-		CountingTransport successTransport = new CountingTransport();
+		OfflineTransport successTransport = new OfflineTransport();
 		fetcher.reply(fetched(target, newOrigin, secret(), successTransport));
 		CompletableFuture<JoinOutcome> success = session.reconcile(newOrigin, secret(), true, null);
 
@@ -425,7 +420,7 @@ class JoinSessionTest {
 		assertEquals(0, prompts.disconnects);
 		assertEquals(0, prompts.multiplayers);
 		assertEquals(0, prompts.failures);
-		assertEquals(1, successTransport.closes);
+		assertEquals(1, successTransport.closes.get());
 
 		ClientScenario failingClient = ClientScenario.open(temporaryDirectory.resolve("failing-world"));
 		SelectedModpackTarget failingTarget = pack(failingClient, Map.of(FILE, "base"));
@@ -438,7 +433,7 @@ class JoinSessionTest {
 		RecordingPrompts failingPrompts = new RecordingPrompts();
 		JoinSession failingSession = new JoinSession(
 				failingClient.storage, failingClient.loader, failingPrompts, failingFetcher, failingUpdaters);
-		CountingTransport failureTransport = new CountingTransport();
+		OfflineTransport failureTransport = new OfflineTransport();
 		failingFetcher.reply(fetched(failingTarget, failingOrigin, new Secrets.Secret("", 1L), failureTransport));
 
 		CompletableFuture<JoinOutcome> failure = failingSession.reconcile(failingOrigin, secret(), true, null);
@@ -450,12 +445,12 @@ class JoinSessionTest {
 		assertEquals(FailureDestination.MULTIPLAYER, failingPrompts.lastFailure.returnDestination());
 		assertEquals(1, failingPrompts.disconnects);
 		assertEquals(0, failingPrompts.multiplayers);
-		assertEquals(1, failureTransport.closes);
+		assertEquals(1, failureTransport.closes.get());
 	}
 
 	@Test
 	void selfCheckStopsQuietlyWhenTheFetchFails() throws Exception {
-		SelectedModpackTarget target = installed("base");
+		installed("base");
 		ConnectionJsons.ConnectionInfo stored = connection("origin.example", "endpoint.example");
 		ConnectionStore.saveConnection(storage, PACK, stored);
 		ConnectionStore.saveClientSecret(storage, PACK, stored.origin, secret());
@@ -734,57 +729,4 @@ class JoinSessionTest {
 		}
 	}
 
-	/** Counts closes; every transfer is a hard test failure because the ladder decisions need no bytes. */
-	private static final class CountingTransport implements PackTransport {
-		int closes;
-
-		@Override
-		public CompletableFuture<Path> downloadObject(
-				byte[] key,
-				Path destination,
-				long fileSize,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
-		}
-
-		@Override
-		public CompletableFuture<Path> downloadSmallObject(
-				byte[] key,
-				Path destination,
-				long maxBytes,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
-		}
-
-		@Override
-		public String windowSummary() {
-			return "";
-		}
-
-		@Override
-		public void abortTransfers() {}
-
-		@Override
-		public void close() {
-			closes++;
-		}
-	}
 }

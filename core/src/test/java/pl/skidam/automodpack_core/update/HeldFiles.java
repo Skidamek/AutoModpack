@@ -24,8 +24,7 @@ public final class HeldFiles {
 	/** Puts every changed file of the active pack back through {@code commit}. */
 	public static void putBackDrift(ClientStorage storage, UpdateCommit commit, SelectedModpackTarget active)
 			throws IOException {
-		ClientGenerationReconcile.putBackDrift(
-				storage, commit, ClientGenerationDiff.verdict(storage, active));
+		ClientGenerationReconcile.putBackDrift(storage, commit, ClientGenerationDiff.verdict(storage, active));
 	}
 
 	public static OfflineRepair repair(ClientStorage storage, Predicate<Path> held) {

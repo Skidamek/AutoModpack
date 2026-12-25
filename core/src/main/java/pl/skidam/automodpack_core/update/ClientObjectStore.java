@@ -96,15 +96,23 @@ public final class ClientObjectStore {
 		if (evictionFailure != null) return new Acquisition(Acquisition.Outcome.EVICTION_FAILED, evictionFailure);
 		for (Path candidate : candidates) {
 			if (!FileIntegrity.matchesObject(candidate, storeObject, size, sha1, cache)) continue;
-			VerifiedFileTransfer.publish(
-					VerifiedFileTransfer.Request
-							.of(
-									candidate, storeObject, size, sha1, VerifiedFileTransfer.How.COPY,
-									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-							.cache(cache));
+			VerifiedFileTransfer.publish(objectCopy(candidate, storeObject, size, sha1, cache));
 			return new Acquisition(Acquisition.Outcome.COPIED, null);
 		}
 		return new Acquisition(Acquisition.Outcome.MISSING_SOURCE, null);
+	}
+
+	private static VerifiedFileTransfer.Request objectCopy(
+			Path source,
+			Path object,
+			long size,
+			String sha1,
+			FileCache cache) {
+		return VerifiedFileTransfer.Request
+				.of(
+						source, object, size, sha1, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+				.cache(cache);
 	}
 
 	/** Keeps a copy of {@code source}, whose bytes are {@code sha1}, in the store. An object that is already there stays. */
@@ -112,12 +120,7 @@ public final class ClientObjectStore {
 		Path object = storage.objectFile(sha1);
 		FileCache cache = storage.identity().files;
 		if (FileIntegrity.matchesNamed(object, size, sha1, cache)) return;
-		VerifiedFileTransfer.publish(
-				VerifiedFileTransfer.Request
-						.of(
-								source, object, size, sha1, VerifiedFileTransfer.How.COPY,
-								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-						.cache(cache));
+		VerifiedFileTransfer.publish(objectCopy(source, object, size, sha1, cache));
 	}
 
 	/**
@@ -142,13 +145,7 @@ public final class ClientObjectStore {
 		try {
 			Files.write(temporary, bytes);
 			// The caller took the SHA-1 over exactly these bytes, so the publication copies without a second read.
-			VerifiedFileTransfer.publish(
-					VerifiedFileTransfer.Request
-							.of(
-									temporary, object, bytes.length, hash, VerifiedFileTransfer.How.COPY,
-									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-							.cache(cache)
-							.callerSha1(hash));
+			VerifiedFileTransfer.publish(objectCopy(temporary, object, bytes.length, hash, cache).callerSha1(hash));
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
@@ -418,13 +415,11 @@ public final class ClientObjectStore {
 			long expectedSize = entry.getValue();
 			Path object = storage.objectFile(hash);
 			if (Files.isSymbolicLink(object) || !Files.exists(object, LinkOption.NOFOLLOW_LINKS)) {
-				missingCount = ObjectStoreMaintenance.addExact(missingCount, 1, "missing referenced object count");
+				missingCount++;
 				continue;
 			}
 			long size = expectedSize >= 0 ? expectedSize : Files.size(object);
-			if (!FileIntegrity.matchesNamed(object, size, hash, cache)) {
-				invalidCount = ObjectStoreMaintenance.addExact(invalidCount, 1, "invalid referenced object count");
-			}
+			if (!FileIntegrity.matchesNamed(object, size, hash, cache)) invalidCount++;
 		}
 		return new ReferenceValidity(missingCount, invalidCount);
 	}

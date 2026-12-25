@@ -661,24 +661,14 @@ public final class PackWorkspace {
 
 	private static String storefrontLabel(PlatformCache.Record record) {
 		if (record == null) return null;
-		String fileName = null;
-		if (record.modrinth() != null) {
-			fileName = record.modrinth().fileName();
-		} else if (record.curseforge() != null) {
-			fileName = record.curseforge().fileName();
+		var modrinth = record.modrinth();
+		var curseforge = record.curseforge();
+		if (modrinth == null && curseforge == null) return null;
+		String fileName = modrinth != null ? modrinth.fileName() : curseforge.fileName();
+		if (fileName != null && !fileName.isBlank()) {
+			return JarUtils.hasJarExtension(fileName) ? fileName.substring(0, fileName.length() - 4) : fileName;
 		}
-		if (fileName != null && !fileName.isBlank()) return stripJar(fileName);
-		String version = null;
-		if (record.modrinth() != null) {
-			version = record.modrinth().fileVersion();
-		} else if (record.curseforge() != null) {
-			version = record.curseforge().fileVersion();
-		}
+		String version = modrinth != null ? modrinth.fileVersion() : curseforge.fileVersion();
 		return version == null || version.isBlank() ? null : version;
-	}
-
-	private static String stripJar(String fileName) {
-		return fileName.toLowerCase(Locale.ROOT).endsWith(".jar") ? fileName.substring(0, fileName.length() - 4)
-				: fileName;
 	}
 }

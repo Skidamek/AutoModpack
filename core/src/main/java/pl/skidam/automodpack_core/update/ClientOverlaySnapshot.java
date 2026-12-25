@@ -54,14 +54,7 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 				throw new IllegalArgumentException("Overlay row base is invalid: " + path);
 			}
 			Objects.requireNonNull(state, "state");
-			if (state.regularFile()) {
-				if (!HashUtils.isSha1(state.sha1()) || state.size() < 0) {
-					throw new IllegalArgumentException("Overlay row content is invalid: " + path);
-				}
-				state = new FileState(HashUtils.normalizeSha1(state.sha1()), state.size(), true);
-			} else {
-				state = REMOVED;
-			}
+			state = content(state, "Overlay row", path);
 		}
 
 		/** The one parse of a stored row; unusable content fails this boot in place so an edit never silently vanishes. */
@@ -128,8 +121,7 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 		return rows.values().stream().sorted(Comparator.comparing(Row::key, Key.ORDER)).toList();
 	}
 
-	/** The root of every overlay row's bytes; unreadable state refuses collection instead of dropping overlay bytes. */
-	/** The player's edits to every pack in {@code packs}. */
+	/** The bytes of the player's edits to every pack in {@code packs}; unreadable state refuses collection instead of dropping them. */
 	static GcRoot root(ClientStorage storage, Predicate<String> packs) {
 		return retained -> {
 			for (var pack : storage.stateSnapshot().overlays().entrySet()) {
@@ -153,7 +145,16 @@ public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
 		return HexFormat.of().formatHex(digest.digest());
 	}
 
-	private static String base(String sha1) {
+	/** {@code state} in its one stored form: canonical bytes, or {@link #REMOVED}. */
+	static FileState content(FileState state, String owner, String path) {
+		if (!state.regularFile()) return REMOVED;
+		if (!HashUtils.isSha1(state.sha1()) || state.size() < 0) {
+			throw new IllegalArgumentException(owner + " content is invalid: " + path);
+		}
+		return new FileState(HashUtils.normalizeSha1(state.sha1()), state.size(), true);
+	}
+
+	static String base(String sha1) {
 		return sha1 == null || sha1.isEmpty() ? "" : HashUtils.normalizeSha1(sha1);
 	}
 }

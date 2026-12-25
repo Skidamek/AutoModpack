@@ -6,7 +6,6 @@ import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.RestartDemand;
-import pl.skidam.automodpack_core.update.RestartPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 
 /**
@@ -104,7 +103,7 @@ final class ApplyPolicy {
 			Set<RestartReason> reasons,
 			boolean absorbStandardModsMutations) {
 		return new RestartPlan(
-				RestartPolicy.atPreload(reasons, absorbStandardModsMutations), launchRestartType(installKind, reasons),
+				RestartDemand.atPreload(reasons, absorbStandardModsMutations), launchRestartType(installKind, reasons),
 				RestartGuard.ALLOW);
 	}
 
@@ -114,7 +113,7 @@ final class ApplyPolicy {
 			Set<RestartReason> reasons,
 			Set<String> changedPaths) {
 		return new RestartPlan(
-				RestartPolicy.inGame(reasons, changedPaths), inGameRestartType(installKind, reasons),
+				RestartDemand.inGame(reasons, changedPaths), inGameRestartType(installKind, reasons),
 				RestartGuard.ALLOW);
 	}
 

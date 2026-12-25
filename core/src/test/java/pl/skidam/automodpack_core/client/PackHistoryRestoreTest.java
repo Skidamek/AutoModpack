@@ -18,12 +18,10 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -39,7 +37,6 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientGenerationCatalog;
-import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -54,23 +51,12 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * Pack history offers a restore exactly when the rollback plan would accept it. Restoring a pack version applies that
  * version under the player's kept selection, so groups the player never picked are not needed on this computer.
  */
+@ExtendWith(FabricEnvironment.class)
 class PackHistoryRestoreTest {
 	private static final String PACK = "chaos01";
 
-	private static Environment previousEnvironment;
-
 	@TempDir
 	Path temporaryDirectory;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
-	}
 
 	private record Group(GroupSelectionMode mode, String path, String content) {}
 
@@ -289,7 +275,6 @@ class PackHistoryRestoreTest {
 		long currentSeq = -1;
 		Set<Long> expectedRestorable = new TreeSet<>();
 		if (activePack) {
-			ClientGenerationStore generations = new ClientGenerationStore(storage);
 			for (JournalEntry entry : entries) {
 				if (entry.contentToken().equals(active.contentToken)) {
 					currentSeq = entry.seq();
@@ -322,6 +307,15 @@ class PackHistoryRestoreTest {
 		mainGroup.selection = GroupSelectionMode.REQUIRED;
 		mainGroup.files = files;
 		groups.put("main", mainGroup);
+		return stage(storage, parent, version, groups);
+	}
+
+	/** Stages the next version of the pack with {@code groups}, or the first one when there is no parent. */
+	private static SelectedModpackTarget stage(
+			ClientStorage storage,
+			SelectedModpackTarget parent,
+			int version,
+			Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups) throws IOException {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = PACK;
 		fields.modpackName = "All The Chaos";
@@ -442,27 +436,13 @@ class PackHistoryRestoreTest {
 							String.valueOf(content.length), false, HashUtils.sha1(content), "0"));
 			groupFields.put(entry.getKey(), fields);
 		}
-		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
-		fields.modpackId = PACK;
-		fields.modpackName = "All The Chaos";
-		fields.loader = "";
-		fields.loaderVersion = "";
-		fields.mcVersion = "";
-		fields.groups = groupFields;
-		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		PackDocument document = parent == null ? TestPacks.document(manifest)
-				: TestPacks.document(
-						manifest, parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
-		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(
-				document, parent == null ? null : parent.selection().intent(), SelectionIntent.DEFAULTS,
-				ClientPlatform.current());
+		return stage(storage, parent, version, groupFields);
 	}
 
 	private static Optional<ModpackApply.Prepared> planRollback(ClientScenario client, JournalEntry entry)
 			throws Exception {
 		SelectedModpackTarget target = GenerationHistory.load(client.storage, PACK).rollbackTarget(entry);
-		try (ModpackApply apply = ModpackApply.open(target, client.storage, null, null, null, false, client.loader)) {
+		try (ModpackApply apply = new ModpackApply(target, client.storage, null, null, null, false, client.loader)) {
 			return apply.planRollback();
 		}
 	}

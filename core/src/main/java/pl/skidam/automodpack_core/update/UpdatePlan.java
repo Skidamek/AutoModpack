@@ -77,8 +77,9 @@ public final class UpdatePlan {
 			List<FileEdit> files,
 			Set<RestartReason> restartReasons,
 			ChangeSet consequences) {
-		return new UpdatePlan(activeModpackId == null || activeModpackId.isBlank() ? ""
-				: ModpackId.requireValid(activeModpackId), "", "", "", files, restartReasons, List.of(), consequences);
+		return new UpdatePlan(
+				activeModpackId == null || activeModpackId.isBlank() ? "" : ModpackId.requireValid(activeModpackId), "",
+				"", "", files, restartReasons, List.of(), consequences);
 	}
 
 	public UpdatePlan validated() {
@@ -91,8 +92,7 @@ public final class UpdatePlan {
 			Set<RestartReason> restartReasons,
 			List<Conflict> conflicts,
 			ChangeSet consequences) {
-		return hasPackTarget()
-				? new UpdatePlan(modpackId, packTarget(), files, restartReasons, conflicts, consequences)
+		return hasPackTarget() ? new UpdatePlan(modpackId, packTarget(), files, restartReasons, conflicts, consequences)
 				: forTimelineRestore(modpackId, files, restartReasons, consequences);
 	}
 
@@ -292,7 +292,7 @@ public final class UpdatePlan {
 
 	/**
 	 * Why an applied plan mentions a relaunch. {@link #blocksHotLoad()} is the preload half of
-	 * {@link RestartPolicy}: the loader version and the vanilla {@code mods/} tree this boot cannot
+	 * {@link RestartDemand}: the loader version and the vanilla {@code mods/} tree this boot cannot
 	 * re-scan. Selection reasons only narrate the run. In-game demand also looks at changed paths, so a
 	 * projection-only mod update with no reason here is still {@link RestartDemand#REQUIRED} in-game.
 	 */

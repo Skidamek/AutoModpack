@@ -14,16 +14,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -41,6 +39,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * and type. Every plan is built by the real planner over real storage, so a row pins today's behavior instead of a
  * re-implementation of it.
  */
+@ExtendWith(FabricEnvironment.class)
 class ApplyPolicyTest {
 	private static final String PACK = "pack001";
 	private static final String OTHER_PACK = "pack002";
@@ -53,18 +52,7 @@ class ApplyPolicyTest {
 	@TempDir
 	Path temporaryDirectory;
 
-	private static Environment previousEnvironment;
 	private int worlds;
-
-	@BeforeAll
-	static void installEnvironment() {
-		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
-	}
-
-	@AfterAll
-	static void restoreEnvironment() {
-		TestEnvironment.restore(previousEnvironment);
-	}
 
 	private record World(ClientStorage storage, ModpackLoaderService loader) {}
 
@@ -115,7 +103,7 @@ class ApplyPolicyTest {
 	}
 
 	private static void install(World world, SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+		try (ModpackApply apply = new ModpackApply(target, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
@@ -214,8 +202,8 @@ class ApplyPolicyTest {
 		World world = world();
 		SelectedModpackTarget installed = installAndReturn(world, files(CONFIG, "base"));
 		if (row.scenario() == SwitchScenario.REMOVAL) {
-			try (ModpackApply apply = ModpackApply
-					.open(installed, world.storage(), null, null, null, false, world.loader())) {
+			try (ModpackApply apply = new ModpackApply(
+					installed, world.storage(), null, null, null, false, world.loader())) {
 				ModpackApply.Prepared prepared = apply.planRemoval(ModpackApply.RemovalKind.REMOVAL, "test");
 				try (ModpackUpdater updater = new ModpackUpdater(
 						world.storage(), world.loader(), installed, ModpackUpdater.Source.offline())) {
@@ -384,7 +372,7 @@ class ApplyPolicyTest {
 		try (ModpackUpdater updater = new ModpackUpdater(
 				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
 			ApplyPolicy.RestartPlan plan = row.mode() == Mode.LAUNCH ? updater.launchRestartPlan(applied)
-					: updater.restartPlan(applied, row.mode() == Mode.SILENT_CORRECTION);
+					: updater.restartPlan(applied, row.mode() == Mode.SILENT_CORRECTION, Set.of());
 			assertEquals(row.expectedDemand(), plan.demand(), row.name());
 			assertEquals(row.expectedType(), plan.type(), row.name());
 			assertEquals(row.expectedGuard(), plan.guard(), row.name());

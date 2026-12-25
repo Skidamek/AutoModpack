@@ -1,22 +1,27 @@
 package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.O;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.T;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.X;
-import static pl.skidam.automodpack_core.update.PlannerTableFixtures.config;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.assertRemoved;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.assertUntouched;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.files;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.finalHash;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.input;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.item;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.ledger;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.live;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.mod;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.overlay;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.packManifest;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.present;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.projectedFiles;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.projection;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.state;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.tombstone;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.with;
@@ -69,7 +74,7 @@ class PlannerScenarioTest {
 						item("config/shared.json", baseB, 1, true)),
 				present("mods/shared.jar", sharedB, 1), present("mods/b.jar", bOnly, 1),
 				present("config/shared.json", baseB, 1));
-		Map<FileKey, FileState> initial = files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(local, 1)));
+		Map<FileKey, FileState> initial = files(live("mods/local.jar", local, 1));
 		ClientOverlaySnapshot aOverlay = overlay(a, Map.of("config/shared.json", state(editedA, 1)));
 		UpdatePlan first = UpdatePlanner.plan(
 				new UpdatePlanner.Input(null, a, initial)
@@ -87,28 +92,10 @@ class PlannerScenarioTest {
 						.standardMods(List.of(mod("mods/local.jar", local, "local")))
 						.targetOverlay(aOverlay));
 
-		assertTrue(
-				second.files()
-						.stream()
-						.anyMatch(
-								op -> op.root() == Root.PROJECTION && op.relativePath().equals("mods/a.jar")
-										&& op.operation() == OperationType.DELETE));
-		assertFalse(
-				second.operations()
-						.stream()
-						.anyMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals("mods/local.jar")));
-		assertTrue(
-				second.files()
-						.stream()
-						.anyMatch(
-								file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar")
-										&& file.after() != null));
-		assertFalse(
-				third.files()
-						.stream()
-						.anyMatch(
-								file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar")
-										&& file.after() != null));
+		assertRemoved(second, Root.PROJECTION, "mods/a.jar");
+		assertUntouched(second, "mods/local.jar");
+		assertNotNull(finalHash(second, Root.PROJECTION, "mods/b.jar"));
+		assertNull(finalHash(third, Root.PROJECTION, "mods/b.jar"));
 		assertTrue(
 				third.operations()
 						.stream()
@@ -116,12 +103,7 @@ class PlannerScenarioTest {
 								op -> op.root() == Root.GAME_DIR && op.relativePath().equals("config/shared.json")
 										&& editedA.equals(op.expectedHash())),
 				"switching back to A brings back the player's edit of A's version");
-		assertTrue(
-				third.files()
-						.stream()
-						.anyMatch(
-								file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/local.jar")
-										&& file.after() != null));
+		assertNotNull(finalHash(third, Root.GAME_DIR, "mods/local.jar"));
 	}
 
 	@Test
@@ -156,10 +138,7 @@ class PlannerScenarioTest {
 		ModpackJsons.ModpackContentFields targetWithoutDuplicate = with(
 				"mods/other.jar", item("mods/other.jar", X, 9, false), present("mods/other.jar", X, 9));
 		Map<FileKey, FileState> files = files(
-				Map.of(
-						new FileKey(Root.PROJECTION, "mods/server.jar"), state(T, 9),
-						new FileKey(Root.PROJECTION, "mods/other.jar"), state(X, 9),
-						new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8)));
+				projection("mods/server.jar", T, 9), projection("mods/other.jar", X, 9), live("mods/local.jar", O, 8));
 		UpdatePlanner.NestedCandidate candidate = new UpdatePlanner.NestedCandidate(
 				new NestedCopy("mods/provider.jar", T, 9), Set.of(new NestedConflicts.Collider("mods/local.jar", O)));
 
@@ -169,7 +148,7 @@ class PlannerScenarioTest {
 						.standardMods(List.of(mod("mods/local.jar", O, "r")))
 						.nestedCandidates(List.of(candidate)));
 		assertTrue(dropped.conflicts().stream().anyMatch(conflict -> conflict.sourcePath().equals("mods/local.jar")));
-		assertTrue(dropped.operations().stream().noneMatch(op -> op.relativePath().equals("mods/provider.jar")));
+		assertUntouched(dropped, "mods/provider.jar");
 		assertTrue(dropped.generatedCopies().isEmpty());
 
 		UpdatePlan kept = UpdatePlanner.plan(
@@ -203,10 +182,8 @@ class PlannerScenarioTest {
 			removals.put(path, ClientOverlaySnapshot.REMOVED);
 		}
 		ClientOverlaySnapshot rows = overlay(installed, removals);
-		UpdatePlan plan = UpdatePlanner.plan(
-				new UpdatePlanner.Input(installed, target, files)
-						.installedOverlay(rows)
-						.targetOverlay(rows));
+		UpdatePlan plan = UpdatePlanner
+				.plan(new UpdatePlanner.Input(installed, target, files).installedOverlay(rows).targetOverlay(rows));
 		assertTrue(
 				plan.operations()
 						.stream()
@@ -217,10 +194,7 @@ class PlannerScenarioTest {
 				plan.operations()
 						.stream()
 						.anyMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals(demoted)));
-		assertTrue(
-				plan.operations()
-						.stream()
-						.noneMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals(kept)));
+		assertUntouched(plan, kept);
 	}
 
 	@Test

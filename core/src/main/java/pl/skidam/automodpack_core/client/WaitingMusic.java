@@ -207,57 +207,43 @@ public final class WaitingMusic {
 		}
 
 		private void begin(PackTransport transport) {
+			Path object = HashUtils.isSha1(advertisedSha1) ? storage.objectFile(advertisedSha1) : null;
+			boolean cached = object != null && !superseded() && holdsPlayable(object);
+			if (!cached && object != null && transport != null && !superseded()) {
+				try {
+					// A lease adds this in-flight pin beside the instance's durable receipt; publishing the receipt here would drop
+					// download pins another subsystem reserved for the same run.
+					musicLease = ClientObjectStore.acquireLease(storage, Set.of(advertisedSha1));
+				} catch (IOException e) {
+					LOGGER.warn("Could not pin the waiting music object during fetch", e);
+				}
+			}
+
 			synchronized (LOCK) {
-				if (ended || current != this) {
+				if (superseded() || object == null || !cached && transport == null) {
 					completeKind(Kind.BUNDLED);
-					return;
+				} else if (cached) {
+					loopFile = object;
+					completeKind(Kind.LOOP);
+				} else {
+					CompletableFuture.runAsync(() -> fetch(transport, object), DownloadClient.NET_EXECUTOR);
 				}
 			}
-			if (!HashUtils.isSha1(advertisedSha1)) {
-				completeKind(Kind.BUNDLED);
-				return;
-			}
-			Path object = storage.objectFile(advertisedSha1);
+		}
+
+		private boolean superseded() {
+			return ended || current != this;
+		}
+
+		private boolean holdsPlayable(Path object) {
 			try {
-				if (Files.isRegularFile(object)) {
-					long size = Files.size(object);
-					if (size <= StoragePaths.WAITING_MUSIC_MAX_BYTES
-							&& FileIntegrity.matchesNamed(object, size, advertisedSha1, storage.identity().files)) {
-						synchronized (LOCK) {
-							if (ended || current != this) {
-								completeKind(Kind.BUNDLED);
-								return;
-							}
-							loopFile = object;
-							completeKind(Kind.LOOP);
-						}
-						return;
-					}
-				}
+				if (!Files.isRegularFile(object)) return false;
+				long size = Files.size(object);
+				return size <= StoragePaths.WAITING_MUSIC_MAX_BYTES
+						&& FileIntegrity.matchesNamed(object, size, advertisedSha1, storage.identity().files);
 			} catch (IOException e) {
 				LOGGER.warn("Could not read the cached waiting music object; fetching it again", e);
-			}
-			if (ended || current != this) {
-				completeKind(Kind.BUNDLED);
-				return;
-			}
-			if (transport == null) {
-				completeKind(Kind.BUNDLED);
-				return;
-			}
-			try {
-				// A lease adds this in-flight pin beside the instance's durable receipt; publishing the receipt here would drop
-				// download pins another subsystem reserved for the same run.
-				musicLease = ClientObjectStore.acquireLease(storage, Set.of(advertisedSha1));
-			} catch (IOException e) {
-				LOGGER.warn("Could not pin the waiting music object during fetch", e);
-			}
-			synchronized (LOCK) {
-				if (ended || current != this) {
-					completeKind(Kind.BUNDLED);
-					return;
-				}
-				CompletableFuture.runAsync(() -> fetch(transport, object), DownloadClient.NET_EXECUTOR);
+				return false;
 			}
 		}
 

@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -17,6 +16,7 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.NestedConflicts.StandardRoot;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;

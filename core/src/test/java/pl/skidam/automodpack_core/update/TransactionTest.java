@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.update;
 
-import pl.skidam.automodpack_core.fs.ValidatedSources;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -21,12 +20,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -93,16 +94,6 @@ class TransactionTest {
 	}
 
 	private static final class Crash extends Error {}
-
-	@Test
-	void aWholeApplyWritesThePlanOnceAppendsItsPhasesAndRetiresTheJournal() throws Exception {
-		Installed installed = install();
-		assertInstanceOf(
-				UpdateCommit.Applied.class, UpdateTestFixtures.commits(installed.storage())
-						.run(new UpdateCommit.Fresh(() -> built(installed), null)));
-		assertFalse(Files.exists(installed.storage().transactionFile()));
-		assertArrayEquals(SEALED_BYTES, Files.readAllBytes(installed.storage().activePath(SEALED_MOD)));
-	}
 
 	@ParameterizedTest
 	@EnumSource(UpdateCommit.Step.class)
@@ -180,38 +171,15 @@ class TransactionTest {
 		assertStillRecovers(fixture);
 	}
 
-	@Test
-	void aTerminatedGarbageLineSetsTheJournalAside() throws Exception {
+	/** A torn line, an unknown phase, another transaction's record and a newer record schema all end the journal's trust. */
+	@ParameterizedTest
+	@ValueSource(strings = {"{\"schemaVersion\":1",
+			"{\"schemaVersion\":1,\"transactionId\":\"%s\",\"phase\":\"EXPLODED\"}",
+			"{\"schemaVersion\":1,\"transactionId\":\"00000000-0000-0000-0000-000000000000\",\"phase\":\"COMMITTED\"}",
+			"{\"schemaVersion\":9,\"transactionId\":\"%s\",\"phase\":\"COMMITTED\"}"})
+	void aRecordThisJournalCannotTrustSetsItAside(String record) throws Exception {
 		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
-		fixture.appendRaw("\n{\"schemaVersion\":1\n");
-		assertNull(fixture.cursor());
-		assertSetAside(fixture.journal());
-	}
-
-	@Test
-	void anUnknownPhaseNameSetsTheJournalAsideInsteadOfReadingAnEarlierPhase() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
-		fixture.appendRaw(
-				"\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"EXPLODED\"}");
-		assertNull(fixture.cursor());
-		assertSetAside(fixture.journal());
-	}
-
-	@Test
-	void aRecordOfAnotherTransactionSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
-		fixture.appendRaw(
-				"\n{\"schemaVersion\":1,\"transactionId\":\"00000000-0000-0000-0000-000000000000\",\"phase\":\"COMMITTED\"}\n");
-		assertNull(fixture.cursor());
-		assertSetAside(fixture.journal());
-	}
-
-	@Test
-	void aRecordWithAnUnknownRecordSchemaSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
-		fixture.appendRaw(
-				"\n{\"schemaVersion\":9,\"transactionId\":\"" + fixture.transactionId()
-						+ "\",\"phase\":\"COMMITTED\"}\n");
+		fixture.appendRaw("\n" + record.replace("%s", fixture.transactionId()) + "\n");
 		assertNull(fixture.cursor());
 		assertSetAside(fixture.journal());
 	}
@@ -279,12 +247,14 @@ class TransactionTest {
 		assertTrue(Files.exists(fixture.journal()));
 	}
 
-	@Test
-	void corruptTransactionIsSetAsideAndStartupSeesNoTransaction() throws Exception {
+	@ParameterizedTest
+	@ValueSource(strings = {"\"plan\":{\"restartReasons\":[\"GONE_REASON\"]}",
+			"\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\",\"plan\":{}",
+			"\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\""})
+	void anUnusableTransactionIsSetAsideWithItsBytes(String fields) throws Exception {
 		Path file = temporaryDirectory.resolve("update-transaction.json");
-		Files.writeString(
-				file, "{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION
-						+ ",\"plan\":{\"restartReasons\":[\"GONE_REASON\"]}}");
+		String document = "{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION + "," + fields + "}";
+		Files.writeString(file, document);
 		assertNull(new UpdateJournal(file).read());
 		assertTrue(Files.notExists(file));
 		try (var leftovers = Files.list(temporaryDirectory)) {
@@ -292,68 +262,9 @@ class TransactionTest {
 					.filter(path -> path.getFileName().toString().startsWith("update-transaction.json.corrupt-"))
 					.toList();
 			assertEquals(1, aside.size());
-			assertTrue(Files.readString(aside.get(0)).contains("GONE_REASON"));
+			assertEquals(document, Files.readString(aside.get(0)));
 		}
 		assertNull(new UpdateJournal(file).read());
-	}
-
-	@Test
-	void emptyPlanObjectIsSetAsideAndStartupSeesNoTransaction() throws Exception {
-		Path file = temporaryDirectory.resolve("update-transaction.json");
-		Files.writeString(
-				file, "{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION
-						+ ",\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\",\"plan\":{}}");
-		assertNull(new UpdateJournal(file).read());
-		assertTrue(Files.notExists(file));
-		try (var leftovers = Files.list(temporaryDirectory)) {
-			assertEquals(
-					1,
-					leftovers.filter(
-							path -> path.getFileName().toString().startsWith("update-transaction.json.corrupt-"))
-							.toList()
-							.size());
-		}
-	}
-
-	@Test
-	void incompleteTransactionIsSetAsideAndStartupSeesNoTransaction() throws Exception {
-		Path file = temporaryDirectory.resolve("update-transaction.json");
-		Files.writeString(
-				file, "{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION
-						+ ",\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\"}");
-		assertNull(new UpdateJournal(file).read());
-		assertTrue(Files.notExists(file));
-		try (var leftovers = Files.list(temporaryDirectory)) {
-			assertEquals(
-					1,
-					leftovers.filter(
-							path -> path.getFileName().toString().startsWith("update-transaction.json.corrupt-"))
-							.toList()
-							.size());
-		}
-	}
-
-	@Test
-	void aTransactionFromAnotherSchemaGenerationIsSetAsideAndStartupSeesNoTransaction() throws Exception {
-		Path file = temporaryDirectory.resolve("update-transaction.json");
-		Files.writeString(
-				file,
-				"{\"schemaVersion\":" + (UpdateTransaction.CURRENT_SCHEMA_VERSION + 1)
-						+ ",\"transactionId\":\"t1\",\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\",\"targetPlatform\":\"linux\","
-						+ "\"plan\":{\"modpackId\":\"packaa1\",\"contentToken\":\"" + TOKEN + "\",\"policySha1\":\""
-						+ TOKEN + "\",\"ledgerDigest\":\"" + TOKEN + "\","
-						+ "\"operations\":[],\"projectedFinalState\":[],\"restartReasons\":[\"SELECTED_MODPACK\"],\"preservations\":[],\"baselineCaptures\":[],\"conflicts\":[],\"generatedCopies\":[],"
-						+ "\"plannedClientConfig\":null,\"consequences\":{\"changes\":[],\"effects\":[]}}}");
-		assertNull(new UpdateJournal(file).read());
-		assertTrue(Files.notExists(file));
-		try (var leftovers = Files.list(temporaryDirectory)) {
-			assertEquals(
-					1,
-					leftovers.filter(
-							path -> path.getFileName().toString().startsWith("update-transaction.json.corrupt-"))
-							.toList()
-							.size());
-		}
 	}
 
 	@Test
@@ -441,7 +352,7 @@ class TransactionTest {
 
 	@Test
 	void aCurrentSchemaJournalWithAWrongDigestIsSetAside() throws Exception {
-		SealFixture fixture = sealFixture();
+		Installed fixture = install();
 		new UpdateJournal(fixture.storage).write(
 				UpdateTestFixtures.createTransaction(fixture.storage, fixture.plan, fixture.target),
 				UpdateTransaction.Phase.PREPARING);
@@ -453,38 +364,13 @@ class TransactionTest {
 		Files.writeString(journal, wrong, StandardCharsets.UTF_8);
 		assertNull(new UpdateJournal(fixture.storage).read());
 		assertFalse(Files.exists(journal));
-		try (var siblings = Files.list(journal.getParent())) {
-			assertTrue(
-					siblings.anyMatch(
-							path -> path.getFileName().toString().startsWith(journal.getFileName() + ".corrupt-")));
-		}
+		assertSetAside(journal);
 		assertFalse(Files.exists(fixture.storage.activePath(SEALED_MOD)));
 	}
 
 	@Test
-	void anRc7InFlightJournalDoesNotBlockAFreshApply() throws Exception {
-		SealFixture fixture = sealFixture();
-		Path journal = fixture.storage.transactionFile();
-		try (InputStream fixtureFile = TransactionTest.class
-				.getResourceAsStream("journals/rc.7-in-flight-update-transaction.json")) {
-			assertNotNull(fixtureFile);
-			Files.write(journal, fixtureFile.readAllBytes());
-		}
-		assertInstanceOf(
-				UpdateCommit.Applied.class, UpdateTestFixtures.commit(fixture.storage, fixture.plan, fixture.target));
-		assertArrayEquals(SEALED_BYTES, Files.readAllBytes(fixture.storage.activePath(SEALED_MOD)));
-		try (var siblings = Files.list(journal.getParent())) {
-			Path aside = siblings
-					.filter(path -> path.getFileName().toString().startsWith(journal.getFileName() + ".corrupt-"))
-					.findFirst()
-					.orElseThrow();
-			assertTrue(Files.readString(aside).contains("\"schemaVersion\":1"));
-		}
-	}
-
-	@Test
 	void anRc7InFlightJournalIsSetAsideAsBeforeAndTheNextApplyReplans() throws Exception {
-		SealFixture fixture = sealFixture();
+		Installed fixture = install();
 		Path journal = fixture.storage.transactionFile();
 		try (InputStream fixtureFile = TransactionTest.class
 				.getResourceAsStream("journals/rc.7-in-flight-update-transaction.json")) {
@@ -503,23 +389,6 @@ class TransactionTest {
 		assertInstanceOf(
 				UpdateCommit.Applied.class, UpdateTestFixtures.commit(fixture.storage, fixture.plan, fixture.target));
 		assertArrayEquals(SEALED_BYTES, Files.readAllBytes(fixture.storage.activePath(SEALED_MOD)));
-	}
-
-	private record SealFixture(ClientStorage storage, SelectedModpackTarget target, UpdatePlan plan) {}
-
-	private SealFixture sealFixture() throws Exception {
-		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		String hash = UpdateTestFixtures.store(storage, SEALED_BYTES);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, SEALED_MOD, "mod", false, hash, SEALED_BYTES.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(
-				target,
-				List.of(
-						PlanRows.operation(
-								Root.PROJECTION, SEALED_MOD, OperationType.INSTALL_OBJECT, hash, SEALED_BYTES.length,
-								null)),
-				List.of(PlanRows.projected(Root.PROJECTION, SEALED_MOD, true, hash, SEALED_BYTES.length)));
-		return new SealFixture(storage, target, plan);
 	}
 
 	// ---- validator mutations ----

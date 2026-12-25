@@ -385,8 +385,8 @@ class ConfigMergeEndToEndTest {
 		ClientMergeResolver.materializeToCas(storage, merges);
 		ModpackJsons.ModpackContentFields installed = observed.installed();
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
-		UpdateTransaction tx = UpdateTransaction.createLeave(UpdateTransaction.Purpose.MODPACK_REMOVAL, 
-				plan,  prior, storage.overlayDigest(installed.modpackId),
+		UpdateTransaction tx = UpdateTransaction.createLeave(
+				UpdateTransaction.Purpose.MODPACK_REMOVAL, plan, prior, storage.overlayDigest(installed.modpackId),
 				new PlannedAgainst(observed.planInputs(), installed.ownershipLedger, observed.owed().transactionId()));
 		tx.setMergeReceiptChanges(merges.receiptPuts(), merges.receiptRemovals());
 		new UpdateCommit(storage).gameRunning(gameRunning)

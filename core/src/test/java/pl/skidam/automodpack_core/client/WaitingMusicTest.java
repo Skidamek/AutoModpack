@@ -16,7 +16,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -26,10 +25,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileLocks;
-import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
-import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -359,7 +356,7 @@ class WaitingMusicTest {
 	}
 
 	/** A platform-style source: serves the object body with its tap, records every fetch. */
-	private static final class FakeTransport implements PackTransport {
+	private static final class FakeTransport extends OfflineTransport {
 		private final byte[] track;
 		private volatile boolean serverHasTrack = true;
 		private volatile boolean corrupt;
@@ -422,43 +419,5 @@ class WaitingMusicTest {
 				}
 			}).thenApply(ignored -> destination);
 		}
-
-		@Override
-		public CompletableFuture<Path> downloadObject(
-				byte[] key,
-				Path destination,
-				long fileSize,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("whole objects are not part of this test"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				IntConsumer progress) {
-			return CompletableFuture.failedFuture(new IOException("unused"));
-		}
-
-		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(
-				byte[] key,
-				Path destination,
-				PackTransport.DocumentConditional conditional,
-				OutputStream tap) {
-			return CompletableFuture.failedFuture(new IOException("unused"));
-		}
-
-		@Override
-		public String windowSummary() {
-			return "no window";
-		}
-
-		@Override
-		public void abortTransfers() {}
-
-		@Override
-		public void close() {}
 	}
 }
