@@ -51,7 +51,7 @@ class HotwireApiServiceTest {
 	void theFlagKeepsHotwireOut() {
 		System.setProperty(HotwireLookup.PROPERTY, "false");
 
-		assertNull(HotwireLookup.findOrNull(() -> false));
+		assertNull(HotwireLookup.findOrNull(getClass().getClassLoader(), () -> false));
 	}
 
 	@Test

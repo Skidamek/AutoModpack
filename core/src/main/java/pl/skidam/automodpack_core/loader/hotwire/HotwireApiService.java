@@ -42,7 +42,7 @@ public final class HotwireApiService implements LiveModService {
 		this.onGameThread = onGameThread;
 	}
 
-	static LiveModService connect(BooleanSupplier onGameThread) {
+	public static LiveModService connect(BooleanSupplier onGameThread) {
 		return new HotwireApiService(HotwireApi.getInstance(), onGameThread);
 	}
 
