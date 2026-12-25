@@ -468,13 +468,10 @@ public class HttpFileDownloader {
 				}
 				DownloadSource resolved = new DownloadSource(
 						redirectTarget(uri, response).toString(), source.provider());
-				if (state != null) {
-					state.rememberResolvedSource(resolved);
-					// edge.forgecdn.net is CurseForge's x-api-key attribution/redirect endpoint; resolving the 302
-					// with a plain non-ranged GET already counts the download, so no second aborted GET is needed on
-					// mediafilez.forgecdn.net.
-					state.markCounted();
-				}
+				// CurseForge documents that the key on this request attributes the download, but not which of the two hosts
+				// counts it. The counted plain GET therefore still runs on the redirect target, so one update sends what
+				// one ordinary download sends: the edge request, then one whole-object GET behind it.
+				if (state != null) state.rememberResolvedSource(resolved);
 				return resolved;
 			}
 		} finally {
