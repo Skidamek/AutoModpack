@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,7 +30,6 @@ import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.launchers.LauncherAdapter;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
@@ -546,6 +544,17 @@ public final class StateHistory {
 		});
 	}
 
+	/** The versions the instance ran at snapshot {@code seq}, or null when it does not name all of them. */
+	public static LauncherVersionSwapper.Versions versionsAt(ClientStorage storage, long seq) throws IOException {
+		return versionsOf(ClientStateJournal.open(storage).require(seq));
+	}
+
+	private static LauncherVersionSwapper.Versions versionsOf(Snapshot snapshot) {
+		LauncherVersionSwapper.Versions ran = snapshot.tree().identity().launcherVersions();
+		return ran == null || ran.loader() == null || ran.loaderVersion() == null || ran.mcVersion() == null ? null
+				: ran;
+	}
+
 	/** The transaction that puts the whole instance back to snapshot {@code seq}, planned on top of any change still being written. */
 	public static UpdateTransaction buildRestoreTransaction(ClientStorage storage, long seq) throws IOException {
 		FileCache cache = storage.identity().files;
@@ -596,21 +605,7 @@ public final class StateHistory {
 				.forTimelineRestore(
 						target.identity().activeModpackId(), files, Set.of(), changesBetween(live, restored))
 				.withRestartReasons(UpdatePlanner.standardModsMutations(files));
-		LauncherVersionSwapper.Versions targetVersions = target.identity().launcherVersions();
-		if (targetVersions != null && targetVersions.loader() != null && targetVersions.loaderVersion() != null
-				&& targetVersions.mcVersion() != null) {
-			LauncherAdapter adapter = LauncherVersionSwapper.detect(storage.gameDirectory());
-			if (adapter != null) {
-				EnumSet<LauncherVersionSwapper.Axis> axes = adapter.requiredAxes(
-						targetVersions.loader(), targetVersions.loaderVersion(), targetVersions.mcVersion());
-				if (!axes.isEmpty()) {
-					plan = plan.withLauncherSwitch(new LauncherVersionSwapper.Switch(axes, targetVersions));
-				}
-			}
-		} else {
-			// The snapshot does not say which versions it ran, so the ones the owed change leads to stay.
-			plan = plan.withLauncherSwitch(owed.launcherSwitch());
-		}
+		plan = VersionSwitches.planReturn(storage, plan, versionsOf(snapshot), owed.launcherSwitch());
 		UpdateTransaction transaction = UpdateTransaction.createTimelineRestore(owed.rebased(plan), seq, target.sha1())
 				.supersedes(owed.transactionId());
 		returnMerges(storage, transaction, snapshot, path -> true);

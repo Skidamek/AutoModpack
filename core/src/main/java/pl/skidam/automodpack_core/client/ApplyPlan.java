@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,14 +13,11 @@ import java.util.TreeSet;
 import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
-import pl.skidam.automodpack_core.launchers.LauncherAdapter;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
-import pl.skidam.automodpack_core.loader.ImplStore;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -45,11 +41,11 @@ import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
-import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdatePlanner;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
+import pl.skidam.automodpack_core.update.VersionSwitches;
 
 /** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, removal, and replan. */
 final class ApplyPlan {
@@ -144,9 +140,9 @@ final class ApplyPlan {
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		UpdatePlan finished = observed.owed()
 				.rebased(
-						withSwitchConsequences(
-								plan, advertised, observed.owed().launcherSwitch(), observed.planInputs().syncVersions,
-								launcherVersionKnown));
+						VersionSwitches.plan(
+								storage, plan, advertised, observed.owed().launcherSwitch(),
+								observed.planInputs().syncVersions, loaderType, launcherVersionKnown));
 		requireFileSlots(finished);
 		return finished;
 	}
@@ -155,41 +151,6 @@ final class ApplyPlan {
 		return new PlannedAgainst(
 				observed.planInputs(), observed.installed() == null ? null : observed.installed().ownershipLedger,
 				observed.owed().transactionId());
-	}
-
-	/**
-	 * Refuses a pack this client cannot run, plans the launcher-metadata switch (with its restart demand) when it can, and
-	 * marks the manual switches. A switch an earlier change still owes counts as made: this one is planned on top of the
-	 * versions it leads to, and whatever this one does not switch stays with it.
-	 */
-	private UpdatePlan withSwitchConsequences(
-			UpdatePlan plan,
-			LauncherVersionSwapper.Versions advertised,
-			LauncherVersionSwapper.Switch owed,
-			boolean syncVersions,
-			BiPredicate<String, String> launcherVersionKnown) throws IOException {
-		if (advertised == null) return plan.withLauncherSwitch(owed);
-		LauncherAdapter adapter = LauncherVersionSwapper.detect(storage.gameDirectory());
-		LauncherVersionSwapper.Versions current = adapter == null ? null : adapter.currentVersions();
-		LauncherVersionSwapper.Versions switched = current == null || owed == null ? current : owed.over(current);
-		LauncherVersionSwapper.Versions target = LauncherVersionSwapper.Versions.merge(advertised, switched);
-		LauncherVersionSwapper.SwitchTarget instance = switched == current ? adapter
-				: (loader, loaderVersion, mcVersion) -> switched
-						.axesTo(new LauncherVersionSwapper.Versions(loader, loaderVersion, mcVersion));
-		LauncherVersionSwapper.SwitchPlan switchPlan = LauncherVersionSwapper.planSwitch(
-				target.loader(), target.loaderVersion(), target.mcVersion(), syncVersions, loaderType,
-				Environment.current().mcVersion(), instance, launcherVersionKnown, ImplStore::runningJarCovers);
-		if (switchPlan.refused()) throw new IOException(switchPlan.refusedReason());
-		if (!switchPlan.required()) return plan.withLauncherSwitch(owed);
-		if (switchPlan.manual()) {
-			return plan.withLauncherSwitch(owed).withRestartReason(RestartReason.MANUAL_VERSION_SWITCH);
-		}
-		EnumSet<LauncherVersionSwapper.Axis> axes = switchPlan.axes();
-		LauncherVersionSwapper.Versions last = new LauncherVersionSwapper.Switch(axes, target).over(switched);
-		if (last.equals(current)) return plan;
-		if (owed != null) axes.addAll(owed.axes());
-		return plan.withLauncherSwitch(
-				new LauncherVersionSwapper.Switch(axes, LauncherVersionSwapper.Versions.merge(last, target)));
 	}
 
 	/**

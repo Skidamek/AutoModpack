@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
@@ -592,9 +593,15 @@ class StateJournalTest {
 				}
 			}
 		});
-		UpdateCommit.Outcome deferred = stagingCommit.run(
-				new UpdateCommit.Fresh(
-						() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
+		UpdateCommit.Outcome deferred;
+		Environment previous = TestEnvironment.swap("neoforge", "1.21.4", "test", "21.4.2");
+		try {
+			deferred = stagingCommit.run(
+					new UpdateCommit.Fresh(
+							() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
+		} finally {
+			TestEnvironment.restore(previous);
+		}
 		assertInstanceOf(UpdateCommit.Deferred.class, deferred);
 		assertEquals(UpdateTransaction.Phase.LANDING, new UpdateJournal(storage).read().phase());
 		assertTrue(
@@ -613,6 +620,43 @@ class StateJournalTest {
 		assertEquals(
 				new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"),
 				LauncherVersionSwapper.currentVersions(storage.gameDirectory()));
+	}
+
+	/** sync-versions is about following a server's pack, and a jar never leaves the player with a game it cannot start. */
+	@Test
+	void aRestoreSwitchesLauncherVersionsWhateverSyncVersionsSaysButNeverToOneThisJarCannotStart() throws Exception {
+		ClientStorage storage = storage();
+		Path mmcPack = storage.gameDirectory().getParent().resolve("mmc-pack.json");
+		Files.writeString(mmcPack, neoforge("1.12.2", "14.23.5"), StandardCharsets.UTF_8);
+		StateHistory.snapshotIfDirty(storage, Set.of(), Kind.LIVE, "", "too old for this jar");
+		Files.writeString(mmcPack, neoforge("1.21.1", "21.1.10"), StandardCharsets.UTF_8);
+		StateHistory.snapshotIfDirty(storage, Set.of(), Kind.LIVE, "", "supported");
+		Files.writeString(mmcPack, neoforge("1.21.4", "21.4.2"), StandardCharsets.UTF_8);
+
+		Environment previous = TestEnvironment.swap("neoforge", "1.21.4", "test", "21.4.2");
+		try {
+			assertThrows(IOException.class, () -> StateHistory.buildRestoreTransaction(storage, 1));
+			assertEquals(
+					new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"),
+					StateHistory.buildRestoreTransaction(storage, 2).plan().launcherSwitch().versions());
+
+			ClientConfigFieldsV3 config = new ClientConfigFieldsV3();
+			config.syncVersions = false;
+			storage.clientConfig().adopt(config);
+			assertThrows(IOException.class, () -> StateHistory.buildRestoreTransaction(storage, 1));
+			assertEquals(
+					new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"),
+					StateHistory.buildRestoreTransaction(storage, 2).plan().launcherSwitch().versions());
+		} finally {
+			TestEnvironment.restore(previous);
+		}
+	}
+
+	private static String neoforge(String mcVersion, String loaderVersion) {
+		return """
+				{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"%s"},{"uid":"net.neoforged","version":"%s"}]}
+				"""
+				.formatted(mcVersion, loaderVersion);
 	}
 
 	@Test

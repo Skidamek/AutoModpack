@@ -16,6 +16,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -368,7 +369,7 @@ public final class ModpackApply implements AutoCloseable {
 	private UpdateCommit.Built rebuild(Prepared plan, UpdateCommit.Cause cause) throws IOException {
 		if (plan.restore != null) {
 			UpdateTransaction rebuilt = StateHistory.buildRestoreTransaction(storage, plan.restore.restoreSeq);
-			plan.changelogs.replaceWith(rebuilt.plan().consequences());
+			recordRestoreChangelogs(plan, rebuilt);
 			return UpdateCommit.Built.of(rebuilt);
 		}
 		try {
@@ -451,8 +452,16 @@ public final class ModpackApply implements AutoCloseable {
 		} else if (plan.planned != null) {
 			plan.changelogs.replaceWith(removalPreview(plan));
 		} else {
-			plan.changelogs.replaceWith(plan.plan().consequences());
+			recordRestoreChangelogs(plan, plan.restore);
 		}
+	}
+
+	private void recordRestoreChangelogs(Prepared plan, UpdateTransaction restore) throws IOException {
+		plan.changelogs.replaceWith(restore.plan().consequences());
+		if (!restore.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) return;
+		LauncherVersionSwapper.Versions ran = StateHistory.versionsAt(storage, restore.restoreSeq);
+		plan.changelogs.setRestartReasons(List.of(RestartReason.MANUAL_VERSION_SWITCH.name()));
+		plan.changelogs.setRequiredLauncherVersions(ran.mcVersion(), ran.loader(), ran.loaderVersion());
 	}
 
 	private void recordUpdateChangelogs(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
