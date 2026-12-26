@@ -22,9 +22,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
+import pl.skidam.automodpack_core.protocol.CertificateRejectedException;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -122,6 +124,17 @@ class ManifestFetcherOfflineTest {
 		assertFalse(connectionFailure(new LocalStorageException("disk full", null)).serverUnreachable());
 		assertFalse(
 				connectionFailure(new IOException(new CertificatePinMismatchException("origin", "old", "new")))
+						.serverUnreachable());
+		assertFalse(
+				connectionFailure(
+						new IOException(
+								new CertificateRejectedException(CertificateRejectedException.Reason.CA_REVOCATION)))
+						.serverUnreachable());
+		assertFalse(
+				connectionFailure(
+						new IOException(
+								"trust callback failed",
+								new ConfigTools.ConfigException("known-hosts", new IOException("denied"))))
 						.serverUnreachable());
 	}
 

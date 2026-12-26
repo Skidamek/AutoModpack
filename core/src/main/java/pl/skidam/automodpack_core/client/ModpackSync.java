@@ -13,6 +13,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -24,6 +25,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
+import pl.skidam.automodpack_core.protocol.CertificateRejectedException;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
@@ -82,10 +84,12 @@ public final class ModpackSync {
 			return failure;
 		}
 
-		/** A changed certificate or a full disk can also stop the connection, and neither is the network's fault. */
+		/** A certificate nobody trusts or this computer's own files can also stop the connection, and neither is the network's fault. */
 		public boolean serverUnreachable() {
 			return state == ManifestFetcher.ManifestFetchState.CONNECTION_FAILED
 					&& Throwables.findCause(failure, CertificatePinMismatchException.class) == null
+					&& Throwables.findCause(failure, CertificateRejectedException.class) == null
+					&& Throwables.findCause(failure, ConfigTools.ConfigException.class) == null
 					&& Throwables.findCause(failure, LocalStorageException.class) == null;
 		}
 	}
