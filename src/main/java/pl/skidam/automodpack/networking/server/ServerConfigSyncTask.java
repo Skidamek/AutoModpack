@@ -62,7 +62,7 @@ public final class ServerConfigSyncTask implements ConfigurationTask {
 		ConnectS2CPacket.loginExecutor().execute(() -> {
 			if (settled.get() || !connection.isConnected()) return;
 			try {
-				ConnectS2CPacket.PreparedConnect prepared = ConnectS2CPacket.prepareConnect(profile, playerName);
+				ConnectS2CPacket.PreparedConnect prepared = ConnectS2CPacket.prepareConnect(connection, profile, playerName);
 				if (prepared.rejectReason() != null) {
 					fail(prepared.rejectReason());
 					return;

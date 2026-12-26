@@ -115,6 +115,19 @@ public class SecretsStore {
 			}
 		}
 
+		/** {@code held} while it is stored for this player and unexpired, else a fresh secret that replaces the player's others. */
+		synchronized Secrets.Secret keepOrIssue(String playerId, Secrets.Secret held, String playerName) {
+			IssuedSecret issued = held == null ? null : bySecret(held.secret());
+			long now = System.currentTimeMillis() / 1000;
+			if (issued != null && issued.playerId().equals(playerId)
+					&& issued.timestamp() + ServerConfigStore.current().secretLifetime * 3600 > now) {
+				return held;
+			}
+			Secrets.Secret fresh = Secrets.generateSecret();
+			save(playerId, fresh, playerName);
+			return fresh;
+		}
+
 		public synchronized void removeByPlayer(String playerId) {
 			if (playerId == null || playerId.isBlank()) return;
 			try {
@@ -214,8 +227,12 @@ public class SecretsStore {
 		return hostSecrets().value().values();
 	}
 
-	public static void saveHostSecret(String playerId, Secrets.Secret secret, String playerName) {
-		hostSecrets().save(playerId, secret, playerName);
+	/**
+	 * The secret one game connection downloads with; {@code held} is what that connection got before, or null. A new one
+	 * revokes the old, so issuing one per notice would cut off a running download and the copy the client saved.
+	 */
+	public static Secrets.Secret keepOrIssueHostSecret(String playerId, Secrets.Secret held, String playerName) {
+		return hostSecrets().keepOrIssue(playerId, held, playerName);
 	}
 
 	public static void removeHostSecret(String playerId) {

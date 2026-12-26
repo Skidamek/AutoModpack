@@ -62,8 +62,8 @@ public class ConnectS2CPacket {
 		}
 	}
 
-	/** Builds the server's {@link WireJsons.ConnectFields} for {@code profile}, issuing a fresh download secret when enabled. */
-	public static PreparedConnect prepareConnect(GameProfile profile, String playerName) {
+	/** Builds the server's {@link WireJsons.ConnectFields} for {@code profile}, with the download secret of {@code connection} when enabled. */
+	public static PreparedConnect prepareConnect(Connection connection, GameProfile profile, String playerName) {
 		boolean generating = Hosting.executor().isGenerating();
 		// A required pack mid-publish would hand out the previous generation to a server whose mods may already differ.
 		if (generating && ServerConfigStore.current().requireAutoModpack) {
@@ -84,8 +84,10 @@ public class ConnectS2CPacket {
 								"AutoModpack modpack hosting is unavailable on the server. Ask the admin to check the server log and try again later."));
 			}
 			if (ServerConfigStore.current().validateSecrets) {
-				secret = Secrets.generateSecret();
-				SecretsStore.saveHostSecret(GameHelpers.getPlayerUUID(profile).toString(), secret, playerName);
+				ModdedClientFlag client = (ModdedClientFlag) connection;
+				secret = SecretsStore.keepOrIssueHostSecret(
+						GameHelpers.getPlayerUUID(profile).toString(), client.automodpack$downloadSecret(), playerName);
+				client.automodpack$setDownloadSecret(secret);
 			}
 			route = WireJsons.RouteFields.fromServerConfig(ServerConfigStore.current());
 		}
@@ -187,7 +189,8 @@ public class ConnectS2CPacket {
 			ServerLoginNetworkAddon addon,
 			GameProfile profile,
 			String playerName) {
-		PreparedConnect prepared = prepareConnect(profile, playerName);
+		PreparedConnect prepared = prepareConnect(
+				((ServerLoginNetworkHandlerAccessor) handler).getConnection(), profile, playerName);
 		if (prepared.rejectReason() != null) {
 			addon.disconnect(prepared.rejectReason());
 			return;

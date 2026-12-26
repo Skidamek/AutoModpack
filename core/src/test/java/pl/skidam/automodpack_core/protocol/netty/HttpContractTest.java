@@ -402,11 +402,9 @@ class HttpContractTest extends HttpContractFixtures {
 			assertFalse(channel.isOpen());
 		}
 		PlayerAccessSnapshot previousAccess = server.authorizationGate().accessSnapshot();
-		server.publishPlayerAccess(
-				new PlayerAccessSnapshot(true, Set.of(), Set.of()));
-		var secret = Secrets.generateSecret();
+		server.publishPlayerAccess(new PlayerAccessSnapshot(true, Set.of(), Set.of()));
 		String playerId = UUID.randomUUID().toString();
-		SecretsStore.saveHostSecret(playerId, secret, "Test Player");
+		var secret = SecretsStore.keepOrIssueHostSecret(playerId, null, "Test Player");
 		try {
 			EmbeddedChannel channel = channel();
 			assertTrue(

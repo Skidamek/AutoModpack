@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.Unique;
 import net.minecraft.network.Connection;
 
 import pl.skidam.automodpack.networking.server.ModdedClientFlag;
+import pl.skidam.automodpack_core.auth.Secrets;
 
 @Mixin(Connection.class)
 public abstract class ConnectionMixin implements ModdedClientFlag {
@@ -17,6 +18,9 @@ public abstract class ConnectionMixin implements ModdedClientFlag {
 
 	@Unique
 	private volatile byte automodpack$serverScreenVersion;
+
+	@Unique
+	private volatile Secrets.Secret automodpack$downloadSecret;
 
 	@Unique
 	private final AtomicBoolean automodpack$pendingConfigSync = new AtomicBoolean();
@@ -39,6 +43,16 @@ public abstract class ConnectionMixin implements ModdedClientFlag {
 	@Override
 	public void automodpack$setServerScreenVersion(byte version) {
 		automodpack$serverScreenVersion = version;
+	}
+
+	@Override
+	public Secrets.Secret automodpack$downloadSecret() {
+		return automodpack$downloadSecret;
+	}
+
+	@Override
+	public void automodpack$setDownloadSecret(Secrets.Secret secret) {
+		automodpack$downloadSecret = secret;
 	}
 
 	@Override

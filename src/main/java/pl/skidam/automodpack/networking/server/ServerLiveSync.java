@@ -108,7 +108,7 @@ public final class ServerLiveSync {
 			boolean force) {
 		if (!connection.isConnected()) return;
 		try {
-			ConnectS2CPacket.PreparedConnect prepared = ConnectS2CPacket.prepareConnect(profile, playerName);
+			ConnectS2CPacket.PreparedConnect prepared = ConnectS2CPacket.prepareConnect(connection, profile, playerName);
 			if (prepared.fields() == null) return;
 			WireJsons.LiveSyncFields live = new WireJsons.LiveSyncFields();
 			live.contentToken = contentToken;

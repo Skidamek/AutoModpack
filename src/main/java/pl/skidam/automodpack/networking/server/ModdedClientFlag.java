@@ -1,6 +1,8 @@
 package pl.skidam.automodpack.networking.server;
 
-/** Whether the client on a connection runs AutoModpack, decided during login and read when the player is placed. Implemented on Connection by ConnectionMixin. */
+import pl.skidam.automodpack_core.auth.Secrets;
+
+/** What login learned about the client on a connection: whether it runs AutoModpack and the download secret it got. Implemented on Connection by ConnectionMixin. */
 public interface ModdedClientFlag {
 	/** Null until the login check decided. */
 	Boolean automodpack$hasAutoModpack();
@@ -11,6 +13,11 @@ public interface ModdedClientFlag {
 	byte automodpack$serverScreenVersion();
 
 	void automodpack$setServerScreenVersion(byte version);
+
+	/** The download secret this connection was given, or null. */
+	Secrets.Secret automodpack$downloadSecret();
+
+	void automodpack$setDownloadSecret(Secrets.Secret secret);
 
 	boolean automodpack$consumePendingConfigSync();
 

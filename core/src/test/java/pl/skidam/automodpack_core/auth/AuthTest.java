@@ -474,6 +474,35 @@ class AuthTest {
 		}
 	}
 
+	/** A live sync notice sends the login's secret again: a new one would revoke the copy the client saved. */
+	@Test
+	void aConnectionKeepsItsSecretUntilTheServerWouldRefuseIt(@TempDir Path directory) {
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(directory.resolve("secrets.json"));
+		long lifetime = ServerConfigStore.current().secretLifetime;
+		try {
+			ServerConfigStore.current().secretLifetime = 1;
+			String player = UUID.randomUUID().toString();
+			Secrets.Secret login = store.keepOrIssue(player, null, "alice");
+			assertEquals(login.secret(), store.keepOrIssue(player, login, "alice").secret());
+			assertNotNull(store.bySecret(login.secret()));
+
+			Secrets.Secret nextLogin = store.keepOrIssue(player, null, "alice");
+			assertNotEquals(login.secret(), nextLogin.secret());
+			assertNull(store.bySecret(login.secret()), "a new login replaces the old secret");
+			assertNotEquals(
+					nextLogin.secret(), store.keepOrIssue(UUID.randomUUID().toString(), nextLogin, "bob").secret());
+
+			Secrets.Secret expired = new Secrets.Secret("expired-secret", now() - 3600);
+			ServerConfigStore.current().secretLifetime = 2;
+			store.save(player, expired, "alice");
+			ServerConfigStore.current().secretLifetime = 1;
+			assertNotEquals(expired.secret(), store.keepOrIssue(player, expired, "alice").secret());
+		} finally {
+			ServerConfigStore.current().secretLifetime = lifetime;
+			store.stopRefresher();
+		}
+	}
+
 	@Test
 	void aSecretAnotherProcessIssuesOrRevokesAppliesWithinTheRefreshWindow(@TempDir Path directory) throws Exception {
 		Path file = directory.resolve("secrets.json");
