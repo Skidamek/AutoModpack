@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +45,11 @@ import pl.skidam.automodpack_core.utils.Throwables;
 /** Builds a pack candidate from the server's folders and its config: prepares the group folders, scans, and checks that the game would start with it. */
 final class CandidateBuilder {
 	private static final Logger LOGGER = LogManager.getLogger(CandidateBuilder.class);
+
+	// Windows fits 259 characters unless long paths are on. The client's temporary name takes 25 of them and its
+	// /automodpack/client/active/ folder 27. The rest is the instance folder a player reported, 'My Modded Server Season 1'
+	// in Prism's default place, at 90.
+	private static final int WINDOWS_PACK_PATH = 259 - 25 - 27 - 90;
 
 	private final Path serverRoot;
 	private final Path groupRoot;
@@ -109,8 +115,25 @@ final class CandidateBuilder {
 					exclusion.source().logicalPath(), exclusion.reason().name().toLowerCase(Locale.ROOT),
 					exclusion.message());
 		}
+		warnAboutLongPaths(candidate);
 		checkpointIdentity();
 		return candidate;
+	}
+
+	/** Only the owner can shorten a path, and only the players on Windows would see that it does not fit. */
+	private static void warnAboutLongPaths(ModpackCandidate candidate) {
+		List<String> tooLong = candidate.manifest()
+				.groups()
+				.values()
+				.stream()
+				.flatMap(group -> group.files().keySet().stream())
+				.filter(path -> path.length() > WINDOWS_PACK_PATH)
+				.sorted(Comparator.comparingInt(String::length).reversed())
+				.toList();
+		if (tooLong.isEmpty()) return;
+		LOGGER.warn(
+				"Many players on Windows cannot install paths over {} characters, and the pack has {}. Shorten or exclude them; the longest has {}: {}",
+				WINDOWS_PACK_PATH, tooLong.size(), tooLong.get(0).length(), tooLong.get(0));
 	}
 
 	/** Checks which group choices this candidate would let a player make that do not start the game; it only ever warns. */
