@@ -309,6 +309,24 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 	}
 
 	@Test
+	void anObjectVerifiedAfterTheRunEndedPinsNothingAndServesTheNextRun() throws Exception {
+		DataRootResolver.Layout layout = layout();
+		byte[] data = bytes(4096, 77);
+		ObjectBatch batch = new ObjectBatch(layout);
+		batch.end();
+
+		QueuedDownload late = stage(batch, data);
+
+		assertNull(
+				late.sliceGuard, "nothing flushes this batch again, so it may not keep the staging directory pinned");
+		assertEquals(0, batch.size());
+		ObjectBatch next = new ObjectBatch(layout);
+		assertTrue(next.adoptHeld(objectTask(data)), "the verified bytes are not downloaded twice");
+		assertEquals(List.of(), next.flush());
+		assertTrue(Files.isRegularFile(layout.objectFile(late.sha1)));
+	}
+
+	@Test
 	void mismatchedBytesAreNeverHeldOrPublished() throws Exception {
 		DataRootResolver.Layout layout = layout();
 		ObjectBatch batch = new ObjectBatch(layout);

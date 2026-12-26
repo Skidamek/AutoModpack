@@ -254,7 +254,7 @@ class Connection implements AutoCloseable {
 		// Both loops start outside the gate: a rejected execute fails every pending request, and completing a future
 		// inline runs caller callbacks that may re-enter submit or the pool's slot callback.
 		if (startWriter) {
-			RuntimeException rejected = launchWriter();
+			Throwable rejected = launchWriter();
 			if (rejected != null) {
 				// A head nobody writes is never answered, so the reader must not be handed this pipeline either.
 				if (startReader) {
@@ -269,7 +269,7 @@ class Connection implements AutoCloseable {
 		if (startReader) {
 			try {
 				executor.execute(this::readLoop);
-			} catch (RuntimeException rejected) {
+			} catch (RuntimeException | Error rejected) {
 				synchronized (gate) {
 					readerRunning = false;
 				}
@@ -280,11 +280,11 @@ class Connection implements AutoCloseable {
 	}
 
 	/** Starts the one writer; null on success, the refusal otherwise, with the writer flag put back so a retry can start it. */
-	private RuntimeException launchWriter() {
+	private Throwable launchWriter() {
 		try {
 			executor.execute(this::writeLoop);
 			return null;
-		} catch (RuntimeException rejected) {
+		} catch (RuntimeException | Error rejected) {
 			synchronized (gate) {
 				writerRunning = false;
 			}
@@ -407,7 +407,7 @@ class Connection implements AutoCloseable {
 			startWriter = !writerRunning;
 			if (startWriter) writerRunning = true;
 		}
-		RuntimeException rejected = startWriter ? launchWriter() : null;
+		Throwable rejected = startWriter ? launchWriter() : null;
 		// The reader's own failure path fails this request and every sibling, outside the gate.
 		if (rejected != null) throw new IOException("Could not start the connection writer for a redirect", rejected);
 	}

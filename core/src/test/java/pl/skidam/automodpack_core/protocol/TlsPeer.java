@@ -38,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -772,6 +773,10 @@ final class TlsPeer implements AutoCloseable {
 
 	/** A raw client connection to this peer, so the ranged wire method is driven directly. */
 	Connection rawConnection(String secret, Runnable onSlotFreed) throws Exception {
+		return rawConnection(secret, onSlotFreed, DownloadClient.NET_EXECUTOR);
+	}
+
+	Connection rawConnection(String secret, Runnable onSlotFreed, Executor executor) throws Exception {
 		String hostHeader = "127.0.0.1:" + port();
 		Socket plain = new Socket(InetAddress.getLoopbackAddress(), port());
 		plain.setSoTimeout(NetworkTimings.NETWORK_TIMEOUT_MILLIS);
@@ -788,8 +793,7 @@ final class TlsPeer implements AutoCloseable {
 		tls.startHandshake();
 		tls.setSoTimeout(0);
 		return new Connection(
-				tls, plain, () -> LaneTrust.BOUND, secret, hostHeader, DownloadClient.NET_EXECUTOR, onSlotFreed,
-				new CodingLedger());
+				tls, plain, () -> LaneTrust.BOUND, secret, hostHeader, executor, onSlotFreed, new CodingLedger());
 	}
 
 	private static SSLContext trustAllContext() throws Exception {

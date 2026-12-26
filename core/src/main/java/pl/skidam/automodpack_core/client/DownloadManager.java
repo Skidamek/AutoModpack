@@ -428,12 +428,13 @@ public class DownloadManager implements DownloadView {
 				.downloadObject(
 						task.sha1.getBytes(StandardCharsets.UTF_8), partial, task.fileSize, sampler.progressHook())
 				.whenComplete((path, error) -> {
-					sampler.flush();
 					Attempt ending = () -> hostOutcome(task, partial, error);
 					try {
+						sampler.flush();
 						hostExecutor.execute(() -> runAttempt(task, ending));
-					} catch (RejectedExecutionException rejected) {
-						runAttempt(task, ending); // shutdown: end the task inline rather than zombie it
+					} catch (RuntimeException | Error noWorker) {
+						// A shut down pool or no memory left for a thread. Nobody hears this future, so the task ends here.
+						runAttempt(task, ending);
 					}
 				});
 	}
@@ -561,7 +562,7 @@ public class DownloadManager implements DownloadView {
 			// A cancel hands the permits back before it shuts the executor down, so its flag is the earlier sign.
 			if (cancelled || downloadExecutor.isShutdown()) throw new InterruptedException();
 		} finally {
-			batch.close();
+			batch.end();
 		}
 	}
 

@@ -99,6 +99,8 @@ final class ObjectBatch {
 	private volatile Boolean enforcementWorks;
 	// Written under admission, so no hold submits to a pool that is already shut down.
 	private volatile boolean closed;
+	// Under admission: the run published for the last time, so nothing held from here on is ever flushed.
+	private boolean ended;
 	// One additive lease per batch: every held object is pinned before it can reach the CAS, and a growing download
 	// never replaces another in-flight pin the way a receipt rewrite did.
 	private SharedObjectOwnership.Lease objectLease;
@@ -138,6 +140,10 @@ final class ObjectBatch {
 
 	void hold(Held object) {
 		synchronized (admission) {
+			if (ended) {
+				releaseSliceGuard(object.task);
+				return;
+			}
 			owned.add(object.file);
 			held.add(object);
 			if (backgroundForce == null || closed) return;
@@ -301,6 +307,22 @@ final class ObjectBatch {
 		}
 		synchronized (flushLock) {
 			releaseLease();
+		}
+	}
+
+	/**
+	 * Closes the batch after its run's last flush. A worker of a cancelled run can still verify an object after that, and
+	 * its file stays in staging, where {@link #adoptHeld} lets the next run take it.
+	 */
+	void end() {
+		close();
+		synchronized (admission) {
+			ended = true;
+			for (Held unpublished : held) {
+				releaseSliceGuard(unpublished.task);
+				owned.remove(unpublished.file);
+			}
+			held.clear();
 		}
 	}
 

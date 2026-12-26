@@ -294,7 +294,7 @@ final class LanePool {
 			CompletableFuture<T> result;
 			try {
 				result = operation.apply(connection);
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				result = CompletableFuture.failedFuture(e);
 			}
 			result.whenComplete((value, error) -> {

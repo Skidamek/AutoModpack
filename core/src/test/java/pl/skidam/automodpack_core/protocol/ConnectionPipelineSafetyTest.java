@@ -14,11 +14,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -61,6 +65,25 @@ class ConnectionPipelineSafetyTest {
 				assertEquals(destination, future.get(5, TimeUnit.SECONDS), "a zero-length body must not spin forever");
 				assertEquals(0, Files.size(destination));
 			}
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {1, 2})
+	void aLaneThatGetsNoThreadFailsItsRequestInsteadOfKeepingIt(int refusedLoop, @TempDir Path directory)
+			throws Exception {
+		AtomicInteger loops = new AtomicInteger();
+		Executor outOfThreads = loop -> {
+			if (loops.incrementAndGet() == refusedLoop) throw new Error("planted");
+			DownloadClient.NET_EXECUTOR.execute(loop);
+		};
+		try (TlsPeer peer = new TlsPeer(request -> { throw new IllegalStateException("never answered"); });
+				Connection connection = peer.rawConnection("test-secret", () -> {}, outOfThreads)) {
+			CompletableFuture<Path> future = connection.sendDownloadFile(
+					HashUtils.sha1(new byte[0]).getBytes(StandardCharsets.UTF_8),
+					Connection.ObjectTake.wholeObject(directory.resolve("object"), null, -1L));
+			ExecutionException thrown = assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
+			assertEquals("planted", TlsPeer.rootCause(thrown).getMessage());
 		}
 	}
 
