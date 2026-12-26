@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..harness import TestCase
-from . import accept_certificate_and_confirm, rcon_generate, scenario, wait_for_client_file
+from . import accept_certificate_and_confirm, rcon_generate, scenario, wait_for_client_file, wait_for_client_file_gone
 
 
 @scenario("gate", description="Release gate: initial sync, live generation update, file deletion, RCON GC", groups=("release",))
@@ -39,6 +39,7 @@ def release_gate(case: TestCase) -> None:
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         accept_certificate_and_confirm(case, bridge, check_layout=True)
         wait_for_client_file(client, marker_rel, expected_text="gen-v2\n", timeout=120.0)
+        wait_for_client_file_gone(client, removable_rel)
 
     with case.step("run server object GC via RCON"):
         gc = case.server.rcon("automodpack generate storage collect confirm")

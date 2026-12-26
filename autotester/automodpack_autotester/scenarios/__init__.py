@@ -199,6 +199,14 @@ def wait_for_client_file(client, rel_path: str, *, expected_text: str | None = N
     raise TimeoutError(f"Client file {rel_path!r} did not appear with expected content within {timeout}s")
 
 
+def wait_for_client_file_gone(client, rel_path: str, *, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while client.game_file_exists(rel_path):
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Client file {rel_path!r} was not removed within {timeout}s")
+        time.sleep(0.1)
+
+
 def start_through_restart(case: TestCase, client, *, attempts: int = 3) -> tuple[BridgeClient, list[str]]:
     """Boot the client, retrying when AutoModpack's auto-restart exits the JVM early.
 

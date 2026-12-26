@@ -176,14 +176,20 @@ def windows_locked_self_update(case: TestCase) -> None:
 
 @scenario(
     "windows-ntfs-locks",
-    description="Verify Windows NTFS file-lock contention, long paths (>260 chars), and junctions",
+    description="Install a file at the longest default Windows path while another process holds a file in the same folder, beside a junction",
     groups=("windows",),
     requires_windows_ntfs=True,
 )
 def windows_ntfs_locks(case: TestCase) -> None:
     """Runs on native Windows or inside the KVM Windows VM worker with real NTFS semantics."""
     marker_rel = "config/amp-win-ntfs-marker.txt"
-    deep_rel = "config/nested_win/ntfs_sub/deep-marker.txt"
+    held_rel = "config/amp-lock-target.txt"
+    client = case.client("win")
+    # The longest path a client accepts without LongPathsEnabled: 259 characters, less the 25 its temp name adds and the
+    # folder of the pack's own copy.
+    room = 259 - 25 - len("/automodpack/client/active") - len(str(getattr(client, "_guest_game_dir", client.game_dir)))
+    deep_rel = "config/" + "a" * 80 + "/"
+    deep_rel += "b" * (room - len("/" + deep_rel + ".txt")) + ".txt"
 
     with case.step("stage server with nested Windows NTFS paths"):
         case.configure_server(connection_mode="HOLEPUNCH")
@@ -192,24 +198,25 @@ def windows_ntfs_locks(case: TestCase) -> None:
         case.server.start()
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
 
-    client = case.client("win")
-    with case.step("verify real Win32 exclusive file lock & NTFS junction"):
-        client.write_game_file("config/amp-lock-target.txt", b"locked-by-av\n")
-        if hasattr(client, "hold_file_lock"):
-            lock_id = client.hold_file_lock("config/amp-lock-target.txt")
-            client.release_file_lock(lock_id)
+    with case.step("hold a player's file exclusively and create an NTFS junction"):
+        client.write_game_file(held_rel, b"locked-by-av\n")
+        lock_id = client.hold_file_lock(held_rel) if hasattr(client, "hold_file_lock") else None
         if hasattr(client, "create_junction"):
             client.write_game_file("config/junction-src/probe.txt", b"junction-ok\n")
             client.create_junction("config/junction-link", "config/junction-src")
             assert client.read_game_file("config/junction-link/probe.txt") == "junction-ok\n"
 
-    with case.step("sync on real Windows NTFS including >260-char path"):
+    with case.step("sync the longest path while the lock is held"):
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         accept_certificate_and_confirm(case, bridge, check_layout=False)
         wait_for_client_file(client, marker_rel, expected_text="win-ntfs-ok\n", timeout=120.0)
         wait_for_client_file(client, deep_rel, expected_text="deep-path-ok\n", timeout=30.0)
+        wait_for_update_journal_settled(client)
+        if lock_id is not None:
+            client.release_file_lock(lock_id)
+        assert client.read_game_file(held_rel) == "locked-by-av\n", "the held file must survive the sync"
         client.stop(force=False)
 
 

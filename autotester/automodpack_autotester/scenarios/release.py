@@ -7,7 +7,14 @@ import time
 from ..bridge import Selector, select_elements
 from ..harness import TestCase
 from ..mods import resolve_mod
-from . import accept_certificate_and_confirm, rcon_generate, scenario, wait_for_client_file, wait_for_tls_fingerprint
+from . import (
+    accept_certificate_and_confirm,
+    rcon_generate,
+    scenario,
+    wait_for_client_file,
+    wait_for_tls_fingerprint,
+    wait_for_update_journal_settled,
+)
 
 
 @scenario(
@@ -90,6 +97,7 @@ def no_modpack_server(case: TestCase) -> None:
 def restart_deletion(case: TestCase) -> None:
     keep_rel = "config/amp-keep.txt"
     doomed_rel = "config/amp-doomed.txt"
+    doomed_mod = "automodpack/client/active/mods/amp-doomed-mod.jar"
 
     with case.step("stage v1 with keep + doomed files and mod jar"):
         case.configure_server(connection_mode="HOLEPUNCH")
@@ -107,6 +115,8 @@ def restart_deletion(case: TestCase) -> None:
         accept_certificate_and_confirm(case, bridge, check_layout=True)
         wait_for_client_file(client, keep_rel, expected_text="keep-v1\n", timeout=120.0)
         wait_for_client_file(client, doomed_rel, expected_text="doomed-v1\n", timeout=30.0)
+        wait_for_update_journal_settled(client)
+        assert client.game_file_exists(doomed_mod), "v1 did not install the mod jar this scenario removes"
 
     with case.step("publish v2 removing doomed file and mod jar"):
         case.stage_server_file(keep_rel, "keep-v2\n")
@@ -127,6 +137,7 @@ def restart_deletion(case: TestCase) -> None:
         keep = client.read_game_file(keep_rel)
         assert keep == "keep-v2\n", f"{keep_rel} is {keep!r} after restart, expected v2"
         assert client.read_game_file(doomed_rel) is None, "Removed file reappeared after restart"
+        assert not client.game_file_exists(doomed_mod), "Removed mod jar reappeared after restart"
         client.stop(force=False)
 
 
