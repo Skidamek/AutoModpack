@@ -24,7 +24,7 @@ import pl.skidam.automodpack_core.utils.ByteFormat;
  *
  * <p>
  * The engage test is a ratio, never a byte rate, so the client's link, the CDN's and the attempts sharing them cancel
- * out. A platform domain at the adequacy bar needs no rescue; an unmeasured domain is never outrun. The probe takes one
+ * out. A platform domain whose attempts together reach the adequacy bar needs no rescue; an unmeasured domain is never outrun. The probe takes one
  * tile of an object the platform is already sending and throws it away, so a measurement never races a download over a
  * file and is never charged. A tile rather than a sample window, because a bounded take measures TCP slow start, whose low bias leaves the
  * rescue off - the safe direction.
@@ -49,7 +49,7 @@ public final class RoutePolicy {
 
 	// The adequacy bar: a platform domain this fast needs no rescue, however much faster the host measures - there is no
 	// problem to fix, only a faster path to take, and taking it costs the host's uplink and disk. What it is: the owner's
-	// bar that a steady platform delivery of 10 MiB/s is broadband-class (a 1 GB file in ~102 s; real packs run 100 MB
+	// bar that a steady platform delivery of 10 MiB/s, summed over the attempts that share the domain, is broadband-class (a 1 GB file in ~102 s; real packs run 100 MB
 	// to 4 GB). What it is not: a claim about any one player's link - a domain below the bar still has to lose the ratio
 	// above to be rescued, and every verdict logs observed speeds so field reports can re-derive the bar like ENGAGE_RATIO.
 	private static final long ADEQUATE_PLATFORM_SPEED = 10L * 1024 * 1024;
@@ -75,8 +75,12 @@ public final class RoutePolicy {
 	private static final class DomainState {
 		// NaN until the first real measurement lands in it: a state that never carried a sample must not read as one.
 		double speed = Double.NaN;
+		// The same windows times the attempts that shared the domain: what it delivers in all, which the bar judges. An
+		// attempt still waiting for its headers counts too, so this reads high and leaves the rescue off.
+		double delivery;
 		long lastSampleNanos;
 		long pendingBytes;
+		long pendingDelivery;
 		long pendingNanos;
 	}
 
@@ -111,20 +115,26 @@ public final class RoutePolicy {
 	 * Feeds one finished transfer window so the source's speed estimate converges on reality. Small windows accumulate
 	 * until they cross {@link #MIN_SAMPLE_BYTES}; true means a new blended estimate landed. Freshness is judged against
 	 * the previous sample's stamp, so a stale estimate is replaced outright instead of being blended in as if live.
+	 * {@code attempts} is how many transfers shared the source while this one ran.
 	 */
-	public synchronized boolean report(String source, long bytesReceived, long durationNanos) {
+	public synchronized boolean report(String source, long bytesReceived, long durationNanos, int attempts) {
 		if (source == null || bytesReceived <= 0 || durationNanos <= 0) return false;
 		DomainState state = states.computeIfAbsent(source, ignored -> new DomainState());
 		state.pendingBytes += bytesReceived;
+		state.pendingDelivery += bytesReceived * attempts;
 		state.pendingNanos += durationNanos;
 		if (state.pendingBytes < MIN_SAMPLE_BYTES) return false;
-		double sample = state.pendingBytes / (state.pendingNanos / 1_000_000_000.0);
+		double seconds = state.pendingNanos / 1_000_000_000.0;
+		double sample = state.pendingBytes / seconds;
+		double delivered = state.pendingDelivery / seconds;
 		state.pendingBytes = 0;
+		state.pendingDelivery = 0;
 		state.pendingNanos = 0;
 		long now = nanoClock.getAsLong();
 		Double previous = freshMeasurement(state, now);
 		state.lastSampleNanos = now;
 		state.speed = previous == null ? sample : EWMA_FACTOR * sample + (1.0 - EWMA_FACTOR) * previous;
+		state.delivery = previous == null ? delivered : EWMA_FACTOR * delivered + (1.0 - EWMA_FACTOR) * state.delivery;
 		bestSpeedObserved = Math.max(bestSpeedObserved, state.speed);
 		return true;
 	}
@@ -146,21 +156,28 @@ public final class RoutePolicy {
 		return state.speed;
 	}
 
-	/** One read of the candidate set: every platform domain's live sample, the fastest, and whether any is under the adequacy bar. */
-	private record Assessment(Double host, double fastest, boolean allMeasured, boolean anyInadequate) {}
+	/** One read of the candidate set: every platform domain's live sample, the fastest, and which side of the adequacy bar they are on. */
+	private record Assessment(
+			Double host,
+			double fastest,
+			boolean allMeasured,
+			boolean anyAdequate,
+			boolean anyInadequate) {}
 
 	private Assessment assess(List<String> platformDomains) {
 		Double host = measuredSpeed(HOST_DOMAIN);
 		double fastest = 0;
+		boolean anyAdequate = false;
 		boolean anyInadequate = false;
 		for (String domain : platformDomains) {
 			if (HOST_DOMAIN.equals(domain)) continue;
 			Double measured = measuredSpeed(domain);
-			if (measured == null) return new Assessment(host, fastest, false, anyInadequate);
+			if (measured == null) return new Assessment(host, fastest, false, anyAdequate, anyInadequate);
 			fastest = Math.max(fastest, measured);
-			if (!adequate(measured)) anyInadequate = true;
+			if (adequate(domain)) anyAdequate = true;
+			else anyInadequate = true;
 		}
-		return new Assessment(host, fastest, true, anyInadequate);
+		return new Assessment(host, fastest, true, anyAdequate, anyInadequate);
 	}
 
 	/**
@@ -171,9 +188,9 @@ public final class RoutePolicy {
 		if (platformDomains.isEmpty()) return platformDomains;
 		Assessment assessment = assess(platformDomains);
 		if (!assessment.allMeasured() || assessment.host() == null) return platformDomains;
-		if (adequate(assessment.fastest())) {
+		if (assessment.anyAdequate()) {
 			LOGGER.debug(
-					"a platform domain measures at least {}; staying platform-first",
+					"a platform domain delivers at least {}; staying platform-first",
 					ByteFormat.formatSpeed(ADEQUATE_PLATFORM_SPEED));
 			return platformDomains;
 		}
@@ -203,9 +220,9 @@ public final class RoutePolicy {
 		return engagement(domain) != null;
 	}
 
-	/** Whether a platform delivering at this rate already does the job, so no rescue is owed it however much faster the host reads. */
-	public boolean adequate(double bytesPerSecond) {
-		return bytesPerSecond >= ADEQUATE_PLATFORM_SPEED;
+	/** Whether a measured domain's attempts together already do the job, so no rescue is owed it however much faster the host reads. */
+	private synchronized boolean adequate(String domain) {
+		return states.get(domain).delivery >= ADEQUATE_PLATFORM_SPEED;
 	}
 
 	/** The engagement, logged once per engaged domain: the observed ratio travels with it, so the constants have a trail to tune against. */
@@ -227,7 +244,7 @@ public final class RoutePolicy {
 	private Engagement engagement(String domain) {
 		Double host = measuredSpeed(HOST_DOMAIN);
 		Double measured = measuredSpeed(domain);
-		if (host == null || measured == null || adequate(measured) || host < ENGAGE_RATIO * measured) return null;
+		if (host == null || measured == null || adequate(domain) || host < ENGAGE_RATIO * measured) return null;
 		return new Engagement(host, measured);
 	}
 

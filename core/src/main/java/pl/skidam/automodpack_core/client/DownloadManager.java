@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -112,6 +113,8 @@ public class DownloadManager implements DownloadView {
 	private volatile PackTransport transport = null;
 	private volatile HostTiles hostTiles = null;
 	private volatile boolean cancelled = false;
+	/** What broke the run's own bookkeeping, for {@link #joinAll} to throw; null in every run that merely fails files. */
+	private volatile Throwable broken;
 
 	// The acquisition summary outlives cancelAllAndShutdown, unlike downloadedCount which resets for the stage line.
 	private final AtomicLong acquiredFiles = new AtomicLong(0);
@@ -258,7 +261,7 @@ public class DownloadManager implements DownloadView {
 			if (outcome == ProbeOutcome.MEASURED) {
 				LOGGER.info("[download] The host wire measured {}", route.measuredSpeed(HOST_DOMAIN));
 			}
-			startQueued();
+			pumpFromWorker();
 		});
 	}
 
@@ -286,7 +289,7 @@ public class DownloadManager implements DownloadView {
 				return;
 			}
 			settled.accept(
-					route.report(HOST_DOMAIN, received, elapsed) ? ProbeOutcome.MEASURED : ProbeOutcome.TOO_LITTLE);
+					route.report(HOST_DOMAIN, received, elapsed, 1) ? ProbeOutcome.MEASURED : ProbeOutcome.TOO_LITTLE);
 		});
 	}
 
@@ -344,17 +347,14 @@ public class DownloadManager implements DownloadView {
 			// disk worker.
 			ExecutorService targetPool = task.route == Route.HOST && task.deltaBase == null ? hostExecutor
 					: downloadExecutor;
-			targetPool.execute(() -> {
-				try {
-					processDownloadTask(task);
-				} catch (Throwable error) {
-					LOGGER.error("Fatal error executing download task for {}", task.name, error);
-				}
-			});
-		} catch (RuntimeException error) {
+			targetPool.execute(() -> runAttempt(task, () -> attempt(task)));
+		} catch (RejectedExecutionException shutDown) {
 			failStart(task);
-			// A non-rejected execution is a programming error and still fails loudly after the cleanup.
-			if (!(error instanceof RejectedExecutionException)) throw error;
+		} catch (RuntimeException | Error error) {
+			// Such as no memory left for another thread: the task is closed out, and whoever dispatched hears why.
+			recordBreak(error);
+			failStart(task);
+			throw error;
 		}
 		return true;
 	}
@@ -389,55 +389,73 @@ public class DownloadManager implements DownloadView {
 		return route.offer(domains);
 	}
 
-	private void processDownloadTask(QueuedDownload task) {
-		String sha1 = task.sha1;
-		Path storeFile = dataLayout.objectFile(sha1);
+	/** One try at a task; null says the host wire took it over and {@link #downloadFromHost} ends it. */
+	@FunctionalInterface
+	private interface Attempt {
+		AttemptOutcome run() throws IOException, InterruptedException;
+	}
+
+	/**
+	 * The one place an attempt ends. Whatever it throws, an {@link Error} included, closes the task out exactly once: a
+	 * task that nobody finishes leaves {@link #joinAll} waiting for good.
+	 */
+	private void runAttempt(QueuedDownload task, Attempt attempt) {
+		AttemptOutcome outcome;
 		try {
-			if (ClientObjectStore.acquireVerified(
-					storeFile, sha1, task.fileSize, List.of(), fileCache, ClientObjectStore.CorruptObjectPolicy.KEEP)
-					.present()) {
-				// The run's total is remaining wire bytes, so a CAS hit only fills the amount this task still owed.
-				speedometer.addSilentBytes(PartialResume.remainingBytes(stagingDirectory, sha1, task.fileSize));
-				finishTask(task, storeFile, AttemptOutcome.COMPLETED);
-				return;
-			}
-			if (batch.adoptHeld(task)) {
-				speedometer.addSilentBytes(task.fileSize);
-				finishTask(task, storeFile, AttemptOutcome.COMPLETED);
-				return;
-			}
-			// A corrupt object is never a cache hit. An empty file is its own source, and the normal promotion judges it.
-			Path partial = batch.preparePartial(task);
-			if (partial == null) {
-				finishTask(task, storeFile, AttemptOutcome.FAILED);
-				return;
-			}
-			if (task.fileSize == 0) {
-				finishHostFile(task, partial, null);
-				return;
-			}
-			long already = PartialResume.presentBytes(partial, task.fileSize);
-			if (already > 0) task.remainingBytes.addAndGet(-already);
-			Sampler sampler = new Sampler(
-					route, task, speedometer::addBytes,
-					transport != null ? NetworkTimings.TAKE_RATE_FLOOR_BYTES_PER_SECOND : 0, this::startQueued,
-					speedSampleWindowNanos);
-			transfer(task, storeFile, partial, sampler);
+			outcome = attempt.run();
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
-			finishTask(task, storeFile, AttemptOutcome.CANCELLED);
-		} catch (Exception e) {
+			outcome = AttemptOutcome.CANCELLED;
+		} catch (Throwable error) {
 			if (cancelled || Thread.currentThread().isInterrupted()) {
-				finishTask(task, storeFile, AttemptOutcome.CANCELLED);
+				outcome = AttemptOutcome.CANCELLED;
 			} else {
 				task.lastFailureCategory = FailureCategory.UNKNOWN;
-				LOGGER.warn("Unexpected error processing {}", task.name, e);
-				finishTask(task, storeFile, AttemptOutcome.FAILED);
+				LOGGER.warn("Unexpected error processing {}", task.name, error);
+				outcome = AttemptOutcome.FAILED;
 			}
+		}
+		if (outcome == null) return;
+		try {
+			finishTask(task, outcome);
+		} catch (RuntimeException | Error error) {
+			abort(error);
 		}
 	}
 
-	private void transfer(QueuedDownload task, Path storeFile, Path partial, Sampler sampler)
+	private AttemptOutcome attempt(QueuedDownload task) throws IOException, InterruptedException {
+		String sha1 = task.sha1;
+		if (ClientObjectStore
+				.acquireVerified(
+						dataLayout.objectFile(sha1), sha1, task.fileSize, List.of(), fileCache,
+						ClientObjectStore.CorruptObjectPolicy.KEEP)
+				.present()) {
+			// The run's total is remaining wire bytes, so a CAS hit only fills the amount this task still owed.
+			speedometer.addSilentBytes(PartialResume.remainingBytes(stagingDirectory, sha1, task.fileSize));
+			return AttemptOutcome.COMPLETED;
+		}
+		if (batch.adoptHeld(task)) {
+			speedometer.addSilentBytes(task.fileSize);
+			return AttemptOutcome.COMPLETED;
+		}
+		// A corrupt object is never a cache hit. An empty file is its own source, and the normal promotion judges it.
+		Path partial = batch.preparePartial(task);
+		if (partial == null) return AttemptOutcome.FAILED;
+		if (task.fileSize == 0) return promoted(task, partial);
+		long already = PartialResume.presentBytes(partial, task.fileSize);
+		if (already > 0) task.remainingBytes.addAndGet(-already);
+		Sampler sampler = new Sampler(
+				route, task, speedometer::addBytes,
+				transport != null ? NetworkTimings.TAKE_RATE_FLOOR_BYTES_PER_SECOND : 0, queue::attemptsOn,
+				this::pumpFromWorker, speedSampleWindowNanos);
+		return transfer(task, partial, sampler);
+	}
+
+	private AttemptOutcome promoted(QueuedDownload task, Path partial) {
+		return batch.promote(task, partial, task.verifiedSha1) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
+	}
+
+	private AttemptOutcome transfer(QueuedDownload task, Path partial, Sampler sampler)
 			throws IOException, InterruptedException {
 		DownloadSource source = task.route == Route.HOST ? null : task.activeSource;
 		// A task parked in the metadata refetch held no cancel handle while the estimates moved on, so its route is
@@ -445,17 +463,11 @@ public class DownloadManager implements DownloadView {
 		if (source != null && route.hostFarFaster(task.activeDomain)) source = null;
 		if (source != null) {
 			AttemptOutcome outcome = runPlatform(task, source, partial, sampler);
-			if (outcome == AttemptOutcome.COMPLETED) {
-				outcome = batch.promote(task, partial, task.verifiedSha1) ? AttemptOutcome.COMPLETED
-						: AttemptOutcome.FAILED;
-			}
-			finishTask(task, storeFile, outcome);
-			return;
+			return outcome == AttemptOutcome.COMPLETED ? promoted(task, partial) : outcome;
 		}
 		if (transport == null) {
 			task.lastFailureCategory = FailureCategory.REMOTE_SOURCE;
-			finishTask(task, storeFile, AttemptOutcome.FAILED);
-			return;
+			return AttemptOutcome.FAILED;
 		}
 		// The flip is the accounting: the task stops occupying a platform worker the moment its bytes move to the host wire.
 		// It runs under the monitor so the rescue reads either the platform attempt or the host handoff, never a split state.
@@ -480,6 +492,7 @@ public class DownloadManager implements DownloadView {
 			});
 		}
 		downloadFromHost(task, partial, sampler);
+		return null;
 	}
 
 	/** One blocking platform pull behind the stored partial; the host transport is not involved. */
@@ -691,36 +704,27 @@ public class DownloadManager implements DownloadView {
 						task.sha1.getBytes(StandardCharsets.UTF_8), partial, task.fileSize, sampler.progressHook())
 				.whenComplete((path, error) -> {
 					sampler.flush();
+					Attempt ending = () -> hostOutcome(task, partial, error);
 					try {
-						hostExecutor.execute(() -> finishHostFile(task, partial, error));
+						hostExecutor.execute(() -> runAttempt(task, ending));
 					} catch (RejectedExecutionException rejected) {
-						finishHostFile(task, partial, error); // shutdown: end the task inline rather than zombie it
+						runAttempt(task, ending); // shutdown: end the task inline rather than zombie it
 					}
 				});
 	}
 
-	private void finishHostFile(QueuedDownload task, Path partial, Throwable error) {
-		String sha1 = task.sha1;
-		Path storeFile = dataLayout.objectFile(sha1);
-		if (error != null) {
-			Throwable failure = Throwables.unwrap(error);
-			if (cancelled || failure instanceof InterruptedException) {
-				finishTask(task, storeFile, AttemptOutcome.CANCELLED);
-				return;
-			}
-			task.lastFailureCategory = categoryFor(failure);
-			if (HttpStatusException.verdictOf(failure) == HttpStatusException.Verdict.STALE_RANGE
-					|| failure instanceof LocalStorageException) {
-				ObjectBatch.deletePartial(task);
-			} else if (task.lastFailureCategory == FailureCategory.REMOTE_SOURCE) {
-				LOGGER.debug("Remote source failed for CAS object {}", sha1, failure);
-			}
-			finishTask(task, storeFile, AttemptOutcome.FAILED);
-			return;
+	private AttemptOutcome hostOutcome(QueuedDownload task, Path partial, Throwable error) {
+		if (error == null) return promoted(task, partial);
+		Throwable failure = Throwables.unwrap(error);
+		if (cancelled || failure instanceof InterruptedException) return AttemptOutcome.CANCELLED;
+		task.lastFailureCategory = categoryFor(failure);
+		if (HttpStatusException.verdictOf(failure) == HttpStatusException.Verdict.STALE_RANGE
+				|| failure instanceof LocalStorageException) {
+			ObjectBatch.deletePartial(task);
+		} else if (task.lastFailureCategory == FailureCategory.REMOTE_SOURCE) {
+			LOGGER.debug("Remote source failed for CAS object {}", task.sha1, failure);
 		}
-		finishTask(
-				task, storeFile,
-				batch.promote(task, partial, task.verifiedSha1) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED);
+		return AttemptOutcome.FAILED;
 	}
 
 	/** A refused certificate is final for the endpoint; every other transfer failure is a remote or local verdict. */
@@ -730,60 +734,80 @@ public class DownloadManager implements DownloadView {
 		return FailureCategory.REMOTE_SOURCE;
 	}
 
-	private void finishTask(QueuedDownload task, Path storeFile, AttemptOutcome outcome) {
+	/** Hands the task's join permit back unless it goes out again, whatever a callback or a refetch throws. */
+	private void finishTask(QueuedDownload task, AttemptOutcome outcome) {
 		queue.finish(task.sha1);
 		// A failed attempt counts against the domain that served it; a reroute and a cancellation charge nobody.
 		if (outcome == AttemptOutcome.FAILED) task.domainFailures.merge(bookedDomain(task), 1, Integer::sum);
+		boolean goesOutAgain = false;
 		try {
 			if (outcome == AttemptOutcome.COMPLETED) {
 				downloadedCount.incrementAndGet();
 				acquiredFiles.incrementAndGet();
-				LOGGER.debug("Acquired CAS object {} for {}", storeFile.getFileName(), task.name);
-				try {
-					task.successCallback.run();
-				} finally {
-					semaphore.release();
-				}
+				LOGGER.debug("Acquired CAS object {} for {}", task.sha1, task.name);
+				task.successCallback.run();
 			} else {
-				retry(task, outcome);
+				goesOutAgain = retry(task, outcome);
 			}
+		} catch (RuntimeException | Error error) {
+			recordBreak(error);
+			throw error;
 		} finally {
-			boolean queueDrained;
-			synchronized (this) {
-				queueDrained = queue.inFlight.isEmpty() && queue.queued.isEmpty();
-			}
-			if (queueDrained && transport != null) {
-				LOGGER.info("[download] {} transfer summary: {}", task.name, transport.windowSummary());
-			}
-			if (outcome != AttemptOutcome.CANCELLED && !cancelled && !downloadExecutor.isShutdown()) startQueued();
+			if (!goesOutAgain) semaphore.release();
 		}
+		boolean queueDrained;
+		synchronized (this) {
+			queueDrained = queue.inFlight.isEmpty() && queue.queued.isEmpty();
+		}
+		if (queueDrained && transport != null) {
+			LOGGER.info("[download] {} transfer summary: {}", task.name, transport.windowSummary());
+		}
+		if (outcome != AttemptOutcome.CANCELLED && !cancelled && !downloadExecutor.isShutdown()) startQueued();
 	}
 
-	private void retry(QueuedDownload task, AttemptOutcome outcome) {
+	/** Queues the task again and says so, or gives up on it. */
+	private boolean retry(QueuedDownload task, AttemptOutcome outcome) {
 		if (outcome == AttemptOutcome.CANCELLED || cancelled) {
 			ObjectBatch.releaseSliceGuard(task);
 			failedFiles.incrementAndGet();
-			semaphore.release();
-			return;
+			return false;
 		}
 		boolean finalVerdict = task.lastFailureCategory == FailureCategory.LOCAL_STORAGE
 				|| task.lastFailureCategory == FailureCategory.TRUST_REJECTED;
 		// A dead link can burn the last routable domain, so refetch before condemning the task; the refetch is one per object.
 		if (!finalVerdict) refreshDeadLinkSources(metadataFetcher, task.sha1, task);
-		if (!finalVerdict && retryable(task)) {
-			LOGGER.debug("Retrying download: {}", task.name);
-			// A reroute is the rescue's own verdict, not a failed attempt, so it is charged to nobody.
-			if (outcome != AttemptOutcome.REROUTED) task.attempts++;
-			synchronized (this) {
-				queue.enqueue(task);
-			}
-			return;
-		}
-		try {
+		if (finalVerdict || !retryable(task)) {
 			recordGiveUp(task);
-		} finally {
-			semaphore.release();
+			return false;
 		}
+		LOGGER.debug("Retrying download: {}", task.name);
+		// A reroute is the rescue's own verdict, not a failed attempt, so it is charged to nobody.
+		if (outcome != AttemptOutcome.REROUTED) task.attempts++;
+		synchronized (this) {
+			queue.enqueue(task);
+		}
+		return true;
+	}
+
+	/** {@link #startQueued} for a thread whose exceptions nobody hears. */
+	private void pumpFromWorker() {
+		try {
+			startQueued();
+		} catch (RuntimeException | Error error) {
+			abort(error);
+		}
+	}
+
+	/** Ends a run whose own bookkeeping broke: {@link #joinAll} throws the cause instead of waiting for tasks nobody dispatches. */
+	private void abort(Throwable cause) {
+		LOGGER.error("The download run broke and stops here", cause);
+		recordBreak(cause);
+		cancelAllAndShutdown();
+	}
+
+	/** Goes before the permit of the task it concerns, or {@link #joinAll} could end the run without seeing it. */
+	private synchronized void recordBreak(Throwable cause) {
+		if (broken == null) broken = cause;
 	}
 
 	private boolean retryable(QueuedDownload task) {
@@ -815,6 +839,7 @@ public class DownloadManager implements DownloadView {
 			} finally {
 				semaphore.release(total);
 			}
+			if (broken != null) throw new IllegalStateException("The download run broke", broken);
 			// A cancel hands the permits back before it shuts the executor down, so its flag is the earlier sign.
 			if (cancelled || downloadExecutor.isShutdown()) throw new InterruptedException();
 		} finally {
@@ -1000,6 +1025,15 @@ public class DownloadManager implements DownloadView {
 			return platformInFlight.isEmpty() ? List.of() : List.copyOf(platformInFlight.values());
 		}
 
+		/** How many running attempts share {@code domain}, at least the one that asks. */
+		int attemptsOn(String domain) {
+			int attempts = 0;
+			for (QueuedDownload task : inFlight.values()) {
+				if (domain.equals(bookedDomain(task))) attempts++;
+			}
+			return Math.max(1, attempts);
+		}
+
 		/** Bytes still owed by every in-flight task, per domain; the scheduler's backlog input. */
 		Map<String, Long> inFlightBacklog() {
 			Map<String, Long> backlog = new HashMap<>();
@@ -1029,17 +1063,19 @@ public class DownloadManager implements DownloadView {
 		private final QueuedDownload task;
 		private final IntConsumer progress;
 		final long rateFuseFloor;
+		private final ToIntFunction<String> attemptsOn;
 		private final Runnable sampleReported;
 		private final long sampleWindowNanos;
 		private final AtomicLong windowStartNanos = new AtomicLong();
 		private final AtomicLong windowBytes = new AtomicLong();
 
 		Sampler(RoutePolicy route, QueuedDownload task, IntConsumer progress, long rateFuseFloor,
-				Runnable sampleReported, long sampleWindowNanos) {
+				ToIntFunction<String> attemptsOn, Runnable sampleReported, long sampleWindowNanos) {
 			this.route = route;
 			this.task = task;
 			this.progress = progress;
 			this.rateFuseFloor = rateFuseFloor;
+			this.attemptsOn = attemptsOn;
 			this.sampleReported = sampleReported;
 			this.sampleWindowNanos = sampleWindowNanos;
 		}
@@ -1075,7 +1111,8 @@ public class DownloadManager implements DownloadView {
 		private void report(long bytes, long durationNanos) {
 			if (bytes <= 0 || durationNanos <= 0) return;
 			// A fresh estimate is the only thing the rescue policy reads, so the run is pumped whenever one lands.
-			if (route.report(bookedDomain(task), bytes, durationNanos)) sampleReported.run();
+			String domain = bookedDomain(task);
+			if (route.report(domain, bytes, durationNanos, attemptsOn.applyAsInt(domain))) sampleReported.run();
 		}
 	}
 }

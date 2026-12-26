@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -113,6 +114,50 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertEquals(
 				1, transport.fetches.size(),
 				"the burned budget falls through to exactly one host transfer, whose tiling is the transport's business");
+	}
+
+	@Test
+	void anErrorInsideATransferFailsTheFileInsteadOfHangingTheRun() throws Exception {
+		DownloadManager manager = hostOnlyManager(new FakeTransport(null) {
+			@Override
+			public CompletableFuture<Path> downloadObject(
+					byte[] key,
+					Path destination,
+					long fileSize,
+					IntConsumer progress) {
+				throw new StackOverflowError("planted");
+			}
+		});
+		List<DownloadManager.FailureCategory> failures = new CopyOnWriteArrayList<>();
+		manager.download("mod.jar", "a".repeat(40), null, "mods", List.of(), 1, () -> {}, failures::add);
+
+		assertTimeoutPreemptively(Duration.ofSeconds(10), manager::joinAll);
+		manager.finish();
+		assertEquals(List.of(DownloadManager.FailureCategory.UNKNOWN), failures);
+	}
+
+	@Test
+	void aRunWhoseOwnCallbackBreaksEndsWithTheCause() throws Exception {
+		byte[] content = CONTENTS.get("one-byte.txt");
+		DownloadManager manager = hostOnlyManager(new FakeTransport(content));
+		RuntimeException planted = new IllegalStateException("planted");
+		manager.download("one-byte.txt", HashUtils.sha1(content), null, "mods", List.of(), content.length, () -> {
+			throw planted;
+		}, category -> {});
+
+		IllegalStateException thrown = assertThrows(
+				IllegalStateException.class, () -> assertTimeoutPreemptively(Duration.ofSeconds(10), manager::joinAll));
+		assertEquals(planted, thrown.getCause());
+	}
+
+	private DownloadManager hostOnlyManager(FakeTransport transport) throws IOException {
+		DataRootResolver.Layout layout = layout();
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		DownloadManager manager = new DownloadManager(
+				1, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache),
+				new FileCache(layout.fileCacheFile()));
+		manager.attachTransport(transport);
+		return manager;
 	}
 
 	@Test

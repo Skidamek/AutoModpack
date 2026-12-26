@@ -434,7 +434,7 @@ class DownloadManagerFixtures {
 	}
 
 	/** A transport that only records what it was asked for, optionally serving one file's bytes as the host would. */
-	static final class FakeTransport implements PackTransport {
+	static class FakeTransport implements PackTransport {
 		private final byte[] servedBytes;
 		final List<String> fetches = Collections.synchronizedList(new ArrayList<>());
 		final List<Long> resumeOffsets = Collections.synchronizedList(new ArrayList<>());

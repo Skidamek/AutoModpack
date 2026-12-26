@@ -24,7 +24,7 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 	}
 
 	private void measure(RoutePolicy policy, String domain, double bytesPerSecond) {
-		policy.report(domain, Math.round(bytesPerSecond), SECOND);
+		policy.report(domain, Math.round(bytesPerSecond), SECOND, 1);
 	}
 
 	@Test
@@ -60,6 +60,21 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 		assertFalse(
 				policy.worthProbing(task("mod.jar", 8 * MiB, List.of("cdn.example.com")).domains),
 				"a measured host is decided by verdicts, not by another probe");
+	}
+
+	@Test
+	void theBarJudgesWhatADomainDeliversInAllAndTheRatioWhatOneAttemptGets() {
+		RoutePolicy shared = policy();
+		shared.report("cdn.example.com", 5 * MiB, SECOND, 12);
+		assertEquals(5.0 * MiB, shared.measuredSpeed("cdn.example.com"));
+		assertFalse(shared.worthProbing(List.of("cdn.example.com")), "twelve downloads at 5 MiB/s are 60 MiB/s");
+		measure(shared, RoutePolicy.HOST_DOMAIN, 100 * MiB);
+		assertFalse(shared.hostFarFaster("cdn.example.com"));
+		assertEquals(List.of("cdn.example.com"), shared.offer(List.of("cdn.example.com")));
+
+		RoutePolicy slow = policy();
+		slow.report("cdn.example.com", MiB / 2, SECOND, 12);
+		assertTrue(slow.worthProbing(List.of("cdn.example.com")), "twelve downloads at 0.5 MiB/s stay under the bar");
 	}
 
 	@Test
