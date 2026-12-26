@@ -182,6 +182,7 @@
   "automodpack.error.copied": "Скопійовано",
   "automodpack.error.retry": "Повторити",
   "automodpack.error.category": "Категорія: %s",
+  "automodpack.error.reason": "Причина: %s",
   "automodpack.error.details": "Повні відомості є у файлі логів.",
   "automodpack.error.category.connection": "Підключення",
   "automodpack.error.category.host": "Вміст сервера",

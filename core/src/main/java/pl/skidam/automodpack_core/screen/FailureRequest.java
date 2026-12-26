@@ -7,6 +7,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
+import pl.skidam.automodpack_core.env.Environment;
+
 /**
  * A complete request for presenting an operational client failure.
  *
@@ -69,6 +71,12 @@ public record FailureRequest(
 		return List.copyOf(lines);
 	}
 
+	/** The deepest cause that says something, which is the one that names what went wrong. */
+	public String reason() {
+		List<String> lines = causeLines(cause);
+		return lines.isEmpty() ? cause.getClass().getSimpleName() : lines.get(lines.size() - 1);
+	}
+
 	public Object[] translationArguments() {
 		return messageArguments.toArray();
 	}
@@ -78,7 +86,15 @@ public record FailureRequest(
 		StringWriter trace = new StringWriter();
 		cause.printStackTrace(new PrintWriter(trace));
 		String context = diagnosticDetails.isEmpty() ? "" : "\n" + String.join("\n", diagnosticDetails) + "\n";
-		return "AutoModpack failure\nCategory: " + category.key() + "\nMessage key: " + messageKey + context + "\n"
-				+ trace;
+		return "AutoModpack failure\n" + versions() + "Category: " + category.key() + "\nMessage key: " + messageKey
+				+ context + "\n" + trace;
+	}
+
+	/** Empty before the loader reported its versions. */
+	private static String versions() {
+		Environment environment = Environment.installed();
+		if (environment == null) return "";
+		return "AutoModpack: " + environment.modVersion() + "\nMinecraft: " + environment.mcVersion() + "\nLoader: "
+				+ environment.loader() + " " + environment.loaderVersion() + "\n";
 	}
 }

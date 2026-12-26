@@ -160,6 +160,7 @@
   "automodpack.error.copied": "Kopiert",
   "automodpack.error.retry": "Erneut versuchen",
   "automodpack.error.category": "Kategorie: %s",
+  "automodpack.error.reason": "Grund: %s",
   "automodpack.error.details": "Die vollständigen Diagnoseinformationen stehen in der Log-Datei.",
   "automodpack.error.category.connection": "Verbindung",
   "automodpack.error.category.host": "Serverinhalt",

@@ -163,6 +163,7 @@
   "automodpack.error.copied": "Copied",
   "automodpack.error.retry": "Retry",
   "automodpack.error.category": "Category: %s",
+  "automodpack.error.reason": "Reason: %s",
   "automodpack.error.details": "The full diagnostic details are available in the log file.",
   "automodpack.error.category.connection": "Connection",
   "automodpack.error.category.host": "Server content",

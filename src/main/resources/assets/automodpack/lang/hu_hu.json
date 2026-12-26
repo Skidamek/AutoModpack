@@ -160,6 +160,7 @@
   "automodpack.error.copied": "Másolva",
   "automodpack.error.retry": "Újra",
   "automodpack.error.category": "Kategória: %s",
+  "automodpack.error.reason": "Ok: %s",
   "automodpack.error.details": "A teljes diagnosztika a naplófájlban van.",
   "automodpack.error.category.connection": "Kapcsolat",
   "automodpack.error.category.host": "Szervertartalom",

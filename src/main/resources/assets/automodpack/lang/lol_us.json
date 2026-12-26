@@ -160,6 +160,7 @@
   "automodpack.error.copied": "kopid. kthx.",
   "automodpack.error.retry": "try agen",
   "automodpack.error.category": "kind of oops: %s",
+  "automodpack.error.reason": "y it broked: %s",
   "automodpack.error.details": "teh full oops story iz in teh log file.",
   "automodpack.error.category.connection": "konnekshun",
   "automodpack.error.category.host": "servr stuff",

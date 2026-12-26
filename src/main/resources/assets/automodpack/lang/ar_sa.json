@@ -160,6 +160,7 @@
   "automodpack.error.copied": "تم النسخ",
   "automodpack.error.retry": "إعادة المحاولة",
   "automodpack.error.category": "الفئة: %s",
+  "automodpack.error.reason": "السبب: %s",
   "automodpack.error.details": "التفاصيل التشخيصية الكاملة متاحة في ملف السجل.",
   "automodpack.error.category.connection": "الاتصال",
   "automodpack.error.category.host": "محتوى الخادم",

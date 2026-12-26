@@ -182,6 +182,7 @@
   "automodpack.error.copied": "Skopiowane",
   "automodpack.error.retry": "Jeszcze rŏz",
   "automodpack.error.category": "Kategoryjo: %s",
+  "automodpack.error.reason": "Prziczyna: %s",
   "automodpack.error.details": "Cołke szczegōły diagnostyki sōm w pliku logu.",
   "automodpack.error.category.connection": "Połōnczynie",
   "automodpack.error.category.host": "Zawartość ze serwera",

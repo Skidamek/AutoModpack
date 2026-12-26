@@ -150,6 +150,17 @@ final class AutoTestScreens {
 						Prompts.fingerprintVerification(
 								FINGERPRINT, FINGERPRINT + "\n" + OTHER_FINGERPRINT, true, "play.example.com:25565")));
 		f.put(
+				"prompt.error.hostContent",
+				() -> ScreenManager.show(
+						Prompts.failure(
+								FailureRequest.of(
+										new IOException(
+												"Fetched head document cannot be pinned",
+												new IllegalArgumentException(
+														"Content token does not match the policy document's files")),
+										"automodpack.error.hostContent", FailureCategory.HOST,
+										FailureDestination.CURRENT_SCREEN, null))));
+		f.put(
 				"prompt.error.packUpdating",
 				() -> ScreenManager.show(
 						Prompts.failure(

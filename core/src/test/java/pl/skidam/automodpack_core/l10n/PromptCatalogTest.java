@@ -15,6 +15,8 @@ import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.PackUpdatingException;
@@ -106,6 +108,47 @@ class PromptCatalogTest {
 						"FAILURE automodpack.error.packUpdating", "FAILURE automodpack.error.secretWithheld",
 						"FAILURE automodpack.error.connection"),
 				shown);
+	}
+
+	@Test
+	void aFailureShowsItsDeepestReasonUnlessItsWordsAlreadySayWhy() {
+		Throwable cause = new IOException("cannot be pinned", new IllegalArgumentException("Content token differs"));
+		assertEquals(List.of("IllegalArgumentException: Content token differs"), reasons(cause));
+		assertEquals(List.of("NullPointerException"), reasons(new NullPointerException()));
+		assertEquals(List.of(), reasons(new PackUpdatingException("origin.example:25565")));
+	}
+
+	private static List<Object> reasons(Throwable cause) {
+		Prompt prompt = Prompts.failure(
+				FailureRequest.of(
+						cause, "automodpack.error.hostContent", FailureCategory.HOST, FailureDestination.MULTIPLAYER,
+						null));
+		return prompt.body()
+				.stream()
+				.map(paragraph -> (Prompt.Text) paragraph.line())
+				.filter(text -> text.key().equals("automodpack.error.reason"))
+				.flatMap(text -> text.args().stream())
+				.toList();
+	}
+
+	@Test
+	void copiedDetailsNameTheVersions() {
+		Environment before = Environment.installed();
+		FailureRequest request = FailureRequest.of(
+				new IOException("boom"), "automodpack.error.update", FailureCategory.UPDATE,
+				FailureDestination.CURRENT_SCREEN, null);
+		try {
+			Environment.restore(null);
+			assertTrue(request.diagnosticText().startsWith("AutoModpack failure\nCategory: "));
+			Environment.install(
+					EnvironmentType.CLIENT, null, "fabric", "1.21.1", "0.16.10", "5.0.0-rc.11", false, null, false);
+			assertTrue(
+					request.diagnosticText()
+							.startsWith(
+									"AutoModpack failure\nAutoModpack: 5.0.0-rc.11\nMinecraft: 1.21.1\nLoader: fabric 0.16.10\nCategory: "));
+		} finally {
+			Environment.restore(before);
+		}
 	}
 
 	/** An identity mismatch with and without a presented key, a certificate mismatch, a pack mid-update, a withheld secret, and a plain 401. */

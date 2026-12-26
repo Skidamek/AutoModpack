@@ -160,6 +160,7 @@
   "automodpack.error.copied": "Copied",
   "automodpack.error.retry": "Try again",
   "automodpack.error.category": "Kind o' trouble: %s",
+  "automodpack.error.reason": "Why it sank: %s",
   "automodpack.error.details": "The full tale be in the log file.",
   "automodpack.error.category.connection": "Connection",
   "automodpack.error.category.host": "Server loot",

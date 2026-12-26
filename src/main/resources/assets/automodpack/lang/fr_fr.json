@@ -160,6 +160,7 @@
   "automodpack.error.copied": "Copié",
   "automodpack.error.retry": "Réessayer",
   "automodpack.error.category": "Catégorie : %s",
+  "automodpack.error.reason": "Raison : %s",
   "automodpack.error.details": "Les informations de diagnostic complètes sont dans le fichier journal.",
   "automodpack.error.category.connection": "Connexion",
   "automodpack.error.category.host": "Contenu du serveur",

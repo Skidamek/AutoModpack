@@ -52,6 +52,11 @@ public final class Prompts {
 	public static final String CONFIRM = "confirm";
 	public static final String HOTWIRE_ACCEPT = "hotwireAccept";
 
+	/** Messages that already say why, so the technical reason would only repeat them. */
+	private static final Set<String> SAYS_WHY = Set.of(
+			"automodpack.error.packUpdating", "automodpack.error.secretWithheld", "automodpack.error.emptyModpack",
+			"automodpack.error.essentialRelay", "automodpack.error.oneClient");
+
 	private Prompts() {}
 
 	public static Prompt offer(String origin) {
@@ -137,9 +142,11 @@ public final class Prompts {
 		Draft draft = new Draft(Kind.FAILURE, Text.of("automodpack.error"), BACK);
 		draft.titleTone = Tone.CRITICAL;
 		draft.header(Text.of("automodpack.error.category", Text.of(request.category().translationKey())));
-		draft.body(
-				block(request.messageKey(), request.translationArguments()),
-				block(Tone.MUTED, "automodpack.error.details"));
+		draft.body(block(request.messageKey(), request.translationArguments()));
+		if (!SAYS_WHY.contains(request.messageKey())) {
+			draft.body(block(Tone.MUTED, "automodpack.error.reason", request.reason()));
+		}
+		draft.body(block(Tone.MUTED, "automodpack.error.details"));
 		draft.row(
 				Action.openLogs(Text.of("automodpack.error.openLogs")),
 				Action.copy(Text.of("automodpack.error.copyDetails")));

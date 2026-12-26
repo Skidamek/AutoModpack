@@ -182,6 +182,7 @@
   "automodpack.error.copied": "Skopiowano",
   "automodpack.error.retry": "Ponów",
   "automodpack.error.category": "Kategoria: %s",
+  "automodpack.error.reason": "Powód: %s",
   "automodpack.error.details": "Pełne informacje diagnostyczne są w pliku logu.",
   "automodpack.error.category.connection": "Połączenie",
   "automodpack.error.category.host": "Zawartość serwera",

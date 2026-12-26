@@ -160,6 +160,7 @@
   "automodpack.error.copied": "복사됨",
   "automodpack.error.retry": "다시 시도",
   "automodpack.error.category": "분류: %s",
+  "automodpack.error.reason": "원인: %s",
   "automodpack.error.details": "전체 진단 내용은 로그 파일에 있습니다.",
   "automodpack.error.category.connection": "연결",
   "automodpack.error.category.host": "서버 콘텐츠",
