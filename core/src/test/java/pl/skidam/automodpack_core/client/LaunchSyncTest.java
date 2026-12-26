@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -109,6 +110,22 @@ class LaunchSyncTest {
 		@Override
 		public boolean discoversNestedConflicts() {
 			return true;
+		}
+	};
+
+	/** Finds services only in the mods folder, and nested conflicts too. */
+	private static final ModpackLoaderService COPIES_SERVICES = new ModpackLoaderService() {
+		@Override
+		public void loadModpack(ModpackLoadRequest request) {}
+
+		@Override
+		public boolean discoversNestedConflicts() {
+			return true;
+		}
+
+		@Override
+		public Set<String> forceCopyServices() {
+			return Set.of("META-INF/services/" + SERVICE);
 		}
 	};
 
@@ -819,25 +836,37 @@ class LaunchSyncTest {
 	}
 
 	@Test
+	void anUnlistedJarBesideTheGeneratedBundleStillCounts() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = installTarget(
+				storage, "v1",
+				Map.of(
+						"mods/pack.jar", nestingJar("pack_mod", modJar("lib", "2.0.0")), "mods/service.jar",
+						serviceJar()));
+		Files.write(storage.modsDirectory().resolve("own.jar"), nestingJar("own_mod", modJar("lib", "1.0.0")));
+
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), COPIES_SERVICES)) {
+			ModpackApply.Update completed = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			assertEquals(
+					Set.of(ModpackPathPolicy.generatedBundlePath(), "mods/service.jar"),
+					completed.plan().changedPaths());
+			assertEquals(1, apply.sources.unlistedJars(completed.plan()));
+		}
+
+		try (LaunchApply launch = new LaunchApply(
+				storage, COPIES_SERVICES, target, PackSession.Source.offline(), PreloadProgress.NOOP)) {
+			assertEquals(
+					ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS, launch.decide(false, true, () -> true).action());
+		}
+	}
+
+	@Test
 	void anUnlistedJarOnlyTheCompletedPlanWritesOpensTheReview() throws Exception {
 		ClientStorage storage = world().storage();
-		byte[] service = jarOf(
-				Map.of(
-						"fabric.mod.json", "{\"id\":\"svc\",\"version\":\"1.0.0\"}".getBytes(StandardCharsets.UTF_8),
-						"META-INF/services/" + SERVICE, "x.Y".getBytes(StandardCharsets.UTF_8)));
-		SelectedModpackTarget target = installTarget(storage, "v1", Map.of("mods/service.jar", service));
-		ModpackLoaderService loader = new ModpackLoaderService() {
-			@Override
-			public void loadModpack(ModpackLoadRequest request) {}
-
-			@Override
-			public Set<String> forceCopyServices() {
-				return Set.of("META-INF/services/" + SERVICE);
-			}
-		};
+		SelectedModpackTarget target = installTarget(storage, "v1", Map.of("mods/service.jar", serviceJar()));
 
 		try (PackSession updater = new PackSession(
-				storage, loader, target, PackSession.Source.live(connection(), new OfflineTransport()))) {
+				storage, COPIES_SERVICES, target, PackSession.Source.live(connection(), new OfflineTransport()))) {
 			assertEquals(PackSession.UpdateOutcome.REVIEW_OPENED, updater.processModpackUpdate(true));
 			assertNull(screens.failure, String.valueOf(screens.failure));
 			assertEquals(1, screens.preview.unverifiedPlanJarCount());
@@ -847,7 +876,55 @@ class LaunchSyncTest {
 
 			await(() -> screens.restart || screens.failure != null);
 			assertNull(screens.failure, String.valueOf(screens.failure));
-			assertArrayEquals(service, Files.readAllBytes(storage.gamePath("mods/service.jar")));
+			assertArrayEquals(serviceJar(), Files.readAllBytes(storage.gamePath("mods/service.jar")));
+		}
+	}
+
+	@Test
+	void anUnlistedJarTheReviewDidNotNameIsAskedAboutBeforeItIsWritten() throws Exception {
+		ClientStorage storage = world().storage();
+		Map<String, byte[]> mods = Map.of("mods/service.jar", serviceJar());
+		SelectedModpackTarget installed = installTarget(storage, "v1", mods);
+		SelectedModpackTarget next = target(storage, installed.document(), "v2", 1, mods);
+
+		try (PackSession updater = new PackSession(
+				storage, COPIES_SERVICES, next, PackSession.Source.live(connection(), new OfflineTransport()))) {
+			assertEquals(PackSession.UpdateOutcome.REVIEW_OPENED, updater.processModpackUpdate(true));
+			PreviewPayload first = screens.preview;
+			assertEquals(0, first.unverifiedPlanJarCount(), "the jars are not read yet");
+			first.continueAction().run();
+
+			await(() -> screens.preview != first || screens.restart || screens.failure != null);
+			assertNull(screens.failure, String.valueOf(screens.failure));
+			PreviewPayload second = screens.preview;
+			assertNotSame(first, second);
+			assertTrue(second.requiresUnverifiedGate());
+			assertFalse(Files.exists(storage.gamePath("mods/service.jar")), "nothing is written before the answer");
+			assertEquals(installed.packTarget().contentToken(), storage.activePointer().contentToken());
+
+			second.continueAction().run();
+			await(() -> screens.restart || screens.failure != null);
+			assertNull(screens.failure, String.valueOf(screens.failure));
+			assertTrue(Files.isRegularFile(storage.gamePath("mods/service.jar")));
+			assertEquals(next.packTarget().contentToken(), storage.activePointer().contentToken());
+		}
+	}
+
+	@Test
+	void aDuplicateOnlyTheCompletedPlanFindsIsAskedAboutBeforeItIsRemoved() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = installTarget(
+				storage, "v1", Map.of("mods/sodium.jar", modJar("sodium", "2.0.0")));
+		Path own = storage.modsDirectory().resolve("own.jar");
+		Files.write(own, modJar("sodium", "1.0.0"));
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, PACK, true);
+
+		try (PackSession updater = new PackSession(
+				storage, TestEnvironment.noopLoader(), target,
+				PackSession.Source.live(connection(), new OfflineTransport()))) {
+			assertEquals(PackSession.UpdateOutcome.REVIEW_OPENED, updater.processModpackUpdate(true));
+			assertTrue(Files.exists(own), "the player's jar stays until the answer");
+			assertEquals(1, screens.preview.preview().plan().conflicts().size());
 		}
 	}
 
@@ -1434,7 +1511,9 @@ class LaunchSyncTest {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (JarOutputStream jar = new JarOutputStream(bytes)) {
 			for (var entry : entries.entrySet()) {
-				jar.putNextEntry(new JarEntry(entry.getKey()));
+				JarEntry file = new JarEntry(entry.getKey());
+				file.setTime(0);
+				jar.putNextEntry(file);
 				jar.write(entry.getValue());
 				jar.closeEntry();
 			}
@@ -1450,15 +1529,16 @@ class LaunchSyncTest {
 	}
 
 	private static byte[] modJar(String modId, String version) throws IOException {
-		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-		try (JarOutputStream jar = new JarOutputStream(bytes)) {
-			jar.putNextEntry(new JarEntry("fabric.mod.json"));
-			jar.write(
-					("{\"schemaVersion\":1,\"id\":\"" + modId + "\",\"version\":\"" + version + "\"}")
-							.getBytes(StandardCharsets.UTF_8));
-			jar.closeEntry();
-		}
-		return bytes.toByteArray();
+		String metadata = "{\"schemaVersion\":1,\"id\":\"" + modId + "\",\"version\":\"" + version + "\"}";
+		return jarOf(Map.of("fabric.mod.json", metadata.getBytes(StandardCharsets.UTF_8)));
+	}
+
+	/** A jar the loader only finds in the mods folder, so a plan that read it copies it there. */
+	private static byte[] serviceJar() throws IOException {
+		return jarOf(
+				Map.of(
+						"fabric.mod.json", "{\"id\":\"svc\",\"version\":\"1.0.0\"}".getBytes(StandardCharsets.UTF_8),
+						"META-INF/services/" + SERVICE, "x.Y".getBytes(StandardCharsets.UTF_8)));
 	}
 
 	private static SelectedModpackTarget installTarget(ClientStorage storage, String content, Map<String, byte[]> mods)

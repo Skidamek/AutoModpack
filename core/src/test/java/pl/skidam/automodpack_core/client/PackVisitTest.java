@@ -38,6 +38,8 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.loader.LiveModService;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
+import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
@@ -78,12 +80,14 @@ class PackVisitTest {
 	private static final String OTHER_PACK = "another";
 	private static final String OWN_PACK = "ownpack";
 	private static final String CONFIG = "config/shared.toml";
+	private static final String SERVICE = "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator";
 
 	@TempDir
 	Path temporaryDirectory;
 
 	private ClientScenario client;
 	private ClientStorage storage;
+	private ModpackLoaderService loader;
 	private Screens screens;
 	private LiveMods live;
 
@@ -94,6 +98,7 @@ class PackVisitTest {
 		}
 		client = ClientScenario.open(temporaryDirectory.resolve("world"));
 		storage = client.storage;
+		loader = client.loader;
 		loadPacksOnlyOnTheirServer(true);
 		screens = new Screens();
 		ScreenManager.install(screens);
@@ -215,6 +220,31 @@ class PackVisitTest {
 		join(theirs);
 
 		assertEquals(1, screens.reviews);
+	}
+
+	@Test
+	void comingBackAsksWhenThePackNowNeedsARestart() throws Exception {
+		install(pack(OWN_PACK, "own", null, "jade"));
+		SelectedModpackTarget theirs = pack(SERVER_PACK, "theirs", null, "zoomify", modJar("zoomify", SERVICE));
+		assertEquals(JoinOutcome.CONTINUE, join(theirs));
+		leave();
+		screens.reviews = 0;
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, SERVER_PACK, true);
+		// A loader update that reads this service from the mods folder only, which a plan learns from the jar itself.
+		loader = new ModpackLoaderService() {
+			@Override
+			public void loadModpack(ModpackLoadRequest request) {}
+
+			@Override
+			public Set<String> forceCopyServices() {
+				return Set.of(SERVICE);
+			}
+		};
+
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, join(theirs));
+
+		assertEquals(1, screens.reviews);
+		assertTrue(client.exists("mods/zoomify.jar"));
 	}
 
 	@Test
@@ -544,8 +574,7 @@ class PackVisitTest {
 		SelectedModpackTarget resolved = SelectedModpackTarget
 				.prepare(target.document(), prior, target.selection().intent(), ClientPlatform.current());
 		CompletableFuture<JoinOutcome> join = PackVisits.join(
-				() -> new PackSession(
-						storage, client.loader, resolved, PackSession.Source.live(connection(), offline()))
+				() -> new PackSession(storage, loader, resolved, PackSession.Source.live(connection(), offline()))
 						.processJoinUpdate(() -> disconnected.set(true)));
 		JoinOutcome outcome = join.get(30, TimeUnit.SECONDS);
 		ClientScenario.awaitSessions();
@@ -590,9 +619,18 @@ class PackVisitTest {
 	/** One version of a pack with one config and one mod. */
 	private SelectedModpackTarget pack(String modpackId, String config, SelectedModpackTarget parent, String modId)
 			throws Exception {
+		return pack(modpackId, config, parent, modId, modJar(modId));
+	}
+
+	private SelectedModpackTarget pack(
+			String modpackId,
+			String config,
+			SelectedModpackTarget parent,
+			String modId,
+			byte[] mod) throws Exception {
 		Map<String, byte[]> contents = new LinkedHashMap<>();
 		contents.put(CONFIG, config.getBytes(StandardCharsets.UTF_8));
-		contents.put("mods/" + modId + ".jar", modJar(modId));
+		contents.put("mods/" + modId + ".jar", mod);
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.files = new LinkedHashMap<>();
@@ -618,7 +656,7 @@ class PackVisitTest {
 		return SelectedModpackTarget.prepare(document, null, SelectionIntent.DEFAULTS, ClientPlatform.current());
 	}
 
-	private static byte[] modJar(String modId) throws Exception {
+	private static byte[] modJar(String modId, String... services) throws Exception {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (JarOutputStream jar = new JarOutputStream(bytes)) {
 			JarEntry entry = new JarEntry("fabric.mod.json");
@@ -628,6 +666,13 @@ class PackVisitTest {
 					("{\"schemaVersion\":1,\"id\":\"" + modId + "\",\"version\":\"1.0.0\"}")
 							.getBytes(StandardCharsets.UTF_8));
 			jar.closeEntry();
+			for (String service : services) {
+				JarEntry provider = new JarEntry(service);
+				provider.setTime(0);
+				jar.putNextEntry(provider);
+				jar.write("x.Y".getBytes(StandardCharsets.UTF_8));
+				jar.closeEntry();
+			}
 		}
 		return bytes.toByteArray();
 	}

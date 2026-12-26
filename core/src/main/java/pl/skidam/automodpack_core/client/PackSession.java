@@ -240,14 +240,16 @@ public final class PackSession implements AutoCloseable, JoinSession.JoinUpdater
 		ReviewGate.Review review = gate.current();
 		if (review == null) return;
 		ScreenManager.waiting(this::cancelFromPlayer);
-		executor().execute(() -> commitReviewed(review, this::prepareUpdatePlan));
+		executor().execute(
+				() -> commitReviewed(review, this::prepareUpdatePlan, ReviewGate.Confirmation.ACCEPT_UNVERIFIED));
 	}
 
-	private void commitReviewed(ReviewGate.Review review, Callable<ModpackApply.Update> preparation) {
+	private void commitReviewed(
+			ReviewGate.Review review,
+			Callable<ModpackApply.Update> preparation,
+			ReviewGate.Confirmation confirmation) {
 		try {
-			gate.commit(
-					review, preparation, answers.consent(), ReviewGate.Confirmation.ACCEPT_UNVERIFIED,
-					this::applyApproved);
+			gate.commit(review, preparation, answers.consent(), confirmation, this::applyApproved);
 		} catch (Exception e) {
 			if (gate.isCancelled()) close();
 			else failed(e);
@@ -282,46 +284,56 @@ public final class PackSession implements AutoCloseable, JoinSession.JoinUpdater
 		try {
 			ReviewGate.Review review = gate.open();
 			ModpackApply.Update preview = prepareUpdatePlan();
-			boolean nothingToAsk = answers.firstInstall() || !ApplyPolicy.needsReview(preview)
-					|| returnsUnchanged(preview);
-			// Some jars are only known to be written once the pack's jars were read, so the completed plan decides.
-			ModpackApply.Update prepared = nothingToAsk ? apply.complete(preview) : preview;
+			boolean nothingToReview = !ApplyPolicy.needsReview(preview);
+			// Reading the pack's jars can add changes the preview could not see, so the completed plan decides again.
+			ModpackApply.Update prepared = nothingToReview || returnsUnchanged(preview) ? apply.complete(preview)
+					: preview;
 			if (gate.isCancelled()) {
 				close();
 				return UpdateOutcome.INCOMPLETE;
 			}
-			if (answers.firstInstall() || nothingToAsk && gate.allowsWithoutAsking(prepared)) {
-				ReviewGate.Confirmation confirmation = answers.firstInstall()
-						? ReviewGate.Confirmation.ACCEPT_UNVERIFIED
-						: ReviewGate.Confirmation.ACCEPT;
-				UpdateOutcome outcome = gate
-						.commit(review, () -> prepared, answers.consent(), confirmation, this::applyApproved);
-				return outcome == null ? UpdateOutcome.INCOMPLETE : outcome;
-			}
-			ReviewGate.Review previewReview = gate.open(prepared);
-			apply.fetchAhead(prepared);
-			Runnable continueAction = () -> {
-				WorkStatus.phase(WorkStatus.Phase.APPLYING);
-				commitReviewed(previewReview, () -> apply.complete(prepared));
-			};
-			Runnable cancelAction = () -> {
-				apply.stopFetchingAhead();
-				gate.drop();
-				detachOnDeclinedUpdate();
-				join.finish(JoinOutcome.JOIN_CANCELLED, true);
-				close();
-			};
-			UpdateOutcome outcome = reviews.confirm(prepared, apply.modpackName(), continueAction, cancelAction)
-					? UpdateOutcome.REVIEW_OPENED
-					: UpdateOutcome.INCOMPLETE;
-			if (outcome != UpdateOutcome.REVIEW_OPENED) {
-				apply.stopFetchingAhead();
-				close();
-			}
-			return outcome;
+			boolean unasked = nothingToReview
+					? prepared.plan().conflicts().isEmpty() && gate.allowsWithoutAsking(prepared)
+					: returnsUnchanged(prepared);
+			if (!unasked) return openReview(prepared);
+			UpdateOutcome outcome = gate.commit(
+					review, () -> prepared, answers.consent(), ReviewGate.Confirmation.ACCEPT, this::applyApproved);
+			return outcome == null ? UpdateOutcome.INCOMPLETE : outcome;
 		} catch (Exception e) {
 			return failed(e);
 		}
+	}
+
+	private UpdateOutcome openReview(ModpackApply.Update shown) throws IOException {
+		ReviewGate.Review review = gate.open(shown);
+		// The player accepts unlisted jars only on a screen that names them.
+		ReviewGate.Confirmation confirmation = gate.allowsWithoutAsking(shown) ? ReviewGate.Confirmation.ACCEPT
+				: ReviewGate.Confirmation.ACCEPT_UNVERIFIED;
+		apply.fetchAhead(shown);
+		Runnable continueAction = () -> {
+			WorkStatus.phase(WorkStatus.Phase.APPLYING);
+			commitReviewed(review, () -> {
+				ModpackApply.Update completed = apply.complete(shown);
+				// The new review replaces this one, so nothing is committed until the player answers it.
+				if (!gate.isCancelled() && !gate.allowsUnverified(completed, answers.consent(), confirmation)) {
+					openReview(completed);
+				}
+				return completed;
+			}, confirmation);
+		};
+		Runnable cancelAction = () -> {
+			apply.stopFetchingAhead();
+			gate.drop();
+			detachOnDeclinedUpdate();
+			join.finish(JoinOutcome.JOIN_CANCELLED, true);
+			close();
+		};
+		if (reviews.confirm(shown, apply.modpackName(), continueAction, cancelAction)) {
+			return UpdateOutcome.REVIEW_OPENED;
+		}
+		apply.stopFetchingAhead();
+		close();
+		return UpdateOutcome.INCOMPLETE;
 	}
 
 	private UpdateOutcome applyApproved(ModpackApply.Prepared prepared) throws IOException {
