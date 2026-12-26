@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "AutoModpack 發現無效的本機模組包資料。",
   "automodpack.error.packUpdating": "模組包正在更新。請稍後再試。",
   "automodpack.error.secretWithheld": "伺服器要求你的下載密鑰，但 AutoModpack 無法確認伺服器的身分，因此沒有傳送。請向伺服器營運者索取釘選地址。",
+  "automodpack.error.downloadRefused": "伺服器拒絕讓你下載它的模組包。請重新加入；如果再次發生，請伺服器營運者檢查白名單和伺服器記錄。",
   "automodpack.validation.title": "憑證驗證",
   "automodpack.validation.server.title": "伺服器驗證",
   "automodpack.validation.fingerprint.label": "伺服器指紋：",

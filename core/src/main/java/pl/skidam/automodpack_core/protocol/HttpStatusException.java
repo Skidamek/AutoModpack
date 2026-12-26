@@ -75,6 +75,11 @@ public final class HttpStatusException extends IOException {
 		return error instanceof HttpStatusException status ? status.verdict : null;
 	}
 
+	/** Whether the server turned down the download secret it was sent, or missed one it never issued. */
+	public boolean isRefused() {
+		return verdict == Verdict.UNAUTHORIZED && !secretWithheld;
+	}
+
 	/** Whether this is the 401 of {@link #secretWithheld()}: the player's client refused to send the secret, not the server. */
 	public boolean isSecretWithheld() {
 		return secretWithheld;

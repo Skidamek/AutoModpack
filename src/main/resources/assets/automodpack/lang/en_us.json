@@ -180,6 +180,7 @@
   "automodpack.error.corruptState": "AutoModpack found invalid local modpack data.",
   "automodpack.error.packUpdating": "The pack is being updated. Try again in a moment.",
   "automodpack.error.secretWithheld": "The server asked for your download secret, but AutoModpack did not send it because it could not confirm the server's identity. Ask the server operator for a pinned address.",
+  "automodpack.error.downloadRefused": "The server refused to let you download its modpack. Join again, and if it repeats, ask the server operator to check the whitelist and the server log.",
   "automodpack.validation.title": "Certificate verification",
   "automodpack.validation.server.title": "Server verification",
   "automodpack.validation.fingerprint.label": "Server fingerprint:",

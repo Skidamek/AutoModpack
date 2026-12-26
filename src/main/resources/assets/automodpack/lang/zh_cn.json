@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "AutoModpack 发现无效的本地整合包数据。",
   "automodpack.error.packUpdating": "整合包正在更新。请稍后再试。",
   "automodpack.error.secretWithheld": "服务器请求了你的下载密钥，但 AutoModpack 无法确认服务器的身份，因此没有发送。请向服务器管理员索取固定地址。",
+  "automodpack.error.downloadRefused": "服务器拒绝让你下载它的整合包。请重新加入；如果再次出现，请让服务器管理员检查白名单和服务器日志。",
   "automodpack.validation.title": "证书验证",
   "automodpack.validation.server.title": "服务器验证",
   "automodpack.validation.fingerprint.label": "服务器指纹：",

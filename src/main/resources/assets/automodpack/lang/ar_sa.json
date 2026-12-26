@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "عثر AutoModpack على بيانات محلية غير صالحة لحزمة التعديلات.",
   "automodpack.error.packUpdating": "يجري تحديث الحزمة. حاول مرة أخرى بعد لحظة.",
   "automodpack.error.secretWithheld": "طلب الخادم سرّ التنزيل الخاص بك، لكن AutoModpack لم يرسله لأنه لم يتمكن من تأكيد هوية الخادم. اطلب من مشغّل الخادم عنوانًا مثبّتًا.",
+  "automodpack.error.downloadRefused": "رفض الخادم السماح لك بتنزيل حزمة التعديلات الخاصة به. انضم مرة أخرى، وإذا تكرر ذلك فاطلب من مشغّل الخادم التحقق من القائمة البيضاء وسجل الخادم.",
   "automodpack.validation.title": "التحقق من الشهادة",
   "automodpack.validation.server.title": "التحقق من الخادم",
   "automodpack.validation.fingerprint.label": "بصمة الخادم:",

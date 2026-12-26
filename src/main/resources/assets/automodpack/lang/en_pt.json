@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "AutoModpack found rotten local modpack data.",
   "automodpack.error.packUpdating": "The pack be gettin' refitted. Try again in a moment.",
   "automodpack.error.secretWithheld": "The server asked for yer download secret, but AutoModpack kept it locked in the chest because it couldn't confirm the server be who it claims. Ask the server cap'n for a pinned address.",
+  "automodpack.error.downloadRefused": "The server refused to let ye plunder its modpack. Board again, and if it repeats, ask the server cap'n to check the whitelist and the server log.",
   "automodpack.validation.title": "Certificate check",
   "automodpack.validation.server.title": "Server check",
   "automodpack.validation.fingerprint.label": "Server fingerprint:",

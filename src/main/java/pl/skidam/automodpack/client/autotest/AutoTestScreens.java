@@ -29,6 +29,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.FileDetails;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.PackUpdatingException;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.FailureCategory;
@@ -160,6 +161,13 @@ final class AutoTestScreens {
 														"Content token does not match the policy document's files")),
 										"automodpack.error.hostContent", FailureCategory.HOST,
 										FailureDestination.CURRENT_SCREEN, null))));
+		f.put(
+				"prompt.error.downloadRefused",
+				() -> ScreenManager.show(
+						Prompts.failure(
+								FailureRequest.of(
+										HttpStatusException.of(401, false, -1), "automodpack.error.hostContent",
+										FailureCategory.HOST, FailureDestination.CURRENT_SCREEN, null))));
 		f.put(
 				"prompt.error.packUpdating",
 				() -> ScreenManager.show(

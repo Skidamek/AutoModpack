@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "AutoModpak found bad local modpak data. hiss.",
   "automodpack.error.packUpdating": "da pack iz gettin updatd. try again in a sec.",
   "automodpack.error.secretWithheld": "da servr askd 4 ur download secret, but AutoModpack did not send it cuz it cud not confirm who da servr iz. ask da servr hooman 4 a pinned adres.",
+  "automodpack.error.downloadRefused": "da servr sed no 2 ur modpack download. join agen, an if it happenz agen, ask da servr hooman 2 chek da whitelist an da servr log.",
   "automodpack.validation.title": "sertifikut check",
   "automodpack.validation.server.title": "servr check",
   "automodpack.validation.fingerprint.label": "servr fingerprint:",

@@ -199,6 +199,7 @@
   "automodpack.error.corruptState": "AutoModpack нашёл повреждённые локальные данные модпака.",
   "automodpack.error.packUpdating": "Модпак сейчас обновляется. Попробуйте ещё раз через минуту.",
   "automodpack.error.secretWithheld": "Сервер запросил ваш секрет загрузки, но AutoModpack не отправил его, потому что не смог подтвердить личность сервера. Попросите у оператора сервера привязанный адрес.",
+  "automodpack.error.downloadRefused": "Сервер отказал вам в загрузке своего модпака. Подключитесь ещё раз, а если это повторится, попросите оператора сервера проверить белый список и журнал сервера.",
   "automodpack.validation.title": "Проверка сертификата",
   "automodpack.validation.server.title": "Проверка сервера",
   "automodpack.validation.fingerprint.label": "Отпечаток сервера:",

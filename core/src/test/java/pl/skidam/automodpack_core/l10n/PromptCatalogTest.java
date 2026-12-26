@@ -106,8 +106,18 @@ class PromptCatalogTest {
 						"PIN_MISMATCH automodpack.identityMismatch.title",
 						"PIN_MISMATCH automodpack.identityMismatch.title", "PIN_MISMATCH automodpack.pinMismatch.title",
 						"FAILURE automodpack.error.packUpdating", "FAILURE automodpack.error.secretWithheld",
-						"FAILURE automodpack.error.connection"),
+						"FAILURE automodpack.error.downloadRefused"),
 				shown);
+	}
+
+	/** The same-version install reads a 401 as a login query that a proxy swallowed, which the refusal must not hide. */
+	@Test
+	void aRefusedDownloadKeepsWordsThatAlreadySayWhy() {
+		Prompt prompt = Prompts.failure(
+				FailureRequest.of(
+						HttpStatusException.of(401, false, -1), "automodpack.error.proxySwallowedQueries",
+						FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
+		assertEquals("automodpack.error.proxySwallowedQueries", ((Prompt.Text) prompt.body().get(0).line()).key());
 	}
 
 	@Test

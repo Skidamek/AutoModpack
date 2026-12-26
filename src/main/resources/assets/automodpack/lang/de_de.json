@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "AutoModpack hat ungültige lokale Modpack-Daten gefunden.",
   "automodpack.error.packUpdating": "Das Modpack wird gerade aktualisiert. Versuche es gleich noch einmal.",
   "automodpack.error.secretWithheld": "Der Server hat nach deinem Download-Geheimnis gefragt, aber AutoModpack hat es nicht gesendet, weil es die Identität des Servers nicht bestätigen konnte. Frag den Serverbetreiber nach einer gepinnten Adresse.",
+  "automodpack.error.downloadRefused": "Der Server hat dir den Download seines Modpacks verweigert. Tritt erneut bei, und wenn es wieder passiert, bitte den Serverbetreiber, die Whitelist und das Server-Log zu prüfen.",
   "automodpack.validation.title": "Zertifikatsprüfung",
   "automodpack.validation.server.title": "Serverprüfung",
   "automodpack.validation.fingerprint.label": "Server-Fingerabdruck:",

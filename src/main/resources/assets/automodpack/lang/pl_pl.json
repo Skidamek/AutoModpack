@@ -199,6 +199,7 @@
   "automodpack.error.corruptState": "AutoModpack znalazł nieprawidłowe lokalne dane modpacka.",
   "automodpack.error.packUpdating": "Modpack jest właśnie aktualizowany. Spróbuj ponownie za chwilę.",
   "automodpack.error.secretWithheld": "Serwer poprosił o twój sekret pobierania, ale AutoModpack go nie wysłał, bo nie mógł potwierdzić tożsamości serwera. Poproś operatora serwera o przypięty adres.",
+  "automodpack.error.downloadRefused": "Serwer odmówił ci pobrania swojej paczki modów. Dołącz ponownie, a jeśli to się powtórzy, poproś operatora serwera o sprawdzenie białej listy i logu serwera.",
   "automodpack.validation.title": "Weryfikacja certyfikatu",
   "automodpack.validation.server.title": "Weryfikacja serwera",
   "automodpack.validation.fingerprint.label": "Odcisk cyfrowy serwera:",

@@ -199,6 +199,7 @@
   "automodpack.error.corruptState": "AutoModpack znŏdł niyplatne lokalne dane modpaka.",
   "automodpack.error.packUpdating": "Modpack je terŏz aktualizowany. Sprōbuj zaś za chwila.",
   "automodpack.error.secretWithheld": "Serwer poprosiōł ô twōj sekret pobiyraniŏ, ale AutoModpack go niy wysłŏł, bo niy poradziōł potwierdzić tożsamości serwera. Poproś administratōra serwera ô przibity adres.",
+  "automodpack.error.downloadRefused": "Serwer niy doł ci pobrać swojigo modpacka. Dołōncz jeszcze rŏz, a jak to sie powtōrzi, poproś administratōra serwera, coby sprawdziōł biŏłõ listã i log serwera.",
   "automodpack.validation.title": "Sprawdzanie certyfikatu",
   "automodpack.validation.server.title": "Sprawdzanie serwera",
   "automodpack.validation.fingerprint.label": "Odcisk cyfrowy serwera:",

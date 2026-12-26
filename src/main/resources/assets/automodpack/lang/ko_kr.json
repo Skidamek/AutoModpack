@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "AutoModpack이 잘못된 로컬 모드팩 데이터를 찾았습니다.",
   "automodpack.error.packUpdating": "모드팩을 업데이트하는 중입니다. 잠시 후 다시 시도하세요.",
   "automodpack.error.secretWithheld": "서버가 다운로드 비밀을 요청했지만 AutoModpack이 서버의 신원을 확인하지 못해 보내지 않았습니다. 서버 운영자에게 고정된 주소를 요청하세요.",
+  "automodpack.error.downloadRefused": "서버가 모드팩 다운로드를 거부했습니다. 다시 접속해 보고, 문제가 반복되면 서버 운영자에게 화이트리스트와 서버 로그를 확인해 달라고 요청하세요.",
   "automodpack.validation.title": "인증서 확인",
   "automodpack.validation.server.title": "서버 확인",
   "automodpack.validation.fingerprint.label": "서버 지문:",

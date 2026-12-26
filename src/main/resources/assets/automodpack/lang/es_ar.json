@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "AutoModpack encontró datos locales del modpack no válidos.",
   "automodpack.error.packUpdating": "El modpack se está actualizando. Volvé a intentarlo en un momento.",
   "automodpack.error.secretWithheld": "El servidor pidió tu secreto de descarga, pero AutoModpack no lo envió porque no pudo confirmar la identidad del servidor. Pedile al operador del servidor una dirección anclada.",
+  "automodpack.error.downloadRefused": "El servidor rechazó tu descarga de su modpack. Volvé a unirte y, si se repite, pedile al operador del servidor que revise la lista blanca y el registro del servidor.",
   "automodpack.validation.title": "Verificación del certificado",
   "automodpack.validation.server.title": "Verificación del servidor",
   "automodpack.validation.fingerprint.label": "Huella digital del servidor:",

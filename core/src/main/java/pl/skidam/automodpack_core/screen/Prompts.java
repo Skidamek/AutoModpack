@@ -55,7 +55,8 @@ public final class Prompts {
 	/** Messages that already say why, so the technical reason would only repeat them. */
 	private static final Set<String> SAYS_WHY = Set.of(
 			"automodpack.error.packUpdating", "automodpack.error.secretWithheld", "automodpack.error.emptyModpack",
-			"automodpack.error.essentialRelay", "automodpack.error.oneClient");
+			"automodpack.error.essentialRelay", "automodpack.error.oneClient", "automodpack.error.downloadRefused",
+			"automodpack.error.proxySwallowedQueries");
 
 	private Prompts() {}
 
@@ -128,6 +129,9 @@ public final class Prompts {
 		HttpStatusException status = Throwables.findCause(cause, HttpStatusException.class);
 		if (status != null && status.isSecretWithheld()) {
 			return error(withMessage(request, "automodpack.error.secretWithheld"));
+		}
+		if (status != null && status.isRefused() && !SAYS_WHY.contains(request.messageKey())) {
+			return error(withMessage(request, "automodpack.error.downloadRefused"));
 		}
 		return error(request);
 	}

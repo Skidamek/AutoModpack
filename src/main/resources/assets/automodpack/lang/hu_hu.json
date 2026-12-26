@@ -177,6 +177,7 @@
   "automodpack.error.corruptState": "Az AutoModpack érvénytelen helyi modpack-adatokat talált.",
   "automodpack.error.packUpdating": "A modpack frissítése folyamatban van. Próbáld újra egy pillanat múlva.",
   "automodpack.error.secretWithheld": "A szerver kérte a letöltési titkodat, de az AutoModpack nem küldte el, mert nem tudta megerősíteni a szerver identitását. Kérj egy rögzített címet a szerver üzemeltetőjétől.",
+  "automodpack.error.downloadRefused": "A szerver nem engedte letölteni a modcsomagját. Csatlakozz újra, és ha megismétlődik, kérd meg a szerver üzemeltetőjét, hogy ellenőrizze a fehérlistát és a szervernaplót.",
   "automodpack.validation.title": "Tanúsítvány ellenőrzése",
   "automodpack.validation.server.title": "Szerver ellenőrzése",
   "automodpack.validation.fingerprint.label": "Szerver ujjlenyomata:",
