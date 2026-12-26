@@ -79,8 +79,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final DateTimeFormatter HTTP_DATE_FORMAT = DateTimeFormatter
 			.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.ROOT)
 			.withZone(ZoneOffset.UTC);
-	private static volatile long httpDateSecond = -1;
-	private static volatile String httpDateValue = "";
+	private static volatile HttpDate httpDate = new HttpDate(-1, "");
 
 	private static final String BEARER_PREFIX = "Bearer ";
 
@@ -611,7 +610,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private boolean reading; // a read task is queued or running
 		private boolean installed; // the response head is written; pump stays inert before that
 		private boolean eof; // the file has no bytes left
-		private boolean done; // finished or failed; every later callback is ignored
+		private boolean done; // finished or failed; loop only, a read task sees the closed file instead
 		private ScheduledFuture<?> fuse;
 
 		StreamedBody(ChannelHandlerContext ctx, Path path, Reply reply, long offset, long expectedTotal,
@@ -738,7 +737,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		private void read(long position, long remaining) {
 			FileChannel channel = file;
-			if (done || channel == null) {
+			if (channel == null) {
 				// The response died before this task ran, so no chunk will follow: the encoder is the only state left.
 				closeEncoder();
 				return;
@@ -917,13 +916,15 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 	private static String httpDate() {
 		long second = System.currentTimeMillis() / 1000;
-		String cached = httpDateValue;
-		if (second == httpDateSecond) return cached;
-		String fresh = HTTP_DATE_FORMAT.format(Instant.ofEpochSecond(second));
-		httpDateValue = fresh;
-		httpDateSecond = second;
-		return fresh;
+		HttpDate cached = httpDate;
+		if (second == cached.second()) return cached.value();
+		HttpDate fresh = new HttpDate(second, HTTP_DATE_FORMAT.format(Instant.ofEpochSecond(second)));
+		httpDate = fresh;
+		return fresh.value();
 	}
+
+	/** One formatted second, published whole so no event loop pairs a second with another second's text. */
+	private record HttpDate(long second, String value) {}
 
 	private static SocketAddress addressOf(Channel channel) {
 		SocketAddress real = channel.attr(NettyServer.REAL_REMOTE_ADDR).get();

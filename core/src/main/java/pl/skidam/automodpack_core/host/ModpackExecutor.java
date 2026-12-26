@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -143,15 +143,22 @@ public class ModpackExecutor {
 						generationRoot, layout.objectsDirectory(), location,
 						serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE),
 						() -> retention(ServerConfigStore.installed())),
-				new ModpackCandidateScanner(new PlatformSideVerdicts(identity.platforms))::scan,
-				(ThreadPoolExecutor) Executors.newFixedThreadPool(
-						Math.max(1, Runtime.getRuntime().availableProcessors() * 2),
-						Threads.factory("AutoModpackCreation-%d", false)),
+				new ModpackCandidateScanner(new PlatformSideVerdicts(identity.platforms))::scan, creationPool(),
 				hosting -> {
 					NettyServer runningHost = Hosting.serverOrNull();
 					if (runningHost != null) runningHost.replacePaths(hosting);
 				}, ServerConfigStore::installed, LoaderServices::versionRulesOrNull, platformSourceLookup,
 				ownedElsewhere, signingKeys);
+	}
+
+	/** The scan's threads. They end between scans: a server publishes a few times a day and would hold two per core for nothing. */
+	private static ThreadPoolExecutor creationPool() {
+		int threads = Runtime.getRuntime().availableProcessors() * 2;
+		ThreadPoolExecutor pool = new ThreadPoolExecutor(
+				threads, threads, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+				Threads.factory("AutoModpackCreation-%d", false));
+		pool.allowCoreThreadTimeOut(true);
+		return pool;
 	}
 
 	/** How much history the config keeps restorable; null keeps every version, which is also the answer before a config is loaded. */
