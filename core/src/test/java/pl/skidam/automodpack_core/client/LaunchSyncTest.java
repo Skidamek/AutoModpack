@@ -69,6 +69,8 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.platforms.CurseForgeAPI;
+import pl.skidam.automodpack_core.platforms.FetchManager;
+import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.LiveLoadStatus;
@@ -89,7 +91,9 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.StateRecorder;
+import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -834,6 +838,109 @@ class LaunchSyncTest {
 
 		assertNull(screens.failure, String.valueOf(screens.failure));
 		assertTrue(Files.isRegularFile(storage.gamePath(ModpackPathPolicy.generatedBundlePath())));
+	}
+
+	@Test
+	void anInstalledGeneratedBundleIsNotDeletedInAPreview() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = nestedConflict(storage);
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), NESTED_CONFLICTS)) {
+			ModpackApply.Update initial = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			apply.apply(apply.consent(initial, ModpackApply.Consent.APPROVE));
+		}
+		assertTrue(Files.isRegularFile(storage.gamePath(ModpackPathPolicy.generatedBundlePath())));
+
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), NESTED_CONFLICTS)) {
+			ModpackApply.Update preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+
+			assertFalse(preview.plan().hasWork(), "previewing an installed bundle does not plan to delete it");
+			assertEquals(Set.of(), preview.plan().restartReasons());
+			assertEquals(1, preview.plan().generatedCopies().size());
+		}
+
+		Files.delete(storage.modsDirectory().resolve("own.jar"));
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), NESTED_CONFLICTS)) {
+			ModpackApply.Update completed = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+
+			assertEquals(Set.of(ModpackPathPolicy.generatedBundlePath()), completed.plan().changedPaths());
+			assertEquals(0, completed.plan().generatedCopies().size(), "inspection retires the bundle once unneeded");
+		}
+	}
+
+	@Test
+	void aDeferredGeneratedBundleStaysGeneratedAcrossAPreviewRebase() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = nestedConflict(storage);
+		Path bundle = storage.gamePath(ModpackPathPolicy.generatedBundlePath());
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), NESTED_CONFLICTS)) {
+			ModpackApply.Update completed = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			UpdateCommit.Outcome outcome = HeldFiles.inGame(storage, path -> path.equals(bundle))
+					.gameRunning(true)
+					.run(new UpdateCommit.Fresh(completed::build, cause -> completed.build()));
+			assertTrue(outcome instanceof UpdateCommit.Deferred, "the held bundle stays pending in the journal");
+		}
+
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), NESTED_CONFLICTS)) {
+			ModpackApply.Update preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+
+			assertEquals(1, preview.plan().generatedCopies().size(), "the owed bundle keeps its generated mark");
+			assertEquals(0, apply.sources.unlistedJars(preview.plan()), "the owed bundle is not an unlisted jar");
+		}
+	}
+
+	@Test
+	void aFullLookupCoversEveryPackJarAfterASubsetDownload() throws Exception {
+		ClientStorage storage = world().storage();
+		byte[] listed = modJar("listed", "1.0.0");
+		String listedSha1 = HashUtils.sha1(listed);
+		SelectedModpackTarget target = target(storage, null, "v1", 0, Map.of("mods/listed.jar", listed));
+		var configItem = target.flatTarget().list.stream()
+				.filter(item -> item.file.equals(CONFIG))
+				.findFirst()
+				.orElseThrow();
+		FetchManager.Lookups lookups = new FetchManager.Lookups(
+				hashes -> hashes.contains(listedSha1) ? List.of(
+						new ModrinthAPI(
+								"proj1", "https://cdn.modrinth.com/listed.jar", "1.0.0", "listed.jar", listed.length,
+								listedSha1))
+						: List.of(),
+				ids -> ids.contains("proj1") ? Map.of("proj1", "listed") : Map.of(), murmurs -> List.of());
+		SourceLookup sources = new SourceLookup(storage.identity().platforms, lookups);
+
+		sources.settledFor(List.of(configItem));
+		sources.lookUp(target);
+
+		assertEquals(1, sources.availability().totalFiles(), "the full lookup replaces the subset lookup");
+		assertEquals(List.of(), sources.unlistedJars(target), "the Modrinth-listed jar is verified");
+	}
+
+	@Test
+	void removalRestoringAnUnlistedPlayerJarCommitsWithoutRefusal() throws Exception {
+		ClientStorage storage = TestDataRoot.openWithMods(
+				temporaryDirectory.resolve("restore-jar-game"), temporaryDirectory.resolve("restore-jar-data"));
+		byte[] playerJar = modJar("custom", "1.0.0");
+		byte[] packJar = modJar("custom", "2.0.0");
+		Path customMod = storage.gamePath("mods/custom.jar");
+		Files.write(customMod, playerJar);
+		SelectedModpackTarget target = editableTarget(storage, Map.of("mods/custom.jar", packJar));
+		try (ModpackApply apply = new ModpackApply(
+				target, storage, PackSession.Source.offline(), TestEnvironment.noopLoader())) {
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
+		}
+		assertArrayEquals(packJar, Files.readAllBytes(customMod));
+		boolean[] released = new boolean[1];
+
+		new PackSession(storage, TestEnvironment.noopLoader(), null, PackSession.Source.offline())
+				.removeOrDeactivate(false, "Flow", () -> released[0] = true, () -> {});
+
+		await(() -> screens.preview != null || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		screens.preview.continueAction().run();
+
+		await(() -> released[0] || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertArrayEquals(playerJar, Files.readAllBytes(customMod));
 	}
 
 	@Test
@@ -1644,6 +1751,30 @@ class LaunchSyncTest {
 		return SelectedModpackTarget.prepare(
 				document, parent == null ? null : SelectionIntent.DEFAULTS, SelectionIntent.DEFAULTS,
 				ClientPlatform.LINUX);
+	}
+
+	private static SelectedModpackTarget editableTarget(ClientStorage storage, Map<String, byte[]> editableFiles)
+			throws Exception {
+		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
+		fields.modpackId = PACK;
+		fields.modpackName = "Flow";
+		fields.loader = "fabric";
+		fields.loaderVersion = "0.16.0";
+		fields.mcVersion = "1.20.1";
+		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		group.selection = GroupSelectionMode.REQUIRED;
+		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
+		for (Map.Entry<String, byte[]> file : editableFiles.entrySet()) {
+			ClientObjectStore.storeObject(storage, HashUtils.sha1(file.getValue()), file.getValue());
+			files.put(
+					file.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(file.getValue().length), true, HashUtils.sha1(file.getValue()), "0"));
+		}
+		group.files = files;
+		fields.groups = Map.of("main", group);
+		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
+		TestPacks.stageGeneration(storage, document);
+		return SelectedModpackTarget.prepare(document, null, SelectionIntent.DEFAULTS, ClientPlatform.LINUX);
 	}
 
 	// --- the review state machine and launch-consent staging ---

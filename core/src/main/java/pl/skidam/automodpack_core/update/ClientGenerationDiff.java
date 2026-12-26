@@ -367,6 +367,12 @@ public final class ClientGenerationDiff {
 			if (target != null && installed != null) {
 				NestedCopy bundle = storage.activeBundle();
 				previousCopies = bundle == null ? List.of() : List.of(bundle);
+				// Before acquisition reads the pack's jars, keep the active bundle instead of planning to delete it.
+				if (!previousCopies.isEmpty()) {
+					mods = new ModCensus(
+							mods.forceCopyServices(), mods.targetMods(), mods.standardRoots(), mods.standardMods(),
+							previousCopies.stream().map(NestedCandidate::previous).toList());
+				}
 				deselected = deselectedPaths(installed, selected);
 			}
 			if (installed != null && (target == null || switches || !deselected.isEmpty())) {

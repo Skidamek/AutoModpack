@@ -546,8 +546,9 @@ public final class PackSession implements AutoCloseable, JoinSession.JoinUpdater
 		ModpackApply.Leaving prepared = apply.planRemoval(kind);
 		ReviewGate.Review review = gate.open(prepared);
 		boolean shown = reviews.confirm(prepared, modpackName, () -> inGame(released, () -> {
+			// Removal only restores files this instance already held before the pack, never pack jars.
 			InGameCommit.Outcome outcome = gate.commit(
-					review, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT,
+					review, null, ModpackApply.Consent.APPROVE, ReviewGate.Confirmation.ACCEPT_UNVERIFIED,
 					approved -> commits.reviewed(approved, UpdateType.UPDATE, e -> false));
 			if (outcome == null) {
 				closeAndRelease(released);

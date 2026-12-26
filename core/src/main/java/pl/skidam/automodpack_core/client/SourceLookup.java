@@ -33,21 +33,29 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
  */
 final class SourceLookup {
 	private final PlatformCache cache;
+	private final FetchManager.Lookups lookups;
 	private volatile FetchManager running;
 
 	SourceLookup(PlatformCache cache) {
-		this.cache = cache;
+		this(cache, FetchManager.Lookups.production());
 	}
 
-	/** Asks about every file {@code target}'s pack can install and waits for the answer; a finished lookup is reused. */
+	SourceLookup(PlatformCache cache, FetchManager.Lookups lookups) {
+		this.cache = cache;
+		this.lookups = lookups;
+	}
+
+	/** Asks about every file {@code target}'s pack can install and waits for the answer; a lookup covering all of them is reused. */
 	void lookUp(SelectedModpackTarget target) throws InterruptedException {
+		List<FetchManager.FetchData> wanted = target == null || target.completeTarget().list == null ? List.of()
+				: questions(target.completeTarget().list);
+		if (!wanted.isEmpty()) {
+			settle(wanted);
+			return;
+		}
 		FetchManager lookup;
 		synchronized (this) {
 			if (running != null && running.isCancelled()) running = null;
-			if (running == null && target != null && target.completeTarget().list != null) {
-				List<FetchManager.FetchData> wanted = questions(target.completeTarget().list);
-				if (!wanted.isEmpty()) begin(wanted);
-			}
 			lookup = running;
 		}
 		if (lookup != null) lookup.fetch();
@@ -58,17 +66,22 @@ final class SourceLookup {
 	 * Every download waits for it, so files a platform lists always come from there and their authors keep the download.
 	 */
 	FetchManager settledFor(Collection<ModpackContentItem> items) throws InterruptedException {
+		return settle(questions(items));
+	}
+
+	private FetchManager settle(List<FetchManager.FetchData> wanted) throws InterruptedException {
 		FetchManager lookup;
 		synchronized (this) {
-			List<FetchManager.FetchData> wanted = questions(items);
-			lookup = running;
-			if (lookup == null || lookup.isCancelled()
-					|| !wanted.stream().allMatch(item -> running.tracks(item.sha1()))) {
-				if (lookup != null) lookup.cancel();
+			FetchManager current = running;
+			if (current == null || current.isCancelled()
+					|| !wanted.stream().allMatch(item -> current.tracks(item.sha1()))) {
+				if (current != null) current.cancel();
 				lookup = begin(wanted);
+			} else {
+				lookup = current;
 			}
 		}
-		if (lookup.totalFiles() > 0 && !lookup.isComplete() && !lookup.isCancelled()) lookup.fetch();
+		if (lookup.totalFiles() > 0) lookup.fetch();
 		return lookup;
 	}
 
@@ -85,7 +98,7 @@ final class SourceLookup {
 	}
 
 	private FetchManager begin(List<FetchManager.FetchData> wanted) {
-		FetchManager lookup = new FetchManager(wanted, cache);
+		FetchManager lookup = new FetchManager(wanted, cache, lookups);
 		lookup.fetchAsync();
 		running = lookup;
 		return lookup;

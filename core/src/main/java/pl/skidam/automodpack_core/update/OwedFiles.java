@@ -215,13 +215,13 @@ public final class OwedFiles {
 				continue;
 			}
 			decided.add(owed);
-			put(files, file.startingFrom(onDisk(file.root(), file.relativePath())));
+			FileEdit rebased = file.startingFrom(onDisk(file.root(), file.relativePath()));
+			if (owed.generatedCopy() && Objects.equals(file.after(), owed.after())) rebased = rebased.generated();
+			put(files, rebased);
 		}
 		for (FileEdit owed : rows.values()) {
 			if (decided.contains(owed)) continue;
-			put(
-					files, new FileEdit(
-							owed.root(), owed.relativePath(), onDisk(owed.root(), owed.relativePath()), owed.after()));
+			put(files, owed.startingFrom(onDisk(owed.root(), owed.relativePath())));
 		}
 		Set<RestartReason> reasons = new LinkedHashSet<>(transaction.plan().restartReasons());
 		reasons.removeIf(reason -> !reason.isStandardModsMutation());
