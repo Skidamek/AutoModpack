@@ -38,6 +38,8 @@ public class ServerLoginNetworkAddon {
 	// Tripwire, not a UX limit: 10 minutes at 20 TPS is far past any real human reading an
 	// offer/fingerprint/group prompt, but caps dead or malicious clients holding a login slot.
 	private static final int QUERY_TIMEOUT_TICKS = 12_000;
+	/** Vanilla's own login timeout, for the states before queries. */
+	private static final int EARLY_TIMEOUT_TICKS = 600;
 
 	private final ServerLoginPacketListenerImpl handler;
 	private final Connection connection;
@@ -45,6 +47,7 @@ public class ServerLoginNetworkAddon {
 	private final Collection<Future<?>> synchronizers = new ConcurrentLinkedQueue<>();
 	private final Map<Integer, LoginChannel> channels = new ConcurrentHashMap<>();
 	private boolean firstTick = true;
+	private int earlyTicks;
 	private int waitingTicks;
 	private boolean timedOut;
 	// Fail closed: once a failed check or the tripwire disconnects this login, no later tick may finalize it.
@@ -54,6 +57,13 @@ public class ServerLoginNetworkAddon {
 		this.handler = serverLoginNetworkHandler;
 		this.connection = ((ServerLoginNetworkHandlerAccessor) handler).getConnection();
 		this.server = ((ServerLoginNetworkHandlerAccessor) handler).getServer();
+	}
+
+	/** One tick before the player is authenticated, when vanilla would only count towards its timeout. */
+	public void earlyTick() {
+		if (this.disconnected || ++this.earlyTicks < EARLY_TIMEOUT_TICKS) return;
+		LOGGER.info("Disconnecting {}: it took too long to log in", this.connection.getRemoteAddress());
+		disconnect(VersionedText.translatable("multiplayer.disconnect.slow_login"));
 	}
 
 	// Returns true if we should move to another login stage

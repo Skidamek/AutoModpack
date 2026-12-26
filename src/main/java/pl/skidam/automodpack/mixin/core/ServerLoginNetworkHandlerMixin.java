@@ -37,9 +37,13 @@ public abstract class ServerLoginNetworkHandlerMixin {
 	@WrapMethod(method = "tick")
 	private void queryBeforeLoginFinishes(Operation<Void> original) {
 		if (this.automodpack$addon != null) {
-			// Every state before NEGOTIATING is too early for queries, and vanilla has nothing to do in them either.
-			boolean tooEarly = this.state.compareTo(ServerLoginPacketListenerImpl.State.NEGOTIATING) < 0;
-			if (tooEarly || !this.automodpack$addon.queryTick()) return;
+			// Every state before NEGOTIATING is too early for queries. Vanilla only counts its login timeout in them, but its
+			// tick would finish a login that got ready since this check, so the addon counts instead.
+			if (this.state.compareTo(ServerLoginPacketListenerImpl.State.NEGOTIATING) < 0) {
+				this.automodpack$addon.earlyTick();
+				return;
+			}
+			if (!this.automodpack$addon.queryTick()) return;
 			this.automodpack$addon = null;
 		}
 		original.call();
