@@ -129,8 +129,8 @@ class FallbackDownloadsTest {
 
 		AtomicReference<GenerationHosting> boundHosting = new AtomicReference<>();
 		ModpackExecutor executor = executor(serverConfig, lookup, boundHosting::set);
-		ModpackExecutor.PublishResult result = executor.publish();
-		ModpackExecutor.Published published = assertInstanceOf(ModpackExecutor.Published.class, result);
+		PackOutcomes.PublishResult result = executor.publish();
+		PackOutcomes.Published published = assertInstanceOf(PackOutcomes.Published.class, result);
 		assertNull(published.hostingSwapFailure());
 
 		GenerationHosting bound = boundHosting.get();
@@ -165,7 +165,7 @@ class FallbackDownloadsTest {
 		AtomicReference<GenerationHosting> bound = new AtomicReference<>();
 		ModpackExecutor executor = executor(withoutPlatformFiles(), answering(answer), bound::set);
 
-		ModpackExecutor.Published first = assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+		PackOutcomes.Published first = assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 		assertNull(first.hostingSwapFailure(), "an outage must not keep a server from starting");
 		assertTrue(bound.get().hosted(configSha1).isPresent());
 		assertTrue(bound.get().hosted(modSha1).isEmpty(), "an unchecked file could be a platform's");
@@ -191,7 +191,7 @@ class FallbackDownloadsTest {
 
 		String addedSha1 = HashUtils.getHash(write("mods/second.jar", "second-mod-bytes"));
 		answer.set(MODRINTH_DOWN);
-		ModpackExecutor.Published second = assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+		PackOutcomes.Published second = assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 		assertNotNull(second.hostingSwapFailure());
 		assertSame(previous, bound.get());
 
@@ -211,14 +211,14 @@ class FallbackDownloadsTest {
 
 		String pulledSha1 = HashUtils.getHash(write("mods/pulled.jar", "pulled-mod-bytes"));
 		answer.set(sha1 -> sha1.equals(pulledSha1) ? Availability.WITHDRAWN : Availability.UNLISTED);
-		ModpackExecutor.Published refused = assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+		PackOutcomes.Published refused = assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 		assertTrue(refused.hostingSwapFailure().getMessage().contains("mods/pulled.jar"));
 		assertSame(previous, bound.get(), "players keep the pack that works");
 		assertInstanceOf(HttpExporter.Result.Refused.class, executor.exportHttp(root.resolve("http-export"), false));
 
 		ModpackExecutor restarted = executor(withoutPlatformFiles(), answering(answer), bound::set);
 		assertNull(
-				assertInstanceOf(ModpackExecutor.Loaded.class, restarted.loadLast()).hostingSwapFailure(),
+				assertInstanceOf(PackOutcomes.Loaded.class, restarted.loadLast()).hostingSwapFailure(),
 				"a file pulled later must not keep a server from starting");
 		assertTrue(bound.get().hosted(pulledSha1).isEmpty());
 	}

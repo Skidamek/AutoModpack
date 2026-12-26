@@ -127,28 +127,28 @@ public final class HostRole {
 			if (!integrated) LOGGER.info("Generating modpack...");
 			var generation = executor.publish();
 			requireServed(generation);
-			if (generation instanceof ModpackExecutor.Published) {
+			if (generation instanceof PackOutcomes.Published) {
 				LOGGER.info("Modpack generation completed! took {}ms", System.currentTimeMillis() - start);
-			} else if (generation instanceof ModpackExecutor.NoChanges) {
+			} else if (generation instanceof PackOutcomes.NoChanges) {
 				if (integrated) LOGGER.debug("Modpack unchanged, took {}ms", System.currentTimeMillis() - start);
 				else LOGGER.info("Modpack generation completed! took {}ms", System.currentTimeMillis() - start);
-			} else if (generation instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
+			} else if (generation instanceof PackOutcomes.PublishResult.NothingToPublish nothing) {
 				if (integrated) LOGGER.info("{}", nothing.absence().detail());
 				else LOGGER.warn("{}", nothing.absence().detail());
-			} else if (generation instanceof ModpackExecutor.Rejected rejected) {
+			} else if (generation instanceof PackOutcomes.Rejected rejected) {
 				throw new IllegalStateException("Failed to generate modpack: " + rejected.detail(), rejected.cause());
 			}
 		} else {
 			LOGGER.info("Loading last modpack...");
 			var generation = executor.loadLast();
 			requireServed(generation);
-			if (generation instanceof ModpackExecutor.Loaded loaded) {
+			if (generation instanceof PackOutcomes.Loaded loaded) {
 				LOGGER.info(
 						"Modpack loaded at content {}! took {}ms", loaded.current().contentToken(),
 						System.currentTimeMillis() - start);
-			} else if (generation instanceof ModpackExecutor.LoadResult.NothingPublished nothing) {
+			} else if (generation instanceof PackOutcomes.LoadResult.NothingPublished nothing) {
 				LOGGER.warn("{}", nothing.absence().detail());
-			} else if (generation instanceof ModpackExecutor.Rejected rejected) {
+			} else if (generation instanceof PackOutcomes.Rejected rejected) {
 				throw new IllegalStateException("Failed to load modpack: " + rejected.detail(), rejected.cause());
 			}
 		}
@@ -156,7 +156,7 @@ public final class HostRole {
 
 	/** A generation the host could not take on leaves nothing to serve, so the start fails with the cause instead of a host that never starts. */
 	public static void requireServed(Object generation) {
-		if (!(generation instanceof ModpackExecutor.CommittedOutcome committed)) return;
+		if (!(generation instanceof PackOutcomes.CommittedOutcome committed)) return;
 		Throwable failure = committed.hostingSwapFailure();
 		if (failure != null) {
 			throw new IllegalStateException("Failed to serve the modpack: " + Throwables.detail(failure), failure);

@@ -213,8 +213,8 @@ class HostCommandsTest extends HostHarness {
 		Path content = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve("main/config/example.txt");
 		Files.createDirectories(content.getParent());
 		Files.writeString(content, "one", StandardCharsets.UTF_8);
-		ModpackExecutor.PublishResult publish = executor.publish(null);
-		assertInstanceOf(ModpackExecutor.Published.class, publish);
+		PackOutcomes.PublishResult publish = executor.publish(null);
+		assertInstanceOf(PackOutcomes.Published.class, publish);
 		Path export = gameDirectory.resolve(StoragePaths.BOOTSTRAP_EXPORT_FILE);
 
 		assertEquals(1, commands().bootstrapPin("play.example.com:25565", null));
@@ -268,7 +268,7 @@ class HostCommandsTest extends HostHarness {
 		Path content = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR).resolve("main/config/example.txt");
 		Files.createDirectories(content.getParent());
 		Files.writeString(content, "one", StandardCharsets.UTF_8);
-		assertInstanceOf(ModpackExecutor.Published.class, executor.publish(null));
+		assertInstanceOf(PackOutcomes.Published.class, executor.publish(null));
 		assertEquals(1, commands().bootstrapInstall("play.example.com:25565", "My Server"));
 		assertTrue(Files.readString(bootstrap).contains(SECRET));
 		assertStarterPacks(exports.resolve("My Server-install"), bootstrap);

@@ -356,14 +356,14 @@ public final class HostCommands {
 	}
 
 	/** Runs a publish on the calling worker and tells the operators and the online players; the caller already asked {@link #generationRefusal}. */
-	ModpackExecutor.PublishResult publish(Supplier<ModpackExecutor.PublishResult> publication, Notice notice) {
+	PackOutcomes.PublishResult publish(Supplier<PackOutcomes.PublishResult> publication, Notice notice) {
 		presenter.generationStarting(false);
 		long start = System.currentTimeMillis();
 		boolean hadNothingToServe = Hosting.role().absence() != null;
-		ModpackExecutor.PublishResult result = publication.get();
+		PackOutcomes.PublishResult result = publication.get();
 		presenter.publication(start, result);
 		// A forced publish that changed nothing still asks the clients that are behind to catch up.
-		if (result instanceof ModpackExecutor.Published published && published.hostingSwapFailure() == null) {
+		if (result instanceof PackOutcomes.Published published && published.hostingSwapFailure() == null) {
 			// A start with nothing to serve left the host down, and joining players need it now.
 			if (hadNothingToServe && !Hosting.server().isRunning()
 					&& Hosting.server().endpointOwner() == NettyServer.EndpointOwner.BUILT_IN) {
@@ -372,7 +372,7 @@ public final class HostCommands {
 			}
 			tellOnline(notice, published.current().contentToken());
 		} else
-			if (notice == Notice.FORCE && result instanceof ModpackExecutor.NoChanges unchanged
+			if (notice == Notice.FORCE && result instanceof PackOutcomes.NoChanges unchanged
 					&& unchanged.hostingSwapFailure() == null) {
 						tellOnline(notice, unchanged.current().contentToken());
 					}
@@ -420,14 +420,14 @@ public final class HostCommands {
 	 * Goes back to a version on the calling worker and tells the operators and the online players. With an
 	 * {@code expectedToken} it does so only while that content is current.
 	 */
-	ModpackExecutor.RevertResult revertTo(long targetSeq, String expectedToken, String notes, Notice notice) {
+	PackOutcomes.RevertResult revertTo(long targetSeq, String expectedToken, String notes, Notice notice) {
 		long start = System.currentTimeMillis();
 		presenter.revertStarting(targetSeq);
-		ModpackExecutor.RevertResult result = Hosting.executor().revert(targetSeq, notes, expectedToken);
-		if (result instanceof ModpackExecutor.Reverted reverted) {
+		PackOutcomes.RevertResult result = Hosting.executor().revert(targetSeq, notes, expectedToken);
+		if (result instanceof PackOutcomes.Reverted reverted) {
 			presenter.reverted(start, reverted);
 			if (reverted.hostingSwapFailure() == null) tellOnline(notice, reverted.current().contentToken());
-		} else if (result instanceof ModpackExecutor.Rejected rejected) {
+		} else if (result instanceof PackOutcomes.Rejected rejected) {
 			presenter.failure(rejected.detail(), true);
 		}
 		return result;
@@ -472,10 +472,10 @@ public final class HostCommands {
 	public int exportPacks(boolean includeAll) {
 		return generation("Modpack export", () -> {
 			presenter.line("Exporting the modpack...", ReplySink.Tone.YELLOW, true);
-			ModpackExecutor.PacksResult result = Hosting.executor().exportPacks(gameDirectory, includeAll);
-			if (result instanceof ModpackExecutor.PacksExported exported) {
+			PackOutcomes.PacksResult result = Hosting.executor().exportPacks(gameDirectory, includeAll);
+			if (result instanceof PackOutcomes.PacksExported exported) {
 				presenter.packsExported(exported);
-			} else if (result instanceof ModpackExecutor.Rejected rejected) {
+			} else if (result instanceof PackOutcomes.Rejected rejected) {
 				presenter.failure(rejected.detail(), true);
 			}
 		});
@@ -486,13 +486,13 @@ public final class HostCommands {
 	}
 
 	/** Replaces the current version's notes on the calling worker; with an {@code expectedToken} only while that content is current. */
-	ModpackExecutor.ReplaceNotesResult replaceNotes(String notes, String expectedToken) {
+	PackOutcomes.ReplaceNotesResult replaceNotes(String notes, String expectedToken) {
 		presenter.line("Replacing patch notes...", ReplySink.Tone.YELLOW, true);
 		long start = System.currentTimeMillis();
-		ModpackExecutor.ReplaceNotesResult result = Hosting.executor().replaceNotes(notes, expectedToken);
-		if (result instanceof ModpackExecutor.NotesReplaced replaced) {
+		PackOutcomes.ReplaceNotesResult result = Hosting.executor().replaceNotes(notes, expectedToken);
+		if (result instanceof PackOutcomes.NotesReplaced replaced) {
 			presenter.notesReplaced(start, replaced);
-		} else if (result instanceof ModpackExecutor.Rejected rejected) {
+		} else if (result instanceof PackOutcomes.Rejected rejected) {
 			presenter.failure(rejected.detail(), true);
 		}
 		return result;

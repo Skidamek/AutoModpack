@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.host.HostRole;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.host.ModpackExecutor;
+import pl.skidam.automodpack_core.host.PackOutcomes;
 import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.protocol.netty.HttpContractHandler;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
@@ -49,17 +50,17 @@ class HeadSignatureSwapTest extends ServerGenerationFixtures {
 			ModpackExecutor executor = TestExecutors.at(server, groups, tempDir.resolve("host-generations"));
 			Set<String> served = new HashSet<>();
 			try {
-				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 				String fingerprint = signedPair(host, served);
 
 				Files.writeString(source, "two", StandardCharsets.UTF_8);
-				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 				assertEquals(fingerprint, signedPair(host, served));
 
-				assertInstanceOf(ModpackExecutor.NotesReplaced.class, executor.replaceNotes("caption"));
+				assertInstanceOf(PackOutcomes.NotesReplaced.class, executor.replaceNotes("caption"));
 				assertEquals(fingerprint, signedPair(host, served));
 
-				assertInstanceOf(ModpackExecutor.Reverted.class, executor.revert(1, null));
+				assertInstanceOf(PackOutcomes.Reverted.class, executor.revert(1, null));
 				assertEquals(fingerprint, signedPair(host, served));
 
 				Path track = server.resolve(StoragePaths.HOST_MODPACK_DIR).resolve(StoragePaths.WAITING_MUSIC_FILE);

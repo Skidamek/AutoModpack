@@ -307,8 +307,8 @@ final class HostPresenter {
 	}
 
 	/** A preview answers what the scan found, so an unpublishable candidate previews truthfully and says next to itself that publishing it is refused. */
-	void preview(long start, ModpackExecutor.PreviewResult result) {
-		if (result instanceof ModpackExecutor.PreviewReady ready) {
+	void preview(long start, PackOutcomes.PreviewResult result) {
+		if (result instanceof PackOutcomes.PreviewReady ready) {
 			headline("PREVIEW READY", start, "guard token ", ready.state().guardToken(), GREEN, false);
 			generationDetails(ready.state(), true, false);
 			ready.state().boot().problems().forEach(problem -> bootProblem(problem, false));
@@ -316,26 +316,25 @@ final class HostPresenter {
 			if (ready.state().parent().isEmpty()) {
 				line("Guarded publication is unavailable until an unguarded root publication exists", YELLOW);
 			}
-		} else if (result instanceof ModpackExecutor.Rejected rejected) {
+		} else if (result instanceof PackOutcomes.Rejected rejected) {
 			line("PREVIEW FAILED: " + rejected.detail(), RED);
 		}
 	}
 
-	void publication(long start, ModpackExecutor.PublishResult result) {
-		if (result instanceof ModpackExecutor.CommittedOutcome outcome) {
-			boolean changed = result instanceof ModpackExecutor.Published;
-			ModpackExecutor.CandidateState state = result instanceof ModpackExecutor.Published published
-					? published.state()
-					: ((ModpackExecutor.NoChanges) result).state();
+	void publication(long start, PackOutcomes.PublishResult result) {
+		if (result instanceof PackOutcomes.CommittedOutcome outcome) {
+			boolean changed = result instanceof PackOutcomes.Published;
+			PackOutcomes.CandidateState state = result instanceof PackOutcomes.Published published ? published.state()
+					: ((PackOutcomes.NoChanges) result).state();
 			headline(
 					changed ? "PUBLISHED" : "NO_CHANGES", start, "content token ", state.contentToken(),
 					changed ? GREEN : YELLOW, true);
 			generationDetails(state, false, true);
 			bootSummary(state.boot());
 			committed(outcome);
-		} else if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
+		} else if (result instanceof PackOutcomes.PublishResult.NothingToPublish nothing) {
 			failure(nothing.absence().detail(), true);
-		} else if (result instanceof ModpackExecutor.Rejected rejected) {
+		} else if (result instanceof PackOutcomes.Rejected rejected) {
 			failure(rejected.detail(), true);
 		}
 	}
@@ -360,14 +359,14 @@ final class HostPresenter {
 		line("Reverting the modpack to #" + targetSeq + "...", YELLOW, true);
 	}
 
-	void reverted(long start, ModpackExecutor.Reverted reverted) {
+	void reverted(long start, PackOutcomes.Reverted reverted) {
 		headline(
 				"REVERTED to #" + reverted.targetSeq(), start, "content token ", reverted.current().contentToken(),
 				GREEN, true);
 		committed(reverted);
 	}
 
-	void notesReplaced(long start, ModpackExecutor.NotesReplaced replaced) {
+	void notesReplaced(long start, PackOutcomes.NotesReplaced replaced) {
 		line("NOTES REPLACED on #" + replaced.entry().seq() + elapsed(start), GREEN, true);
 		line("Patch notes: " + firstLine(replaced.entry().notes()), GRAY);
 		committed(replaced);
@@ -414,7 +413,7 @@ final class HostPresenter {
 	 * What a commit still has to say. After a failed swap the live host serves the previous view; the next publish, even
 	 * an unchanged one, retries it.
 	 */
-	private void committed(ModpackExecutor.CommittedOutcome outcome) {
+	private void committed(PackOutcomes.CommittedOutcome outcome) {
 		for (String text : outcome.commit().warnings()) line("WARNING: " + text, YELLOW, true);
 		Throwable cause = outcome.hostingSwapFailure();
 		if (cause == null) return;
@@ -440,7 +439,7 @@ final class HostPresenter {
 	}
 
 	/** The diff line always; the per-file and exclusion detail only on explicit inspection (preview), which stays sender-only. */
-	private void generationDetails(ModpackExecutor.CandidateState state, boolean detail, boolean broadcast) {
+	private void generationDetails(PackOutcomes.CandidateState state, boolean detail, boolean broadcast) {
 		var diff = state.diff().summary();
 		StringBuilder diffLine = new StringBuilder(
 				String.format(
@@ -497,7 +496,7 @@ final class HostPresenter {
 		copyable("CurseForge app", WHITE, curseForge, YELLOW);
 	}
 
-	void packsExported(ModpackExecutor.PacksExported exported) {
+	void packsExported(PackOutcomes.PacksExported exported) {
 		LauncherPacks packs = exported.packs();
 		line("Exported the modpack, for players to import into their launcher:", GREEN, true);
 		packFiles(packs);

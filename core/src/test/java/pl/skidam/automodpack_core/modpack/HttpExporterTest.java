@@ -26,6 +26,7 @@ import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.host.HttpExporter;
 import pl.skidam.automodpack_core.host.ModpackCandidateScanner;
 import pl.skidam.automodpack_core.host.ModpackExecutor;
+import pl.skidam.automodpack_core.host.PackOutcomes;
 import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
@@ -58,7 +59,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			ModpackExecutor executor = TestExecutors.at(server, groups, generationRoot);
 			try {
 				assertEquals("", new ServerConfigJsons.ServerConfigFieldsV3().exportHttpDirectory);
-				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 				Path autoExport = tempDir.resolve("auto-export");
 				assertTrue(Files.exists(autoExport.resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
 				assertTrue(Files.exists(autoExport.resolve(GenerationHosting.JOURNAL_KEY)));
@@ -152,7 +153,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 								return hits;
 							}));
 			try {
-				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 				Map<String, Path> objects = new HashMap<>();
 				for (Map.Entry<String, Path> entry : new GenerationStore(generationRoot, tempDir.resolve("objects"))
 						.hosting()
@@ -224,7 +225,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 							new ModpackCandidateScanner()::scan, privateCreation, hosting -> {}, () -> privateConfig,
 							PlatformSourceLookup.none()));
 			try {
-				assertInstanceOf(ModpackExecutor.Published.class, privateExecutor.publish());
+				assertInstanceOf(PackOutcomes.Published.class, privateExecutor.publish());
 				assertTrue(
 						Files.notExists(
 								tempDir.resolve("auto-export-private").resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
@@ -335,7 +336,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 								new GenerationStore(generationRoot, objects), new ModpackCandidateScanner()::scan,
 								creation, hosting -> {}, () -> fixture, lookup));
 				try {
-					assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+					assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 					Path mirror = tempDir.resolve("mirror");
 					HttpExporter.Result.Exported exported = assertInstanceOf(
 							HttpExporter.Result.Exported.class, executor.exportHttp(mirror, false));
@@ -383,7 +384,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 														PlatformSourceLookup.Query::size));
 							}));
 			try {
-				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				assertInstanceOf(PackOutcomes.Published.class, executor.publish());
 				Path exportRoot = tempDir.resolve("new-export-target");
 				HttpExporter.Result.Exported exported = assertInstanceOf(
 						HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot, false));

@@ -16,6 +16,7 @@ import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.host.HostRole;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.host.ModpackExecutor;
+import pl.skidam.automodpack_core.host.PackOutcomes;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.protocol.FetchCache;
 import pl.skidam.automodpack_core.protocol.Trust;
@@ -105,13 +106,13 @@ public class Server {
 				throw new StartupException("Failed to serve modpack: " + e.getMessage(), e.getCause());
 			}
 
-			if (generation instanceof ModpackExecutor.Published || generation instanceof ModpackExecutor.NoChanges) {
+			if (generation instanceof PackOutcomes.Published || generation instanceof PackOutcomes.NoChanges) {
 				LOGGER.info("Modpack generation completed!");
-			} else if (generation instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
+			} else if (generation instanceof PackOutcomes.PublishResult.NothingToPublish nothing) {
 				// A host with nothing to host has no world to keep running for, and exiting 0 reads as a clean shutdown
 				// to whatever supervises it. Say why and leave non-zero.
 				throw new StartupException("This host has no modpack to serve: " + nothing.absence().detail());
-			} else if (generation instanceof ModpackExecutor.Rejected rejected) {
+			} else if (generation instanceof PackOutcomes.Rejected rejected) {
 				throw new StartupException("Failed to generate modpack: " + rejected.detail(), rejected.cause());
 			}
 

@@ -362,11 +362,11 @@ public final class ServerScreenHost {
 	// ------------------------------------------------------------------ publish
 
 	private Reply preview(Request request) {
-		ModpackExecutor.PreviewResult result = Hosting.executor().preview();
-		if (!(result instanceof ModpackExecutor.PreviewReady ready)) {
-			return refused(request, ((ModpackExecutor.Rejected) result).detail());
+		PackOutcomes.PreviewResult result = Hosting.executor().preview();
+		if (!(result instanceof PackOutcomes.PreviewReady ready)) {
+			return refused(request, ((PackOutcomes.Rejected) result).detail());
 		}
-		ModpackExecutor.CandidateState candidate = ready.state();
+		PackOutcomes.CandidateState candidate = ready.state();
 		ServerScreenJsons.Preview preview = previewOf(candidate.diff().changeSet());
 		preview.guard = candidate.reviewGuard();
 		preview.groupNames = new HashMap<>();
@@ -405,13 +405,13 @@ public final class ServerScreenHost {
 	}
 
 	private Reply committed(Request request, Object result) {
-		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
+		if (result instanceof PackOutcomes.PublishResult.NothingToPublish nothing) {
 			return answer(request, Result.FAILED, nothing.absence().detail());
 		}
-		if (result instanceof ModpackExecutor.Rejected rejected) return refused(request, rejected.detail());
-		Throwable failure = ((ModpackExecutor.CommittedOutcome) result).hostingSwapFailure();
+		if (result instanceof PackOutcomes.Rejected rejected) return refused(request, rejected.detail());
+		Throwable failure = ((PackOutcomes.CommittedOutcome) result).hostingSwapFailure();
 		if (failure != null) return answer(request, Result.FAILED, Throwables.detail(failure));
-		return answer(request, result instanceof ModpackExecutor.NoChanges ? Result.NO_CHANGES : Result.OK, null);
+		return answer(request, result instanceof PackOutcomes.NoChanges ? Result.NO_CHANGES : Result.OK, null);
 	}
 
 	// ------------------------------------------------------------------ history
