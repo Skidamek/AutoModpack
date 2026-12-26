@@ -203,9 +203,13 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		return this;
 	}
 
+	/** Called once by every file action, whether its work finished, failed or never started; the buttons work again. */
+	public void fileActionEnded() {
+		fileActionBusy = false;
+	}
+
 	/** Called by a file action when its work finishes; the message replaces the facts line until the selection changes. */
 	public void fileActionFinished(Component message) {
-		fileActionBusy = false;
 		feedback = message;
 		rebuild();
 	}

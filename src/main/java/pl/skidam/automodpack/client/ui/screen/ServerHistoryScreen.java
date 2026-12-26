@@ -4,10 +4,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -39,7 +37,8 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 	private boolean notesFromFile;
 	private MutableComponent failure;
 	private int selected = -1;
-	private final Set<Long> askedFiles = new HashSet<>();
+	/** The version whose file names are on their way, 0 for none: one at a time, so quick scrolling asks only where it stops. */
+	private long askedFiles;
 	private final Map<Long, List<ChangeSet.Change>> files = new HashMap<>();
 	private boolean revealSelection = true;
 
@@ -94,15 +93,25 @@ final class ServerHistoryScreen extends WorkspaceScreen {
 
 	private void select(int index) {
 		selected = index;
-		Entry entry = entries.get(index);
-		// The list only counts the files of a version, so their names come when the player looks at it.
-		if (!askedFiles.add(entry.seq)) return;
+		askForFiles(entries.get(index));
+	}
+
+	/** The list only counts the files of a version, so their names come when the player looks at it. */
+	private void askForFiles(Entry entry) {
+		if (askedFiles != 0 || files.containsKey(entry.seq)) return;
+		askedFiles = entry.seq;
 		Request request = ServerScreen.request(Action.VERSION);
 		request.seq = entry.seq;
 		server.ask(request, reply -> {
-			if (reply.result != Result.OK || reply.version == null) return;
-			files.put(entry.seq, reply.version.changes.changes());
-			if (ScreenImpl.currentScreen() == this && entries.get(selected).seq == entry.seq) refreshDetails();
+			askedFiles = 0;
+			boolean answered = reply.result == Result.OK && reply.version != null;
+			if (answered) files.put(entry.seq, reply.version.changes.changes());
+			Entry shown = entries.get(selected);
+			if (shown.seq != entry.seq) {
+				askForFiles(shown);
+			} else if (answered && ScreenImpl.currentScreen() == this) {
+				refreshDetails();
+			}
 		});
 	}
 

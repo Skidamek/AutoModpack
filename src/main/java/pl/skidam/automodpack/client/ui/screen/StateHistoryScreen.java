@@ -107,7 +107,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	/** Shows the files a clean up deletes, where a copy of any of them can be saved first. */
 	void openFreeable(Screen question, Callable<List<FreeableFile>> read) {
-		hostTask(question, () -> {
+		hostTask(question, () -> {}, () -> {
 			Map<String, FreeableFile> files = FreeableFile.byOwnPath(read.call());
 			Map<String, String> packs = new HashMap<>();
 			for (FreeableFile file : files.values()) {
@@ -444,7 +444,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		return new BrowserFileAction(
 				VersionedText.text("automodpack.browser.saveCopy"), stored::contains,
 				path -> stored.contains(path) ? null : VersionedText.text("automodpack.browser.saveCopyMissing"),
-				path -> hostTask(browser, () -> {
+				path -> hostTask(browser, browser::fileActionEnded, () -> {
 					copy.save(path);
 					return null;
 				}, ignored -> browser.fileActionFinished(VersionedText.text("automodpack.stateHistory.savedTo"))));
@@ -460,20 +460,25 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	}
 
 	private void restoreFileFromBrowser(ChangeBrowserScreen browser, long seq, String path) {
-		if (isBusy()) return;
-		hostTask(browser, () -> controller.workspace().restoreStateFile(seq, Root.GAME_DIR, path), waits -> {
-			result = VersionedText
-					.text(waits ? "automodpack.stateHistory.restoreWaits" : "automodpack.stateHistory.restoredTo");
-			ScreenImpl.setScreen(this);
-			reload();
-		});
+		if (isBusy()) {
+			browser.fileActionEnded();
+			return;
+		}
+		hostTask(
+				browser, browser::fileActionEnded,
+				() -> controller.workspace().restoreStateFile(seq, Root.GAME_DIR, path), waits -> {
+					result = VersionedText.text(
+							waits ? "automodpack.stateHistory.restoreWaits" : "automodpack.stateHistory.restoredTo");
+					ScreenImpl.setScreen(this);
+					reload();
+				});
 	}
 
 	/**
 	 * Runs work for {@code host}. This screen's own runner drops every result while a screen it opened covers it, so
-	 * work for that screen lands only while it is still on display.
+	 * work for that screen lands only while it is still on display. {@code ended} runs first and always.
 	 */
-	private <T> void hostTask(Screen host, Callable<T> work, Consumer<T> done) {
+	private <T> void hostTask(Screen host, Runnable ended, Callable<T> work, Consumer<T> done) {
 		if (host == this) {
 			task(work, done, this::fail);
 			return;
@@ -481,9 +486,13 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		backgroundTask(() -> {
 			try {
 				T result = work.call();
-				ScreenManager.clientThread(() -> { if (ScreenImpl.currentScreen() == host) done.accept(result); });
+				ScreenManager.clientThread(() -> {
+					ended.run();
+					if (ScreenImpl.currentScreen() == host) done.accept(result);
+				});
 			} catch (Exception failure) {
 				ScreenManager.clientThread(() -> {
+					ended.run();
 					if (ScreenImpl.currentScreen() == host) InstalledModpackController.storageFailure(failure);
 				});
 			}

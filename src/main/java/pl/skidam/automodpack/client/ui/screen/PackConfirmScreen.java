@@ -126,9 +126,6 @@ public final class PackConfirmScreen extends ReviewScreen {
 	@Override
 	protected void init() {
 		super.init();
-		if (unverifiedFiles.isEmpty()) countdown.finish();
-		else countdown.restart();
-
 		String packName = target.manifest().modpackName();
 		headerTitle = firstInstall ? packName : ModeText.of(laterPreview.mode()).title(packName);
 		if (headerTitle.isBlank()) headerTitle = this.title.getString();
