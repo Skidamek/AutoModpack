@@ -210,12 +210,12 @@ final class ApplyPlan {
 		}
 	}
 
-	/** Plans the same update again from what is on disk now; it must come out as the player approved it. */
+	/** Plans the same update again from what is on disk now, its objects still in the store; it must come out as the player approved it. */
 	PlannedUpdate replan(PlannedUpdate approved, ExistingMods localMods, Path blockedPath) throws IOException {
 		return replan(
 				approved, PlannedUpdate::plan,
 				() -> plan(
-						approved.target(), localMods, ClientGenerationDiff.plan(storage, approved.target()), false,
+						approved.target(), localMods, ClientGenerationDiff.plan(storage, approved.target()), true,
 						PrismMeta::isVersionResolvable),
 				blockedPath, "update");
 	}

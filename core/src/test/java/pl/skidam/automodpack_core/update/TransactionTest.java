@@ -778,6 +778,24 @@ class TransactionTest {
 		assertFalse(reviewedWrite.sameOutcome(replanned));
 	}
 
+	@Test
+	void aRemovalIsPartOfTheApprovedOutcome() {
+		UpdatePlan.Content jar = new UpdatePlan.Content("1".repeat(40), 5);
+		UpdatePlan removes = outcomePlan(List.of(gameFile("mods/own.jar", jar, null)));
+		UpdatePlan keeps = outcomePlan(List.of(gameFile("mods/own.jar", jar, jar)));
+		UpdatePlan neverSaw = outcomePlan(List.of());
+
+		assertFalse(removes.sameOutcome(keeps), "the file the player agreed to lose would stay");
+		assertFalse(keeps.sameOutcome(removes), "a file the player was told stays would go");
+		assertFalse(neverSaw.sameOutcome(removes), "a file that appeared since would go unasked");
+		assertTrue(removes.sameOutcome(neverSaw), "the file is gone already");
+		assertTrue(removes.sameOutcome(removes));
+	}
+
+	private static FileEdit gameFile(String path, UpdatePlan.Content before, UpdatePlan.Content after) {
+		return new FileEdit(Root.GAME_DIR, path, before, after, Boolean.TRUE, null, null, null);
+	}
+
 	private static UpdatePlan outcomePlan(List<FileEdit> operations) {
 		return outcomePlan(operations, List.of(), ChangeSet.empty(), List.of());
 	}

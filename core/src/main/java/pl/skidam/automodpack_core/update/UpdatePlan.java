@@ -210,34 +210,37 @@ public final class UpdatePlan {
 	/**
 	 * Compares the approved destinations: every projection row and every game-directory row touched by either plan must
 	 * land on the exact same state, while untouched no-work game-directory rows (such as an editable config the game
-	 * edited between plan and replan) do not invalidate an unrelated outcome.
+	 * edited between plan and replan) do not invalidate an unrelated outcome. A path without a row holds no file, so a
+	 * removal that already happened still matches.
 	 */
 	private boolean sameDestinations(UpdatePlan candidate) {
-		Map<FileKey, FileEdit> ours = destinationByKey();
-		Map<FileKey, FileEdit> theirs = candidate.destinationByKey();
+		Map<FileKey, FileEdit> ours = rowsByKey();
+		Map<FileKey, FileEdit> theirs = candidate.rowsByKey();
 		Set<FileKey> keys = new LinkedHashSet<>(ours.keySet());
 		keys.addAll(theirs.keySet());
 		for (FileKey key : keys) {
 			FileEdit first = ours.get(key);
 			FileEdit second = theirs.get(key);
-			if (key.root() == Root.GAME_DIR && (first == null || !first.hasWork())
-					&& (second == null || !second.hasWork())) {
-				continue;
+			if (key.root() == Root.GAME_DIR) {
+				if ((first == null || !first.hasWork()) && (second == null || !second.hasWork())) continue;
+				// A file that appeared after the approval is not this plan's to remove.
+				if (removes(second) && !removes(first)) return false;
 			}
-			if (first == null || second == null) return false;
-			if (!Objects.equals(first.after(), second.after()) || first.generatedCopy() != second.generatedCopy()) {
-				return false;
-			}
+			Content approved = first == null ? null : first.after();
+			Content rebuilt = second == null ? null : second.after();
+			if (!Objects.equals(approved, rebuilt)) return false;
+			if (approved != null && first.generatedCopy() != second.generatedCopy()) return false;
 		}
 		return true;
 	}
 
-	/** The approved destinations that remain, never leftover absent rows from already-applied deletes. */
-	private Map<FileKey, FileEdit> destinationByKey() {
+	private static boolean removes(FileEdit file) {
+		return file != null && file.after() == null && file.hasWork();
+	}
+
+	private Map<FileKey, FileEdit> rowsByKey() {
 		Map<FileKey, FileEdit> byKey = new LinkedHashMap<>();
-		for (FileEdit file : files) {
-			if (file.after() != null) byKey.put(file.key(), file);
-		}
+		for (FileEdit file : files) byKey.put(file.key(), file);
 		return byKey;
 	}
 

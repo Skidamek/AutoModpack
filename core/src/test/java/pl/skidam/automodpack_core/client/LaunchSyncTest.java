@@ -48,6 +48,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LiveModService;
@@ -926,6 +927,47 @@ class LaunchSyncTest {
 			assertTrue(Files.exists(own), "the player's jar stays until the answer");
 			assertEquals(1, screens.preview.preview().plan().conflicts().size());
 		}
+	}
+
+	@Test
+	void aReplannedCommitStillWritesWhatTheJarsAskFor() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = nestedConflict(storage);
+
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), NESTED_CONFLICTS)) {
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			changeSyncVersions(storage);
+			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
+		}
+
+		assertTrue(Files.isRegularFile(storage.gamePath(ModpackPathPolicy.generatedBundlePath())));
+	}
+
+	@Test
+	void aReplannedCommitStillRemovesTheDuplicate() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = installTarget(
+				storage, "v1", Map.of("mods/sodium.jar", modJar("sodium", "2.0.0")));
+		Path own = storage.modsDirectory().resolve("own.jar");
+		Files.write(own, modJar("sodium", "1.0.0"));
+
+		try (ModpackApply apply = new ModpackApply(
+				target, storage, PackSession.Source.offline(), TestEnvironment.noopLoader())) {
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			changeSyncVersions(storage);
+			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
+		}
+
+		assertFalse(Files.exists(own));
+	}
+
+	/** Changes what a plan depends on, so a commit planned before has to plan again. */
+	private static void changeSyncVersions(ClientStorage storage) {
+		storage.clientConfig().commit(current -> {
+			ClientConfigFieldsV3 changed = new ClientConfigFieldsV3(current);
+			changed.syncVersions = !changed.syncVersions;
+			return changed;
+		});
 	}
 
 	@Test
