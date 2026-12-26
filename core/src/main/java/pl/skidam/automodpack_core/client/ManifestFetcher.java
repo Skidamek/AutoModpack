@@ -46,6 +46,7 @@ import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LaneTrust;
+import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.ManualVerify;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.NetworkTimings;
@@ -575,7 +576,7 @@ public final class ManifestFetcher {
 	/**
 	 * One cause-chain walk answers both questions. Reachability can hide behind completion wrappers and nested causes,
 	 * while lane recovery is about the failure the transfer actually threw: only a top-level IO failure that is not a
-	 * refused or unresolved route, a rejected secret, or a missing document can be re-issued on a fresh lane.
+	 * refused or unresolved route, a rejected secret, a missing document, or this computer's own storage can be re-issued on a fresh lane.
 	 */
 	public static Failure classify(Throwable error) {
 		Throwable cause = Throwables.unwrap(error);
@@ -589,8 +590,8 @@ public final class ManifestFetcher {
 			}
 		}
 		boolean laneLoss = cause instanceof IOException && !(cause instanceof PackUpdatingException)
-				&& !(cause instanceof ConnectException) && !(cause instanceof UnknownHostException)
-				&& !(cause instanceof NoRouteToHostException)
+				&& !(cause instanceof LocalStorageException) && !(cause instanceof ConnectException)
+				&& !(cause instanceof UnknownHostException) && !(cause instanceof NoRouteToHostException)
 				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.UNAUTHORIZED
 				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.MISSING;
 		return new Failure(unreachable, laneLoss);
@@ -654,6 +655,8 @@ public final class ManifestFetcher {
 		try (InputStream in = Files.newInputStream(file)) {
 			byte[] buffer = new byte[64 * 1024];
 			for (int read; (read = in.read(buffer)) > 0;) digest.update(buffer, 0, read);
+		} catch (IOException e) {
+			throw new LocalStorageException("Cannot read " + file, e);
 		}
 		return HexFormat.of().formatHex(digest.digest());
 	}
@@ -732,7 +735,7 @@ public final class ManifestFetcher {
 				else OriginTrustStore.saveVerified(storage, connectionInfo.origin, verify);
 				result.complete(true);
 			} catch (IOException | RuntimeException e) {
-				result.completeExceptionally(new IOException("Failed to save certificate trust", e));
+				result.completeExceptionally(new LocalStorageException("Failed to save certificate trust", e));
 			}
 		};
 		Runnable cancelAction = () -> {

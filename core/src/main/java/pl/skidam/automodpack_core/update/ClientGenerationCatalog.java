@@ -38,6 +38,7 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.storage.RetentionPolicy;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -373,6 +374,14 @@ public final class ClientGenerationCatalog {
 		} catch (RuntimeException invalid) {
 			throw new IOException("Fetched head document cannot be pinned", invalid);
 		}
+		try {
+			return pin(head, document);
+		} catch (IOException | RuntimeException failure) {
+			throw new LocalStorageException("Cannot store the fetched head document", failure);
+		}
+	}
+
+	private FetchedHeadPin pin(GenerationJsons.HeadDocumentFields head, PackDocument document) throws IOException {
 		String policySha1 = document.policySha1();
 		Set<String> pins = new TreeSet<>();
 		pins.add(policySha1);
@@ -394,8 +403,7 @@ public final class ClientGenerationCatalog {
 			} catch (IOException closeFailure) {
 				failure.addSuppressed(closeFailure);
 			}
-			if (failure instanceof IOException io) throw io;
-			throw new IOException("Cannot pin fetched head generation", failure);
+			throw failure;
 		}
 	}
 

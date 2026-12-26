@@ -44,7 +44,9 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
+import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -217,6 +219,21 @@ class JoinSessionTest {
 
 		assertEquals(JoinOutcome.CONTINUE, second);
 		assertEquals(0, prompts.originChanges, "the approved-origins set alone skips the prompt");
+	}
+
+	@Test
+	void aFullDiskIsTheComputersStorageAndNotTheServer() throws Exception {
+		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
+		fetcher.fail(
+				new LocalStorageException(
+						"Failed to write local destination", new IOException("No space left on device")));
+
+		JoinOutcome outcome = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, outcome, "the server must not be told to check its endpoint");
+		assertEquals(FailureCategory.STORAGE, prompts.lastFailure.category());
+		assertEquals("automodpack.error.storage", prompts.lastFailure.messageKey());
+		assertEquals("IOException: No space left on device", prompts.lastFailure.reason());
 	}
 
 	@Test

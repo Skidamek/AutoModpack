@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
+import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The per-pack head and journal replicas a server fetch writes, and the policy documents their entries name in the client CAS. */
@@ -84,7 +85,7 @@ public final class PackMirror {
 		GenerationJsons.HeadDocumentFields head = ModpackContentTools.readHeadDocument(fetchedFile);
 		if (head == null) throw new IOException("Fetched head document is empty: " + fetchedFile);
 		String modpackId = ModpackId.requireValid(head.policy.modpackId);
-		ClientStorageMutation.run(storage, () -> {
+		swap(() -> {
 			// Re-read under the lock so the swap publishes exactly the bytes that were verified.
 			GenerationJsons.HeadDocumentFields verified = ModpackContentTools.readHeadDocument(fetchedFile);
 			if (verified == null || !modpackId.equals(verified.policy.modpackId)) {
@@ -142,7 +143,7 @@ public final class PackMirror {
 		if (!sameContentStat(beforeParse.fingerprint(), afterParse.fingerprint())) {
 			throw new IOException("Fetched journal changed while it was parsed");
 		}
-		ClientStorageMutation.run(storage, () -> {
+		swap(() -> {
 			if (!sameContentStat(afterParse.fingerprint(), FileCache.statSnapshot(fetchedFile).fingerprint())) {
 				throw new IOException("Fetched journal changed while it was swapped into the mirror");
 			}
@@ -151,6 +152,15 @@ public final class PackMirror {
 			DurableFiles.replace(fetchedFile, mirror);
 			memoize(mirror, FileCache.statSnapshot(mirror).fingerprint(), entries);
 		});
+	}
+
+	/** The document parsed, so a swap that fails is this computer's storage and not what the server sent. */
+	private void swap(ClientStorageMutation.Action action) throws LocalStorageException {
+		try {
+			ClientStorageMutation.run(storage, action);
+		} catch (IOException e) {
+			throw new LocalStorageException("Cannot store the fetched modpack data", e);
+		}
 	}
 
 	/** Identity, size or modification time moved; the change time is left out because scanners touch it without writing. */

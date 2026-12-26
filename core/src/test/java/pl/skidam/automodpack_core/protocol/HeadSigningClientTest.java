@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 
 import javax.net.ssl.SSLSocket;
@@ -152,7 +153,48 @@ class HeadSigningClientTest {
 
 		assertEquals(1, prompts.get());
 		assertFalse(result.successful());
-		assertInstanceOf(IOException.class, result.failure());
+		assertNotNull(Throwables.findCause(result.failure(), LocalStorageException.class));
+	}
+
+	/** One unusable local folder per step that writes: the policy object, the head mirror and the journal mirror. */
+	@Test
+	void aFetchThisComputerCannotStoreIsALocalStorageFailure() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("full disk", "one");
+		serve(peer, pack, null);
+		Secrets.Secret secret = secret(peer);
+		List<Function<ClientStorage, Path>> blocked = List.of(
+				storage -> storage.objectFile(pack.fields.policySha1),
+				storage -> storage.historyHeadFile(pack.fields.policy.modpackId),
+				storage -> storage.historyJournalFile(pack.fields.policy.modpackId));
+		for (Function<ClientStorage, Path> target : blocked) {
+			ClientStorage storage = storage();
+			Path file = target.apply(storage);
+			Files.createDirectories(file.resolve("in the way"));
+
+			var result = fetch(storage, pinned(peer, null), secret, false);
+
+			assertFalse(result.successful(), () -> file + " did not block the fetch");
+			assertInstanceOf(LocalStorageException.class, result.failure(), () -> "blocked: " + file);
+		}
+	}
+
+	@Test
+	void aHeadThatContradictsItselfIsTheServersFailure() throws Exception {
+		peer = new TlsPeer();
+		Pack pack = pack("contradiction", "one");
+		pack.fields.contentToken = "0".repeat(40);
+		serve(
+				peer,
+				new Pack(
+						pack.fields, ConfigTools.GSON.toJson(pack.fields).getBytes(StandardCharsets.UTF_8),
+						pack.journal),
+				null);
+
+		var result = fetch(storage(), pinned(peer, null), secret(peer), false);
+
+		assertEquals(ManifestFetcher.ManifestFetchState.OPERATION_FAILED, result.state());
+		assertNull(Throwables.findCause(result.failure(), LocalStorageException.class));
 	}
 
 	@Test

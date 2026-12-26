@@ -21,6 +21,7 @@ import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
+import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PeerHosts;
 import pl.skidam.automodpack_core.screen.FailureCategory;
@@ -383,7 +384,8 @@ public final class JoinSession {
 	/**
 	 * The failure tail shared by every path into the manifest fetch: shows the one screen that tells the player the
 	 * truth and returns the response that tells the server the same story. A refused certificate or a dismissed
-	 * verification is named on the wire so the server stops blaming its own config; everything else stays a host error.
+	 * verification is named on the wire so the server stops blaming its own config, and so is a failure of this
+	 * computer's storage; everything else stays a host error.
 	 */
 	private JoinOutcome presentReconcileFailure(
 			Attempt attempt,
@@ -404,12 +406,15 @@ public final class JoinSession {
 			attempt.prompts.failure(request);
 			return JoinOutcome.CLIENT_REJECTED;
 		}
-		if (state == ManifestFetcher.ManifestFetchState.OPERATION_FAILED) {
+		boolean local = Throwables.findCause(failure, LocalStorageException.class) != null;
+		if (local) {
+			presentFailure(attempt, failure, "automodpack.error.storage", FailureCategory.STORAGE);
+		} else if (state == ManifestFetcher.ManifestFetchState.OPERATION_FAILED) {
 			presentFailure(attempt, failure, "automodpack.error.hostContent", FailureCategory.HOST);
 		} else {
 			presentConnectionFailure(attempt, failure, connectionInfo);
 		}
-		return JoinOutcome.HOST_ERROR;
+		return local ? JoinOutcome.UPDATE_REQUIRED : JoinOutcome.HOST_ERROR;
 	}
 
 	private void presentFailure(Attempt attempt, Throwable failure, String messageKey, FailureCategory category) {
