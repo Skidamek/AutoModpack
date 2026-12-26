@@ -800,7 +800,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 
 	@Test
 	void aLargeNonDeltaPlatformObjectStripesOverFourMiBTilesWithOneCountedGet() throws Exception {
-		byte[] big = deterministic("striped-16m", (int) DownloadManager.PLATFORM_STRIPE_MIN_BYTES);
+		byte[] big = deterministic("striped-16m", (int) PlatformAttempts.PLATFORM_STRIPE_MIN_BYTES);
 		CONTENTS.put("striped-16m.bin", big);
 		DataRootResolver.Layout layout = layout();
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
@@ -833,7 +833,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 
 	@Test
 	void aTileResumedInTheMiddleIsFinishedByTheStripeThatResumedIt() throws Exception {
-		byte[] big = deterministic("resumed-16m", (int) DownloadManager.PLATFORM_STRIPE_MIN_BYTES);
+		byte[] big = deterministic("resumed-16m", (int) PlatformAttempts.PLATFORM_STRIPE_MIN_BYTES);
 		CONTENTS.put("resumed-16m.bin", big);
 		DataRootResolver.Layout layout = layout();
 		String sha1 = HashUtils.getHash(writeExpected("resumed-16m.bin", big));

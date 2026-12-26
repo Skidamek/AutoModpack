@@ -81,11 +81,10 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 	void hostBytesAreBookedAgainstTheHostAfterTheAttemptStartFlip() {
 		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
 		task.activeDomain = "cdn.example.com";
-		assertEquals(
-				"cdn.example.com", DownloadManager.bookedDomain(task), "a platform attempt books against the platform");
+		assertEquals("cdn.example.com", task.bookedDomain(), "a platform attempt books against the platform");
 		task.route = QueuedDownload.Route.HOST;
 		assertEquals(
-				RoutePolicy.HOST_DOMAIN, DownloadManager.bookedDomain(task),
+				RoutePolicy.HOST_DOMAIN, task.bookedDomain(),
 				"an attempt the burned-budget fallback moved to the host must book its bytes against the host, or the platform it stopped using reads as faster than it is");
 	}
 
@@ -95,17 +94,17 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 		measure(policy, "cdn.example.com", 100 * 1024);
 		QueuedDownload task = task("mod.jar", 8 * MiB, List.of("cdn.example.com"));
 		task.route = QueuedDownload.Route.PLATFORM;
-		assertEquals(task, DownloadManager.probeCandidate(policy, List.of(task)));
+		assertEquals(task, HostProbe.candidate(policy, List.of(task)));
 		AtomicLong requested = new AtomicLong();
-		var settled = new ArrayBlockingQueue<DownloadManager.ProbeOutcome>(1);
-		DownloadManager.probeHostTile(policy, new StubTransport(new byte[0], requested), task, settled::offer);
-		assertEquals(DownloadManager.ProbeOutcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
+		var settled = new ArrayBlockingQueue<HostProbe.Outcome>(1);
+		HostProbe.measure(policy, new StubTransport(new byte[0], requested), task, settled::offer);
+		assertEquals(HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
 		assertEquals(4 * MiB, requested.get(), "the probe asks for one tile, never the whole file");
 		assertEquals(task.fileSize, task.remainingBytes.get(), "a measurement never moves the object's own progress");
 		assertEquals(
 				List.of(RoutePolicy.HOST_DOMAIN, "cdn.example.com"), policy.offer(List.of("cdn.example.com")),
 				"the measured LAN host rescues a platform running below the adequacy bar");
-		assertNull(DownloadManager.probeCandidate(policy, List.of(task)), "a measured host is not measured again");
+		assertNull(HostProbe.candidate(policy, List.of(task)), "a measured host is not measured again");
 	}
 
 	@Test
@@ -116,16 +115,16 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 		tiny.route = QueuedDownload.Route.PLATFORM;
 		QueuedDownload enough = task("small.jar", RoutePolicy.MIN_SAMPLE_BYTES, List.of("cdn.example.com"));
 		enough.route = QueuedDownload.Route.PLATFORM;
-		assertNull(DownloadManager.probeCandidate(policy, List.of(tiny)));
-		assertEquals(enough, DownloadManager.probeCandidate(policy, List.of(tiny, enough)));
+		assertNull(HostProbe.candidate(policy, List.of(tiny)));
+		assertEquals(enough, HostProbe.candidate(policy, List.of(tiny, enough)));
 	}
 
 	@Test
 	void aHostThatWillNotAnswerIsReportedUnreachable() throws Exception {
 		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
-		var settled = new ArrayBlockingQueue<DownloadManager.ProbeOutcome>(1);
-		DownloadManager.probeHostTile(policy(), new StubTransport(null, new AtomicLong()), task, settled::offer);
-		assertEquals(DownloadManager.ProbeOutcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
+		var settled = new ArrayBlockingQueue<HostProbe.Outcome>(1);
+		HostProbe.measure(policy(), new StubTransport(null, new AtomicLong()), task, settled::offer);
+		assertEquals(HostProbe.Outcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
 	}
 
 	private record RescueCase(

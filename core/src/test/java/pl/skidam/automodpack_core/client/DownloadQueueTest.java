@@ -14,7 +14,7 @@ class DownloadQueueTest extends DownloadManagerFixtures {
 
 	@Test
 	void hostPollSkipsPlatformOnlyTasksAndRemovesItsChoiceFromTheMainOrder() {
-		DownloadManager.Queue queue = new DownloadManager.Queue();
+		DownloadQueue queue = new DownloadQueue();
 		QueuedDownload platform = queueTask(
 				"a".repeat(40), 10, "platform.jar",
 				List.of(new DownloadSource("https://cdn.example/platform.jar", DownloadSource.Provider.MODRINTH)));
@@ -31,12 +31,12 @@ class DownloadQueueTest extends DownloadManagerFixtures {
 
 	@Test
 	void hostPollHonoursTheHostAttemptBudget() {
-		DownloadManager.Queue queue = new DownloadManager.Queue();
+		DownloadQueue queue = new DownloadQueue();
 		QueuedDownload task = queueTask("c".repeat(40), 5, "host.jar", List.of());
 		task.domainFailures.put(RoutePolicy.HOST_DOMAIN, DownloadManager.MAX_DOWNLOAD_ATTEMPTS);
 		queue.enqueue(task);
 
 		assertNull(queue.pollHostDispatchable(true));
-		assertNull(queue.poll(candidate -> DownloadManager.platformRouteAvailable(candidate)));
+		assertNull(queue.poll(QueuedDownload::platformRouteAvailable));
 	}
 }

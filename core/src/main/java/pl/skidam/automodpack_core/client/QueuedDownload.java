@@ -1,5 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
+import static pl.skidam.automodpack_core.client.RoutePolicy.HOST_DOMAIN;
+
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -65,6 +67,29 @@ public class QueuedDownload {
 		this.failureCallback = failureCallback;
 		this.domains = List.copyOf(sources.stream().map(source -> hostOf(source.url())).toList());
 		this.remainingBytes.set(fileSize);
+	}
+
+	/** The domain this attempt's bytes and backlog belong to: dispatch fixes it, the burned-budget fallback moves it to the host. */
+	String bookedDomain() {
+		return route == Route.HOST ? HOST_DOMAIN : activeDomain;
+	}
+
+	/** Whether the host wire can still serve this task; the caller still owns the transport check. */
+	boolean hostRouteAvailable() {
+		if (domainFailures.getOrDefault(HOST_DOMAIN, 0) >= DownloadManager.MAX_DOWNLOAD_ATTEMPTS) return false;
+		// A task with no explicit host source falls back to the host wire once every platform domain has burned its budget.
+		return sources.isEmpty() || domains.contains(HOST_DOMAIN) || !platformRouteAvailable();
+	}
+
+	/** Whether any platform source still has attempt budget. */
+	boolean platformRouteAvailable() {
+		for (String domain : domains) {
+			if (!HOST_DOMAIN.equals(domain)
+					&& domainFailures.getOrDefault(domain, 0) < DownloadManager.MAX_DOWNLOAD_ATTEMPTS) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** The host a source URL names, or the whole URL when it names none - two such sources stay two domains instead of one silent bucket. */
