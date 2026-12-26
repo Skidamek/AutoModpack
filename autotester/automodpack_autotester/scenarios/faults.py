@@ -54,6 +54,31 @@ def fault_mid_transfer_drop(case: TestCase) -> None:
         client.stop(force=False)
 
 
+@scenario("fault-unwritable-name", description="A pack with a file name no client can write is refused with its reason and changes nothing", groups=("faults",))
+def fault_unwritable_name(case: TestCase) -> None:
+    marker_rel = "config/amp-unwritable-marker.txt"
+
+    with case.step("serve a name that is legal on the server but leaves no room for the client's temporary file"):
+        case.configure_server(connection_mode="HOLEPUNCH")
+        case.stage_server_file(marker_rel, "must-not-land\n")
+        case.stage_server_file("config/" + "n" * 240, "too long\n")
+        case.server.start()
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+
+    client = case.client("default")
+    with case.step("join and be told why"):
+        client.start(fast_timers=case.fast_timers)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        _wait_for_log(client, r"This (name|path) is too long", timeout=60.0)
+
+    with case.step("nothing was installed or left owed"):
+        assert not client.game_file_exists(marker_rel)
+        assert not client.game_file_exists(UPDATE_JOURNAL_REL)
+        client.stop(force=False)
+
+
 @scenario("fault-sigkill-recovery", description="Hard-kill client with SIGKILL mid-session and verify clean recovery on relaunch", groups=("faults",))
 def fault_sigkill_recovery(case: TestCase) -> None:
     marker_rel = "config/amp-crash-marker.txt"

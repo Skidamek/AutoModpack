@@ -436,6 +436,7 @@ public final class ModpackApply implements AutoCloseable {
 			boolean acquire,
 			AcquisitionView view) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(storage, target);
+		observed.requireWritable(storage);
 		if (acquire) acquisition.acquire(observed.objects(), view);
 		if (view.facesPlayer()) sources.await();
 		ApplyPlan.PlannedUpdate planned = plans

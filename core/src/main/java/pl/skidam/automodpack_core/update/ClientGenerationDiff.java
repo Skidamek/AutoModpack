@@ -147,6 +147,14 @@ public final class ClientGenerationDiff {
 					drift, acquired, inspected, overlay, installedOverlay, previousCopies, deselectedPaths, baseline);
 		}
 
+		/** Refuses a pack with a file this computer cannot write, before anything is downloaded or changed for it. */
+		public void requireWritable(ClientStorage storage) throws IOException {
+			boolean held = targetItems.entrySet()
+					.stream()
+					.allMatch(item -> holds(item.getValue(), files.get(new FileKey(Root.PROJECTION, item.getKey()))));
+			if (!held) ActiveProjection.requireWritable(storage, targetItems.keySet());
+		}
+
 		/** Whether the installed generation is the target's own, only its files are not. */
 		public boolean projectionChanged() {
 			return verdict == Verdict.UPDATE && installed != null && target != null

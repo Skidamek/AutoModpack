@@ -65,6 +65,21 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	}
 
 	@Test
+	void aFileNameTooLongToWriteRefusesTheUpdateBeforeAnythingChanges() throws Exception {
+		ClientStorage storage = storage();
+		ServerGeneration installed = generation(storage, null, Map.of(CONFIG, CRLF), 1);
+		commit(storage, stackedPlan(storage, null, installed), installed.target());
+		// Legal on every filesystem, but the temporary file written beside it would be longer than the 255 they allow.
+		String tooLong = "config/" + "n".repeat(240);
+		ServerGeneration next = generation(storage, installed, Map.of(CONFIG, LF, tooLong, LF), 2);
+		UpdatePlan plan = stackedPlan(storage, installed, next);
+		assertThrows(UpdateExecutionException.class, () -> commit(storage, plan, next.target()));
+		assertArrayEquals(CRLF, Files.readAllBytes(storage.gamePath(CONFIG)));
+		assertNull(new UpdateJournal(storage).read());
+		assertEquals(installed.target().document().contentToken(), storage.activePointer().contentToken());
+	}
+
+	@Test
 	void aFullDiskInAnyLanguageFailsInsteadOfDeferring() throws Exception {
 		Generation fixture = twoGenerations();
 		UpdateCommit full = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {

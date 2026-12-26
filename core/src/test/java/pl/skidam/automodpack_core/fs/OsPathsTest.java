@@ -40,7 +40,7 @@ class OsPathsTest {
 		IOException thrown = assertThrows(
 				IOException.class,
 				() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.WINDOWS, overflow, false));
-		assertTrue(thrown.getMessage().contains("publishable limit") && thrown.getMessage().contains("long paths"));
+		assertTrue(thrown.getMessage().contains("path is too long") && thrown.getMessage().contains("long paths"));
 		assertDoesNotThrow(
 				() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.WINDOWS, overflow, true));
 		assertDoesNotThrow(
@@ -55,7 +55,7 @@ class OsPathsTest {
 		IOException thrown = assertThrows(
 				IOException.class, () -> OsPaths.requirePublishable(
 						path, PlatformUtils.OperatingSystem.LINUX, OsPaths.VERIFIED_TEMP_OVERHEAD, false));
-		assertTrue(thrown.getMessage().contains("component"));
+		assertTrue(thrown.getMessage().contains("name is too long"));
 	}
 
 	@Test
@@ -67,7 +67,7 @@ class OsPathsTest {
 		IOException thrown = assertThrows(
 				IOException.class,
 				() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.LINUX, 0, false));
-		assertTrue(thrown.getMessage().contains("component"));
+		assertTrue(thrown.getMessage().contains("name is too long"));
 	}
 
 	@Test

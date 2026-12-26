@@ -326,6 +326,23 @@ class LaunchSyncTest {
 		}
 	}
 
+	/** Offline with the file missing here, so reaching the download at all would fail with another reason. */
+	@Test
+	void aPackWithANameTooLongToWriteIsRefusedBeforeItsDownload() throws Exception {
+		World world = world();
+		SelectedModpackTarget next = target(world, null, files("config/" + "n".repeat(240), "v1"), "1.20.1");
+		Files.delete(world.storage().objectFile(next.flatTarget().list.iterator().next().sha1));
+		try (ModpackApply apply = new ModpackApply(
+				next, world.storage(), PackSession.Source.offline(), world.loader())) {
+			IOException preview = assertThrows(
+					IOException.class, () -> apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT));
+			assertTrue(preview.getMessage().contains("too long"), preview.getMessage());
+			IOException update = assertThrows(
+					IOException.class, () -> apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT));
+			assertTrue(update.getMessage().contains("too long"), update.getMessage());
+		}
+	}
+
 	/** The review lists what the server published after the version the player has, also while another pack is active. */
 	@Test
 	void anUpdateReviewListsWhatIsNewSinceTheVersionThisInstanceHadLast() throws Exception {

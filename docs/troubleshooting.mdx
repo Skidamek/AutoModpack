@@ -41,6 +41,8 @@ When something fails on your side, AutoModpack shows **Something went wrong** wi
 
 Two errors on this screen name their cause directly. `This world uses Essential's relay, which does not allow AutoModpack to open a download lane.` means the host should share the world with e4mc or World Host instead. `This server requires an AutoModpack login secret, but its login queries never reached your client (a proxy may be blocking custom login packets).` means a proxy in front of the server blocks what AutoModpack needs, which the owner fixes as described in [proxies](compatibility/proxies).
 
+`This path is too long` means a file in the pack does not fit in your game folder's path, and nothing was changed. On Windows, move the instance to a shorter folder such as `C:\Games`, or turn on Windows long paths. `This name is too long` can only be fixed by the server owner, who has to shorten that file's name.
+
 ## Restart messages
 
 When an update at game start needs one more restart, a small window shows **Restart the game to play.** Press **OK** and start the game again. The same text appears on the restart screen in game, where **Close game** closes Minecraft so you can start it again, see [restarts](players#restarts).

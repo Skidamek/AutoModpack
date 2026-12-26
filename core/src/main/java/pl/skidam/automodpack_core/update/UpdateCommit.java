@@ -33,6 +33,7 @@ import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
+import pl.skidam.automodpack_core.fs.OsPaths;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
@@ -326,6 +327,7 @@ public final class UpdateCommit {
 			confinements.clear();
 			try {
 				requireLauncherWritable(transaction);
+				requireWritablePaths(transaction);
 				capturePinnedBytes(transaction);
 				StateRecorder.snapshotIfDirty(
 						storage, StateRecorder.planPaths(transaction.plan()), Kind.LIVE, transaction.plan().modpackId(),
@@ -798,6 +800,21 @@ public final class UpdateCommit {
 			throw new UpdateReplanRequiredException(
 					null, "Launcher metadata for the planned version switch is unusable: " + e.getMessage(), e);
 		}
+	}
+
+	/** Refuses a plan with a path too long to write, which no retry could ever land, before the journal owes it. */
+	private void requireWritablePaths(UpdateTransaction transaction) throws IOException {
+		for (FileEdit operation : transaction.plan().operations()) {
+			if (operation.operation() != OperationType.DELETE) OsPaths.requirePublishableFile(resolve(operation));
+		}
+		List<FileEdit> projection = transaction.plan()
+				.files()
+				.stream()
+				.filter(file -> file.root() == Root.PROJECTION)
+				.toList();
+		if (projection.stream().noneMatch(FileEdit::hasWork)) return;
+		ActiveProjection.requireWritable(
+				storage, projection.stream().filter(file -> file.after() != null).map(FileEdit::relativePath).toList());
 	}
 
 	private boolean parallelLiveInstalls() {

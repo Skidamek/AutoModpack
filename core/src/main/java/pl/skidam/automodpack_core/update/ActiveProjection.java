@@ -198,10 +198,15 @@ final class ActiveProjection {
 			if (!destination.startsWith(active) || destination.equals(active)) {
 				throw new IOException("Projection path escapes the active directory: " + row.path());
 			}
-			OsPaths.requirePublishableFile(destination);
 		}
+		requireWritable(storage, expected.keySet());
 		if (prepareRoot(expected.values())) convergeTree(expected, only, hooks, linker);
 		return new Result(changed, held.entrySet().stream().map(e -> new Held(e.getKey(), e.getValue())).toList());
+	}
+
+	/** Refuses files whose copy here has a path this system cannot write; it sits deeper than the game folder's own copy. */
+	static void requireWritable(ClientStorage storage, Collection<String> paths) throws IOException {
+		for (String path : paths) OsPaths.requirePublishableFile(storage.activePath(path));
 	}
 
 	private Path destination(Row row) {

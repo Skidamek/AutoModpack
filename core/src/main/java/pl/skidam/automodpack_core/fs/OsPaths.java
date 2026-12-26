@@ -116,12 +116,11 @@ public final class OsPaths {
 		int publishedLength = nativePath.length() + tempFilenameOverhead;
 		if (publishedLength > maxPath) {
 			String hint = os == PlatformUtils.OperatingSystem.WINDOWS && !longPathsEnabled
-					? ". Enable Win32 long paths (LongPathsEnabled) or use a shorter game path"
+					? ". Move the game to a shorter folder or turn on Windows long paths (LongPathsEnabled)"
 					: "";
 			throw new IOException(
-					"Path exceeds the " + os.name() + " publishable limit of " + maxPath + " characters (path is "
-							+ nativePath.length() + ", publication temp adds " + tempFilenameOverhead + ")" + hint
-							+ ": " + absolute);
+					"This path is too long: it has " + nativePath.length() + " characters and at most "
+							+ (maxPath - tempFilenameOverhead) + " fit" + hint + ": " + absolute);
 		}
 		int count = absolute.getNameCount();
 		for (int index = 0; index < count; index++) {
@@ -131,8 +130,9 @@ public final class OsPaths {
 			int extra = index == count - 1 ? tempFilenameOverhead : 0;
 			if (componentLength + extra > MAX_COMPONENT) {
 				throw new IOException(
-						"Path component exceeds the " + MAX_COMPONENT + " character limit (component is "
-								+ componentLength + ", publication temp adds " + extra + "): " + absolute);
+						"This name is too long: it has " + componentLength
+								+ (os == PlatformUtils.OperatingSystem.WINDOWS ? " characters" : " bytes")
+								+ " and at most " + (MAX_COMPONENT - extra) + " fit: " + absolute);
 			}
 		}
 	}
