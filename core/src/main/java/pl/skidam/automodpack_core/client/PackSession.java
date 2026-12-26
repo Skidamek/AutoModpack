@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -41,6 +42,7 @@ import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
+import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
@@ -315,7 +317,8 @@ public final class PackSession implements AutoCloseable, JoinSession.JoinUpdater
 			commitReviewed(review, () -> {
 				ModpackApply.Update completed = apply.complete(shown);
 				// The new review replaces this one, so nothing is committed until the player answers it.
-				if (!gate.isCancelled() && !gate.allowsUnverified(completed, answers.consent(), confirmation)) {
+				if (!gate.isCancelled() && (!gate.allowsUnverified(completed, answers.consent(), confirmation)
+						|| removesUnshownMods(shown, completed))) {
 					openReview(completed);
 				}
 				return completed;
@@ -334,6 +337,14 @@ public final class PackSession implements AutoCloseable, JoinSession.JoinUpdater
 		apply.stopFetchingAhead();
 		close();
 		return UpdateOutcome.INCOMPLETE;
+	}
+
+	/** Whether the pack's jars, read only after the review opened, replace a mod of the player's that the review did not name. */
+	private boolean removesUnshownMods(ModpackApply.Update shown, ModpackApply.Update completed) {
+		Set<String> named = new HashSet<>();
+		for (UpdatePlan.Conflict conflict : shown.plan().conflicts()) named.add(conflict.sourcePath());
+		if (answers.consent().archiveLocalMods()) named.addAll(shown.unownedLocalMods().keySet());
+		return completed.plan().conflicts().stream().anyMatch(conflict -> !named.contains(conflict.sourcePath()));
 	}
 
 	private UpdateOutcome applyApproved(ModpackApply.Prepared prepared) throws IOException {

@@ -1019,6 +1019,39 @@ class LaunchSyncTest {
 	}
 
 	@Test
+	void aDuplicateTheReviewDidNotNameIsAskedAboutBeforeItIsRemoved() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget installed = installTarget(storage, "v1", Map.of());
+		SelectedModpackTarget next = target(
+				storage, installed.document(), "v2", 1, Map.of("mods/sodium.jar", modJar("sodium", "2.0.0")));
+		Path own = storage.modsDirectory().resolve("own.jar");
+		Files.write(own, modJar("sodium", "1.0.0"));
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, PACK, true);
+
+		try (PackSession updater = new PackSession(
+				storage, TestEnvironment.noopLoader(), next,
+				PackSession.Source.live(connection(), new OfflineTransport()))) {
+			assertEquals(PackSession.UpdateOutcome.REVIEW_OPENED, updater.processModpackUpdate(true));
+			PreviewPayload first = screens.preview;
+			assertEquals(List.of(), first.preview().plan().conflicts(), "the jars are not read yet");
+			first.continueAction().run();
+
+			await(() -> screens.preview != first || screens.restart || screens.failure != null);
+			assertNull(screens.failure, String.valueOf(screens.failure));
+			PreviewPayload second = screens.preview;
+			assertNotSame(first, second);
+			assertEquals(1, second.preview().plan().conflicts().size());
+			assertTrue(Files.exists(own), "the player's jar stays until the answer");
+
+			second.continueAction().run();
+			await(() -> screens.preview != second || screens.restart || screens.failure != null);
+			assertNull(screens.failure, String.valueOf(screens.failure));
+			assertTrue(screens.restart, "a review that named the duplicate is not asked again");
+			assertFalse(Files.exists(own));
+		}
+	}
+
+	@Test
 	void aDuplicateOnlyTheCompletedPlanFindsIsAskedAboutBeforeItIsRemoved() throws Exception {
 		ClientStorage storage = world().storage();
 		SelectedModpackTarget target = installTarget(
