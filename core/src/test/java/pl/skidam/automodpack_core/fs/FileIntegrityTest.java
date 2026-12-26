@@ -47,6 +47,18 @@ class FileIntegrityTest {
 	}
 
 	@Test
+	void aNamedObjectIsHashedWhenThereIsNoCacheToVouchForIt() throws Exception {
+		Path file = Files.writeString(temporaryDirectory.resolve("object.bin"), "named-bytes", StandardCharsets.UTF_8);
+		String hash = HashUtils.getHash(file);
+		long size = Files.size(file);
+		assertTrue(FileIntegrity.observeNamed(file, size, hash, null));
+		assertEquals(hash, FileIntegrity.observedHash(file, size, hash, null));
+		Files.writeString(file, "other-bytes", StandardCharsets.UTF_8);
+		assertFalse(FileIntegrity.observeNamed(file, size, hash, null));
+		assertNotEquals(hash, FileIntegrity.observedHash(file, size, hash, null));
+	}
+
+	@Test
 	void observedHashAndHardlinkObjectsTrustTheNamedTripwire() throws Exception {
 		Path file = Files.writeString(temporaryDirectory.resolve("live.bin"), "pack-bytes", StandardCharsets.UTF_8);
 		long size = Files.size(file);

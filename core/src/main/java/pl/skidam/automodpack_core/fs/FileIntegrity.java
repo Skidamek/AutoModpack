@@ -138,11 +138,11 @@ public final class FileIntegrity {
 		if (snapshot == null) return false;
 		try (var ignored = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
 			if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot)) return true;
-			if (snapshot.size() != expectedSize) return false;
+			// Without a cache the bytes were just hashed, so that answer is final.
+			if (cache == null || snapshot.size() != expectedSize) return false;
 			// The named tripwire just read the bytes and published their hash; asking the immutable cache again serves
 			// that proof instead of hashing the same unchanged file a second time.
-			String hashed = cache != null ? cache.getOrComputeHashImmutable(file) : HashUtils.hashFile(file);
-			return expectedSha1.equalsIgnoreCase(hashed);
+			return expectedSha1.equalsIgnoreCase(cache.getOrComputeHashImmutable(file));
 		}
 	}
 
@@ -155,7 +155,7 @@ public final class FileIntegrity {
 		}
 	}
 
-	/** Snapshot-carrying variant of {@link #matchesNamed(Path, long, String, FileCache)} so callers avoid re-statting. */
+	/** Snapshot-carrying variant of {@link #matchesNamed(Path, long, String, FileCache)} so callers avoid re-statting; without a cache the bytes are hashed. */
 	public static boolean matchesNamed(
 			Path file,
 			long expectedSize,
@@ -164,7 +164,7 @@ public final class FileIntegrity {
 			FileCache.StatSnapshot snapshot) {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		if (!snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize) return false;
-		if (cache == null) return true;
+		if (cache == null) return expectedSha1.equalsIgnoreCase(HashUtils.getHash(file));
 		return cache.matchesImmutable(file, expectedSize, expectedSha1, snapshot);
 	}
 
