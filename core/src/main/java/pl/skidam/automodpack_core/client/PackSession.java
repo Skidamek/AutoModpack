@@ -281,17 +281,21 @@ public final class PackSession implements AutoCloseable, JoinSession.JoinUpdater
 		WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		try {
 			ReviewGate.Review review = gate.open();
-			ModpackApply.Update prepared = prepareUpdatePlan();
+			ModpackApply.Update preview = prepareUpdatePlan();
+			boolean nothingToAsk = answers.firstInstall() || !ApplyPolicy.needsReview(preview)
+					|| returnsUnchanged(preview);
+			// Some jars are only known to be written once the pack's jars were read, so the completed plan decides.
+			ModpackApply.Update prepared = nothingToAsk ? apply.complete(preview) : preview;
 			if (gate.isCancelled()) {
 				close();
 				return UpdateOutcome.INCOMPLETE;
 			}
-			if (answers.firstInstall() || !ApplyPolicy.needsReview(prepared) || returnsUnchanged(prepared)) {
+			if (answers.firstInstall() || nothingToAsk && gate.allowsWithoutAsking(prepared)) {
 				ReviewGate.Confirmation confirmation = answers.firstInstall()
 						? ReviewGate.Confirmation.ACCEPT_UNVERIFIED
 						: ReviewGate.Confirmation.ACCEPT;
-				UpdateOutcome outcome = gate.commit(
-						review, () -> apply.complete(prepared), answers.consent(), confirmation, this::applyApproved);
+				UpdateOutcome outcome = gate
+						.commit(review, () -> prepared, answers.consent(), confirmation, this::applyApproved);
 				return outcome == null ? UpdateOutcome.INCOMPLETE : outcome;
 			}
 			ReviewGate.Review previewReview = gate.open(prepared);

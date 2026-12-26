@@ -166,10 +166,15 @@ final class SourceLookup {
 		return unlisted(target.flatTarget().list, item -> item.file, item -> item.sha1);
 	}
 
-	/** How many jars {@code plan} would write that no platform lists. */
+	/** How many jars {@code plan} would write that no platform lists. The generated bundle only repacks jars of the pack, so it is none. */
 	int unlistedJars(UpdatePlan plan) {
 		return unlisted(
-				plan.files().stream().filter(edit -> edit.after() != null && edit.hasWork() && !edit.landed()).toList(),
+				plan.files()
+						.stream()
+						.filter(
+								edit -> edit.after() != null && edit.hasWork() && !edit.landed()
+										&& !edit.generatedCopy())
+						.toList(),
 				FileEdit::relativePath, FileEdit::expectedHash).size();
 	}
 

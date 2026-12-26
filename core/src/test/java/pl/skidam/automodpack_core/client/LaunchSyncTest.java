@@ -52,6 +52,7 @@ import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.loader.LiveModService;
 import pl.skidam.automodpack_core.loader.LiveReloader;
 import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.PreloadProgress;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -78,6 +79,7 @@ import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.ScreenService;
 import pl.skidam.automodpack_core.screen.UpdateType;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -99,6 +101,16 @@ class LaunchSyncTest {
 	private static final String CONFIG = "config/base.toml";
 	private static final String ADDED = "config/added.toml";
 	private static final String JAR = "mods/extra.jar";
+	private static final String SERVICE = "net.neoforged.neoforgespi.locating.IModFileCandidateLocator";
+	private static final ModpackLoaderService NESTED_CONFLICTS = new ModpackLoaderService() {
+		@Override
+		public void loadModpack(ModpackLoadRequest request) {}
+
+		@Override
+		public boolean discoversNestedConflicts() {
+			return true;
+		}
+	};
 
 	@TempDir
 	Path temporaryDirectory;
@@ -765,6 +777,80 @@ class LaunchSyncTest {
 		assertEquals("damaged", Files.readString(jar, StandardCharsets.UTF_8));
 	}
 
+	/** A pack mod nests a newer library than the player's own mod does, so only a plan that read the jars writes the bundle. */
+	private SelectedModpackTarget nestedConflict(ClientStorage storage) throws Exception {
+		SelectedModpackTarget target = installTarget(
+				storage, "v1", Map.of("mods/pack.jar", nestingJar("pack_mod", modJar("lib", "2.0.0"))));
+		Files.write(storage.modsDirectory().resolve("own.jar"), nestingJar("own_mod", modJar("lib", "1.0.0")));
+		return target;
+	}
+
+	@Test
+	void theGeneratedBundleIsNotAnUnlistedJar() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = nestedConflict(storage);
+		try (ModpackApply apply = new ModpackApply(target, storage, PackSession.Source.offline(), NESTED_CONFLICTS)) {
+			ModpackApply.Update preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update completed = apply.complete(preview);
+
+			assertFalse(preview.plan().hasWork(), "the preview has not read the jars");
+			assertEquals(Set.of(ModpackPathPolicy.generatedBundlePath()), completed.plan().changedPaths());
+			assertEquals(0, apply.sources.unlistedJars(completed.plan()));
+		}
+
+		try (LaunchApply launch = new LaunchApply(
+				storage, NESTED_CONFLICTS, target, PackSession.Source.offline(), PreloadProgress.NOOP)) {
+			assertEquals(ApplyPolicy.LaunchAction.APPLY, launch.decide(false, true, () -> true).action());
+		}
+	}
+
+	@Test
+	void aJoinThatOnlyWritesTheGeneratedBundleCommits() throws Exception {
+		ClientStorage storage = world().storage();
+		SelectedModpackTarget target = nestedConflict(storage);
+
+		try (PackSession updater = new PackSession(
+				storage, NESTED_CONFLICTS, target, PackSession.Source.live(connection(), new OfflineTransport()))) {
+			assertEquals(PackSession.UpdateOutcome.APPLIED, updater.processModpackUpdate(true));
+		}
+
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertTrue(Files.isRegularFile(storage.gamePath(ModpackPathPolicy.generatedBundlePath())));
+	}
+
+	@Test
+	void anUnlistedJarOnlyTheCompletedPlanWritesOpensTheReview() throws Exception {
+		ClientStorage storage = world().storage();
+		byte[] service = jarOf(
+				Map.of(
+						"fabric.mod.json", "{\"id\":\"svc\",\"version\":\"1.0.0\"}".getBytes(StandardCharsets.UTF_8),
+						"META-INF/services/" + SERVICE, "x.Y".getBytes(StandardCharsets.UTF_8)));
+		SelectedModpackTarget target = installTarget(storage, "v1", Map.of("mods/service.jar", service));
+		ModpackLoaderService loader = new ModpackLoaderService() {
+			@Override
+			public void loadModpack(ModpackLoadRequest request) {}
+
+			@Override
+			public Set<String> forceCopyServices() {
+				return Set.of("META-INF/services/" + SERVICE);
+			}
+		};
+
+		try (PackSession updater = new PackSession(
+				storage, loader, target, PackSession.Source.live(connection(), new OfflineTransport()))) {
+			assertEquals(PackSession.UpdateOutcome.REVIEW_OPENED, updater.processModpackUpdate(true));
+			assertNull(screens.failure, String.valueOf(screens.failure));
+			assertEquals(1, screens.preview.unverifiedPlanJarCount());
+			assertFalse(Files.exists(storage.gamePath("mods/service.jar")), "nothing is written before the answer");
+
+			screens.preview.continueAction().run();
+
+			await(() -> screens.restart || screens.failure != null);
+			assertNull(screens.failure, String.valueOf(screens.failure));
+			assertArrayEquals(service, Files.readAllBytes(storage.gamePath("mods/service.jar")));
+		}
+	}
+
 	@Test
 	void aLoginCommitHandsBackAVersionSwitchForReview() throws Exception {
 		World world = world();
@@ -1342,6 +1428,25 @@ class LaunchSyncTest {
 				}
 			};
 		}
+	}
+
+	private static byte[] jarOf(Map<String, byte[]> entries) throws IOException {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (JarOutputStream jar = new JarOutputStream(bytes)) {
+			for (var entry : entries.entrySet()) {
+				jar.putNextEntry(new JarEntry(entry.getKey()));
+				jar.write(entry.getValue());
+				jar.closeEntry();
+			}
+		}
+		return bytes.toByteArray();
+	}
+
+	private static byte[] nestingJar(String modId, byte[] nested) throws IOException {
+		String metadata = "{\"schemaVersion\":1,\"id\":\"" + modId
+				+ "\",\"version\":\"1.0.0\",\"jars\":[{\"file\":\"META-INF/jars/lib.jar\"}]}";
+		return jarOf(
+				Map.of("fabric.mod.json", metadata.getBytes(StandardCharsets.UTF_8), "META-INF/jars/lib.jar", nested));
 	}
 
 	private static byte[] modJar(String modId, String version) throws IOException {
