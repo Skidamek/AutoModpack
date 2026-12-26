@@ -403,7 +403,7 @@ class HttpContractTest extends HttpContractFixtures {
 		}
 		PlayerAccessSnapshot previousAccess = server.authorizationGate().accessSnapshot();
 		server.publishPlayerAccess(
-				new PlayerAccessSnapshot(true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
+				new PlayerAccessSnapshot(true, Set.of(), Set.of()));
 		var secret = Secrets.generateSecret();
 		String playerId = UUID.randomUUID().toString();
 		SecretsStore.saveHostSecret(playerId, secret, "Test Player");

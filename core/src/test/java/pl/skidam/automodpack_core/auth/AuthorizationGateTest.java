@@ -40,7 +40,7 @@ class AuthorizationGateTest {
 	}
 
 	private static PlayerAccessSnapshot allowed() {
-		return new PlayerAccessSnapshot(true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
+		return new PlayerAccessSnapshot(true, Set.of(), Set.of());
 	}
 
 	@Test
@@ -76,7 +76,7 @@ class AuthorizationGateTest {
 	void anIssuedSecretTakesPrecedenceOverAProvisioningSecretWithTheSameValue() {
 		provisioning.set(SECRET);
 		secrets.put(SECRET, issued(clock.get(), PLAYER_ID.toString()));
-		gate.publish(new PlayerAccessSnapshot(true, true, Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
+		gate.publish(new PlayerAccessSnapshot(true, Set.of(PLAYER_ID), Set.of()));
 		assertEquals(AccessVerdict.DENIED, gate.evaluate(SECRET, REMOTE));
 		gate.publish(allowed());
 		clock.set(clock.get() + lifetimeHours * 3600);
@@ -104,9 +104,7 @@ class AuthorizationGateTest {
 
 	@Test
 	void provisioningBypassesExpiryWhitelistBansAndStoppedStateUntilRevoked() {
-		gate.publish(
-				new PlayerAccessSnapshot(
-						false, true, Set.of(), Set.of(), Set.of(PLAYER_ID), Set.of(PLAYER_NAME), Set.of()));
+		gate.publish(new PlayerAccessSnapshot(false, Set.of(PLAYER_ID), Set.of()));
 		assertEquals(AccessVerdict.ALLOWED, gate.evaluate(PROVISIONING, REMOTE));
 		assertNull(gate.actor(PROVISIONING));
 		provisioning.set(Secrets.generateSecret().secret());
@@ -133,14 +131,12 @@ class AuthorizationGateTest {
 	}
 
 	@Test
-	void bannedOrUnlistedPlayersAreDeniedByTheSnapshot() {
+	void onlyThePlayersMinecraftRefusesAreDenied() {
 		secrets.put(SECRET, issued(clock.get(), PLAYER_ID.toString()));
-		gate.publish(new PlayerAccessSnapshot(true, true, Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
+		gate.publish(new PlayerAccessSnapshot(true, Set.of(PLAYER_ID), Set.of()));
 		assertEquals(AccessVerdict.DENIED, gate.evaluate(SECRET, REMOTE));
-		gate.publish(new PlayerAccessSnapshot(true, true, Set.of(PLAYER_ID), Set.of(), Set.of(), Set.of(), Set.of()));
+		gate.publish(new PlayerAccessSnapshot(true, Set.of(UUID.randomUUID()), Set.of()));
 		assertEquals(AccessVerdict.ALLOWED, gate.evaluate(SECRET, REMOTE));
-		gate.publish(new PlayerAccessSnapshot(true, false, Set.of(), Set.of(), Set.of(PLAYER_ID), Set.of(), Set.of()));
-		assertEquals(AccessVerdict.DENIED, gate.evaluate(SECRET, REMOTE));
 	}
 
 	private static IssuedSecret issued(long timestamp, String playerId) {

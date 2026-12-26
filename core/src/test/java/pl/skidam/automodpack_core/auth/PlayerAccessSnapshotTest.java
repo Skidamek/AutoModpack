@@ -13,38 +13,10 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
-/** The immutable player access snapshot mirrors the old PlayerManager whitelist, ban and IP-ban truth table. */
+/** What the immutable player access snapshot answers a download, and which spellings of an address one IP ban covers. */
 class PlayerAccessSnapshotTest {
 	private static final UUID PLAYER_ID = UUID.fromString("11111111-2222-3333-4444-555555555555");
-	private static final String PLAYER_NAME = "Alex";
 	private static final SocketAddress OTHER_IP = InetSocketAddress.createUnresolved("198.51.100.20", 25565);
-
-	@Test
-	void whitelistOffAndOnMatchTheJoinRules() {
-		PlayerAccessSnapshot off = new PlayerAccessSnapshot(
-				true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
-		assertEquals(AccessVerdict.ALLOWED, off.check(PLAYER_ID, PLAYER_NAME, OTHER_IP));
-
-		PlayerAccessSnapshot on = new PlayerAccessSnapshot(
-				true, true, Set.of(PLAYER_ID), Set.of("Bob"), Set.of(), Set.of(), Set.of());
-		assertEquals(AccessVerdict.ALLOWED, on.check(PLAYER_ID, PLAYER_NAME, OTHER_IP));
-		assertEquals(AccessVerdict.ALLOWED, on.check(null, "Bob", OTHER_IP));
-		assertEquals(AccessVerdict.DENIED, on.check(UUID.randomUUID(), "Bob", OTHER_IP));
-		assertEquals(AccessVerdict.DENIED, on.check(UUID.randomUUID(), "Cara", OTHER_IP));
-	}
-
-	@Test
-	void userBansMatchByUuidAndOnlyFallBackToNameWhenUuidIsAbsent() {
-		PlayerAccessSnapshot byId = new PlayerAccessSnapshot(
-				true, true, Set.of(PLAYER_ID), Set.of(PLAYER_NAME), Set.of(PLAYER_ID), Set.of(), Set.of());
-		assertEquals(AccessVerdict.DENIED, byId.check(PLAYER_ID, PLAYER_NAME, OTHER_IP));
-
-		PlayerAccessSnapshot byName = new PlayerAccessSnapshot(
-				true, false, Set.of(), Set.of(), Set.of(), Set.of(PLAYER_NAME), Set.of());
-		assertEquals(AccessVerdict.DENIED, byName.check(null, PLAYER_NAME, OTHER_IP));
-		assertEquals(AccessVerdict.ALLOWED, byName.check(UUID.randomUUID(), PLAYER_NAME, OTHER_IP));
-		assertEquals(AccessVerdict.ALLOWED, byName.check(null, "Other", OTHER_IP));
-	}
 
 	@Test
 	void ipBansMatchResolvedAndUnresolvedIpv4AndIpv6Literals() throws Exception {
@@ -62,10 +34,9 @@ class PlayerAccessSnapshotTest {
 	}
 
 	private static void assertIpBan(String bannedIp, SocketAddress remote, boolean banned) {
-		PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(
-				true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(bannedIp));
+		PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(true, Set.of(), Set.of(bannedIp));
 		assertEquals(
-				banned ? AccessVerdict.DENIED : AccessVerdict.ALLOWED, snapshot.check(PLAYER_ID, PLAYER_NAME, remote),
+				banned ? AccessVerdict.DENIED : AccessVerdict.ALLOWED, snapshot.check(PLAYER_ID, remote),
 				bannedIp + " vs " + remote);
 	}
 
@@ -107,8 +78,7 @@ class PlayerAccessSnapshotTest {
 	@Test
 	void normalizeIpCanonicalizesLiteralsAndKeepsOtherTextLowercased() {
 		for (IpNormalizationRow row : IP_NORMALIZATION_TABLE) {
-			PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(
-					false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(row.input()));
+			PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(false, Set.of(), Set.of(row.input()));
 			Set<String> expected = row.expected().isEmpty() ? Set.of() : Set.of(row.expected());
 			assertEquals(expected, snapshot.bannedIps(), row.input());
 		}
@@ -116,56 +86,28 @@ class PlayerAccessSnapshotTest {
 
 	@Test
 	void snapshotsAreImmutableCopiesAndNormalizeIps() {
-		Set<UUID> ids = new HashSet<>();
-		ids.add(PLAYER_ID);
-		Set<String> names = new HashSet<>();
-		names.add(PLAYER_NAME);
-		Set<String> ips = new HashSet<>();
-		ips.add("[2001:DB8::1]");
-		PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(true, true, ids, names, Set.of(), Set.of(), ips);
-		ids.clear();
-		names.clear();
+		Set<UUID> refused = new HashSet<>(Set.of(PLAYER_ID));
+		Set<String> ips = new HashSet<>(Set.of("[2001:DB8::1]"));
+		PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(true, refused, ips);
+		refused.clear();
 		ips.clear();
-		assertEquals(
-				AccessVerdict.ALLOWED,
-				snapshot.check(PLAYER_ID, PLAYER_NAME, InetSocketAddress.createUnresolved("198.51.100.20", 25565)));
-		assertEquals(
-				AccessVerdict.DENIED,
-				snapshot.check(PLAYER_ID, PLAYER_NAME, InetSocketAddress.createUnresolved("2001:db8::1", 25565)));
-		assertThrows(UnsupportedOperationException.class, () -> snapshot.whitelistedIds().add(UUID.randomUUID()));
+		assertEquals(Set.of(PLAYER_ID), snapshot.refusedPlayers());
+		assertEquals(Set.of("2001:db8::1"), snapshot.bannedIps());
+		assertThrows(UnsupportedOperationException.class, () -> snapshot.refusedPlayers().add(UUID.randomUUID()));
 	}
 
 	@Test
-	void matchesTheReferenceTruthTableAcrossStateCombinations() {
-		SocketAddress[] remotes = {InetSocketAddress.createUnresolved("198.51.100.20", 25565),
-				InetSocketAddress.createUnresolved("2001:db8::1", 25565),
-				InetSocketAddress.createUnresolved("203.0.113.9", 25565)};
-		for (boolean running : new boolean[]{false, true}) {
-			for (boolean whitelist : new boolean[]{false, true}) {
-				for (boolean bannedId : new boolean[]{false, true}) {
-					for (boolean bannedName : new boolean[]{false, true}) {
-						for (boolean whitelisted : new boolean[]{false, true}) {
-							for (SocketAddress remote : remotes) {
-								String host = ((InetSocketAddress) remote).getHostString();
-								boolean ipBanned = host.equals("198.51.100.20") || host.equals("2001:db8::1");
-								PlayerAccessSnapshot snapshot = new PlayerAccessSnapshot(
-										running, whitelist, whitelisted ? Set.of(PLAYER_ID) : Set.of(), Set.of(),
-										bannedId ? Set.of(PLAYER_ID) : Set.of(),
-										bannedName ? Set.of(PLAYER_NAME) : Set.of(),
-										ipBanned ? Set.of(host) : Set.of());
-								AccessVerdict expected;
-								if (!running) {
-									expected = AccessVerdict.UNAVAILABLE;
-								} else if (bannedId || (whitelist && !whitelisted) || ipBanned) {
-									expected = AccessVerdict.DENIED;
-								} else {
-									expected = AccessVerdict.ALLOWED;
-								}
-								assertEquals(expected, snapshot.check(PLAYER_ID, PLAYER_NAME, remote));
-							}
-						}
-					}
-				}
+	void aStoppedServerIsUnavailableAndEitherRefusalDenies() {
+		SocketAddress remote = InetSocketAddress.createUnresolved("198.51.100.20", 25565);
+		for (Set<UUID> refused : List.of(Set.<UUID>of(), Set.of(PLAYER_ID), Set.of(UUID.randomUUID()))) {
+			for (Set<String> ips : List.of(Set.<String>of(), Set.of("198.51.100.20"), Set.of("203.0.113.9"))) {
+				boolean denied = refused.contains(PLAYER_ID) || ips.contains("198.51.100.20");
+				assertEquals(
+						denied ? AccessVerdict.DENIED : AccessVerdict.ALLOWED,
+						new PlayerAccessSnapshot(true, refused, ips).check(PLAYER_ID, remote));
+				assertEquals(
+						AccessVerdict.UNAVAILABLE,
+						new PlayerAccessSnapshot(false, refused, ips).check(PLAYER_ID, remote));
 			}
 		}
 	}

@@ -80,7 +80,9 @@ public final class AuthorizationGate {
 		IssuedSecret issued = secrets.find(bearer);
 		if (issued == null) {
 			if (Secrets.matchesProvisioningSecret(bearer, provisioningSecret.get())) return AccessVerdict.ALLOWED;
-			LOGGER.warn("Rejecting an unknown secret from {}", remote);
+			LOGGER.warn(
+					"Rejecting an unknown secret from {}: a newer login replaced it, or another server issued it",
+					remote);
 			return AccessVerdict.DENIED;
 		}
 		Long timestamp = issued.timestamp();
@@ -100,11 +102,9 @@ public final class AuthorizationGate {
 		if (published == null || nanoClock.getAsLong() - published.publishedAtNanos() > ACCESS_SNAPSHOT_STALE_NANOS) {
 			return AccessVerdict.UNAVAILABLE;
 		}
-		AccessVerdict verdict = published.snapshot().check(playerId, issued.name(), remote);
+		AccessVerdict verdict = published.snapshot().check(playerId, remote);
 		if (verdict == AccessVerdict.DENIED) {
-			LOGGER.warn(
-					"Rejecting a secret from {}: {} is no longer authorized - make sure they are whitelisted", remote,
-					issued.name());
+			LOGGER.warn("Rejecting a secret from {}: {} is banned or not on the whitelist", remote, issued.name());
 		}
 		return verdict;
 	}

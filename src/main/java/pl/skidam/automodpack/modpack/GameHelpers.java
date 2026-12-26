@@ -2,9 +2,7 @@ package pl.skidam.automodpack.modpack;
 
 import com.mojang.authlib.GameProfile;
 import java.net.SocketAddress;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -24,12 +22,15 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.server.players.StoredUserList;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.mixin.core.StoredUserEntryAccessor;
 import pl.skidam.automodpack_core.auth.PlayerAccessSnapshot;
+import pl.skidam.automodpack_core.auth.SecretsStore;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 
@@ -47,7 +48,7 @@ public class GameHelpers {
 	private static NettyServer lastPublishedHost;
 	private static long lastPublishedNanos;
 
-	/** Captures the live whitelist, operator, ban and IP-ban lists and publishes them when they changed. */
+	/** Publishes whom Minecraft would turn away right now. */
 	public static void publishPlayerAccessSnapshot(MinecraftServer minecraftServer) {
 		NettyServer host = Hosting.serverOrNull();
 		if (host == null) {
@@ -84,55 +85,24 @@ public class GameHelpers {
 		if (minecraftServer == null || minecraftServer.isStopped()) return PlayerAccessSnapshot.unavailable();
 		var playerManager = minecraftServer.getPlayerList();
 		if (playerManager == null) return PlayerAccessSnapshot.unavailable();
-		Set<UUID> whitelistedIds = new HashSet<>();
-		Set<String> whitelistedNames = new HashSet<>();
-		Set<UUID> bannedIds = new HashSet<>();
-		Set<String> bannedNames = new HashSet<>();
-		Set<String> bannedIps = new HashSet<>();
-		collectUsers(playerManager.getWhiteList(), whitelistedIds, whitelistedNames);
-		// PlayerList.isWhiteListed lets operators join even when the whitelist is on; fold them into the allowed set.
-		collectUsers(playerManager.getOps(), whitelistedIds, whitelistedNames);
-		collectUsers(playerManager.getBans(), bannedIds, bannedNames);
-		collectIpBans(playerManager.getIpBans(), bannedIps);
-		return new PlayerAccessSnapshot(
-				true, playerManager.isUsingWhitelist(), whitelistedIds, whitelistedNames, bannedIds, bannedNames,
-				bannedIps);
-	}
-
-	private static void collectUsers(StoredUserList<?, ?> list, Set<UUID> ids, Set<String> names) {
-		for (Object user : activeUsers(list)) {
-			/*? if >= 1.21.9 {*/
-			if (user instanceof NameAndId nameAndId) {
-				if (nameAndId.id() != null) ids.add(nameAndId.id());
-				if (nameAndId.name() != null && !nameAndId.name().isBlank()) names.add(nameAndId.name());
+		Set<UUID> refused = new HashSet<>();
+		if (ServerConfigStore.current().validateSecrets) {
+			for (SecretsStore.IssuedSecret holder : SecretsStore.hostSecretHolders()) {
+				UUID id = UUID.fromString(holder.playerId());
+				if (!mayJoin(playerManager, id, holder.name())) refused.add(id);
 			}
-			/*?} else {*/
-			/*if (user instanceof GameProfile profile) {
-				UUID id = getPlayerUUID(profile);
-				if (id != null) ids.add(id);
-				String name = getPlayerName(profile);
-				if (name != null && !name.isBlank()) names.add(name);
-			}
-			*//*?}*/
 		}
+		return new PlayerAccessSnapshot(true, refused, bannedIps(playerManager.getIpBans()));
 	}
 
-	/** Whom the list's unexpired entries name. */
-	private static List<Object> activeUsers(StoredUserList<?, ?> list) {
-		List<Object> users = new ArrayList<>();
-		if (list == null) return users;
+	private static Set<String> bannedIps(StoredUserList<?, ?> list) {
+		Set<String> ips = new HashSet<>();
+		if (list == null) return ips;
 		for (Object entry : list.getEntries()) {
 			StoredUserEntryAccessor accessor = (StoredUserEntryAccessor) (Object) entry;
-			Object user = accessor.automodpack$hasExpired() ? null : accessor.automodpack$getUser();
-			if (user != null) users.add(user);
+			if (!accessor.automodpack$hasExpired() && accessor.automodpack$getUser() instanceof String ip) ips.add(ip);
 		}
-		return users;
-	}
-
-	private static void collectIpBans(StoredUserList<?, ?> list, Set<String> bannedIps) {
-		for (Object user : activeUsers(list)) {
-			if (user instanceof String ip && !ip.isBlank()) bannedIps.add(ip);
-		}
+		return ips;
 	}
 
 	/**
@@ -153,11 +123,13 @@ public class GameHelpers {
 			UUID playerUuid,
 			String playerName) {
 		var playerManager = server.getPlayerList();
+		return mayJoin(playerManager, playerUuid, playerName) && !playerManager.getIpBans().isBanned(address);
+	}
+
+	/** Asks Minecraft instead of reading its lists, so a mod that changes how they match a player counts here too. */
+	private static boolean mayJoin(PlayerList playerManager, UUID playerUuid, String playerName) {
 		var playerId = /*? if >= 1.21.9 {*/new NameAndId(playerUuid, playerName);/*?} else {*//*new GameProfile(playerUuid, playerName);*//*?}*/
-		if (playerManager.getBans().isBanned(playerId)) return false;
-		if (!playerManager.isWhiteListed(playerId)) return false;
-		if (playerManager.getIpBans().isBanned(address)) return false;
-		return true;
+		return !playerManager.getBans().isBanned(playerId) && playerManager.isWhiteListed(playerId);
 	}
 
 	public static String getPlayerName(GameProfile profile) {

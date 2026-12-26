@@ -7,48 +7,35 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import pl.skidam.automodpack_core.net.IpLiteral;
 
 /**
- * Immutable, tick-published view of the game server's whitelist and bans. Checking it is pure and lock-free, so the
+ * Immutable, tick-published answer of the game server to who may download. Checking it is pure and lock-free, so the
  * HTTP event loop answers authorization without touching the game thread, the filesystem, or any cache with a TTL.
+ *
+ * <p>{@code refusedPlayers} are the players with a download secret whom Minecraft itself would turn away. Their ids come
+ * from asking its login check, never from comparing list entries: a mod may match the lists by name, and its entries
+ * then carry another UUID. A player missing here was let in by that same check when their secret was issued.
  */
-public record PlayerAccessSnapshot(
-		boolean serverRunning,
-		boolean whitelistEnabled,
-		Set<UUID> whitelistedIds,
-		Set<String> whitelistedNames,
-		Set<UUID> bannedIds,
-		Set<String> bannedNames,
-		Set<String> bannedIps) {
+public record PlayerAccessSnapshot(boolean serverRunning, Set<UUID> refusedPlayers, Set<String> bannedIps) {
 	public PlayerAccessSnapshot {
-		whitelistedIds = copy(whitelistedIds, id -> id);
-		whitelistedNames = copy(whitelistedNames, PlayerAccessSnapshot::presentName);
-		bannedIds = copy(bannedIds, id -> id);
-		bannedNames = copy(bannedNames, PlayerAccessSnapshot::presentName);
-		bannedIps = copy(bannedIps, PlayerAccessSnapshot::normalizeIp);
+		refusedPlayers = Set.copyOf(refusedPlayers);
+		bannedIps = bannedIps.stream()
+				.filter(Objects::nonNull)
+				.map(PlayerAccessSnapshot::normalizeIp)
+				.filter(Objects::nonNull)
+				.collect(Collectors.toUnmodifiableSet());
 	}
 
 	public static PlayerAccessSnapshot unavailable() {
-		return new PlayerAccessSnapshot(false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
+		return new PlayerAccessSnapshot(false, Set.of(), Set.of());
 	}
 
-	public AccessVerdict check(UUID id, String name, SocketAddress remote) {
+	public AccessVerdict check(UUID player, SocketAddress remote) {
 		if (!serverRunning) return AccessVerdict.UNAVAILABLE;
-		// Minecraft's UserBanList and UserWhiteList key entries by UUID; fall back to names only when no UUID exists
-		// so a player who adopts a banned player's old username is never falsely denied.
-		if (id != null) {
-			if (bannedIds.contains(id)) return AccessVerdict.DENIED;
-			if (whitelistEnabled && !whitelistedIds.contains(id)) return AccessVerdict.DENIED;
-		} else {
-			if (name != null && bannedNames.contains(name)) return AccessVerdict.DENIED;
-			if (whitelistEnabled && (name == null || !whitelistedNames.contains(name))) return AccessVerdict.DENIED;
-		}
-		if (isIpBanned(remote)) return AccessVerdict.DENIED;
-		return AccessVerdict.ALLOWED;
+		return refusedPlayers.contains(player) || isIpBanned(remote) ? AccessVerdict.DENIED : AccessVerdict.ALLOWED;
 	}
 
 	private boolean isIpBanned(SocketAddress remote) {
@@ -57,20 +44,6 @@ public record PlayerAccessSnapshot(
 		String candidate = resolved != null ? resolved.getHostAddress() : address.getHostString();
 		String normalized = normalizeIp(candidate);
 		return normalized != null && bannedIps.contains(normalized);
-	}
-
-	/** Drops null entries and those {@code normalize} answers null for; Minecraft's lists are not ours to trust. */
-	private static <T> Set<T> copy(Set<T> input, UnaryOperator<T> normalize) {
-		if (input == null) return Set.of();
-		return input.stream()
-				.filter(Objects::nonNull)
-				.map(normalize)
-				.filter(Objects::nonNull)
-				.collect(Collectors.toUnmodifiableSet());
-	}
-
-	private static String presentName(String name) {
-		return name.isBlank() ? null : name;
 	}
 
 	private static String normalizeIp(String raw) {

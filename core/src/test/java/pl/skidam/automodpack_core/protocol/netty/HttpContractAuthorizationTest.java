@@ -70,11 +70,11 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 	}
 
 	private static PlayerAccessSnapshot allowed() {
-		return new PlayerAccessSnapshot(true, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
+		return new PlayerAccessSnapshot(true, Set.of(), Set.of());
 	}
 
-	private static PlayerAccessSnapshot whitelistWithoutPlayer() {
-		return new PlayerAccessSnapshot(true, true, Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
+	private static PlayerAccessSnapshot playerRefused() {
+		return new PlayerAccessSnapshot(true, Set.of(PLAYER_ID), Set.of());
 	}
 
 	@Test
@@ -133,7 +133,7 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 	@Test
 	void aDeniedPlayerAnswers401AndCompletesItsSpan() throws Exception {
 		AuthFixture auth = new AuthFixture();
-		auth.publish(whitelistWithoutPlayer());
+		auth.publish(playerRefused());
 		fixture(auth.gate());
 		EmbeddedChannel channel = channel();
 		String response = exchange(channel, request("/head", "Authorization: Bearer " + BEARER));
@@ -149,9 +149,7 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 		AuthFixture auth = new AuthFixture();
 		String provisioning = Secrets.generateSecret().secret();
 		auth.provisioning.set(provisioning);
-		auth.publish(
-				new PlayerAccessSnapshot(
-						false, true, Set.of(), Set.of(), Set.of(PLAYER_ID), Set.of(PLAYER_NAME), Set.of()));
+		auth.publish(new PlayerAccessSnapshot(false, Set.of(PLAYER_ID), Set.of()));
 		auth.clock.set(Long.MAX_VALUE / 2);
 		fixture(auth.gate());
 		EmbeddedChannel channel = channel();
@@ -187,7 +185,7 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 		channel.runPendingTasks();
 		assertEquals(1, channel.outboundMessages().size(), "only the response head runs while draining is held");
 
-		auth.publish(whitelistWithoutPlayer());
+		auth.publish(playerRefused());
 		channel.writeInbound(
 				Unpooled.copiedBuffer(request("/head", "Authorization: Bearer " + BEARER), StandardCharsets.UTF_8));
 		channel.runPendingTasks();

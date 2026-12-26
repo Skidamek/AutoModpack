@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
@@ -206,6 +207,11 @@ public class SecretsStore {
 
 	public static IssuedSecret getHostSecret(String secret) {
 		return hostSecrets().bySecret(secret);
+	}
+
+	/** Every player holding a secret, from the same in-memory snapshot. */
+	public static Collection<IssuedSecret> hostSecretHolders() {
+		return hostSecrets().value().values();
 	}
 
 	public static void saveHostSecret(String playerId, Secrets.Secret secret, String playerName) {
