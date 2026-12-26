@@ -318,7 +318,9 @@ class LaunchSyncTest {
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "v1"), "1.20.1");
 		world.client().apply(installed);
 		SelectedModpackTarget next = target(world, installed, files(CONFIG, "v2 is longer"), "1.20.1");
-		Files.delete(world.storage().objectFile(next.flatTarget().list.iterator().next().sha1));
+		assertTrue(
+				ImmutableFiles
+						.deleteIfExists(world.storage().objectFile(next.flatTarget().list.iterator().next().sha1)));
 		try (ModpackApply apply = new ModpackApply(
 				next, world.storage(), PackSession.Source.offline(), world.loader())) {
 			ModpackApply.Update preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
@@ -331,7 +333,9 @@ class LaunchSyncTest {
 	void aPackWithANameTooLongToWriteIsRefusedBeforeItsDownload() throws Exception {
 		World world = world();
 		SelectedModpackTarget next = target(world, null, files("config/" + "n".repeat(240), "v1"), "1.20.1");
-		Files.delete(world.storage().objectFile(next.flatTarget().list.iterator().next().sha1));
+		assertTrue(
+				ImmutableFiles
+						.deleteIfExists(world.storage().objectFile(next.flatTarget().list.iterator().next().sha1)));
 		try (ModpackApply apply = new ModpackApply(
 				next, world.storage(), PackSession.Source.offline(), world.loader())) {
 			IOException preview = assertThrows(

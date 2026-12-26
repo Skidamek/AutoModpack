@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -22,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.screen.DownloadView;
 
@@ -71,7 +71,9 @@ class AcquisitionTest {
 
 	private SelectedModpackTarget missingFrom(ClientScenario client) throws Exception {
 		SelectedModpackTarget target = client.pack("acquir1", Map.of(FILE, "base"));
-		Files.delete(client.storage.objectFile(target.flatTarget().list.iterator().next().sha1));
+		assertTrue(
+				ImmutableFiles
+						.deleteIfExists(client.storage.objectFile(target.flatTarget().list.iterator().next().sha1)));
 		return target;
 	}
 
