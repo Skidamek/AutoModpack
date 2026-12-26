@@ -65,15 +65,15 @@ class ReviewTest {
 		return new World(client, target, apply, new ReviewGate(apply));
 	}
 
-	private static ModpackApply.Prepared plan(World world) throws Exception {
+	private static ModpackApply.Update plan(World world) throws Exception {
 		return world.apply().planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 	}
 
 	@Test
 	void aReplacedReviewCannotCommit() throws Exception {
 		World world = world(Map.of(CONFIG, "base"));
-		ModpackApply.Prepared first = plan(world);
-		ModpackApply.Prepared second = plan(world);
+		ModpackApply.Update first = plan(world);
+		ModpackApply.Update second = plan(world);
 		ReviewGate.Review stale = world.gate().open(first);
 		ReviewGate.Review current = world.gate().open(second);
 		AtomicInteger commits = new AtomicInteger();

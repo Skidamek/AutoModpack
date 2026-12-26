@@ -56,13 +56,13 @@ class PackChangeReviewTest {
 
 		SelectedModpackTarget target = SelectedModpackTarget
 				.prepare(replacement, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		ApplyPlan.PreparedPlan switchPlan = TestApplyPath
+		ApplyPlan.PlannedUpdate switchPlan = TestApplyPath
 				.plan(client.storage, target, ExistingMods.NONE, client.loader, "fabric", false);
 		assertEquals(List.of("mods/local.jar"), List.copyOf(switchPlan.unownedLocalMods().keySet()));
 
 		SelectedModpackTarget samePack = SelectedModpackTarget
 				.prepare(installed, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		ApplyPlan.PreparedPlan updatePlan = TestApplyPath
+		ApplyPlan.PlannedUpdate updatePlan = TestApplyPath
 				.plan(client.storage, samePack, ExistingMods.NONE, client.loader, "fabric", false);
 		assertTrue(updatePlan.unownedLocalMods().isEmpty());
 	}

@@ -13,7 +13,7 @@ import pl.skidam.automodpack_core.update.UpdateTransaction;
 final class TestApplyPath {
 	private TestApplyPath() {}
 
-	static ApplyPlan.PreparedPlan plan(
+	static ApplyPlan.PlannedUpdate plan(
 			ClientStorage storage,
 			SelectedModpackTarget target,
 			ExistingMods mods,
@@ -23,7 +23,7 @@ final class TestApplyPath {
 		return plan(storage, target, mods, loader, loaderType, prepareObjects, (uid, version) -> true);
 	}
 
-	static ApplyPlan.PreparedPlan plan(
+	static ApplyPlan.PlannedUpdate plan(
 			ClientStorage storage,
 			SelectedModpackTarget target,
 			ExistingMods mods,
@@ -32,7 +32,7 @@ final class TestApplyPath {
 			boolean prepareObjects,
 			BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType);
-		ApplyPlan.PreparedPlan observed = plans
+		ApplyPlan.PlannedUpdate observed = plans
 				.plan(target, mods, ClientGenerationDiff.plan(storage, target), false, launcherVersionKnown);
 		if (prepareObjects) {
 			plans.requireObjects(observed);
@@ -40,9 +40,9 @@ final class TestApplyPath {
 		return observed;
 	}
 
-	static ApplyPlan.PreparedPlan removal(ClientStorage storage, ModpackLoaderService loader, String loaderType)
+	static ApplyPlan.PlannedLeave removal(ClientStorage storage, ModpackLoaderService loader, String loaderType)
 			throws Exception {
-		return new ApplyPlan(storage, loader, loaderType).prepareRemoval();
+		return new ApplyPlan(storage, loader, loaderType).planLeave();
 	}
 
 	static UpdateTransaction updateTransaction(
@@ -51,8 +51,8 @@ final class TestApplyPath {
 			ExistingMods mods,
 			ModpackLoaderService loader,
 			String loaderType) throws Exception {
-		ApplyPlan.PreparedPlan prepared = plan(storage, target, mods, loader, loaderType, false);
-		return new ApplyPlan(storage, loader, loaderType).transaction(prepared, false, null).transaction();
+		ApplyPlan.PlannedUpdate prepared = plan(storage, target, mods, loader, loaderType, false);
+		return new ApplyPlan(storage, loader, loaderType).transaction(prepared, false).transaction();
 	}
 
 	static UpdateTransaction removalTransaction(
@@ -61,6 +61,6 @@ final class TestApplyPath {
 			String loaderType,
 			boolean removal) throws Exception {
 		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType);
-		return plans.transaction(plans.prepareRemoval(), removal, null).transaction();
+		return plans.transaction(plans.planLeave(), removal).transaction();
 	}
 }

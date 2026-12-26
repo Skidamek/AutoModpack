@@ -43,7 +43,7 @@ class ApplyClaimsTest {
 	void aRefusedInstallClaimsNothing() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		try (ModpackApply apply = open(client, client.pack(PACK, Map.of(FILE, "v1")))) {
-			ModpackApply.Prepared plan = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update plan = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			Files.createDirectories(client.storage.gamePath(FILE));
 			assertThrows(IOException.class, () -> apply.apply(plan));
 		}
@@ -56,7 +56,7 @@ class ApplyClaimsTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget installed = client.apply(client.pack(PACK, Map.of(FILE, "v1")));
 		try (ModpackApply apply = open(client, null)) {
-			ModpackApply.Prepared plan = apply.planRemoval(ModpackApply.RemovalKind.REMOVAL);
+			ModpackApply.Leaving plan = apply.planRemoval(ModpackApply.RemovalKind.REMOVAL);
 			client.write(FILE, "changed after the review");
 			FileTrees.delete(client.storage.historyPackDirectory(PACK));
 			FileTrees.delete(client.storage.objectsDirectory());
@@ -75,7 +75,7 @@ class ApplyClaimsTest {
 				.rollbackTarget(new PackMirror(client.storage).journalEntries(PACK).get(0));
 
 		try (ModpackApply apply = open(client, back)) {
-			ModpackApply.Prepared plan = apply.planRollback(AcquisitionView.SILENT).orElseThrow();
+			ModpackApply.Update plan = apply.planRollback(AcquisitionView.SILENT).orElseThrow();
 			client.delete(FILE);
 			Files.createDirectories(client.storage.gamePath(FILE));
 			assertThrows(IOException.class, () -> apply.apply(plan));

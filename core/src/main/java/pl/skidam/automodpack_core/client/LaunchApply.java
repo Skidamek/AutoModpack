@@ -36,7 +36,7 @@ final class LaunchApply implements AutoCloseable {
 	private static final String FAILURE = "Failed to apply the selected modpack; no projection changes were made outside the existing transaction guarantees";
 
 	/** {@code prepared} is null when the launch was settled without a plan. */
-	record Decision(ApplyPolicy.LaunchAction action, ModpackApply.Prepared prepared) {}
+	record Decision(ApplyPolicy.LaunchAction action, ModpackApply.Update prepared) {}
 
 	private final ClientStorage storage;
 	private final ModpackApply apply;
@@ -114,7 +114,7 @@ final class LaunchApply implements AutoCloseable {
 			return new Decision(ApplyPolicy.LaunchAction.REUSE_ACTIVE, null);
 		}
 		apply.lookUpSources();
-		ModpackApply.Prepared prepared;
+		ModpackApply.Update prepared;
 		try {
 			prepared = apply.planUpdate(ExistingMods.NONE, view);
 		} catch (ManualDownloadRequiredException e) {
@@ -126,7 +126,7 @@ final class LaunchApply implements AutoCloseable {
 		}
 		ApplyPolicy.LaunchAction action = ApplyPolicy.launchDecision(
 				prepared.installKind(), prepared.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH),
-				apply.leavesNewLocalMods(prepared), apply.sources.unlistedJars(prepared.plan()) > 0, trustedBootstrap,
+				prepared.leavesNewLocalMods(), apply.sources.unlistedJars(prepared.plan()) > 0, trustedBootstrap,
 				apply.launchWritesUnverified(), ApplyPolicy.needsReview(prepared));
 		if (action == ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION) {
 			LOGGER.warn(
@@ -135,7 +135,7 @@ final class LaunchApply implements AutoCloseable {
 		} else if (action == ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW) {
 			LOGGER.info(
 					"Launch apply skipped: joining the server asks about mods this pack never ran with: {}",
-					prepared.update().unownedLocalMods().keySet());
+					prepared.unownedLocalMods().keySet());
 		} else if (action == ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS) {
 			LOGGER.warn(
 					"Launch apply aborted: unverified jars will not be written during preload; leaving the live pack unchanged");

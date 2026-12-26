@@ -142,7 +142,7 @@ class LaunchSyncTest {
 	private static SelectedModpackTarget install(World world, SelectedModpackTarget target) throws Exception {
 		try (ModpackApply apply = new ModpackApply(
 				target, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;
@@ -287,8 +287,8 @@ class LaunchSyncTest {
 		Files.delete(world.storage().objectFile(next.flatTarget().list.iterator().next().sha1));
 		try (ModpackApply apply = new ModpackApply(
 				next, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
-			assertEquals("v2 is longer".length(), apply.preview(preview).uncachedAcquisitionBytes());
+			ModpackApply.Update preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			assertEquals("v2 is longer".length(), preview.preview().uncachedAcquisitionBytes());
 		}
 	}
 
@@ -311,16 +311,16 @@ class LaunchSyncTest {
 		target(world, second, files(CONFIG, "v3"), "1.20.1");
 		try (ModpackApply apply = new ModpackApply(
 				first, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared rollback = apply.planRollback(AcquisitionView.SILENT).orElseThrow();
-			assertEquals(List.of(), apply.preview(rollback).journal(), "going back brings nothing new");
+			ModpackApply.Update rollback = apply.planRollback(AcquisitionView.SILENT).orElseThrow();
+			assertEquals(List.of(), rollback.preview().journal(), "going back brings nothing new");
 		}
 	}
 
 	private static List<String> news(World world, SelectedModpackTarget target) throws Exception {
 		try (ModpackApply apply = new ModpackApply(
 				target, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
-			return apply.preview(preview).journal().stream().map(JournalEntry::contentToken).toList();
+			ModpackApply.Update preview = apply.previewUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			return preview.preview().journal().stream().map(JournalEntry::contentToken).toList();
 		}
 	}
 
@@ -330,7 +330,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
 		try (ModpackApply apply = new ModpackApply(
 				target, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, true));
 			assertFalse(
 					LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK),
@@ -348,7 +348,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
 		try (ModpackApply apply = new ModpackApply(
 				target, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			long before = System.currentTimeMillis();
 			apply.apply(apply.consent(prepared, new ModpackApply.Consent(false, true)));
 			long until = ConnectionStore.read(world.storage(), PACK).trustedUntilMillis;
@@ -379,7 +379,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
 		try (ModpackApply apply = new ModpackApply(
 				installed, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, new ModpackApply.Consent(false, true)));
 		}
 		ConnectionStore
@@ -449,8 +449,8 @@ class LaunchSyncTest {
 
 		try (ModpackApply apply = new ModpackApply(
 				next, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
-			assertEquals(Set.of("extras"), apply.preview(prepared).groupConsequences().newGroups());
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			assertEquals(Set.of("extras"), prepared.preview().groupConsequences().newGroups());
 		}
 	}
 
@@ -1361,7 +1361,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget target = target(storage, null, content, 0, mods);
 		try (ModpackApply apply = new ModpackApply(
 				target, storage, PackSession.Source.offline(), TestEnvironment.noopLoader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;
@@ -1371,7 +1371,7 @@ class LaunchSyncTest {
 		SelectedModpackTarget target = target(storage, null, content, 0);
 		try (ModpackApply apply = new ModpackApply(
 				target, storage, PackSession.Source.offline(), TestEnvironment.noopLoader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;

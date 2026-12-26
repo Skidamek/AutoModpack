@@ -72,14 +72,9 @@ public record UpdatePreview(
 		return create(decision, selection, mode, "", List.of());
 	}
 
-	/** Update preview of one target advance: the journal entries published after the installed state and its newest entry's patch notes. */
-	public static UpdatePreview forUpdate(
-			UpdatePlan decision,
-			GroupSelection selection,
-			List<JournalEntry> journal,
-			String installedToken) {
-		List<JournalEntry> tail = journalTail(journal, installedToken);
-		return create(decision, selection, Mode.UPDATE, tail.isEmpty() ? "" : tail.get(tail.size() - 1).notes(), tail);
+	/** Update preview of one target advance: {@code news} is what was published after the installed state, its newest entry last. */
+	public static UpdatePreview forUpdate(UpdatePlan decision, GroupSelection selection, List<JournalEntry> news) {
+		return create(decision, selection, Mode.UPDATE, news.isEmpty() ? "" : news.get(news.size() - 1).notes(), news);
 	}
 
 	/** The journal entries published after the installed state: after the installed token, or the whole journal when it is gone. */

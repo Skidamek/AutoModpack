@@ -132,7 +132,7 @@ final class SourceLookup {
 	}
 
 	/** The project pages of every file {@code prepared} changes; a file it deletes keeps the page of the one that goes. */
-	ChangeSet.ReferenceProvider pagesOf(ApplyPlan.PreparedPlan prepared) {
+	ChangeSet.ReferenceProvider pagesOf(ApplyPlan.PlannedUpdate prepared) {
 		FetchManager lookup = running;
 		if (lookup == null) return (location, path) -> List.of();
 		Map<FileKey, List<String>> pages = new HashMap<>();

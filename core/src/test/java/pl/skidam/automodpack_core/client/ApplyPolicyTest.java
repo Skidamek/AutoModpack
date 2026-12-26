@@ -105,7 +105,7 @@ class ApplyPolicyTest {
 	private static void install(World world, SelectedModpackTarget target) throws Exception {
 		try (ModpackApply apply = new ModpackApply(
 				target, world.storage(), PackSession.Source.offline(), world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 	}
@@ -162,7 +162,7 @@ class ApplyPolicyTest {
 
 		try (LaunchApply launch = new LaunchApply(
 				world.storage(), world.loader(), target, PackSession.Source.offline(), PreloadProgress.NOOP)) {
-			ModpackApply.Prepared prepared = launch.decide(true, true, () -> true).prepared();
+			ModpackApply.Update prepared = launch.decide(true, true, () -> true).prepared();
 			assertNotNull(prepared, row.name());
 			assertEquals(row.expected(), ApplyPolicy.needsReview(prepared), row.name());
 		}
@@ -177,7 +177,7 @@ class ApplyPolicyTest {
 	// --- switchNeedsPreview: a fatal version switch, an unconsented jar write or an unowned local mod previews ---
 
 	private enum SwitchScenario {
-		UNVERIFIED_WITHOUT_CONSENT, UNVERIFIED_WITH_CONSENT, UNOWNED_LOCAL_MOD, MANUAL_VERSION, CLEAN_CHANGE, REMOVAL
+		UNVERIFIED_WITHOUT_CONSENT, UNVERIFIED_WITH_CONSENT, UNOWNED_LOCAL_MOD, MANUAL_VERSION, CLEAN_CHANGE
 	}
 
 	private record SwitchRow(String name, SwitchScenario scenario, boolean expected) {}
@@ -193,8 +193,7 @@ class ApplyPolicyTest {
 				new SwitchRow(
 						"a local mod the switch would leave behind previews", SwitchScenario.UNOWNED_LOCAL_MOD, true),
 				new SwitchRow("a manual version switch previews", SwitchScenario.MANUAL_VERSION, true),
-				new SwitchRow("a clean file change previews nothing", SwitchScenario.CLEAN_CHANGE, false),
-				new SwitchRow("a removal plan never previews a switch", SwitchScenario.REMOVAL, false));
+				new SwitchRow("a clean file change previews nothing", SwitchScenario.CLEAN_CHANGE, false));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -202,15 +201,6 @@ class ApplyPolicyTest {
 	void switchNeedsPreview(SwitchRow row) throws Exception {
 		World world = world();
 		SelectedModpackTarget installed = installAndReturn(world, files(CONFIG, "base"));
-		if (row.scenario() == SwitchScenario.REMOVAL) {
-			try (PackSession session = new PackSession(
-					world.storage(), world.loader(), installed, PackSession.Source.offline())) {
-				ModpackApply.Prepared prepared = session.apply.planRemoval(ModpackApply.RemovalKind.REMOVAL);
-				assertEquals(row.expected(), session.switchNeedsPreview(prepared), row.name());
-			}
-			return;
-		}
-
 		SelectedModpackTarget target = switch (row.scenario()) {
 			case UNVERIFIED_WITHOUT_CONSENT ->
 				target(world, installed, files(CONFIG, "base", JAR, "jar bytes"), "1.20.1");
@@ -226,12 +216,11 @@ class ApplyPolicyTest {
 			}
 			case MANUAL_VERSION -> target(world, installed, files(CONFIG, "base"), "1.20.2");
 			case CLEAN_CHANGE -> target(world, installed, files(CONFIG, "base", ADDED, "added"), "1.20.1");
-			case REMOVAL -> throw new AssertionError("removal handled above");
 		};
 
 		try (PackSession session = new PackSession(
 				world.storage(), world.loader(), target, PackSession.Source.offline())) {
-			ModpackApply.Prepared prepared = session.apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
+			ModpackApply.Update prepared = session.apply.planUpdate(ExistingMods.NONE, AcquisitionView.SILENT);
 			assertEquals(row.expected(), session.switchNeedsPreview(prepared), row.name());
 		}
 	}
@@ -368,7 +357,7 @@ class ApplyPolicyTest {
 				PackSession session = new PackSession(
 						world.storage(), world.loader(), null, PackSession.Source.offline())) {
 			ApplyPolicy.RestartPlan plan = row.mode() == Mode.LAUNCH ? launch.restartPlan(applied)
-					: session.restartPlan(applied, row.mode() == Mode.SILENT_CORRECTION, Set.of());
+					: session.commits.restartPlan(applied, row.mode() == Mode.SILENT_CORRECTION, Set.of());
 			assertEquals(row.expectedDemand(), plan.demand(), row.name());
 			assertEquals(row.expectedType(), plan.type(), row.name());
 			assertEquals(row.expectedGuard(), plan.guard(), row.name());

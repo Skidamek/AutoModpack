@@ -440,7 +440,7 @@ class PackHistoryRestoreTest {
 		return stage(storage, parent, version, groupFields);
 	}
 
-	private static Optional<ModpackApply.Prepared> planRollback(ClientScenario client, JournalEntry entry)
+	private static Optional<ModpackApply.Update> planRollback(ClientScenario client, JournalEntry entry)
 			throws Exception {
 		SelectedModpackTarget target = GenerationHistory.load(client.storage, PACK).rollbackTarget(entry);
 		try (ModpackApply apply = new ModpackApply(

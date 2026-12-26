@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -28,7 +29,6 @@ import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
-import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.OwedFiles;
@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.update.StateRestore;
 import pl.skidam.automodpack_core.update.StorageCleanUp;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
@@ -74,68 +75,281 @@ public final class ModpackApply implements AutoCloseable {
 			Set<String> handledPaths,
 			Set<String> newGroups) {}
 
-	static final class Prepared {
-		private final SelectedModpackTarget target;
-		/** The planned update, or the planned way out of the active pack when there is no {@link #target}; null for a restore. */
-		private final ApplyPlan.PreparedPlan planned;
-		private final UpdateTransaction restore;
+	/**
+	 * One planned move of the instance. Each kind builds its own transaction, builds it again after a refused commit, and
+	 * describes itself for the summary; {@link #apply} is the same for all of them.
+	 */
+	abstract static sealed class Prepared permits Update, Leaving, Restoring {
+		abstract UpdatePlan plan();
+
+		InstallKind installKind() {
+			return InstallKind.INSTALLED;
+		}
+
+		/** The optional groups this move brings that the player has not seen offered. */
+		Set<String> newGroups() {
+			return Set.of();
+		}
+
+		/** Fills in what the player reads about this move once it is applied. */
+		abstract void describe(Changelogs changelogs) throws IOException;
+
+		abstract UpdateCommit.Built build() throws IOException;
+
+		/** Builds the move again from what is on disk now; one the player reviewed must come out the same. */
+		abstract UpdateCommit.Built rebuild(UpdateCommit.Cause cause, Changelogs changelogs) throws IOException;
+
+		/** The bookkeeping after the commit, also when files of it still wait for a restart. */
+		void committed() {}
+
+		/** Whether it changed a jar of the player's own mods that the loader already runs services from. */
+		boolean touchedStandardEarlyServiceMod() {
+			return false;
+		}
+	}
+
+	/** An update, a switch, or a rollback to {@link #target}. */
+	final class Update extends Prepared {
+		private final ApplyPlan.PlannedUpdate planned;
+		private final boolean rollback;
 		/** Whether every object is in the store; a preview is planned before anything is fetched. */
 		private final boolean acquired;
 		/** What the plan still had to download when it was made. */
 		private final long remainingBytes;
-		private final UpdatePreview.Mode mode;
 		private final InstallKind installKind;
 		private final ExistingMods localMods;
 		/** Where fetching for this plan shows itself. */
 		private final AcquisitionView view;
-		private final Changelogs changelogs = new Changelogs();
+		/** Read as the plan is made, because a commit that is retried may already have moved the active pointer. */
+		private final List<JournalEntry> news;
+		private final Set<String> addedGroups;
+		/** The player's answer, set as they consent; null leaves what the pack already has. */
 		private Boolean launchWritesUnverified;
 		private boolean touchedStandardEarlyServiceMod;
 
-		private Prepared(ApplyPlan.PreparedPlan planned, UpdateTransaction restore, boolean acquired,
-				long remainingBytes, UpdatePreview.Mode mode, InstallKind installKind, ExistingMods localMods,
-				AcquisitionView view) {
-			this.target = planned == null ? null : planned.target();
+		private Update(ApplyPlan.PlannedUpdate planned, boolean rollback, boolean acquired, long remainingBytes,
+				InstallKind installKind, ExistingMods localMods, AcquisitionView view) throws IOException {
 			this.planned = planned;
-			this.restore = restore;
+			this.rollback = rollback;
 			this.acquired = acquired;
 			this.remainingBytes = remainingBytes;
-			this.mode = mode;
 			this.installKind = installKind;
 			this.localMods = localMods;
 			this.view = view;
+			// Going back installs nothing the server published since, so there is no news to show.
+			this.news = rollback ? List.of() : newsFor(planned.target().manifest().modpackId());
+			this.addedGroups = newlyAddedChoosableGroups(planned.target());
 		}
 
-		private static Prepared leaving(ApplyPlan.PreparedPlan planned, UpdatePreview.Mode mode) {
-			return new Prepared(
-					planned, null, true, 0, mode, InstallKind.INSTALLED, ExistingMods.NONE, AcquisitionView.SILENT);
-		}
-
-		/** A timeline restore: no preview mode, because the timeline's own screen already asked the player. */
-		private static Prepared restoring(UpdateTransaction restore) {
-			return new Prepared(
-					null, restore, true, 0, null, InstallKind.INSTALLED, ExistingMods.NONE, AcquisitionView.SILENT);
-		}
-
+		@Override
 		UpdatePlan plan() {
-			return restore != null ? restore.plan() : planned.plan();
+			return planned.plan();
 		}
 
-		/** The planned update to {@link #target}; null when this leaves a pack or goes back on the timeline. */
-		ApplyPlan.PreparedPlan update() {
-			return target == null ? null : planned;
-		}
-
-		ModpackContentFields installed() {
-			return planned == null ? null : planned.installed();
+		@Override
+		InstallKind installKind() {
+			return installKind;
 		}
 
 		SelectedModpackTarget target() {
-			return target;
+			return planned.target();
 		}
 
-		InstallKind installKind() {
-			return installKind;
+		String modpackId() {
+			return target().manifest().modpackId();
+		}
+
+		/** The pack version the plan starts from; null when no pack is active. */
+		ModpackContentFields installed() {
+			return planned.installed();
+		}
+
+		Map<String, FileState> unownedLocalMods() {
+			return planned.unownedLocalMods();
+		}
+
+		/** Whether it leaves local mods beside the pack that were not there when it last ran, so only the player can say. */
+		boolean leavesNewLocalMods() throws IOException {
+			return !StateHistory.lastRanWith(storage, modpackId(), unownedLocalMods());
+		}
+
+		@Override
+		Set<String> newGroups() {
+			return rollback ? Set.of() : addedGroups;
+		}
+
+		UpdatePreview preview() {
+			UpdatePreview preview = previewWith(planned);
+			return rollback ? preview.withMode(UpdatePreview.Mode.ROLLBACK) : preview;
+		}
+
+		private UpdatePreview previewWith(ApplyPlan.PlannedUpdate pages) {
+			return UpdatePreview.forUpdate(planned.plan(), target().selection(), news)
+					.withFeatureManifest(target().manifest())
+					.withNewGroups(addedGroups)
+					.withUnownedLocalMods(List.copyOf(unownedLocalMods().keySet()))
+					.withRemainingWireBytes(remainingBytes)
+					.withReferences(sources.pagesOf(pages));
+		}
+
+		@Override
+		void describe(Changelogs changelogs) {
+			describe(changelogs, planned);
+		}
+
+		/** {@code latest} is what the commit runs; what the player reviewed stays what they read. */
+		private void describe(Changelogs changelogs, ApplyPlan.PlannedUpdate latest) {
+			changelogs.replaceWith(previewWith(latest));
+			if (latest.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) {
+				ModpackContentFields pack = target().flatTarget();
+				changelogs.setRequiredLauncherVersions(pack.mcVersion, pack.loader, pack.loaderVersion);
+			}
+			ChangeSet.Summary summary = changelogs.changeSet().summary();
+			LOGGER.info(
+					"Prepared update changes: {} changed, {} removed", summary.addedFiles() + summary.modifiedFiles(),
+					summary.removedFiles());
+		}
+
+		@Override
+		UpdateCommit.Built build() throws IOException {
+			return build(planned);
+		}
+
+		@Override
+		UpdateCommit.Built rebuild(UpdateCommit.Cause cause, Changelogs changelogs) throws IOException {
+			return replanned(cause, () -> {
+				ApplyPlan.PlannedUpdate latest = plans.replan(planned, localMods, cause.blockedPath());
+				describe(changelogs, latest);
+				return build(latest);
+			});
+		}
+
+		private UpdateCommit.Built build(ApplyPlan.PlannedUpdate latest) throws IOException {
+			// A retried commit re-reads the journal on purpose: the plan's ownership proofs ride on the ledger it recorded.
+			plans.requireObjects(latest);
+			touchedStandardEarlyServiceMod = plans.touchesStandardEarlyServiceMod(latest.plan());
+			UpdateCommit.Built built = plans.transaction(latest, rollback);
+			built.transaction().detached = detached;
+			return built;
+		}
+
+		@Override
+		void committed() {
+			connection.remember(modpackId());
+			prune();
+			if (launchWritesUnverified != null) {
+				LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId(), launchWritesUnverified);
+			}
+			LaunchApplyState.renewTrustLease(storage, modpackId());
+			if (!newGroups().isEmpty()) LaunchApplyState.recordNewGroups(storage, modpackId(), newGroups());
+			acquisition.dropUnneededSlices(target());
+		}
+
+		@Override
+		boolean touchedStandardEarlyServiceMod() {
+			return touchedStandardEarlyServiceMod;
+		}
+	}
+
+	/** The way out of the active pack. */
+	final class Leaving extends Prepared {
+		private final ApplyPlan.PlannedLeave planned;
+		private final RemovalKind kind;
+
+		private Leaving(ApplyPlan.PlannedLeave planned, RemovalKind kind) {
+			this.planned = planned;
+			this.kind = kind;
+		}
+
+		@Override
+		UpdatePlan plan() {
+			return planned.plan();
+		}
+
+		UpdatePreview preview() throws IOException {
+			UpdatePreview.Mode mode = kind == RemovalKind.REMOVAL ? UpdatePreview.Mode.REMOVAL
+					: UpdatePreview.Mode.DEACTIVATION;
+			return UpdatePreview.create(planned.plan(), planned.removed(), mode)
+					.withFeatureManifest(new PackMirror(storage).policyDocument(planned.installed().policySha1));
+		}
+
+		@Override
+		void describe(Changelogs changelogs) throws IOException {
+			changelogs.replaceWith(preview());
+		}
+
+		@Override
+		UpdateCommit.Built build() throws IOException {
+			return plans.transaction(planned, kind == RemovalKind.REMOVAL);
+		}
+
+		@Override
+		UpdateCommit.Built rebuild(UpdateCommit.Cause cause, Changelogs changelogs) throws IOException {
+			return replanned(
+					cause,
+					() -> plans.transaction(plans.replan(planned, cause.blockedPath()), kind == RemovalKind.REMOVAL));
+		}
+
+		@Override
+		void committed() {
+			prune();
+		}
+	}
+
+	/**
+	 * Going back to one timeline snapshot. It has no preview, because the timeline's own screen already asked the player,
+	 * and stores nothing new, so there is nothing to make room for.
+	 */
+	final class Restoring extends Prepared {
+		private final UpdateTransaction transaction;
+
+		private Restoring(UpdateTransaction transaction) {
+			this.transaction = transaction;
+		}
+
+		@Override
+		UpdatePlan plan() {
+			return transaction.plan();
+		}
+
+		@Override
+		void describe(Changelogs changelogs) throws IOException {
+			describe(changelogs, transaction);
+		}
+
+		private void describe(Changelogs changelogs, UpdateTransaction latest) throws IOException {
+			changelogs.replaceWith(latest.plan().consequences());
+			if (!latest.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) return;
+			LauncherVersionSwapper.Versions ran = StateRestore.versionsAt(storage, latest.restoreSeq);
+			changelogs.setRestartReasons(List.of(RestartReason.MANUAL_VERSION_SWITCH.name()));
+			changelogs.setRequiredLauncherVersions(ran.mcVersion(), ran.loader(), ran.loaderVersion());
+		}
+
+		@Override
+		UpdateCommit.Built build() {
+			return UpdateCommit.Built.of(transaction);
+		}
+
+		@Override
+		UpdateCommit.Built rebuild(UpdateCommit.Cause cause, Changelogs changelogs) throws IOException {
+			UpdateTransaction rebuilt = StateRestore.buildRestoreTransaction(storage, transaction.restoreSeq);
+			describe(changelogs, rebuilt);
+			return UpdateCommit.Built.of(rebuilt);
+		}
+	}
+
+	private interface Rebuild {
+		UpdateCommit.Built run() throws IOException;
+	}
+
+	private static UpdateCommit.Built replanned(UpdateCommit.Cause cause, Rebuild rebuild) throws IOException {
+		try {
+			return rebuild.run();
+		} catch (UpdateReplanRequiredException e) {
+			LOGGER.error(
+					"The rebuilt plan no longer matches the reviewed outcome; the first apply failed with: {}",
+					cause.message());
+			throw e;
 		}
 	}
 
@@ -145,7 +359,8 @@ public final class ModpackApply implements AutoCloseable {
 	final SourceLookup sources;
 	final Acquisition acquisition;
 	private final AtomicBoolean closed = new AtomicBoolean();
-	private volatile Prepared last;
+	/** What the change being applied tells the player; a deferred commit hands it to the restart. */
+	private volatile Changelogs lastChangelogs = new Changelogs();
 	private volatile SelectedModpackTarget selectedTarget;
 	/** Whether this session's commit detaches its pack or attaches it again; null leaves that as it is. */
 	private Boolean detached;
@@ -205,52 +420,52 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	/** Plans the target without fetching anything, for a review or a decision that comes before the download. */
-	Prepared previewUpdate(ExistingMods localMods, AcquisitionView view) throws Exception {
-		return prepare(target(), localMods, UpdatePreview.Mode.UPDATE, false, view);
+	Update previewUpdate(ExistingMods localMods, AcquisitionView view) throws Exception {
+		return prepare(target(), localMods, false, false, view);
 	}
 
 	/** Plans the target with every object it needs in the store. */
-	Prepared planUpdate(ExistingMods localMods, AcquisitionView view) throws Exception {
-		return prepare(target(), localMods, UpdatePreview.Mode.UPDATE, true, view);
+	Update planUpdate(ExistingMods localMods, AcquisitionView view) throws Exception {
+		return prepare(target(), localMods, false, true, view);
 	}
 
-	private Prepared prepare(
+	private Update prepare(
 			SelectedModpackTarget target,
 			ExistingMods localMods,
-			UpdatePreview.Mode mode,
+			boolean rollback,
 			boolean acquire,
 			AcquisitionView view) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationDiff.plan(storage, target);
 		if (acquire) acquisition.acquire(observed.objects(), view);
 		if (view.facesPlayer()) sources.await();
-		ApplyPlan.PreparedPlan planned = plans
+		ApplyPlan.PlannedUpdate planned = plans
 				.plan(target, localMods, observed, acquire, PrismMeta::isVersionResolvable);
 		if (acquire) plans.requireObjects(planned);
 		InstallKind kind = new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId())
 				? InstallKind.INSTALLED
 				: InstallKind.FIRST_INSTALL;
 		long remainingBytes = acquire ? 0 : acquisition.remainingBytes(observed.objects());
-		return track(new Prepared(planned, null, acquire, remainingBytes, mode, kind, localMods, view));
-	}
-
-	private Prepared track(Prepared next) {
-		last = next;
-		return next;
+		return new Update(planned, rollback, acquire, remainingBytes, kind, localMods, view);
 	}
 
 	/** Starts fetching what a preview of an installed pack needs, so its approval has less to wait for. */
-	void fetchAhead(Prepared preview) {
+	void fetchAhead(Update preview) {
 		if (!preview.acquired && preview.installKind == InstallKind.INSTALLED) {
-			acquisition.startBackground(preview.target);
+			acquisition.startBackground(preview.target());
 		}
 	}
 
+	/** Stops what {@link #fetchAhead} started, for a preview that will not be approved. */
+	void stopFetchingAhead() {
+		acquisition.stopBackground();
+	}
+
 	/** Turns a preview into a plan with every object in the store and its jars read; any other plan is ready as it is. */
-	Prepared complete(Prepared prepared) throws Exception {
+	Update complete(Update prepared) throws Exception {
 		if (prepared.acquired) return prepared;
 		acquisition.finishBackground(prepared.view);
 		if (acquisition.isCancelled()) throw new InterruptedException("Modpack update cancelled by the player");
-		return prepare(prepared.target, prepared.localMods, prepared.mode, true, prepared.view);
+		return prepare(prepared.target(), prepared.localMods, prepared.rollback, true, prepared.view);
 	}
 
 	/**
@@ -259,7 +474,7 @@ public final class ModpackApply implements AutoCloseable {
 	 * applied; intent equality ignores the platform override on purpose, so the applied intent's platform is compared
 	 * separately: a platform-only rechoice changes the projection and must switch.
 	 */
-	Optional<Prepared> planSwitch(AcquisitionView view) throws Exception {
+	Optional<Update> planSwitch(AcquisitionView view) throws Exception {
 		if (switchAlreadyApplied(target())) return Optional.empty();
 		lookUpSources();
 		return Optional.of(planUpdate(ExistingMods.NONE, view));
@@ -279,26 +494,23 @@ public final class ModpackApply implements AutoCloseable {
 	 * Reconstructs a rollback plan for one older generation. Its commit detaches the pack; the server hosts
 	 * only head objects, so a generation whose bytes the client no longer holds fails loudly instead of syncing.
 	 */
-	Optional<Prepared> planRollback(AcquisitionView view) throws Exception {
+	Optional<Update> planRollback(AcquisitionView view) throws Exception {
 		SelectedModpackTarget target = target();
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		if (!ClientGenerationDiff.kept(storage, target)) {
 			throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
 		}
 		lookUpSources();
-		return Optional.of(prepare(target, ExistingMods.NONE, UpdatePreview.Mode.ROLLBACK, true, view));
+		return Optional.of(prepare(target, ExistingMods.NONE, true, true, view));
 	}
 
-	Prepared planRemoval(RemovalKind kind) throws Exception {
-		return track(
-				Prepared.leaving(
-						plans.prepareRemoval(),
-						kind == RemovalKind.REMOVAL ? UpdatePreview.Mode.REMOVAL : UpdatePreview.Mode.DEACTIVATION));
+	Leaving planRemoval(RemovalKind kind) throws Exception {
+		return new Leaving(plans.planLeave(), kind);
 	}
 
 	/** Plans going back to one timeline snapshot, whichever pack, or none, the instance had then. */
-	Prepared planRestore(long seq) throws IOException {
-		return track(Prepared.restoring(StateRestore.buildRestoreTransaction(storage, seq)));
+	Restoring planRestore(long seq) throws IOException {
+		return new Restoring(StateRestore.buildRestoreTransaction(storage, seq));
 	}
 
 	private boolean switchAlreadyApplied(SelectedModpackTarget target) throws IOException {
@@ -320,15 +532,8 @@ public final class ModpackApply implements AutoCloseable {
 		return target != null && LaunchApplyState.allowsUnverifiedLaunchWrites(storage, target.manifest().modpackId());
 	}
 
-	/** Whether the plan leaves local mods beside the pack that were not there when it last ran, so only the player can say. */
-	boolean leavesNewLocalMods(Prepared prepared) throws IOException {
-		return !StateHistory
-				.lastRanWith(storage, prepared.target.manifest().modpackId(), prepared.planned.unownedLocalMods());
-	}
-
 	Changelogs lastChangelogs() {
-		Prepared current = last;
-		return current == null ? new Changelogs() : current.changelogs;
+		return lastChangelogs;
 	}
 
 	/**
@@ -336,10 +541,11 @@ public final class ModpackApply implements AutoCloseable {
 	 * consent on the plan it returns. It never refuses a second call: {@link PackSession} admits one commit per review.
 	 */
 	Prepared consent(Prepared plan, Consent consent) throws Exception {
-		Prepared approved = plan;
-		if (consent.archiveLocalMods() && plan.target != null && !plan.planned.unownedLocalMods().isEmpty()) {
-			ExistingMods archived = ExistingMods.archive(plan.planned.unownedLocalMods().keySet());
-			approved = prepare(plan.target, archived, plan.mode, true, plan.view);
+		if (!(plan instanceof Update update)) return plan;
+		Update approved = update;
+		if (consent.archiveLocalMods() && !update.unownedLocalMods().isEmpty()) {
+			ExistingMods archived = ExistingMods.archive(update.unownedLocalMods().keySet());
+			approved = prepare(update.target(), archived, update.rollback, true, update.view);
 		}
 		approved.launchWritesUnverified = consent.launchWritesUnverified();
 		return approved;
@@ -355,52 +561,25 @@ public final class ModpackApply implements AutoCloseable {
 	 * once the pack's files outside the projection are written, before any jar changes.
 	 */
 	Applied apply(Prepared plan, Runnable beforeProjection) throws Exception {
-		recordChangelogs(plan);
-		Set<String> newGroups = plan.mode == UpdatePreview.Mode.UPDATE ? newlyAddedChoosableGroups(plan.target)
-				: Set.of();
+		Changelogs changelogs = new Changelogs();
+		lastChangelogs = changelogs;
+		plan.describe(changelogs);
 		// What an unfinished earlier change wrote is not in the running game either, so it still counts for the restart.
 		Set<String> changedPaths = new LinkedHashSet<>(OwedFiles.observe(storage).changedPaths());
 		UpdateCommit.Outcome outcome = new UpdateCommit(storage).beforeProjection(beforeProjection)
-				.run(new UpdateCommit.Fresh(() -> build(plan), cause -> rebuild(plan, cause)));
+				.run(new UpdateCommit.Fresh(plan::build, cause -> plan.rebuild(cause, changelogs)));
 		UpdateCommit.Deferred deferred = outcome instanceof UpdateCommit.Deferred waiting ? waiting : null;
 		UpdateCommit.Applied applied = deferred == null ? outcome.requireApplied() : null;
 		// The change counts as done, even while files of it wait for a restart, so these are bookkeeping tails: a failure
 		// must warn, not invert a durable commit into a reported failure.
-		if (plan.target != null) connection.remember(plan.target.manifest().modpackId());
-		// Going back stores nothing new, so there is nothing to make room for.
-		if (plan.restore == null) prune();
-		if (plan.target != null) recordUpdate(plan, newGroups);
+		plan.committed();
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		if (deferred != null) throw deferred.exception();
 		UpdatePlan landed = applied.transaction().plan();
 		changedPaths.addAll(landed.changedPaths());
 		return new Applied(
-				plan.changelogs, plan.installKind, landed.restartReasons(), plan.touchedStandardEarlyServiceMod,
-				changedPaths, applied.handledPaths(), newGroups);
-	}
-
-	private UpdateCommit.Built build(Prepared plan) throws IOException {
-		if (plan.restore != null) return UpdateCommit.Built.of(plan.restore);
-		return commitPlanObjects(plan, plan.planned);
-	}
-
-	/** Builds the move again from what is on disk now; one the player reviewed must come out the same. */
-	private UpdateCommit.Built rebuild(Prepared plan, UpdateCommit.Cause cause) throws IOException {
-		if (plan.restore != null) {
-			UpdateTransaction rebuilt = StateRestore.buildRestoreTransaction(storage, plan.restore.restoreSeq);
-			recordRestoreChangelogs(plan, rebuilt);
-			return UpdateCommit.Built.of(rebuilt);
-		}
-		try {
-			ApplyPlan.PreparedPlan observed = plans.replan(plan.planned, plan.localMods, cause.blockedPath());
-			if (plan.target != null) recordUpdateChangelogs(plan, observed);
-			return commitPlanObjects(plan, observed);
-		} catch (UpdateReplanRequiredException e) {
-			LOGGER.error(
-					"The rebuilt plan no longer matches the reviewed outcome; the first apply failed with: {}",
-					cause.message());
-			throw e;
-		}
+				changelogs, plan.installKind(), landed.restartReasons(), plan.touchedStandardEarlyServiceMod(),
+				changedPaths, applied.handledPaths(), plan.newGroups());
 	}
 
 	private void prune() {
@@ -412,44 +591,16 @@ public final class ModpackApply implements AutoCloseable {
 		}
 	}
 
-	private void recordUpdate(Prepared plan, Set<String> newGroups) {
-		String modpackId = plan.target.manifest().modpackId();
-		Boolean allowed = plan.launchWritesUnverified;
-		plan.launchWritesUnverified = null;
-		if (allowed != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId, allowed);
-		LaunchApplyState.renewTrustLease(storage, modpackId);
-		if (!newGroups.isEmpty()) LaunchApplyState.recordNewGroups(storage, modpackId, newGroups);
-		acquisition.dropUnneededSlices(plan.target);
-	}
-
-	UpdatePreview preview(Prepared plan) throws IOException {
-		if (plan.target == null) return removalPreview(plan);
-		UpdatePreview preview = previewFor(plan).withReferences(sources.pagesOf(plan.planned));
-		return plan.mode == UpdatePreview.Mode.ROLLBACK ? preview.withMode(UpdatePreview.Mode.ROLLBACK) : preview;
-	}
-
-	private UpdatePreview previewFor(Prepared plan) throws IOException {
-		SelectedModpackTarget target = plan.target;
-		String modpackId = target.manifest().modpackId();
-		// Going back installs nothing the server published since, so there is no news to show.
-		List<JournalEntry> journal = plan.mode == UpdatePreview.Mode.ROLLBACK ? List.of()
-				: new PackMirror(storage).journalEntries(modpackId);
-		return UpdatePreview.forUpdate(plan.planned.plan(), target.selection(), journal, installedToken(modpackId))
-				.withFeatureManifest(target.manifest())
-				.withNewGroups(newlyAddedChoosableGroups(target))
-				.withUnownedLocalMods(plan.planned.unownedLocalMods().keySet().stream().sorted().toList())
-				.withRemainingWireBytes(plan.remainingBytes);
-	}
-
 	/**
-	 * The version of the pack this instance has, or had last while another pack is active; what the server published
-	 * after it is news. Empty for a pack that never ran here. The mirror cannot answer: fetching the target already made
+	 * What the server published after the version of the pack this instance has, or had last while another pack is active;
+	 * everything for a pack that never ran here. The mirror cannot say which one that is: fetching the target already made
 	 * it the newest entry there.
 	 */
-	private String installedToken(String modpackId) throws IOException {
+	private List<JournalEntry> newsFor(String modpackId) throws IOException {
 		ActivePointerView active = storage.activePointer();
-		if (active != null && modpackId.equals(active.modpackId())) return active.contentToken();
-		return StateHistory.lastContentToken(storage, modpackId).orElse("");
+		String had = active != null && modpackId.equals(active.modpackId()) ? active.contentToken()
+				: StateHistory.lastContentToken(storage, modpackId).orElse("");
+		return UpdatePreview.journalTail(new PackMirror(storage).journalEntries(modpackId), had);
 	}
 
 	/**
@@ -469,57 +620,9 @@ public final class ModpackApply implements AutoCloseable {
 		return added;
 	}
 
-	private void recordChangelogs(Prepared plan) throws IOException {
-		if (plan.target != null) {
-			recordUpdateChangelogs(plan, plan.planned);
-		} else if (plan.planned != null) {
-			plan.changelogs.replaceWith(removalPreview(plan));
-		} else {
-			recordRestoreChangelogs(plan, plan.restore);
-		}
-	}
-
-	private void recordRestoreChangelogs(Prepared plan, UpdateTransaction restore) throws IOException {
-		plan.changelogs.replaceWith(restore.plan().consequences());
-		if (!restore.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) return;
-		LauncherVersionSwapper.Versions ran = StateRestore.versionsAt(storage, restore.restoreSeq);
-		plan.changelogs.setRestartReasons(List.of(RestartReason.MANUAL_VERSION_SWITCH.name()));
-		plan.changelogs.setRequiredLauncherVersions(ran.mcVersion(), ran.loader(), ran.loaderVersion());
-	}
-
-	private void recordUpdateChangelogs(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
-		UpdatePreview applied = previewFor(plan).withReferences(sources.pagesOf(update));
-		plan.changelogs.replaceWith(applied);
-		if (update.plan().restartReasons().contains(RestartReason.MANUAL_VERSION_SWITCH)) {
-			ModpackContentFields pack = plan.target.flatTarget();
-			plan.changelogs.setRequiredLauncherVersions(pack.mcVersion, pack.loader, pack.loaderVersion);
-		}
-		ChangeSet.Summary summary = plan.changelogs.changeSet().summary();
-		LOGGER.info(
-				"Prepared update changes: {} changed, {} removed", summary.addedFiles() + summary.modifiedFiles(),
-				summary.removedFiles());
-	}
-
-	private UpdateCommit.Built commitPlanObjects(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
-		if (plan.target == null) return plans.transaction(update, plan.mode == UpdatePreview.Mode.REMOVAL, null);
-		// A retried commit re-reads the journal on purpose: the plan's ownership proofs ride on the ledger it recorded.
-		plans.requireObjects(update);
-		plan.touchedStandardEarlyServiceMod = plans.touchesStandardEarlyServiceMod(update.plan());
-		UpdateCommit.Built built = plans.transaction(
-				update, false,
-				plan.mode == UpdatePreview.Mode.ROLLBACK ? ClientStateJournal.Kind.ROLLBACK.name() : null);
-		built.transaction().detached = detached;
-		return built;
-	}
-
-	private UpdatePreview removalPreview(Prepared plan) throws IOException {
-		return UpdatePreview.create(plan.planned.plan(), plan.planned.removed(), plan.mode)
-				.withFeatureManifest(new PackMirror(storage).policyDocument(plan.planned.installed().policySha1));
-	}
-
 	@Override
 	public void close() {
-		last = null;
+		lastChangelogs = new Changelogs();
 		acquisition.close();
 		connection.close();
 		if (!closed.compareAndSet(false, true)) return;

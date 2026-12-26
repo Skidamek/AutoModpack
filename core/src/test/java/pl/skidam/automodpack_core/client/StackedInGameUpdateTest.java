@@ -446,7 +446,7 @@ class StackedInGameUpdateTest {
 		}
 
 		UpdateTransaction plan(SelectedModpackTarget target) throws Exception {
-			ApplyPlan.PreparedPlan prepared = TestApplyPath
+			ApplyPlan.PlannedUpdate prepared = TestApplyPath
 					.plan(storage(), target, ExistingMods.NONE, scenario.loader, "fabric", true, launcherVersionKnown);
 			return UpdateTransaction
 					.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
@@ -457,7 +457,7 @@ class StackedInGameUpdateTest {
 		}
 
 		UpdateCommit.Outcome remove() throws Exception {
-			ApplyPlan.PreparedPlan prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric");
+			ApplyPlan.PlannedLeave prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric");
 			UpdateTransaction transaction = UpdateTransaction.createLeave(
 					UpdateTransaction.Purpose.MODPACK_REMOVAL, prepared.plan(), prepared.expectedPriorIntent(),
 					storage().overlayDigest(PACK), prepared.plannedAgainst());

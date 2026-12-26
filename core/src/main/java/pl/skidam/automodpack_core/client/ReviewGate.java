@@ -77,7 +77,7 @@ final class ReviewGate {
 	 */
 	<T> T commit(
 			Review review,
-			Callable<ModpackApply.Prepared> preparation,
+			Callable<? extends ModpackApply.Prepared> preparation,
 			ModpackApply.Consent consent,
 			Confirmation confirmation,
 			CommitAction<T> action) throws Exception {
@@ -103,7 +103,7 @@ final class ReviewGate {
 	}
 
 	private synchronized boolean isWaiting(Review review) {
-		return current == review && !apply.acquisition.isCancelled();
+		return current == review && !isCancelled();
 	}
 
 	/** The previews ask {@link #allowsUnverified} first, so a refusal here is a bug that must surface, not a quiet no-op. */
@@ -140,6 +140,11 @@ final class ReviewGate {
 		current = null;
 		if (!apply.acquisition.cancel()) return CancelOutcome.IGNORED;
 		return review != null ? CancelOutcome.CANCELLED_REVIEW : CancelOutcome.CANCELLED_IDLE;
+	}
+
+	/** Whether the player cancelled this session; that is for good. */
+	boolean isCancelled() {
+		return apply.acquisition.isCancelled();
 	}
 
 	/** Drops an open review without cancelling the session; one that is committing refuses. */

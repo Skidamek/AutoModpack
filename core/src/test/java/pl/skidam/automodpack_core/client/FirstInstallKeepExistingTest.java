@@ -36,12 +36,12 @@ class FirstInstallKeepExistingTest {
 				"mods/b-managed.jar");
 
 		try (ModpackApply apply = new ModpackApply(b, client.storage, PackSession.Source.offline(), client.loader)) {
-			ModpackApply.Prepared prepared = apply.planUpdate(ExistingMods.keep(), AcquisitionView.SILENT);
+			ModpackApply.Update prepared = apply.planUpdate(ExistingMods.keep(), AcquisitionView.SILENT);
 			assertEquals(
 					Set.of("mods/user.jar"), ExistingMods.scan(client.storage),
 					"the first-install review lists only the player's own mods, not pack A's managed files");
 			assertEquals(
-					Set.of("mods/user.jar"), prepared.update().unownedLocalMods().keySet(),
+					Set.of("mods/user.jar"), prepared.unownedLocalMods().keySet(),
 					"the keep choice leaves only the player's own mod Unowned");
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}

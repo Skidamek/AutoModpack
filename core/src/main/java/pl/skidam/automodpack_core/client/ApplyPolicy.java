@@ -35,11 +35,10 @@ final class ApplyPolicy {
 	private ApplyPolicy() {}
 
 	/** Whether the plan needs a player review: a missing projection, a changed generation identity, any plan impact, or local mods to ask about. */
-	static boolean needsReview(ModpackApply.Prepared plan) {
+	static boolean needsReview(ModpackApply.Update plan) {
 		if (plan.installKind() == InstallKind.FIRST_INSTALL) return true;
 		boolean impact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty()
-				|| !plan.plan().restartReasons().isEmpty()
-				|| plan.update() != null && !plan.update().unownedLocalMods().isEmpty();
+				|| !plan.plan().restartReasons().isEmpty() || !plan.unownedLocalMods().isEmpty();
 		ModpackContentFields installed = plan.installed();
 		if (installed != null && !impact) return false;
 		return installed == null || !PackTarget.fromFlat(installed).equals(plan.plan().packTarget()) || impact;
@@ -152,7 +151,7 @@ final class ApplyPolicy {
 	}
 
 	/** A login plan that moves to another generation and has something to review; a write-back of the installed one never does. */
-	static boolean reviewsNewGeneration(ModpackApply.Prepared plan) {
+	static boolean reviewsNewGeneration(ModpackApply.Update plan) {
 		ModpackContentFields installed = plan.installed();
 		boolean sameGeneration = installed != null && PackTarget.fromFlat(installed).equals(plan.plan().packTarget());
 		return !sameGeneration && needsReview(plan);
