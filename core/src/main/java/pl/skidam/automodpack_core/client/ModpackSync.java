@@ -23,7 +23,9 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
+import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
@@ -67,7 +69,7 @@ public final class ModpackSync {
 		private final Throwable failure;
 
 		FetchFailure(ManifestFetcher.ManifestFetchState state, Throwable failure) {
-			super(failure == null ? "Could not fetch the modpack head" : failure.getMessage(), failure);
+			super(failure == null ? "Could not fetch the modpack head" : Throwables.detail(failure), failure);
 			this.state = state == null ? ManifestFetcher.ManifestFetchState.CONNECTION_FAILED : state;
 			this.failure = failure;
 		}
@@ -80,8 +82,11 @@ public final class ModpackSync {
 			return failure;
 		}
 
+		/** A changed certificate or a full disk can also stop the connection, and neither is the network's fault. */
 		public boolean serverUnreachable() {
-			return state == ManifestFetcher.ManifestFetchState.CONNECTION_FAILED;
+			return state == ManifestFetcher.ManifestFetchState.CONNECTION_FAILED
+					&& Throwables.findCause(failure, CertificatePinMismatchException.class) == null
+					&& Throwables.findCause(failure, LocalStorageException.class) == null;
 		}
 	}
 
@@ -346,10 +351,16 @@ public final class ModpackSync {
 		try {
 			fetched = fetch(route, followId, false);
 		} catch (FetchFailure e) {
-			LOGGER.info(
-					"Modpack server {} is unreachable; continuing with the local state without a sync",
-					AddressHelpers.formatAddress(route.connection().origin));
-			LOGGER.debug("Manifest fetch did not succeed", e.failure());
+			String server = AddressHelpers.formatAddress(route.connection().origin);
+			if (e.serverUnreachable()) {
+				LOGGER.info(
+						"Modpack server {} is unreachable; continuing with the local state without a sync ({})", server,
+						e.getMessage());
+			} else {
+				LOGGER.warn(
+						"Could not check the modpack of {}; continuing with the local state without a sync", server,
+						e.failure());
+			}
 			reconcileStoredTarget(route);
 			return;
 		}

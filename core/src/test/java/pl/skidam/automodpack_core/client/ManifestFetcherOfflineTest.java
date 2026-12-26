@@ -24,7 +24,9 @@ import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
+import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 class ManifestFetcherOfflineTest {
@@ -112,6 +114,19 @@ class ManifestFetcherOfflineTest {
 				ModpackSync.FetchFailure.class, () -> sync.fetchStored(modpackId, false));
 		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, failure.state());
 		assertTrue(failure.serverUnreachable());
+	}
+
+	@Test
+	void aConnectionStoppedByTrustOrStorageIsNotAnUnreachableServer() {
+		assertTrue(connectionFailure(new SocketException("reset")).serverUnreachable());
+		assertFalse(connectionFailure(new LocalStorageException("disk full", null)).serverUnreachable());
+		assertFalse(
+				connectionFailure(new IOException(new CertificatePinMismatchException("origin", "old", "new")))
+						.serverUnreachable());
+	}
+
+	private static ModpackSync.FetchFailure connectionFailure(Exception cause) {
+		return new ModpackSync.FetchFailure(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, cause);
 	}
 
 	private static void openTransport(ClientStorage storage, String modpackId) throws Exception {
