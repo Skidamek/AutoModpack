@@ -46,7 +46,7 @@ final class BaseRebuild {
 		Path base = task.deltaBase;
 		task.deltaBase = null;
 		if (base == null || PartialResume.presentBytes(partial, task.fileSize) > 0) return;
-		Double speed = route.measuredSpeed(task.activeDomain);
+		Double speed = route.measuredSpeed(task.bookedDomain());
 		if (!ZipDelta.pays(task.fileSize, speed == null ? 0 : speed, roundTripNanos)) {
 			LOGGER.debug(
 					"{} arrives whole within the round trips a rebuild adds ({}/s, {} ms); downloading it whole",
