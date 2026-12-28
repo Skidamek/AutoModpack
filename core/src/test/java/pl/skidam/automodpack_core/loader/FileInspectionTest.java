@@ -161,6 +161,21 @@ class FileInspectionTest {
 	}
 
 	@Test
+	void arrayShapedDependsAreReadWithoutFailing() throws IOException {
+		Path jar = write(
+				temporaryDirectory, "arraymod.jar",
+				jar(
+						Map.of(
+								"fabric.mod.json", bytes(
+										"{\"id\": \"arraymod\", \"version\": \"1.0.0\", \"depends\": [{\"id\":\"quilt_loader\",\"versions\":\">=0.19.1\"},{\"id\":\"quilted_fabric_api\",\"versions\":\">=7.0.2\"},{\"id\":\"minecraft\",\"versions\":\">=1.20\"},{\"id\":\"modmenu\",\"optional\":true}]}"))));
+
+		JarFacts mod = inspect(jar);
+
+		assertEquals(Set.of("arraymod"), mod.ids());
+		assertEquals(Set.of("quilt_loader", "quilted_fabric_api", "minecraft", "modmenu"), mod.deps());
+	}
+
+	@Test
 	void nestedTreesStayReadableAtDepthTwo() throws IOException {
 		String root = "{\"id\": \"depthmod\", \"version\": \"1.0.0\", \"jars\": [{\"file\": \"META-INF/jars/mid.jar\"}]}";
 		String mid = "{\"id\": \"depthmod\", \"version\": \"1.0.0\", \"jars\": [{\"file\": \"META-INF/jars/deep.jar\"}]}";

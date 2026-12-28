@@ -688,7 +688,33 @@ final class FileInspection {
 			List<ModRequirement> requirements,
 			ModRequirement.Kind kind,
 			JsonElement declared) {
-		if (declared == null || !declared.isJsonObject()) return;
+		if (declared == null) return;
+		if (declared.isJsonArray()) {
+			// Quilt style: [{"id": "x", "versions": ">=1" | [..], "optional": true}, "plain-id"]
+			for (JsonElement element : declared.getAsJsonArray()) {
+				if (element.isJsonPrimitive()) {
+					requirements.add(new ModRequirement(kind, element.getAsString(), List.of()));
+					continue;
+				}
+				JsonElement id = element.isJsonObject() ? element.getAsJsonObject().get("id") : null;
+				if (id == null || !id.isJsonPrimitive()) continue;
+				JsonObject object = element.getAsJsonObject();
+				JsonElement optional = object.get("optional");
+				if (optional != null && optional.isJsonPrimitive() && optional.getAsBoolean()) continue;
+				JsonElement versions = object.get("versions");
+				List<String> ranges = new ArrayList<>();
+				if (versions != null && versions.isJsonArray()) {
+					for (JsonElement range : versions.getAsJsonArray()) {
+						if (range.isJsonPrimitive()) ranges.add(range.getAsString());
+					}
+				} else if (versions != null && versions.isJsonPrimitive()) {
+					ranges.add(versions.getAsString());
+				}
+				requirements.add(new ModRequirement(kind, id.getAsString(), ranges));
+			}
+			return;
+		}
+		if (!declared.isJsonObject()) return;
 		for (var entry : declared.getAsJsonObject().entrySet()) {
 			List<String> ranges = new ArrayList<>();
 			if (entry.getValue().isJsonArray()) {
@@ -707,7 +733,12 @@ final class FileInspection {
 		Set<String> ids = new HashSet<>();
 		if (element == null || !element.isJsonArray()) return ids;
 		for (JsonElement entry : element.getAsJsonArray()) {
-			ids.add(entry.isJsonObject() ? entry.getAsJsonObject().get("id").getAsString() : entry.getAsString());
+			JsonElement id = entry.isJsonObject() ? entry.getAsJsonObject().get("id") : null;
+			if (id != null && id.isJsonPrimitive()) {
+				ids.add(id.getAsString());
+			} else if (entry.isJsonPrimitive()) {
+				ids.add(entry.getAsString());
+			}
 		}
 		return ids;
 	}
