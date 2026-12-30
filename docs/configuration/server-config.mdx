@@ -74,6 +74,7 @@ Ids use lowercase letters, digits, `_`, and `-`, start with a letter or a digit,
 | `bind-port` | `-1` | A separate port for the modpack. `-1` uses the Minecraft port, and in `HTTP` mode it opens no port at all. `HOLEPUNCH` always uses the Minecraft port. |
 | `advertised-host` | `""` | The address players download from. Empty uses the address the player joined. |
 | `advertised-port` | `-1` | The port players download from. `-1` uses the port the player joined. |
+| `advertised-path` | `""` | `HTTP` mode only. Base URL path for both objects and pack documents, such as `"/my-pack"`. Empty uses the root of the address. |
 | `disable-internal-tls` | `false` | Turns off AutoModpack's own encryption. Players always connect with TLS, so turn this on only when a proxy or tunnel in front adds TLS for them. |
 | `accept-proxy-protocol` | `false` | Reads the player's real address from a PROXY protocol header, so IP bans and `/automodpack host activity` see it. It works only on a separate `bind-port`, and only behind a proxy you trust, because a forged header can get a banned player past an IP ban. |
 | `bandwidth-limit` | `0` | The total upload speed of the modpack host in megabits per second, shared by all players. `0` means no limit. |

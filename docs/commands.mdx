@@ -35,7 +35,7 @@ For everyone else, and in the console, `/automodpack` prints the version and a s
 | `/automodpack generate storage` | Shows how much disk space the published versions use. |
 | `/automodpack generate storage collect [number]` | Shows what deleting the files of old versions would free. The number is how many of the newest versions keep their files, and it is 1 when you leave it out. |
 | `/automodpack generate storage collect [number] confirm` | Deletes those files. The old versions stay in the history, but you can no longer revert to them. |
-| `/automodpack generate export-http [all] <folder>` | Copies the pack to a folder a web server can serve, see [static hosting](hosting#static-hosting). `all` also copies the files players get from Modrinth and CurseForge. It runs only while `[secrets] validate` is `false`. |
+| `/automodpack generate export-http [all] [documents "<path>"] <folder>` | Copies the pack to a folder a web server can serve, see [static hosting](hosting#static-hosting). `all` also copies the files players get from Modrinth and CurseForge, and `documents "<path>"` puts `head`, `head.sig`, and `journal` in a subfolder while objects stay in `<folder>/objects/` (put paths with slashes in quotes such as `"/v/1.4.0-12"`). It runs only while `[secrets] validate` is `false`. |
 | `/automodpack generate export-packs [all]` | Saves the published pack as files other launchers can import, see [exporting for launchers](publishing#export-for-launchers). `all` puts every file inside them. |
 
 ## Updates while playing

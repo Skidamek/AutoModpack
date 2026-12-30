@@ -4,7 +4,7 @@ Mods are programs that run on your computer, so it matters which server they com
 
 To stop that, each server has a signing key that never leaves the server, and players know it by its **Server fingerprint**. Once your game knows a server's fingerprint, it checks the server's signature on every sync and downloads only what that key signed. The fingerprint stays the same when the server renews its TLS certificate, moves from its own certificate to Let's Encrypt, or serves the pack through a proxy, a tunnel, or a storage bucket. Those can read the pack but cannot change it or add mods. The TLS certificate encrypts the connection and protects your download secret.
 
-This proves where the pack comes from. Whether the pack is safe is up to its owner, and a hacked server keeps its key, so the check keeps passing for whoever took it over. Only join servers whose owners you trust.
+This proves where the pack comes from. Whether the pack is safe is up to its owner, and a hacked server keeps its key, so the check keeps passing for whoever took it over. Whoever controls the storage or proxy can also serve an older version the server once signed, even one its owner has deleted. Only join servers whose owners you trust.
 
 ## On the verification screen
 

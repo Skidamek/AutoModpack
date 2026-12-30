@@ -68,8 +68,12 @@ Any web server or storage bucket that serves files over HTTPS, such as Amazon S3
 
 1. Set `[secrets] validate = false`, because a public folder cannot check who downloads.
 2. Run `/automodpack generate export-http <folder>`, or set `[export-http] directory` to export after every publish.
-3. Upload the folder with public read access, with the files at the root of the address rather than in a subfolder.
-4. Set `connection-mode = "HTTP"`, and set `advertised-host` and `advertised-port` to the address of the files, usually port 443.
+3. Upload the folder with public read access. You can serve it from the root of the address or from a subfolder such as `/my-pack` (for example on a GitHub Pages project site or a shared bucket).
+4. Set `connection-mode = "HTTP"`, set `advertised-host` and `advertised-port` to the address of the files (usually port 443), and set `advertised-path` if the files live in a subfolder.
+
+To keep several pack versions side by side while sharing one `objects/` folder, pass `documents "/v/1.4.0-12"` to `/automodpack generate export-http` (or place `head`, `head.sig`, and `journal` in a version folder yourself). Upload the new folder, then add `advertised-documents-path = "/v/1.4.0-12"` under `[network]` in `server.toml` and run `/automodpack config reload`. Players switch to that folder the next time they join; launch updates keep using the previous folder until then. Players need an AutoModpack version that supports endpoint paths before you set `advertised-path` or `advertised-documents-path`, because older clients ignore those fields and still request files from the root.
+
+If you put AutoModpack's built-in HTTP listener behind a reverse proxy at a subpath, set `advertised-path` to that subpath and configure the proxy to strip the prefix before forwarding to AutoModpack.
 
 <Callout variant="warning">
 With `validate = false`, anyone who knows the address can download the pack, including players you banned.
