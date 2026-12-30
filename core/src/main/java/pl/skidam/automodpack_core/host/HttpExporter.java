@@ -19,9 +19,11 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.OsPaths;
 import pl.skidam.automodpack_core.modpack.Refusal;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.protocol.ContractRoutes;
 import pl.skidam.automodpack_core.signing.HeadSignature;
@@ -56,9 +58,32 @@ public final class HttpExporter {
 			boolean includeAll,
 			ServerConfigJsons.ServerConfigFieldsV3 config,
 			GenerationHosting hosting) throws IOException {
+		return export(targetDirectory, null, includeAll, config, hosting);
+	}
+
+	/**
+	 * Same as {@link #export(Path, boolean, ServerConfigJsons.ServerConfigFieldsV3, GenerationHosting)}, writing
+	 * {@code journal}, {@code head.sig}, and {@code head} into an optional subfolder under {@code targetDirectory}
+	 * while keeping objects in {@code targetDirectory/objects/}.
+	 */
+	public Result export(
+			Path targetDirectory,
+			String documentsPathOverride,
+			boolean includeAll,
+			ServerConfigJsons.ServerConfigFieldsV3 config,
+			GenerationHosting hosting) throws IOException {
 		if (config != null && config.validateSecrets) {
 			return new Result.Refused(
 					new Refusal("The pack validates download secrets, which a public mirror cannot enforce", null));
+		}
+		String resolvedDocumentsPath;
+		Path resolvedTarget = resolveTarget(targetDirectory);
+		Path documentsTarget;
+		try {
+			resolvedDocumentsPath = EndpointPaths.normalize(documentsPathOverride);
+			documentsTarget = resolveExportSubdirectory(resolvedTarget, resolvedDocumentsPath);
+		} catch (IllegalArgumentException e) {
+			return new Result.Refused(new Refusal("Invalid export documents path: " + e.getMessage(), e));
 		}
 		boolean exportEverything = includeAll || (config != null && config.exportHttpIncludeAll);
 		Set<String> omitted = Set.of();
@@ -71,11 +96,24 @@ public final class HttpExporter {
 		} else if (!exportEverything) {
 			omitted = platformServed(hosting);
 		}
-		return exportCopied(resolveTarget(targetDirectory), exportEverything, omitted, hosting);
+		return exportCopied(resolvedTarget, documentsTarget, resolvedDocumentsPath, exportEverything, omitted, hosting);
 	}
 
 	private Path resolveTarget(Path targetDirectory) {
 		return (targetDirectory.isAbsolute() ? targetDirectory : serverRoot.resolve(targetDirectory)).normalize();
+	}
+
+	/** Resolves a validated documents path as a portable subdirectory under {@code root}, refusing Windows-unsafe names. */
+	private static Path resolveExportSubdirectory(Path root, String normalizedPath) {
+		if (normalizedPath == null || normalizedPath.isEmpty()) return root;
+		Path current = root;
+		for (String segment : normalizedPath.substring(1).split("/")) {
+			if (segment.endsWith(".") || OsPaths.isReservedWindowsDeviceName(segment)) {
+				throw new IllegalArgumentException("Unsafe directory segment for filesystem export: " + segment);
+			}
+			current = current.resolve(segment);
+		}
+		return current.normalize();
 	}
 
 	/** Builds platform lookup queries for every hosted object whose path is eligible for Modrinth/CurseForge lookup. */
@@ -126,9 +164,16 @@ public final class HttpExporter {
 	/** Copies the snapshot's tree into the target: objects first, then journal, then the head - the commit pointer lands last. */
 	private Result exportCopied(
 			Path target,
+			Path documentsTarget,
+			String resolvedDocumentsPath,
 			boolean exportEverything,
 			Set<String> omittedObjects,
 			GenerationHosting hosting) throws IOException {
+		Path journalSource = hosting.get(GenerationHosting.JOURNAL_KEY);
+		Path headSource = hosting.get(GenerationHosting.HEAD_DOCUMENT_KEY);
+		byte[] journal = journalSource == null ? null : Files.readAllBytes(journalSource);
+		byte[] head = headSource == null ? null : Files.readAllBytes(headSource);
+
 		Files.createDirectories(target);
 		int written = 0, omitted = 0, unresolvable = 0;
 		for (Map.Entry<String, Path> entry : hosting.asMap().entrySet()) {
@@ -165,24 +210,27 @@ public final class HttpExporter {
 		// its keys in write order, so a client can never see the new head beside the old journal - the head is
 		// the commit pointer of the whole tree and lands last.
 		// The signature lands between them: it hashes the exact bytes written here, and the head still lands last.
-		Path journalSource = hosting.get(GenerationHosting.JOURNAL_KEY);
-		Path headSource = hosting.get(GenerationHosting.HEAD_DOCUMENT_KEY);
-		byte[] journal = journalSource == null ? null : Files.readAllBytes(journalSource);
-		byte[] head = headSource == null ? null : Files.readAllBytes(headSource);
+		if (journal != null || head != null) Files.createDirectories(documentsTarget);
 		if (journal != null) {
-			publish(target.resolve(GenerationHosting.JOURNAL_KEY), temporary -> Files.write(temporary, journal));
+			publish(
+					documentsTarget.resolve(GenerationHosting.JOURNAL_KEY),
+					temporary -> Files.write(temporary, journal));
 			written++;
 		}
 		if (journal != null && head != null) {
 			byte[] signature = sign(head, journal);
-			publish(target.resolve(ContractRoutes.HEAD_SIGNATURE_KEY), temporary -> Files.write(temporary, signature));
+			publish(
+					documentsTarget.resolve(ContractRoutes.HEAD_SIGNATURE_KEY),
+					temporary -> Files.write(temporary, signature));
 			written++;
 		}
 		if (head != null) {
-			publish(target.resolve(GenerationHosting.HEAD_DOCUMENT_KEY), temporary -> Files.write(temporary, head));
+			publish(
+					documentsTarget.resolve(GenerationHosting.HEAD_DOCUMENT_KEY),
+					temporary -> Files.write(temporary, head));
 			written++;
 		}
-		return new Result.Exported(written, omitted, unresolvable);
+		return new Result.Exported(written, omitted, unresolvable, resolvedDocumentsPath);
 	}
 
 	private byte[] sign(byte[] head, byte[] journal) throws IOException {
@@ -204,25 +252,28 @@ public final class HttpExporter {
 		}
 	}
 
-	/** head/journal: served beside the content-addressed objects, exported to the target root, never pruned. The waiting track is an object like any other. */
+	/** head/journal: served beside the content-addressed objects, exported to the target root or documents subfolder, never pruned. The waiting track is an object like any other. */
 	private static boolean isReservedDocument(String key) {
 		return key.equals(GenerationHosting.HEAD_DOCUMENT_KEY) || key.equals(GenerationHosting.JOURNAL_KEY);
 	}
 
 	public sealed interface Result permits Result.Exported, Result.Refused {
 
-		record Exported(int exportedCount, int omittedCount, int unresolvableCount) implements Result {
+		record Exported(int exportedCount, int omittedCount, int unresolvableCount, String documentsPath)
+				implements Result {
 			public Exported {
 				if (exportedCount < 0 || omittedCount < 0 || unresolvableCount < 0) {
 					throw new IllegalArgumentException("Negative export count");
 				}
+				documentsPath = documentsPath == null ? "" : documentsPath;
 			}
 
 			public String receipt(String directory) {
+				String docs = documentsPath.isEmpty() ? "" : " (documents in " + documentsPath + ")";
 				String breakdown = omittedCount == 0 && unresolvableCount == 0 ? ""
 						: " (" + omittedCount + " objects omitted: served by Modrinth/CurseForge; " + unresolvableCount
 								+ " unresolvable → included)";
-				return "Exported " + exportedCount + " files to " + directory + breakdown;
+				return "Exported " + exportedCount + " files to " + directory + docs + breakdown;
 			}
 		}
 

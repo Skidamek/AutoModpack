@@ -404,4 +404,52 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			}
 		}
 	}
+
+	@Test
+	void exportHttpSupportsVersionedDocumentsSubfolder() throws Exception {
+		ServerConfigJsons.ServerConfigFieldsV3 fixture = config();
+		Path mirror = tempDir.resolve("versioned-mirror");
+		try (Runtime runtime = new Runtime(fixture)) {
+			Path server = tempDir.resolve("server-v");
+			Path groups = tempDir.resolve("host-modpack-v");
+			Path generationRoot = tempDir.resolve("host-generations-v");
+			Path source = groups.resolve("main/config/example.txt");
+			Files.createDirectories(source.getParent());
+			Files.writeString(source, "version-one", StandardCharsets.UTF_8);
+			ModpackExecutor executor = TestExecutors.at(server, groups, generationRoot);
+			try {
+				assertInstanceOf(PackOutcomes.Published.class, executor.publish());
+				HttpExporter.Result.Exported v1 = assertInstanceOf(
+						HttpExporter.Result.Exported.class, executor.exportHttp(mirror, "/v/1.4.0-11", false));
+				assertEquals("/v/1.4.0-11", v1.documentsPath());
+				assertTrue(v1.receipt(mirror.toString()).contains("(documents in /v/1.4.0-11)"));
+				String sha1V1 = sha1("version-one");
+				assertTrue(Files.exists(mirror.resolve("objects").resolve(sha1V1)));
+				assertTrue(Files.exists(mirror.resolve("v/1.4.0-11").resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
+				assertTrue(Files.exists(mirror.resolve("v/1.4.0-11").resolve(GenerationHosting.JOURNAL_KEY)));
+				assertTrue(Files.exists(mirror.resolve("v/1.4.0-11").resolve(ContractRoutes.HEAD_SIGNATURE_KEY)));
+				assertFalse(Files.exists(mirror.resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
+
+				Files.writeString(source, "version-two", StandardCharsets.UTF_8);
+				assertInstanceOf(PackOutcomes.Published.class, executor.publish());
+				HttpExporter.Result.Exported v2 = assertInstanceOf(
+						HttpExporter.Result.Exported.class, executor.exportHttp(mirror, "v/1.4.0-12/", false));
+				assertEquals("/v/1.4.0-12", v2.documentsPath());
+				String sha1V2 = sha1("version-two");
+				assertTrue(Files.exists(mirror.resolve("objects").resolve(sha1V1)), "v1 object stays shared");
+				assertTrue(Files.exists(mirror.resolve("objects").resolve(sha1V2)), "v2 object added to shared pool");
+				assertTrue(Files.exists(mirror.resolve("v/1.4.0-11").resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
+				assertTrue(Files.exists(mirror.resolve("v/1.4.0-12").resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
+				assertTrue(Files.exists(mirror.resolve("v/1.4.0-12").resolve(GenerationHosting.JOURNAL_KEY)));
+				assertTrue(Files.exists(mirror.resolve("v/1.4.0-12").resolve(ContractRoutes.HEAD_SIGNATURE_KEY)));
+
+				assertInstanceOf(HttpExporter.Result.Refused.class, executor.exportHttp(mirror, "../escape", false));
+				assertInstanceOf(HttpExporter.Result.Refused.class, executor.exportHttp(mirror, "/v/1.", false));
+				assertInstanceOf(HttpExporter.Result.Refused.class, executor.exportHttp(mirror, "/v/nul", false));
+				assertInstanceOf(HttpExporter.Result.Refused.class, executor.exportHttp(mirror, "/v/con.1", false));
+			} finally {
+				executor.stop();
+			}
+		}
+	}
 }

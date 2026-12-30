@@ -398,7 +398,9 @@ public final class ManifestFetcher {
 		 */
 		private DocumentConditional conditional(String expectedSha1, String key) {
 			return expectedSha1 == null ? null
-					: new DocumentConditional(expectedSha1, validators.get(connectionInfo.endpoint, key));
+					: new DocumentConditional(
+							expectedSha1, validators
+									.get(connectionInfo.endpoint, connectionInfo.documentPrefix(), key, expectedSha1));
 		}
 
 		private CompletableFuture<GenerationJsons.HeadDocumentFields> applying(
@@ -509,13 +511,16 @@ public final class ManifestFetcher {
 				content = fetched.head();
 				// Pin the fetched policy and waiting track before the policy bytes reach the CAS or the mirror swaps.
 				pinned = new ClientGenerationCatalog(storage).pinFetchedHead(fetched);
+				fetchedId = ModpackId.requireValid(content.policy.modpackId);
 				// Write-through before the caller's temp deletion; the swap moves the temp into the mirror.
 				if (!fetch.unchanged()) new PackMirror(storage).replaceHeadFrom(fetch.path());
 				// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
 				if (fetch.path() != null) {
-					validators.put(connectionInfo.endpoint, GenerationHosting.HEAD_DOCUMENT_KEY, fetch.etag());
+					validators.put(
+							connectionInfo.endpoint, connectionInfo.documentPrefix(),
+							GenerationHosting.HEAD_DOCUMENT_KEY, HashUtils.getHash(storage.historyHeadFile(fetchedId)),
+							fetch.etag());
 				}
-				fetchedId = ModpackId.requireValid(content.policy.modpackId);
 			} catch (IOException | RuntimeException e) {
 				closePin(pinned);
 				discard(pipelined);
@@ -562,7 +567,9 @@ public final class ManifestFetcher {
 				LOGGER.info("Fetched modpack history from the server for {}", fetchedId);
 				new PackMirror(storage).replaceJournalFrom(fetchedId, fetch.path());
 				// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
-				validators.put(connectionInfo.endpoint, GenerationHosting.JOURNAL_KEY, fetch.etag());
+				validators.put(
+						connectionInfo.endpoint, connectionInfo.documentPrefix(), GenerationHosting.JOURNAL_KEY,
+						HashUtils.getHash(storage.historyJournalFile(fetchedId)), fetch.etag());
 			} catch (IOException e) {
 				throw new CompletionException(e);
 			} finally {

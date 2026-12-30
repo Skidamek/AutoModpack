@@ -368,4 +368,35 @@ class HostCommandsTest extends HostHarness {
 		assertTrue(reloaded.modpack.groups.containsKey("shaders"));
 		assertTrue(ServerConfigStore.current().modpack.groups.containsKey("shaders"));
 	}
+
+	@Test
+	void bootstrapInstallInheritsHttpPathsUnlessEndpointIsExplicit() throws Exception {
+		installGeneratedRole();
+		Path groups = gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR);
+		Files.createDirectories(groups.resolve("main/config"));
+		Files.writeString(groups.resolve("main/config/a.txt"), "hello", StandardCharsets.UTF_8);
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+		config.connectionMode = ModpackConnectionMode.HTTP;
+		config.advertisedEndpointHost = "cdn.example.org";
+		config.advertisedEndpointPort = 443;
+		config.advertisedEndpointPath = "/my-pack";
+		config.advertisedDocumentsPath = "/v/1.4.0-12";
+		assertEquals(1, commands().generate(null, HostCommands.Notice.QUIET));
+
+		Path exported = gameDirectory.resolve(StoragePaths.BOOTSTRAP_EXPORT_FILE);
+		assertEquals(1, commands().bootstrapInstall("play.example.org", null));
+		ConnectionJsons.KnownHostsBootstrapFields inherited = ConfigTools.parse(
+				Files.readString(exported, StandardCharsets.UTF_8), ConnectionJsons.KnownHostsBootstrapFields.class);
+		assertEquals("cdn.example.org:443", inherited.endpoint);
+		assertEquals("/my-pack", inherited.path);
+		assertEquals("/v/1.4.0-12", inherited.documentsPath);
+
+		assertEquals(1, commands().bootstrapInstall("play.example.org", "other.example.org:8443", "HTTP", null));
+		ConnectionJsons.KnownHostsBootstrapFields overridden = ConfigTools.parse(
+				Files.readString(exported, StandardCharsets.UTF_8), ConnectionJsons.KnownHostsBootstrapFields.class);
+		assertEquals("other.example.org:8443", overridden.endpoint);
+		assertNull(overridden.path);
+		assertNull(overridden.documentsPath);
+		assertTrue(sink.contains("endpoint paths from server.toml are not copied"), sink.text());
+	}
 }

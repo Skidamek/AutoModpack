@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 
 public final class WireJsons {
@@ -18,22 +19,38 @@ public final class WireJsons {
 		public ModpackConnectionMode mode;
 		public String host;
 		public Integer port;
+		// Optional HTTP base path (e.g. "/my-pack"); null when serving from the host root.
+		public String path;
+		// Optional HTTP documents subfolder under path (e.g. "/v/1.4.0-12"); null when documents sit at path.
+		public String documentsPath;
 		// Hex marker the HOLEPUNCH lanes seal under; null means AutoModpack's own.
 		public String marker;
 
 		public RouteFields() {}
 
 		public RouteFields(ModpackConnectionMode mode, String host, Integer port) {
+			this(mode, host, port, null, null);
+		}
+
+		public RouteFields(ModpackConnectionMode mode, String host, Integer port, String path, String documentsPath) {
 			this.mode = mode;
 			this.host = host;
 			this.port = port;
+			this.path = path;
+			this.documentsPath = documentsPath;
 		}
 
 		public static RouteFields fromServerConfig(ServerConfigJsons.ServerConfigFieldsV3 config) {
 			String host = config.advertisedEndpointHost == null || config.advertisedEndpointHost.isBlank() ? null
 					: config.advertisedEndpointHost;
 			Integer port = config.advertisedEndpointPort < 1 ? null : config.advertisedEndpointPort;
-			return new RouteFields(config.connectionMode, host, port);
+			String path = config.connectionMode == ModpackConnectionMode.HTTP
+					? EndpointPaths.normalizeOrNull(config.advertisedEndpointPath)
+					: null;
+			String documentsPath = config.connectionMode == ModpackConnectionMode.HTTP
+					? EndpointPaths.normalizeOrNull(config.advertisedDocumentsPath)
+					: null;
+			return new RouteFields(config.connectionMode, host, port, path, documentsPath);
 		}
 	}
 

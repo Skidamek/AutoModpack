@@ -8,6 +8,7 @@ import java.util.concurrent.CompletableFuture;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
@@ -41,10 +42,15 @@ public final class AdvertiseFetcher {
 		if (effectivePort < 1 || effectivePort > 65535) {
 			throw new IllegalArgumentException("Invalid modpack endpoint port: " + effectivePort);
 		}
+		String basePath = EndpointPaths.normalizeOrNull(route.path);
+		String documentsPath = EndpointPaths.normalizeOrNull(route.documentsPath);
+		EndpointPaths.requireHttpForPaths(route.mode, basePath, documentsPath);
 		InetSocketAddress endpoint = AddressHelpers.format(effectiveHost, effectivePort);
 		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
 				origin, endpoint, route.mode, expectedFingerprint);
 		connection.expectedSigningFingerprint = expectedSigningFingerprint;
+		connection.path = basePath;
+		connection.documentsPath = documentsPath;
 		if (route.marker != null) connection.marker = Marker.fromHex(route.marker).hex();
 		return connection;
 	}

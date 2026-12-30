@@ -47,6 +47,7 @@ import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.CompleteModpackContentFields.CategoryFields;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.cstedit.CstException;
 import pl.skidam.cstedit.DocPath;
 import pl.skidam.cstedit.DocSchema;
@@ -166,6 +167,11 @@ public final class TomlConfigs {
 			ON_SERVER.intField(
 					"network", "advertised-port", camel("advertisedEndpointPort"), null,
 					(c, v) -> c.advertisedEndpointPort = v, c -> c.advertisedEndpointPort),
+			ON_SERVER.strField(
+					"network", "advertised-path", NO_LEGACY,
+					"HTTP mode only: URL base path for both objects and documents (for example /my-pack)",
+					(c, v) -> c.advertisedEndpointPath = v, c -> c.advertisedEndpointPath,
+					value -> normalizeEndpointPath("network.advertised-path", value)),
 			ON_SERVER.boolField(
 					"network", "disable-internal-tls", camel("disableInternalTLS"), null,
 					(c, v) -> c.disableInternalTLS = v, c -> c.disableInternalTLS),
@@ -255,7 +261,21 @@ public final class TomlConfigs {
 					(c, existing) -> c.forceUpdateByRejoin || hasKey(existing, "force-update-by-rejoin")
 							? Value.bool(c.forceUpdateByRejoin)
 							: null,
-					null, null));
+					null, null),
+			new Row<>(
+					"network", "advertised-documents-path", null, null, NO_LEGACY,
+					(
+							c,
+							r) -> c.advertisedDocumentsPath = r
+									.string("advertised-documents-path", c.advertisedDocumentsPath),
+					(
+							c,
+							existing) -> !nonNull(c.advertisedDocumentsPath).isEmpty()
+									|| hasKey(childTable(existing, "network"), "advertised-documents-path")
+											? Value.str(nonNull(c.advertisedDocumentsPath))
+											: null,
+					null, c -> c.advertisedDocumentsPath = normalizeEndpointPath(
+							"network.advertised-documents-path", c.advertisedDocumentsPath)));
 	private static final List<Row<ServerConfigFieldsV3>> SERVER_ROWS = concat(SERVER_FIELDS, SERVER_HIDDEN_FIELDS);
 	private static final DocSchema SERVER_SCHEMA = schema(SERVER_FIELDS);
 	private static final DocSchema CLIENT_SCHEMA = schema(CLIENT_FIELDS);
@@ -451,9 +471,20 @@ public final class TomlConfigs {
 				String comment,
 				BiConsumer<C, String> setter,
 				Function<C, String> getter) {
+			return strField(section, key, legacyNames, comment, setter, getter, null);
+		}
+
+		private Row<C> strField(
+				String section,
+				String key,
+				List<String> legacyNames,
+				String comment,
+				BiConsumer<C, String> setter,
+				Function<C, String> getter,
+				UnaryOperator<String> normalize) {
 			return field(
 					section, key, legacyNames, comment, setter, getter, (r, value) -> r.string(key, value),
-					value -> Value.str(nonNull(value)), primitive(JsonElement::getAsString), null);
+					value -> Value.str(nonNull(value)), primitive(JsonElement::getAsString), normalize);
 		}
 
 		private <E extends Enum<E>> Row<C> enumField(
@@ -542,6 +573,14 @@ public final class TomlConfigs {
 				throw new ConfigTools.ConfigParseException(
 						"Category '" + entry.getKey() + "' is null; declare it or remove the entry");
 			}
+		}
+	}
+
+	private static String normalizeEndpointPath(String key, String value) {
+		try {
+			return EndpointPaths.normalize(value);
+		} catch (IllegalArgumentException e) {
+			throw new ConfigTools.ConfigParseException("Invalid " + key + ": " + e.getMessage(), e);
 		}
 	}
 

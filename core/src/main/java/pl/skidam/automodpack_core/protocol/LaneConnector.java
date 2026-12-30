@@ -175,7 +175,8 @@ final class LaneConnector {
 						candidate.socket().setSoTimeout(NetworkTimings.TRANSFER_IDLE_TIMEOUT_MILLIS);
 						connection = new Connection(
 								candidate.socket(), candidate.transport(), () -> sessionTrust.trustOf(leafFingerprint),
-								secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed, host);
+								secret, hostHeader, connectionInfo.basePath(), connectionInfo.documentsSubpath(),
+								DownloadClient.NET_EXECUTOR, slotFreed, host);
 						if (validated.verdict() != CandidateTrustValidation.Verdict.PLAYER) {
 							return CompletableFuture.completedFuture(connection);
 						}

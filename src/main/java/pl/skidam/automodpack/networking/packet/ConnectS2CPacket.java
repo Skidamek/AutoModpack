@@ -123,7 +123,7 @@ public class ConnectS2CPacket {
 			}
 			case HOST_ERROR -> {
 				LOGGER.warn(
-						"{} could not sync from this server's AutoModpack endpoint. Verify advertisedEndpointHost and advertisedEndpointPort, including any proxy or external routing configuration.",
+						"{} could not sync from this server's AutoModpack endpoint. Verify advertised-host, advertised-port, advertised-path, and advertised-documents-path, including any proxy or external routing configuration.",
 						playerName);
 				yield null;
 			}

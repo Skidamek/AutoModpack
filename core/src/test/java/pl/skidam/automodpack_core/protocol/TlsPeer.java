@@ -180,6 +180,7 @@ final class TlsPeer implements AutoCloseable {
 	volatile boolean lieAboutResumeStart;
 	volatile boolean overlongPartials;
 	volatile boolean compressDocuments;
+	volatile boolean plainTls;
 	volatile boolean gzipDocuments;
 	volatile boolean chunkedDocuments;
 	volatile boolean chunkedObjects;
@@ -338,13 +339,15 @@ final class TlsPeer implements AutoCloseable {
 		try {
 			if (closed) throw new IOException("TlsPeer closed");
 			plain.setSoTimeout(NetworkTimings.NETWORK_TIMEOUT_MILLIS);
-			DataInputStream in = new DataInputStream(new BufferedInputStream(plain.getInputStream()));
-			DataOutputStream out = new DataOutputStream(new BufferedOutputStream(plain.getOutputStream()));
-			if (in.readInt() != NetUtils.MAGIC_AMMH) throw new IOException("Expected the AMMH magic");
-			int hostnameLength = in.readUnsignedShort();
-			in.readNBytes(hostnameLength);
-			out.writeInt(NetUtils.MAGIC_AMOK);
-			out.flush();
+			if (!plainTls) {
+				DataInputStream in = new DataInputStream(new BufferedInputStream(plain.getInputStream()));
+				DataOutputStream out = new DataOutputStream(new BufferedOutputStream(plain.getOutputStream()));
+				if (in.readInt() != NetUtils.MAGIC_AMMH) throw new IOException("Expected the AMMH magic");
+				int hostnameLength = in.readUnsignedShort();
+				in.readNBytes(hostnameLength);
+				out.writeInt(NetUtils.MAGIC_AMOK);
+				out.flush();
+			}
 			tls = (SSLSocket) context.getSocketFactory()
 					.createSocket(plain, plain.getInetAddress().getHostAddress(), plain.getPort(), true);
 			tls.setUseClientMode(false);

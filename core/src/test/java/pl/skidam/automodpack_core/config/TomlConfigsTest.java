@@ -259,6 +259,43 @@ class TomlConfigsTest {
 	}
 
 	@Test
+	void readNormalizesEndpointPathsHidesDocumentsPathByDefaultAndRejectsTraversal() throws IOException {
+		TomlConfigs.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		String fresh = Files.readString(server(), StandardCharsets.UTF_8);
+		assertTrue(fresh.contains("advertised-path = \"\""), fresh);
+		assertFalse(fresh.contains("advertised-documents-path"), "documents path stays hidden on fresh server.toml");
+
+		Files.writeString(server(), """
+				[network]
+				connection-mode = "HTTP"
+				advertised-path = "my-pack/"
+				advertised-documents-path = "v/1.4.0-12/"
+				""", StandardCharsets.UTF_8);
+		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
+		assertEquals("/my-pack", config.advertisedEndpointPath);
+		assertEquals("/v/1.4.0-12", config.advertisedDocumentsPath);
+
+		TomlConfigs.save(server(), config, ServerConfigFieldsV3.class);
+		String saved = Files.readString(server(), StandardCharsets.UTF_8);
+		assertTrue(saved.contains("advertised-path = \"/my-pack\""), saved);
+		assertTrue(saved.contains("advertised-documents-path = \"/v/1.4.0-12\""), saved);
+
+		Files.writeString(server(), """
+				[network]
+				advertised-path = "../escape"
+				""", StandardCharsets.UTF_8);
+		assertThrows(
+				ConfigTools.ConfigParseException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));
+
+		Files.writeString(server(), """
+				[network]
+				advertised-documents-path = "../escape"
+				""", StandardCharsets.UTF_8);
+		assertThrows(
+				ConfigTools.ConfigParseException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));
+	}
+
+	@Test
 	void readDropsWholeDirectoryOwnGroupRulesAndKeepsForeignGroupsVerbatim() throws IOException {
 		Files.writeString(
 				server(),

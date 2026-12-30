@@ -327,9 +327,15 @@ public class ModpackExecutor {
 	}
 
 	public HttpExporter.Result exportHttp(Path targetDirectory, boolean includeAll) throws IOException {
+		return exportHttp(targetDirectory, null, includeAll);
+	}
+
+	public HttpExporter.Result exportHttp(Path targetDirectory, String documentsPathOverride, boolean includeAll)
+			throws IOException {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.SCAN)) {
-			return httpExporter.export(targetDirectory, includeAll, serverConfig, generationStore.hosting());
+			return httpExporter.export(
+					targetDirectory, documentsPathOverride, includeAll, serverConfig, generationStore.hosting());
 		} catch (OperationLocks.BusyException busy) {
 			return new HttpExporter.Result.Refused(new Refusal(OperationLocks.BUSY, busy));
 		}

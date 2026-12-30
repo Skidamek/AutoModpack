@@ -183,4 +183,40 @@ class BootstrapConfigTest {
 								AddressHelpers.parseOrigin("play.example.com"), new ServerConfigFieldsV3(),
 								"Downloads.Example.com:25564", ModpackConnectionMode.HTTP)));
 	}
+
+	@Test
+	void httpBootstrapValidatesAndPreservesEndpointPaths() {
+		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools.parse("""
+				{
+				  "origin": "play.example.com",
+				  "modpackId": "abc1234",
+				  "endpoint": "cdn.example.com:443",
+				  "connectionMode": "HTTP",
+				  "path": "my-pack/",
+				  "documentsPath": "/v/1.4.0-12/"
+				}
+				""", ConnectionJsons.KnownHostsBootstrapFields.class);
+		BootstrapConfig.Validated validated = BootstrapConfig.validate(fields);
+		assertEquals("/my-pack", validated.path());
+		assertEquals("/v/1.4.0-12", validated.documentsPath());
+
+		ConnectionJsons.KnownHostsBootstrapFields exported = BootstrapConfig.install(
+				validated.origin(), null, validated.modpackId(), validated.endpoint(), ModpackConnectionMode.HTTP,
+				"my-pack/", "v/1.4.0-12", null, null);
+		assertEquals("/my-pack", exported.path);
+		assertEquals("/v/1.4.0-12", exported.documentsPath);
+
+		ConnectionJsons.KnownHostsBootstrapFields holepunchPath = new ConnectionJsons.KnownHostsBootstrapFields();
+		holepunchPath.origin = "play.example.com";
+		holepunchPath.modpackId = "abc1234";
+		holepunchPath.endpoint = "play.example.com:25565";
+		holepunchPath.connectionMode = ModpackConnectionMode.HOLEPUNCH;
+		holepunchPath.path = "/my-pack";
+		assertThrows(IllegalArgumentException.class, () -> BootstrapConfig.validate(holepunchPath));
+
+		ConnectionJsons.KnownHostsBootstrapFields pathWithoutEndpoint = new ConnectionJsons.KnownHostsBootstrapFields();
+		pathWithoutEndpoint.origin = "play.example.com";
+		pathWithoutEndpoint.path = "/my-pack";
+		assertThrows(IllegalArgumentException.class, () -> BootstrapConfig.validate(pathWithoutEndpoint));
+	}
 }
