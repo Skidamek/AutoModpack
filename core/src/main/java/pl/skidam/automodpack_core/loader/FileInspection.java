@@ -661,7 +661,7 @@ final class FileInspection {
 			JsonElement depends = json.get("depends");
 			String id = getJsonString(json, "id");
 			String version = getJsonString(json, "version");
-			Set<String> provides = jsonArrayIds(json.get("provides"));
+			Set<String> provides = jsonIds(json.get("provides"));
 			ModEnvironment environment = json.has("environment")
 					? ModEnvironment.of(json.get("environment").getAsString())
 					: ModEnvironment.UNIVERSAL;
@@ -675,8 +675,9 @@ final class FileInspection {
 									requirements));
 			return new ModMetadata(
 					"fabric", id, version, provides,
+					// Fabric Loader refuses a mod whose depends is anything but an object of ids.
 					depends != null && depends.isJsonObject() ? new HashSet<>(depends.getAsJsonObject().keySet())
-							: jsonArrayIds(depends),
+							: new HashSet<>(),
 					environment, jsonJars(json), null, mods);
 		} catch (Exception e) {
 			LOGGER.error("JSON Parse Error: {}", e.getMessage());
@@ -688,33 +689,7 @@ final class FileInspection {
 			List<ModRequirement> requirements,
 			ModRequirement.Kind kind,
 			JsonElement declared) {
-		if (declared == null) return;
-		if (declared.isJsonArray()) {
-			// Quilt style: [{"id": "x", "versions": ">=1" | [..], "optional": true}, "plain-id"]
-			for (JsonElement element : declared.getAsJsonArray()) {
-				if (element.isJsonPrimitive()) {
-					requirements.add(new ModRequirement(kind, element.getAsString(), List.of()));
-					continue;
-				}
-				JsonElement id = element.isJsonObject() ? element.getAsJsonObject().get("id") : null;
-				if (id == null || !id.isJsonPrimitive()) continue;
-				JsonObject object = element.getAsJsonObject();
-				JsonElement optional = object.get("optional");
-				if (optional != null && optional.isJsonPrimitive() && optional.getAsBoolean()) continue;
-				JsonElement versions = object.get("versions");
-				List<String> ranges = new ArrayList<>();
-				if (versions != null && versions.isJsonArray()) {
-					for (JsonElement range : versions.getAsJsonArray()) {
-						if (range.isJsonPrimitive()) ranges.add(range.getAsString());
-					}
-				} else if (versions != null && versions.isJsonPrimitive()) {
-					ranges.add(versions.getAsString());
-				}
-				requirements.add(new ModRequirement(kind, id.getAsString(), ranges));
-			}
-			return;
-		}
-		if (!declared.isJsonObject()) return;
+		if (declared == null || !declared.isJsonObject()) return;
 		for (var entry : declared.getAsJsonObject().entrySet()) {
 			List<String> ranges = new ArrayList<>();
 			if (entry.getValue().isJsonArray()) {
@@ -728,17 +703,12 @@ final class FileInspection {
 		}
 	}
 
-	/** Ids from a fabric {@code provides} or {@code depends} array; an entry is a plain id or an object carrying one. */
-	private static Set<String> jsonArrayIds(JsonElement element) {
+	/** Fabric's {@code provides}: an array of plain ids. */
+	private static Set<String> jsonIds(JsonElement element) {
 		Set<String> ids = new HashSet<>();
 		if (element == null || !element.isJsonArray()) return ids;
 		for (JsonElement entry : element.getAsJsonArray()) {
-			JsonElement id = entry.isJsonObject() ? entry.getAsJsonObject().get("id") : null;
-			if (id != null && id.isJsonPrimitive()) {
-				ids.add(id.getAsString());
-			} else if (entry.isJsonPrimitive()) {
-				ids.add(entry.getAsString());
-			}
+			if (entry.isJsonPrimitive()) ids.add(entry.getAsString());
 		}
 		return ids;
 	}
