@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -45,7 +46,7 @@ import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.NetworkTimings;
 import pl.skidam.automodpack_core.protocol.ObjectSizeMismatchException;
 import pl.skidam.automodpack_core.protocol.PartialResume;
-import pl.skidam.automodpack_core.protocol.RangeIgnoredException;
+import pl.skidam.automodpack_core.protocol.RangeUnusableException;
 import pl.skidam.automodpack_core.protocol.WireCodec;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Threads;
@@ -213,7 +214,7 @@ public class HttpFileDownloader {
 	/**
 	 * Fetches every {@code [start, endExclusive)} range of the object into {@code file} at the same offsets, at most
 	 * {@code maxParallelism} (bounded by {@link #RANGE_PARALLELISM}) at once on {@code executor}. Only an exact 206
-	 * counts: a server ignoring Range fails the fetch with {@link RangeIgnoredException} instead of sending the whole
+	 * counts: a server ignoring Range fails the fetch with {@link RangeUnusableException} instead of sending the whole
 	 * object. {@code state} carries the task's author count: the counted plain GET runs beside the first range wave, and
 	 * its first byte is staged and seeded so no later request starts at byte 0 again. The range behind that byte starts
 	 * only once it is staged, so an interrupted attempt never leaves a hole the resume scan would read as data. The
@@ -478,11 +479,12 @@ public class HttpFileDownloader {
 					if (!rangeSent) {
 						throw new IOException("HTTP 206 to an unranged request for " + target.getFileName());
 					}
-					ContentRange range = PartialResume.requireResumeRange(
-							statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
-					writeOffset = range.first();
-					requireExactPartial(
-							response.headers(), range, offset, Math.min(stopAt, fileSize), fileSize, target);
+					OptionalLong declared = response.headers().firstValueAsLong("Content-Length");
+					ContentRange.requirePartial(
+							response.headers().firstValue("Content-Range").orElse(null),
+							response.headers().firstValue("Content-Encoding").orElse(null),
+							declared.isPresent() ? declared.getAsLong() : null, offset, Math.min(stopAt, fileSize) - 1,
+							fileSize, target.getFileName().toString());
 					if (rangeState != null) {
 						rangeState
 								.observeEtag(response.headers().firstValue("ETag").orElse(null), target.getFileName());
@@ -490,7 +492,7 @@ public class HttpFileDownloader {
 				} else if (statusCode != 200) {
 					throw refusal(response, rangeSent);
 				} else if (exactRange) {
-					throw new RangeIgnoredException(source.url());
+					throw RangeUnusableException.ignored(source.url());
 				} else if (offset > 0) {
 					LOGGER.debug(
 							"Server ignored the Range header for {}; pulling the whole object from zero",
@@ -560,31 +562,9 @@ public class HttpFileDownloader {
 	}
 
 	private static void requireIdentityCoding(HttpHeaders headers, Object label) throws IOException {
-		String coding = headers.firstValue("Content-Encoding").orElse("identity").trim();
-		if (!coding.isEmpty() && !"identity".equalsIgnoreCase(coding)) {
+		String coding = headers.firstValue("Content-Encoding").orElse(null);
+		if (!WireCodec.isIdentity(coding)) {
 			throw new IOException("Response for " + label + " is coded " + coding + " although identity was accepted");
-		}
-	}
-
-	/**
-	 * RFC 9110 §14.4: a 206 carries exactly the requested bytes of the expected object, in identity coding because that
-	 * is all a ranged request accepts. The start was already judged as the resume rule. A wrong total is a different
-	 * object behind the URL, and a coded or shortened range cannot be written at its offset.
-	 */
-	private static void requireExactPartial(
-			HttpHeaders headers,
-			ContentRange range,
-			long offset,
-			long endExclusive,
-			long fileSize,
-			Path target) throws IOException {
-		requireIdentityCoding(headers, target.getFileName());
-		range.requireExactBounds(endExclusive - 1, fileSize, target.getFileName().toString());
-		long declared = headers.firstValueAsLong("Content-Length").orElse(-1);
-		if (declared >= 0 && declared != endExclusive - offset) {
-			throw new IOException(
-					"HTTP 206 for " + target.getFileName() + " declares " + declared + " bytes for a "
-							+ (endExclusive - offset) + "-byte range");
 		}
 	}
 
@@ -611,9 +591,7 @@ public class HttpFileDownloader {
 				.header("User-Agent", NetUtils.userAgent())
 				.timeout(NetworkTimings.NETWORK_TIMEOUT)
 				.GET();
-		// RFC 9110 §12.5.3: no Accept-Encoding means any coding is acceptable, and a range of a coded body cannot be
-		// written at its offset, so a ranged request names identity explicitly.
-		request.header("Accept-Encoding", ranged ? "identity" : WireCodec.offeredEncodings());
+		request.header("Accept-Encoding", WireCodec.acceptEncoding(ranged));
 		if (authenticate) request.header("x-api-key", summonKey());
 		if (ranged) {
 			request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));

@@ -42,13 +42,12 @@ class Connection implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(Connection.class);
 
 	private static final byte[] CRLF = {'\r', '\n'};
-	private static final String ACCEPT_ENCODING = "Accept-Encoding: " + WireCodec.offeredEncodings() + "\r\n";
-	// RFC 9110 §10.1.4: a range is of the identity bytes, so it compresses only as a hop-by-hop transfer coding, and
-	// TE is a connection option the sender must name in Connection. Every coded request offers both: an answer coded
-	// in content although TE was offered shows a hop dropped TE. Accept-Encoding also serves servers before 5.0.0
-	// stable, which code a range itself; the object hash still judges every byte either way.
-	private static final String CODINGS_OFFER = "TE: " + WireCodec.offeredEncodings() + "\r\nConnection: TE\r\n"
-			+ ACCEPT_ENCODING;
+	// RFC 9110 §10.1.4: every request offers TE, because a transfer coding is undone by the next hop and so compresses
+	// ranges too. TE is a connection option the sender must name in Connection.
+	private static final String TE_OFFER = "TE: " + WireCodec.offeredEncodings() + "\r\nConnection: TE\r\n";
+	// A whole body may also be coded in content, which is all a static host or a front that drops TE can do.
+	private static final String WHOLE_OFFER = TE_OFFER + "Accept-Encoding: " + WireCodec.acceptEncoding(false) + "\r\n";
+	private static final String RANGE_OFFER = TE_OFFER + "Accept-Encoding: " + WireCodec.acceptEncoding(true) + "\r\n";
 	// Our own server never redirects; the cap exists for foreign static hosts, so only a misconfigured redirect loop touches it.
 	private static final int MAX_REDIRECTS = 3;
 	// Response header lines are tiny; a line past this or a block of this many lines is a hostile or broken peer.
@@ -64,14 +63,21 @@ class Connection implements AutoCloseable {
 			long retryAfterMillis,
 			boolean connectionClose,
 			boolean chunked,
-			WireCodec transferCoding) {}
+			WireCodec transferCoding) {
+		/** The same framing with its body left coded, for a reader that only has to get past it. */
+		ResponseHead undecoded() {
+			return new ResponseHead(
+					status, contentLength, contentRange, null, location, etag, retryAfterMillis, connectionClose,
+					chunked, null);
+		}
+	}
 
 	private final SSLSocket socket;
 	private final Socket transport;
 	private final Executor executor;
 	private final BufferedInputStream in;
 	private final BufferedOutputStream out;
-	private final CodingLedger codings;
+	private final HostTraits host;
 	private final byte[] requestLineSuffix;
 	// The download secret's header, written only while the lane reads BOUND; null when the session carries no secret.
 	private final byte[] authorization;
@@ -95,7 +101,7 @@ class Connection implements AutoCloseable {
 	}
 
 	Connection(SSLSocket socket, Socket transport, Supplier<LaneTrust> laneTrust, String secret, String hostHeader,
-			Executor executor, Runnable onSlotFreed, CodingLedger codings) throws IOException {
+			Executor executor, Runnable onSlotFreed, HostTraits host) throws IOException {
 		if (socket == null || socket.isClosed()) throw new IOException("Server connection is closed");
 		if (transport != null && transport.isClosed()) throw new IOException("Server connection is closed");
 		this.socket = socket;
@@ -104,7 +110,7 @@ class Connection implements AutoCloseable {
 		this.in = new BufferedInputStream(socket.getInputStream(), 64 * 1024);
 		this.out = new BufferedOutputStream(socket.getOutputStream(), 32 * 1024);
 		this.onSlotFreed = onSlotFreed;
-		this.codings = codings;
+		this.host = host;
 		this.laneTrust = laneTrust;
 		this.authorization = secret == null ? null
 				: ("Authorization: Bearer " + secret + "\r\n").getBytes(StandardCharsets.UTF_8);
@@ -164,45 +170,42 @@ class Connection implements AutoCloseable {
 						(request, head) -> deliverObject(request, take, head)));
 	}
 
-	/** One object take: range (negative end means EOF), destination and position, tap, offer, limits, size and debit. */
+	/** One object take: the wanted bytes (negative end means EOF), where they go, limits, size and debit. A slice lands at its own offset. */
 	record ObjectTake(
 			Path destination,
 			IntConsumer chunks,
 			long offset,
 			long endInclusive,
 			OutputStream tap,
-			boolean offerEncoding,
 			long limitBytes,
 			long expectedSize,
-			long debit,
-			long writeAt) {
+			long debit) {
 		static ObjectTake rangedSlice(
 				Path destination,
 				IntConsumer chunks,
 				long offset,
 				long endInclusive,
 				long expectedSize) {
-			return rangedSlice(destination, chunks, offset, endInclusive, expectedSize, offset);
-		}
-
-		static ObjectTake rangedSlice(
-				Path destination,
-				IntConsumer chunks,
-				long offset,
-				long endInclusive,
-				long expectedSize,
-				long writeAt) {
 			return new ObjectTake(
-					destination, chunks, offset, endInclusive, null, true, -1L, expectedSize,
-					debit(offset, endInclusive), writeAt);
+					destination, chunks, offset, endInclusive, null, -1L, expectedSize, debit(offset, endInclusive));
 		}
 
 		static ObjectTake openEnded(OutputStream tap, IntConsumer chunks, long offset, long expectedSize) {
-			return new ObjectTake(null, chunks, offset, -1L, tap, true, -1L, expectedSize, WIRE_CHUNK_BYTES, 0);
+			return new ObjectTake(null, chunks, offset, -1L, tap, -1L, expectedSize, WIRE_CHUNK_BYTES);
 		}
 
 		static ObjectTake wholeObject(Path destination, OutputStream tap, long limitBytes) {
-			return new ObjectTake(destination, null, 0L, -1L, tap, false, limitBytes, -1L, WIRE_CHUNK_BYTES, 0);
+			return new ObjectTake(destination, null, 0L, -1L, tap, limitBytes, -1L, WIRE_CHUNK_BYTES);
+		}
+
+		/** The last wanted byte, or -1 while the object's size is unknown. */
+		long lastByte() {
+			return endInclusive >= 0 || expectedSize < 0 ? endInclusive : expectedSize - 1;
+		}
+
+		/** Only a part of the object needs a Range; a whole one is a plain GET, which every host can answer compressed. */
+		boolean ranged() {
+			return offset > 0 || endInclusive >= 0 && endInclusive != expectedSize - 1;
 		}
 
 		/** A bounded slice charges its exact bytes; an open-ended take one chunk flat. */
@@ -419,7 +422,7 @@ class Connection implements AutoCloseable {
 
 	/**
 	 * A failed head keeps its own verdict, while its pipelined siblings only learn that the lane is lost: a stale-range
-	 * or range-ignored verdict must never delete their unrelated partials.
+	 * or unusable-range verdict must never delete their unrelated partials.
 	 */
 	private void failRequestAndPending(Pending<?> failed, Throwable cause) {
 		failLane(failed, cause, new IOException("Lane lost while sibling request failed", cause));
@@ -481,10 +484,9 @@ class Connection implements AutoCloseable {
 	}
 
 	private static String objectHeaders(ObjectTake take) {
-		String end = take.endInclusive() >= 0 ? "-" + take.endInclusive() : "-";
-		String range = take.endInclusive() >= 0 || take.offset() > 0 ? "Range: bytes=" + take.offset() + end + "\r\n"
-				: "";
-		return range + (take.offerEncoding() ? CODINGS_OFFER : "");
+		if (!take.ranged()) return WHOLE_OFFER;
+		String end = take.endInclusive() >= 0 ? Long.toString(take.endInclusive()) : "";
+		return "Range: bytes=" + take.offset() + "-" + end + "\r\n" + RANGE_OFFER;
 	}
 
 	/** Settles one request with a verdict that leaves the lane aligned: its body is drained and the next head can follow. */
@@ -497,73 +499,38 @@ class Connection implements AutoCloseable {
 		String what = request.originPath;
 		Long declared = head.contentLength();
 		boolean partial = head.status() == 206;
-		long sliceBytes = take.endInclusive() >= 0 ? take.endInclusive() - take.offset() + 1 : -1;
 		if (take.limitBytes() >= 0 && declared != null && declared > take.limitBytes()) {
 			refuse(request, head, pastLimit(take, what));
 			return;
 		}
 		if (head.status() != 200 && !partial) {
-			refuse(request, head, statusFailure(request, head, take.offset() > 0 || sliceBytes >= 0));
+			refuse(request, head, statusFailure(request, head, take.ranged()));
 			return;
 		}
-		// A declared length counts wire bytes, so it judges the object's size only when the body is not coded.
-		boolean identity = (head.contentEncoding() == null || head.contentEncoding().isBlank())
-				&& head.transferCoding() == null;
 		if (partial) {
-			// A 206 must resume exactly at the requested offset; a chunked encoded body has no length by design.
+			// A chunked body has no length by design; any other 206 must declare one.
 			if (declared == null && !head.chunked()) throw new IOException("HTTP 206 without Content-Length");
-			ContentRange range = PartialResume.requireResumeRange(head.status(), head.contentRange(), take.offset());
 			try {
-				range.requireExactBounds(take.endInclusive(), take.expectedSize(), what);
-			} catch (ObjectSizeMismatchException mismatch) {
-				refuse(request, head, mismatch);
+				ContentRange.requirePartial(
+						head.contentRange(), head.contentEncoding(), head.chunked() ? null : declared, take.offset(),
+						take.lastByte(), take.expectedSize(), what);
+			} catch (ObjectSizeMismatchException | RangeUnusableException verdict) {
+				if (verdict instanceof RangeUnusableException) host.rangeWasUnusable();
+				refuse(request, head, verdict);
 				return;
 			}
-		} else if (sliceBytes >= 0) {
-			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
-			// verdict and is drained.
-			if (declared == null) {
-				// No declared length cannot be judged; draining would read the whole object, so the lane is spent.
-				unhealthy = true;
-				throw new RangeIgnoredException(what);
-			}
-			boolean wholeObject = take.offset() == 0 && sliceBytes == take.expectedSize();
-			if (identity ? declared > sliceBytes : !wholeObject) {
-				refuse(request, head, new RangeIgnoredException(what));
-				return;
-			}
-		} else
-			if (identity && head.contentRange() == null && take.expectedSize() >= 0 && declared != null
-					&& declared != take.expectedSize()) {
-						refuse(request, head, new ObjectSizeMismatchException(declared, take.expectedSize(), what));
-						return;
-					}
-		if (!partial && take.offset() > 0 && head.contentRange() != null) {
-			PartialResume.requireResumeRange(head.status(), head.contentRange(), take.offset());
+		} else if (take.ranged()) {
+			// The body is the whole object, so ending the lane is cheaper than reading past it.
+			host.rangeWasUnusable();
+			throw RangeUnusableException.ignored(what);
+		} else if (wrongLength(take, head)) {
+			refuse(request, head, new ObjectSizeMismatchException(declared, take.expectedSize(), what));
+			return;
 		}
-		if (take.offerEncoding()) {
-			observeCoding(head);
-		} else if (partial && !identity) {
-			throw new IOException("HTTP 206 for " + what + " is coded although only identity was accepted");
-		}
-		long bound = -1;
-		if (take.limitBytes() < 0) {
-			if (sliceBytes >= 0) {
-				bound = sliceBytes;
-			} else if (take.expectedSize() >= 0) {
-				bound = partial || head.contentRange() != null ? take.expectedSize() - take.offset()
-						: take.expectedSize();
-			}
-		}
-		if (identity && declared != null && (declared < sliceBytes || bound >= 0 && declared > bound)) {
-			throw new IOException(
-					"Declared Content-Length " + declared
-							+ (declared < sliceBytes ? " is shorter than the " + sliceBytes + " byte slice for "
-									: " runs past the " + bound + " byte object answer for ")
-							+ what);
-		}
+		observeCoding(head);
+		long bound = take.limitBytes() < 0 && take.lastByte() >= 0 ? take.lastByte() - take.offset() + 1 : -1;
 		if (consumeBody(
-				head, request.destination, take.writeAt(), request.chunks, null, take.tap(), false, take.limitBytes(),
+				head, request.destination, take.offset(), request.chunks, null, take.tap(), false, take.limitBytes(),
 				bound, "object answer")) {
 			request.future.completeExceptionally(pastLimit(take, what));
 		} else {
@@ -571,19 +538,26 @@ class Connection implements AutoCloseable {
 		}
 	}
 
+	/** A declared length counts wire bytes, so it judges the object's size only when the body is not coded. */
+	private static boolean wrongLength(ObjectTake take, ResponseHead head) {
+		boolean identity = WireCodec.isIdentity(head.contentEncoding()) && head.transferCoding() == null;
+		return identity && take.expectedSize() >= 0 && head.contentLength() != null
+				&& head.contentLength() != take.expectedSize();
+	}
+
 	private static IOException pastLimit(ObjectTake take, String what) {
 		return new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + what);
 	}
 
-	/** One answer to a request that offered TE and Accept-Encoding; an empty body is never coded and proves nothing. */
+	/** One usable answer; an empty body is never coded and proves nothing. */
 	private void observeCoding(ResponseHead head) throws IOException {
 		if (head.contentLength() != null && head.contentLength() == 0) return;
-		codings.answer(head.transferCoding() != null, WireCodec.responseCoding(head.contentEncoding()) != null);
+		host.answered(head.transferCoding() != null, WireCodec.responseCoding(head.contentEncoding()) != null);
 	}
 
 	private static String documentHeaders(DocumentConditional conditional) {
 		String ifNoneMatch = conditional == null ? null : conditional.ifNoneMatchValue();
-		return ifNoneMatch == null ? CODINGS_OFFER : "If-None-Match: " + ifNoneMatch + "\r\n" + CODINGS_OFFER;
+		return ifNoneMatch == null ? WHOLE_OFFER : "If-None-Match: " + ifNoneMatch + "\r\n" + WHOLE_OFFER;
 	}
 
 	private void deliverDocument(
@@ -826,8 +800,9 @@ class Connection implements AutoCloseable {
 		return LocalFileWriter.openAt(destination, writeOffset);
 	}
 
+	/** Reads past the framed body without decoding it: a range of coded bytes is no decodable stream. */
 	private void discardBody(ResponseHead head) throws IOException {
-		consumeBody(head, null, 0, null, null, null, false, -1L, -1L, null);
+		consumeBody(head.undecoded(), null, 0, null, null, null, false, -1L, -1L, null);
 	}
 
 	private static int readOne(InputStream source) throws IOException {

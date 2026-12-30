@@ -476,8 +476,7 @@ class WireAndTilingPropertyTest {
 			out.write(body);
 		}
 		return new TlsPeer.Response(
-				"206 Partial Content", buffer.toByteArray(), false, false, 0L, contentRange(0, body.length),
-				"Content-Encoding: " + codec.wireName());
+				"200 OK", buffer.toByteArray(), false, false, 0L, "Content-Encoding: " + codec.wireName());
 	}
 
 	private static String contentRange(long start, int length) {

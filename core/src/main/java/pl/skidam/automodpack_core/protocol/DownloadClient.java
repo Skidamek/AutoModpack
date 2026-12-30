@@ -15,7 +15,6 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -66,9 +65,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 	final AtomicInteger lanesHighWater = new AtomicInteger();
 	final AtomicLong nextLane = new AtomicLong();
 	private final AtomicLong minRoundTripNanos = new AtomicLong(Long.MAX_VALUE);
-	private final AtomicBoolean rangeIgnoredHost = new AtomicBoolean();
-	private final AtomicBoolean wholeTakesLogged = new AtomicBoolean();
-	private final CodingLedger codings;
+	private final HostTraits host;
 	private final LanePool lanes;
 	private final CustomizableTrustManager.SessionTrust sessionTrust;
 	private final AtomicReference<HeadSignatureFetch> initialHeadSignature = new AtomicReference<>();
@@ -81,7 +78,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 		LaneConnector connector = new LaneConnector(
 				connectionInfo, trustPrompt, route, trustStore, openDeadline.deadline(), openDeadline::enterPrompt);
 		this.sessionTrust = connector.sessionTrust();
-		this.codings = connector.codings();
+		this.host = connector.host();
 		this.lanes = new LanePool(
 				this, connector, secret,
 				AddressHelpers.formatAddress(AddressHelpers.format(route.handshakeHost(), route.handshakePort())));
@@ -363,7 +360,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 		}
 	}
 
-	/** The waiting-track fetch: one identity whole-object take with no negotiation and no resume, aborted past maxBytes. */
+	/** The waiting-track fetch: one whole-object take with no resume, aborted past maxBytes. */
 	@Override
 	public CompletableFuture<Path> downloadSmallObject(
 			byte[] sha1Hex,
@@ -394,6 +391,9 @@ public class DownloadClient implements PackTransport, HostTiles {
 			long start,
 			long endExclusive,
 			IntConsumer progress) {
+		if (host.rangesUnusable()) {
+			return CompletableFuture.failedFuture(new IOException(endpointHost + " serves no usable ranges"));
+		}
 		// One wire chunk per take, like the object transfer's tiles, so a long range spreads over the lanes' windows.
 		List<CompletableFuture<Path>> takes = new ArrayList<>();
 		for (long from = start; from < endExclusive; from += WIRE_CHUNK_BYTES) {
@@ -402,7 +402,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 			takes.add(
 					lanes.withSlot(
 							0, to - from, connection -> connection.sendDownloadFile(
-									sha1Hex, ObjectTake.rangedSlice(file, progress, first, to - 1, fileSize, first))));
+									sha1Hex, ObjectTake.rangedSlice(file, progress, first, to - 1, fileSize))));
 		}
 		long started = System.nanoTime();
 		return CompletableFuture.allOf(takes.toArray(CompletableFuture[]::new)).thenApply(done -> {
@@ -466,32 +466,9 @@ public class DownloadClient implements PackTransport, HostTiles {
 				+ ByteFormat.formatSize(bytesDownloaded.get()) + " over " + lanes + (lanes == 1 ? " lane" : " lanes");
 	}
 
-	boolean rangeIgnoredHost() {
-		return rangeIgnoredHost.get();
-	}
-
-	/**
-	 * Whether a fresh large object should come in one coded whole take: this host codes whole answers and sends ranges
-	 * plain. Receipt (netem, HAProxy in front, 170 MiB of real jars, 2026-12-18): whole took 11 to 17% less time than
-	 * plain tiles at 20 to 250 ms and 2 to 1000 Mbit, and tied at 250 ms and 100 Mbit.
-	 */
-	boolean wholeTakesPay() {
-		boolean pay = codings.wholeTakesPay();
-		if (pay && wholeTakesLogged.compareAndSet(false, true)) {
-			LOGGER.info(
-					"Host {} compresses whole answers but not ranges, as behind a proxy; large objects now download whole",
-					endpointHost);
-		}
-		return pay;
-	}
-
-	/** One loud line per client, naming the host every lane of it terminates on. */
-	void markRangeIgnoredHost() {
-		if (rangeIgnoredHost.compareAndSet(false, true)) {
-			LOGGER.warn(
-					"Host {} ignores HTTP Range requests; every object on this client now downloads in one open-ended take",
-					endpointHost);
-		}
+	/** What this host's answers have shown so far. */
+	HostTraits host() {
+		return host;
 	}
 
 	@Override

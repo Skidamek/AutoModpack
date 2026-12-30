@@ -62,18 +62,31 @@ public enum WireCodec {
 	}
 
 	/**
+	 * The Accept-Encoding value of a request. A range is cut from the coded representation (RFC 9110 §14.1.2) and cannot
+	 * be written at its offset, so a ranged request accepts only identity; leaving the header out would accept any coding.
+	 */
+	public static String acceptEncoding(boolean ranged) {
+		return ranged ? "identity" : offeredEncodings();
+	}
+
+	/**
 	 * The single coding a response's {@code Content-Encoding} names; null means identity. An unknown coding or a
 	 * chain is rejected instead of silently decoding only its first member.
 	 */
 	public static WireCodec responseCoding(String contentEncoding) throws IOException {
-		if (contentEncoding == null || contentEncoding.isBlank()) return null;
+		if (isIdentity(contentEncoding)) return null;
 		String value = contentEncoding.trim();
 		if (value.indexOf(',') >= 0) throw new IOException("Unsupported Content-Encoding chain: " + value);
 		String name = value.toLowerCase(Locale.ROOT);
-		if ("identity".equals(name)) return null;
 		WireCodec codec = named(name);
 		if (codec == null) throw new IOException("Unsupported Content-Encoding: " + value);
 		return codec;
+	}
+
+	/** Whether a {@code Content-Encoding} value (null when absent) leaves the body uncoded. */
+	public static boolean isIdentity(String contentEncoding) {
+		return contentEncoding == null || contentEncoding.isBlank()
+				|| "identity".equalsIgnoreCase(contentEncoding.trim());
 	}
 
 	/** The codec with this lower-case wire name, or null. */

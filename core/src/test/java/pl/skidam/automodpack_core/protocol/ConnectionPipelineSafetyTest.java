@@ -135,7 +135,7 @@ class ConnectionPipelineSafetyTest {
 									Connection.ObjectTake
 											.rangedSlice(directory.resolve("part"), null, 0, 99, object.length))
 							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-			assertInstanceOf(RangeIgnoredException.class, ignored.getCause());
+			assertInstanceOf(RangeUnusableException.class, ignored.getCause());
 		}
 	}
 

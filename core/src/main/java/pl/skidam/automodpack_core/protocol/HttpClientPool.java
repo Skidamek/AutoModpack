@@ -236,7 +236,7 @@ public final class HttpClientPool {
 			long headNanos = Math.min(NetworkTimings.NETWORK_TIMEOUT.toNanos(), attemptNanos);
 			HttpRequest.Builder request = HttpRequest.newBuilder(uri)
 					.header("User-Agent", NetUtils.userAgent())
-					.header("Accept-Encoding", WireCodec.offeredEncodings())
+					.header("Accept-Encoding", WireCodec.acceptEncoding(false))
 					.timeout(Duration.ofNanos(headNanos));
 			headers.forEach(request::setHeader);
 			if (requestBody != null) request.POST(HttpRequest.BodyPublishers.ofByteArray(requestBody));

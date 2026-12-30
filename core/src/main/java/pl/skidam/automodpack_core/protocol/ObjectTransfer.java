@@ -56,7 +56,9 @@ final class ObjectTransfer {
 	private final AtomicLong progressed = new AtomicLong();
 	private int pendingItems;
 	private Throwable error;
-	private final boolean openEnded;
+	private final long stored;
+	/** Written under the lock; a transfer turns whole at most once. */
+	private volatile boolean whole;
 	private final int submittedEpoch;
 
 	ObjectTransfer(byte[] sha1Hex, Path directory, long fileSize, IntConsumer progress, LanePool lanes,
@@ -69,9 +71,8 @@ final class ObjectTransfer {
 		this.client = client;
 		this.submittedEpoch = lanes.epoch();
 		this.remaining = new ArrayDeque<>(PartialResume.remaining(directory, fileSize));
-		// A whole take restarts from zero, so only an object with nothing stored yet trades its tiles for one.
-		boolean fresh = PartialResume.presentBytes(directory, fileSize) == 0;
-		this.openEnded = client.rangeIgnoredHost() || (fresh && fileSize > WIRE_CHUNK_BYTES && client.wholeTakesPay());
+		this.stored = PartialResume.presentBytes(directory, fileSize);
+		this.whole = client.host().takesWhole(fileSize, stored);
 	}
 
 	CompletableFuture<Path> start() {
@@ -82,8 +83,8 @@ final class ObjectTransfer {
 		synchronized (lock) {
 			pendingItems = 1;
 		}
-		if (openEnded) {
-			submitOpenEnded(1, new AtomicLong(), 0);
+		if (whole) {
+			submitWhole(1, new AtomicLong());
 			return future;
 		}
 		long[] head = remaining.pollFirst();
@@ -140,10 +141,8 @@ final class ObjectTransfer {
 			result = lanes.withSlot(take.lane(), debit, connection -> {
 				lane.set(connection);
 				return connection.sendDownloadFile(
-						sha1Hex,
-						ObjectTake.rangedSlice(
-								PartialResume.dataFile(directory), chunkCallback, take.start(), take.end(), fileSize,
-								take.start()));
+						sha1Hex, ObjectTake.rangedSlice(
+								PartialResume.dataFile(directory), chunkCallback, take.start(), take.end(), fileSize));
 			}, submittedEpoch);
 		} catch (Throwable submitFailure) {
 			onTakeSettled(take, takeBytes, submitFailure);
@@ -154,9 +153,9 @@ final class ObjectTransfer {
 
 	/** Keeps the bytes a failed take already landed, so the next attempt resumes inside its tile instead of re-fetching it. */
 	private void noteTakeProgress(Take take, AtomicLong takeBytes, Throwable takeError) {
-		// An open-ended take replays from zero, a range-ignored host cannot be resumed at all, and a stale range is about to
+		// An open-ended take replays from zero, a host without usable ranges cannot be resumed at all, and a stale range is about to
 		// be dropped: only a bounded take of a live partial leaves bytes worth resuming behind.
-		if (take.end() < 0 || takeError instanceof RangeIgnoredException) return;
+		if (take.end() < 0 || takeError instanceof RangeUnusableException) return;
 		if (takeError instanceof HttpStatusException status
 				&& status.verdict() == HttpStatusException.Verdict.STALE_RANGE) {
 			return;
@@ -184,7 +183,7 @@ final class ObjectTransfer {
 
 	static boolean permanent(Throwable takeError) {
 		if (takeError instanceof HttpStatusException status) return status.verdict().finalForSource();
-		return takeError instanceof LocalStorageException || takeError instanceof RangeIgnoredException
+		return takeError instanceof LocalStorageException || takeError instanceof RangeUnusableException
 				|| takeError instanceof CertificateRejectedException
 				|| takeError instanceof ObjectSizeMismatchException;
 	}
@@ -213,7 +212,13 @@ final class ObjectTransfer {
 				takeError = new LocalStorageException("Failed to promote downloaded object slice", e);
 			}
 		}
-		if (takeError instanceof RangeIgnoredException) client.markRangeIgnoredHost();
+		// What tiles of this host fail with is no longer about the take: the transfer turns whole once they all settled.
+		if (takeError != null && !whole && client.host().rangesUnusable()
+				&& (takeError instanceof RangeUnusableException || !permanent(takeError))) {
+			client.bytesDownloaded.addAndGet(takeBytes.get());
+			settleTile(new TurnWhole(takeError));
+			return;
+		}
 		// Pack-hygiene verdicts and the player's no are final; a lost lane or timeout is worth another attempt.
 		boolean retried = takeError != null && !permanent(takeError) && take.attempt() < MAX_TAKE_ATTEMPTS
 				&& submittedEpoch == lanes.epoch();
@@ -235,7 +240,13 @@ final class ObjectTransfer {
 			return;
 		}
 		client.bytesDownloaded.addAndGet(takeBytes.get());
+		settleTile(takeError);
+	}
+
+	/** Every tile that reached its end settles here once; the last one finishes the transfer or starts it whole. */
+	private void settleTile(Throwable takeError) {
 		boolean done;
+		boolean turn;
 		Throwable failure;
 		synchronized (lock) {
 			if (takeError == null && ++cleanSettles >= Math.max(MIN_OUTSTANDING_TAKES, outstandingCap)) {
@@ -245,11 +256,23 @@ final class ObjectTransfer {
 				}
 			}
 			if (takeError != null && error == null) error = takeError;
-			done = --pendingItems == 0 && (error != null || remaining.isEmpty() || openEnded);
-			failure = error;
+			done = --pendingItems == 0 && (error != null || remaining.isEmpty() || whole);
+			turn = done && error instanceof TurnWhole && submittedEpoch == lanes.epoch();
+			if (turn) {
+				whole = true;
+				error = null;
+				remaining.clear();
+				pendingItems = 1;
+			}
+			failure = error instanceof TurnWhole abandoned ? abandoned.getCause() : error;
 		}
-		if (done) finish(failure);
-		else pump();
+		if (turn) {
+			submitWhole(1, new AtomicLong());
+		} else if (done) {
+			finish(failure);
+		} else {
+			pump();
+		}
 	}
 
 	/** The next attempt of a failed take, resumed behind the bytes its tile already holds. */
@@ -259,9 +282,7 @@ final class ObjectTransfer {
 			return;
 		}
 		if (take.end() < 0) {
-			// The body replays from zero, so the wire bytes already counted gate the replay's progress; the shared
-			// counter still receipts every byte the retry puts on the wire.
-			submitOpenEnded(take.attempt() + 1, takeBytes, takeBytes.get() + progressed.get());
+			submitWhole(take.attempt() + 1, takeBytes);
 			return;
 		}
 		Take next;
@@ -284,9 +305,13 @@ final class ObjectTransfer {
 		submitTake(next, takeBytes);
 	}
 
-	private void submitOpenEnded(int attempt, AtomicLong takeBytes, long progressBase) {
+	/**
+	 * One plain GET of the whole object. The body starts at zero whatever is stored, so the bytes stored and counted
+	 * before gate its progress; the shared counter still receipts every byte an attempt puts on the wire.
+	 */
+	private void submitWhole(int attempt, AtomicLong takeBytes) {
 		client.takesSubmitted.incrementAndGet();
-		Take take = new Take(0, -1, 0, attempt, progressBase);
+		Take take = new Take(0, -1, 0, attempt, stored + takeBytes.get() + progressed.get());
 		OutputStream writer;
 		try {
 			writer = PartialResume.writer(directory, fileSize, 0);
@@ -341,6 +366,13 @@ final class ObjectTransfer {
 
 	private String objectName() {
 		return directory.getFileName().toString();
+	}
+
+	/** Ends the tiles of a host whose ranges are unusable, so the last one starts the object whole. */
+	private static final class TurnWhole extends Exception {
+		private TurnWhole(Throwable cause) {
+			super(cause);
+		}
 	}
 
 	private record Take(long start, long end, int lane, int attempt, long progressBase) {}

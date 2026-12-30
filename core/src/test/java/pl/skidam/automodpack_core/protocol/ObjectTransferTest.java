@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -119,6 +120,46 @@ class ObjectTransferTest {
 				assertNull(takes.get(0).range(), takes::toString);
 			}
 		}
+	}
+
+	@Test
+	void aHostCuttingRangesFromGzipBytesServesWholeObjectsCodedAndTilesPlain(@TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer()) {
+			peer.gzipStaticHost = true;
+			byte[] small = compressible(76_333);
+			byte[] large = compressible(NetUtils.WIRE_CHUNK_BYTES * 2 + 1234);
+			try (DownloadClient client = peer.client("test-secret")) {
+				assertDownloads(peer, client, directory.resolve("small"), small);
+				assertDownloads(peer, client, directory.resolve("large"), large);
+				Path resumed = directory.resolve("resumed");
+				Files.createDirectories(resumed);
+				byte[] other = compressible(90_000);
+				Files.write(PartialResume.dataFile(resumed), Arrays.copyOf(other, 50_000));
+				assertDownloads(peer, client, resumed, other);
+				assertTrue(client.windowSummary().contains("(0 retried)"), client.windowSummary());
+			}
+			assertTrue(
+					peer.requestLog.stream()
+							.allMatch(
+									request -> (request.range() == null) == !"identity"
+											.equals(request.acceptEncoding())),
+					"a range accepts only identity, a whole object any coding: " + peer.requestLog);
+		}
+	}
+
+	private static byte[] compressible(int length) {
+		byte[] bytes = new byte[length];
+		for (int i = 0; i < length; i++) bytes[i] = (byte) (i % 61);
+		return bytes;
+	}
+
+	private static void assertDownloads(TlsPeer peer, DownloadClient client, Path destination, byte[] object)
+			throws Exception {
+		String sha1 = HashUtils.sha1(object);
+		peer.store().put(sha1, object);
+		client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
+				.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+		assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
 	}
 
 	@Test
@@ -254,21 +295,24 @@ class ObjectTransferTest {
 		}
 	}
 
-	private record RangeCase(String name, Consumer<TlsPeer> arm, boolean unconsumed) {}
+	private record RangeCase(String name, Consumer<TlsPeer> arm) {}
 
 	static Stream<RangeCase> rangeIgnoringHosts() {
 		return Stream.of(
-				new RangeCase("range ignored", peer -> peer.ignoreRanges = true, false),
-				new RangeCase("close framed", peer -> peer.closeFramedObjects = true, false),
+				new RangeCase("range ignored", peer -> peer.ignoreRanges = true),
+				new RangeCase("close framed", peer -> peer.closeFramedObjects = true),
 				new RangeCase("chunked", peer -> {
 					peer.ignoreRanges = true;
 					peer.chunkedObjects = true;
-				}, true));
+				}), new RangeCase("coded despite identity", peer -> {
+					peer.gzipStaticHost = true;
+					peer.gzipDespiteIdentity = true;
+				}));
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("rangeIgnoringHosts")
-	void aRangeIgnoringHostFailsFastThenDownloadsInOneOpenEndedTake(RangeCase range, @TempDir Path directory)
+	void aRangeIgnoringHostServesTheObjectWholeInTheSameTransfer(RangeCase range, @TempDir Path directory)
 			throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 1234];
@@ -278,23 +322,29 @@ class ObjectTransferTest {
 			range.arm().accept(peer);
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("object");
-				var thrown = assertThrows(
+				// One tile is already here, so only the rest is progress although the body replays from byte zero.
+				Files.createDirectories(destination);
+				Files.write(PartialResume.dataFile(destination), Arrays.copyOf(object, NetUtils.WIRE_CHUNK_BYTES));
+				PartialResume.commit(destination, 0, object.length);
+				AtomicLong progress = new AtomicLong();
+				client.downloadObject(
+						sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, progress::addAndGet)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
+				assertEquals(object.length - NetUtils.WIRE_CHUNK_BYTES, progress.get());
+				assertTrue(client.host().rangesUnusable());
+
+				int before = peer.requestLog.size();
+				assertDownloads(peer, client, directory.resolve("next"), compressible(object.length));
+				assertEquals(before + 1, peer.requestLog.size(), "the next object is asked for whole at once");
+				assertThrows(
 						ExecutionException.class,
 						() -> client
-								.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
+								.downloadRange(
+										sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("rebuild"),
+										object.length, 0, 10, null)
 								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertInstanceOf(RangeIgnoredException.class, TlsPeer.rootCause(thrown));
-				assertTrue(client.rangeIgnoredHost(), "the capability flag is set for the whole client");
-				if (range.unconsumed()) {
-					assertTrue(
-							PartialResume.remaining(destination, object.length).stream().anyMatch(item -> item[0] == 0),
-							"the body was never consumed into a finished slice");
-				}
-				assertEquals(
-						destination,
-						client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
-								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
+				assertEquals(before + 1, peer.requestLog.size(), "a rebuild asks this host for no range");
 			}
 			assertTrue(peer.ranges.isEmpty(), "every take was answered by the barebones head rules, never a 206");
 		}
@@ -314,7 +364,7 @@ class ObjectTransferTest {
 						client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
 								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
-				assertFalse(client.rangeIgnoredHost(), "an honest-length 200 is not a range-ignoring verdict");
+				assertFalse(client.host().rangesUnusable(), "an honest-length 200 is not a range-ignoring verdict");
 			}
 			assertEquals(1, peer.requests.size(), "the whole file rode one take, no tiling");
 			assertTrue(peer.ranges.isEmpty(), "the server never answered a range");
@@ -324,19 +374,14 @@ class ObjectTransferTest {
 	@Test
 	void anOpenEndedTakeOnADroppingHostFailsAfterTheTakeBudget(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
-			byte[] object = new byte[256 * 1024];
+			byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES + 1];
 			new SecureRandom().nextBytes(object);
 			String sha1 = HashUtils.sha1(object);
 			peer.store().put(sha1, object);
 			peer.closeFramedObjects = true;
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("object");
-				var thrown = assertThrows(
-						ExecutionException.class,
-						() -> client
-								.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
-								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertInstanceOf(RangeIgnoredException.class, TlsPeer.rootCause(thrown));
+				client.host().rangeWasUnusable();
 				for (int i = 0; i < 20; i++) peer.dropNextObjectRequest();
 				assertThrows(
 						ExecutionException.class,
@@ -404,18 +449,14 @@ class ObjectTransferTest {
 			peer.ignoreRanges = true;
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("object");
-				var first = assertThrows(
-						ExecutionException.class,
-						() -> client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, 100, null)
-								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertInstanceOf(RangeIgnoredException.class, TlsPeer.rootCause(first));
-				var second = assertThrows(
+				var thrown = assertThrows(
 						ExecutionException.class,
 						() -> client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, 100, null)
 								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertInstanceOf(
-						ObjectSizeMismatchException.class, TlsPeer.rootCause(second),
-						String.valueOf(TlsPeer.rootCause(second)));
+						ObjectSizeMismatchException.class, TlsPeer.rootCause(thrown),
+						String.valueOf(TlsPeer.rootCause(thrown)));
+				assertFalse(client.host().rangesUnusable(), "a wrong object says nothing about the host's ranges");
 			}
 			assertTrue(
 					PartialResume.remaining(directory.resolve("object"), 100).stream().anyMatch(item -> item[0] == 0),
@@ -439,7 +480,7 @@ class ObjectTransferTest {
 				assertTrue(
 						TlsPeer.rootCause(thrown)
 								.getMessage()
-								.contains(chunked ? "ran past the 10 byte" : "runs past the 10 byte"),
+								.contains(chunked ? "ran past the 10 byte" : "for a 10-byte range"),
 						String.valueOf(TlsPeer.rootCause(thrown)));
 				if (!chunked) {
 					assertFalse(Files.exists(destination), "a declared overrun is refused before a byte lands");

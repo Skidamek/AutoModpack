@@ -187,6 +187,10 @@ final class TlsPeer implements AutoCloseable {
 	volatile boolean honorTe;
 	/** A whole object asked with Accept-Encoding: zstd answers content-coded, the way the real server does. */
 	volatile boolean codedWholeObjects;
+	/** The GitHub Pages class of static host: an accepted gzip coding applies first, and a Range is cut from its bytes. */
+	volatile boolean gzipStaticHost;
+	/** With {@link #gzipStaticHost}: ranges stay coded even for a request that accepts only identity. */
+	volatile boolean gzipDespiteIdentity;
 	volatile boolean delayFinalChunk;
 	volatile boolean foreignEtags;
 	volatile boolean answerEmpty;
@@ -558,6 +562,17 @@ final class TlsPeer implements AutoCloseable {
 			return Response.ok(content);
 		}
 		if (request.object() && closeFramedObjects) return Response.closeFramed(content);
+		if (gzipStaticHost && request.object() && (gzipDespiteIdentity || request.acceptEncoding() == null
+				|| request.acceptEncoding().contains("gzip"))) {
+			byte[] coded = gzipCompress(content);
+			long[] cut = parseRange(request.range, coded.length);
+			if (cut == null) return Response.ok(coded, "Content-Encoding: gzip");
+			return Response
+					.ok(
+							Arrays.copyOfRange(coded, (int) cut[0], (int) cut[1] + 1), "Content-Encoding: gzip",
+							"Content-Range: bytes " + cut[0] + "-" + cut[1] + "/" + coded.length)
+					.withStatus("206 Partial Content");
+		}
 		long[] range = parseRange(request.range, content.length);
 		if (range != null && range[0] >= content.length) {
 			return Response.status("416 Range Not Satisfiable", "Content-Range: bytes */" + content.length);
@@ -793,7 +808,7 @@ final class TlsPeer implements AutoCloseable {
 		tls.startHandshake();
 		tls.setSoTimeout(0);
 		return new Connection(
-				tls, plain, () -> LaneTrust.BOUND, secret, hostHeader, executor, onSlotFreed, new CodingLedger());
+				tls, plain, () -> LaneTrust.BOUND, secret, hostHeader, executor, onSlotFreed, new HostTraits("peer"));
 	}
 
 	private static SSLContext trustAllContext() throws Exception {

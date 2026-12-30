@@ -32,16 +32,36 @@ public record ContentRange(long first, long last, long complete) {
 	}
 
 	/**
-	 * RFC 9110 §14.4: validates that the parsed range belongs to an object of {@code expectedSize} (when known) and ends
-	 * at {@code expectedEndInclusive} (when bounded).
+	 * Judges a 206 by its headers, the one rule for both download engines: identity bytes from exactly {@code offset} to
+	 * {@code endInclusive} of an object of {@code size} bytes. A negative end or size is unknown and not judged, and so
+	 * is a {@code *} total, which RFC 9110 §14.4 allows. {@code declaredLength} is null when no Content-Length counts the
+	 * range's own bytes. The coding is judged first, because it changes what every number in the header counts.
 	 */
-	public void requireExactBounds(long expectedEndInclusive, long expectedSize, String label) throws IOException {
-		if (expectedSize >= 0 && complete != expectedSize) {
-			throw new ObjectSizeMismatchException(complete, expectedSize, label);
+	public static void requirePartial(
+			String contentRange,
+			String contentEncoding,
+			Long declaredLength,
+			long offset,
+			long endInclusive,
+			long size,
+			String label) throws IOException {
+		if (!WireCodec.isIdentity(contentEncoding)) {
+			throw RangeUnusableException.coded(label, contentEncoding.trim());
 		}
-		if (expectedEndInclusive >= 0 && last != expectedEndInclusive) {
+		if (contentRange == null) throw HttpStatusException.staleResume(206);
+		ContentRange range = parse(contentRange);
+		if (range.first != offset) throw HttpStatusException.staleResume(206);
+		if (size >= 0 && range.complete >= 0 && range.complete != size) {
+			throw new ObjectSizeMismatchException(range.complete, size, label);
+		}
+		if (endInclusive >= 0 && range.last != endInclusive) {
 			throw new IOException(
-					"HTTP 206 for " + label + " ends at byte " + last + ", not the requested " + expectedEndInclusive);
+					"HTTP 206 for " + label + " ends at byte " + range.last + ", not the requested " + endInclusive);
+		}
+		long length = range.last - range.first + 1;
+		if (declaredLength != null && declaredLength != length) {
+			throw new IOException(
+					"HTTP 206 for " + label + " declares " + declaredLength + " bytes for a " + length + "-byte range");
 		}
 	}
 }

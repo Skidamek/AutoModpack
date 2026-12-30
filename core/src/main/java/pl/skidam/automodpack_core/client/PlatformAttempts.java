@@ -18,7 +18,7 @@ import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PartialResume;
-import pl.skidam.automodpack_core.protocol.RangeIgnoredException;
+import pl.skidam.automodpack_core.protocol.RangeUnusableException;
 
 /** A run's pulls from Modrinth and CurseForge: one blocking attempt at a time per worker, and what each failure costs its source. */
 final class PlatformAttempts {
@@ -137,7 +137,7 @@ final class PlatformAttempts {
 
 	/**
 	 * Pulls remaining 4 MiB tiles of a large non-delta platform object concurrently under {@code rangeState}, preserving
-	 * the single counted plain GET and falling back cleanly to the sequential loop if the source ignores Range.
+	 * the single counted plain GET and falling back cleanly to the sequential loop if the source serves no usable ranges.
 	 */
 	private void stripeLargePlatform(
 			QueuedDownload task,
@@ -157,8 +157,8 @@ final class PlatformAttempts {
 							.commit(partial, PartialResume.sliceStart(start), task.fileSize));
 			// Multi-tile writes are out of order, so ObjectBatch hashes the assembled file from disk.
 			task.verifiedSha1 = null;
-		} catch (RangeIgnoredException ignored) {
-			LOGGER.debug("Platform source ignored Range for striped {}; downloading sequentially", task.name);
+		} catch (RangeUnusableException ignored) {
+			LOGGER.debug("Platform source serves no usable ranges for striped {}; downloading sequentially", task.name);
 		}
 	}
 

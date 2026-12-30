@@ -88,17 +88,6 @@ public final class PartialResume {
 		return ACTIVE_SLICES.containsKey(directory.toAbsolutePath().normalize());
 	}
 
-	/**
-	 * The Content-Range of a 2xx answer, whose start must equal the requested offset; a missing header or a start past it
-	 * means the stored partial is stale and the retry starts from zero, while an unparseable header is a broken peer.
-	 */
-	public static ContentRange requireResumeRange(int status, String contentRange, long offset) throws IOException {
-		if (contentRange == null) throw HttpStatusException.staleResume(status);
-		ContentRange range = ContentRange.parse(contentRange);
-		if (range.first() != offset) throw HttpStatusException.staleResume(status);
-		return range;
-	}
-
 	public static Path directory(Path stagingRoot, String sha1) {
 		return stagingRoot.resolve(HashUtils.normalizeSha1(sha1));
 	}

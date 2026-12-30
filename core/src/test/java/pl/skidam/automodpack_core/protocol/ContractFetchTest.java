@@ -332,7 +332,6 @@ class ContractFetchTest {
 						sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("oversize"), 64L, null);
 				assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertTrue(TlsPeer.rootCause(future).getMessage().contains("byte limit"));
-				assertFalse(peer.sawAcceptEncoding.get(), "the small-object fetch asks for identity, no negotiation");
 				// The frame drain kept the lane aligned behind the abandoned body.
 				Path headDestination = directory.resolve("head");
 				TlsPeer.downloadDocument(client, "head", headDestination);

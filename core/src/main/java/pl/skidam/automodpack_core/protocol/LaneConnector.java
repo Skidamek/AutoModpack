@@ -65,15 +65,15 @@ final class LaneConnector {
 	private final AtomicReference<Deadline> initialOpenDeadline;
 	private final PromptGate promptGate;
 
-	private final CodingLedger codings = new CodingLedger();
+	private final HostTraits host;
 
 	CustomizableTrustManager.SessionTrust sessionTrust() {
 		return sessionTrust;
 	}
 
-	/** The compression every lane of this host has observed. */
-	CodingLedger codings() {
-		return codings;
+	/** What every lane of this host has observed. */
+	HostTraits host() {
+		return host;
 	}
 
 	/** {@code trustStore} is the CA set; null is the JDK's, and only tests pass their own. */
@@ -82,6 +82,7 @@ final class LaneConnector {
 			Deadline initialOpenDeadline, PromptGate promptGate) {
 		this.connectionInfo = connectionInfo;
 		this.route = route;
+		this.host = new HostTraits(route.handshakeHost());
 		this.trustPrompt = trustPrompt;
 		this.initialOpenDeadline = new AtomicReference<>(initialOpenDeadline);
 		this.promptGate = promptGate;
@@ -174,7 +175,7 @@ final class LaneConnector {
 						candidate.socket().setSoTimeout(NetworkTimings.TRANSFER_IDLE_TIMEOUT_MILLIS);
 						connection = new Connection(
 								candidate.socket(), candidate.transport(), () -> sessionTrust.trustOf(leafFingerprint),
-								secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed, codings);
+								secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed, host);
 						if (validated.verdict() != CandidateTrustValidation.Verdict.PLAYER) {
 							return CompletableFuture.completedFuture(connection);
 						}
