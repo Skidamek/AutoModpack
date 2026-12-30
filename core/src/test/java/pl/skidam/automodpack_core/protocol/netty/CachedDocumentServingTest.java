@@ -155,7 +155,7 @@ class CachedDocumentServingTest extends HttpContractFixtures {
 		assertTrue(identityHead.startsWith("HTTP/1.1 200 OK\r\n"), identityHead);
 		assertTrue(identityHead.contains("Content-Length: " + raw.length + "\r\n"), identityHead);
 		assertFalse(identityHead.contains("Content-Encoding"), identityHead);
-		assertFalse(identityHead.contains("Vary:"), identityHead);
+		assertTrue(identityHead.contains("Vary: Accept-Encoding\r\n"), identityHead);
 		assertArrayEquals(raw, bodyOf(identity));
 
 		byte[] zstd = exchangeBytes(channel, request(target, "Accept-Encoding: zstd"));
@@ -176,7 +176,7 @@ class CachedDocumentServingTest extends HttpContractFixtures {
 		String notModified = exchange(channel, request(target, "If-None-Match: \"" + etag + "\""));
 		assertTrue(notModified.startsWith("HTTP/1.1 304 Not Modified\r\n"), notModified);
 		assertTrue(notModified.contains("ETag: \"" + etag + "\"\r\n"), notModified);
-		assertTrue(notModified.contains("Content-Length: " + raw.length + "\r\n"), notModified);
+		assertFalse(notModified.contains("Content-Length"), notModified);
 		assertEquals("", bodyOf(notModified));
 
 		byte[] ranged = exchangeBytes(channel, request(target, "Range: bytes=2-9"));
@@ -205,8 +205,8 @@ class CachedDocumentServingTest extends HttpContractFixtures {
 
 		String rangedHead = exchange(
 				channel, "HEAD " + target + " HTTP/1.1\r\nHost: contract.test\r\nRange: bytes=2-9\r\n\r\n");
-		assertTrue(rangedHead.startsWith("HTTP/1.1 206 Partial Content\r\n"), rangedHead);
-		assertTrue(rangedHead.contains("Content-Range: bytes 2-9/" + raw.length + "\r\n"), rangedHead);
+		assertTrue(rangedHead.startsWith("HTTP/1.1 200 OK\r\n"), "Range is defined for GET alone: " + rangedHead);
+		assertTrue(rangedHead.contains("Content-Length: " + raw.length + "\r\n"), rangedHead);
 		assertEquals("", bodyOf(rangedHead));
 	}
 }

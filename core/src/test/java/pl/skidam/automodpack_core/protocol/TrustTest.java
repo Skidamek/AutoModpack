@@ -237,7 +237,8 @@ class TrustTest {
 		assertThrows(IOException.class, () -> WireCodec.responseCoding("gzip, zstd"));
 		// Token-exact: a name that merely contains a wire name is unknown, not a match; q=0 and unparseable q exclude.
 		assertNull(WireCodec.negotiate("zstandard"));
-		assertNull(WireCodec.negotiate("x-gzip"));
+		assertEquals(WireCodec.GZIP, WireCodec.negotiate("x-gzip"), "RFC 9110 §8.4.1.3 names it as gzip");
+		assertEquals(WireCodec.GZIP, WireCodec.negotiate("zstd;q=0.5, gzip"));
 		assertNull(WireCodec.negotiate("zstd;q=0"));
 		assertNull(WireCodec.negotiate("gzip;Q=0, zstd;q=0"));
 		assertEquals(WireCodec.GZIP, WireCodec.negotiate("zstd;q=0, gzip"));

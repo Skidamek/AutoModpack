@@ -22,6 +22,7 @@ import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -84,6 +85,22 @@ class ConnectionPipelineSafetyTest {
 					Connection.ObjectTake.wholeObject(directory.resolve("object"), null, -1L));
 			ExecutionException thrown = assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
 			assertEquals("planted", TlsPeer.rootCause(thrown).getMessage());
+		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({"3, true", "4, false", "+3, false"})
+	void aSecondContentLengthMayOnlyRepeatTheFirst(String second, boolean accepted, @TempDir Path directory)
+			throws Exception {
+		byte[] object = {1, 2, 3};
+		try (TlsPeer peer = new TlsPeer(
+				request -> new TlsPeer.Response("200 OK", object, false, false, 0, "Content-Length: " + second));
+				Connection connection = peer.rawConnection("test-secret", () -> {})) {
+			CompletableFuture<Path> future = connection.sendDownloadFile(
+					HashUtils.sha1(object).getBytes(StandardCharsets.UTF_8),
+					Connection.ObjectTake.wholeObject(directory.resolve("object"), null, -1L));
+			if (accepted) future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+			else assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 		}
 	}
 

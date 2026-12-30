@@ -405,6 +405,25 @@ class ContractFetchTest {
 	}
 
 	@Test
+	void anAbsoluteRedirectToTheSameHostIsFollowed(@TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer()) {
+			byte[] object = "redirected-object-bytes".getBytes(StandardCharsets.UTF_8);
+			String sha1 = HashUtils.sha1(object);
+			peer.store.put(sha1, object);
+			try (DownloadClient client = peer.client("test-secret")) {
+				peer.redirects.put("/head", "https://" + client.endpointHost + ":" + peer.port() + "/objects/" + sha1);
+				Path destination = directory.resolve("head");
+				TlsPeer.downloadDocument(client, "head", destination);
+				assertArrayEquals(object, Files.readAllBytes(destination));
+				peer.redirects.put("/head", "http://" + client.endpointHost + ":" + peer.port() + "/objects/" + sha1);
+				var downgraded = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("plain"), null, (IntConsumer) null);
+				assertThrows(ExecutionException.class, () -> downgraded.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			}
+		}
+	}
+
+	@Test
 	void redirectPreservesTheRawPathAndQuery(@TempDir Path directory) throws Exception {
 		byte[] object = "presigned-object-bytes".getBytes(StandardCharsets.UTF_8);
 		String sha1 = HashUtils.sha1(object);

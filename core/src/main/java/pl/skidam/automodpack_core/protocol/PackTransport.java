@@ -10,7 +10,7 @@ public interface PackTransport extends AutoCloseable {
 	/** One object transfer into the slice directory {@code destination}; on success every tile is present. */
 	CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress);
 
-	/** The waiting-track fetch: single identity GET (no negotiation, no resume), aborted past maxBytes. */
+	/** The waiting-track fetch: single whole GET without resume, aborted past maxBytes. */
 	CompletableFuture<Path> downloadSmallObject(byte[] sha1Hex, Path destination, long maxBytes, OutputStream tap);
 
 	/** Document fetch under a conditional; the 200 body hash against the vouched sha1 is the ground truth. */

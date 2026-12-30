@@ -446,4 +446,9 @@ public class NetUtils {
 		Base64.Encoder encoder = Base64.getMimeEncoder(64, new byte[]{'\n'});
 		return encoder.encodeToString(derEncodedBytes) + "\n";
 	}
+
+	/** An https authority without the port the scheme implies, as RFC 9110 §4.2.3 normalizes it and hosts compare it. */
+	static String httpsAuthority(String authority) {
+		return authority.endsWith(":443") ? authority.substring(0, authority.length() - ":443".length()) : authority;
+	}
 }

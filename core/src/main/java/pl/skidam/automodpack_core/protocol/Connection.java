@@ -78,6 +78,8 @@ class Connection implements AutoCloseable {
 	private final BufferedInputStream in;
 	private final BufferedOutputStream out;
 	private final HostTraits host;
+	/** The authority every request of this lane names, without the default port. */
+	private final String hostHeader;
 	private final byte[] requestLineSuffix;
 	// The download secret's header, written only while the lane reads BOUND; null when the session carries no secret.
 	private final byte[] authorization;
@@ -114,7 +116,8 @@ class Connection implements AutoCloseable {
 		this.laneTrust = laneTrust;
 		this.authorization = secret == null ? null
 				: ("Authorization: Bearer " + secret + "\r\n").getBytes(StandardCharsets.UTF_8);
-		this.requestLineSuffix = (" HTTP/1.1\r\nHost: " + hostHeader + "\r\nUser-Agent: " + NetUtils.userAgent()
+		this.hostHeader = NetUtils.httpsAuthority(hostHeader);
+		this.requestLineSuffix = (" HTTP/1.1\r\nHost: " + this.hostHeader + "\r\nUser-Agent: " + NetUtils.userAgent()
 				+ "\r\n").getBytes(StandardCharsets.UTF_8);
 	}
 
@@ -595,22 +598,23 @@ class Connection implements AutoCloseable {
 	}
 
 	private static boolean isRedirect(ResponseHead head) {
-		return head.status() >= 300 && head.status() < 400 && head.status() != 304;
+		return switch (head.status()) {
+			case 301, 302, 303, 307, 308 -> true;
+			default -> false;
+		};
 	}
 
-	// The fake authority redirects resolve against; reserved TLD, never contacted, and not our lang namespace.
-	private static final String PINNED_AUTHORITY = "pinned.invalid";
-
-	/** The re-issued GET path: the Location resolved against the current request path, authority dropped - the connection is pinned to one TLS peer. */
-	private static String redirectTarget(String requestPath, ResponseHead head) throws IOException {
+	/** The re-issued GET path: the Location resolved against the current request, which must stay on this lane's one TLS peer. */
+	private String redirectTarget(String requestPath, ResponseHead head) throws IOException {
 		if (head.location() == null || head.location().isBlank()) {
 			throw new IOException("Redirect without a Location header");
 		}
-		URI resolved = URI.create("https://" + PINNED_AUTHORITY + requestPath).resolve(URI.create(head.location()));
-		if (resolved.getHost() != null && !PINNED_AUTHORITY.equals(resolved.getHost())) {
+		URI resolved = URI.create("https://" + hostHeader + requestPath).resolve(URI.create(head.location()));
+		if (!"https".equalsIgnoreCase(resolved.getScheme()) || resolved.getRawAuthority() == null
+				|| !NetUtils.httpsAuthority(resolved.getRawAuthority()).equalsIgnoreCase(hostHeader)) {
 			throw new IOException(
-					"Cross-host redirect to " + resolved.getHost() + " is unsupported on a pinned connection: "
-							+ head.location());
+					"Cross-host redirect to " + resolved.getScheme() + "://" + resolved.getRawAuthority()
+							+ " is unsupported on a pinned connection: " + head.location());
 		}
 		// The raw path and query ride through untouched: a presigned CDN URL carries its signature and expiry there, and
 		// getPath would decode %20 into a space (and then this request would be refused as malformed).
@@ -631,16 +635,17 @@ class Connection implements AutoCloseable {
 
 	private ResponseHead parseResponseHead() throws IOException {
 		HttpHead head = HttpHead.read(in);
-		String contentLengthValue = head.headerValue("content-length");
-		Long contentLength = contentLengthValue == null ? null : parseContentLength(contentLengthValue);
 		String connection = head.listValue("connection");
 		long retryAfterMillis = NetworkTimings.parseRetryAfterMillis(head.headerValue("retry-after"));
 		boolean http10 = head.http10();
 		Framing framing = framing(head.listValue("transfer-encoding"), http10);
+		// RFC 9112 §6.3: a Transfer-Encoding overrides any Content-Length.
+		String lengths = framing.chunked() ? null : head.listValue("content-length");
 		return new ResponseHead(
-				head.status(), contentLength, head.headerValue("content-range"), head.listValue("content-encoding"),
-				head.headerValue("location"), head.headerValue("etag"), retryAfterMillis,
-				http10 || hasConnectionToken(connection, "close"), framing.chunked(), framing.coding());
+				head.status(), lengths == null ? null : parseContentLength(lengths), head.headerValue("content-range"),
+				head.listValue("content-encoding"), head.headerValue("location"), head.headerValue("etag"),
+				retryAfterMillis, http10 || hasConnectionToken(connection, "close"), framing.chunked(),
+				framing.coding());
 	}
 
 	/** True only when the exact comma-separated token is present; a substring match would read a proxy's own "close"-containing tokens as a close. */
@@ -682,14 +687,24 @@ class Connection implements AutoCloseable {
 		return new Framing(chunked, coding);
 	}
 
+	/** Digits, or the same digits repeated by a hop that merged duplicates; differing ones leave the framing unknown. */
 	private static long parseContentLength(String value) throws IOException {
+		String[] lengths = value.split(",");
+		String first = lengths.length == 0 ? "" : lengths[0].trim();
 		try {
-			long length = Long.parseLong(value);
-			if (length < 0) throw new NumberFormatException();
-			return length;
+			for (String length : lengths) {
+				if (!length.trim().equals(first)) throw new NumberFormatException();
+			}
+			return unsigned(first, 10);
 		} catch (NumberFormatException e) {
 			throw new IOException("Unparseable Content-Length: " + value);
 		}
+	}
+
+	/** A number on the wire is digits alone, where the JDK parsers also take a sign. */
+	private static long unsigned(String digits, int radix) {
+		if (digits.startsWith("+") || digits.startsWith("-")) throw new NumberFormatException();
+		return Long.parseLong(digits, radix);
 	}
 
 	/**
@@ -939,9 +954,7 @@ class Connection implements AutoCloseable {
 		private long parseChunkSize(String line) throws IOException {
 			String hex = line.indexOf(';') >= 0 ? line.substring(0, line.indexOf(';')).trim() : line.trim();
 			try {
-				long size = Long.parseLong(hex, 16);
-				if (size < 0) throw new NumberFormatException();
-				return size;
+				return unsigned(hex, 16);
 			} catch (NumberFormatException | StringIndexOutOfBoundsException e) {
 				throw new IOException("Unparseable chunk size: " + line);
 			}

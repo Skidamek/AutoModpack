@@ -1,6 +1,15 @@
 package pl.skidam.automodpack_core.protocol;
 
+import java.time.DateTimeException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.Year;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * The one owner of semantic network timing budgets and their derivations. Protocol classes read these values
@@ -121,17 +130,42 @@ public final class NetworkTimings {
 	public static final int TLS_SESSION_TIMEOUT_SECONDS = 1800;
 
 	/**
-	 * Seconds-form {@code Retry-After} clamped to {@link #NETWORK_TIMEOUT} so a hostile header cannot park a worker;
-	 * returns {@code -1} when absent, negative, date-form, or unparseable.
+	 * {@code Retry-After} in either form RFC 9110 §10.2.3 allows, seconds or a date, clamped to {@link #NETWORK_TIMEOUT}
+	 * so a hostile header cannot park a worker; returns {@code -1} when absent, negative, or unparseable.
 	 */
 	public static long parseRetryAfterMillis(String headerValue) {
 		if (headerValue == null || headerValue.isBlank()) return -1;
+		String value = headerValue.trim();
+		long seconds;
 		try {
-			long seconds = Long.parseLong(headerValue.trim());
+			seconds = Long.parseLong(value);
 			if (seconds < 0) return -1;
-			return Math.min(seconds, NETWORK_TIMEOUT.toSeconds()) * 1000L;
-		} catch (NumberFormatException ignored) {
-			return -1;
+		} catch (NumberFormatException notSeconds) {
+			Instant until = parseHttpDate(value);
+			if (until == null) return -1;
+			seconds = Math.max(0, Duration.between(Instant.now(), until).toSeconds());
 		}
+		return Math.min(seconds, NETWORK_TIMEOUT.toSeconds()) * 1000L;
+	}
+
+	/** RFC 9110 §5.6.7: a recipient accepts all three date forms; null for anything else. */
+	private static Instant parseHttpDate(String value) {
+		// The two-digit form is read without its weekday, which only fits the century the sender meant.
+		String date = value.matches("[A-Z][a-z]+day, .*") ? value.substring(value.indexOf(' ') + 1) : value;
+		DateTimeFormatter twoDigitYear = new DateTimeFormatterBuilder().appendPattern("dd-MMM-")
+				.appendValueReduced(ChronoField.YEAR, 2, 2, Year.now(ZoneOffset.UTC).getValue() - 49)
+				.appendPattern(" HH:mm:ss 'GMT'")
+				.toFormatter(Locale.ENGLISH)
+				.withZone(ZoneOffset.UTC);
+		DateTimeFormatter asctime = DateTimeFormatter.ofPattern("EEE MMM ppd HH:mm:ss yyyy", Locale.ENGLISH)
+				.withZone(ZoneOffset.UTC);
+		for (DateTimeFormatter form : List.of(DateTimeFormatter.RFC_1123_DATE_TIME, twoDigitYear, asctime)) {
+			try {
+				return Instant.from(form.parse(date));
+			} catch (DateTimeException otherForm) {
+				// The next form decides.
+			}
+		}
+		return null;
 	}
 }

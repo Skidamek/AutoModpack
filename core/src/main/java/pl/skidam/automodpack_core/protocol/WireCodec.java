@@ -4,9 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -89,8 +87,9 @@ public enum WireCodec {
 				|| "identity".equalsIgnoreCase(contentEncoding.trim());
 	}
 
-	/** The codec with this lower-case wire name, or null. */
+	/** The codec with this lower-case wire name, or null; {@code x-gzip} is gzip (RFC 9110 §8.4.1.3). */
 	public static WireCodec named(String wireName) {
+		if (wireName.equals("x-gzip")) return GZIP;
 		for (WireCodec codec : values()) {
 			if (codec.wireName.equals(wireName)) return codec;
 		}
@@ -98,32 +97,36 @@ public enum WireCodec {
 	}
 
 	/**
-	 * The first offered codec the header accepts, in preference order; null means identity. A {@code q} at or below
-	 * zero, or an unparseable one, excludes the coding.
+	 * The codec the header weighs highest, ours first among equals; null means identity. A {@code q} at or below zero, or
+	 * an unparseable one, excludes the coding.
 	 */
 	public static WireCodec negotiate(String acceptEncoding) {
 		if (acceptEncoding == null) return null;
-		Map<String, Double> qualities = new HashMap<>();
+		WireCodec best = null;
+		double bestQ = 0;
 		for (String token : acceptEncoding.split(",")) {
 			String[] parameters = token.split(";");
-			String name = parameters[0].trim().toLowerCase(Locale.ROOT);
-			if (name.isEmpty()) continue;
-			double q = 1.0;
-			for (int i = 1; i < parameters.length; i++) {
-				String parameter = parameters[i].trim();
-				if (!parameter.regionMatches(true, 0, "q=", 0, 2)) continue;
-				try {
-					q = Double.parseDouble(parameter.substring(2));
-				} catch (NumberFormatException unparseable) {
-					q = 0;
-				}
-				break;
+			WireCodec codec = named(parameters[0].trim().toLowerCase(Locale.ROOT));
+			if (codec == null) continue;
+			double q = quality(parameters);
+			if (q > bestQ || q == bestQ && best != null && codec.ordinal() < best.ordinal()) {
+				best = codec;
+				bestQ = q;
 			}
-			if (q > 0) qualities.put(name, q);
 		}
-		for (WireCodec codec : values()) {
-			if (qualities.containsKey(codec.wireName)) return codec;
+		return best;
+	}
+
+	private static double quality(String[] parameters) {
+		for (int i = 1; i < parameters.length; i++) {
+			String parameter = parameters[i].trim();
+			if (!parameter.regionMatches(true, 0, "q=", 0, 2)) continue;
+			try {
+				return Double.parseDouble(parameter.substring(2));
+			} catch (NumberFormatException unparseable) {
+				return 0;
+			}
 		}
-		return null;
+		return 1;
 	}
 }

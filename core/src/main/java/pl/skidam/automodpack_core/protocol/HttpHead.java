@@ -55,6 +55,13 @@ record HttpHead(int status, boolean http10, List<Header> headers) {
 			List<Header> headers = new ArrayList<>();
 			for (String line; !(line = readLine(in)).isEmpty();) {
 				if (--budget < 0) throw new IOException("Response head exceeded " + MAX_LINES + " lines");
+				if (line.charAt(0) == ' ' || line.charAt(0) == '\t') {
+					// RFC 9112 5.2: a folded line continues the value before it and never names a field of its own.
+					if (headers.isEmpty()) throw new IOException("Response head starts with a folded line");
+					Header folded = headers.remove(headers.size() - 1);
+					headers.add(new Header(folded.name(), (folded.value() + " " + line.trim()).trim()));
+					continue;
+				}
 				int colon = line.indexOf(':');
 				if (colon > 0) {
 					headers.add(

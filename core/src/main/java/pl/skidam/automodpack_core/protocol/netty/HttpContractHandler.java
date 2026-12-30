@@ -18,11 +18,17 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -82,6 +88,20 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static volatile HttpDate httpDate = new HttpDate(-1, "");
 
 	private static final String BEARER_PREFIX = "Bearer ";
+	private static final Pattern HTTP_VERSION = Pattern.compile("HTTP/\\d\\.\\d");
+	/** RFC 9110 §5.6.2: what a method or field name may hold. */
+	private static final Pattern TOKEN = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
+	/** Any control character a field value may not hold; a tab is legal (RFC 9110 §5.5). */
+	private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x08\\x0A-\\x1F\\x7F]");
+	private static final Pattern NOT_A_HOST = Pattern.compile("[\\s/?#@]");
+	private static final Pattern ABSOLUTE_TARGET = Pattern.compile("(?i)https?://[^/?#]*");
+	/** Methods this server knows but serves on no route: 405, where an unknown one is 501 (RFC 9110 §9.1). */
+	private static final Set<String> REFUSED_METHODS = Set
+			.of("POST", "PUT", "DELETE", "PATCH", "CONNECT", "OPTIONS", "TRACE");
+	/** The fields read here that a sender may split over several lines (RFC 9110 §5.3), and those it may send only once. */
+	private static final Set<String> LIST_FIELDS = Set.of("connection", "if-none-match", "te", "accept-encoding");
+	private static final Set<String> SINGLE_FIELDS = Set
+			.of("host", "range", "if-range", "authorization", "content-length", "transfer-encoding");
 
 	private static final String STATUS_200 = "200 OK";
 	private static final String STATUS_206 = "206 Partial Content";
@@ -90,6 +110,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final String STATUS_401 = "401 Unauthorized";
 	private static final String STATUS_404 = "404 Not Found";
 	private static final String STATUS_405 = "405 Method Not Allowed";
+	private static final String STATUS_431 = "431 Request Header Fields Too Large";
+	private static final String STATUS_501 = "501 Not Implemented";
+	private static final String STATUS_505 = "505 HTTP Version Not Supported";
 	private static final String STATUS_416 = "416 Range Not Satisfiable";
 	private static final String STATUS_503 = "503 Service Unavailable";
 	// A lagging server tick thread is transient; the contract's client maps 503 with Retry-After to a throttled retry.
@@ -107,6 +130,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private ByteBuf cumulation;
 	private ActivityTracker.Span inFlightSpan;
 	private StreamedBody activeStream;
+	/** The last response is written: whatever the peer still sends is never served (RFC 9112 §9.6). */
+	private boolean closing;
 
 	public HttpContractHandler(NettyServer server, Executor diskReads, boolean advertiseOnly) {
 		this(server, diskReads, NetworkTimings.STALL_FUSE_TICK_SECONDS, TRANSFER_WRITE_STALL_TIMEOUT.toSeconds(),
@@ -132,6 +157,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		try {
+			if (closing) return;
 			// Refused before the write, so the bytes we are about to reject are never buffered.
 			if (!accumulate(input)) {
 				rejectUnparseable(ctx, MAX_HELD_REQUEST_BYTES);
@@ -239,7 +265,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private void serveLoop(ChannelHandlerContext ctx) {
-		while (mayServe(ctx) && activeStream == null && cumulation != null) {
+		while (mayServe(ctx) && activeStream == null && !closing && cumulation != null) {
+			skipEmptyLines(cumulation);
 			int headerEnd = headerEnd(cumulation);
 			// The cap binds the block whether or not a terminator arrived: junk followed by a terminator must find no
 			// richer welcome than an unterminated trickle.
@@ -270,14 +297,12 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		LOGGER.warn(
 				"HTTP request header block exceeded {} bytes (streaming={}, pending={}B); closing the connection",
 				capBytes, activeStream != null, cumulation == null ? 0 : cumulation.readableBytes());
-		ctx.close();
-	}
-
-	private boolean rejectGarbage(ChannelHandlerContext ctx, ActivityTracker.Span span) {
-		LOGGER.warn("Unparseable HTTP request; closing the connection");
-		tracker.complete(span, 400, 0);
-		ctx.close();
-		return false;
+		if (activeStream != null) {
+			// A response is half sent, so no status can follow it.
+			ctx.close();
+			return;
+		}
+		finish(ctx, tracker.start(String.valueOf(addressOf(ctx.channel()))), Reply.of(STATUS_431), false);
 	}
 
 	private boolean handleRequest(ChannelHandlerContext ctx, int headerEnd) {
@@ -287,15 +312,18 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		String[] lines = request.split("\r\n", -1);
 		String[] requestLine = lines[0].split(" ");
-		// A malformed request line never earns a response: the block is not HTTP, so the connection just closes.
-		if (requestLine.length != 3 || (!requestLine[2].equals("HTTP/1.1") && !requestLine[2].equals("HTTP/1.0"))) {
-			return rejectGarbage(ctx, span);
+		if (requestLine.length != 3 || !HTTP_VERSION.matcher(requestLine[2]).matches()
+				|| !TOKEN.matcher(requestLine[0]).matches()) {
+			LOGGER.warn("Unparseable HTTP request; closing the connection");
+			return finish(ctx, span, Reply.of(STATUS_400), false);
 		}
+		if (!requestLine[2].startsWith("HTTP/1.")) return finish(ctx, span, Reply.of(STATUS_505), false);
 		RequestHead head = parseHead(lines, requestLine);
 		if (head == null) return finish(ctx, span, Reply.of(STATUS_400), false);
 
 		if (!head.method().equals("GET") && !head.method().equals("HEAD")) {
-			return finish(ctx, span, Reply.of(STATUS_405), head.keepAlive());
+			String refusal = REFUSED_METHODS.contains(head.method()) ? STATUS_405 : STATUS_501;
+			return finish(ctx, span, Reply.of(refusal), head.keepAlive());
 		}
 
 		// The contract paths carry no encoding, so a percent-encoded target cannot name a route.
@@ -336,14 +364,15 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private static String bearerOf(String authorization) {
-		if (authorization == null || !authorization.startsWith(BEARER_PREFIX)
+		// The scheme is case-insensitive (RFC 9110 §11.1).
+		if (authorization == null || !authorization.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())
 				|| authorization.length() == BEARER_PREFIX.length()) {
 			return null;
 		}
 		return authorization.substring(BEARER_PREFIX.length());
 	}
 
-	/** What a response head states. The length is unsaid for a coded body, which is chunked instead. */
+	/** What a response head states. The length is unsaid for a coded body, which is chunked, and when negative. */
 	private record Reply(
 			String status,
 			long length,
@@ -389,16 +418,18 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			ActivityTracker.Span span,
 			long total,
 			String validator,
-			String etag,
 			boolean allowRangedCoding,
 			BodySender body) {
+		boolean get = head.method().equals("GET");
 		if (head.ifNoneMatch() != null && ifNoneMatchMatches(head.ifNoneMatch(), validator)) {
-			// The 304 head states the length a 200 would have sent (RFC 9110); nothing is served.
-			return finish(ctx, span, new Reply(STATUS_304, total, etag, null, null, null), head.keepAlive());
+			// Its ETag is the one the 200 would carry. A length would have to be that 200's too, which a coded one never knew.
+			String etag = entityTag(validator, total > 0 && head.http11() ? BodyCoding.offered(head, true) : null);
+			return finish(ctx, span, new Reply(STATUS_304, -1, etag, null, null, null), head.keepAlive());
 		}
-		ByteRange range = selectedRange(head, validator, total);
+		// RFC 9110 §14.2: Range is defined for GET alone and ignored on any other method.
+		ByteRange range = get ? selectedRange(head, validator, total) : null;
 		if (range != null && !range.satisfiable) {
-			return finish(ctx, span, new Reply(STATUS_416, 0, etag, "bytes */" + total, null, null), head.keepAlive());
+			return finish(ctx, span, new Reply(STATUS_416, 0, null, "bytes */" + total, null, null), head.keepAlive());
 		}
 		long offset = range == null ? 0 : range.start;
 		long length = range == null ? total : range.endInclusive - range.start + 1;
@@ -408,12 +439,20 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// identity bytes (RFC 9110 §14.4 counts Content-Range in the representation, coding included), so a ranged
 		// answer compresses only as a hop-by-hop transfer coding its request asked for in TE (RFC 9110 §10.1.4).
 		boolean codable = length > 0 && head.http11() && (range == null || allowRangedCoding);
+		BodyCoding coding = codable ? BodyCoding.offered(head, range == null) : null;
 		Reply reply = new Reply(
-				range == null ? STATUS_200 : STATUS_206, length, etag,
-				range == null ? null : "bytes " + range.start + "-" + range.endInclusive + "/" + total,
-				codable ? BodyCoding.offered(head, range == null) : null, null);
-		if (length == 0 || head.method().equals("HEAD")) return finish(ctx, span, reply, head.keepAlive());
+				range == null ? STATUS_200 : STATUS_206, length, entityTag(validator, coding),
+				range == null ? null : "bytes " + range.start + "-" + range.endInclusive + "/" + total, coding, null);
+		if (length == 0 || !get) return finish(ctx, span, reply, head.keepAlive());
 		return body.send(reply, offset);
+	}
+
+	/**
+	 * RFC 9110 §8.8.3.3: content-coded bytes are another representation, so they never share the strong tag of the plain
+	 * ones. The weak tag still validates, and no range is ever continued on it. A transfer coding changes nothing.
+	 */
+	private static String entityTag(String validator, BodyCoding coding) {
+		return (coding != null && !coding.transfer() ? "W/\"" : "\"") + validator + "\"";
 	}
 
 	/** The two request paths after routing: the reserved documents from the generation snapshot, objects streamed from disk. */
@@ -424,7 +463,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// Hosting validated every key at publication; the streamed open re-checks the size on the reader pool.
 		GenerationHosting.HostedObject hosted = server.hosted(key).orElse(null);
 		if (hosted == null) return finish(ctx, span, Reply.of(STATUS_404), head.keepAlive());
-		return serveRepresentation(ctx, head, span, hosted.size(), key, key, true, (reply, offset) -> {
+		return serveRepresentation(ctx, head, span, hosted.size(), key, true, (reply, offset) -> {
 			inFlightSpan = span;
 			activeStream = new StreamedBody(ctx, hosted.file(), reply, offset, hosted.size(), head.keepAlive(), span);
 			activeStream.start();
@@ -436,19 +475,16 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private boolean serveDocument(ChannelHandlerContext ctx, RequestHead head, String key, ActivityTracker.Span span) {
 		CachedDocument document = server.document(key);
 		if (document == null) return finish(ctx, span, Reply.of(STATUS_404), head.keepAlive());
-		// Reserved documents stay lean on unconditional 200 (clients already hash the body); conditional answers echo ETag.
-		String etag = head.ifNoneMatch() == null ? null : document.etag();
-		return serveRepresentation(
-				ctx, head, span, document.length(), document.etag(), etag, false, (reply, offset) -> {
-					ByteBuf body;
-					if (reply.coding() == null) {
-						body = Unpooled.wrappedBuffer(document.raw(), (int) offset, (int) reply.length());
-					} else {
-						byte[] encoded = document.encoded(reply.coding().codec());
-						body = chunkFrame(ctx, encoded, encoded.length, true);
-					}
-					return sendWhole(ctx, span, reply, body, head.keepAlive());
-				});
+		return serveRepresentation(ctx, head, span, document.length(), document.etag(), false, (reply, offset) -> {
+			ByteBuf body;
+			if (reply.coding() == null) {
+				body = Unpooled.wrappedBuffer(document.raw(), (int) offset, (int) reply.length());
+			} else {
+				byte[] encoded = document.encoded(reply.coding().codec());
+				body = chunkFrame(ctx, encoded, encoded.length, true);
+			}
+			return sendWhole(ctx, span, reply, body, head.keepAlive());
+		});
 	}
 
 	/** Head and body in one write; the tracker counts the body as it goes on the wire. */
@@ -465,17 +501,20 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	/**
-	 * A head without a body: Content-Length still states what a GET or a 200 would have sent (RFC 9110), but no bytes
-	 * were served, so the tracker records 0.
+	 * A head without a body: a HEAD's Content-Length still states what a GET would have sent (RFC 9110), but no bytes were
+	 * served, so the tracker records 0.
 	 */
 	private boolean finish(ChannelHandlerContext ctx, ActivityTracker.Span span, Reply reply, boolean keepAlive) {
 		tracker.complete(span, reply.statusNumber(), 0);
 		return write(ctx, responseHead(reply, !keepAlive), keepAlive);
 	}
 
-	private static boolean write(ChannelHandlerContext ctx, ByteBuf response, boolean keepAlive) {
+	private boolean write(ChannelHandlerContext ctx, ByteBuf response, boolean keepAlive) {
 		ChannelFuture written = ctx.writeAndFlush(response);
-		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
+		if (!keepAlive) {
+			closing = true;
+			written.addListener(ChannelFutureListener.CLOSE);
+		}
 		return keepAlive;
 	}
 
@@ -510,66 +549,49 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			String authorization,
 			String acceptEncoding) {}
 
-	/** Null means RFC 9112 rejects the block with 400. A declared body would become the next head and desync a proxy. */
+	/**
+	 * Null means RFC 9112 rejects the block with 400: a line that is no field, a field that may come once coming twice, a
+	 * missing or impossible Host. A declared body is refused too, because it would become the next head and desync a proxy.
+	 */
 	static RequestHead parseHead(String[] lines, String[] requestLine) {
-		boolean http11 = requestLine[2].equals("HTTP/1.1");
-		boolean keepAlive = http11;
-		boolean hostSeen = false;
-		String ifNoneMatch = null;
-		String range = null;
-		String ifRange = null;
-		String te = null;
-		String authorization = null;
-		String acceptEncoding = null;
+		boolean http11 = !requestLine[2].equals("HTTP/1.0");
+		Map<String, String> fields = new HashMap<>();
 		for (int i = 1; i < lines.length; i++) {
 			String line = lines[i];
-			char first = line.isEmpty() ? 0 : line.charAt(0);
-			if (first == ' ' || first == '\t') return null; // obs-fold continuation
+			if (line.isEmpty()) continue;
 			int colon = line.indexOf(':');
-			if (colon <= 0) continue;
-			String name = line.substring(0, colon);
-			char nameEnd = name.charAt(name.length() - 1);
-			if (nameEnd == ' ' || nameEnd == '\t') return null; // whitespace between field name and colon
-			name = name.toLowerCase(Locale.ROOT);
+			// The token rule also refuses a folded line and whitespace before the colon.
+			if (colon < 0 || !TOKEN.matcher(line.substring(0, colon)).matches()
+					|| CONTROL.matcher(line).find(colon + 1)) {
+				return null;
+			}
+			String name = line.substring(0, colon).toLowerCase(Locale.ROOT);
 			String value = line.substring(colon + 1).trim();
-			switch (name) {
-				// The contract carries no request body.
-				case "content-length", "transfer-encoding" -> {
-					return null;
-				}
-				case "if-none-match" -> ifNoneMatch = value;
-				case "range" -> range = value;
-				case "if-range" -> ifRange = value;
-				case "te" -> te = value;
-				case "authorization" -> authorization = value;
-				case "accept-encoding" -> acceptEncoding = value;
-				case "host" -> {
-					// RFC 9112 3.2: a server must reject a request carrying more than one Host header.
-					if (hostSeen) return null;
-					hostSeen = true;
-				}
-				case "connection" -> {
-					for (String token : value.toLowerCase(Locale.ROOT).split(",")) {
-						String option = token.trim();
-						if (option.equals("close")) {
-							keepAlive = false;
-						} else if (option.equals("keep-alive")) {
-							keepAlive = true;
-						}
-					}
-				}
-				default -> {
-				}
+			if (LIST_FIELDS.contains(name)) {
+				fields.merge(name, value, (first, next) -> first + ", " + next);
+			} else if (SINGLE_FIELDS.contains(name) && fields.put(name, value) != null) {
+				return null;
 			}
 		}
-		// RFC 9112: an HTTP/1.1 request without a Host header is invalid; HTTP/1.0 predates the requirement.
-		if (http11 && !hostSeen) return null;
+		if (fields.containsKey("transfer-encoding") || !fields.getOrDefault("content-length", "0").equals("0")) {
+			return null;
+		}
+		String host = fields.get("host");
+		// HTTP/1.0 predates the requirement.
+		if (host == null ? http11 : NOT_A_HOST.matcher(host).find()) return null;
+		List<String> options = Arrays.stream(fields.getOrDefault("connection", "").split(","))
+				.map(option -> option.trim().toLowerCase(Locale.ROOT))
+				.toList();
 		return new RequestHead(
-				requestLine[0], requestLine[1], http11, keepAlive, ifNoneMatch, range, ifRange, te, authorization,
-				acceptEncoding);
+				requestLine[0], ABSOLUTE_TARGET.matcher(requestLine[1]).replaceFirst(""), http11,
+				http11 && !options.contains("close"), fields.get("if-none-match"), fields.get("range"),
+				fields.get("if-range"),
+				// Without its connection option the TE is another hop's, forwarded by one that may not undo the coding.
+				options.contains("te") ? fields.get("te") : null, fields.get("authorization"),
+				fields.get("accept-encoding"));
 	}
 
-	/** RFC 7232 weak comparison: any listed validator (or {@code *}) matches; the quotes and an optional {@code W/} are never part of the opaque value. */
+	/** RFC 9110 §8.8.3.2 weak comparison: any listed validator (or {@code *}) matches; the quotes and an optional {@code W/} are never part of the opaque value. */
 	private static boolean ifNoneMatchMatches(String header, String opaque) {
 		for (String part : header.split(",")) {
 			String candidate = part.trim();
@@ -897,18 +919,24 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		head.append("HTTP/1.1 ").append(reply.status()).append("\r\n");
 		head.append("Date: ").append(httpDate()).append("\r\n");
 		if (STATUS_405.equals(reply.status())) head.append("Allow: GET, HEAD\r\n");
+		if (STATUS_401.equals(reply.status())) head.append("WWW-Authenticate: Bearer\r\n");
 		if (reply.retryAfter() != null) head.append("Retry-After: ").append(reply.retryAfter()).append("\r\n");
 		if (connectionClose) head.append("Connection: close\r\n");
-		if (coding == null) head.append("Content-Length: ").append(reply.length()).append("\r\n");
+		if (coding == null && reply.length() >= 0) {
+			head.append("Content-Length: ").append(reply.length()).append("\r\n");
+		}
 		head.append("Content-Type: ").append(CONTENT_TYPE).append("\r\n");
-		if (reply.etag() != null) head.append("ETag: \"").append(reply.etag()).append("\"\r\n");
+		// Every tagged answer is a negotiated one, plain ones included, so a cache must key it by the offer.
+		if (reply.etag() != null) {
+			head.append("ETag: ").append(reply.etag()).append("\r\nVary: Accept-Encoding\r\n");
+		}
 		if (reply.contentRange() != null) head.append("Content-Range: ").append(reply.contentRange()).append("\r\n");
 		if (coding != null && coding.transfer()) {
 			head.append("Transfer-Encoding: ").append(coding.codec().wireName()).append(", chunked\r\n");
 		} else if (coding != null) {
 			head.append("Content-Encoding: ")
 					.append(coding.codec().wireName())
-					.append("\r\nVary: Accept-Encoding\r\nTransfer-Encoding: chunked\r\n");
+					.append("\r\nTransfer-Encoding: chunked\r\n");
 		}
 		head.append("\r\n");
 		return Unpooled.wrappedBuffer(head.toString().getBytes(StandardCharsets.UTF_8));
@@ -956,20 +984,24 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		String last = spec.substring(dash + 1).trim();
 		boolean suffix = first.isEmpty();
 		if (suffix ? !digits(last) : !digits(first) || !(last.isEmpty() || digits(last))) return null;
+		if (suffix) {
+			long length = position(last);
+			if (length == 0 || total == 0) return new ByteRange(0, 0, false);
+			return new ByteRange(Math.max(0, total - length), total - 1, true);
+		}
+		long start = position(first);
+		long end = last.isEmpty() ? Long.MAX_VALUE : position(last);
+		if (end < start) return null;
+		if (start >= total) return new ByteRange(0, 0, false);
+		return new ByteRange(start, Math.min(end, total - 1), true);
+	}
+
+	/** A byte position; one with more digits than a long holds is only past every file, not malformed. */
+	private static long position(String digits) {
 		try {
-			if (suffix) {
-				long length = Long.parseLong(last);
-				if (length == 0 || total == 0) return new ByteRange(0, 0, false);
-				return new ByteRange(Math.max(0, total - length), total - 1, true);
-			}
-			long start = Long.parseLong(first);
-			long end = last.isEmpty() ? Long.MAX_VALUE : Long.parseLong(last);
-			if (end < start) return null;
-			if (start >= total) return new ByteRange(0, 0, false);
-			return new ByteRange(start, Math.min(end, total - 1), true);
-		} catch (NumberFormatException e) {
-			// More digits than a long holds: no file is that large, so the spec is malformed.
-			return null;
+			return Long.parseLong(digits);
+		} catch (NumberFormatException pastLong) {
+			return Long.MAX_VALUE;
 		}
 	}
 
@@ -997,6 +1029,14 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final class GenerationSwapped extends IOException {
 		GenerationSwapped(String message) {
 			super(message);
+		}
+	}
+
+	/** RFC 9112 §2.2: an empty line before a request line is ignored. */
+	private static void skipEmptyLines(ByteBuf buffer) {
+		while (buffer.readableBytes() >= 2 && buffer.getByte(buffer.readerIndex()) == '\r'
+				&& buffer.getByte(buffer.readerIndex() + 1) == '\n') {
+			buffer.skipBytes(2);
 		}
 	}
 
