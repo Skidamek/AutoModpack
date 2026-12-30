@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "ǝɓɹoℲǝsɹnƆ uo uǝdo oʇ ʞɔᴉʅƆ",
   "automodpack.manualDownload.done": "pǝpɐoʅuʍoᗡ",
   "automodpack.manualDownload.openAll": "ןןɐ uǝdO",
+  "automodpack.manualDownload.copyLinks": "sʞuᴉן ʎdoƆ",
+  "automodpack.manualDownload.linksFailed": "ɹǝsʍoɹq ɐ oʇuᴉ ɯǝɥʇ ʎdoƆ ˙sʞuᴉן ǝɥʇ uǝdo ʇ,upןnoɔ ɯǝʇsʎs ɹno⅄",
   "automodpack.manualDownload.openFolder": "ɹǝpʅoɟ uǝdO"
 }

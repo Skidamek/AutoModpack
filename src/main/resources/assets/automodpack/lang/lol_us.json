@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "Clik 2 open on CurseForge",
   "automodpack.manualDownload.done": "Got it",
   "automodpack.manualDownload.openAll": "open dem all",
+  "automodpack.manualDownload.copyLinks": "copy linkz",
+  "automodpack.manualDownload.linksFailed": "ur sistem no can open linkz. copy dem in browzer",
   "automodpack.manualDownload.openFolder": "Open foldr"
 }

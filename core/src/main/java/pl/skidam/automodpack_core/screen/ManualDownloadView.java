@@ -38,6 +38,9 @@ public interface ManualDownloadView {
 
 	void openAllUrls();
 
+	/** True when the system could not open a link the player last asked for, so the links must be handed over instead. */
+	boolean linksFailed();
+
 	void openWatchDirectory();
 
 	/** True once the update behind this view ended without these files. */

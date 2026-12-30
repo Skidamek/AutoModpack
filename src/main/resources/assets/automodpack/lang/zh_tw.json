@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "點擊在 CurseForge 開啟",
   "automodpack.manualDownload.done": "已下載",
   "automodpack.manualDownload.openAll": "全部開啟",
+  "automodpack.manualDownload.copyLinks": "複製連結",
+  "automodpack.manualDownload.linksFailed": "你的系統無法開啟連結。請將其複製到瀏覽器中",
   "automodpack.manualDownload.openFolder": "開啟資料夾"
 }

@@ -795,5 +795,7 @@
   "automodpack.manualDownload.pending": "Kliknij, coby ôtworzić na CurseForge",
   "automodpack.manualDownload.done": "Pobrane",
   "automodpack.manualDownload.openAll": "Ôtwórz wszyjske",
+  "automodpack.manualDownload.copyLinks": "Kopiuj linki",
+  "automodpack.manualDownload.linksFailed": "Systym niy mōg ôtworzić linkōw. Skopiuj je do przeglōndarki",
   "automodpack.manualDownload.openFolder": "Ôtwórz katalog"
 }

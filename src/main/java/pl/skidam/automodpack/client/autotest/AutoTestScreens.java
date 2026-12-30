@@ -199,9 +199,10 @@ final class AutoTestScreens {
 				"leaving",
 				() -> ScreenImpl.setScreen(new LeavingScreen(ScreenImpl.currentScreen(), "All The Chaos", () -> true)));
 		f.put("download.waiting", ScreenManager::waiting);
-		f.put("manualDownload", () -> manualDownload(new FakeManualDownload(3, 1, true)));
-		f.put("manualDownload.many", () -> manualDownload(new FakeManualDownload(24, 5, true)));
-		f.put("manualDownload.unreadable", () -> manualDownload(new FakeManualDownload(3, 0, false)));
+		f.put("manualDownload", () -> manualDownload(new FakeManualDownload(3, 1, true, false)));
+		f.put("manualDownload.many", () -> manualDownload(new FakeManualDownload(24, 5, true, false)));
+		f.put("manualDownload.unreadable", () -> manualDownload(new FakeManualDownload(3, 0, false, false)));
+		f.put("manualDownload.linksFailed", () -> manualDownload(new FakeManualDownload(3, 1, true, true)));
 		f.put("browser.links", AutoTestScreens::browserLinks);
 		for (WorldModpackWarningScreen.Reason reason : WorldModpackWarningScreen.Reason.values()) {
 			for (boolean switchAvailable : new boolean[]{false, true}) {
@@ -368,7 +369,7 @@ final class AutoTestScreens {
 	}
 
 	/** Browser downloads of which the first {@code ready} have arrived; one name is longer than any row. */
-	private record FakeManualDownload(int totalCount, int resolvedCount, boolean watchReadable)
+	private record FakeManualDownload(int totalCount, int resolvedCount, boolean watchReadable, boolean linksFailed)
 			implements ManualDownloadView {
 		@Override
 		public List<Item> items() {

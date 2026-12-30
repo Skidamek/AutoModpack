@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "Haz clic para abrir en CurseForge",
   "automodpack.manualDownload.done": "Descargado",
   "automodpack.manualDownload.openAll": "Abrir todo",
+  "automodpack.manualDownload.copyLinks": "Copiar enlaces",
+  "automodpack.manualDownload.linksFailed": "Tu sistema no ha podido abrir los enlaces. Cópialos en un navegador",
   "automodpack.manualDownload.openFolder": "Abrir carpeta"
 }

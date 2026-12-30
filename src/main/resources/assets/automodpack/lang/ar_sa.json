@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "انقر للفتح على CurseForge",
   "automodpack.manualDownload.done": "تم التنزيل",
   "automodpack.manualDownload.openAll": "فتح الكل",
+  "automodpack.manualDownload.copyLinks": "نسخ الروابط",
+  "automodpack.manualDownload.linksFailed": "تعذّر على نظامك فتح الروابط. انسخها إلى متصفح",
   "automodpack.manualDownload.openFolder": "فتح المجلد"
 }

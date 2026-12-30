@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "Click to chart CurseForge",
   "automodpack.manualDownload.done": "Stowed",
   "automodpack.manualDownload.openAll": "Open 'em all",
+  "automodpack.manualDownload.copyLinks": "Copy links",
+  "automodpack.manualDownload.linksFailed": "Yer system couldn't open th' links. Copy 'em into a browser",
   "automodpack.manualDownload.openFolder": "Open chest"
 }

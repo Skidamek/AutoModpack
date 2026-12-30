@@ -795,5 +795,7 @@
   "automodpack.manualDownload.pending": "Нажмите, чтобы открыть на CurseForge",
   "automodpack.manualDownload.done": "Загружено",
   "automodpack.manualDownload.openAll": "Открыть все",
+  "automodpack.manualDownload.copyLinks": "Копировать ссылки",
+  "automodpack.manualDownload.linksFailed": "Системе не удалось открыть ссылки. Скопируйте их в браузер",
   "automodpack.manualDownload.openFolder": "Открыть папку"
 }

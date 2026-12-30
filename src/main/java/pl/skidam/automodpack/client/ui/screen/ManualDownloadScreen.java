@@ -4,8 +4,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -26,6 +28,8 @@ public final class ManualDownloadScreen extends WorkspaceScreen {
 	private final ManualDownloadView session;
 	private final String modpackName;
 	private int lastResolvedCount = -1;
+	private boolean linksFailed;
+	private boolean copied;
 	private int hintY;
 
 	public ManualDownloadScreen(Screen parent, ManualDownloadView session, String modpackName, Runnable onCancel) {
@@ -38,6 +42,8 @@ public final class ManualDownloadScreen extends WorkspaceScreen {
 	protected void init() {
 		super.init();
 		lastResolvedCount = session.resolvedCount();
+		if (session.linksFailed() != linksFailed) copied = false;
+		linksFailed = session.linksFailed();
 		int width = RowListWidget.plainTextWidth(pageWidth());
 		List<ManualDownloadView.Item> items = session.items();
 		List<RowListWidget.Row> rows = new ArrayList<>(items.size());
@@ -46,7 +52,7 @@ public final class ManualDownloadScreen extends WorkspaceScreen {
 		ActionRow footer = row(
 				action("automodpack.cancel", this::back),
 				action("automodpack.manualDownload.openFolder", session::openWatchDirectory),
-				action("automodpack.manualDownload.openAll", session::openAllUrls));
+				linksFailed ? copyLinksAction() : action("automodpack.manualDownload.openAll", session::openAllUrls));
 		hintY = railTop(footer) - this.font.lineHeight - 4;
 		buildList(ROW_HEIGHT, PAGE_TOP, hintY - 4, rows, this::openRow, -1);
 		rail(footer);
@@ -64,6 +70,22 @@ public final class ManualDownloadScreen extends WorkspaceScreen {
 		return new RowListWidget.Row(List.of(firstLine, secondLine));
 	}
 
+	private ActionDefinition copyLinksAction() {
+		return action(copied ? "automodpack.error.copied" : "automodpack.manualDownload.copyLinks", this::copyLinks);
+	}
+
+	/** Every link still missing its file, one per line. */
+	private void copyLinks() {
+		String links = session.items()
+				.stream()
+				.filter(item -> !session.isResolved(item.sha1()))
+				.map(ManualDownloadView.Item::downloadUrl)
+				.collect(Collectors.joining("\n"));
+		Minecraft.getInstance().keyboardHandler.setClipboard(links);
+		copied = true;
+		rebuild();
+	}
+
 	private void openRow(int index) {
 		List<ManualDownloadView.Item> items = session.items();
 		if (index < 0 || index >= items.size()) return;
@@ -76,7 +98,7 @@ public final class ManualDownloadScreen extends WorkspaceScreen {
 		super.tick();
 		if (session.isCancelled()) {
 			back();
-		} else if (session.resolvedCount() != lastResolvedCount) {
+		} else if (session.resolvedCount() != lastResolvedCount || session.linksFailed() != linksFailed) {
 			rebuild();
 		}
 	}
@@ -90,8 +112,10 @@ public final class ManualDownloadScreen extends WorkspaceScreen {
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		String heading = modpackName.isBlank() ? VersionedText.str("automodpack.manualDownload.title")
 				: VersionedText.str("automodpack.manualDownload.titleNamed", modpackName);
-		MutableComponent subtitle = VersionedText
-				.text("automodpack.manualDownload.description", session.resolvedCount(), session.totalCount());
+		MutableComponent subtitle = linksFailed
+				? VersionedText.text("automodpack.manualDownload.linksFailed").withStyle(ChatFormatting.RED)
+				: VersionedText
+						.text("automodpack.manualDownload.description", session.resolvedCount(), session.totalCount());
 		drawPageHeader(matrices, VersionedText.literal(heading), subtitle, 0, mouseX, mouseY);
 
 		boolean readable = session.watchReadable();

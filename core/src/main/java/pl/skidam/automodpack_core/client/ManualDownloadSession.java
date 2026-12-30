@@ -14,12 +14,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
@@ -44,7 +46,7 @@ public final class ManualDownloadSession implements ManualDownloadView {
 	private final ClientStorage storage;
 	private final FileCache fileCache;
 	private final Path watchDirectory;
-	private final Consumer<String> urlOpener;
+	private final Function<String, CompletableFuture<Boolean>> urlOpener;
 	private final Consumer<Path> folderOpener;
 	private final Set<String> resolved = ConcurrentHashMap.newKeySet();
 	private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -54,6 +56,7 @@ public final class ManualDownloadSession implements ManualDownloadView {
 	/** Where dropped files came from: a browser that saves elsewhere puts the rest there too. */
 	private final Set<Path> dropDirectories = ConcurrentHashMap.newKeySet();
 	private volatile boolean watchReadable = true;
+	private volatile boolean linksFailed;
 
 	public ManualDownloadSession(List<Item> items, ClientStorage storage, FileCache fileCache) {
 		this(items, storage, fileCache, DownloadsFolder.resolve(), UriOpener::openUri,
@@ -61,7 +64,7 @@ public final class ManualDownloadSession implements ManualDownloadView {
 	}
 
 	ManualDownloadSession(List<Item> items, ClientStorage storage, FileCache fileCache, Path watchDirectory,
-			Consumer<String> urlOpener, Consumer<Path> folderOpener) {
+			Function<String, CompletableFuture<Boolean>> urlOpener, Consumer<Path> folderOpener) {
 		this.items = List.copyOf(Objects.requireNonNull(items, "items"));
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.fileCache = Objects.requireNonNull(fileCache, "fileCache");
@@ -112,15 +115,26 @@ public final class ManualDownloadSession implements ManualDownloadView {
 	@Override
 	public void openItemUrl(Item item) {
 		if (item == null || cancelled.get()) return;
-		urlOpener.accept(item.downloadUrl());
+		linksFailed = false;
+		openLink(item);
 	}
 
 	@Override
 	public void openAllUrls() {
 		if (cancelled.get()) return;
+		linksFailed = false;
 		for (Item item : items) {
-			if (!isResolved(item.sha1())) urlOpener.accept(item.downloadUrl());
+			if (!isResolved(item.sha1())) openLink(item);
 		}
+	}
+
+	private void openLink(Item item) {
+		urlOpener.apply(item.downloadUrl()).thenAccept(opened -> { if (!opened) linksFailed = true; });
+	}
+
+	@Override
+	public boolean linksFailed() {
+		return linksFailed;
 	}
 
 	@Override

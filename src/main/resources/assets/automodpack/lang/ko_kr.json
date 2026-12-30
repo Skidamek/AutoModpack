@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "클릭하여 CurseForge에서 열기",
   "automodpack.manualDownload.done": "다운로드됨",
   "automodpack.manualDownload.openAll": "모두 열기",
+  "automodpack.manualDownload.copyLinks": "링크 복사",
+  "automodpack.manualDownload.linksFailed": "시스템이 링크를 열지 못했습니다. 브라우저에 복사해 여세요",
   "automodpack.manualDownload.openFolder": "폴더 열기"
 }

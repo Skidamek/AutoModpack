@@ -725,5 +725,7 @@
   "automodpack.manualDownload.pending": "Kattints a CurseForge megnyitásához",
   "automodpack.manualDownload.done": "Letöltve",
   "automodpack.manualDownload.openAll": "Összes megnyitása",
+  "automodpack.manualDownload.copyLinks": "Linkek másolása",
+  "automodpack.manualDownload.linksFailed": "A rendszered nem tudta megnyitni a linkeket. Másold őket egy böngészőbe",
   "automodpack.manualDownload.openFolder": "Mappa megnyitása"
 }

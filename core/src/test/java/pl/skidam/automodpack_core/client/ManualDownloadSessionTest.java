@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -73,7 +75,8 @@ class ManualDownloadSessionTest {
 		FileCache cache = storage.identity().files;
 		List<String> openedUrls = new ArrayList<>();
 		ManualDownloadSession session = new ManualDownloadSession(
-				List.of(item), storage, cache, downloadsDir, openedUrls::add, p -> {});
+				List.of(item), storage, cache, downloadsDir,
+				url -> CompletableFuture.completedFuture(openedUrls.add(url)), p -> {});
 
 		// Partial browser download with matching size must be ignored.
 		Files.write(downloadsDir.resolve("optout.jar.crdownload"), expectedBytes);
@@ -110,10 +113,30 @@ class ManualDownloadSessionTest {
 				"https://www.curseforge.com/minecraft/mc-mods/optout/download/999");
 		ClientStorage storage = ClientStorage.open(gameDir);
 		ManualDownloadSession session = new ManualDownloadSession(
-				List.of(item), storage, storage.identity().files, downloadsDir, url -> {}, p -> {});
+				List.of(item), storage, storage.identity().files, downloadsDir,
+				url -> CompletableFuture.completedFuture(true), p -> {});
 
 		session.cancel();
 		assertFalse(session.awaitCompletion());
+	}
+
+	@Test
+	void aLinkThatDidNotOpenIsReportedUntilTheNextOneOpens() throws Exception {
+		Files.createDirectories(root.resolve("game"));
+		ClientStorage storage = ClientStorage.open(root.resolve("game"));
+		AtomicBoolean opens = new AtomicBoolean();
+		ManualDownloadView.Item item = new ManualDownloadView.Item(
+				"mods/a.jar", "a.jar", "c".repeat(40), 1, "https://example.org");
+		ManualDownloadSession session = new ManualDownloadSession(
+				List.of(item), storage, storage.identity().files, root.resolve("missing"),
+				url -> CompletableFuture.completedFuture(opens.get()), p -> {});
+
+		assertFalse(session.linksFailed());
+		session.openAllUrls();
+		assertTrue(session.linksFailed());
+		opens.set(true);
+		session.openItemUrl(item);
+		assertFalse(session.linksFailed());
 	}
 
 	@Test
@@ -124,7 +147,8 @@ class ManualDownloadSessionTest {
 		ClientStorage storage = ClientStorage.open(root.resolve("game"));
 		ManualDownloadSession session = new ManualDownloadSession(
 				List.of(new ManualDownloadView.Item("mods/a.jar", "a.jar", sha1, bytes.length, "https://example.org")),
-				storage, storage.identity().files, root.resolve("missing"), url -> {}, p -> {});
+				storage, storage.identity().files, root.resolve("missing"),
+				url -> CompletableFuture.completedFuture(true), p -> {});
 
 		session.offer(
 				List.of(Files.writeString(root.resolve("other.jar"), "something else"), root.resolve("gone.jar")));
@@ -149,7 +173,8 @@ class ManualDownloadSessionTest {
 							"mods/" + name, name, HashUtils.sha1(bytes), bytes.length, "https://example.org"));
 		}
 		ManualDownloadSession session = new ManualDownloadSession(
-				items, storage, storage.identity().files, root.resolve("downloads"), url -> {}, p -> {});
+				items, storage, storage.identity().files, root.resolve("downloads"),
+				url -> CompletableFuture.completedFuture(true), p -> {});
 
 		session.offer(List.of(Files.writeString(elsewhere.resolve("a.jar"), "a.jar")));
 		session.scanNow();
