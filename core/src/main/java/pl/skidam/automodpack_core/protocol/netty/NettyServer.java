@@ -354,19 +354,21 @@ public class NettyServer {
 			return Optional.ofNullable(serverChannel);
 		}
 
+		// An external endpoint's game-port advertisement outlives a config change, and would block the next registration.
+		if (ServerHolepunchBridge.isRegistered()) stop();
+
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
 		if (!config.modpackHost) {
 			LOGGER.warn("Built-in modpack hosting is disabled in config");
 			return Optional.empty();
 		}
 
-		// An externally served endpoint has no listener to prepare; HOLEPUNCH and MAGIC carry the route themselves.
-		if (endpointOwner() == EndpointOwner.EXTERNAL) {
-			return Optional.empty();
-		}
-
 		if (document(GenerationHosting.HEAD_DOCUMENT_KEY) == null) {
 			LOGGER.warn("No current generation record is prepared. Can't start modpack hosting.");
+			return Optional.empty();
+		}
+		if (endpointOwner() == EndpointOwner.EXTERNAL) {
+			advertiseOnGamePort();
 			return Optional.empty();
 		}
 		// The event loop validates secrets against an in-memory snapshot; this keeps it current off the event loop.
@@ -406,6 +408,24 @@ public class NettyServer {
 			LOGGER.error("Failed to start modpack hosting", e);
 			stop();
 			return Optional.empty();
+		}
+	}
+
+	/**
+	 * A static host serves the pack but cannot say what this server runs, so the server answers that itself on the
+	 * Minecraft port. It serves no pack here and does not count as {@link #isRunning}. Never reached with
+	 * {@code modpack-host = false}, where another AutoModpack host may own the pack and sign it with its own key.
+	 */
+	private void advertiseOnGamePort() {
+		if (ServerConfigStore.current().disableInternalTLS) return;
+		try {
+			startReaders();
+			prepareTls();
+			startSharedTraffic();
+			ServerHolepunchBridge.register(this, true);
+		} catch (Exception e) {
+			LOGGER.error("Failed to advertise this server's versions on the Minecraft port", e);
+			stop();
 		}
 	}
 

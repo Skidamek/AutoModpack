@@ -10,7 +10,9 @@ import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.WireJsons;
+import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.mcholepunch.Marker;
 
 /** Fetches GET /advertise over a TLS lane under the standard trust ladder, signed under the origin's signing pin when one is known. */
@@ -63,7 +65,11 @@ public final class AdvertiseFetcher {
 		return fetchAsync(probeInfo);
 	}
 
-	/** Fetches the advertisement from {@code connection}'s endpoint under its origin's trust ladder. */
+	/**
+	 * Fetches the advertisement from {@code connection}'s endpoint under its origin's trust ladder. A static pack host
+	 * serves none, so the Minecraft server is asked on its own port instead, but only under a known Server fingerprint:
+	 * without one, the self-signed certificate there would put a Verify step in front of a join that needs none.
+	 */
 	public static CompletableFuture<WireJsons.AdvertiseFields> fetchAsync(ConnectionJsons.ConnectionInfo connection) {
 		if (isEssentialRelayHost(connection.origin)) {
 			return CompletableFuture.failedFuture(
@@ -76,6 +82,14 @@ public final class AdvertiseFetcher {
 							.fromJson(new String(bytes, StandardCharsets.UTF_8));
 					if (ad != null && ad.route != null) ad.route.marker = connection.marker;
 					return ad;
-				}).whenComplete((ad, error) -> transport.close()));
+				}).whenComplete((ad, error) -> transport.close()).exceptionallyCompose(error -> {
+					String pin = transport.signingPin();
+					// Any status counts, because a bucket that hides its listing answers 403 for a file it does not have.
+					if (pin == null || connection.connectionMode == ModpackConnectionMode.HOLEPUNCH
+							|| HttpStatusException.verdictOf(Throwables.unwrap(error)) == null) {
+						return CompletableFuture.failedFuture(error);
+					}
+					return fetchAsync(connection.origin, connection.expectedFingerprint, pin, connection.marker);
+				}));
 	}
 }

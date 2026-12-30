@@ -237,16 +237,8 @@ public class DownloadClient implements PackTransport, HostTiles {
 		} catch (IOException e) {
 			return CompletableFuture.failedFuture(e);
 		}
-		return optionalSignature(connection, ContractRoutes.HEAD_SIGNATURE_KEY, "Head signature")
-				.thenApply(body -> new HeadSignatureFetch(body, peerLeaf, connection.trust()));
-	}
-
-	/** One signature document on {@code connection}, capped at {@link #MAX_SIGNATURE_BYTES}; null when the endpoint serves none to this lane. */
-	private static CompletableFuture<byte[]> optionalSignature(Connection connection, String key, String what) {
-		CappedByteArrayOutputStream body = new CappedByteArrayOutputStream(MAX_SIGNATURE_BYTES, what);
-		return connection.sendDownloadDocument(key.getBytes(StandardCharsets.UTF_8), null, null, null, body)
-				.handle((fetch, error) -> {
-					if (error == null) return body.toByteArray();
+		return signatureDocument(connection, ContractRoutes.HEAD_SIGNATURE_KEY, "Head signature")
+				.exceptionally(error -> {
 					Throwable cause = Throwables.unwrap(error);
 					HttpStatusException.Verdict verdict = HttpStatusException.verdictOf(cause);
 					// rc.8 answers 404, or 401 when it requires a secret this lane did not send.
@@ -255,14 +247,23 @@ public class DownloadClient implements PackTransport, HostTiles {
 						return null;
 					}
 					throw new CompletionException(cause);
-				});
+				})
+				.thenApply(body -> new HeadSignatureFetch(body, peerLeaf, connection.trust()));
+	}
+
+	/** One signature document on {@code connection}, capped at {@link #MAX_SIGNATURE_BYTES}. */
+	private static CompletableFuture<byte[]> signatureDocument(Connection connection, String key, String what) {
+		CappedByteArrayOutputStream body = new CappedByteArrayOutputStream(MAX_SIGNATURE_BYTES, what);
+		return connection.sendDownloadDocument(key.getBytes(StandardCharsets.UTF_8), null, null, null, body)
+				.thenApply(fetch -> body.toByteArray());
 	}
 
 	/**
 	 * Fetches the exact {@code /advertise} bytes, capped at {@link #MAX_ADVERTISE_BYTES}. Under a signing pin they count
-	 * only when {@code /advertise.sig} verifies under the pin and hashes to them, on any lane: a missing, invalid or
-	 * foreign signature is an identity mismatch, and bytes that still disagree with a valid signature after one refetch
-	 * of both fail like an unreachable host. {@code /advertise.sig} names no leaf, so it never binds a lane.
+	 * only when {@code /advertise.sig} verifies under the pin and hashes to them, on any lane: an invalid or foreign
+	 * signature is an identity mismatch. A missing one only means this endpoint advertises nothing, since a static host
+	 * never does, and fails with its own status. Bytes that still disagree with a valid signature after one refetch of
+	 * both fail like an unreachable host. {@code /advertise.sig} names no leaf, so it never binds a lane.
 	 */
 	public CompletableFuture<byte[]> fetchAdvertisement() {
 		String pin = signingPin();
@@ -273,7 +274,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 		return lanes
 				.withSlot(
 						0, WIRE_CHUNK_BYTES,
-						connection -> optionalSignature(
+						connection -> signatureDocument(
 								connection, ContractRoutes.ADVERTISE_SIGNATURE_KEY, "Advertise signature"))
 				.thenCompose(body -> {
 					AdvertiseSignature signature;
@@ -299,9 +300,6 @@ public class DownloadClient implements PackTransport, HostTiles {
 	}
 
 	private AdvertiseSignature judgeAdvertiseSignature(String pin, byte[] body) throws SigningPinMismatchException {
-		if (body == null) {
-			throw new SigningPinMismatchException(origin, pin, null, "the server published no signed advertisement");
-		}
 		AdvertiseSignature signature;
 		try {
 			signature = AdvertiseSignature.parse(body);

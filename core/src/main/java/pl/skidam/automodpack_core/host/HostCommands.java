@@ -365,10 +365,9 @@ public final class HostCommands {
 		// A forced publish that changed nothing still asks the clients that are behind to catch up.
 		if (result instanceof PackOutcomes.Published published && published.hostingSwapFailure() == null) {
 			// A start with nothing to serve left the host down, and joining players need it now.
-			if (hadNothingToServe && !Hosting.server().isRunning()
-					&& Hosting.server().endpointOwner() == NettyServer.EndpointOwner.BUILT_IN) {
+			if (hadNothingToServe && !Hosting.server().isRunning()) {
 				Hosting.server().start();
-				reportHostStart("started");
+				if (Hosting.server().endpointOwner() == NettyServer.EndpointOwner.BUILT_IN) reportHostStart("started");
 			}
 			tellOnline(notice, published.current().contentToken());
 		} else

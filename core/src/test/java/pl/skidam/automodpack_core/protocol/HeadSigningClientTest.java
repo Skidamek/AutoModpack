@@ -573,7 +573,7 @@ class HeadSigningClientTest {
 		assertEquals(2, count(peer, "/advertise"));
 	}
 
-	/** Every forgery of the advertisement under {@code signer}'s pin: changed bytes, and a missing, tampered or foreign signature. */
+	/** Every forgery of the advertisement under {@code signer}'s pin: changed bytes, and a missing, tampered or foreign signature. None is ever read; only a present signature can name another identity. */
 	private void assertForgedAdvertisementsRefused(ConnectionJsons.ConnectionInfo info, KeyStore trustStore)
 			throws Exception {
 		byte[] genuine = peer.store.get("advertise");
@@ -592,9 +592,9 @@ class HeadSigningClientTest {
 		peer.store.put("advertise", genuine);
 
 		peer.store.remove("advertise.sig");
-		var missing = assertInstanceOf(SigningPinMismatchException.class, advertiseFailure(info, trustStore));
-		assertEquals(signer.fingerprint(), missing.getExpectedFingerprint());
-		assertNull(missing.getPresentedFingerprint());
+		assertFalse(
+				advertiseFailure(info, trustStore) instanceof CertificatePinMismatchException,
+				"an endpoint that advertises nothing, such as a static host, is not another identity");
 
 		String advertiseSha256 = AdvertiseSignature.parse(signature).advertiseSha256();
 		peer.store.put(
