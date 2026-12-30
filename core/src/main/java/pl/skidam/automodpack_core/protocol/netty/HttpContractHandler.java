@@ -94,7 +94,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	/** Any control character a field value may not hold; a tab is legal (RFC 9110 §5.5). */
 	private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x08\\x0A-\\x1F\\x7F]");
 	private static final Pattern NOT_A_HOST = Pattern.compile("[\\s/?#@]");
-	private static final Pattern ABSOLUTE_TARGET = Pattern.compile("(?i)https?://[^/?#]*");
+	private static final Pattern ABSOLUTE_TARGET = Pattern.compile("(?i)^https?://[^/?#]*");
 	/** Methods this server knows but serves on no route: 405, where an unknown one is 501 (RFC 9110 §9.1). */
 	private static final Set<String> REFUSED_METHODS = Set
 			.of("POST", "PUT", "DELETE", "PATCH", "CONNECT", "OPTIONS", "TRACE");
@@ -160,7 +160,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			if (closing) return;
 			// Refused before the write, so the bytes we are about to reject are never buffered.
 			if (!accumulate(input)) {
-				rejectUnparseable(ctx, MAX_HELD_REQUEST_BYTES);
+				rejectOversized(ctx, MAX_HELD_REQUEST_BYTES);
 				return;
 			}
 			if (activeStream == null) serveLoop(ctx);
@@ -272,7 +272,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			// richer welcome than an unterminated trickle.
 			if (headerEnd < 0 || headerEnd > MAX_HEADER_BLOCK_BYTES) {
 				if (headerEnd > MAX_HEADER_BLOCK_BYTES || cumulation.readableBytes() > MAX_HEADER_BLOCK_BYTES) {
-					rejectUnparseable(ctx, MAX_HEADER_BLOCK_BYTES);
+					rejectOversized(ctx, MAX_HEADER_BLOCK_BYTES);
 				}
 				break;
 			}
@@ -293,7 +293,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		if (config.isAutoRead() != read) config.setAutoRead(read);
 	}
 
-	private void rejectUnparseable(ChannelHandlerContext ctx, int capBytes) {
+	private void rejectOversized(ChannelHandlerContext ctx, int capBytes) {
 		LOGGER.warn(
 				"HTTP request header block exceeded {} bytes (streaming={}, pending={}B); closing the connection",
 				capBytes, activeStream != null, cumulation == null ? 0 : cumulation.readableBytes());
@@ -311,7 +311,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		cumulation.skipBytes(4);
 
 		String[] lines = request.split("\r\n", -1);
-		String[] requestLine = lines[0].split(" ");
+		String[] requestLine = lines[0].split(" ", -1);
 		if (requestLine.length != 3 || !HTTP_VERSION.matcher(requestLine[2]).matches()
 				|| !TOKEN.matcher(requestLine[0]).matches()) {
 			LOGGER.warn("Unparseable HTTP request; closing the connection");

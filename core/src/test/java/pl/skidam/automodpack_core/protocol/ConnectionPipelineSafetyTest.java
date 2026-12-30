@@ -89,7 +89,7 @@ class ConnectionPipelineSafetyTest {
 	}
 
 	@ParameterizedTest
-	@CsvSource({"3, true", "4, false", "+3, false"})
+	@CsvSource({"3, true", "4, false", "+3, false", "'3,', false"})
 	void aSecondContentLengthMayOnlyRepeatTheFirst(String second, boolean accepted, @TempDir Path directory)
 			throws Exception {
 		byte[] object = {1, 2, 3};

@@ -689,8 +689,8 @@ class Connection implements AutoCloseable {
 
 	/** Digits, or the same digits repeated by a hop that merged duplicates; differing ones leave the framing unknown. */
 	private static long parseContentLength(String value) throws IOException {
-		String[] lengths = value.split(",");
-		String first = lengths.length == 0 ? "" : lengths[0].trim();
+		String[] lengths = value.split(",", -1);
+		String first = lengths[0].trim();
 		try {
 			for (String length : lengths) {
 				if (!length.trim().equals(first)) throw new NumberFormatException();

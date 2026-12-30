@@ -8,6 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.SocketTimeoutException;
 import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -154,5 +159,22 @@ class NetworkTimingsTest {
 				() -> cancelAbort.set(true));
 		assertTrue(cancelled.cancel(true));
 		assertTrue(cancelAbort.get(), "cancelling the managed future must close the underlying I/O");
+	}
+
+	@Test
+	void retryAfterTakesSecondsAndEveryHttpDateForm() {
+		assertEquals(2000, NetworkTimings.parseRetryAfterMillis("2"));
+		assertEquals(15_000, NetworkTimings.parseRetryAfterMillis("3600"));
+		assertEquals(-1, NetworkTimings.parseRetryAfterMillis("-1"));
+		assertEquals(-1, NetworkTimings.parseRetryAfterMillis("soon"));
+		// The three examples of RFC 9110 §5.6.7 name one past instant.
+		for (String past : List
+				.of("Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994")) {
+			assertEquals(0, NetworkTimings.parseRetryAfterMillis(past), past);
+		}
+		String soon = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.ENGLISH)
+				.format(ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(8));
+		long wait = NetworkTimings.parseRetryAfterMillis(soon);
+		assertTrue(wait >= 5000 && wait <= 8000, soon + " -> " + wait);
 	}
 }

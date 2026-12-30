@@ -152,6 +152,7 @@ public final class NetworkTimings {
 	private static Instant parseHttpDate(String value) {
 		// The two-digit form is read without its weekday, which only fits the century the sender meant.
 		String date = value.matches("[A-Z][a-z]+day, .*") ? value.substring(value.indexOf(' ') + 1) : value;
+		// HTTP dates name days and months in English, whatever the machine speaks.
 		DateTimeFormatter twoDigitYear = new DateTimeFormatterBuilder().appendPattern("dd-MMM-")
 				.appendValueReduced(ChronoField.YEAR, 2, 2, Year.now(ZoneOffset.UTC).getValue() - 49)
 				.appendPattern(" HH:mm:ss 'GMT'")

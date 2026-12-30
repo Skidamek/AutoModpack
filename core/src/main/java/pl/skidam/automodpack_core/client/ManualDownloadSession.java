@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -56,7 +57,9 @@ public final class ManualDownloadSession implements ManualDownloadView {
 	/** Where dropped files came from: a browser that saves elsewhere puts the rest there too. */
 	private final Set<Path> dropDirectories = ConcurrentHashMap.newKeySet();
 	private volatile boolean watchReadable = true;
-	private volatile boolean linksFailed;
+	/** Counts the player's requests to open links, so an opener that ends late never speaks for a newer one. */
+	private final AtomicInteger openRequests = new AtomicInteger();
+	private volatile int failedRequest;
 
 	public ManualDownloadSession(List<Item> items, ClientStorage storage, FileCache fileCache) {
 		this(items, storage, fileCache, DownloadsFolder.resolve(), UriOpener::openUri,
@@ -115,26 +118,26 @@ public final class ManualDownloadSession implements ManualDownloadView {
 	@Override
 	public void openItemUrl(Item item) {
 		if (item == null || cancelled.get()) return;
-		linksFailed = false;
-		openLink(item);
+		openLink(item, openRequests.incrementAndGet());
 	}
 
 	@Override
 	public void openAllUrls() {
 		if (cancelled.get()) return;
-		linksFailed = false;
+		int request = openRequests.incrementAndGet();
 		for (Item item : items) {
-			if (!isResolved(item.sha1())) openLink(item);
+			if (!isResolved(item.sha1())) openLink(item, request);
 		}
 	}
 
-	private void openLink(Item item) {
-		urlOpener.apply(item.downloadUrl()).thenAccept(opened -> { if (!opened) linksFailed = true; });
+	private void openLink(Item item, int request) {
+		urlOpener.apply(item.downloadUrl()).thenAccept(opened -> { if (!opened) failedRequest = request; });
 	}
 
 	@Override
 	public boolean linksFailed() {
-		return linksFailed;
+		int request = openRequests.get();
+		return request > 0 && failedRequest == request;
 	}
 
 	@Override

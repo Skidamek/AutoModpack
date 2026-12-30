@@ -140,6 +140,26 @@ class ManualDownloadSessionTest {
 	}
 
 	@Test
+	void anOpenerThatFailsLateSaysNothingAboutANewerClick() throws Exception {
+		Files.createDirectories(root.resolve("game"));
+		ClientStorage storage = ClientStorage.open(root.resolve("game"));
+		List<CompletableFuture<Boolean>> openers = new ArrayList<>();
+		ManualDownloadView.Item item = new ManualDownloadView.Item(
+				"mods/a.jar", "a.jar", "c".repeat(40), 1, "https://example.org");
+		ManualDownloadSession session = new ManualDownloadSession(
+				List.of(item), storage, storage.identity().files, root.resolve("missing"), url -> {
+					openers.add(new CompletableFuture<>());
+					return openers.get(openers.size() - 1);
+				}, p -> {});
+
+		session.openItemUrl(item);
+		session.openItemUrl(item);
+		openers.get(1).complete(true);
+		openers.get(0).complete(false);
+		assertFalse(session.linksFailed());
+	}
+
+	@Test
 	void aFileOfferedFromElsewhereCountsWhileTheWatchedFolderIsMissing() throws Exception {
 		byte[] bytes = "offered-mod-bytes".getBytes(StandardCharsets.UTF_8);
 		String sha1 = HashUtils.sha1(bytes);

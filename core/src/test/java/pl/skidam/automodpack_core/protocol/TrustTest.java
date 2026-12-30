@@ -245,6 +245,9 @@ class TrustTest {
 		assertEquals(WireCodec.ZSTD, WireCodec.negotiate("zstd;q=0.001"));
 		assertEquals(WireCodec.ZSTD, WireCodec.negotiate("ZSTD"));
 		assertNull(WireCodec.negotiate("zstd;q=maybe"));
+		assertNull(WireCodec.negotiate("identity;q=1.0, gzip;q=0.5"), "identity is weighed higher");
+		assertEquals(WireCodec.GZIP, WireCodec.negotiate("identity;q=0.5, gzip"));
+		for (String q : List.of("2", "-1", "NaN", "Infinity")) assertNull(WireCodec.negotiate("gzip;q=" + q), q);
 	}
 
 	@Test

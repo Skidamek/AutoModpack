@@ -49,7 +49,8 @@ class HttpContractTest extends HttpContractFixtures {
 		assertTrue(response.startsWith("HTTP/1.1 200 OK\r\n"), response);
 		assertTrue(response.contains("ETag: \"" + fixture.objectHash() + "\"\r\n"), response);
 		assertEquals(fixture.objectContent(), bodyOf(response));
-		for (String bad : List.of("/objects/zzzz", "/unknown", "/head/", "/head?v=2", "/waiting-music.ogg")) {
+		for (String bad : List
+				.of("/objects/zzzz", "/unknown", "/head/", "/head?v=2", "/waiting-music.ogg", "/headhttps://h")) {
 			assertEquals("HTTP/1.1 404 Not Found", statusOf(exchange(channel, request(bad))), bad);
 		}
 		assertTrue(channel.isOpen());
@@ -300,8 +301,8 @@ class HttpContractTest extends HttpContractFixtures {
 				"GET /head HTTP/1.1\r\nHost : contract.test\r\n\r\n", "GET /head HTTP/1.1\r\nAccept: nothing\r\n\r\n",
 				"GET /head HTTP/1.1\r\nHost: contract.test\r\nHost: contract.test\r\n\r\n",
 				request("/head", "Range: bytes=0-1", "Range: bytes=2-3"), request("/head", "no field"),
-				request("/head", "X-Bare: a\rb"), "GET /head HTTP/1.1\r\nHost: a/b\r\n\r\n",
-				"NOT-HTTP AT ALL\r\n\r\n")) {
+				request("/head", "X-Bare: a\rb"), "GET /head HTTP/1.1\r\nHost: a/b\r\n\r\n", "NOT-HTTP AT ALL\r\n\r\n",
+				request("/head").replace("HTTP/1.1", "HTTP/1.1  "))) {
 			EmbeddedChannel channel = channel();
 			assertTrue(exchange(channel, bad).startsWith("HTTP/1.1 400 Bad Request\r\n"), bad);
 			assertFalse(channel.isOpen());

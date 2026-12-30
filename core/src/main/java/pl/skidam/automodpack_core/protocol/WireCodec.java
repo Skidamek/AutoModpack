@@ -97,24 +97,27 @@ public enum WireCodec {
 	}
 
 	/**
-	 * The codec the header weighs highest, ours first among equals; null means identity. A {@code q} at or below zero, or
-	 * an unparseable one, excludes the coding.
+	 * The codec the header weighs highest, ours first among equals; null means identity, which wins only where the header
+	 * weighs it above every codec. A {@code q} of zero, or one RFC 9110 §12.4.2 does not allow, excludes the coding.
 	 */
 	public static WireCodec negotiate(String acceptEncoding) {
 		if (acceptEncoding == null) return null;
 		WireCodec best = null;
 		double bestQ = 0;
+		double identityQ = 0;
 		for (String token : acceptEncoding.split(",")) {
 			String[] parameters = token.split(";");
-			WireCodec codec = named(parameters[0].trim().toLowerCase(Locale.ROOT));
-			if (codec == null) continue;
+			String name = parameters[0].trim().toLowerCase(Locale.ROOT);
 			double q = quality(parameters);
+			if (name.equals("identity")) identityQ = q;
+			WireCodec codec = named(name);
+			if (codec == null) continue;
 			if (q > bestQ || q == bestQ && best != null && codec.ordinal() < best.ordinal()) {
 				best = codec;
 				bestQ = q;
 			}
 		}
-		return best;
+		return identityQ > bestQ ? null : best;
 	}
 
 	private static double quality(String[] parameters) {
@@ -122,7 +125,8 @@ public enum WireCodec {
 			String parameter = parameters[i].trim();
 			if (!parameter.regionMatches(true, 0, "q=", 0, 2)) continue;
 			try {
-				return Double.parseDouble(parameter.substring(2));
+				double q = Double.parseDouble(parameter.substring(2));
+				return q >= 0 && q <= 1 ? q : 0;
 			} catch (NumberFormatException unparseable) {
 				return 0;
 			}

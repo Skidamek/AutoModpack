@@ -9,11 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.List;
-import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
 
@@ -90,24 +85,7 @@ class HttpHeadTest {
 		assertThrows(IOException.class, () -> read("HTTP/1.1 200 OK\r\n folded: 1\r\n\r\n"));
 	}
 
-	@Test
-	void retryAfterTakesSecondsAndEveryHttpDateForm() {
-		assertEquals(2000, NetworkTimings.parseRetryAfterMillis("2"));
-		assertEquals(15_000, NetworkTimings.parseRetryAfterMillis("3600"));
-		assertEquals(-1, NetworkTimings.parseRetryAfterMillis("-1"));
-		assertEquals(-1, NetworkTimings.parseRetryAfterMillis("soon"));
-		// The three examples of RFC 9110 §5.6.7 name one past instant.
-		for (String past : List
-				.of("Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994")) {
-			assertEquals(0, NetworkTimings.parseRetryAfterMillis(past), past);
-		}
-		String soon = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.ENGLISH)
-				.format(ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(8));
-		long wait = NetworkTimings.parseRetryAfterMillis(soon);
-		assertTrue(wait >= 5000 && wait <= 8000, soon + " -> " + wait);
-	}
-
 	private static HttpHead read(String head) throws IOException {
-		return HttpHead.read(new ByteArrayInputStream(head.getBytes(StandardCharsets.US_ASCII)));
+		return HttpHead.read(new ByteArrayInputStream(head.getBytes(StandardCharsets.UTF_8)));
 	}
 }
