@@ -34,6 +34,7 @@ import javax.net.ssl.SSLSocket;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -80,6 +81,10 @@ class Connection implements AutoCloseable {
 	private final HostTraits host;
 	/** The authority every request of this lane names, without the default port. */
 	private final String hostHeader;
+	/** Normalized base path prefix for objects and documents ("" or "/..."). */
+	private final String basePath;
+	/** Normalized optional documents subfolder under basePath ("" or "/..."). */
+	private final String documentsPath;
 	private final byte[] requestLineSuffix;
 	// The download secret's header, written only while the lane reads BOUND; null when the session carries no secret.
 	private final byte[] authorization;
@@ -104,6 +109,12 @@ class Connection implements AutoCloseable {
 
 	Connection(SSLSocket socket, Socket transport, Supplier<LaneTrust> laneTrust, String secret, String hostHeader,
 			Executor executor, Runnable onSlotFreed, HostTraits host) throws IOException {
+		this(socket, transport, laneTrust, secret, hostHeader, "", "", executor, onSlotFreed, host);
+	}
+
+	Connection(SSLSocket socket, Socket transport, Supplier<LaneTrust> laneTrust, String secret, String hostHeader,
+			String basePath, String documentsPath, Executor executor, Runnable onSlotFreed, HostTraits host)
+			throws IOException {
 		if (socket == null || socket.isClosed()) throw new IOException("Server connection is closed");
 		if (transport != null && transport.isClosed()) throw new IOException("Server connection is closed");
 		this.socket = socket;
@@ -114,6 +125,8 @@ class Connection implements AutoCloseable {
 		this.onSlotFreed = onSlotFreed;
 		this.host = host;
 		this.laneTrust = laneTrust;
+		this.basePath = EndpointPaths.normalize(basePath);
+		this.documentsPath = EndpointPaths.normalize(documentsPath);
 		this.authorization = secret == null ? null
 				: ("Authorization: Bearer " + secret + "\r\n").getBytes(StandardCharsets.UTF_8);
 		this.hostHeader = NetUtils.httpsAuthority(hostHeader);
@@ -168,8 +181,8 @@ class Connection implements AutoCloseable {
 	public CompletableFuture<Path> sendDownloadFile(byte[] fileHash, ObjectTake take) {
 		return submit(
 				new Pending<>(
-						"/objects/" + new String(fileHash, StandardCharsets.UTF_8), take.destination(), take.chunks(),
-						take.debit(), () -> objectHeaders(take),
+						EndpointPaths.objectRequestPath(basePath, new String(fileHash, StandardCharsets.UTF_8)),
+						take.destination(), take.chunks(), take.debit(), () -> objectHeaders(take),
 						(request, head) -> deliverObject(request, take, head)));
 	}
 
@@ -226,8 +239,9 @@ class Connection implements AutoCloseable {
 			OutputStream tap) {
 		return submit(
 				new Pending<>(
-						"/" + new String(key, StandardCharsets.UTF_8), destination, chunkCallback, WIRE_CHUNK_BYTES,
-						() -> documentHeaders(conditional),
+						EndpointPaths
+								.documentRequestPath(basePath, documentsPath, new String(key, StandardCharsets.UTF_8)),
+						destination, chunkCallback, WIRE_CHUNK_BYTES, () -> documentHeaders(conditional),
 						(request, head) -> deliverDocument(request, conditional, tap, head)));
 	}
 

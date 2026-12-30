@@ -330,6 +330,8 @@ class ConfigMigrationGoldenTest {
 			bind-port = 25565
 			advertised-host = "play.example.com"
 			advertised-port = 25565
+			# HTTP mode only: URL base path for both objects and documents (for example /my-pack)
+			advertised-path = ""
 			disable-internal-tls = true
 			accept-proxy-protocol = true
 			bandwidth-limit = 5
@@ -413,6 +415,8 @@ class ConfigMigrationGoldenTest {
 			bind-port = 25570
 			advertised-host = "play.example.org"
 			advertised-port = 25571
+			# HTTP mode only: URL base path for both objects and documents (for example /my-pack)
+			advertised-path = ""
 			disable-internal-tls = true
 			accept-proxy-protocol = true
 			bandwidth-limit = 7
@@ -503,6 +507,8 @@ class ConfigMigrationGoldenTest {
 			bind-port = -1
 			advertised-host = ""
 			advertised-port = -1
+			# HTTP mode only: URL base path for both objects and documents (for example /my-pack)
+			advertised-path = ""
 			disable-internal-tls = false
 			accept-proxy-protocol = false
 			bandwidth-limit = 0

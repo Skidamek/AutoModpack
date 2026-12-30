@@ -19,6 +19,7 @@ import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.mcholepunch.Marker;
 
@@ -31,6 +32,8 @@ public class ConnectionJsons {
 		@SerializedName(value = "endpoint", alternate = "hostAddress")
 		public InetSocketAddress endpoint; // server-advertised AutoModpack route; not an authenticated identity
 		public ModpackConnectionMode connectionMode;
+		public String path; // optional HTTP base path (e.g. "/my-pack"), null when serving from the host root
+		public String documentsPath; // optional HTTP documents subfolder under path (e.g. "/v/1.4.0-12"), null when none
 		public String marker; // hex mcholepunch marker a proxy assigned this pack's server; null seals HOLEPUNCH lanes under AutoModpack's own
 		public List<String> approvedOrigins; // formatted origins the player allowed to serve this pack; origin always stays among them
 		public transient String expectedFingerprint; // runtime-only exact certificate pin bound to origin
@@ -49,6 +52,29 @@ public class ConnectionJsons {
 		public boolean isComplete() {
 			return origin != null && endpoint != null && connectionMode != null && !origin.getHostString().isBlank()
 					&& !endpoint.getHostString().isBlank();
+		}
+
+		public String basePath() {
+			return path == null ? "" : path;
+		}
+
+		public String documentsSubpath() {
+			return documentsPath == null ? "" : documentsPath;
+		}
+
+		public String documentPrefix() {
+			return EndpointPaths.documentPrefix(basePath(), documentsSubpath());
+		}
+
+		/** Copies this stored route under fresh runtime trust pins, keeping its endpoint, mode, paths, marker, and approved origins. */
+		public ConnectionInfo withTrust(InetSocketAddress routeOrigin, String certificatePin, String signingPin) {
+			ConnectionInfo copy = new ConnectionInfo(routeOrigin, endpoint, connectionMode, certificatePin);
+			copy.expectedSigningFingerprint = signingPin;
+			copy.path = path;
+			copy.documentsPath = documentsPath;
+			copy.marker = marker;
+			approvedOrigins().forEach(copy::approveOrigin);
+			return copy;
 		}
 
 		public List<String> approvedOrigins() {
@@ -73,6 +99,8 @@ public class ConnectionJsons {
 					object.addProperty("endpoint", AddressHelpers.formatAddress(source.endpoint));
 				}
 				object.add("connectionMode", context.serialize(source.connectionMode));
+				if (source.path != null) object.addProperty("path", source.path);
+				if (source.documentsPath != null) object.addProperty("documentsPath", source.documentsPath);
 				if (source.marker != null) object.addProperty("marker", source.marker);
 				if (!source.approvedOrigins().isEmpty()) {
 					JsonArray approved = new JsonArray();
@@ -95,6 +123,15 @@ public class ConnectionJsons {
 							? ModpackConnectionMode.HOLEPUNCH
 							: context.deserialize(modeElement, ModpackConnectionMode.class);
 					ConnectionInfo connection = new ConnectionInfo(origin, endpoint, connectionMode, null);
+					JsonElement pathElement = object.get("path");
+					if (pathElement != null && pathElement.isJsonPrimitive()) {
+						connection.path = EndpointPaths.normalizeOrNull(pathElement.getAsString());
+					}
+					JsonElement documentsPathElement = object.get("documentsPath");
+					if (documentsPathElement != null && documentsPathElement.isJsonPrimitive()) {
+						connection.documentsPath = EndpointPaths.normalizeOrNull(documentsPathElement.getAsString());
+					}
+					EndpointPaths.requireHttpForPaths(connectionMode, connection.path, connection.documentsPath);
 					JsonElement marker = object.get("marker");
 					if (marker != null && marker.isJsonPrimitive()) {
 						connection.marker = Marker.fromHex(marker.getAsString()).hex();
@@ -192,6 +229,8 @@ public class ConnectionJsons {
 		public String modpackId;
 		public String endpoint;
 		public ModpackConnectionMode connectionMode;
+		public String path;
+		public String documentsPath;
 		public String secret;
 		public String serverName;
 	}

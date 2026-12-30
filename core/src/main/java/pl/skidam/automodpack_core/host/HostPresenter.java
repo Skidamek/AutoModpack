@@ -104,7 +104,7 @@ final class HostPresenter {
 				"/automodpack generate if-content <guard-token> [notes <text...>]",
 				"/automodpack generate revert <seq> confirm [notes <text...>]",
 				"/automodpack generate replace-notes [text...]",
-				"/automodpack generate history/storage [collect [keep] confirm]/export-http [all] <dir>/export-packs [all]",
+				"/automodpack generate history/storage [collect [keep] confirm]/export-http [all] [documents \"<path>\"] <dir>/export-packs [all]",
 				"/automodpack host start/stop/restart/activity", "/automodpack host fingerprint [dns <hostname>]",
 				"/automodpack host bootstrap pin|install <address> [name <name>]",
 				"/automodpack invite <minecraft-address>", "/automodpack config reload",

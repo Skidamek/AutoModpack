@@ -86,19 +86,32 @@ public final class HostValidatorCache {
 		return normalized;
 	}
 
-	/** The cached raw ETag for one document on one endpoint, null when none; the value includes its quotes and replays verbatim. */
-	public synchronized String get(InetSocketAddress endpoint, String documentKey) {
-		return entries.get(key(endpoint, documentKey));
+	/** The cached raw ETag for one document under {@code documentPrefix} and mirror {@code sha1Hex}, null when none; the value includes its quotes and replays verbatim. */
+	public synchronized String get(
+			InetSocketAddress endpoint,
+			String documentPrefix,
+			String documentKey,
+			String sha1Hex) {
+		if (sha1Hex == null || sha1Hex.isBlank()) return null;
+		return entries.get(key(endpoint, documentPrefix, documentKey, sha1Hex));
 	}
 
-	/** Caches the raw ETag a 200 answer served for one document; null removes a stale entry (the host stopped sending one). */
-	public synchronized void put(InetSocketAddress endpoint, String documentKey, String etag) {
-		String key = key(endpoint, documentKey);
+	/** Caches the raw ETag a 200 answer served for one document with body hash {@code sha1Hex}; null removes any stale entry for that document. */
+	public synchronized void put(
+			InetSocketAddress endpoint,
+			String documentPrefix,
+			String documentKey,
+			String sha1Hex,
+			String etag) {
+		if (sha1Hex == null || sha1Hex.isBlank()) return;
+		String slotPrefix = slotPrefix(endpoint, documentPrefix, documentKey);
+		String key = slotPrefix + sha1Hex;
 		if (etag == null) {
-			if (entries.remove(key) == null) return;
+			if (!entries.keySet().removeIf(existing -> existing.startsWith(slotPrefix))) return;
 		} else {
-			if (etag.equals(entries.get(key))) return;
-			entries.remove(key); // re-insertion order: the most recently validated endpoint evicts last
+			if (etag.equals(entries.get(key)) && countWithPrefix(slotPrefix) == 1) return;
+			// Keep at most one validator per (endpoint, prefix, document) so frequent publishes on one host never evict others.
+			entries.keySet().removeIf(existing -> existing.startsWith(slotPrefix));
 			entries.put(key, etag);
 			while (entries.size() > MAX_ENTRIES) {
 				String eldest = entries.keySet().iterator().next();
@@ -113,7 +126,20 @@ public final class HostValidatorCache {
 		}
 	}
 
-	private static String key(InetSocketAddress endpoint, String documentKey) {
-		return AddressHelpers.formatAddress(endpoint) + " " + documentKey;
+	private int countWithPrefix(String slotPrefix) {
+		int count = 0;
+		for (String existing : entries.keySet()) {
+			if (existing.startsWith(slotPrefix)) count++;
+		}
+		return count;
+	}
+
+	private static String slotPrefix(InetSocketAddress endpoint, String documentPrefix, String documentKey) {
+		String prefix = documentPrefix == null ? "" : documentPrefix;
+		return AddressHelpers.formatAddress(endpoint) + prefix + " " + documentKey + " ";
+	}
+
+	private static String key(InetSocketAddress endpoint, String documentPrefix, String documentKey, String sha1Hex) {
+		return slotPrefix(endpoint, documentPrefix, documentKey) + sha1Hex;
 	}
 }

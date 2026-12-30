@@ -7,6 +7,7 @@ import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 
@@ -26,6 +27,8 @@ public final class BootstrapConfig {
 				: NetUtils.normalizeFingerprint(fields.signingFingerprint);
 		boolean hasEndpoint = fields.endpoint != null && !fields.endpoint.isBlank();
 		boolean hasModpackId = fields.modpackId != null && !fields.modpackId.isBlank();
+		String path = EndpointPaths.normalizeOrNull(fields.path);
+		String documentsPath = EndpointPaths.normalizeOrNull(fields.documentsPath);
 		String secret = Secrets.normalizeProvisioningSecret(fields.secret);
 		String serverName = normalizeServerName(fields.serverName);
 
@@ -34,8 +37,12 @@ public final class BootstrapConfig {
 			if (fields.connectionMode != null) {
 				throw new IllegalArgumentException("Bootstrap connectionMode requires an endpoint");
 			}
+			if (path != null || documentsPath != null) {
+				throw new IllegalArgumentException("Bootstrap endpoint path requires an endpoint");
+			}
 			if (secret != null) throw new IllegalArgumentException("Bootstrap secret requires an endpoint");
-			return new Validated(origin, fingerprint, signingFingerprint, null, null, null, null, serverName);
+			return new Validated(
+					origin, fingerprint, signingFingerprint, null, null, null, null, null, null, serverName);
 		}
 
 		if (!hasModpackId || !ModpackId.isValid(fields.modpackId)) {
@@ -44,10 +51,11 @@ public final class BootstrapConfig {
 		if (fields.connectionMode == null) {
 			throw new IllegalArgumentException("Bootstrap endpoint requires connectionMode");
 		}
+		EndpointPaths.requireHttpForPaths(fields.connectionMode, path, documentsPath);
 		InetSocketAddress endpoint = AddressHelpers.parseEndpoint(fields.endpoint);
 		return new Validated(
-				origin, fingerprint, signingFingerprint, fields.modpackId, endpoint, fields.connectionMode, secret,
-				serverName);
+				origin, fingerprint, signingFingerprint, fields.modpackId, endpoint, fields.connectionMode, path,
+				documentsPath, secret, serverName);
 	}
 
 	/** The endpoint a bootstrap install advertises: the explicit one, or what the config and connection mode say this host serves. */
@@ -83,7 +91,8 @@ public final class BootstrapConfig {
 			InetSocketAddress origin,
 			String signingFingerprint,
 			String serverName) {
-		return normalized(new Validated(origin, null, signingFingerprint, null, null, null, null, serverName));
+		return normalized(
+				new Validated(origin, null, signingFingerprint, null, null, null, null, null, null, serverName));
 	}
 
 	public static ConnectionJsons.KnownHostsBootstrapFields install(
@@ -94,9 +103,23 @@ public final class BootstrapConfig {
 			ModpackConnectionMode connectionMode,
 			String secret,
 			String serverName) {
+		return install(origin, signingFingerprint, modpackId, endpoint, connectionMode, null, null, secret, serverName);
+	}
+
+	public static ConnectionJsons.KnownHostsBootstrapFields install(
+			InetSocketAddress origin,
+			String signingFingerprint,
+			String modpackId,
+			InetSocketAddress endpoint,
+			ModpackConnectionMode connectionMode,
+			String path,
+			String documentsPath,
+			String secret,
+			String serverName) {
 		return normalized(
 				new Validated(
-						origin, null, signingFingerprint, modpackId, endpoint, connectionMode, secret, serverName));
+						origin, null, signingFingerprint, modpackId, endpoint, connectionMode, path, documentsPath,
+						secret, serverName));
 	}
 
 	/** The fields of {@code config} as an import reads them back, so an export always writes what an import accepts. */
@@ -112,6 +135,8 @@ public final class BootstrapConfig {
 		fields.modpackId = config.modpackId();
 		fields.endpoint = config.endpoint() == null ? null : AddressHelpers.formatAddress(config.endpoint());
 		fields.connectionMode = config.connectionMode();
+		fields.path = config.path();
+		fields.documentsPath = config.documentsPath();
 		fields.secret = config.secret();
 		fields.serverName = config.serverName();
 		return fields;
@@ -128,6 +153,8 @@ public final class BootstrapConfig {
 			String modpackId,
 			InetSocketAddress endpoint,
 			ModpackConnectionMode connectionMode,
+			String path,
+			String documentsPath,
 			String secret,
 			String serverName) {
 		public boolean installsModpack() {

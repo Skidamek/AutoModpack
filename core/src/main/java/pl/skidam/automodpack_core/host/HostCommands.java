@@ -24,6 +24,7 @@ import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.GameDirectory;
@@ -165,9 +166,17 @@ public final class HostCommands {
 			return FAILURE;
 		}
 		return exportBootstrap(() -> {
-			ModpackConnectionMode resolvedMode = mode == null ? ServerConfigStore.current().connectionMode : mode;
+			var serverConfig = ServerConfigStore.current();
+			ModpackConnectionMode resolvedMode = mode == null ? serverConfig.connectionMode : mode;
 			InetSocketAddress resolvedEndpoint = BootstrapConfig
-					.resolveEndpoint(origin, ServerConfigStore.current(), endpoint, resolvedMode);
+					.resolveEndpoint(origin, serverConfig, endpoint, resolvedMode);
+			boolean explicitEndpoint = endpoint != null && !endpoint.isBlank();
+			String configPath = EndpointPaths.normalizeOrNull(serverConfig.advertisedEndpointPath);
+			String configDocumentsPath = EndpointPaths.normalizeOrNull(serverConfig.advertisedDocumentsPath);
+			boolean inheritPaths = !explicitEndpoint && resolvedMode == ModpackConnectionMode.HTTP
+					&& serverConfig.connectionMode == ModpackConnectionMode.HTTP;
+			String path = inheritPaths ? configPath : null;
+			String documentsPath = inheritPaths ? configDocumentsPath : null;
 			PackDocument current = Hosting.role()
 					.currentDocument()
 					.orElseThrow(
@@ -177,8 +186,14 @@ public final class HostCommands {
 			writeBootstrap(
 					BootstrapConfig.install(
 							origin, Hosting.server().signingFingerprint(), modpackId, resolvedEndpoint, resolvedMode,
-							pins.provisioningSecret(gameDirectory), serverName),
+							path, documentsPath, pins.provisioningSecret(gameDirectory), serverName),
 					origin, packName(serverName, current, origin), true);
+			if (explicitEndpoint && resolvedMode == ModpackConnectionMode.HTTP
+					&& (configPath != null || configDocumentsPath != null)) {
+				presenter.line(
+						"Note: endpoint paths from server.toml are not copied when an explicit endpoint is given.",
+						ReplySink.Tone.YELLOW);
+			}
 		});
 	}
 
@@ -330,6 +345,7 @@ public final class HostCommands {
 			return reloaded;
 		}
 		presenter.line("AutoModpack server config reloaded!", ReplySink.Tone.GREEN, true);
+		NettyServer.logAdvertisedEndpoint(ServerConfigStore.current());
 		if (reloaded.get().connectionSettingsChanged()) {
 			presenter.line(
 					"Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW);
@@ -456,10 +472,14 @@ public final class HostCommands {
 	}
 
 	public int exportHttp(String directory, boolean includeAll) {
+		return exportHttp(directory, null, includeAll);
+	}
+
+	public int exportHttp(String directory, String documentsPath, boolean includeAll) {
 		if (refusedGeneration()) return FAILURE;
 		return async("HTTP export", "FAILED: could not export the HTTP contract tree: ", true, () -> {
 			presenter.line("Exporting the HTTP contract tree...", ReplySink.Tone.YELLOW, true);
-			HttpExporter.Result result = Hosting.executor().exportHttp(Path.of(directory), includeAll);
+			HttpExporter.Result result = Hosting.executor().exportHttp(Path.of(directory), documentsPath, includeAll);
 			if (result instanceof HttpExporter.Result.Exported exported) {
 				presenter.line(exported.receipt(directory), ReplySink.Tone.GREEN, true);
 			} else if (result instanceof HttpExporter.Result.Refused refused) {

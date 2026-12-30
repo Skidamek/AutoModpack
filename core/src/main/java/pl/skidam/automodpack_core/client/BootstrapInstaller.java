@@ -72,6 +72,8 @@ public final class BootstrapInstaller {
 				previousConnection = ConnectionStore.getConnection(storage, bootstrap.modpackId());
 				ConnectionJsons.ConnectionInfo seeded = new ConnectionJsons.ConnectionInfo(
 						bootstrap.origin(), bootstrap.endpoint(), bootstrap.connectionMode(), null);
+				seeded.path = bootstrap.path();
+				seeded.documentsPath = bootstrap.documentsPath();
 				ConnectionStore.saveConnection(storage, bootstrap.modpackId(), seeded);
 				storage.writePendingInstall(bootstrap.modpackId());
 			}

@@ -26,6 +26,8 @@ public class ServerConfigJsons {
 		public int bindPort = -1;
 		public String advertisedEndpointHost = "";
 		public int advertisedEndpointPort = -1;
+		public String advertisedEndpointPath = "";
+		public String advertisedDocumentsPath = "";
 		public boolean disableInternalTLS = false;
 		public boolean acceptProxyProtocol = false;
 		public ModpackConnectionMode connectionMode = ModpackConnectionMode.HOLEPUNCH;

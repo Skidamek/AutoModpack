@@ -189,10 +189,8 @@ public final class JoinSession {
 				return completed(JoinOutcome.CONTINUE);
 			}
 			ConnectionJsons.ConnectionInfo stored = originConnection.connection();
-			ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(
-					origin, stored.endpoint, stored.connectionMode, expectedFingerprint);
-			connectionInfo.expectedSigningFingerprint = expectedSigningFingerprint;
-			connectionInfo.marker = stored.marker;
+			ConnectionJsons.ConnectionInfo connectionInfo = stored
+					.withTrust(origin, expectedFingerprint, expectedSigningFingerprint);
 			Secrets.Secret secret = ConnectionStore.getClientSecret(storage, modpackId, origin);
 			LOGGER.info(
 					"AutoModpack server queries did not arrive this join; self-checking modpack {} against the stored connection",
@@ -452,10 +450,13 @@ public final class JoinSession {
 						: "automodpack.error.connection",
 				FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null);
 		if (connectionInfo != null && connectionInfo.origin != null && connectionInfo.endpoint != null) {
+			String endpointLabel = AddressHelpers.formatAddress(connectionInfo.endpoint) + connectionInfo.basePath();
 			request = request.withDiagnosticDetails(
-					"Origin: " + AddressHelpers.formatAddress(connectionInfo.origin),
-					"Endpoint: " + AddressHelpers.formatAddress(connectionInfo.endpoint),
+					"Origin: " + AddressHelpers.formatAddress(connectionInfo.origin), "Endpoint: " + endpointLabel,
 					"Mode: " + connectionInfo.connectionMode);
+			if (!connectionInfo.documentsSubpath().isEmpty()) {
+				request = request.withDiagnosticDetails("Documents path: " + connectionInfo.documentPrefix());
+			}
 			if (AddressHelpers.isLoopbackLiteral(connectionInfo.endpoint.getHostString())
 					&& connectionInfo.endpoint.getPort() != connectionInfo.origin.getPort()) {
 				request = request.withDiagnosticDetails(

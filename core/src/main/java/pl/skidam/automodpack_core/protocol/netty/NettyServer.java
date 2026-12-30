@@ -372,6 +372,7 @@ public class NettyServer {
 		}
 		if (endpointOwner() == EndpointOwner.EXTERNAL) {
 			advertiseOnGamePort();
+			logAdvertisedEndpoint(config);
 			return Optional.empty();
 		}
 		// The event loop validates secrets against an in-memory snapshot; this keeps it current off the event loop.
@@ -486,12 +487,41 @@ public class NettyServer {
 
 	/** What clients will dial, so a report shows the advertised route without reproducing the login. */
 	private void logAdvertisedEndpoint(ModpackConnectionMode mode) {
-		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+		logAdvertisedEndpoint(ServerConfigStore.current(), mode);
+	}
+
+	/** Logs the route this server currently advertises to joining players. */
+	public static void logAdvertisedEndpoint(ServerConfigJsons.ServerConfigFieldsV3 config) {
+		if (config != null) logAdvertisedEndpoint(config, config.connectionMode);
+	}
+
+	private static void logAdvertisedEndpoint(
+			ServerConfigJsons.ServerConfigFieldsV3 config,
+			ModpackConnectionMode mode) {
 		String host = config.advertisedEndpointHost == null || config.advertisedEndpointHost.isBlank() ? "<joined host>"
 				: config.advertisedEndpointHost;
 		String port = config.advertisedEndpointPort == -1 ? "<joined port>"
 				: Integer.toString(config.advertisedEndpointPort);
-		LOGGER.info("Modpack endpoint advertised to clients: {}:{} (mode {})", host, port, mode);
+		String basePath = config.advertisedEndpointPath == null ? "" : config.advertisedEndpointPath.trim();
+		String docsPath = config.advertisedDocumentsPath == null ? "" : config.advertisedDocumentsPath.trim();
+		if (mode == ModpackConnectionMode.HTTP && (!basePath.isEmpty() || !docsPath.isEmpty())) {
+			String docsNote = docsPath.isEmpty() ? "" : ", documents " + basePath + docsPath;
+			LOGGER.info(
+					"Modpack endpoint advertised to clients: {}:{}{} (mode {}{})", host, port, basePath, mode,
+					docsNote);
+			if (!docsPath.isEmpty() && config.modpackHost && config.bindPort != -1) {
+				LOGGER.warn(
+						"advertised-documents-path is set while the built-in HTTP listener is enabled on bind-port {}: AutoModpack's built-in listener serves only from root, so requests to {} will 404 unless an external host or rewriting proxy serves it.",
+						config.bindPort, basePath + docsPath);
+			}
+		} else {
+			LOGGER.info("Modpack endpoint advertised to clients: {}:{} (mode {})", host, port, mode);
+			if (mode != ModpackConnectionMode.HTTP && (!basePath.isEmpty() || !docsPath.isEmpty())) {
+				LOGGER.warn(
+						"advertised-path and advertised-documents-path apply only in HTTP mode and are ignored in {} mode.",
+						mode);
+			}
+		}
 		if (mode != ModpackConnectionMode.HOLEPUNCH && config.bindPort != -1 && config.advertisedEndpointPort == -1) {
 			LOGGER.warn(
 					"bind-port is {} but advertised-endpoint-port is -1: clients will use the port they joined on. Set advertised-endpoint-port if the modpack port is not the join port.",
