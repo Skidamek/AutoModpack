@@ -184,7 +184,7 @@ public final class UpdateJournal {
 	/** The document is published by one atomic replace, so any failure in it is unusable content rather than a torn tail. */
 	private static UpdateTransaction document(String line) {
 		try {
-			return UpdateTransaction.validated(ConfigTools.COMPACT.fromJson(line, UpdateTransaction.class));
+			return UpdateTransaction.read(line);
 		} catch (RuntimeException unusable) {
 			throw new IllegalArgumentException("The update transaction document is unusable", unusable);
 		}

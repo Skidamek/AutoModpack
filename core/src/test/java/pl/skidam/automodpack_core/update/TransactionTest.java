@@ -28,7 +28,6 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -267,14 +266,14 @@ class TransactionTest {
 		assertNull(new UpdateJournal(file).read());
 	}
 
+	/** The plan holds a field this build does not know, like one another version sealed. */
 	@Test
-	void validTransactionStillLoads() throws Exception {
+	void aPlanAnotherVersionSealedStillLoads() throws Exception {
 		Path file = temporaryDirectory.resolve("update-transaction.json");
 		String plan = "{\"modpackId\":\"packaa1\",\"contentToken\":\"" + TOKEN + "\",\"policySha1\":\"" + TOKEN
-				+ "\",\"ledgerDigest\":\"" + TOKEN + "\","
-				+ "\"files\":[],\"restartReasons\":[\"SELECTED_MODPACK\"],\"conflicts\":[],"
-				+ "\"plannedClientConfig\":null,\"consequences\":{\"changes\":[],\"effects\":[]}}";
-		String digest = UpdateTransaction.planDigest(ConfigTools.COMPACT.fromJson(plan, UpdatePlan.class));
+				+ "\",\"ledgerDigest\":\"" + TOKEN + "\"," + "\"files\":[],\"restartReasons\":[\"SELECTED_MODPACK\"],"
+				+ "\"conflicts\":[],\"unknownField\":\"kept in the seal\",\"consequences\":{\"changes\":[],\"effects\":[]}}";
+		String digest = UpdateTransaction.sealOf(JsonParser.parseString(plan));
 		Files.writeString(
 				file,
 				"{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION

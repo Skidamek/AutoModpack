@@ -12,6 +12,7 @@ import java.util.UUID;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.config.merge.MergeReceipt;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -61,8 +62,14 @@ public final class UpdateTransaction {
 		mergeReceiptRemovals = removals.isEmpty() ? null : removals;
 	}
 
-	static UpdateTransaction validated(UpdateTransaction transaction) {
-		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null
+	/**
+	 * Reads one persisted transaction. The seal is checked against the plan as it was written, because binding it first
+	 * would add the defaults of fields the build that wrote it did not have.
+	 */
+	static UpdateTransaction read(String json) {
+		JsonElement document = JsonParser.parseString(json);
+		UpdateTransaction transaction = ConfigTools.COMPACT.fromJson(document, UpdateTransaction.class);
+		if (transaction == null || transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null
 				|| transaction.purpose == null) {
 			throw new IllegalArgumentException("Persisted update transaction fields are incomplete");
 		}
@@ -70,7 +77,7 @@ public final class UpdateTransaction {
 		if (!HashUtils.isSha1(transaction.planDigest)) {
 			throw new IllegalArgumentException("Persisted update transaction carries no plan digest");
 		}
-		if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan))) {
+		if (!transaction.planDigest.equalsIgnoreCase(sealOf(document.getAsJsonObject().get("plan")))) {
 			throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
 		}
 		UpdatePlan current = transaction.plan.withoutLegacyOverlayRows();
@@ -169,7 +176,11 @@ public final class UpdateTransaction {
 
 	/** The one canonical seal of a durable plan: its persisted shape with object members sorted, hashed as it is written. */
 	public static String planDigest(UpdatePlan plan) {
-		return HashUtils.sha1(canonical(ConfigTools.COMPACT.toJsonTree(plan)).toString());
+		return sealOf(ConfigTools.COMPACT.toJsonTree(plan));
+	}
+
+	static String sealOf(JsonElement plan) {
+		return HashUtils.sha1(canonical(plan).toString());
 	}
 
 	private static JsonElement canonical(JsonElement element) {

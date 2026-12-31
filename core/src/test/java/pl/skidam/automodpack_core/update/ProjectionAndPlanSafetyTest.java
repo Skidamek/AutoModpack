@@ -85,12 +85,10 @@ class ProjectionAndPlanSafetyTest {
 		String persisted = ConfigTools.COMPACT.toJson(UpdateTransaction.createTimelineRestore(rc7, 1, "3".repeat(40)));
 		assertTrue(persisted.contains("\"overlayPackId\":\"abc1234\""), "the rc.7 digest covers the overlay row");
 
-		UpdateTransaction read = UpdateTransaction
-				.validated(ConfigTools.COMPACT.fromJson(persisted, UpdateTransaction.class));
+		UpdateTransaction read = UpdateTransaction.read(persisted);
 
 		assertEquals(List.of(live), read.plan().files());
-		UpdateTransaction reread = UpdateTransaction
-				.validated(ConfigTools.COMPACT.fromJson(ConfigTools.COMPACT.toJson(read), UpdateTransaction.class));
+		UpdateTransaction reread = UpdateTransaction.read(ConfigTools.COMPACT.toJson(read));
 		assertEquals(read.planDigest, reread.planDigest, "the journal written back verifies without the rows");
 	}
 
