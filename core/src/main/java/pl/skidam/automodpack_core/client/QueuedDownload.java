@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.protocol.PartialResume;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /** One object from enqueue to publication: what it is, where it can come from, the route this attempt took, and what the attempts so far cost it. */
 public class QueuedDownload {
@@ -52,6 +53,12 @@ public class QueuedDownload {
 	public final AtomicBoolean platformCounted = new AtomicBoolean();
 	/** Non-null when this attempt already hashed every byte [0, fileSize) in order (sequential stream or verified ZIP delta). */
 	public volatile String verifiedSha1;
+	/** Non-null when this attempt already computed the SHA-512 over every byte [0, fileSize). */
+	public volatile String verifiedSha512;
+	/** Expected SHA-512 from the head map or Modrinth; null when neither provides one. */
+	public volatile String expectedSha512;
+	/** Set when the last attempt observed a SHA-1 collision. */
+	public volatile Sha1CollisionException collision;
 
 	public QueuedDownload(String sha1, String name, List<DownloadSource> sources, String murmur, String fileType,
 			long fileSize, int seq, Runnable successCallback,

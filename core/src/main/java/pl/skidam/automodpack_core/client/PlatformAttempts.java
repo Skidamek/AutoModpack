@@ -19,6 +19,7 @@ import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.protocol.RangeUnusableException;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** A run's pulls from Modrinth and CurseForge: one blocking attempt at a time per worker, and what each failure costs its source. */
 final class PlatformAttempts {
@@ -71,10 +72,13 @@ final class PlatformAttempts {
 				PartialResume.Tiles tiles = PartialResume.scan(partial, task.fileSize);
 				long offset = tiles.nextByte();
 				if (offset >= task.fileSize) return AttemptOutcome.COMPLETED;
-				String streamedSha1 = http.download(
+				HashUtils.ContentDigests streamed = http.downloadDigests(
 						source, partial, task.fileSize, offset, tiles.stopBefore(offset), sampler.progressHook(),
 						sampler.rateFuseFloor, control);
-				if (streamedSha1 != null) task.verifiedSha1 = streamedSha1;
+				if (streamed != null) {
+					task.verifiedSha1 = streamed.sha1();
+					task.verifiedSha512 = streamed.sha512();
+				}
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			// A slow domain is not a broken one: this cancel was the rescue's own verdict, charged to nobody.
@@ -157,6 +161,7 @@ final class PlatformAttempts {
 							.commit(partial, PartialResume.sliceStart(start), task.fileSize));
 			// Multi-tile writes are out of order, so ObjectBatch hashes the assembled file from disk.
 			task.verifiedSha1 = null;
+			task.verifiedSha512 = null;
 		} catch (RangeUnusableException ignored) {
 			LOGGER.debug("Platform source serves no usable ranges for striped {}; downloading sequentially", task.name);
 		}

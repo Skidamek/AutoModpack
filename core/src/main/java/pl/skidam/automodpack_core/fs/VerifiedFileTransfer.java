@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /**
  * Durable file installation. One {@link #publish(Request)} verb owns the ordering every publication shares: content
@@ -117,7 +118,10 @@ public final class VerifiedFileTransfer {
 			Durability durability,
 			boolean targetKnownAbsent,
 			SourceProof proof,
-			Function<String, Path> objectPath) {
+			Function<String, Path> objectPath,
+			String expectedSha512,
+			Sha512Cache sha512Cache,
+			String fileName) {
 
 		public static Request of(
 				Path source,
@@ -129,7 +133,8 @@ public final class VerifiedFileTransfer {
 				Protection protection) {
 			return new Request(
 					source, target, expectedSize, expectedSha1, how, collision, protection, null, null,
-					how == How.LINK ? Durability.DEFER : Durability.INLINE, false, SourceProof.VERIFY, null);
+					how == How.LINK ? Durability.DEFER : Durability.INLINE, false, SourceProof.VERIFY, null, null, null,
+					null);
 		}
 
 		public Request {
@@ -141,6 +146,10 @@ public final class VerifiedFileTransfer {
 			Objects.requireNonNull(durability, "durability");
 			if (proof == null) proof = SourceProof.VERIFY;
 			if (expectedSize < 0) throw new IllegalArgumentException("Expected size is negative: " + expectedSize);
+			if (expectedSha512 != null && !HashUtils.isSha512(expectedSha512)) {
+				throw new IllegalArgumentException("Invalid expected SHA-512 digest");
+			}
+			expectedSha512 = expectedSha512 == null ? null : HashUtils.normalizeSha512(expectedSha512);
 		}
 
 		private boolean immutable() {
@@ -154,31 +163,32 @@ public final class VerifiedFileTransfer {
 		public Request cache(FileCache value) {
 			return new Request(
 					source, target, expectedSize, expectedSha1, how, collision, protection, value, sources, durability,
-					targetKnownAbsent, proof, objectPath);
+					targetKnownAbsent, proof, objectPath, expectedSha512, sha512Cache, fileName);
 		}
 
 		public Request sources(ValidatedSources value) {
 			return new Request(
 					source, target, expectedSize, expectedSha1, how, collision, protection, cache, value, durability,
-					targetKnownAbsent, proof, objectPath);
+					targetKnownAbsent, proof, objectPath, expectedSha512, sha512Cache, fileName);
 		}
 
 		public Request deferred() {
 			return new Request(
 					source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources,
-					Durability.DEFER, targetKnownAbsent, proof, objectPath);
+					Durability.DEFER, targetKnownAbsent, proof, objectPath, expectedSha512, sha512Cache, fileName);
 		}
 
 		public Request targetKnownAbsent(boolean value) {
 			return new Request(
 					source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability,
-					value, proof, objectPath);
+					value, proof, objectPath, expectedSha512, sha512Cache, fileName);
 		}
 
 		public Request proof(SourceProof value) {
 			return new Request(
 					source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability,
-					targetKnownAbsent, value == null ? SourceProof.VERIFY : value, objectPath);
+					targetKnownAbsent, value == null ? SourceProof.VERIFY : value, objectPath, expectedSha512,
+					sha512Cache, fileName);
 		}
 
 		public Request callerSha1(String value) {
@@ -193,7 +203,25 @@ public final class VerifiedFileTransfer {
 		public Request objectPath(Function<String, Path> value) {
 			return new Request(
 					source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability,
-					targetKnownAbsent, proof, value);
+					targetKnownAbsent, proof, value, expectedSha512, sha512Cache, fileName);
+		}
+
+		public Request expectedSha512(String value) {
+			return new Request(
+					source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability,
+					targetKnownAbsent, proof, objectPath, value, sha512Cache, fileName);
+		}
+
+		public Request sha512Cache(Sha512Cache value) {
+			return new Request(
+					source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability,
+					targetKnownAbsent, proof, objectPath, expectedSha512, value, fileName);
+		}
+
+		public Request fileName(String value) {
+			return new Request(
+					source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability,
+					targetKnownAbsent, proof, objectPath, expectedSha512, sha512Cache, value);
 		}
 	}
 
@@ -222,14 +250,84 @@ public final class VerifiedFileTransfer {
 	 */
 	public static void requireHashed(Path temporary, long expectedSize, String expectedSha1, String actualSha1)
 			throws IOException {
+		requireHashed(temporary, expectedSize, expectedSha1, actualSha1, null, null, null);
+	}
+
+	/**
+	 * Same check with SHA-512. When SHA-1 matches while SHA-512 differs, throws {@link Sha1CollisionException}
+	 * instead of a generic mismatch so callers can tell a proven collision from a bad download.
+	 */
+	public static void requireHashed(
+			Path temporary,
+			long expectedSize,
+			String expectedSha1,
+			String actualSha1,
+			String expectedSha512,
+			String actualSha512,
+			String fileName) throws IOException {
 		if (Files.size(temporary) != expectedSize || actualSha1 == null || !expectedSha1.equalsIgnoreCase(actualSha1)) {
 			throw new VerificationMismatchException("Downloaded file failed size/SHA-1 verification: " + temporary);
+		}
+		if (expectedSha512 != null) {
+			String actual = actualSha512 != null ? actualSha512 : HashUtils.sha512File(temporary);
+			if (!expectedSha512.equalsIgnoreCase(actual)) {
+				String label = fileName == null ? String.valueOf(temporary.getFileName()) : fileName;
+				throw new Sha1CollisionException(
+						"File " + label + " matches SHA-1 " + expectedSha1 + " but failed SHA-512 verification",
+						HashUtils.normalizeSha1(expectedSha1), HashUtils.normalizeSha512(expectedSha512),
+						HashUtils.normalizeSha512(actual), label, temporary);
+			}
+		}
+	}
+
+	/**
+	 * Enforces the single CAS invariant: never replace a stored immutable object with another byte sequence that has
+	 * the same SHA-1 and a different SHA-512, even when the caller asked for {@link Collision#ALWAYS_REPLACE}.
+	 */
+	private static void refuseCollisionOverwrite(Request request) throws IOException {
+		if (!request.immutable() || request.targetKnownAbsent() || !HashUtils.isSha1(request.expectedSha1())) return;
+		Path target = request.target();
+		if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) return;
+		// Only a target that actually holds the same SHA-1 can be a collision; corrupt bit-flips may still be repaired.
+		if (!matchesSha1(request, target)) return;
+		Sha512Cache sha512Cache = resolveSha512Cache(request);
+		String existingSha512 = sha512Cache != null ? sha512Cache.getOrComputeSha512Immutable(target)
+				: HashUtils.sha512File(target);
+		String incomingSha512 = request.expectedSha512();
+		if (incomingSha512 == null) {
+			Path source = request.source();
+			if (Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
+				incomingSha512 = sha512Cache != null ? sha512Cache.getOrComputeSha512Immutable(source)
+						: HashUtils.sha512File(source);
+			}
+		}
+		if (incomingSha512 != null && !existingSha512.equalsIgnoreCase(incomingSha512)) {
+			String label = request.fileName() != null ? request.fileName() : String.valueOf(target.getFileName());
+			throw new Sha1CollisionException(
+					"Refusing to replace stored object " + request.expectedSha1()
+							+ " with a different file sharing the same SHA-1 (" + label + ")",
+					HashUtils.normalizeSha1(request.expectedSha1()), HashUtils.normalizeSha512(incomingSha512),
+					HashUtils.normalizeSha512(existingSha512), label, target);
+		}
+	}
+
+	private static boolean matchesSha1(Request request, Path file) {
+		try {
+			if (Files.size(file) != request.expectedSize()) return false;
+			if (request.cache() != null) {
+				return FileIntegrity
+						.matchesNamed(file, request.expectedSize(), request.expectedSha1(), request.cache());
+			}
+			return HashUtils.hashFile(file).equalsIgnoreCase(request.expectedSha1());
+		} catch (IOException unreadable) {
+			return false;
 		}
 	}
 
 	private static Publication publishCopy(Request request) throws IOException {
 		Path target = request.target();
 		Path parent = OsPaths.requirePublishableParent(target, "Target path");
+		refuseCollisionOverwrite(request);
 		if (request.collision() != Collision.ALWAYS_REPLACE && targetMatches(request)) {
 			protect(request, target);
 			recordIfInline(request);
@@ -261,6 +359,7 @@ public final class VerifiedFileTransfer {
 		Path source = request.source();
 		Path target = request.target();
 		Path parent = OsPaths.requirePublishableParent(target, "Target path");
+		refuseCollisionOverwrite(request);
 		if (!request.targetKnownAbsent() && request.collision() != Collision.ALWAYS_REPLACE && FileIntegrity
 				.matchesObject(target, source, request.expectedSize(), request.expectedSha1(), request.cache())) {
 			protect(request, target);
@@ -321,6 +420,7 @@ public final class VerifiedFileTransfer {
 		Path source = request.source();
 		Path target = request.target();
 		Path parent = OsPaths.requirePublishableParent(target, "Target path");
+		refuseCollisionOverwrite(request);
 		if (request.collision() == Collision.KEEP_EXISTING && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
 			if (!targetMatches(request)) throw differentFile(target);
 			protect(request, target);
@@ -440,9 +540,19 @@ public final class VerifiedFileTransfer {
 		recordIfInline(request);
 	}
 
+	private static Sha512Cache resolveSha512Cache(Request request) {
+		if (request.sha512Cache() != null) return request.sha512Cache();
+		return request.cache() == null ? null : request.cache().sha512Cache();
+	}
+
 	private static void recordIfInline(Request request) throws IOException {
-		if (request.durability() == Durability.INLINE && request.cache() != null) {
+		if (request.durability() != Durability.INLINE) return;
+		if (request.cache() != null) {
 			request.cache().overwriteCache(request.target(), request.expectedSha1());
+		}
+		Sha512Cache sha512Cache = resolveSha512Cache(request);
+		if (sha512Cache != null && request.immutable() && request.expectedSha512() != null) {
+			sha512Cache.recordImmutable(request.target(), request.expectedSha1(), request.expectedSha512());
 		}
 	}
 

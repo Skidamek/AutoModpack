@@ -171,6 +171,20 @@ public class HttpFileDownloader {
 			IntConsumer progressAction,
 			long rateFuseFloorBytesPerSecond,
 			AttemptControl control) throws IOException, InterruptedException {
+		HashUtils.ContentDigests digests = downloadDigests(
+				source, target, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond, control);
+		return digests == null ? null : digests.sha1();
+	}
+
+	public HashUtils.ContentDigests downloadDigests(
+			DownloadSource source,
+			Path target,
+			long fileSize,
+			long offset,
+			long stopAt,
+			IntConsumer progressAction,
+			long rateFuseFloorBytesPerSecond,
+			AttemptControl control) throws IOException, InterruptedException {
 		return pull(
 				source, target, false, fileSize, offset, stopAt, progressAction, rateFuseFloorBytesPerSecond,
 				AttemptControl.orUncancelled(control), null);
@@ -438,7 +452,7 @@ public class HttpFileDownloader {
 	}
 
 	/** One request: into the staging directory {@code target} with the resume rules, or exactly one range into the file {@code target}. */
-	private String pull(
+	private HashUtils.ContentDigests pull(
 			DownloadSource source,
 			Path target,
 			boolean exactRange,
@@ -513,9 +527,9 @@ public class HttpFileDownloader {
 									NetUtils.closeQuietly(rawIn);
 								});
 				long written = writeOffset;
-				MessageDigest streamingDigest = !exactRange && writeOffset == 0 && stopAt >= fileSize
-						? HashUtils.newSha1Digest()
-						: null;
+				boolean streamHash = !exactRange && writeOffset == 0 && stopAt >= fileSize;
+				MessageDigest streamingSha1 = streamHash ? HashUtils.newSha1Digest() : null;
+				MessageDigest streamingSha512 = streamHash ? HashUtils.newSha512Digest() : null;
 				InputStream wire = trickleFuse == null ? rawIn : new WireByteCounter(rawIn, trickleFuse::onBytes);
 				try (BodyWatch watch = new BodyWatch(rawIn, target.getFileName(), trickleFuse, control);
 						InputStream in = codec == null ? wire : codec.unwrap(wire);
@@ -530,7 +544,10 @@ public class HttpFileDownloader {
 							throw new IOException(
 									"Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
 						}
-						if (streamingDigest != null) streamingDigest.update(buffer, 0, bytesRead);
+						if (streamingSha1 != null) {
+							streamingSha1.update(buffer, 0, bytesRead);
+							streamingSha512.update(buffer, 0, bytesRead);
+						}
 						out.write(buffer, 0, bytesRead);
 						written += bytesRead;
 						watch.lastProgressNanos = System.nanoTime();
@@ -548,9 +565,12 @@ public class HttpFileDownloader {
 							"Platform body ended at " + written + " of " + expectedEnd + " bytes for "
 									+ target.getFileName());
 				}
-				return streamingDigest != null && written == fileSize
-						? HexFormat.of().formatHex(streamingDigest.digest())
-						: null;
+				if (streamingSha1 != null && written == fileSize) {
+					HexFormat hex = HexFormat.of();
+					return new HashUtils.ContentDigests(
+							hex.formatHex(streamingSha1.digest()), hex.formatHex(streamingSha512.digest()));
+				}
+				return null;
 			}
 		}
 	}

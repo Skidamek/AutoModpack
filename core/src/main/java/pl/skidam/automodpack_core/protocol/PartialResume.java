@@ -358,6 +358,12 @@ public final class PartialResume {
 	 * only name the staging directory has for that inode, so it never shares a writable inode with a straggler writer.
 	 */
 	public static String assembleHashing(Path directory, Path destination, long fileSize) throws IOException {
+		return assembleHashingBoth(directory, destination, fileSize).sha1();
+	}
+
+	/** Hashes the data file for both SHA-1 and SHA-512 in one pass and moves it to {@code destination}. */
+	public static HashUtils.ContentDigests assembleHashingBoth(Path directory, Path destination, long fileSize)
+			throws IOException {
 		return assemble(directory, destination, fileSize, true);
 	}
 
@@ -369,14 +375,15 @@ public final class PartialResume {
 		assemble(directory, destination, fileSize, false);
 	}
 
-	private static String assemble(Path directory, Path destination, long fileSize, boolean hash) throws IOException {
+	private static HashUtils.ContentDigests assemble(Path directory, Path destination, long fileSize, boolean hash)
+			throws IOException {
 		if (fileSize < 0) throw new IOException("Negative object size");
 		if (!complete(directory, fileSize)) throw new IOException("Incomplete slices for " + directory.getFileName());
 		Path parent = destination.getParent();
 		if (parent != null) Files.createDirectories(parent);
 		if (fileSize == 0) {
 			Files.write(destination, new byte[0]);
-			return HashUtils.sha1(new byte[0]);
+			return new HashUtils.ContentDigests(HashUtils.sha1(new byte[0]), HashUtils.sha512(new byte[0]));
 		}
 		Path data = dataFile(directory);
 		if (!Files.isRegularFile(data)) throw new IOException("No data file for " + directory.getFileName());
@@ -384,7 +391,7 @@ public final class PartialResume {
 		if (stored < fileSize) throw new IOException("Assembled object size does not match " + fileSize);
 		// The scan above already reported the excess.
 		if (stored > fileSize) LocalFileWriter.trim(data, fileSize);
-		String hashed = hash ? HashUtils.hashFile(data) : null;
+		HashUtils.ContentDigests hashed = hash ? HashUtils.digestBoth(data) : null;
 		Files.move(data, destination, StandardCopyOption.REPLACE_EXISTING);
 		return hashed;
 	}

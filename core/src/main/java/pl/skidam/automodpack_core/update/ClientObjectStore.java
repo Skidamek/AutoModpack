@@ -22,12 +22,14 @@ import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /** Measures and explicitly maintains the client shared object store. */
 public final class ClientObjectStore {
@@ -81,7 +83,38 @@ public final class ClientObjectStore {
 			List<Path> candidates,
 			FileCache cache,
 			CorruptObjectPolicy corruptObjectPolicy) throws IOException {
+		return acquireVerified(storeObject, sha1, null, size, candidates, cache, null, null, corruptObjectPolicy);
+	}
+
+	/**
+	 * Same verified acquisition with SHA-512. When {@code storeObject} matches {@code sha1} and {@code size} but holds
+	 * another SHA-512, throws {@link Sha1CollisionException} without evicting or overwriting it; candidates with
+	 * another SHA-512 are skipped.
+	 */
+	public static Acquisition acquireVerified(
+			Path storeObject,
+			String sha1,
+			String expectedSha512,
+			long size,
+			List<Path> candidates,
+			FileCache cache,
+			Sha512Cache sha512Cache,
+			String fileName,
+			CorruptObjectPolicy corruptObjectPolicy) throws IOException {
+		Sha512Cache resolvedSha512 = sha512Cache;
+		if (resolvedSha512 == null && cache != null) resolvedSha512 = cache.sha512Cache();
 		if (FileIntegrity.matchesNamed(storeObject, size, sha1, cache)) {
+			if (expectedSha512 != null) {
+				String actualSha512 = resolvedSha512 != null ? resolvedSha512.getOrComputeSha512Immutable(storeObject)
+						: HashUtils.sha512File(storeObject);
+				if (!expectedSha512.equalsIgnoreCase(actualSha512)) {
+					String label = fileName != null ? fileName : String.valueOf(storeObject.getFileName());
+					throw new Sha1CollisionException(
+							"Stored object for " + label + " matches SHA-1 " + sha1 + " but has a different SHA-512",
+							HashUtils.normalizeSha1(sha1), HashUtils.normalizeSha512(expectedSha512),
+							HashUtils.normalizeSha512(actualSha512), label, storeObject);
+				}
+			}
 			return new Acquisition(Acquisition.Outcome.PRESENT, null);
 		}
 		IOException evictionFailure = null;
@@ -96,7 +129,17 @@ public final class ClientObjectStore {
 		if (evictionFailure != null) return new Acquisition(Acquisition.Outcome.EVICTION_FAILED, evictionFailure);
 		for (Path candidate : candidates) {
 			if (!FileIntegrity.matchesObject(candidate, storeObject, size, sha1, cache)) continue;
-			VerifiedFileTransfer.publish(objectCopy(candidate, storeObject, size, sha1, cache));
+			String candidateSha512 = null;
+			if (expectedSha512 != null) {
+				candidateSha512 = resolvedSha512 != null ? resolvedSha512.getOrComputeSha512Immutable(candidate)
+						: HashUtils.sha512File(candidate);
+				if (!expectedSha512.equalsIgnoreCase(candidateSha512)) continue;
+			}
+			VerifiedFileTransfer.publish(
+					objectCopy(
+							candidate, storeObject, size, sha1,
+							expectedSha512 != null ? expectedSha512 : candidateSha512, cache, resolvedSha512,
+							fileName));
 			return new Acquisition(Acquisition.Outcome.COPIED, null);
 		}
 		return new Acquisition(Acquisition.Outcome.MISSING_SOURCE, null);
@@ -107,20 +150,37 @@ public final class ClientObjectStore {
 			Path object,
 			long size,
 			String sha1,
-			FileCache cache) {
+			String expectedSha512,
+			FileCache cache,
+			Sha512Cache sha512Cache,
+			String fileName) {
 		return VerifiedFileTransfer.Request
 				.of(
 						source, object, size, sha1, VerifiedFileTransfer.How.COPY,
 						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-				.cache(cache);
+				.cache(cache)
+				.expectedSha512(expectedSha512)
+				.sha512Cache(sha512Cache)
+				.fileName(fileName);
 	}
 
 	/** Keeps a copy of {@code source}, whose bytes are {@code sha1}, in the store. An object that is already there stays. */
 	static void storeCopy(ClientStorage storage, Path source, String sha1, long size) throws IOException {
 		Path object = storage.objectFile(sha1);
 		FileCache cache = storage.identity().files;
-		if (FileIntegrity.matchesNamed(object, size, sha1, cache)) return;
-		VerifiedFileTransfer.publish(objectCopy(source, object, size, sha1, cache));
+		Sha512Cache sha512 = storage.identity().sha512;
+		String incomingSha512 = sha512.getOrComputeSha512Immutable(source);
+		if (FileIntegrity.matchesNamed(object, size, sha1, cache)) {
+			String existingSha512 = sha512.getOrComputeSha512Immutable(object);
+			if (!existingSha512.equalsIgnoreCase(incomingSha512)) {
+				throw new Sha1CollisionException(
+						"Refusing to pair stored object " + sha1 + " with a different file sharing the same SHA-1",
+						HashUtils.normalizeSha1(sha1), incomingSha512, existingSha512,
+						String.valueOf(source.getFileName()), object);
+			}
+			return;
+		}
+		VerifiedFileTransfer.publish(objectCopy(source, object, size, sha1, incomingSha512, cache, sha512, null));
 	}
 
 	/**
@@ -133,11 +193,21 @@ public final class ClientObjectStore {
 		if (!HashUtils.sha1(bytes).equals(hash)) {
 			throw new IOException("Object bytes do not match their content hash: " + hash);
 		}
+		String expectedSha512 = HashUtils.sha512(bytes);
 		Path object = storage.objectFile(hash);
 		FileCache cache = storage.identity().files;
+		Sha512Cache sha512 = storage.identity().sha512;
 		// The bytes were hash-proven above, so the named tripwire proves the object on disk is those same bytes; a size-only
 		// check would keep a same-size bit flip and serve corrupt bytes as this content address.
-		if (FileIntegrity.matchesNamed(object, bytes.length, hash, cache)) return;
+		if (FileIntegrity.matchesNamed(object, bytes.length, hash, cache)) {
+			String existingSha512 = sha512.getOrComputeSha512Immutable(object);
+			if (!existingSha512.equalsIgnoreCase(expectedSha512)) {
+				throw new Sha1CollisionException(
+						"Refusing to replace stored object " + hash + " with different bytes sharing the same SHA-1",
+						hash, expectedSha512, existingSha512, hash, object);
+			}
+			return;
+		}
 		Path parent = object.getParent();
 		if (parent == null) throw new IOException("Client object path has no parent: " + object);
 		Files.createDirectories(parent);
@@ -145,7 +215,9 @@ public final class ClientObjectStore {
 		try {
 			Files.write(temporary, bytes);
 			// The caller took the SHA-1 over exactly these bytes, so the publication copies without a second read.
-			VerifiedFileTransfer.publish(objectCopy(temporary, object, bytes.length, hash, cache).callerSha1(hash));
+			VerifiedFileTransfer.publish(
+					objectCopy(temporary, object, bytes.length, hash, expectedSha512, cache, sha512, hash)
+							.callerSha1(hash));
 		} finally {
 			Files.deleteIfExists(temporary);
 		}

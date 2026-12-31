@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.JarFacts;
@@ -49,6 +50,8 @@ import pl.skidam.automodpack_core.update.UpdatePlanner;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.update.VersionSwitches;
+import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, removal, and replan. */
 final class ApplyPlan {
@@ -179,6 +182,7 @@ final class ApplyPlan {
 		UpdatePlan plan = prepared.plan();
 		ClientMergeResolver.Resolution mergeResolution = prepared.mergeResolution();
 		FileCache cache = storage.identity().files;
+		Sha512Cache sha512Cache = storage.identity().sha512;
 		Map<String, ModpackContentItem> itemsByHash = null;
 		for (FileEdit operation : plan.files()) {
 			if (!operation.hasWork() || operation.landed() || operation.after() == null) continue;
@@ -186,7 +190,18 @@ final class ApplyPlan {
 				continue;
 			}
 			Path storeFile = storage.objectFile(operation.expectedHash());
+			String expectedSha512 = prepared.target().document().expectedSha512(operation.expectedHash());
 			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache)) {
+				if (expectedSha512 != null) {
+					String actualSha512 = sha512Cache.getOrComputeSha512Immutable(storeFile);
+					if (!expectedSha512.equalsIgnoreCase(actualSha512)) {
+						throw new Sha1CollisionException(
+								"Stored object for " + operation.relativePath() + " matches SHA-1 "
+										+ operation.expectedHash() + " but has a different SHA-512",
+								HashUtils.normalizeSha1(operation.expectedHash()), expectedSha512, actualSha512,
+								operation.relativePath(), storeFile);
+					}
+				}
 				continue;
 			}
 			if (itemsByHash == null) {
@@ -201,8 +216,8 @@ final class ApplyPlan {
 			List<Path> candidates = ClientGenerationDiff.candidatePaths(storage, item);
 			if (ClientObjectStore
 					.acquireVerified(
-							storeFile, operation.expectedHash(), operation.expectedSize(), candidates, cache,
-							ClientObjectStore.CorruptObjectPolicy.KEEP)
+							storeFile, operation.expectedHash(), expectedSha512, operation.expectedSize(), candidates,
+							cache, sha512Cache, operation.relativePath(), ClientObjectStore.CorruptObjectPolicy.KEEP)
 					.missing()) {
 				throw new IOException(
 						"Required object is absent from CAS and verified live locations: " + operation.expectedHash());

@@ -88,6 +88,17 @@ public final class ZipDelta {
 	 */
 	public static long build(Path base, Path output, long size, String sha1, RangeFetcher fetcher)
 			throws IOException, InterruptedException {
+		return build(base, output, size, sha1, null, fetcher);
+	}
+
+	/** Same rebuild, verifying SHA-512 beside SHA-1 when {@code expectedSha512} is known. */
+	public static long build(
+			Path base,
+			Path output,
+			long size,
+			String sha1,
+			String expectedSha512,
+			RangeFetcher fetcher) throws IOException, InterruptedException {
 		Files.deleteIfExists(output);
 		long knownFrom;
 		ZipDeltaPlan plan;
@@ -141,9 +152,13 @@ public final class ZipDelta {
 			if (hasLocal) write(base, output, plan);
 			if (!plan.fetches.isEmpty()) fetcher.fetch(plan.fetches);
 		}
-		String built = HashUtils.hashFile(output);
-		if (!built.equals(sha1)) {
-			LOGGER.warn("ZIP delta of {} rebuilt {} instead; downloading it whole", label, built);
+		HashUtils.ContentDigests built = HashUtils.digestBoth(output);
+		if (!built.sha1().equals(sha1)) {
+			LOGGER.warn("ZIP delta of {} rebuilt {} instead; downloading it whole", label, built.sha1());
+			return -1;
+		}
+		if (expectedSha512 != null && !built.sha512().equalsIgnoreCase(expectedSha512)) {
+			LOGGER.warn("ZIP delta of {} matched SHA-1 but failed SHA-512; downloading it whole", label);
 			return -1;
 		}
 		return size - wire;

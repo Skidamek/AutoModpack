@@ -20,12 +20,14 @@ final class GameAcquisitionView implements AcquisitionView {
 	private final PackConnection connection;
 	private final String modpackName;
 	private final String waitingMusicSha1;
+	private final String waitingMusicSha512;
 
 	GameAcquisitionView(ClientStorage storage, PackConnection connection, SelectedModpackTarget target) {
 		this.storage = storage;
 		this.connection = connection;
 		this.modpackName = target.flatTarget().modpackName;
 		this.waitingMusicSha1 = target.document().waitingMusicSha1();
+		this.waitingMusicSha512 = target.document().expectedSha512(this.waitingMusicSha1);
 	}
 
 	@Override
@@ -41,7 +43,7 @@ final class GameAcquisitionView implements AcquisitionView {
 	@Override
 	public void downloading(DownloadView run, Runnable cancel) {
 		try {
-			WaitingMusic.start(connection.transport(), storage, waitingMusicSha1);
+			WaitingMusic.start(connection.transport(), storage, waitingMusicSha1, waitingMusicSha512);
 		} catch (IOException e) {
 			LOGGER.debug("No transport for the waiting music", e);
 		}

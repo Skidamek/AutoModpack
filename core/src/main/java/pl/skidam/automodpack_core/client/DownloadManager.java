@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.Throwables;
 
@@ -57,10 +58,13 @@ public class DownloadManager implements DownloadView {
 		REMOTE_SOURCE,
 		LOCAL_STORAGE,
 		/** The player rejected the host's certificate: final, and never another attempt against this endpoint. */
-		TRUST_REJECTED;
+		TRUST_REJECTED,
+		/** A stored or server-served object matched SHA-1 while failing SHA-512. */
+		COLLISION;
 
 		/** A refused certificate is final for the endpoint; every other transfer failure is a remote or local verdict. */
 		static FailureCategory of(Throwable failure) {
+			if (failure instanceof Sha1CollisionException) return COLLISION;
 			if (failure instanceof CertificateRejectedException) return TRUST_REJECTED;
 			if (failure instanceof LocalStorageException) return LOCAL_STORAGE;
 			return REMOTE_SOURCE;
@@ -105,6 +109,11 @@ public class DownloadManager implements DownloadView {
 	private volatile boolean cancelled = false;
 	/** What broke the run's own bookkeeping, for {@link #joinAll} to throw; null in every run that merely fails files. */
 	private volatile Throwable broken;
+	private volatile Sha1CollisionException firstCollision;
+
+	public Sha1CollisionException firstCollision() {
+		return firstCollision;
+	}
 
 	// The acquisition summary outlives cancelAllAndShutdown, unlike downloadedCount which resets for the stage line.
 	private final AtomicLong acquiredFiles = new AtomicLong(0);
@@ -197,9 +206,26 @@ public class DownloadManager implements DownloadView {
 			Path deltaBase,
 			Runnable successCallback,
 			Consumer<FailureCategory> failureCallback) {
+		return enqueueOnly(
+				name, sha1, null, murmur, fileType, sources, fileSize, deltaBase, successCallback, failureCallback);
+	}
+
+	/** Same enqueue carrying the expected SHA-512 from the head map or Modrinth (null when none exists). */
+	public synchronized boolean enqueueOnly(
+			String name,
+			String sha1,
+			String expectedSha512,
+			String murmur,
+			String fileType,
+			List<DownloadSource> sources,
+			long fileSize,
+			Path deltaBase,
+			Runnable successCallback,
+			Consumer<FailureCategory> failureCallback) {
 		if (queue.contains(sha1)) return false;
 		QueuedDownload task = new QueuedDownload(
 				sha1, name, sources, murmur, fileType, fileSize, totalFilesAdded++, successCallback, failureCallback);
+		task.expectedSha512 = expectedSha512;
 		task.deltaBase = deltaBase != null && ZipDelta.eligible(name, fileSize) ? deltaBase : null;
 		queue.enqueue(task);
 		return true;
@@ -255,6 +281,7 @@ public class DownloadManager implements DownloadView {
 		task.remainingBytes.set(task.fileSize);
 		task.attemptControl = null;
 		task.verifiedSha1 = null;
+		task.verifiedSha512 = null;
 		queue.start(task);
 		if (cancelled || downloadExecutor.isShutdown()) {
 			failStart(task);
@@ -343,14 +370,21 @@ public class DownloadManager implements DownloadView {
 
 	private AttemptOutcome attempt(QueuedDownload task) throws IOException, InterruptedException {
 		String sha1 = task.sha1;
-		if (ClientObjectStore
-				.acquireVerified(
-						dataLayout.objectFile(sha1), sha1, task.fileSize, List.of(), fileCache,
-						ClientObjectStore.CorruptObjectPolicy.KEEP)
-				.present()) {
-			// The run's total is remaining wire bytes, so a CAS hit only fills the amount this task still owed.
-			speedometer.addSilentBytes(PartialResume.remainingBytes(stagingDirectory, sha1, task.fileSize));
-			return AttemptOutcome.COMPLETED;
+		try {
+			if (ClientObjectStore
+					.acquireVerified(
+							dataLayout.objectFile(sha1), sha1, task.expectedSha512, task.fileSize, List.of(), fileCache,
+							fileCache.sha512Cache(), task.name, ClientObjectStore.CorruptObjectPolicy.KEEP)
+					.present()) {
+				// The run's total is remaining wire bytes, so a CAS hit only fills the amount this task still owed.
+				speedometer.addSilentBytes(PartialResume.remainingBytes(stagingDirectory, sha1, task.fileSize));
+				return AttemptOutcome.COMPLETED;
+			}
+		} catch (Sha1CollisionException collision) {
+			task.collision = collision;
+			task.lastFailureCategory = FailureCategory.COLLISION;
+			if (firstCollision == null) firstCollision = collision;
+			return AttemptOutcome.FAILED;
 		}
 		if (batch.adoptHeld(task)) {
 			speedometer.addSilentBytes(task.fileSize);
@@ -370,7 +404,8 @@ public class DownloadManager implements DownloadView {
 	}
 
 	private AttemptOutcome promoted(QueuedDownload task, Path partial) {
-		return batch.promote(task, partial, task.verifiedSha1) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
+		return batch.promote(task, partial, task.verifiedSha1, task.verifiedSha512) ? AttemptOutcome.COMPLETED
+				: AttemptOutcome.FAILED;
 	}
 
 	private AttemptOutcome transfer(QueuedDownload task, Path partial, SpeedSampler sampler)
@@ -491,8 +526,30 @@ public class DownloadManager implements DownloadView {
 			failedFiles.incrementAndGet();
 			return false;
 		}
+		if (task.lastFailureCategory == FailureCategory.COLLISION && task.collision != null) {
+			if (task.route == Route.PLATFORM) {
+				LOGGER.error(
+						"Platform source {} served a SHA-1 collision for {}; dropping that source and falling back",
+						task.activeDomain, task.name);
+				task.domainFailures.merge(task.activeDomain, MAX_DOWNLOAD_ATTEMPTS, Integer::sum);
+				task.collision = null;
+				task.lastFailureCategory = FailureCategory.UNKNOWN;
+				if (retryable(task)) {
+					task.attempts++;
+					synchronized (this) {
+						queue.enqueue(task);
+					}
+					return true;
+				}
+				// No other source remains; fail with a remote error instead of looping.
+				task.lastFailureCategory = FailureCategory.REMOTE_SOURCE;
+			} else {
+				if (firstCollision == null) firstCollision = task.collision;
+			}
+		}
 		boolean finalVerdict = task.lastFailureCategory == FailureCategory.LOCAL_STORAGE
-				|| task.lastFailureCategory == FailureCategory.TRUST_REJECTED;
+				|| task.lastFailureCategory == FailureCategory.TRUST_REJECTED
+				|| task.lastFailureCategory == FailureCategory.COLLISION;
 		// A dead link can burn the last routable domain, so refetch before condemning the task; the refetch is one per object.
 		if (!finalVerdict) refreshDeadLinkSources(metadataFetcher, task.sha1, task);
 		if (finalVerdict || !retryable(task)) {
@@ -535,6 +592,9 @@ public class DownloadManager implements DownloadView {
 
 	/** Charges the task as failed without touching the join permit: a flush failure already holds the permit it would release. */
 	private void recordGiveUp(QueuedDownload task) {
+		if (task.lastFailureCategory == FailureCategory.COLLISION && task.collision != null && firstCollision == null) {
+			firstCollision = task.collision;
+		}
 		failedFiles.incrementAndGet();
 		String browserPage = task.lastFailureCategory == FailureCategory.REMOTE_SOURCE
 				? metadataFetcher.manualDownloadUrlFor(task.sha1)

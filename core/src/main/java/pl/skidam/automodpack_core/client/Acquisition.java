@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -36,6 +37,7 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /**
  * Gets a target's missing objects into the store: from verified local copies, then from the platforms and the host, then
@@ -92,36 +94,52 @@ final class Acquisition implements AutoCloseable {
 	}
 
 	void acquire(SelectedModpackTarget target, AcquisitionView view) throws Exception {
-		acquire(ClientGenerationDiff.objects(storage, target).objects(), view);
+		acquire(ClientGenerationDiff.objects(storage, target).objects(), target.document()::expectedSha512, view);
 	}
 
 	void acquire(ClientGenerationDiff.ObjectCensus objects, AcquisitionView view) throws Exception {
-		acquire(objects, view, cancelled);
+		acquire(objects, sha1 -> null, view, cancelled);
+	}
+
+	void acquire(ClientGenerationDiff.ObjectCensus objects, UnaryOperator<String> expectedSha512, AcquisitionView view)
+			throws Exception {
+		acquire(objects, expectedSha512, view, cancelled);
 	}
 
 	void acquire(ClientGenerationDiff.ObjectCensus objects, AcquisitionView view, AtomicBoolean stopped)
 			throws Exception {
+		acquire(objects, sha1 -> null, view, stopped);
+	}
+
+	void acquire(
+			ClientGenerationDiff.ObjectCensus objects,
+			UnaryOperator<String> expectedSha512,
+			AcquisitionView view,
+			AtomicBoolean stopped) throws Exception {
 		view.checking();
 		reserve(objects.targetHashes());
-		Set<ModpackContentItem> missing = adoptLocalCopies(objects);
+		Set<ModpackContentItem> missing = adoptLocalCopies(objects, expectedSha512);
 		if (missing.isEmpty()) {
 			LOGGER.info("All {} selected modpack objects are already acquired locally", objects.targetHashes().size());
 		} else {
 			// Offline has to fail before the platforms are asked.
 			connection.transport();
-			download(missing, sources.settledFor(missing), view, stopped);
+			download(missing, expectedSha512, sources.settledFor(missing), view, stopped);
 		}
 		view.acquired(!missing.isEmpty());
 	}
 
-	private Set<ModpackContentItem> adoptLocalCopies(ClientGenerationDiff.ObjectCensus objects) throws IOException {
+	private Set<ModpackContentItem> adoptLocalCopies(
+			ClientGenerationDiff.ObjectCensus objects,
+			UnaryOperator<String> expectedSha512) throws IOException {
 		Set<ModpackContentItem> missing = new LinkedHashSet<>();
 		for (String hash : objects.unresolved()) {
 			ModpackContentItem item = objects.items().get(hash);
 			if (item == null) continue;
 			ClientObjectStore.Acquisition local = ClientObjectStore.acquireVerified(
-					storage.objectFile(hash), hash, item.size, objects.sources().getOrDefault(hash, List.of()),
-					storage.identity().files, ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
+					storage.objectFile(hash), hash, expectedSha512.apply(hash), item.size,
+					objects.sources().getOrDefault(hash, List.of()), storage.identity().files,
+					storage.identity().sha512, item.file, ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
 			if (local.outcome() == ClientObjectStore.Acquisition.Outcome.EVICTION_FAILED) {
 				LOGGER.error("Failed to evict corrupt store object {}", hash, local.evictionFailure());
 			}
@@ -142,6 +160,7 @@ final class Acquisition implements AutoCloseable {
 
 	private void download(
 			Set<ModpackContentItem> files,
+			UnaryOperator<String> expectedSha512,
 			FetchManager platforms,
 			AcquisitionView view,
 			AtomicBoolean stopped) throws IOException, InterruptedException {
@@ -160,9 +179,11 @@ final class Acquisition implements AutoCloseable {
 			}
 			show(view);
 			run.attachTransport(connection.transport());
-			Map<ModpackContentItem, DownloadManager.FailureCategory> failed = runToEnd(run, files, platforms, view);
+			Map<ModpackContentItem, DownloadManager.FailureCategory> failed = runToEnd(
+					run, files, expectedSha512, platforms, view);
 			LOGGER.info("Finished downloading files in {}ms", System.currentTimeMillis() - start);
 			if (run.isCancelled()) throw downloadStopped();
+			if (run.firstCollision() != null) throw withOwners(run.firstCollision());
 			if (!failed.isEmpty()) downloadInBrowser(failed, platforms, view);
 		} catch (Exception | Error e) {
 			if (!run.isCancelled()) run.cancelAllAndShutdown();
@@ -174,9 +195,18 @@ final class Acquisition implements AutoCloseable {
 		}
 	}
 
+	private Sha1CollisionException withOwners(Sha1CollisionException collision) {
+		List<String> owners = SharedObjectOwnership.ownersHolding(storage.dataLocation(), collision.sha1());
+		String ownerText = owners.isEmpty() ? "" : " (also held by: " + String.join(", ", owners) + ")";
+		return new Sha1CollisionException(
+				collision.getMessage() + ownerText, collision.sha1(), collision.expectedSha512(),
+				collision.actualSha512(), collision.fileName(), collision.storedObject());
+	}
+
 	private Map<ModpackContentItem, DownloadManager.FailureCategory> runToEnd(
 			DownloadManager run,
 			Set<ModpackContentItem> files,
+			UnaryOperator<String> expectedSha512,
 			FetchManager platforms,
 			AcquisitionView view) throws InterruptedException {
 		Map<ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
@@ -185,9 +215,9 @@ final class Acquisition implements AutoCloseable {
 		view.progress(0, files.size());
 		for (var item : files) {
 			run.enqueueOnly(
-					item.file, item.sha1, item.murmur, ModpackContentType.platformProjectKind(item.file),
-					platforms.sourcesFor(item.sha1), item.size, deltaBases.get(item.sha1),
-					() -> view.progress(completed.incrementAndGet(), files.size()),
+					item.file, item.sha1, expectedSha512.apply(item.sha1), item.murmur,
+					ModpackContentType.platformProjectKind(item.file), platforms.sourcesFor(item.sha1), item.size,
+					deltaBases.get(item.sha1), () -> view.progress(completed.incrementAndGet(), files.size()),
 					category -> failed.put(item, category));
 		}
 		run.startQueued();
@@ -302,7 +332,9 @@ final class Acquisition implements AutoCloseable {
 		AtomicBoolean stopped = new AtomicBoolean();
 		Thread worker = new Thread(() -> {
 			try {
-				acquire(ClientGenerationDiff.plan(storage, target).objects(), AcquisitionView.SILENT, stopped);
+				acquire(
+						ClientGenerationDiff.plan(storage, target).objects(), target.document()::expectedSha512,
+						AcquisitionView.SILENT, stopped);
 			} catch (Exception e) {
 				LOGGER.debug("Background update download stopped; the approved update downloads what is left", e);
 			}

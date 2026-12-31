@@ -28,6 +28,7 @@ import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.protocol.PartialResume;
@@ -35,6 +36,7 @@ import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 import pl.skidam.automodpack_core.utils.Threads;
 
 /**
@@ -49,6 +51,7 @@ final class ObjectBatch {
 
 	static final class Held {
 		final String sha1;
+		final String sha512;
 		final long size;
 		final Path file;
 		final QueuedDownload task;
@@ -60,7 +63,12 @@ final class ObjectBatch {
 		CompletableFuture<Void> background = CompletableFuture.completedFuture(null);
 
 		Held(String sha1, long size, Path file, QueuedDownload task) {
+			this(sha1, null, size, file, task);
+		}
+
+		Held(String sha1, String sha512, long size, Path file, QueuedDownload task) {
 			this.sha1 = sha1;
+			this.sha512 = sha512;
 			this.size = size;
 			this.file = file;
 			this.task = task;
@@ -205,7 +213,7 @@ final class ObjectBatch {
 	 * published without stitching, so the payload is written once by its transfer and read once by its hash.
 	 */
 	boolean promote(QueuedDownload task, Path partial) {
-		return promote(task, partial, null);
+		return promote(task, partial, null, null);
 	}
 
 	/**
@@ -213,26 +221,43 @@ final class ObjectBatch {
 	 * skipping a redundant full disk read-back while still checking exact size and digest.
 	 */
 	boolean promote(QueuedDownload task, Path partial, String precomputedSha1) {
+		return promote(task, partial, precomputedSha1, null);
+	}
+
+	boolean promote(QueuedDownload task, Path partial, String precomputedSha1, String precomputedSha512) {
 		Path assembled = PartialResume.newHeldFile(partial);
 		boolean heldHere = false;
 		try {
-			String hashed;
-			if (precomputedSha1 != null) {
+			String sha1;
+			String sha512;
+			if (precomputedSha1 != null && (precomputedSha512 != null || task.expectedSha512 == null)) {
 				if (!PartialResume.adoptSoleTile(partial, assembled, task.fileSize)) {
 					PartialResume.assembleVerified(partial, assembled, task.fileSize);
 				}
-				hashed = precomputedSha1;
+				sha1 = precomputedSha1;
+				sha512 = precomputedSha512;
 			} else if (PartialResume.adoptSoleTile(partial, assembled, task.fileSize)) {
-				hashed = HashUtils.hashFile(assembled);
+				HashUtils.ContentDigests digests = HashUtils.digestBoth(assembled);
+				sha1 = digests.sha1();
+				sha512 = digests.sha512();
 			} else {
-				hashed = PartialResume.assembleHashing(partial, assembled, task.fileSize);
+				HashUtils.ContentDigests digests = PartialResume.assembleHashingBoth(partial, assembled, task.fileSize);
+				sha1 = digests.sha1();
+				sha512 = digests.sha512();
 			}
-			VerifiedFileTransfer.requireHashed(assembled, task.fileSize, task.sha1, hashed);
+			VerifiedFileTransfer
+					.requireHashed(assembled, task.fileSize, task.sha1, sha1, task.expectedSha512, sha512, task.name);
 			PartialResume.deleteTiles(partial, task.fileSize);
-			hold(new Held(task.sha1, task.fileSize, assembled, task));
+			hold(new Held(task.sha1, sha512, task.fileSize, assembled, task));
 			heldHere = true;
 			// The batch owns the slice directory from here: it deletes it once the object is durable in the store.
 			task.partialFile = null;
+		} catch (Sha1CollisionException collision) {
+			task.collision = collision;
+			task.lastFailureCategory = DownloadManager.FailureCategory.COLLISION;
+			LOGGER.error("SHA-1 collision detected for downloaded file {}", task.name, collision);
+			deletePartial(task);
+			return false;
 		} catch (VerifiedFileTransfer.VerificationMismatchException e) {
 			task.lastFailureCategory = DownloadManager.FailureCategory.REMOTE_SOURCE;
 			LOGGER.warn("Size or hash mismatch for downloaded file {}", task.name);
@@ -267,10 +292,15 @@ final class ObjectBatch {
 			for (Path heldFile : PartialResume.heldFiles(directory)) {
 				if (holds(heldFile)) continue;
 				try {
-					VerifiedFileTransfer
-							.requireHashed(heldFile, task.fileSize, task.sha1, HashUtils.hashFile(heldFile));
-					hold(new Held(task.sha1, task.fileSize, heldFile, task));
+					HashUtils.ContentDigests digests = HashUtils.digestBoth(heldFile);
+					VerifiedFileTransfer.requireHashed(
+							heldFile, task.fileSize, task.sha1, digests.sha1(), task.expectedSha512, digests.sha512(),
+							task.name);
+					hold(new Held(task.sha1, digests.sha512(), task.fileSize, heldFile, task));
 					return true;
+				} catch (Sha1CollisionException collision) {
+					LOGGER.warn("Dropping a held copy of {} that shares SHA-1 with a different SHA-512", task.name);
+					ImmutableFiles.deleteIfExists(heldFile);
 				} catch (VerifiedFileTransfer.VerificationMismatchException torn) {
 					LOGGER.info("Dropping a held copy of {} that did not survive to its sync", task.name);
 					ImmutableFiles.deleteIfExists(heldFile);
@@ -389,15 +419,25 @@ final class ObjectBatch {
 		}
 
 		Map<Path, List<Held>> byDirectory = new LinkedHashMap<>();
+		Identity identity = Identity.of(dataLayout.root());
+		Sha512Cache sha512Cache = identity.sha512;
 		for (Held object : forced) {
 			try {
 				probe.reached(Step.BEFORE_PUBLISH, object.file);
 				Path parent = VerifiedFileTransfer
 						.publish(
-								VerifiedFileTransfer.Request.of(
-										object.file, dataLayout.objectFile(object.sha1), object.size, object.sha1,
-										VerifiedFileTransfer.How.MOVE, VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
-										VerifiedFileTransfer.Protection.IMMUTABLE).deferred().sealedSource())
+								VerifiedFileTransfer.Request
+										.of(
+												object.file, dataLayout.objectFile(object.sha1), object.size,
+												object.sha1, VerifiedFileTransfer.How.MOVE,
+												VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
+												VerifiedFileTransfer.Protection.IMMUTABLE)
+										.cache(identity.files)
+										.expectedSha512(object.sha512)
+										.sha512Cache(sha512Cache)
+										.fileName(object.task.name)
+										.deferred()
+										.sealedSource())
 						.directory();
 				probe.reached(Step.PUBLISHED, dataLayout.objectFile(object.sha1));
 				byDirectory.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(object);
@@ -414,8 +454,15 @@ final class ObjectBatch {
 				Path target = dataLayout.objectFile(object.sha1);
 				probe.reached(Step.BEFORE_RECORD, target);
 				records.put(target, object.sha1);
+				if (object.sha512 != null) {
+					try {
+						sha512Cache.recordImmutable(target, object.sha1, object.sha512);
+					} catch (IOException e) {
+						LOGGER.debug("Could not record cached SHA-512 for published CAS object {}", object.sha1, e);
+					}
+				}
 			}
-			FileCache cache = Identity.of(dataLayout.root()).files;
+			FileCache cache = identity.files;
 			try {
 				cache.overwriteCacheBatch(records);
 				for (Held object : durable) probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
@@ -477,6 +524,13 @@ final class ObjectBatch {
 
 	/** A held object whose own publication failed is still a success when the store already has its verified bytes. */
 	private void fail(Held object, List<QueuedDownload> failed, Throwable cause) {
+		if (cause instanceof Sha1CollisionException collision) {
+			object.task.collision = collision;
+			object.task.lastFailureCategory = DownloadManager.FailureCategory.COLLISION;
+			LOGGER.error("Refusing to overwrite colliding CAS object {} for {}", object.sha1, object.task.name, cause);
+			failed.add(object.task);
+			return;
+		}
 		Path target = dataLayout.objectFile(object.sha1);
 		if (FileIntegrity.matches(target, object.size, object.sha1)) {
 			LOGGER.debug("Verified CAS object {} was published by another download", object.sha1, cause);

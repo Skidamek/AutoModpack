@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
@@ -77,24 +78,45 @@ public final class WaitingMusic {
 
 	/** Starts the run's session over a live route: a CAS hit plays at once, a fresh track streams in. */
 	public static Session start(PackTransport transport, ClientStorage storage, String advertisedSha1) {
-		return begin(storage, advertisedSha1, Objects.requireNonNull(transport, "transport"));
+		return start(transport, storage, advertisedSha1, null);
+	}
+
+	public static Session start(
+			PackTransport transport,
+			ClientStorage storage,
+			String advertisedSha1,
+			String expectedSha512) {
+		return begin(storage, advertisedSha1, expectedSha512, Objects.requireNonNull(transport, "transport"));
 	}
 
 	/** Starts the run's session with no route to fetch through: a cached object or the bundled track, never a request. */
 	public static Session bundled(ClientStorage storage, String advertisedSha1) {
-		return begin(storage, advertisedSha1, null);
+		return bundled(storage, advertisedSha1, null);
 	}
 
-	private static Session begin(ClientStorage storage, String advertisedSha1, PackTransport transport) {
+	public static Session bundled(ClientStorage storage, String advertisedSha1, String expectedSha512) {
+		return begin(storage, advertisedSha1, expectedSha512, null);
+	}
+
+	private static Session begin(
+			ClientStorage storage,
+			String advertisedSha1,
+			String expectedSha512,
+			PackTransport transport) {
 		String sha1 = advertisedSha1 == null ? "" : advertisedSha1.trim().toLowerCase(Locale.ROOT);
+		String sha512 = expectedSha512 == null || !HashUtils.isSha512(expectedSha512) ? null
+				: HashUtils.normalizeSha512(expectedSha512);
 		synchronized (LOCK) {
 			Session existing = current;
-			if (existing != null && existing.advertisedSha1.equals(sha1)) return existing;
+			if (existing != null && existing.advertisedSha1.equals(sha1)
+					&& Objects.equals(existing.expectedSha512, sha512)) {
+				return existing;
+			}
 			if (existing != null) {
 				existing.end();
 				LIFECYCLE.execute(existing::releaseLease);
 			}
-			Session session = new Session(storage, sha1);
+			Session session = new Session(storage, sha1, sha512);
 			current = session;
 			LIFECYCLE.execute(() -> {
 				try {
@@ -116,6 +138,7 @@ public final class WaitingMusic {
 	public static final class Session {
 		private final ClientStorage storage;
 		private final String advertisedSha1;
+		private final String expectedSha512;
 		private final LinkedBlockingQueue<byte[]> chunks = new LinkedBlockingQueue<>();
 		private final CompletableFuture<Kind> kind = new CompletableFuture<>();
 		private volatile boolean fetchAlive = true;
@@ -125,9 +148,10 @@ public final class WaitingMusic {
 		private volatile SharedObjectOwnership.Lease musicLease;
 		private volatile boolean ended;
 
-		private Session(ClientStorage storage, String advertisedSha1) {
+		private Session(ClientStorage storage, String advertisedSha1, String expectedSha512) {
 			this.storage = storage;
 			this.advertisedSha1 = advertisedSha1;
+			this.expectedSha512 = expectedSha512;
 		}
 
 		/**
@@ -239,8 +263,20 @@ public final class WaitingMusic {
 			try {
 				if (!Files.isRegularFile(object)) return false;
 				long size = Files.size(object);
-				return size <= StoragePaths.WAITING_MUSIC_MAX_BYTES
-						&& FileIntegrity.matchesNamed(object, size, advertisedSha1, storage.identity().files);
+				if (size > StoragePaths.WAITING_MUSIC_MAX_BYTES
+						|| !FileIntegrity.matchesNamed(object, size, advertisedSha1, storage.identity().files)) {
+					return false;
+				}
+				if (expectedSha512 != null) {
+					String actual = storage.identity().sha512.getOrComputeSha512Immutable(object);
+					if (!expectedSha512.equalsIgnoreCase(actual)) {
+						LOGGER.warn(
+								"Cached waiting music object {} failed SHA-512 verification; playing bundled track",
+								advertisedSha1);
+						return false;
+					}
+				}
+				return true;
 			} catch (IOException e) {
 				LOGGER.warn("Could not read the cached waiting music object; fetching it again", e);
 				return false;
@@ -276,10 +312,16 @@ public final class WaitingMusic {
 							"The served waiting music exceeds the " + StoragePaths.WAITING_MUSIC_MAX_BYTES
 									+ " byte guardrail");
 				}
-				if (!advertisedSha1.equals(HashUtils.getHash(temp))) {
+				HashUtils.ContentDigests digests = HashUtils.digestBoth(temp);
+				if (!advertisedSha1.equals(digests.sha1())) {
 					throw new IOException("The served waiting music does not match the advertised hash");
 				}
-				publish(object, temp);
+				if (expectedSha512 != null && !expectedSha512.equalsIgnoreCase(digests.sha512())) {
+					throw new Sha1CollisionException(
+							"The served waiting music matches SHA-1 but failed SHA-512 verification", advertisedSha1,
+							expectedSha512, digests.sha512(), StoragePaths.WAITING_MUSIC_FILE, object);
+				}
+				publish(object, temp, digests.sha512());
 			} catch (Exception e) {
 				Throwable cause = Throwables.unwrap(e);
 				fetchError = cause instanceof IOException io ? io : new IOException(cause);
@@ -294,14 +336,19 @@ public final class WaitingMusic {
 			}
 		}
 
-		private void publish(Path object, Path temp) throws IOException {
+		private void publish(Path object, Path temp, String sha512) throws IOException {
 			Path parent = object.getParent();
 			if (parent != null) Files.createDirectories(parent);
 			VerifiedFileTransfer.publish(
-					VerifiedFileTransfer.Request.of(
-							temp, object, Files.size(temp), advertisedSha1, VerifiedFileTransfer.How.MOVE,
-							VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-							.cache(storage.identity().files));
+					VerifiedFileTransfer.Request
+							.of(
+									temp, object, Files.size(temp), advertisedSha1, VerifiedFileTransfer.How.MOVE,
+									VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
+									VerifiedFileTransfer.Protection.IMMUTABLE)
+							.cache(storage.identity().files)
+							.expectedSha512(sha512)
+							.sha512Cache(storage.identity().sha512)
+							.fileName(StoragePaths.WAITING_MUSIC_FILE));
 			loopFile = object;
 			LOGGER.info("Stored the server's custom waiting music ({})", ByteFormat.formatSize(Files.size(object)));
 		}

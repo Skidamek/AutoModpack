@@ -28,6 +28,7 @@ import pl.skidam.automodpack_core.fs.FileCache.StatSnapshot;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.PathFold;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.NestedConflicts.StandardRoot;
@@ -46,6 +47,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdatePlanner.NestedCandidate;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /**
  * One observation of the committed client generation against a target manifest: the projection and game-directory
@@ -395,7 +397,7 @@ public final class ClientGenerationDiff {
 		Set<FileKey> drift = mode == Mode.OBJECTS ? Set.of() : drift(installedItems, files);
 		ObjectCensus objects = ObjectCensus.EMPTY;
 		if (mode != Mode.VERDICT) {
-			objects = census(storage, targetItems, installedItems, baseline, drift);
+			objects = census(storage, selected, targetItems, installedItems, baseline, drift);
 			Set<String> available = baseline.priorGameDir()
 					.values()
 					.stream()
@@ -488,11 +490,13 @@ public final class ClientGenerationDiff {
 
 	private static ObjectCensus census(
 			ClientStorage storage,
+			SelectedModpackTarget selected,
 			Map<String, ModpackContentItem> targetItems,
 			Map<String, ModpackContentItem> installedItems,
 			Baseline baseline,
 			Set<FileKey> drift) throws IOException {
 		FileCache cache = storage.identity().files;
+		Sha512Cache sha512Cache = storage.identity().sha512;
 		Map<String, ModpackContentItem> items = new LinkedHashMap<>();
 		for (var item : targetItems.values()) {
 			items.putIfAbsent(normalize(item.sha1), item);
@@ -517,8 +521,21 @@ public final class ClientGenerationDiff {
 		for (String hash : required) {
 			var item = items.get(hash);
 			long size = item == null ? baselineSizes.get(hash) : item.size;
+			String expectedSha512 = selected != null && targetHashes.contains(hash)
+					? selected.document().expectedSha512(hash)
+					: null;
 			Path object = storage.objectFile(hash);
 			if (FileIntegrity.matchesNamed(object, size, hash, cache)) {
+				if (expectedSha512 != null) {
+					String actualSha512 = sha512Cache.getOrComputeSha512Immutable(object);
+					if (!expectedSha512.equalsIgnoreCase(actualSha512)) {
+						String label = item != null ? item.file : hash;
+						throw new Sha1CollisionException(
+								"Stored object for " + label + " matches SHA-1 " + hash
+										+ " but has a different SHA-512",
+								hash, expectedSha512, actualSha512, label, object);
+					}
+				}
 				present.add(hash);
 				continue;
 			}
@@ -526,7 +543,12 @@ public final class ClientGenerationDiff {
 			if (item == null) continue;
 			List<Path> verified = new ArrayList<>();
 			for (Path candidate : candidatePaths(storage, item)) {
-				if (FileIntegrity.matchesObject(candidate, object, size, hash, cache)) verified.add(candidate);
+				if (!FileIntegrity.matchesObject(candidate, object, size, hash, cache)) continue;
+				if (expectedSha512 != null
+						&& !expectedSha512.equalsIgnoreCase(sha512Cache.getOrComputeSha512Immutable(candidate))) {
+					continue;
+				}
+				verified.add(candidate);
 			}
 			if (!verified.isEmpty()) sources.put(hash, List.copyOf(verified));
 			else missing.add(hash);

@@ -62,15 +62,17 @@ final class BaseRebuild {
 		};
 		long reused = -1;
 		try {
-			reused = ZipDelta
-					.build(base, rebuilt, task.fileSize, task.sha1, ranges -> fetcher.fetch(rebuilt, ranges, counted));
+			reused = ZipDelta.build(
+					base, rebuilt, task.fileSize, task.sha1, task.expectedSha512,
+					ranges -> fetcher.fetch(rebuilt, ranges, counted));
 			if (reused >= 0) {
 				Files.move(rebuilt, PartialResume.dataFile(partial), StandardCopyOption.REPLACE_EXISTING);
 				for (long tile = 0; tile < task.fileSize; tile += NetUtils.WIRE_CHUNK_BYTES) {
 					PartialResume.commit(partial, tile, task.fileSize);
 				}
-				// ZipDelta.build already verified the rebuilt file against task.sha1; skip a second full-file hash in ObjectBatch.
+				// ZipDelta.build already verified the rebuilt file against task.sha1 (and expectedSha512 when present).
 				task.verifiedSha1 = task.sha1;
+				task.verifiedSha512 = task.expectedSha512;
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			throw rerouted;

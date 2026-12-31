@@ -197,6 +197,29 @@ public final class SharedObjectOwnership {
 		});
 	}
 
+	/** The instance folders whose durable receipt holds {@code sha1}, for collision messages. */
+	public static List<String> ownersHolding(DataRootResolver.Location location, String sha1) {
+		if (location == null || !HashUtils.isSha1(sha1)) return List.of();
+		String needle = HashUtils.normalizeSha1(sha1);
+		Set<String> folders = new TreeSet<>();
+		try {
+			for (Path path : receipts(location.layout())) {
+				try {
+					StorageJsons.ObjectOwnershipFields receipt = readReceipt(path);
+					if (receipt.objectHashes != null && receipt.objectHashes.contains(needle)
+							&& receipt.ownerPath != null && !receipt.ownerPath.isBlank()) {
+						folders.add(receipt.ownerPath);
+					}
+				} catch (IOException | RuntimeException unreadable) {
+					// A single unreadable receipt must not hide the owners that can still be named.
+				}
+			}
+		} catch (IOException unreadable) {
+			return List.of();
+		}
+		return List.copyOf(folders);
+	}
+
 	/** What one owner's readable receipts say: where it was last seen, and which components hold objects. */
 	private static final class Owner {
 		private String folder;

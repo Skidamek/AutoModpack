@@ -1,5 +1,6 @@
 package pl.skidam.automodpack.client.audio;
 
+import java.util.Locale;
 import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
@@ -74,7 +75,7 @@ public final class WaitingMusicPlayer {
 			this.listen = listen;
 			refreshFailed = listen instanceof WaitingMusicListen.NotYetStored;
 			if (listen instanceof WaitingMusicListen.Refreshed refreshed) {
-				WaitingMusic.start(refreshed.transport(), opened, refreshed.sha1());
+				WaitingMusic.start(refreshed.transport(), opened, refreshed.sha1(), refreshed.sha512());
 			} else {
 				WaitingMusic.bundled(opened, ((WaitingMusicListen.NotYetStored) listen).sha1());
 			}
@@ -130,14 +131,17 @@ public final class WaitingMusicPlayer {
 					pack.modpackId());
 			return new WaitingMusicListen.NotYetStored(pack.record().waitingMusicSha1());
 		}
-		return new WaitingMusicListen.Refreshed(fetched, transport, fetched.fields().waitingMusicSha1);
+		String musicSha1 = fetched.fields().waitingMusicSha1;
+		String musicSha512 = fetched.fields().sha512 == null || musicSha1 == null ? null
+				: fetched.fields().sha512.get(musicSha1.trim().toLowerCase(Locale.ROOT));
+		return new WaitingMusicListen.Refreshed(fetched, transport, musicSha1, musicSha512);
 	}
 
 	sealed interface WaitingMusicListen extends AutoCloseable {
 		@Override
 		void close();
 
-		record Refreshed(ModpackSync.Fetched fetched, PackTransport transport, String sha1)
+		record Refreshed(ModpackSync.Fetched fetched, PackTransport transport, String sha1, String sha512)
 				implements WaitingMusicListen {
 			@Override
 			public void close() {
