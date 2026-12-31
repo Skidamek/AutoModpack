@@ -22,11 +22,14 @@ import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.google.gson.JsonObject;
+
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -63,7 +66,8 @@ class ClientRetentionTest {
 		String policySha1 = HashUtils.normalizeSha1(head.policySha1);
 		assertFalse(Files.exists(fetcher.objectFile(policySha1)));
 
-		ClientGenerationCatalog.FetchedHeadPin pin = new ClientGenerationCatalog(fetcher).pinFetchedHead(head);
+		ClientGenerationCatalog.FetchedHeadPin pin = new ClientGenerationCatalog(fetcher)
+				.pinFetchedHead(ModpackContentTools.readFetchedHead(fetched));
 		try {
 			assertTrue(Files.exists(fetcher.objectFile(policySha1)), "the fetched policy enters the CAS");
 			new PackMirror(fetcher).replaceHeadFrom(fetched);
@@ -85,6 +89,30 @@ class ClientRetentionTest {
 		assertEquals(
 				ClientGenerationCatalog.LookupStatus.FOUND,
 				new ClientGenerationCatalog(fetcher).lookup(FIRST_PACK, head.contentToken).status());
+	}
+
+	@Test
+	void aFieldOnlyANewerServerKnowsIsKeptInTheStoredPolicy() throws Exception {
+		ClientStorage storage = ClientStoreFixtures.storage(temporaryDirectory);
+		JsonObject head = ConfigTools.GSON
+				.toJsonTree(TestPacks.head(TestPacks.manifest("newer server", "config/new.txt", "content")))
+				.getAsJsonObject();
+		JsonObject policy = head.getAsJsonObject("policy");
+		policy.addProperty("newerField", 1.50);
+		for (var group : policy.getAsJsonObject("groups").entrySet()) {
+			JsonObject files = group.getValue().getAsJsonObject().getAsJsonObject("files");
+			for (var file : files.entrySet()) file.getValue().getAsJsonObject().addProperty("newerHash", "abc");
+		}
+		byte[] served = ConfigTools.GSON.toJson(policy).getBytes(StandardCharsets.UTF_8);
+		String policySha1 = HashUtils.sha1(served);
+		head.addProperty("policySha1", policySha1);
+		Path fetched = Files
+				.writeString(temporaryDirectory.resolve("newer-head.json"), ConfigTools.COMPACT.toJson(head));
+
+		new ClientGenerationCatalog(storage).pinFetchedHead(ModpackContentTools.readFetchedHead(fetched)).close();
+
+		assertArrayEquals(served, Files.readAllBytes(storage.objectFile(policySha1)));
+		assertEquals(FIRST_PACK, new PackMirror(storage).policyDocument(policySha1).modpackId());
 	}
 
 	@Test

@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -366,8 +367,10 @@ public final class ClientGenerationCatalog {
 	 * policy object and any already stored waiting track; close the returned pin after the journal mirror swap so the
 	 * published ownership receipt takes over from the lease without a collection window in between.
 	 */
-	public FetchedHeadPin pinFetchedHead(GenerationJsons.HeadDocumentFields head) throws IOException {
-		Objects.requireNonNull(head, "head");
+	public FetchedHeadPin pinFetchedHead(ModpackContentTools.FetchedHead fetched) throws IOException {
+		Objects.requireNonNull(fetched, "fetched head");
+		GenerationJsons.HeadDocumentFields head = fetched.head();
+		if (fetched.policy() == null) throw new IOException("Fetched head document carries no policy");
 		PackDocument document;
 		try {
 			document = PackDocument.fromFields(head);
@@ -375,13 +378,14 @@ public final class ClientGenerationCatalog {
 			throw new IOException("Fetched head document cannot be pinned", invalid);
 		}
 		try {
-			return pin(head, document);
+			return pin(head, document, fetched.policy());
 		} catch (IOException | RuntimeException failure) {
 			throw new LocalStorageException("Cannot store the fetched head document", failure);
 		}
 	}
 
-	private FetchedHeadPin pin(GenerationJsons.HeadDocumentFields head, PackDocument document) throws IOException {
+	private FetchedHeadPin pin(GenerationJsons.HeadDocumentFields head, PackDocument document, byte[] policyBytes)
+			throws IOException {
 		String policySha1 = document.policySha1();
 		Set<String> pins = new TreeSet<>();
 		pins.add(policySha1);
@@ -392,7 +396,6 @@ public final class ClientGenerationCatalog {
 		SharedObjectOwnership.Lease lease = SharedObjectOwnership.acquireLease(storage.dataLocation(), pins);
 		try {
 			return ClientStorageMutation.run(storage, () -> {
-				byte[] policyBytes = ConfigTools.GSON.toJson(head.policy).getBytes(StandardCharsets.UTF_8);
 				ClientObjectStore.storeObject(storage, policySha1, policyBytes);
 				record(document);
 				return new FetchedHeadPin(storage, lease, document);

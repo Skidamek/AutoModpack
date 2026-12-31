@@ -500,13 +500,15 @@ public final class ManifestFetcher {
 				if (!fetch.unchanged()) LOGGER.info("Fetched modpack data from the server");
 				// On a conditional match the server sent nothing, or it ignored the validator and the body hashed to the
 				// expectation - either way the mirror holds exactly those bytes.
-				content = ModpackContentTools.readHeadDocument(servedOrMirrored(fetch, storage::historyHeadFile));
-				if (content == null) {
+				ModpackContentTools.FetchedHead fetched = ModpackContentTools
+						.readFetchedHead(servedOrMirrored(fetch, storage::historyHeadFile));
+				if (fetched == null) {
 					discard(pipelined);
 					return CompletableFuture.completedFuture(null);
 				}
+				content = fetched.head();
 				// Pin the fetched policy and waiting track before the policy bytes reach the CAS or the mirror swaps.
-				pinned = new ClientGenerationCatalog(storage).pinFetchedHead(content);
+				pinned = new ClientGenerationCatalog(storage).pinFetchedHead(fetched);
 				// Write-through before the caller's temp deletion; the swap moves the temp into the mirror.
 				if (!fetch.unchanged()) new PackMirror(storage).replaceHeadFrom(fetch.path());
 				// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
