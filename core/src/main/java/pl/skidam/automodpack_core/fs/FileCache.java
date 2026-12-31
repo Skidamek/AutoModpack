@@ -117,10 +117,17 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		}
 	}
 
-	private record ComputedHash(String hash, FileFingerprint fingerprint, long nonWhitespaceLength) {}
+	private final Sha512Cache sha512Cache;
+
+	private record ComputedHash(String hash, String sha512, FileFingerprint fingerprint, long nonWhitespaceLength) {}
 
 	public FileCache(Path cacheFile) throws IOException {
+		this(cacheFile, null);
+	}
+
+	public FileCache(Path cacheFile, Sha512Cache sha512Cache) throws IOException {
 		super(cacheFile, "file");
+		this.sha512Cache = sha512Cache;
 		Path parent = this.cacheFile.getParent();
 		if (parent != null) Files.createDirectories(parent);
 		syncFromDisk();
@@ -210,6 +217,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 			if (cached != null) return cached.contentHash();
 			ComputedHash computed = computeStableHash(absPath, fingerprint);
 			if (computed == null) return null;
+			if (policy == Policy.IMMUTABLE && sha512Cache != null && computed.sha512() != null) {
+				sha512Cache.recordImmutable(absPath, snapshot, computed.hash(), computed.sha512());
+			}
 			return publishComputed(pathKey, computed, policy);
 		}
 	}
@@ -704,7 +714,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 				if (!after.isTrackedRegularFile()) return null;
 				FileFingerprint afterFingerprint = after.fingerprint();
 				if (beforeFingerprint.equals(afterFingerprint)) {
-					return new ComputedHash(copied.sha1(), afterFingerprint, copied.nonWhitespaceLength());
+					return new ComputedHash(
+							copied.sha1(), copied.sha512(), afterFingerprint, copied.nonWhitespaceLength());
 				}
 				beforeFingerprint = afterFingerprint;
 			} catch (IOException e) {

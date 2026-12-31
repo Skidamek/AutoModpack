@@ -11,6 +11,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.CacheFileNames;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 
@@ -20,11 +21,13 @@ public final class Identity {
 	private static final AtomicBoolean SHUTDOWN_HOOK = new AtomicBoolean();
 
 	public final FileCache files;
+	public final Sha512Cache sha512;
 	public final ModFileCache mods;
 	public final PlatformCache platforms;
 
 	private Identity(Path root) throws IOException {
-		files = new FileCache(root.resolve(CacheFileNames.FILE_CACHE));
+		sha512 = new Sha512Cache(root.resolve(CacheFileNames.SHA512_CACHE));
+		files = new FileCache(root.resolve(CacheFileNames.FILE_CACHE), sha512);
 		mods = new ModFileCache(root.resolve(CacheFileNames.MOD_CACHE));
 		platforms = new PlatformCache(root.resolve(CacheFileNames.PLATFORM_CACHE));
 		if (SHUTDOWN_HOOK.compareAndSet(false, true)) {
@@ -46,6 +49,7 @@ public final class Identity {
 
 	public void checkpoint() throws IOException {
 		files.flush();
+		sha512.flush();
 		mods.flush();
 		platforms.flush();
 	}

@@ -116,7 +116,8 @@ class HashUtilsTest {
 		assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file, nonWhitespaceLength), "known length");
 		assertEquals(expected, HashUtils.getCurseforgeMurmurHash(file), "counted length");
 		assertEquals(
-				new HashUtils.CopiedContent(HashUtils.sha1(bytes), bytes.length, nonWhitespaceLength),
+				new HashUtils.CopiedContent(
+						HashUtils.sha1(bytes), HashUtils.sha512(bytes), bytes.length, nonWhitespaceLength),
 				HashUtils.digestFile(file));
 	}
 
