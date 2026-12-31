@@ -2,7 +2,7 @@
 deps.modmenu = "22.0.0-rc.2"
 
 ["26.4-neoforge"]
-deps.neoforge = "26.4.1.3-beta"
+deps.neoforge = "26.4.1.9-beta"
 
 ["26.4"]
 deps.minecraft = "26.4.1"
