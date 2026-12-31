@@ -29,6 +29,7 @@ import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -105,8 +106,9 @@ public final class GenerationStore {
 				GenerationStore::complete, projectionOptions);
 		this.objectsDirectory = objectsDirectory.toAbsolutePath().normalize();
 		this.waitingMusicSource = waitingMusicSource == null ? null : waitingMusicSource.toAbsolutePath().normalize();
-		this.objectStore = new ServerObjectStore(this.objectsDirectory, this.root.resolve("staging"));
 		this.dataLocation = Objects.requireNonNull(dataLocation, "data location");
+		this.objectStore = new ServerObjectStore(
+				this.objectsDirectory, this.root.resolve("staging"), this::openSha512CacheOrNull);
 		this.clockAnchor = this.dataLocation.layout().fileCacheFile();
 	}
 
@@ -247,10 +249,15 @@ public final class GenerationStore {
 		}
 		ContentTree tree = ContentTree.fromManifest(manifest);
 		if (!tree.token().equals(head.contentToken())) return null;
-		return new Current(
+		String waitingMusicSha1 = fields.waitingMusicSha1 == null ? "" : fields.waitingMusicSha1;
+		Current loaded = new Current(
 				head.seq(), head.contentToken(), head.policySha1(), head.createdAt(), manifest,
-				OwnershipLedger.fromFields(fields.ownershipLedger), tree,
-				fields.waitingMusicSha1 == null ? "" : fields.waitingMusicSha1);
+				OwnershipLedger.fromFields(fields.ownershipLedger), tree, waitingMusicSha1);
+		if (repairing && !HeadSha512.hasCompleteMap(fields)) {
+			// Upgrade an older projection in place with the same sequence number; no new generation is published.
+			writeProjection(loaded);
+		}
+		return loaded;
 	}
 
 	/**
@@ -749,16 +756,33 @@ public final class GenerationStore {
 	}
 
 	private void writeProjection(Current current) throws IOException {
+		String waitingMusic = current.waitingMusicSha1() == null ? "" : current.waitingMusicSha1();
+		if (HashUtils.isSha1(waitingMusic) && !Files.isRegularFile(
+				DataRootResolver.objectFile(objectsDirectory, waitingMusic), LinkOption.NOFOLLOW_LINKS)) {
+			waitingMusic = "";
+		}
 		GenerationJsons.HeadDocumentFields head = new GenerationJsons.HeadDocumentFields();
 		head.contentToken = current.contentToken();
 		head.policySha1 = current.policySha1();
 		head.createdAt = current.createdAt().toString();
 		head.journalHead = current.seq();
-		head.waitingMusicSha1 = current.waitingMusicSha1();
+		head.waitingMusicSha1 = waitingMusic;
 		head.ownershipLedger = current.ledger().toFields();
 		head.policy = current.manifest().toFields();
+		try (Sha512Cache sha512 = new Sha512Cache(dataLocation.layout().sha512CacheFile())) {
+			head.sha512 = HeadSha512.fromStore(HeadSha512.requiredObjects(head), objectsDirectory, sha512);
+		}
 		rebuildableProjection.writeUnlocked(head);
 		projectionStamp = stampOf(projectionFile);
+	}
+
+	private Sha512Cache openSha512CacheOrNull() {
+		try {
+			return new Sha512Cache(dataLocation.layout().sha512CacheFile());
+		} catch (IOException e) {
+			LOGGER.warn("Could not open SHA-512 cache; hashing directly", e);
+			return null;
+		}
 	}
 
 	/** The projection is the served head, so its declared completeness is also its write contract. */

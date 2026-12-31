@@ -4,13 +4,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -19,8 +19,11 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
+import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /** Promotes verified candidate snapshots into the immutable server object directory. */
 public final class ServerObjectStore {
@@ -28,10 +31,16 @@ public final class ServerObjectStore {
 
 	private final Path objectsDirectory;
 	private final Path stagingDirectory;
+	private final Supplier<Sha512Cache> sha512Cache;
 
 	public ServerObjectStore(Path objectsDirectory, Path stagingDirectory) {
+		this(objectsDirectory, stagingDirectory, () -> null);
+	}
+
+	public ServerObjectStore(Path objectsDirectory, Path stagingDirectory, Supplier<Sha512Cache> sha512Cache) {
 		this.objectsDirectory = Objects.requireNonNull(objectsDirectory).toAbsolutePath().normalize();
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory).toAbsolutePath().normalize();
+		this.sha512Cache = Objects.requireNonNull(sha512Cache);
 		if (this.objectsDirectory.startsWith(this.stagingDirectory)
 				|| this.stagingDirectory.startsWith(this.objectsDirectory)) {
 			throw new IllegalArgumentException("Managed object and staging directories must be separate");
@@ -42,9 +51,9 @@ public final class ServerObjectStore {
 	public Path promoteCopy(Path source, String sha1) throws IOException {
 		FileTrees.createManagedDirectory(stagingDirectory, "staging directory");
 		Path staged = Files.createTempFile(stagingDirectory, ".staged-", null);
-		StagedObject object = new StagedObject(sha1, Files.size(source), staged);
+		HashUtils.CopiedContent copied = HashUtils.copyAndDigest(source, staged);
+		StagedObject object = new StagedObject(sha1, copied.size(), staged, copied.sha512());
 		try {
-			Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING);
 			FileTrees.forceFile(staged);
 			TreeMap<String, StagedObject> single = new TreeMap<>();
 			single.put(object.sha1(), object);
@@ -60,22 +69,44 @@ public final class ServerObjectStore {
 		FileTrees.createManagedDirectory(stagingDirectory, "staging directory");
 		TreeMap<String, Path> promoted = new TreeMap<>();
 		Set<Path> touchedDirectories = new LinkedHashSet<>();
+		Sha512Cache sha512 = resolveSha512Cache(cache);
 		for (StagedObject object : objects.values()) {
 			validateStaged(object);
 			Path destination = destination(object.sha1());
-			promote(object, destination, cache, touchedDirectories);
+			promote(object, destination, cache, sha512, touchedDirectories);
 			promoted.put(object.sha1(), destination);
 		}
 		for (Path directory : touchedDirectories) FileTrees.forceDirectory(directory);
 		return Collections.unmodifiableNavigableMap(promoted);
 	}
 
-	private void promote(StagedObject object, Path destination, FileCache cache, Set<Path> touchedDirectories)
-			throws IOException {
+	private Sha512Cache resolveSha512Cache(FileCache cache) {
+		if (cache != null && cache.sha512Cache() != null) return cache.sha512Cache();
+		return sha512Cache.get();
+	}
+
+	private void promote(
+			StagedObject object,
+			Path destination,
+			FileCache cache,
+			Sha512Cache sha512,
+			Set<Path> touchedDirectories) throws IOException {
+		String incomingSha512 = object.sha512();
 		if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
 			ImmutableFiles.protect(destination);
 			if (cache == null ? FileIntegrity.matchesSize(destination, object.size())
 					: FileIntegrity.matchesNamed(destination, object.size(), object.sha1(), cache)) {
+				String actualSha512 = sha512 != null ? sha512.getOrComputeSha512Immutable(destination)
+						: HashUtils.sha512File(destination);
+				String expectedSha512 = incomingSha512 != null ? incomingSha512
+						: HashUtils.sha512File(object.stagedPath());
+				if (!actualSha512.equalsIgnoreCase(expectedSha512)) {
+					throw new Sha1CollisionException(
+							"Refusing to pair existing object " + object.sha1()
+									+ " with a different file sharing the same SHA-1",
+							object.sha1(), expectedSha512, actualSha512, object.stagedPath().getFileName().toString(),
+							destination);
+				}
 				object.delete();
 				if (cache != null) cache.overwriteCache(destination, object.sha1());
 				return;
@@ -86,6 +117,7 @@ public final class ServerObjectStore {
 			ImmutableFiles.deleteIfExists(destination);
 		}
 		requireSize(object.stagedPath(), object);
+		if (incomingSha512 == null) incomingSha512 = HashUtils.sha512File(object.stagedPath());
 		VerifiedFileTransfer.publish(
 				VerifiedFileTransfer.Request
 						.of(
@@ -99,6 +131,7 @@ public final class ServerObjectStore {
 		object.delete();
 		ImmutableFiles.protect(destination);
 		if (cache != null) cache.overwriteCache(destination, object.sha1());
+		if (sha512 != null) sha512.recordImmutable(destination, object.sha1(), incomingSha512);
 	}
 
 	private Path destination(String sha1) throws IOException {

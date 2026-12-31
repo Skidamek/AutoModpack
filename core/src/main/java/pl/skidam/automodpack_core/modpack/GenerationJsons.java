@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.modpack;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @SuppressWarnings("unused")
@@ -36,6 +37,10 @@ public class GenerationJsons {
 		public String waitingMusicSha1 = "";
 		public OwnershipLedgerFields ownershipLedger = new OwnershipLedgerFields();
 		public ModpackJsons.CompleteModpackContentFields policy = new ModpackJsons.CompleteModpackContentFields();
+		/** Top-level SHA-1 to SHA-512 map covering every object the head names; kept outside policy for older clients. */
+		public Map<String, String> sha512;
+		/** Optional feature names a client must understand before using this head; omitted when empty. */
+		public List<String> requires;
 	}
 
 	public static class OwnershipLedgerFields {

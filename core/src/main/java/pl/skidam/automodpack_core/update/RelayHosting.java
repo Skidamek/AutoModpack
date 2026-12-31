@@ -9,7 +9,10 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -21,6 +24,7 @@ import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.modpack.generation.HeadSha512;
 import pl.skidam.automodpack_core.modpack.generation.Journal;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
@@ -140,6 +144,16 @@ public final class RelayHosting {
 		fields.waitingMusicSha1 = source.waitingMusicSha1;
 		fields.ownershipLedger = document.ownershipLedger().toFields();
 		fields.policy = policy;
+		if (source.requires != null && !source.requires.isEmpty()) fields.requires = List.copyOf(source.requires);
+		if (source.sha512 != null) {
+			Map<String, String> sourceMap = HeadSha512.validateMap(source);
+			Map<String, String> keptSha512 = new TreeMap<>();
+			for (String sha1 : HeadSha512.requiredObjects(fields)) {
+				String digest = sourceMap.get(sha1);
+				if (digest != null) keptSha512.put(sha1, digest);
+			}
+			fields.sha512 = keptSha512;
+		}
 
 		Path directory = storage.sharedPackDirectory(manifest.modpackId());
 		Path head = directory.resolve("head.json");

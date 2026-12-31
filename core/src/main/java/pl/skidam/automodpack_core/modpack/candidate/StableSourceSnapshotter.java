@@ -14,6 +14,7 @@ import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.fs.OsPaths;
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModEnvironment;
 import pl.skidam.automodpack_core.loader.ModFileCache;
@@ -22,6 +23,7 @@ import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 public final class StableSourceSnapshotter {
 	private static final Logger LOGGER = LogManager.getLogger(StableSourceSnapshotter.class);
@@ -53,8 +55,18 @@ public final class StableSourceSnapshotter {
 			Exclusion exclusion = expectedPathExclusion(source);
 			if (exclusion != null) return new Snapshot(null, exclusion, null, null);
 
-			String sha1 = fileCache != null ? fileCache.getOrComputeHash(source.sourcePath())
-					: HashUtils.hashFile(source.sourcePath());
+			String sha1;
+			String sourceSha512 = null;
+			if (fileCache != null) {
+				sha1 = fileCache.getOrComputeHash(source.sourcePath());
+				if (fileCache.sha512Cache() != null) {
+					sourceSha512 = fileCache.sha512Cache().getOrComputeSha512Immutable(source.sourcePath());
+				}
+			} else {
+				HashUtils.ContentDigests digests = HashUtils.digestBoth(source.sourcePath());
+				sha1 = digests.sha1();
+				sourceSha512 = digests.sha512();
+			}
 			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath()))) {
 				throw new SourceChangedException(source.sourcePath());
 			}
@@ -67,7 +79,8 @@ public final class StableSourceSnapshotter {
 			boolean lookup = ModpackContentType.needsPlatformLookup(source.logicalPath());
 			// A changed file is read once cold per need: the identity hash first, then the staging copy; the murmur
 			// rides the staged bytes - page-warm and proven equal by the copy's own SHA-1 - instead of re-reading the source.
-			if (!materializeMissing || trustedObject(objectStoreDirectory, sha1, before.size(), fileCache)) {
+			if (!materializeMissing || trustedObject(
+					objectStoreDirectory, sha1, sourceSha512, source.logicalPath(), before.size(), fileCache)) {
 				return new Snapshot(
 						groupFile(before, sha1, lookup ? sourceMurmur(source, fileCache) : null), null, null,
 						inspection);
@@ -99,7 +112,8 @@ public final class StableSourceSnapshotter {
 				}
 			}
 			return new Snapshot(
-					groupFile(before, sha1, murmur), null, new StagedObject(sha1, size, staged), inspection);
+					groupFile(before, sha1, murmur), null, new StagedObject(sha1, size, staged, copied.sha512()),
+					inspection);
 		} catch (CandidateBuildException e) {
 			delete(staged, e);
 			throw e;
@@ -120,7 +134,13 @@ public final class StableSourceSnapshotter {
 				: HashUtils.getCurseforgeMurmurHash(source.sourcePath());
 	}
 
-	private static boolean trustedObject(Path objectStoreDirectory, String sha1, long size, FileCache cache) {
+	private static boolean trustedObject(
+			Path objectStoreDirectory,
+			String sha1,
+			String expectedSha512,
+			String logicalPath,
+			long size,
+			FileCache cache) throws Sha1CollisionException {
 		if (objectStoreDirectory == null) return false;
 		Path object;
 		try {
@@ -134,6 +154,24 @@ public final class StableSourceSnapshotter {
 						"Immutable object {} no longer matches its Git-stat tripwire; restaging from source", object);
 			}
 			return false;
+		}
+		if (expectedSha512 != null) {
+			try {
+				Sha512Cache sha512 = cache == null ? null : cache.sha512Cache();
+				String storedSha512 = sha512 != null ? sha512.getOrComputeSha512Immutable(object)
+						: HashUtils.sha512File(object);
+				if (!expectedSha512.equalsIgnoreCase(storedSha512)) {
+					throw new Sha1CollisionException(
+							"File " + logicalPath + " shares SHA-1 " + sha1
+									+ " with a different file already in the object store",
+							sha1, expectedSha512, storedSha512, logicalPath, object);
+				}
+			} catch (Sha1CollisionException collision) {
+				throw collision;
+			} catch (IOException unreadable) {
+				LOGGER.warn("Could not read SHA-512 of stored object {}; restaging from source", object, unreadable);
+				return false;
+			}
 		}
 		return true;
 	}

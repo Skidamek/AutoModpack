@@ -133,6 +133,11 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		syncFromDisk();
 	}
 
+	/** The paired SHA-512 cache for immutable objects, or null when standalone. */
+	public Sha512Cache sha512Cache() {
+		return sha512Cache;
+	}
+
 	/** Git worktree identity. Named CAS objects use {@link #matchesImmutable}. */
 	public String getOrComputeHash(Path file) throws IOException {
 		return getOrComputeHash(file, statSnapshot(file));
