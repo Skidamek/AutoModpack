@@ -21,12 +21,15 @@ import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
+import pl.skidam.automodpack_core.protocol.HeadMovedBackwardsException;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PeerHosts;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.Prompts;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.Throwables;
@@ -288,6 +291,30 @@ public final class JoinSession {
 				return;
 			}
 			Throwable failure = Throwables.unwrap(e);
+			HeadMovedBackwardsException backwards = Throwables.findCause(failure, HeadMovedBackwardsException.class);
+			if (backwards != null) {
+				if (attempt.selfCheck) {
+					answered.complete(selfCheckStop("the modpack moved backwards", backwards));
+					return;
+				}
+				attempt.prompts.disconnect();
+				Runnable retry = () -> fetchAndReconcile(attempt.afterDisconnect(), connectionInfo, secret)
+						.whenComplete((result, err) -> {
+							if (err == null) answered.complete(result);
+							else answered.completeExceptionally(err);
+						});
+				ScreenManager.failure(
+						FailureRequest.of(
+								failure, "automodpack.error.connection", FailureCategory.SECURITY,
+								FailureDestination.MULTIPLAYER, retry))
+						.thenAccept(answer -> {
+							if (!Prompts.ALLOW.equals(answer)) {
+								attempt.prompts.multiplayer();
+								answered.complete(JoinOutcome.JOIN_CANCELLED);
+							}
+						});
+				return;
+			}
 			if (attempt.selfCheck) {
 				answered.complete(selfCheckStop("the reconcile ladder failed", failure));
 				return;

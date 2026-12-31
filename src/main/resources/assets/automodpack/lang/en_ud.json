@@ -737,5 +737,13 @@
   "automodpack.collision.body": "˙ʞɔɐd ǝɥʇ ןןɐʇsuı ɹo ʇı ǝɔɐןdǝɹ ʇou ןןıʍ ʞɔɐdpoWoʇn∀ ˙pǝɹoʇs ʎpɐǝɹןɐ sı ʇɐɥʇ ǝןıɟ ʇuǝɹǝɟɟıp ɐ sɐ ɥsɐɥ ʇɹoɥs ǝɯɐs ǝɥʇ sǝɹɐɥs ǝןıɟ sıɥ┴",
   "automodpack.collision.owners": "%s :ʎq pןǝɥ sı ǝןıɟ ɹǝɥʇo ǝɥ┴",
   "automodpack.collision.waysOut": "˙sǝʇɐʇs ɹǝpןo sʇı ƃuıpnןɔuı dn uɐǝןƆ unɹ puɐ ǝןıɟ ɹǝɥʇo ǝɥʇ ʇɥƃnoɹq ʇɐɥʇ ʞɔɐdpoɯ ǝɥʇ ǝʌoɯǝɹ ɹo 'ǝןıɟ ǝɥʇ ǝɔɐןdǝɹ oʇ ɹǝuʍo ɹǝʌɹǝs ǝɥʇ ʞs∀",
-  "automodpack.liveSync.requiresNewer": "˙ʞɔɐdpoWoʇn∀ ɹǝʍǝu ɐ spǝǝu ǝʇɐpdn ʞɔɐdpoɯ sıɥ┴"
+  "automodpack.liveSync.requiresNewer": "˙ʞɔɐdpoWoʇn∀ ɹǝʍǝu ɐ spǝǝu ǝʇɐpdn ʞɔɐdpoɯ sıɥ┴",
+  "automodpack.backwards.title": "spɹɐʍʞɔɐq pǝʌoɯ ʞɔɐdpoW",
+  "automodpack.backwards.lowerHead": "˙(#%s oʇ #%s) uoısɹǝʌ ɹǝpןo uɐ ƃuıɹǝɟɟo sı ɹǝʌɹǝs sıɥ┴",
+  "automodpack.backwards.lostSha512": "˙pǝpnןɔuı uoısɹǝʌ snoıʌǝɹd ɐ ʇɐɥʇ (ᄅƖ5-∀HS) sǝɥsɐɥ ǝןıɟ ɹǝƃuoɹʇs ƃuıpuǝs pǝddoʇs ɹǝʌɹǝs sıɥ┴",
+  "automodpack.backwards.both": "˙(ᄅƖ5-∀HS) sǝɥsɐɥ ǝןıɟ ɹǝƃuoɹʇs ƃuıpuǝs pǝddoʇs puɐ (#%s oʇ #%s) uoısɹǝʌ ɹǝpןo uɐ ƃuıɹǝɟɟo sı ɹǝʌɹǝs sıɥ┴",
+  "automodpack.backwards.explain": "˙sıɥʇ pǝʇɔǝdxǝ noʎ ɟı ʇdǝɔɔɐ ʎןuO ˙uoısɹǝʌ ɹǝpןo uɐ ƃuıʎɐןdǝɹ sı ǝuoǝɯos ɟı ɹo 'ǝɹoʇsǝɹ dnʞɔɐq ɹǝʌɹǝs ɐ ɹǝʇɟɐ uǝddɐɥ uɐɔ sıɥ┴",
+  "automodpack.backwards.keepCurrent": "ʇuǝɹɹnɔ dǝǝʞ",
+  "automodpack.backwards.accept": "ʞɔɐd ɹǝpןo ʇdǝɔɔ∀",
+  "automodpack.liveSync.backwards": "˙ɯɹıɟuoɔ oʇ uıoɾǝᴚ ˙uoısɹǝʌ ɹǝpןo uɐ pǝɹǝɟɟo ɹǝʌɹǝs ǝɥʇ ǝsnɐɔǝq pǝddıʞs ǝʇɐpdn ʞɔɐdpoW"
 }

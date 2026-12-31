@@ -266,6 +266,10 @@ public final class ModpackApply implements AutoCloseable {
 			return planned.plan();
 		}
 
+		String modpackId() {
+			return planned.installed() == null ? null : planned.installed().modpackId;
+		}
+
 		UpdatePreview preview() throws IOException {
 			UpdatePreview.Mode mode = kind == RemovalKind.REMOVAL ? UpdatePreview.Mode.REMOVAL
 					: UpdatePreview.Mode.DEACTIVATION;

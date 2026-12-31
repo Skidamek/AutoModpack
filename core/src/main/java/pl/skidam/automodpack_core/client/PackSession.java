@@ -565,6 +565,9 @@ public final class PackSession implements AutoCloseable, JoinSession.JoinUpdater
 				closeAndRelease(released);
 				return;
 			}
+			if (kind == ModpackApply.RemovalKind.REMOVAL && prepared.modpackId() != null) {
+				AcceptedHeadStore.clearForModpack(storage, prepared.modpackId());
+			}
 			close();
 			boolean navigate = removed != null && outcome.result() == InGameCommit.Result.NO_RESTART;
 			ScreenManager.clientThread(() -> {

@@ -9,6 +9,7 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.generation.HeadRequirementsException;
 import pl.skidam.automodpack_core.modpack.generation.HeadRequires;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
+import pl.skidam.automodpack_core.protocol.HeadMovedBackwardsException;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackUpdatingException;
@@ -24,6 +25,7 @@ import pl.skidam.automodpack_core.screen.Prompt.ReturnTarget;
 import pl.skidam.automodpack_core.screen.Prompt.Segments;
 import pl.skidam.automodpack_core.screen.Prompt.Text;
 import pl.skidam.automodpack_core.screen.Prompt.Tone;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
@@ -122,6 +124,39 @@ public final class Prompts {
 		return draft.build();
 	}
 
+	public static Prompt packBackwards(
+			String modpackName,
+			long previousHead,
+			long newHead,
+			boolean lostSha512,
+			FailureDestination destination) {
+		return packBackwards(modpackName, previousHead, newHead, lostSha512, true, destination);
+	}
+
+	public static Prompt packBackwards(
+			String modpackName,
+			long previousHead,
+			long newHead,
+			boolean lostSha512,
+			boolean offerAccept,
+			FailureDestination destination) {
+		String name = modpackName == null || modpackName.isBlank() ? "Modpack" : modpackName;
+		Draft draft = new Draft(Kind.OFFER, Text.of("automodpack.backwards.title"), BACK);
+		draft.header(name);
+		if (newHead < previousHead && lostSha512) {
+			draft.body(block("automodpack.backwards.both", previousHead, newHead));
+		} else if (lostSha512) {
+			draft.body(block("automodpack.backwards.lostSha512"));
+		} else {
+			draft.body(block("automodpack.backwards.lowerHead", previousHead, newHead));
+		}
+		draft.body(block(Tone.MUTED, "automodpack.backwards.explain"));
+		draft.row(answer("automodpack.backwards.keepCurrent", BACK));
+		if (offerAccept) draft.add(answer("automodpack.backwards.accept", ALLOW));
+		draft.returnTarget = returnTarget(destination);
+		return draft.build();
+	}
+
 	public static Prompt originChange(String modpackName, String approvedOrigins, String newOrigin) {
 		Draft draft = new Draft(Kind.ORIGIN_CHANGE, Text.of("automodpack.originChange.title"), REFUSE);
 		draft.body(
@@ -157,12 +192,24 @@ public final class Prompts {
 					identity.getOrigin(), identity.getExpectedFingerprint(), identity.getPresentedFingerprint(),
 					request.returnDestination());
 		}
+		Sha1CollisionException collision = Throwables.findCause(cause, Sha1CollisionException.class);
+		if (collision != null) {
+			return collision(collision.fileName(), collision.ownerFolders(), request.returnDestination());
+		}
 		HeadRequirementsException requires = Throwables.findCause(cause, HeadRequirementsException.class);
 		if (requires != null) {
 			String ourVersion = Environment.installed() == null ? "" : Environment.installed().modVersion();
-			boolean offerUpdate = HeadRequires.isNewer(requires.serverAutomodpackVersion(), ourVersion);
+			boolean offerUpdate = ScreenManager.canUpdateMod()
+					&& HeadRequires.isNewer(requires.serverAutomodpackVersion(), ourVersion);
 			return requiresNewerMod(
 					requires.serverAutomodpackVersion(), ourVersion, offerUpdate, request.returnDestination());
+		}
+		HeadMovedBackwardsException backwards = Throwables.findCause(cause, HeadMovedBackwardsException.class);
+		if (backwards != null) {
+			boolean offerAccept = ScreenManager.canAcceptBackwards() && request.retryAction() != null;
+			return packBackwards(
+					backwards.modpackName(), backwards.previousJournalHead(), backwards.newJournalHead(),
+					backwards.lostSha512(), offerAccept, request.returnDestination());
 		}
 		CertificatePinMismatchException mismatch = Throwables.findCause(cause, CertificatePinMismatchException.class);
 		if (mismatch != null) {

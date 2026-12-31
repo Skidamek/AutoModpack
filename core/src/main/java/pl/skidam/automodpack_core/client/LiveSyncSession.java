@@ -13,6 +13,7 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
 import pl.skidam.automodpack_core.modpack.generation.HeadRequirementsException;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.protocol.HeadMovedBackwardsException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -27,7 +28,7 @@ public final class LiveSyncSession {
 	private static final Logger LOGGER = LogManager.getLogger(LiveSyncSession.class);
 
 	public enum Result {
-		UP_TO_DATE, DETACHED, APPLIED, UPDATE_AVAILABLE, REQUIRES_NEWER_MOD, SKIPPED
+		UP_TO_DATE, DETACHED, APPLIED, UPDATE_AVAILABLE, REQUIRES_NEWER_MOD, BACKWARDS, SKIPPED
 	}
 
 	/** {@code changes} describe the update for the chat line; {@code restartNeeded} when an applied part waits for a restart. */
@@ -106,6 +107,11 @@ public final class LiveSyncSession {
 				if (requires != null) {
 					LOGGER.warn("Live sync skipped: {}", requires.getMessage());
 					return Outcome.of(Result.REQUIRES_NEWER_MOD, requires.modpackName(), advertisedToken);
+				}
+				HeadMovedBackwardsException backwards = Throwables.findCause(error, HeadMovedBackwardsException.class);
+				if (backwards != null) {
+					LOGGER.warn("Live sync skipped: {}", backwards.getMessage());
+					return Outcome.of(Result.BACKWARDS, backwards.modpackName(), advertisedToken);
 				}
 				LOGGER.warn("Live sync check failed while fetching head", error);
 				return Outcome.of(Result.SKIPPED, null, advertisedToken);

@@ -108,10 +108,12 @@ public final class OriginTrustStore {
 		else saveSigner(storage, origin, signingFingerprint, reason);
 	}
 
-	/** Forgets every pin of the origin, in both files. */
+	/** Forgets every pin of the origin, in both files, and clears its accepted-head records. */
 	public static void remove(ClientStorage storage, InetSocketAddress origin) throws IOException {
+		String signerFingerprint = signingFingerprint(storage, origin);
 		removeHost(storage, origin);
 		removeSigner(storage, origin);
+		AcceptedHeadStore.clearForOrigin(storage, origin, signerFingerprint);
 	}
 
 	private static void removeHost(ClientStorage storage, InetSocketAddress origin) throws IOException {

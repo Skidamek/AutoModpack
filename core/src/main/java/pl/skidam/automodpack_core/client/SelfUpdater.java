@@ -59,7 +59,12 @@ public class SelfUpdater {
 
 	/** Returns whether a restart into the new build is due. After a failed update the game goes on with this jar, so the caller still has a pack to load. */
 	public static boolean update(ModpackContentFields serverModpackContent) {
-		Optional<ModrinthAPI> update = findUpdate(serverModpackContent);
+		return update(serverModpackContent, false);
+	}
+
+	/** Explicit opt-in lets a player-pressed Update button bypass sync-automodpack-version = false. */
+	public static boolean update(ModpackContentFields serverModpackContent, boolean explicitOptIn) {
+		Optional<ModrinthAPI> update = findUpdate(serverModpackContent, explicitOptIn);
 		if (update.isEmpty()) return false;
 		InstallOutcome outcome = installModVersion(update.get());
 		if (outcome instanceof InstallOutcome.Failed failed) {

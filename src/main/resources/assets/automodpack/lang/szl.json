@@ -807,5 +807,13 @@
   "automodpack.collision.body": "Tyn plik mo taki sōm krōtki skrōt jak inkszy zapisany plik. AutoModpack go niy zastōmpi ani niy zainstaluje modpacka.",
   "automodpack.collision.owners": "Inkszy plik trzimie: %s",
   "automodpack.collision.waysOut": "Poproś właściciela serwera ô pōdmiana pliku abo usuń modpack z inkszym plikym i uruchom Czyszczynie ze starszymi stanami.",
-  "automodpack.liveSync.requiresNewer": "Ta aktualizacyjo modpacka potrzebuje nowszyj wersyje AutoModpack."
+  "automodpack.liveSync.requiresNewer": "Ta aktualizacyjo modpacka potrzebuje nowszyj wersyje AutoModpack.",
+  "automodpack.backwards.title": "Modpack cofnył sie nazod",
+  "automodpack.backwards.lowerHead": "Tyn serwer ôferuje starszõ wersyjo (#%s na #%s).",
+  "automodpack.backwards.lostSha512": "Tyn serwer przestōł słać mocniyjsze skrōty plikōw (SHA-512), kere bōły wcześnij.",
+  "automodpack.backwards.both": "Tyn serwer ôferuje starszõ wersyjo (#%s na #%s) i przestōł słać mocniyjsze skrōty (SHA-512).",
+  "automodpack.backwards.explain": "To sie może stać po przywrōcyniu kopije serwera abo jak ftosi ôdtworzo starszõ wersyjo. Akceptuj ino, jak żes sie tego spodziewoł.",
+  "automodpack.backwards.keepCurrent": "Zostow ôbecnõ",
+  "automodpack.backwards.accept": "Zaakceptuj starszy",
+  "automodpack.liveSync.backwards": "Aktualizacyjo pōminiynto, bo serwer ôferuje starszõ wersyjo. Dołōncz zaś, coby potwiyrdzić."
 }

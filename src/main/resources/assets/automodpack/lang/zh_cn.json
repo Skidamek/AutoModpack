@@ -737,5 +737,13 @@
   "automodpack.collision.body": "此文件与已存储的另一个文件具有相同的短哈希值。AutoModpack 不会替换它，也不会安装此模组包。",
   "automodpack.collision.owners": "另一个文件所属实例：%s",
   "automodpack.collision.waysOut": "请服务器管理员替换该文件，或移除带来另一个文件的模组包，并连同其旧状态一起运行清理。",
-  "automodpack.liveSync.requiresNewer": "此模组包更新需要更新版本的 AutoModpack。"
+  "automodpack.liveSync.requiresNewer": "此模组包更新需要更新版本的 AutoModpack。",
+  "automodpack.backwards.title": "模组包版本回退",
+  "automodpack.backwards.lowerHead": "此服务器正在提供较旧的版本（#%s 至 #%s）。",
+  "automodpack.backwards.lostSha512": "此服务器不再发送之前版本包含的更强文件哈希（SHA-512）。",
+  "automodpack.backwards.both": "此服务器正在提供较旧的版本（#%s 至 #%s），且不再发送更强的文件哈希（SHA-512）。",
+  "automodpack.backwards.explain": "这可能发生在恢复服务器备份之后，或有人重放了旧版本。仅在你预期到此情况时才接受。",
+  "automodpack.backwards.keepCurrent": "保留当前版本",
+  "automodpack.backwards.accept": "接受旧版本",
+  "automodpack.liveSync.backwards": "服务器提供了较旧版本，已跳过更新。重新加入以确认。"
 }

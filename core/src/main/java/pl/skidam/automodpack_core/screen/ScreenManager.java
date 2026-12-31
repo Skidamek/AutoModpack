@@ -13,7 +13,9 @@ import java.util.concurrent.TimeoutException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.modpack.generation.HeadRequirementsException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
+import pl.skidam.automodpack_core.protocol.HeadMovedBackwardsException;
 import pl.skidam.automodpack_core.protocol.ManualVerify;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.WorkStatus;
@@ -23,13 +25,44 @@ public final class ScreenManager {
 
 	private static final long CLIENT_TASK_REQUEUE_MILLIS = 1000;
 
+	/** Optional client-layer actions for failure prompts whose buttons cannot run inside the screen package. */
+	public interface FailureActions {
+		FailureActions NONE = new FailureActions() {
+		};
+
+		default boolean canUpdateMod() {
+			return false;
+		}
+
+		default void updateMod(String targetVersion) {}
+
+		default boolean canAcceptBackwards() {
+			return false;
+		}
+
+		default void acceptBackwards(HeadMovedBackwardsException backwards, Runnable onAccepted) {}
+	}
+
 	private static volatile ScreenService instance = new ScreenService() {
 	};
+	private static volatile FailureActions failureActions = FailureActions.NONE;
 
 	private ScreenManager() {}
 
 	public static void install(ScreenService screenService) {
 		instance = Objects.requireNonNull(screenService, "screenService");
+	}
+
+	public static void installFailureActions(FailureActions actions) {
+		failureActions = actions == null ? FailureActions.NONE : actions;
+	}
+
+	public static boolean canUpdateMod() {
+		return failureActions.canUpdateMod();
+	}
+
+	public static boolean canAcceptBackwards() {
+		return failureActions.canAcceptBackwards();
 	}
 
 	public static void download(DownloadView download, String modpackName) {
@@ -76,18 +109,44 @@ public final class ScreenManager {
 		instance.history(Objects.requireNonNull(request, "history request"));
 	}
 
-	/** Logs and presents an operational failure exactly once through the installed screen adapter. */
-	public static void failure(FailureRequest request) {
+	/** Logs and presents an operational failure once through the installed screen adapter, handling all live prompt actions. */
+	public static CompletableFuture<String> failure(FailureRequest request) {
 		Objects.requireNonNull(request, "request");
-		if (CertificateTrustCancelledException.is(request.cause())) return;
-		if (Throwables.findCause(request.cause(), InterruptedException.class) != null) return;
+		if (CertificateTrustCancelledException.is(request.cause())) {
+			return CompletableFuture.completedFuture(Prompts.BACK);
+		}
+		if (Throwables.findCause(request.cause(), InterruptedException.class) != null) {
+			return CompletableFuture.completedFuture(Prompts.BACK);
+		}
 		String previousScreen = getScreenKind().orElse("none");
 		LOGGER.error(
 				"AutoModpack client failure [{}] ({}) on {}", request.category().key(), request.messageKey(),
 				previousScreen, request.cause());
-		instance.show(Prompts.failure(request)).thenAccept(answer -> {
-			if (Prompts.RETRY.equals(answer) && request.retryAction() != null) request.retryAction().run();
+		return instance.show(Prompts.failure(request)).thenApply(answer -> {
+			handleFailureAnswer(request.cause(), request.retryAction(), answer);
+			return answer;
 		});
+	}
+
+	/** Executes the action behind a failure-prompt button in one place so launch, join, and in-game flows match. */
+	public static void handleFailureAnswer(Throwable cause, Runnable retryAction, String answer) {
+		if (Prompts.RETRY.equals(answer) && retryAction != null) {
+			retryAction.run();
+			return;
+		}
+		if (Prompts.UPDATE.equals(answer)) {
+			HeadRequirementsException requires = Throwables.findCause(cause, HeadRequirementsException.class);
+			if (requires != null && failureActions.canUpdateMod()) {
+				failureActions.updateMod(requires.serverAutomodpackVersion());
+			}
+			return;
+		}
+		if (Prompts.ALLOW.equals(answer)) {
+			HeadMovedBackwardsException backwards = Throwables.findCause(cause, HeadMovedBackwardsException.class);
+			if (backwards != null && failureActions.canAcceptBackwards()) {
+				failureActions.acceptBackwards(backwards, retryAction);
+			}
+		}
 	}
 
 	/** Shows a standard prompt and answers with the selected action id, or the safe close answer on Esc. */

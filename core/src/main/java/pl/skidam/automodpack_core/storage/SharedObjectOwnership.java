@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.fs.FileLocks;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
 
 /** Durable, per-instance reachability receipts plus additive in-flight leases for the shared content-addressed store. */
 public final class SharedObjectOwnership {
@@ -198,6 +199,12 @@ public final class SharedObjectOwnership {
 	}
 
 	/** The instance folders whose durable receipt holds {@code sha1}, for collision messages. */
+	public static Sha1CollisionException withOwners(
+			DataRootResolver.Location location,
+			Sha1CollisionException collision) {
+		return collision.withOwners(ownersHolding(location, collision.sha1()));
+	}
+
 	public static List<String> ownersHolding(DataRootResolver.Location location, String sha1) {
 		if (location == null || !HashUtils.isSha1(sha1)) return List.of();
 		String needle = HashUtils.normalizeSha1(sha1);

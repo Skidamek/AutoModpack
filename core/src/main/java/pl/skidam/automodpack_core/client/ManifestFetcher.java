@@ -44,6 +44,7 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
+import pl.skidam.automodpack_core.protocol.HeadMovedBackwardsException;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LaneTrust;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
@@ -511,6 +512,10 @@ public final class ManifestFetcher {
 					return CompletableFuture.completedFuture(null);
 				}
 				content = fetched.head();
+				String signerFingerprint = signature != null ? signature.fingerprint() : pin;
+				String acceptedKey = AcceptedHeadStore
+						.keyOf(signerFingerprint, connectionInfo.origin, content.policy.modpackId);
+				AcceptedHeadStore.check(storage, acceptedKey, content);
 				// Pin the fetched policy and waiting track before the policy bytes reach the CAS or the mirror swaps.
 				pinned = new ClientGenerationCatalog(storage).pinFetchedHead(fetched);
 				fetchedId = ModpackId.requireValid(content.policy.modpackId);
@@ -523,6 +528,7 @@ public final class ManifestFetcher {
 							GenerationHosting.HEAD_DOCUMENT_KEY, HashUtils.getHash(storage.historyHeadFile(fetchedId)),
 							fetch.etag());
 				}
+				AcceptedHeadStore.recordNormal(storage, acceptedKey, content);
 			} catch (IOException | RuntimeException e) {
 				closePin(pinned);
 				discard(pipelined);
@@ -601,8 +607,9 @@ public final class ManifestFetcher {
 			}
 		}
 		boolean laneLoss = cause instanceof IOException && !(cause instanceof PackUpdatingException)
-				&& !(cause instanceof LocalStorageException) && !(cause instanceof ConnectException)
-				&& !(cause instanceof UnknownHostException) && !(cause instanceof NoRouteToHostException)
+				&& !(cause instanceof HeadMovedBackwardsException) && !(cause instanceof LocalStorageException)
+				&& !(cause instanceof ConnectException) && !(cause instanceof UnknownHostException)
+				&& !(cause instanceof NoRouteToHostException)
 				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.UNAUTHORIZED
 				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.MISSING;
 		return new Failure(unreachable, laneLoss);

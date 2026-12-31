@@ -807,5 +807,13 @@
   "automodpack.collision.body": "Цей файл має такий самий короткий хеш, як інший уже збережений файл. AutoModpack не замінить його та не встановить модпак.",
   "automodpack.collision.owners": "Інший файл зберігається в: %s",
   "automodpack.collision.waysOut": "Попросіть власника сервера замінити файл або видаліть модпак, що приніс інший файл, і запустіть Очищення разом із його старішими станами.",
-  "automodpack.liveSync.requiresNewer": "Для цього оновлення модпаку потрібен новіший AutoModpack."
+  "automodpack.liveSync.requiresNewer": "Для цього оновлення модпаку потрібен новіший AutoModpack.",
+  "automodpack.backwards.title": "Модпак відкотився назад",
+  "automodpack.backwards.lowerHead": "Цей сервер пропонує старішу версію (з #%s на #%s).",
+  "automodpack.backwards.lostSha512": "Цей сервер перестав надсилати сильніші хеші файлів (SHA-512), які були раніше.",
+  "automodpack.backwards.both": "Цей сервер пропонує старішу версію (з #%s на #%s) і перестав надсилати сильніші хеші (SHA-512).",
+  "automodpack.backwards.explain": "Це може статися після відновлення резервної копії сервера або при повторі старої версії. Приймайте лише якщо очікували цього.",
+  "automodpack.backwards.keepCurrent": "Залишити поточну",
+  "automodpack.backwards.accept": "Прийняти старіший",
+  "automodpack.liveSync.backwards": "Оновлення пропущено: сервер запропонував старішу версію. Перезайдіть для підтвердження."
 }

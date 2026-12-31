@@ -13,7 +13,9 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.auth.ProvisioningSecretStore;
+import pl.skidam.automodpack_core.client.HeadFailureActions;
 import pl.skidam.automodpack_core.client.SessionNotices;
+import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.loader.LoaderManagerService;
 import pl.skidam.automodpack_core.host.ModpackExecutor;
@@ -64,6 +66,9 @@ public class Common {
 	}
 
 	public static void init() {
+		if (Environment.installed() != null && Environment.current().isClient()) {
+			HeadFailureActions.install(ClientStorage::current);
+		}
 		Deferred.shared().drain();
 	}
 

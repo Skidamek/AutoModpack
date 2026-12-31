@@ -737,5 +737,13 @@
   "automodpack.collision.body": "此檔案與已儲存的另一個檔案具有相同的短雜湊值。AutoModpack 不會取代它，也不會安裝此模組包。",
   "automodpack.collision.owners": "另一個檔案所屬實例：%s",
   "automodpack.collision.waysOut": "請伺服器管理員取代該檔案，或移除帶來另一個檔案的模組包，並連同其舊狀態一起執行清理。",
-  "automodpack.liveSync.requiresNewer": "此模組包更新需要較新版本的 AutoModpack。"
+  "automodpack.liveSync.requiresNewer": "此模組包更新需要較新版本的 AutoModpack。",
+  "automodpack.backwards.title": "模組包版本回退",
+  "automodpack.backwards.lowerHead": "此伺服器正在提供較舊的版本（#%s 至 #%s）。",
+  "automodpack.backwards.lostSha512": "此伺服器不再傳送先前版本包含的較強檔案雜湊（SHA-512）。",
+  "automodpack.backwards.both": "此伺服器正在提供較舊的版本（#%s 至 #%s），且不再傳送較強的檔案雜湊（SHA-512）。",
+  "automodpack.backwards.explain": "這可能發生在還原伺服器備份之後，或有人重播了舊版本。僅在你預期此情況時才接受。",
+  "automodpack.backwards.keepCurrent": "保留目前版本",
+  "automodpack.backwards.accept": "接受舊版本",
+  "automodpack.liveSync.backwards": "伺服器提供了較舊版本，已略過更新。重新加入以確認。"
 }

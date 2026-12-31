@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.protocol.HeadMovedBackwardsException;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -42,6 +43,7 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
 import pl.skidam.automodpack_core.update.UpdatePreview;
+import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
@@ -165,7 +167,11 @@ final class InstalledModpackController {
 				if (updater != null) updater.close();
 				if (!e.serverUnreachable()) {
 					releaseOnClient(() -> completed.accept(false));
-					failure(e, "automodpack.error.update", FailureCategory.UPDATE);
+					failure(
+							e, "automodpack.error.update", FailureCategory.UPDATE,
+							Throwables.findCause(e, HeadMovedBackwardsException.class) != null
+									? () -> update(pack, completed)
+									: null);
 					return;
 				}
 				LOGGER.info("Modpack server is unreachable; skipping sync for {}", pack.modpackId());
@@ -190,7 +196,11 @@ final class InstalledModpackController {
 			} catch (Exception e) {
 				if (updater != null) updater.close();
 				releaseOnClient(() -> completed.accept(false));
-				failure(e, "automodpack.error.update", FailureCategory.UPDATE);
+				failure(
+						e, "automodpack.error.update", FailureCategory.UPDATE,
+						Throwables.findCause(e, HeadMovedBackwardsException.class) != null
+								? () -> update(pack, completed)
+								: null);
 			}
 		});
 	}
@@ -250,7 +260,12 @@ final class InstalledModpackController {
 	}
 
 	static void failure(Throwable cause, String messageKey, FailureCategory category) {
-		ScreenManager.failure(FailureRequest.of(cause, messageKey, category, FailureDestination.CURRENT_SCREEN, null));
+		failure(cause, messageKey, category, null);
+	}
+
+	static void failure(Throwable cause, String messageKey, FailureCategory category, Runnable retryAction) {
+		ScreenManager.failure(
+				FailureRequest.of(cause, messageKey, category, FailureDestination.CURRENT_SCREEN, retryAction));
 	}
 
 	// The screen-facing lifecycle entry points; every projection and mutation behind them lives in the workspace.

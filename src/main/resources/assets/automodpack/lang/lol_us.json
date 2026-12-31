@@ -737,5 +737,13 @@
   "automodpack.collision.body": "Dis file haz teh same short hash az anothr file in storaj. AutoModpack wont swap it or install teh pack.",
   "automodpack.collision.owners": "Teh othr file iz held by: %s",
   "automodpack.collision.waysOut": "Ask teh server boss to swap teh file, or remove teh modpack dat brought teh othr file an run Clean up wif its older statez.",
-  "automodpack.liveSync.requiresNewer": "Dis modpack updaet needz a newer AutoModpack."
+  "automodpack.liveSync.requiresNewer": "Dis modpack updaet needz a newer AutoModpack.",
+  "automodpack.backwards.title": "Modpack went backz",
+  "automodpack.backwards.lowerHead": "Dis server haz an older version (#%s to #%s).",
+  "automodpack.backwards.lostSha512": "Dis server stopped sendin stronger file hashez (SHA-512) dat an older version had.",
+  "automodpack.backwards.both": "Dis server haz an older version (#%s to #%s) an stopped sendin stronger file hashez (SHA-512).",
+  "automodpack.backwards.explain": "Dis happen after a server backup restore, or if sumone replayz an older version. Only accept if u expected dis.",
+  "automodpack.backwards.keepCurrent": "Keep current",
+  "automodpack.backwards.accept": "Accept older pack",
+  "automodpack.liveSync.backwards": "Modpack updaet skipped cuz server offered an older version. Rejoin to confirm."
 }

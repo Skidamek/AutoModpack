@@ -30,6 +30,7 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupSelection;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationMods;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
@@ -195,11 +196,13 @@ final class ApplyPlan {
 				if (expectedSha512 != null) {
 					String actualSha512 = sha512Cache.getOrComputeSha512Immutable(storeFile);
 					if (!expectedSha512.equalsIgnoreCase(actualSha512)) {
-						throw new Sha1CollisionException(
-								"Stored object for " + operation.relativePath() + " matches SHA-1 "
-										+ operation.expectedHash() + " but has a different SHA-512",
-								HashUtils.normalizeSha1(operation.expectedHash()), expectedSha512, actualSha512,
-								operation.relativePath(), storeFile);
+						throw SharedObjectOwnership.withOwners(
+								storage.dataLocation(),
+								new Sha1CollisionException(
+										"Stored object for " + operation.relativePath() + " matches SHA-1 "
+												+ operation.expectedHash() + " but has a different SHA-512",
+										HashUtils.normalizeSha1(operation.expectedHash()), expectedSha512, actualSha512,
+										operation.relativePath(), storeFile));
 					}
 				}
 				continue;

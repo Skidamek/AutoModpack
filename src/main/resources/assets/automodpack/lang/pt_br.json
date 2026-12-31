@@ -737,5 +737,13 @@
   "automodpack.collision.body": "Este arquivo tem o mesmo hash curto de outro arquivo já armazenado. O AutoModpack não irá substituí-lo nem instalar o modpack.",
   "automodpack.collision.owners": "O outro arquivo pertence a: %s",
   "automodpack.collision.waysOut": "Peça ao dono do servidor para substituir o arquivo, ou remova o modpack que trouxe o outro arquivo e execute Limpar incluindo seus estados antigos.",
-  "automodpack.liveSync.requiresNewer": "Esta atualização do modpack precisa de um AutoModpack mais recente."
+  "automodpack.liveSync.requiresNewer": "Esta atualização do modpack precisa de um AutoModpack mais recente.",
+  "automodpack.backwards.title": "O modpack voltou para trás",
+  "automodpack.backwards.lowerHead": "Este servidor está oferecendo uma versão anterior (#%s para #%s).",
+  "automodpack.backwards.lostSha512": "Este servidor parou de enviar hashes de arquivo mais fortes (SHA-512) que existiam antes.",
+  "automodpack.backwards.both": "Este servidor está oferecendo uma versão anterior (#%s para #%s) e parou de enviar hashes mais fortes (SHA-512).",
+  "automodpack.backwards.explain": "Isso pode acontecer após restaurar um backup do servidor ou se alguém estiver reenviando uma versão antiga. Aceite apenas se você esperava isso.",
+  "automodpack.backwards.keepCurrent": "Manter atual",
+  "automodpack.backwards.accept": "Aceitar pack anterior",
+  "automodpack.liveSync.backwards": "Atualização ignorada porque o servidor ofereceu uma versão anterior. Entre novamente para confirmar."
 }

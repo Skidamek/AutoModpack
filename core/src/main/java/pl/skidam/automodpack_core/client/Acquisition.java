@@ -141,10 +141,15 @@ final class Acquisition implements AutoCloseable {
 		for (String hash : objects.unresolved()) {
 			ModpackContentItem item = objects.items().get(hash);
 			if (item == null) continue;
-			ClientObjectStore.Acquisition local = ClientObjectStore.acquireVerified(
-					storage.objectFile(hash), hash, expectedSha512.apply(hash), item.size,
-					objects.sources().getOrDefault(hash, List.of()), storage.identity().files,
-					storage.identity().sha512, item.file, ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
+			ClientObjectStore.Acquisition local;
+			try {
+				local = ClientObjectStore.acquireVerified(
+						storage.objectFile(hash), hash, expectedSha512.apply(hash), item.size,
+						objects.sources().getOrDefault(hash, List.of()), storage.identity().files,
+						storage.identity().sha512, item.file, ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
+			} catch (Sha1CollisionException collision) {
+				throw SharedObjectOwnership.withOwners(storage.dataLocation(), collision);
+			}
 			if (local.outcome() == ClientObjectStore.Acquisition.Outcome.EVICTION_FAILED) {
 				LOGGER.error("Failed to evict corrupt store object {}", hash, local.evictionFailure());
 			}
@@ -188,7 +193,9 @@ final class Acquisition implements AutoCloseable {
 					run, files, expectedSha512, platforms, view);
 			LOGGER.info("Finished downloading files in {}ms", System.currentTimeMillis() - start);
 			if (run.isCancelled()) throw downloadStopped();
-			if (run.firstCollision() != null) throw withOwners(run.firstCollision());
+			if (run.firstCollision() != null) {
+				throw SharedObjectOwnership.withOwners(storage.dataLocation(), run.firstCollision());
+			}
 			if (!failed.isEmpty()) downloadInBrowser(failed, platforms, view);
 		} catch (Exception | Error e) {
 			if (!run.isCancelled()) run.cancelAllAndShutdown();
@@ -198,14 +205,6 @@ final class Acquisition implements AutoCloseable {
 			// The next run writes the same slices, so the slot is not free while a worker of this one still can.
 			run.awaitWorkers();
 		}
-	}
-
-	private Sha1CollisionException withOwners(Sha1CollisionException collision) {
-		List<String> owners = SharedObjectOwnership.ownersHolding(storage.dataLocation(), collision.sha1());
-		String ownerText = owners.isEmpty() ? "" : " (also held by: " + String.join(", ", owners) + ")";
-		return new Sha1CollisionException(
-				collision.getMessage() + ownerText, collision.sha1(), collision.expectedSha512(),
-				collision.actualSha512(), collision.fileName(), collision.storedObject());
 	}
 
 	private Map<ModpackContentItem, DownloadManager.FailureCategory> runToEnd(

@@ -737,5 +737,13 @@
   "automodpack.collision.body": "This file shares the same short hash as a different file that is already stored. AutoModpack will not replace it or install the pack.",
   "automodpack.collision.owners": "The other file is held by: %s",
   "automodpack.collision.waysOut": "Ask the server owner to replace the file, or remove the modpack that brought the other file and run Clean up including its older states.",
-  "automodpack.liveSync.requiresNewer": "This modpack update needs a newer AutoModpack."
+  "automodpack.liveSync.requiresNewer": "This modpack update needs a newer AutoModpack.",
+  "automodpack.backwards.title": "Modpack moved backwards",
+  "automodpack.backwards.lowerHead": "This server is offering an older version (#%s to #%s).",
+  "automodpack.backwards.lostSha512": "This server stopped sending stronger file hashes (SHA-512) that a previous version included.",
+  "automodpack.backwards.both": "This server is offering an older version (#%s to #%s) and stopped sending stronger file hashes (SHA-512).",
+  "automodpack.backwards.explain": "This can happen after a server backup restore, or if someone is replaying an older version. Only accept if you expected this.",
+  "automodpack.backwards.keepCurrent": "Keep current",
+  "automodpack.backwards.accept": "Accept older pack",
+  "automodpack.liveSync.backwards": "Modpack update skipped because the server offered an older version. Rejoin to confirm."
 }

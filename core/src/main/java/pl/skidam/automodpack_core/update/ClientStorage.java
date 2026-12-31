@@ -344,6 +344,14 @@ public final class ClientStorage {
 		return dataLayout.knownSignersLockFile();
 	}
 
+	public Path acceptedHeadsFile() {
+		return dataLayout.acceptedHeadsFile();
+	}
+
+	public Path acceptedHeadsLockFile() {
+		return dataLayout.acceptedHeadsLockFile();
+	}
+
 	public Path modpackContentTempFile() {
 		return dataLocation.stagingDirectory().resolve("incoming-manifest.json.temp").normalize();
 	}

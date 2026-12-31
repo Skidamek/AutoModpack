@@ -737,5 +737,13 @@
   "automodpack.collision.body": "Ez a fájl ugyanazzal a rövid hash-sel rendelkezik, mint egy másik már tárolt fájl. Az AutoModpack nem cseréli le és nem telepíti a modpacket.",
   "automodpack.collision.owners": "A másik fájlt ez használja: %s",
   "automodpack.collision.waysOut": "Kérd meg a szerver tulajdonosát, hogy cserélje le a fájlt, vagy távolítsd el a másik fájlt hozó modpacket, majd futtasd a Tisztítást a régebbi állapotaival együtt.",
-  "automodpack.liveSync.requiresNewer": "Ehhez a modpack-frissítéshez újabb AutoModpack szükséges."
+  "automodpack.liveSync.requiresNewer": "Ehhez a modpack-frissítéshez újabb AutoModpack szükséges.",
+  "automodpack.backwards.title": "A modpack visszalépett",
+  "automodpack.backwards.lowerHead": "Ez a szerver egy régebbi verziót kínál (#%s -> #%s).",
+  "automodpack.backwards.lostSha512": "Ez a szerver már nem küldi az erősebb fájl-hasheket (SHA-512), amelyeket korábban tartalmazott.",
+  "automodpack.backwards.both": "Ez a szerver egy régebbi verziót kínál (#%s -> #%s), és már nem küldi az erősebb fájl-hasheket (SHA-512).",
+  "automodpack.backwards.explain": "Ez szervermentés visszaállítása után történhet, vagy ha valaki egy régebbi verziót játszik vissza. Csak akkor fogadd el, ha erre számítottál.",
+  "automodpack.backwards.keepCurrent": "Jelenlegi megtartása",
+  "automodpack.backwards.accept": "Régebbi pack elfogadása",
+  "automodpack.liveSync.backwards": "Frissítés kihagyva, mert a szerver régebbi verziót kínált. Csatlakozz újra a megerősítéshez."
 }

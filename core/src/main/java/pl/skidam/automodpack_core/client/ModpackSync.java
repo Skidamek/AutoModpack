@@ -29,6 +29,10 @@ import pl.skidam.automodpack_core.protocol.CertificateRejectedException;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.screen.FailureCategory;
+import pl.skidam.automodpack_core.screen.FailureDestination;
+import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationReconcile;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -167,9 +171,15 @@ public final class ModpackSync {
 		}
 	}
 
+	@FunctionalInterface
+	interface HeadFetcher {
+		Fetched fetch(Seeded seeded, String modpackId, boolean mayAskUser) throws Exception;
+	}
+
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
 	private final PreloadProgress preloadProgress;
+	private final HeadFetcher headFetcher;
 
 	public ModpackSync(ClientStorage storage, ModpackLoaderService modpackLoader) {
 		this(storage, modpackLoader, PreloadProgress.NOOP);
@@ -179,6 +189,15 @@ public final class ModpackSync {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.modpackLoader = Objects.requireNonNull(modpackLoader, "modpackLoader");
 		this.preloadProgress = preloadProgress == null ? PreloadProgress.NOOP : preloadProgress;
+		this.headFetcher = this::fetch;
+	}
+
+	ModpackSync(ClientStorage storage, ModpackLoaderService modpackLoader, PreloadProgress preloadProgress,
+			HeadFetcher headFetcher) {
+		this.storage = Objects.requireNonNull(storage, "storage");
+		this.modpackLoader = Objects.requireNonNull(modpackLoader, "modpackLoader");
+		this.preloadProgress = preloadProgress == null ? PreloadProgress.NOOP : preloadProgress;
+		this.headFetcher = Objects.requireNonNull(headFetcher, "headFetcher");
 	}
 
 	/** Loads the stored connection and seeds its fingerprint-checked connection and secret; null when no complete connection is stored. */
@@ -286,6 +305,7 @@ public final class ModpackSync {
 
 	/** The preload launch: follow the stored pack, fetch its head, resolve the target, self-update, and hand the resolved route to the launch apply. */
 	public void launch(boolean trustedBootstrapApply, boolean bootAsIs) throws Exception {
+		HeadFailureActions.install(() -> storage);
 		// The game runs no pack jar until the projection loader records the ones this boot loads.
 		if (Environment.isPrelaunching()) RunningMods.booted(List.of());
 		if (bootAsIs) {
@@ -351,10 +371,15 @@ public final class ModpackSync {
 		preloadProgress.stage("Checking for updates...");
 		Fetched fetched;
 		try {
-			fetched = fetch(route, followId, false);
+			fetched = headFetcher.fetch(route, followId, false);
 		} catch (FetchFailure e) {
 			String server = AddressHelpers.formatAddress(route.connection().origin);
-			if (e.serverUnreachable()) {
+			Runnable retry = () -> retryAfterAccept(route, followId);
+			if (HeadFailureActions.postTitlePrompt(storage, e.failure(), retry)) {
+				LOGGER.warn(
+						"Could not check the modpack of {}; keeping the local pack and queueing a prompt ({})", server,
+						e.getMessage());
+			} else if (e.serverUnreachable()) {
 				LOGGER.info(
 						"Modpack server {} is unreachable; continuing with the local state without a sync ({})", server,
 						e.getMessage());
@@ -382,6 +407,24 @@ public final class ModpackSync {
 					PackSession.Source.live(fetched.connection(), fetched.takeTransport()), preloadProgress)) {
 				launch.run(trustedBootstrapApply, false, () -> verdict(selectedTarget).needsWork());
 			}
+		}
+	}
+
+	private void retryAfterAccept(Seeded route, String followId) {
+		PackSession session = null;
+		try (Fetched retried = headFetcher.fetch(route, followId, true)) {
+			SelectedModpackTarget target = resolve(retried, null);
+			session = new PackSession(
+					storage, modpackLoader, target,
+					PackSession.Source.live(retried.connection(), retried.takeTransport()));
+			PackSession.UpdateOutcome outcome = session.processModpackUpdate(true);
+			if (outcome != PackSession.UpdateOutcome.REVIEW_OPENED) session.close();
+		} catch (Exception ex) {
+			if (session != null) session.close();
+			ScreenManager.failure(
+					FailureRequest.of(
+							ex, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN,
+							null));
 		}
 	}
 

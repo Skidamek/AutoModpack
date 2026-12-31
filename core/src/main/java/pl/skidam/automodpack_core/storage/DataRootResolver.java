@@ -106,6 +106,14 @@ public final class DataRootResolver {
 			return root.resolve("known-signers.json.lock").normalize();
 		}
 
+		public Path acceptedHeadsFile() {
+			return root.resolve("accepted-heads.json").normalize();
+		}
+
+		public Path acceptedHeadsLockFile() {
+			return root.resolve("accepted-heads.json.lock").normalize();
+		}
+
 		public Path objectOwnersDirectory() {
 			return root.resolve("object-owners").normalize();
 		}

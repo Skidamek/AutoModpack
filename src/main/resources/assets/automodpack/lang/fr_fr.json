@@ -737,5 +737,13 @@
   "automodpack.collision.body": "Ce fichier partage la même empreinte courte qu'un autre fichier déjà stocké. AutoModpack ne le remplacera pas et n'installera pas le modpack.",
   "automodpack.collision.owners": "L'autre fichier est détenu par : %s",
   "automodpack.collision.waysOut": "Demandez au propriétaire du serveur de remplacer le fichier, ou supprimez le modpack contenant l'autre fichier puis lancez le nettoyage avec ses anciens états.",
-  "automodpack.liveSync.requiresNewer": "Cette mise à jour du modpack nécessite une version plus récente d'AutoModpack."
+  "automodpack.liveSync.requiresNewer": "Cette mise à jour du modpack nécessite une version plus récente d'AutoModpack.",
+  "automodpack.backwards.title": "Le modpack a reculé",
+  "automodpack.backwards.lowerHead": "Ce serveur propose une version plus ancienne (#%s vers #%s).",
+  "automodpack.backwards.lostSha512": "Ce serveur n'envoie plus les empreintes de fichiers renforcées (SHA-512) présentes auparavant.",
+  "automodpack.backwards.both": "Ce serveur propose une version plus ancienne (#%s vers #%s) et n'envoie plus les empreintes renforcées (SHA-512).",
+  "automodpack.backwards.explain": "Cela peut arriver après la restauration d'une sauvegarde ou si quelqu'un rejoue une ancienne version. N'acceptez que si vous vous y attendiez.",
+  "automodpack.backwards.keepCurrent": "Garder l'actuel",
+  "automodpack.backwards.accept": "Accepter l'ancien pack",
+  "automodpack.liveSync.backwards": "Mise à jour ignorée car le serveur propose une version plus ancienne. Reconnectez-vous pour confirmer."
 }

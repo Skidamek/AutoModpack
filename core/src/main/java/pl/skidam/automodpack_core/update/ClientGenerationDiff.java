@@ -38,6 +38,7 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
@@ -530,10 +531,12 @@ public final class ClientGenerationDiff {
 					String actualSha512 = sha512Cache.getOrComputeSha512Immutable(object);
 					if (!expectedSha512.equalsIgnoreCase(actualSha512)) {
 						String label = item != null ? item.file : hash;
-						throw new Sha1CollisionException(
-								"Stored object for " + label + " matches SHA-1 " + hash
-										+ " but has a different SHA-512",
-								hash, expectedSha512, actualSha512, label, object);
+						throw SharedObjectOwnership.withOwners(
+								storage.dataLocation(),
+								new Sha1CollisionException(
+										"Stored object for " + label + " matches SHA-1 " + hash
+												+ " but has a different SHA-512",
+										hash, expectedSha512, actualSha512, label, object));
 					}
 				}
 				present.add(hash);

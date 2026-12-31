@@ -130,6 +130,11 @@ public final class ClientLiveSync {
 				if (Objects.equals(OFFERED_TOKEN.getAndSet(key), key)) return;
 				chat(VersionedText.text("automodpack.liveSync.requiresNewer"), ChangeSet.empty());
 			}
+			case BACKWARDS -> {
+				String key = "backwards:" + outcome.contentToken();
+				if (Objects.equals(OFFERED_TOKEN.getAndSet(key), key)) return;
+				chat(VersionedText.text("automodpack.liveSync.backwards"), ChangeSet.empty());
+			}
 			case UP_TO_DATE, DETACHED -> OFFERED_TOKEN.set(null);
 			case SKIPPED -> {}
 		}
