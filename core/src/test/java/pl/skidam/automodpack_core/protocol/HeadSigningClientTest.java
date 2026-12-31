@@ -312,6 +312,25 @@ class HeadSigningClientTest {
 	}
 
 	@Test
+	void aSignedFirstInstallPipelinesHeadAndJournalTogether() throws Exception {
+		Pack pack = pack("first pipeline", "one");
+		byte[] signature = signed(signer, pack, "");
+		peer = new TlsPeer(request -> switch (request.path()) {
+			case "/head.sig" -> {
+				peer.expectPipeline(2);
+				yield TlsPeer.Response.ok(signature);
+			}
+			case "/head" -> TlsPeer.Response.ok(pack.head);
+			case "/journal" -> TlsPeer.Response.ok(pack.journal);
+			default -> TlsPeer.Response.status("404 Not Found");
+		});
+		ConnectionJsons.ConnectionInfo info = pinned(peer, signer.fingerprint());
+		ClientStorage storage = storage();
+		assertEquals(List.of("/head.sig", "/head", "/journal"), requestsOf(() -> sync(storage, info)));
+		assertTrue(peer.pipelineArrived(), "/journal must be sent beside /head on a signed first install");
+	}
+
+	@Test
 	void onlyTheDocumentTheSignatureNoLongerNamesIsFetched() throws Exception {
 		peer = new TlsPeer();
 		Pack first = pack("partial", "one");

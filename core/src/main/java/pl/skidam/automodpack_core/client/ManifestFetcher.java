@@ -368,16 +368,18 @@ public final class ManifestFetcher {
 			DocumentConditional headConditional = conditional(mirrors.headSha1(), GenerationHosting.HEAD_DOCUMENT_KEY);
 			journalConditional = conditional(mirrors.journalSha1(), GenerationHosting.JOURNAL_KEY);
 
-			// When the mirror vouches, the journal request is decided before either request is sent, so it pipelines behind
-			// the head: a matching pair answers in one round trip, and a moved head still hands back the journal that head
-			// wants - the same request the sequential chain would have issued after parsing. The head leads the wire: it is
-			// the gate whose answer decides everything else, and on a close-framed host its body ends the lane only after
-			// both requests are in flight.
+			// When the mirror vouches or a verified signature requires the journal, the journal request is decided before
+			// either request is sent, so it pipelines behind the head: a matching pair answers in one round trip, a moved
+			// head still hands back the journal that head wants, and a first install skips waiting for the head first.
+			// The head leads the wire: it is the gate whose answer decides everything else, and on a close-framed host
+			// its body ends the lane only after both requests are in flight.
 			Path headTemp = newFetchTemp(storage.modpackContentTempFile());
 			CompletableFuture<DocumentFetch> head = mirrors.headHeld() ? CompletableFuture.completedFuture(HELD_LOCALLY)
 					: fetchHead(headTemp, headConditional);
-			CompletableFuture<DocumentFetch> journal = mirrors.headSha1() == null && !mirrors.journalHeld() ? null
-					: heldOrFetchedJournal(() -> refetchingLostLane("pipelined journal", this::fetchJournal));
+			CompletableFuture<DocumentFetch> journal = mirrors.headSha1() == null && !mirrors.journalHeld()
+					&& signature == null ? null
+							: heldOrFetchedJournal(() -> refetchingLostLane("pipelined journal", this::fetchJournal));
+			head.whenComplete((ignored, error) -> { if (error != null) discard(journal); });
 			return applying(head, headTemp, () -> journal).exceptionallyCompose(error -> {
 				// A held head used no lane: what failed is the journal, which already had its own fresh-lane retry.
 				if (mirrors.headHeld() || !classify(error).retryableLaneLoss()) {
