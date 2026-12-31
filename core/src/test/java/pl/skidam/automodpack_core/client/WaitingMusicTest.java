@@ -298,7 +298,8 @@ class WaitingMusicTest {
 		Path cached = object(storage, TRACK_SHA1);
 		Files.createDirectories(cached.getParent());
 		Files.write(cached, TRACK);
-		FileCache.resetComputedHashCount();
+		// Old enough that a hash of it would be cached, so the cache tells whether anything read this file.
+		Files.setLastModifiedTime(cached, FileTime.fromMillis(1_600_000_000_000L));
 
 		FakeTransport transport = new FakeTransport(TRACK);
 		WaitingMusic.Session session;
@@ -313,7 +314,9 @@ class WaitingMusicTest {
 		transport.awaitIdle();
 		assertEquals(0, transport.fetches.get());
 		assertNull(session.loopFile());
-		assertEquals(0L, FileCache.computedHashCount(), "an ended begin skips cached-object hashing");
+		assertNull(
+				storage.identity().files.getImmutableHashCachedOnly(cached, FileCache.statSnapshot(cached)),
+				"an ended begin skips cached-object hashing");
 		awaitLeaseCount(storage.dataLocation().layout().objectOwnersDirectory(), 0L);
 	}
 
