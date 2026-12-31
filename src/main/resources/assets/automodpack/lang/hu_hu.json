@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "Összes megnyitása",
   "automodpack.manualDownload.copyLinks": "Linkek másolása",
   "automodpack.manualDownload.linksFailed": "A rendszered nem tudta megnyitni a linkeket. Másold őket egy böngészőbe",
-  "automodpack.manualDownload.openFolder": "Mappa megnyitása"
+  "automodpack.manualDownload.openFolder": "Mappa megnyitása",
+  "automodpack.requires.title": "Újabb AutoModpack szükséges",
+  "automodpack.requires.body": "Ehhez a modpackhez újabb AutoModpack szükséges.",
+  "automodpack.requires.bodyVersion": "Ehhez a modpackhez újabb AutoModpack szükséges (%s). Nálad %s van.",
+  "automodpack.requires.updateOffer": "Frissítsd az AutoModpacket %s verzióra és indítsd újra a játékot. A telepített modpack addig változatlan marad.",
+  "automodpack.requires.updateManually": "Frissítsd az AutoModpacket és indítsd újra a játékot. A telepített modpack változatlan marad.",
+  "automodpack.collision.title": "Fájlkonfliktus észlelve",
+  "automodpack.collision.body": "Ez a fájl ugyanazzal a rövid hash-sel rendelkezik, mint egy másik már tárolt fájl. Az AutoModpack nem cseréli le és nem telepíti a modpacket.",
+  "automodpack.collision.owners": "A másik fájlt ez használja: %s",
+  "automodpack.collision.waysOut": "Kérd meg a szerver tulajdonosát, hogy cserélje le a fájlt, vagy távolítsd el a másik fájlt hozó modpacket, majd futtasd a Tisztítást a régebbi állapotaival együtt.",
+  "automodpack.liveSync.requiresNewer": "Ehhez a modpack-frissítéshez újabb AutoModpack szükséges."
 }

@@ -125,6 +125,11 @@ public final class ClientLiveSync {
 								*//*?}*/
 				chat(VersionedText.text("automodpack.liveSync.ready", outcome.modpackName()).append(" ").append(button), outcome.changes());
 			}
+			case REQUIRES_NEWER_MOD -> {
+				String key = "requires:" + outcome.contentToken();
+				if (Objects.equals(OFFERED_TOKEN.getAndSet(key), key)) return;
+				chat(VersionedText.text("automodpack.liveSync.requiresNewer"), ChangeSet.empty());
+			}
 			case UP_TO_DATE, DETACHED -> OFFERED_TOKEN.set(null);
 			case SKIPPED -> {}
 		}

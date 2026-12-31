@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "فتح الكل",
   "automodpack.manualDownload.copyLinks": "نسخ الروابط",
   "automodpack.manualDownload.linksFailed": "تعذّر على نظامك فتح الروابط. انسخها إلى متصفح",
-  "automodpack.manualDownload.openFolder": "فتح المجلد"
+  "automodpack.manualDownload.openFolder": "فتح المجلد",
+  "automodpack.requires.title": "مطلوب إصدار أحدث من AutoModpack",
+  "automodpack.requires.body": "تحتاج حزمة التعديلات هذه إلى إصدار أحدث من AutoModpack.",
+  "automodpack.requires.bodyVersion": "تحتاج حزمة التعديلات هذه إلى إصدار أحدث من AutoModpack (%s). لديك %s.",
+  "automodpack.requires.updateOffer": "حدّث AutoModpack إلى %s وأعد التشغيل لتثبيت حزمة التعديلات هذه. ستبقى حزمتك المثبتة دون تغيير حتى تحدّث.",
+  "automodpack.requires.updateManually": "حدّث AutoModpack وأعد التشغيل لتثبيت حزمة التعديلات هذه. ستبقى حزمتك المثبتة دون تغيير.",
+  "automodpack.collision.title": "تم اكتشاف تعارض في الملف",
+  "automodpack.collision.body": "يشترك هذا الملف في نفس البصمة القصيرة مع ملف مختلف مخزّن بالفعل. لن يستبدله AutoModpack ولن يثبّت الحزمة.",
+  "automodpack.collision.owners": "الملف الآخر محفوظ لدى: %s",
+  "automodpack.collision.waysOut": "اطلب من مالك الخادم استبدال الملف، أو أزل الحزمة التي جلبت الملف الآخر ثم شغّل التنظيف مع حالاتها الأقدم.",
+  "automodpack.liveSync.requiresNewer": "يحتاج تحديث حزمة التعديلات هذا إلى إصدار أحدث من AutoModpack."
 }

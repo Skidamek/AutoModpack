@@ -5,6 +5,9 @@ import java.util.List;
 import java.util.Set;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.modpack.generation.HeadRequirementsException;
+import pl.skidam.automodpack_core.modpack.generation.HeadRequires;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
@@ -56,7 +59,7 @@ public final class Prompts {
 	private static final Set<String> SAYS_WHY = Set.of(
 			"automodpack.error.packUpdating", "automodpack.error.secretWithheld", "automodpack.error.emptyModpack",
 			"automodpack.error.essentialRelay", "automodpack.error.oneClient", "automodpack.error.downloadRefused",
-			"automodpack.error.proxySwallowedQueries");
+			"automodpack.error.proxySwallowedQueries", "automodpack.requires.body", "automodpack.collision.body");
 
 	private Prompts() {}
 
@@ -80,6 +83,43 @@ public final class Prompts {
 		draft.row(answer("automodpack.back", CANCEL), answer("automodpack.offer.joinWithout", JOIN_WITHOUT));
 		if (canUpdate) draft.add(answer("automodpack.versionOffer.updateButton", UPDATE));
 		return draft.duringLogin(JOIN_WITHOUT);
+	}
+
+	public static Prompt requiresNewerMod(
+			String serverVersion,
+			String ourVersion,
+			boolean offerUpdate,
+			FailureDestination destination) {
+		String server = orEmpty(serverVersion);
+		String local = orEmpty(ourVersion);
+		Draft draft = new Draft(Kind.OFFER, Text.of("automodpack.requires.title"), BACK);
+		if (!server.isBlank()) {
+			draft.body(block("automodpack.requires.bodyVersion", server, local));
+		} else {
+			draft.body(block("automodpack.requires.body"));
+		}
+		draft.body(
+				offerUpdate ? block("automodpack.requires.updateOffer", server)
+						: block("automodpack.requires.updateManually"));
+		draft.row(answer("automodpack.back", BACK));
+		if (offerUpdate) draft.add(answer("automodpack.versionOffer.updateButton", UPDATE));
+		draft.returnTarget = returnTarget(destination);
+		return draft.build();
+	}
+
+	/** SHA-1 collision screen: no "install anyway", names the file and any other holding instance folders, and explains both ways out. */
+	public static Prompt collision(String fileName, List<String> ownerFolders, FailureDestination destination) {
+		Draft draft = new Draft(Kind.FAILURE, Text.of("automodpack.collision.title"), BACK);
+		draft.titleTone = Tone.CRITICAL;
+		if (fileName != null && !fileName.isBlank()) draft.header(fileName);
+		draft.body(block("automodpack.collision.body"));
+		if (ownerFolders != null && !ownerFolders.isEmpty()) {
+			draft.body(block(Tone.MUTED, "automodpack.collision.owners", String.join(", ", ownerFolders)));
+		}
+		draft.body(block("automodpack.collision.waysOut"));
+		draft.row(answer("automodpack.back", BACK));
+		draft.returnTarget = returnTarget(destination);
+		return draft.build();
 	}
 
 	public static Prompt originChange(String modpackName, String approvedOrigins, String newOrigin) {
@@ -116,6 +156,13 @@ public final class Prompts {
 			return identityMismatch(
 					identity.getOrigin(), identity.getExpectedFingerprint(), identity.getPresentedFingerprint(),
 					request.returnDestination());
+		}
+		HeadRequirementsException requires = Throwables.findCause(cause, HeadRequirementsException.class);
+		if (requires != null) {
+			String ourVersion = Environment.installed() == null ? "" : Environment.installed().modVersion();
+			boolean offerUpdate = HeadRequires.isNewer(requires.serverAutomodpackVersion(), ourVersion);
+			return requiresNewerMod(
+					requires.serverAutomodpackVersion(), ourVersion, offerUpdate, request.returnDestination());
 		}
 		CertificatePinMismatchException mismatch = Throwables.findCause(cause, CertificatePinMismatchException.class);
 		if (mismatch != null) {

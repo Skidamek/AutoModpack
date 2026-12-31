@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "Open 'em all",
   "automodpack.manualDownload.copyLinks": "Copy links",
   "automodpack.manualDownload.linksFailed": "Yer system couldn't open th' links. Copy 'em into a browser",
-  "automodpack.manualDownload.openFolder": "Open chest"
+  "automodpack.manualDownload.openFolder": "Open chest",
+  "automodpack.requires.title": "Newer AutoModpack required",
+  "automodpack.requires.body": "This modpack be needin' a newer AutoModpack.",
+  "automodpack.requires.bodyVersion": "This modpack be needin' a newer AutoModpack (%s). Ye have %s.",
+  "automodpack.requires.updateOffer": "Update AutoModpack to %s and restart to load this modpack. Yer installed modpack stays untouched till ye update.",
+  "automodpack.requires.updateManually": "Update AutoModpack and restart to load this modpack. Yer installed modpack stays untouched.",
+  "automodpack.collision.title": "Clashing scroll detected",
+  "automodpack.collision.body": "This file shares the same short hash as another file already in the hold. AutoModpack won't swap it or install the pack.",
+  "automodpack.collision.owners": "The other file be kept by: %s",
+  "automodpack.collision.waysOut": "Ask the captain o' the server to swap the file, or toss the pack that brought the other one and run Clean up with its older states.",
+  "automodpack.liveSync.requiresNewer": "This modpack update be needin' a newer AutoModpack."
 }

@@ -797,5 +797,15 @@
   "automodpack.manualDownload.openAll": "Ôtwórz wszyjske",
   "automodpack.manualDownload.copyLinks": "Kopiuj linki",
   "automodpack.manualDownload.linksFailed": "Systym niy mōg ôtworzić linkōw. Skopiuj je do przeglōndarki",
-  "automodpack.manualDownload.openFolder": "Ôtwórz katalog"
+  "automodpack.manualDownload.openFolder": "Ôtwórz katalog",
+  "automodpack.requires.title": "Potrzebny nowszy AutoModpack",
+  "automodpack.requires.body": "Tyn modpack potrzebuje nowszyj wersyje AutoModpack.",
+  "automodpack.requires.bodyVersion": "Tyn modpack potrzebuje nowszyj wersyje AutoModpack (%s). Mosz %s.",
+  "automodpack.requires.updateOffer": "Zaktualizuj AutoModpack do %s i zrestartuj, coby zainstalować tyn modpack. Zostanie ôn bez zmiyn, aże zaktualizujesz.",
+  "automodpack.requires.updateManually": "Zaktualizuj AutoModpack i zrestartuj, coby zainstalować tyn modpack. Zostanie ôn bez zmiyn.",
+  "automodpack.collision.title": "Wykryto kōnflikt plikōw",
+  "automodpack.collision.body": "Tyn plik mo taki sōm krōtki skrōt jak inkszy zapisany plik. AutoModpack go niy zastōmpi ani niy zainstaluje modpacka.",
+  "automodpack.collision.owners": "Inkszy plik trzimie: %s",
+  "automodpack.collision.waysOut": "Poproś właściciela serwera ô pōdmiana pliku abo usuń modpack z inkszym plikym i uruchom Czyszczynie ze starszymi stanami.",
+  "automodpack.liveSync.requiresNewer": "Ta aktualizacyjo modpacka potrzebuje nowszyj wersyje AutoModpack."
 }

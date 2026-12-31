@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "모두 열기",
   "automodpack.manualDownload.copyLinks": "링크 복사",
   "automodpack.manualDownload.linksFailed": "시스템이 링크를 열지 못했습니다. 브라우저에 복사해 여세요",
-  "automodpack.manualDownload.openFolder": "폴더 열기"
+  "automodpack.manualDownload.openFolder": "폴더 열기",
+  "automodpack.requires.title": "최신 AutoModpack 필요",
+  "automodpack.requires.body": "이 모드팩에는 더 최신 버전의 AutoModpack이 필요합니다.",
+  "automodpack.requires.bodyVersion": "이 모드팩에는 더 최신 버전의 AutoModpack(%s)이 필요합니다. 현재 버전은 %s입니다.",
+  "automodpack.requires.updateOffer": "이 모드팩을 설치하려면 AutoModpack을 %s 버전으로 업데이트하고 재시작하세요. 업데이트하기 전까지 설치된 모드팩은 유지됩니다.",
+  "automodpack.requires.updateManually": "이 모드팩을 설치하려면 AutoModpack을 업데이트하고 재시작하세요. 설치된 모드팩은 유지됩니다.",
+  "automodpack.collision.title": "파일 충돌 감지됨",
+  "automodpack.collision.body": "이 파일은 이미 저장된 다른 파일과 동일한 짧은 해시를 공유합니다. AutoModpack은 이를 덮어쓰거나 모드팩을 설치하지 않습니다.",
+  "automodpack.collision.owners": "다른 파일을 보유한 인스턴스: %s",
+  "automodpack.collision.waysOut": "서버 관리자에게 파일 교체를 요청하거나, 다른 파일을 가져온 모드팩을 제거한 뒤 이전 상태까지 포함해 정리를 실행하세요.",
+  "automodpack.liveSync.requiresNewer": "이 모드팩 업데이트에는 더 최신 AutoModpack이 필요합니다."
 }

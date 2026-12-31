@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "全部打开",
   "automodpack.manualDownload.copyLinks": "复制链接",
   "automodpack.manualDownload.linksFailed": "你的系统无法打开链接。请将其复制到浏览器中",
-  "automodpack.manualDownload.openFolder": "打开文件夹"
+  "automodpack.manualDownload.openFolder": "打开文件夹",
+  "automodpack.requires.title": "需要更新的 AutoModpack",
+  "automodpack.requires.body": "此模组包需要更新版本的 AutoModpack。",
+  "automodpack.requires.bodyVersion": "此模组包需要更新版本的 AutoModpack (%s)。你当前拥有 %s。",
+  "automodpack.requires.updateOffer": "将 AutoModpack 更新到 %s 并重启以安装此模组包。更新前已安装的模组包保持不变。",
+  "automodpack.requires.updateManually": "更新 AutoModpack 并重启以安装此模组包。已安装的模组包保持不变。",
+  "automodpack.collision.title": "检测到文件冲突",
+  "automodpack.collision.body": "此文件与已存储的另一个文件具有相同的短哈希值。AutoModpack 不会替换它，也不会安装此模组包。",
+  "automodpack.collision.owners": "另一个文件所属实例：%s",
+  "automodpack.collision.waysOut": "请服务器管理员替换该文件，或移除带来另一个文件的模组包，并连同其旧状态一起运行清理。",
+  "automodpack.liveSync.requiresNewer": "此模组包更新需要更新版本的 AutoModpack。"
 }

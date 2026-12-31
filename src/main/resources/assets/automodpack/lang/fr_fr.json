@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "Tout ouvrir",
   "automodpack.manualDownload.copyLinks": "Copier les liens",
   "automodpack.manualDownload.linksFailed": "Votre système n'a pas pu ouvrir les liens. Copiez-les dans un navigateur",
-  "automodpack.manualDownload.openFolder": "Ouvrir le dossier"
+  "automodpack.manualDownload.openFolder": "Ouvrir le dossier",
+  "automodpack.requires.title": "Version plus récente d'AutoModpack requise",
+  "automodpack.requires.body": "Ce modpack nécessite une version plus récente d'AutoModpack.",
+  "automodpack.requires.bodyVersion": "Ce modpack nécessite une version plus récente d'AutoModpack (%s). Vous avez %s.",
+  "automodpack.requires.updateOffer": "Mettez à jour AutoModpack vers %s et redémarrez pour installer ce modpack. Votre modpack installé reste inchangé.",
+  "automodpack.requires.updateManually": "Mettez à jour AutoModpack et redémarrez pour installer ce modpack. Votre modpack installé reste inchangé.",
+  "automodpack.collision.title": "Conflit de fichiers détecté",
+  "automodpack.collision.body": "Ce fichier partage la même empreinte courte qu'un autre fichier déjà stocké. AutoModpack ne le remplacera pas et n'installera pas le modpack.",
+  "automodpack.collision.owners": "L'autre fichier est détenu par : %s",
+  "automodpack.collision.waysOut": "Demandez au propriétaire du serveur de remplacer le fichier, ou supprimez le modpack contenant l'autre fichier puis lancez le nettoyage avec ses anciens états.",
+  "automodpack.liveSync.requiresNewer": "Cette mise à jour du modpack nécessite une version plus récente d'AutoModpack."
 }

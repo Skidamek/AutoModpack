@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "open dem all",
   "automodpack.manualDownload.copyLinks": "copy linkz",
   "automodpack.manualDownload.linksFailed": "ur sistem no can open linkz. copy dem in browzer",
-  "automodpack.manualDownload.openFolder": "Open foldr"
+  "automodpack.manualDownload.openFolder": "Open foldr",
+  "automodpack.requires.title": "Needz newer AutoModpack",
+  "automodpack.requires.body": "Dis modpack needz a newer AutoModpack.",
+  "automodpack.requires.bodyVersion": "Dis modpack needz a newer AutoModpack (%s). U haz %s.",
+  "automodpack.requires.updateOffer": "Updaet AutoModpack to %s an restart to get dis modpack. Ur old modpack stayz safe till then.",
+  "automodpack.requires.updateManually": "Updaet AutoModpack an restart to get dis modpack. Ur old modpack stayz safe.",
+  "automodpack.collision.title": "File clash found",
+  "automodpack.collision.body": "Dis file haz teh same short hash az anothr file in storaj. AutoModpack wont swap it or install teh pack.",
+  "automodpack.collision.owners": "Teh othr file iz held by: %s",
+  "automodpack.collision.waysOut": "Ask teh server boss to swap teh file, or remove teh modpack dat brought teh othr file an run Clean up wif its older statez.",
+  "automodpack.liveSync.requiresNewer": "Dis modpack updaet needz a newer AutoModpack."
 }

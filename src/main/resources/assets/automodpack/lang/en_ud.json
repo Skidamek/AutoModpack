@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "ןןɐ uǝdO",
   "automodpack.manualDownload.copyLinks": "sʞuᴉן ʎdoƆ",
   "automodpack.manualDownload.linksFailed": "ɹǝsʍoɹq ɐ oʇuᴉ ɯǝɥʇ ʎdoƆ ˙sʞuᴉן ǝɥʇ uǝdo ʇ,upןnoɔ ɯǝʇsʎs ɹno⅄",
-  "automodpack.manualDownload.openFolder": "ɹǝpʅoɟ uǝdO"
+  "automodpack.manualDownload.openFolder": "ɹǝpʅoɟ uǝdO",
+  "automodpack.requires.title": "pǝɹınbǝɹ ʞɔɐdpoWoʇn∀ ɹǝʍǝN",
+  "automodpack.requires.body": "˙ʞɔɐdpoWoʇn∀ ɹǝʍǝu ɐ spǝǝu ʞɔɐdpoɯ sıɥ┴",
+  "automodpack.requires.bodyVersion": "˙%s ǝʌɐɥ no⅄ ˙(%s) ʞɔɐdpoWoʇn∀ ɹǝʍǝu ɐ spǝǝu ʞɔɐdpoɯ sıɥ┴",
+  "automodpack.requires.updateOffer": "˙ǝʇɐpdn noʎ ןıʇun pǝƃuɐɥɔun sʎɐʇs ʞɔɐdpoɯ pǝןןɐʇsuı ɹno⅄ ˙ʞɔɐdpoɯ sıɥʇ ןןɐʇsuı oʇ ʇɹɐʇsǝɹ puɐ %s oʇ ʞɔɐdpoWoʇn∀ ǝʇɐpd∩",
+  "automodpack.requires.updateManually": "˙pǝƃuɐɥɔun sʎɐʇs ʞɔɐdpoɯ pǝןןɐʇsuı ɹno⅄ ˙ʞɔɐdpoɯ sıɥʇ ןןɐʇsuı oʇ ʇɹɐʇsǝɹ puɐ ʞɔɐdpoWoʇn∀ ǝʇɐpd∩",
+  "automodpack.collision.title": "pǝʇɔǝʇǝp ʇɔıןɟuoɔ ǝןıℲ",
+  "automodpack.collision.body": "˙ʞɔɐd ǝɥʇ ןןɐʇsuı ɹo ʇı ǝɔɐןdǝɹ ʇou ןןıʍ ʞɔɐdpoWoʇn∀ ˙pǝɹoʇs ʎpɐǝɹןɐ sı ʇɐɥʇ ǝןıɟ ʇuǝɹǝɟɟıp ɐ sɐ ɥsɐɥ ʇɹoɥs ǝɯɐs ǝɥʇ sǝɹɐɥs ǝןıɟ sıɥ┴",
+  "automodpack.collision.owners": "%s :ʎq pןǝɥ sı ǝןıɟ ɹǝɥʇo ǝɥ┴",
+  "automodpack.collision.waysOut": "˙sǝʇɐʇs ɹǝpןo sʇı ƃuıpnןɔuı dn uɐǝןƆ unɹ puɐ ǝןıɟ ɹǝɥʇo ǝɥʇ ʇɥƃnoɹq ʇɐɥʇ ʞɔɐdpoɯ ǝɥʇ ǝʌoɯǝɹ ɹo 'ǝןıɟ ǝɥʇ ǝɔɐןdǝɹ oʇ ɹǝuʍo ɹǝʌɹǝs ǝɥʇ ʞs∀",
+  "automodpack.liveSync.requiresNewer": "˙ʞɔɐdpoWoʇn∀ ɹǝʍǝu ɐ spǝǝu ǝʇɐpdn ʞɔɐdpoɯ sıɥ┴"
 }

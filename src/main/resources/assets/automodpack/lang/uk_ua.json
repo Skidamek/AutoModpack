@@ -797,5 +797,15 @@
   "automodpack.manualDownload.openAll": "Відкрити всі",
   "automodpack.manualDownload.copyLinks": "Копіювати посилання",
   "automodpack.manualDownload.linksFailed": "Системі не вдалося відкрити посилання. Скопіюйте їх у браузер",
-  "automodpack.manualDownload.openFolder": "Відкрити папку"
+  "automodpack.manualDownload.openFolder": "Відкрити папку",
+  "automodpack.requires.title": "Потрібен новіший AutoModpack",
+  "automodpack.requires.body": "Цьому модпаку потрібна новіша версія AutoModpack.",
+  "automodpack.requires.bodyVersion": "Цьому модпаку потрібна новіша версія AutoModpack (%s). У вас встановлено %s.",
+  "automodpack.requires.updateOffer": "Оновіть AutoModpack до %s і перезапустіть гру, щоб встановити цей модпак. Встановлений модпак залишиться без змін.",
+  "automodpack.requires.updateManually": "Оновіть AutoModpack і перезапустіть гру, щоб встановити цей модпак. Встановлений модпак залишиться без змін.",
+  "automodpack.collision.title": "Виявлено конфлікт файлів",
+  "automodpack.collision.body": "Цей файл має такий самий короткий хеш, як інший уже збережений файл. AutoModpack не замінить його та не встановить модпак.",
+  "automodpack.collision.owners": "Інший файл зберігається в: %s",
+  "automodpack.collision.waysOut": "Попросіть власника сервера замінити файл або видаліть модпак, що приніс інший файл, і запустіть Очищення разом із його старішими станами.",
+  "automodpack.liveSync.requiresNewer": "Для цього оновлення модпаку потрібен новіший AutoModpack."
 }

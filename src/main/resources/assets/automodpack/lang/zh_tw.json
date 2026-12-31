@@ -727,5 +727,15 @@
   "automodpack.manualDownload.openAll": "全部開啟",
   "automodpack.manualDownload.copyLinks": "複製連結",
   "automodpack.manualDownload.linksFailed": "你的系統無法開啟連結。請將其複製到瀏覽器中",
-  "automodpack.manualDownload.openFolder": "開啟資料夾"
+  "automodpack.manualDownload.openFolder": "開啟資料夾",
+  "automodpack.requires.title": "需要較新的 AutoModpack",
+  "automodpack.requires.body": "此模組包需要較新版本的 AutoModpack。",
+  "automodpack.requires.bodyVersion": "此模組包需要較新版本的 AutoModpack (%s)。你目前擁有 %s。",
+  "automodpack.requires.updateOffer": "將 AutoModpack 更新至 %s 並重新啟動以安裝此模組包。更新前已安裝的模組包保持不變。",
+  "automodpack.requires.updateManually": "更新 AutoModpack 並重新啟動以安裝此模組包。已安裝的模組包保持不變。",
+  "automodpack.collision.title": "偵測到檔案衝突",
+  "automodpack.collision.body": "此檔案與已儲存的另一個檔案具有相同的短雜湊值。AutoModpack 不會取代它，也不會安裝此模組包。",
+  "automodpack.collision.owners": "另一個檔案所屬實例：%s",
+  "automodpack.collision.waysOut": "請伺服器管理員取代該檔案，或移除帶來另一個檔案的模組包，並連同其舊狀態一起執行清理。",
+  "automodpack.liveSync.requiresNewer": "此模組包更新需要較新版本的 AutoModpack。"
 }

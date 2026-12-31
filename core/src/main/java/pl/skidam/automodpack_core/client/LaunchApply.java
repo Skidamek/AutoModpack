@@ -10,8 +10,14 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.PreloadProgress;
+import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
+import pl.skidam.automodpack_core.modpack.generation.HeadRequirementsException;
+import pl.skidam.automodpack_core.modpack.generation.HeadRequires;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.screen.FailureDestination;
+import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.UpdateType;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.ActivePointerView;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -24,6 +30,8 @@ import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateLoopDetector;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
+import pl.skidam.automodpack_core.utils.Sha1CollisionException;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
  * The launch's apply: one decision between waiting for the player, keeping the installed files and applying, then the
@@ -79,7 +87,36 @@ final class LaunchApply implements AutoCloseable {
 		} catch (MissingGenerationContentException e) {
 			BootRecovery.forgetUnresolvableModpack(storage, e);
 		} catch (Exception e) {
-			PreloadErrors.error(LOGGER, FAILURE, e);
+			HeadRequirementsException requires = Throwables.findCause(e, HeadRequirementsException.class);
+			Sha1CollisionException collision = Throwables.findCause(e, Sha1CollisionException.class);
+			if (requires != null) {
+				String ourVersion = Environment.installed() == null ? "" : Environment.installed().modVersion();
+				boolean offer = HeadRequires.isNewer(requires.serverAutomodpackVersion(), ourVersion);
+				LOGGER.warn("Launch apply skipped: {}", requires.getMessage());
+				SessionNotices.postPrompt(
+						Prompts.requiresNewerMod(
+								requires.serverAutomodpackVersion(), ourVersion, offer,
+								FailureDestination.CURRENT_SCREEN),
+						answer -> {
+							if (offer && Prompts.UPDATE.equals(answer)) {
+								PackSession.executor().execute(() -> {
+									ModpackContentFields content = new ModpackContentFields();
+									content.automodpackVersion = requires.serverAutomodpackVersion();
+									SelfUpdater.update(content);
+								});
+							}
+						});
+			} else if (collision != null) {
+				PreloadErrors.error(LOGGER, "Launch apply stopped due to a SHA-1 collision", collision);
+				SessionNotices.postPrompt(
+						Prompts.collision(
+								collision.fileName(),
+								SharedObjectOwnership.ownersHolding(storage.dataLocation(), collision.sha1()),
+								FailureDestination.CURRENT_SCREEN),
+						answer -> {});
+			} else {
+				PreloadErrors.error(LOGGER, FAILURE, e);
+			}
 		}
 		// A failed apply keeps the previous projection, so the game still boots with it. A projection that cannot load
 		// crashes the boot, as it does when no apply ran.

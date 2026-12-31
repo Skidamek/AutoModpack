@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.modpack.generation.HeadRequirementsException;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.PackUpdatingException;
@@ -106,7 +107,7 @@ class PromptCatalogTest {
 						"PIN_MISMATCH automodpack.identityMismatch.title",
 						"PIN_MISMATCH automodpack.identityMismatch.title", "PIN_MISMATCH automodpack.pinMismatch.title",
 						"FAILURE automodpack.error.packUpdating", "FAILURE automodpack.error.secretWithheld",
-						"FAILURE automodpack.error.downloadRefused"),
+						"FAILURE automodpack.error.downloadRefused", "OFFER automodpack.requires.title"),
 				shown);
 	}
 
@@ -168,7 +169,8 @@ class PromptCatalogTest {
 				new SigningPinMismatchException("origin.example:25565", "AA:BB", null, "published no signed head"),
 				new CertificatePinMismatchException("origin.example:25565", "AA:BB", "CC:DD"),
 				new PackUpdatingException("origin.example:25565"), HttpStatusException.secretWithheld(),
-				HttpStatusException.of(401, false, -1));
+				HttpStatusException.of(401, false, -1),
+				new HeadRequirementsException(List.of("future-feature"), "9.0.0", "Example Pack"));
 	}
 
 	/** Every standard prompt with sample arguments, including every restart branch and title variant. */
@@ -178,6 +180,9 @@ class PromptCatalogTest {
 		prompts.add(Prompts.offer("origin.example:25565"));
 		prompts.add(Prompts.versionOffer("5.0.1", "5.0.0", true));
 		prompts.add(Prompts.versionOffer("5.0.1", "5.0.0", false));
+		prompts.add(Prompts.requiresNewerMod("5.1.0", "5.0.0", true, FailureDestination.MULTIPLAYER));
+		prompts.add(Prompts.requiresNewerMod("", "5.0.0", false, FailureDestination.CURRENT_SCREEN));
+		prompts.add(Prompts.collision("mods/example.jar", List.of("instance-a"), FailureDestination.MULTIPLAYER));
 		prompts.add(Prompts.originChange("pack", "old.example:25565", "new.example:25565"));
 		prompts.add(Prompts.detachedJoin("pack", true));
 		prompts.add(Prompts.detachedJoin("pack", false));

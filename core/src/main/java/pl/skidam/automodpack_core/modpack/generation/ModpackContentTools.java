@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.modpack.generation;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
@@ -22,16 +23,27 @@ public class ModpackContentTools {
 	public record FetchedHead(GenerationJsons.HeadDocumentFields head, byte[] policy) {}
 
 	/**
-	 * Reads one fetched head with its policy bytes. They come from the parsed tree, before any rc.7 conversion, because
-	 * writing the bound classes back would drop a newer server's fields and change the hash. Null when the file is absent.
+	 * Reads one fetched head with its policy bytes. Checks {@code requires} on the raw JSON tree before binding any
+	 * class (so a new enum value cannot fail binding first), and reads policy bytes before any rc.7 conversion.
+	 * Null when the file is absent.
 	 */
 	public static FetchedHead readFetchedHead(Path path) throws IOException {
 		AtomicReference<byte[]> policy = new AtomicReference<>();
-		FetchedHead fetched = ConfigTools.read(path, GenerationJsons.HeadDocumentFields.class, document -> {
-			JsonElement served = document.get("policy");
-			if (served != null) policy.set(ConfigTools.GSON.toJson(served).getBytes(StandardCharsets.UTF_8));
-			LegacyPolicyMigration.headDocument(document);
-		}).map(head -> new FetchedHead(head, policy.get())).orElse(null);
+		FetchedHead fetched;
+		try {
+			fetched = ConfigTools.read(path, GenerationJsons.HeadDocumentFields.class, document -> {
+				try {
+					HeadRequires.check(document);
+				} catch (IOException e) {
+					throw new UncheckedIOException(e);
+				}
+				JsonElement served = document.get("policy");
+				if (served != null) policy.set(ConfigTools.GSON.toJson(served).getBytes(StandardCharsets.UTF_8));
+				LegacyPolicyMigration.headDocument(document);
+			}).map(head -> new FetchedHead(head, policy.get())).orElse(null);
+		} catch (UncheckedIOException wrapped) {
+			throw wrapped.getCause();
+		}
 		if (fetched != null) HeadSha512.validateMap(fetched.head());
 		return fetched;
 	}

@@ -11,10 +11,12 @@ import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackJsons.ModpackContentFields;
+import pl.skidam.automodpack_core.modpack.generation.HeadRequirementsException;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
  * Play-state sync of a newly published generation: a matching {@code contentToken} ends it with no request, an update
@@ -25,7 +27,7 @@ public final class LiveSyncSession {
 	private static final Logger LOGGER = LogManager.getLogger(LiveSyncSession.class);
 
 	public enum Result {
-		UP_TO_DATE, DETACHED, APPLIED, UPDATE_AVAILABLE, SKIPPED
+		UP_TO_DATE, DETACHED, APPLIED, UPDATE_AVAILABLE, REQUIRES_NEWER_MOD, SKIPPED
 	}
 
 	/** {@code changes} describe the update for the chat line; {@code restartNeeded} when an applied part waits for a restart. */
@@ -100,6 +102,11 @@ public final class LiveSyncSession {
 		ModpackSync sync = new ModpackSync(storage, loader);
 		return fetcher.fetch(connectionInfo, secret, activeId).handleAsync((fetched, error) -> {
 			if (error != null || fetched == null) {
+				HeadRequirementsException requires = Throwables.findCause(error, HeadRequirementsException.class);
+				if (requires != null) {
+					LOGGER.warn("Live sync skipped: {}", requires.getMessage());
+					return Outcome.of(Result.REQUIRES_NEWER_MOD, requires.modpackName(), advertisedToken);
+				}
 				LOGGER.warn("Live sync check failed while fetching head", error);
 				return Outcome.of(Result.SKIPPED, null, advertisedToken);
 			}

@@ -6,6 +6,9 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
+
+import pl.skidam.automodpack_core.screen.Prompt;
 
 /**
  * What this session must tell the player once a world exists to show it in, such as failed hosting or an update that
@@ -23,7 +26,11 @@ public final class SessionNotices {
 		}
 	}
 
+	/** A prompt queued during preload to be shown once the title screen is up. */
+	public record PendingPrompt(Prompt prompt, Consumer<String> onAnswer) {}
+
 	private static final Queue<Notice> PENDING = new ConcurrentLinkedQueue<>();
+	private static final Queue<PendingPrompt> PENDING_PROMPTS = new ConcurrentLinkedQueue<>();
 	private static final Set<Notice> POSTED_KEYS = ConcurrentHashMap.newKeySet();
 
 	private SessionNotices() {}
@@ -39,9 +46,19 @@ public final class SessionNotices {
 		if (POSTED_KEYS.add(notice)) PENDING.add(notice);
 	}
 
+	/** Queues a prompt to show once the title screen is visible. */
+	public static void postPrompt(Prompt prompt, Consumer<String> onAnswer) {
+		PENDING_PROMPTS.add(new PendingPrompt(prompt, onAnswer == null ? answer -> {} : onAnswer));
+	}
+
+	public static PendingPrompt takePrompt() {
+		return PENDING_PROMPTS.poll();
+	}
+
 	/** Test seam: one unit test stands in for several boots of the same process. */
 	static void reset() {
 		PENDING.clear();
+		PENDING_PROMPTS.clear();
 		POSTED_KEYS.clear();
 	}
 

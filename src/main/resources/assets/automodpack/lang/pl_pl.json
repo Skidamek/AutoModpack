@@ -797,5 +797,15 @@
   "automodpack.manualDownload.openAll": "Otwórz wszystkie",
   "automodpack.manualDownload.copyLinks": "Kopiuj linki",
   "automodpack.manualDownload.linksFailed": "System nie mógł otworzyć linków. Skopiuj je do przeglądarki",
-  "automodpack.manualDownload.openFolder": "Otwórz folder"
+  "automodpack.manualDownload.openFolder": "Otwórz folder",
+  "automodpack.requires.title": "Wymagany nowszy AutoModpack",
+  "automodpack.requires.body": "Ta paczka modów wymaga nowszej wersji AutoModpack.",
+  "automodpack.requires.bodyVersion": "Ta paczka modów wymaga nowszej wersji AutoModpack (%s). Masz %s.",
+  "automodpack.requires.updateOffer": "Zaktualizuj AutoModpack do %s i uruchom ponownie, aby zainstalować tę paczkę. Obecna paczka pozostanie bez zmian.",
+  "automodpack.requires.updateManually": "Zaktualizuj AutoModpack i uruchom ponownie, aby zainstalować tę paczkę. Obecna paczka pozostanie bez zmian.",
+  "automodpack.collision.title": "Wykryto konflikt plików",
+  "automodpack.collision.body": "Ten plik ma taki sam krótki skrót jak inny już zapisany plik. AutoModpack go nie zastąpi ani nie zainstaluje paczki.",
+  "automodpack.collision.owners": "Drugi plik należy do: %s",
+  "automodpack.collision.waysOut": "Poproś właściciela serwera o podmianę pliku albo usuń paczkę, która przyniosła drugi plik, i uruchom Czyszczenie wraz z jej starszymi stanami.",
+  "automodpack.liveSync.requiresNewer": "Ta aktualizacja paczki wymaga nowszej wersji AutoModpack."
 }
