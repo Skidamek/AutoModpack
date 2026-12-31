@@ -122,6 +122,27 @@ final class AutoTestScreens {
 				"prompt.versionOffer.cannotUpdate",
 				() -> ScreenManager.show(Prompts.versionOffer("5.0.0", "4.0.2", false)));
 		f.put(
+				"prompt.requires.update", () -> ScreenManager
+						.show(Prompts.requiresNewerMod("5.1.0", "5.0.0", true, FailureDestination.CURRENT_SCREEN)));
+		f.put(
+				"prompt.requires.manual", () -> ScreenManager
+						.show(Prompts.requiresNewerMod("5.1.0", "5.0.0", false, FailureDestination.CURRENT_SCREEN)));
+		f.put(
+				"prompt.collision",
+				() -> ScreenManager.show(
+						Prompts.collision(
+								"mods/example-mod-1.0.0.jar", List.of("instance-alpha", "instance-beta"),
+								FailureDestination.CURRENT_SCREEN)));
+		f.put(
+				"prompt.backwards.lowerHead", () -> ScreenManager.show(
+						Prompts.packBackwards("All The Chaos", 12, 4, false, true, FailureDestination.CURRENT_SCREEN)));
+		f.put(
+				"prompt.backwards.lostSha512", () -> ScreenManager.show(
+						Prompts.packBackwards("All The Chaos", 12, 12, true, true, FailureDestination.CURRENT_SCREEN)));
+		f.put(
+				"prompt.backwards.both", () -> ScreenManager.show(
+						Prompts.packBackwards("All The Chaos", 12, 4, true, true, FailureDestination.CURRENT_SCREEN)));
+		f.put(
 				"prompt.originChange", () -> ScreenManager.show(
 						Prompts.originChange("All The Chaos", "play.example.com:25565", "backup.example.org:25565")));
 		f.put("prompt.detachedJoin.same", () -> ScreenManager.show(Prompts.detachedJoin("All The Chaos", true)));
