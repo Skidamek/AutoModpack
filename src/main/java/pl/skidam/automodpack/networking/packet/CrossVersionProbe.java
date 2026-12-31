@@ -149,7 +149,7 @@ public final class CrossVersionProbe {
 			ModPackets.ConnectionAttempt attempt,
 			WireJsons.AdvertiseFields ad,
 			Screen originalDisconnectScreen) {
-		if (ad.contract != WireJsons.WIRE_CONTRACT_VERSION) {
+		if (!WireJsons.acceptsContract(ad.contract)) {
 			String targetVersion = ad.version == null || ad.version.isBlank()
 					? VersionedText.str("automodpack.crossVersion.serverVersion")
 					: ad.version;

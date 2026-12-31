@@ -9,7 +9,18 @@ import org.junit.jupiter.api.Test;
 
 class WireJsonsTest {
 
-	private static final String FUTURE_OPTIONAL = "{\"contract\":2,\"version\":\"9.0.0\",\"mcVersion\":\"1.21.1\",\"required\":false,\"route\":{\"mode\":\"FUTURE_MODE\"}}";
+	private static final String FUTURE_OPTIONAL = "{\"contract\":3,\"version\":\"9.0.0\",\"mcVersion\":\"1.21.1\",\"required\":false,\"route\":{\"mode\":\"FUTURE_MODE\"}}";
+
+	@Test
+	void contractOneAndTwoMatchWhileServersKeepSendingOne() {
+		assertEquals(1, WireJsons.WIRE_CONTRACT_VERSION);
+		assertTrue(WireJsons.acceptsContract(1));
+		assertTrue(WireJsons.acceptsContract(2));
+		assertFalse(WireJsons.acceptsContract(0));
+		assertFalse(WireJsons.acceptsContract(3));
+		assertEquals(WireJsons.Contract.MATCH, WireJsons.ConnectHeader.read("{\"contract\":1}").match());
+		assertEquals(WireJsons.Contract.MATCH, WireJsons.ConnectHeader.read("{\"contract\":2}").match());
+	}
 
 	@Test
 	void aFutureContractOnAnOptionalServerJoinsWithoutSync() {
@@ -19,16 +30,16 @@ class WireJsonsTest {
 
 	@Test
 	void aFutureContractOnARequiredServerIsRefused() {
-		String json = "{\"contract\":2,\"version\":\"9.0.0\",\"mcVersion\":\"1.21.1\",\"required\":true}";
+		String json = "{\"contract\":3,\"version\":\"9.0.0\",\"mcVersion\":\"1.21.1\",\"required\":true}";
 		assertEquals(WireJsons.Contract.MISMATCH_REQUIRED, WireJsons.ConnectHeader.read(json).match());
 	}
 
 	@Test
 	void aMissingOrMistypedRequireCountsAsRequired() {
-		assertEquals(WireJsons.Contract.MISMATCH_REQUIRED, WireJsons.ConnectHeader.read("{\"contract\":2}").match());
+		assertEquals(WireJsons.Contract.MISMATCH_REQUIRED, WireJsons.ConnectHeader.read("{\"contract\":3}").match());
 		assertEquals(
 				WireJsons.Contract.MISMATCH_REQUIRED,
-				WireJsons.ConnectHeader.read("{\"contract\":2,\"required\":\"false\"}").match());
+				WireJsons.ConnectHeader.read("{\"contract\":3,\"required\":\"false\"}").match());
 	}
 
 	@Test

@@ -12,6 +12,11 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 
 public final class WireJsons {
 	public static final int WIRE_CONTRACT_VERSION = 1;
+	public static final int MAX_ACCEPTED_CONTRACT_VERSION = 2;
+
+	public static boolean acceptsContract(int contract) {
+		return contract == WIRE_CONTRACT_VERSION || contract == MAX_ACCEPTED_CONTRACT_VERSION;
+	}
 
 	private WireJsons() {}
 
@@ -87,7 +92,7 @@ public final class WireJsons {
 		}
 
 		public Contract match() {
-			if (contract == WIRE_CONTRACT_VERSION) return Contract.MATCH;
+			if (acceptsContract(contract)) return Contract.MATCH;
 			return required ? Contract.MISMATCH_REQUIRED : Contract.MISMATCH_OPTIONAL;
 		}
 
