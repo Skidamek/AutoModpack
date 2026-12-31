@@ -141,7 +141,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 					return CompletableFuture.failedFuture(expired);
 				}
 				return client.lanes.withSlot(0, 0, CompletableFuture::completedFuture).thenCompose(first -> {
-					if (first.trust() == LaneTrust.BOUND || client.signingPin() == null) {
+					if (secret == null || first.trust() == LaneTrust.BOUND || client.signingPin() == null) {
 						return CompletableFuture.completedFuture(client);
 					}
 					// A failed attempt only leaves the session unbound; the content check owns every verdict.
@@ -271,32 +271,31 @@ public class DownloadClient implements PackTransport, HostTiles {
 	}
 
 	private CompletableFuture<byte[]> signedAdvertisement(String pin, boolean mayRefetch) {
-		return lanes
-				.withSlot(
-						0, WIRE_CHUNK_BYTES,
-						connection -> signatureDocument(
-								connection, ContractRoutes.ADVERTISE_SIGNATURE_KEY, "Advertise signature"))
-				.thenCompose(body -> {
-					AdvertiseSignature signature;
-					try {
-						signature = judgeAdvertiseSignature(pin, body);
-					} catch (SigningPinMismatchException mismatch) {
-						return CompletableFuture.failedFuture(mismatch);
-					}
-					return advertiseBytes().thenCompose(advertise -> {
-						if (HeadSignature.sha256Hex(advertise).equals(signature.advertiseSha256())) {
-							return CompletableFuture.completedFuture(advertise);
-						}
-						if (mayRefetch) {
-							LOGGER.debug(
-									"The advertisement from {} changed between its two requests; fetching both again",
-									origin);
-							return signedAdvertisement(pin, false);
-						}
-						return CompletableFuture.failedFuture(
-								new IOException("The advertisement from " + origin + " does not match its signature"));
-					});
-				});
+		CompletableFuture<byte[]> signatureFetch = lanes.withSlot(
+				0, WIRE_CHUNK_BYTES, connection -> signatureDocument(
+						connection, ContractRoutes.ADVERTISE_SIGNATURE_KEY, "Advertise signature"));
+		CompletableFuture<byte[]> advertiseFetch = advertiseBytes();
+		return signatureFetch.handle((body, signatureError) -> {
+			if (signatureError != null) return CompletableFuture.<byte[]>failedFuture(signatureError);
+			AdvertiseSignature signature;
+			try {
+				signature = judgeAdvertiseSignature(pin, body);
+			} catch (SigningPinMismatchException mismatch) {
+				return CompletableFuture.<byte[]>failedFuture(mismatch);
+			}
+			return advertiseFetch.thenCompose(advertise -> {
+				if (HeadSignature.sha256Hex(advertise).equals(signature.advertiseSha256())) {
+					return CompletableFuture.completedFuture(advertise);
+				}
+				if (mayRefetch) {
+					LOGGER.debug(
+							"The advertisement from {} changed between its two requests; fetching both again", origin);
+					return signedAdvertisement(pin, false);
+				}
+				return CompletableFuture.failedFuture(
+						new IOException("The advertisement from " + origin + " does not match its signature"));
+			});
+		}).thenCompose(next -> next);
 	}
 
 	private AdvertiseSignature judgeAdvertiseSignature(String pin, byte[] body) throws SigningPinMismatchException {

@@ -528,6 +528,9 @@ class HeadSigningClientTest {
 
 		assertEquals("1.21.1", advertised(info).mcVersion);
 		assertTrue(screens.prompts.isEmpty(), "a signing pin needs no Verify step to read a signed advertisement");
+		assertEquals(
+				List.of("/advertise.sig", "/advertise"), peer.requests,
+				"an advertisement-only session carries no secret and skips /head.sig");
 
 		// The signed advertisement binds nothing: the lane stays unbound and the secret stays home.
 		Secrets.Secret secret = secret(peer);
@@ -572,6 +575,18 @@ class HeadSigningClientTest {
 
 		assertEquals("1.20.1", advertised(pinned(peer, null)).mcVersion);
 		assertEquals(List.of("/advertise"), peer.requests);
+	}
+
+	@Test
+	void aSignedAdvertisementPipelinesSignatureAndBodyInOneRoundTrip() throws Exception {
+		byte[] genuine = advertisement("1.21.1");
+		peer = new TlsPeer();
+		serveAdvertisement(peer, genuine, AdvertiseSignature.sign(signer, genuine));
+		peer.expectPipeline(2);
+
+		assertEquals("1.21.1", advertised(unpinned(peer, signer.fingerprint())).mcVersion);
+		assertEquals(List.of("/advertise.sig", "/advertise"), peer.requests);
+		assertTrue(peer.pipelineArrived(), "/advertise.sig and /advertise must be sent together");
 	}
 
 	@Test
