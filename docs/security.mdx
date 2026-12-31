@@ -69,7 +69,7 @@ A revoked certificate is refused, and one whose revocation status cannot be chec
 
 The server's identity is the address the player typed or, after a server transfer, the address the transfer named. SRV records and the download address only decide where the connection goes.
 
-When your game knows the Server fingerprint for that address, from a saved pin, a pinned address, a DNS record, or a bootstrap file, the server must sign the pack with that key on every sync. Any other key, a bad signature, or a missing one shows [Server identity mismatch](#server-identity-mismatch), and nothing is downloaded. Otherwise, the first sync over a trusted connection saves the Server fingerprint for that address, including when a CA certificate vouched for the connection.
+When your game knows the Server fingerprint for that address, from a saved pin, a pinned address, a DNS record, or a bootstrap file, the server must sign the pack with that key on every sync. Any other key, a bad signature, or a missing one shows [Server identity mismatch](#server-identity-mismatch), and nothing is downloaded. Otherwise, the first sync over a trusted connection saves the Server fingerprint for that address, including when a CA certificate vouched for the connection. If a server offers an older pack version than you already had, AutoModpack asks before installing it.
 
 AutoModpack sends your download secret only over a connection it trusts. It stops at the first of these that answers:
 
@@ -101,7 +101,7 @@ When an installed pack is offered from a different address, **New server address
 
 AutoModpack looks up every mod jar on Modrinth and CurseForge and downloads the ones it finds from there. Those sites scan uploads for malware but can miss some, and configs, scripts, and other files always come from the server unchecked.
 
-A mod found on neither site is usually a custom mod or a small patch, but AutoModpack cannot check that. A bad mod can also be on Modrinth or CurseForge. Before installing mods found on neither, AutoModpack lists them and locks **Install** or **Update** for 10 seconds. The list also appears when Modrinth or CurseForge cannot be reached, with a line saying so, so try again later if you expected a clean pack.
+A mod found on neither site is usually a custom mod or a small patch, but AutoModpack cannot check that. A bad mod can also be on Modrinth or CurseForge, and files listed only on CurseForge are matched with a weaker hash because CurseForge does not publish a stronger one. Before installing mods found on neither, AutoModpack lists them and locks **Install** or **Update** for 10 seconds. The list also appears when Modrinth or CurseForge cannot be reached, with a line saying so, so try again later if you expected a clean pack.
 
 **Trust this modpack from now on** lets later updates of that pack install at game start without the warning. Trust covers only that pack and never skips the server identity checks, and it ends 90 days after the last update this computer installed, or sooner with **Untrust modpack** in [Modpack settings](managing-modpacks#modpack-settings). For extra safety, run the game in the sandbox that Pandora and the Modrinth App offer (see [launchers](compatibility/launchers)).
 
