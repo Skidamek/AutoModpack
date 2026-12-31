@@ -57,10 +57,19 @@ public final class StableSourceSnapshotter {
 
 			String sha1;
 			String sourceSha512 = null;
+			boolean recordSourceSha512 = false;
 			if (fileCache != null) {
 				sha1 = fileCache.getOrComputeHash(source.sourcePath());
 				if (fileCache.sha512Cache() != null) {
-					sourceSha512 = fileCache.sha512Cache().getOrComputeSha512Immutable(source.sourcePath());
+					sourceSha512 = fileCache.sha512Cache().getSha512ImmutableCachedOnly(source.sourcePath(), sha1);
+					if (sourceSha512 == null) {
+						HashUtils.ContentDigests digests = HashUtils.digestBoth(source.sourcePath());
+						if (!sha1.equalsIgnoreCase(digests.sha1())) {
+							throw new SourceChangedException(source.sourcePath());
+						}
+						sourceSha512 = digests.sha512();
+						recordSourceSha512 = true;
+					}
 				}
 			} else {
 				HashUtils.ContentDigests digests = HashUtils.digestBoth(source.sourcePath());
@@ -69,6 +78,9 @@ public final class StableSourceSnapshotter {
 			}
 			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath()))) {
 				throw new SourceChangedException(source.sourcePath());
+			}
+			if (recordSourceSha512) {
+				fileCache.sha512Cache().recordImmutable(source.sourcePath(), beforeFingerprint, sha1, sourceSha512);
 			}
 
 			JarFacts inspection = modFileCache == null ? JarFacts.inspect(source.sourcePath(), fileCache)

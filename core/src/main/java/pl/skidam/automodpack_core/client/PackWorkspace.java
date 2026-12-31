@@ -364,7 +364,8 @@ public final class PackWorkspace {
 	 * pack exports its installed version, not a newer one that was fetched but not applied.
 	 */
 	public LauncherPacks exportPacks(InstalledPacks.Pack pack) throws IOException {
-		return exportPacks(pack, PlatformSourceLookup.resolving(storage().identity().platforms));
+		Identity identity = storage().identity();
+		return exportPacks(pack, PlatformSourceLookup.resolving(identity.platforms, identity.sha512));
 	}
 
 	LauncherPacks exportPacks(InstalledPacks.Pack pack, PlatformSourceLookup platforms) throws IOException {

@@ -48,7 +48,7 @@ final class SourceLookup {
 	/** Asks about every file {@code target}'s pack can install and waits for the answer; a lookup covering all of them is reused. */
 	void lookUp(SelectedModpackTarget target) throws InterruptedException {
 		List<FetchManager.FetchData> wanted = target == null || target.completeTarget().list == null ? List.of()
-				: questions(target.completeTarget().list);
+				: questions(target.completeTarget().list, target.document()::expectedSha512);
 		if (!wanted.isEmpty()) {
 			settle(wanted);
 			return;
@@ -66,7 +66,12 @@ final class SourceLookup {
 	 * Every download waits for it, so files a platform lists always come from there and their authors keep the download.
 	 */
 	FetchManager settledFor(Collection<ModpackContentItem> items) throws InterruptedException {
-		return settle(questions(items));
+		return settledFor(items, sha1 -> null);
+	}
+
+	FetchManager settledFor(Collection<ModpackContentItem> items, Function<String, String> expectedSha512)
+			throws InterruptedException {
+		return settle(questions(items, expectedSha512));
 	}
 
 	private FetchManager settle(List<FetchManager.FetchData> wanted) throws InterruptedException {
@@ -104,15 +109,19 @@ final class SourceLookup {
 		return lookup;
 	}
 
-	private static List<FetchManager.FetchData> questions(Collection<ModpackContentItem> items) {
+	private static List<FetchManager.FetchData> questions(
+			Collection<ModpackContentItem> items,
+			Function<String, String> expectedSha512) {
 		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
 		for (var item : items) {
 			if (!ModpackContentType.needsPlatformLookup(item.file) || item.sha1 == null || item.sha1.isBlank()) {
 				continue;
 			}
 			unique.putIfAbsent(
-					item.sha1, new FetchManager.FetchData(
-							item.file, item.sha1, item.murmur, ModpackContentType.platformProjectKind(item.file)));
+					item.sha1,
+					new FetchManager.FetchData(
+							item.file, item.sha1, item.murmur, ModpackContentType.platformProjectKind(item.file),
+							expectedSha512.apply(item.sha1)));
 		}
 		return new ArrayList<>(unique.values());
 	}
@@ -204,9 +213,12 @@ final class SourceLookup {
 			String hash = sha1.apply(jar);
 			boolean known = hashes.contains(hash);
 			PlatformCache.Record record = known ? records.get(hash.toLowerCase(Locale.ROOT)) : null;
-			boolean listed = record != null && (record.modrinth() != null || record.curseforge() != null)
-					|| known && lookup != null && lookup.hasListing(hash);
-			if (!listed) unlisted.add(path.apply(jar));
+			boolean tracked = known && lookup != null && lookup.tracks(hash);
+			boolean modrinthListed = tracked ? lookup.listedOn(hash, DownloadSource.Provider.MODRINTH)
+					: record != null && record.modrinth() != null;
+			boolean curseForgeListed = tracked ? lookup.listedOn(hash, DownloadSource.Provider.CURSEFORGE)
+					: record != null && record.curseforge() != null;
+			if (!modrinthListed && !curseForgeListed) unlisted.add(path.apply(jar));
 		}
 		return List.copyOf(unlisted);
 	}

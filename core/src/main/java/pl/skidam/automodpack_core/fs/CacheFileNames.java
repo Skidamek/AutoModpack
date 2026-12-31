@@ -6,6 +6,7 @@ public final class CacheFileNames {
 	public static final String SHA512_CACHE = "sha512-cache.bin";
 	public static final String MOD_CACHE = "mod-cache.bin";
 	public static final String PLATFORM_CACHE = "platform-cache.bin";
+	public static final String MODRINTH_SHA512_CACHE = "modrinth-sha512-cache.bin";
 
 	private CacheFileNames() {}
 }

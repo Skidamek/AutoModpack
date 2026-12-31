@@ -56,12 +56,21 @@ class StorageLeftoversTest {
 		Files.createDirectories(automodpack.resolve("objects"));
 		Files.createDirectories(automodpack.resolve("packs"));
 		Files.createFile(automodpack.resolve("file-cache.bin"));
+		Files.createFile(automodpack.resolve("sha512-cache.bin"));
+		Files.createFile(automodpack.resolve("sha512-cache.bin.lock"));
+		Files.createFile(automodpack.resolve("modrinth-sha512-cache.bin"));
+		Files.createFile(automodpack.resolve("modrinth-sha512-cache.bin.lock"));
 		Files.createFile(automodpack.resolve("known-hosts.json"));
+		Files.createFile(automodpack.resolve("accepted-heads.json"));
+		Files.createFile(automodpack.resolve("accepted-heads.json.lock"));
 		Files.createFile(automodpack.resolve("automodpack-client.json"));
 
 		assertEquals(List.of("automodpack-client.json"), StorageLeftovers.leftovers(automodpack, automodpack));
 		assertEquals(
-				List.of("automodpack-client.json", "file-cache.bin", "known-hosts.json", "objects", "packs"),
+				List.of(
+						"accepted-heads.json", "accepted-heads.json.lock", "automodpack-client.json", "file-cache.bin",
+						"known-hosts.json", "modrinth-sha512-cache.bin", "modrinth-sha512-cache.bin.lock", "objects",
+						"packs", "sha512-cache.bin", "sha512-cache.bin.lock"),
 				StorageLeftovers.leftovers(automodpack, temporaryDirectory.resolve("other-data-root")));
 	}
 }

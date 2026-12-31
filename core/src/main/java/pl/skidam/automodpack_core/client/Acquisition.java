@@ -124,7 +124,12 @@ final class Acquisition implements AutoCloseable {
 		} else {
 			// Offline has to fail before the platforms are asked.
 			connection.transport();
-			download(missing, expectedSha512, sources.settledFor(missing), view, stopped);
+			FetchManager platforms = sources.settledFor(missing, expectedSha512);
+			UnaryOperator<String> resolvedSha512 = sha1 -> {
+				String known = expectedSha512.apply(sha1);
+				return known != null ? known : platforms.modrinthSha512For(sha1);
+			};
+			download(missing, resolvedSha512, platforms, view, stopped);
 		}
 		view.acquired(!missing.isEmpty());
 	}

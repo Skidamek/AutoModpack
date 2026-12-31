@@ -330,11 +330,13 @@ public class SelfUpdater {
 				// left behind, or the audio layer replays the previous server's track over this screen.
 				WaitingMusic.endRun();
 				ScreenManager.download(downloadManager, "AutoModpack " + automodpack.fileVersion());
-				downloadManager.download(
-						targetJar.getFileName().toString(), automodpack.SHA1Hash(), null, ModpackContentType.MOD,
+				downloadManager.enqueueOnly(
+						targetJar.getFileName().toString(), automodpack.SHA1Hash(), automodpack.sha512(), null,
+						ModpackContentType.MOD,
 						List.of(new DownloadSource(automodpack.downloadUrl(), DownloadSource.Provider.MODRINTH)),
-						automodpack.fileSize(), () -> LOGGER.debug("Downloaded update for AutoModpack."),
+						automodpack.fileSize(), null, () -> LOGGER.debug("Downloaded update for AutoModpack."),
 						category -> LOGGER.error("Failed to download update for AutoModpack."));
+				downloadManager.startQueued();
 				downloadManager.joinAll();
 			} finally {
 				downloadManager.finish();
@@ -343,6 +345,10 @@ public class SelfUpdater {
 			Path storeObject = dataLocation.layout().objectFile(automodpack.SHA1Hash());
 			if (!FileIntegrity.matches(storeObject, automodpack.fileSize(), automodpack.SHA1Hash())) {
 				throw new IllegalStateException("Downloaded official AutoModpack JAR failed verification");
+			}
+			if (automodpack.sha512() != null && !automodpack.sha512()
+					.equalsIgnoreCase(identity.sha512.getOrComputeSha512Immutable(storeObject))) {
+				throw new IllegalStateException("Downloaded official AutoModpack JAR failed SHA-512 verification");
 			}
 			return commitDownloaded(
 					gameDirectory, dataLocation, currentJar, targetJar, automodpack.SHA1Hash(), automodpack.fileSize(),

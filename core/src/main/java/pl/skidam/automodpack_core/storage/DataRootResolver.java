@@ -63,6 +63,10 @@ public final class DataRootResolver {
 			return root.resolve(CacheFileNames.SHA512_CACHE).normalize();
 		}
 
+		public Path modrinthSha512CacheFile() {
+			return root.resolve(CacheFileNames.MODRINTH_SHA512_CACHE).normalize();
+		}
+
 		public Path modCacheFile() {
 			return root.resolve(CacheFileNames.MOD_CACHE).normalize();
 		}

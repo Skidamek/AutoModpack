@@ -253,7 +253,8 @@ public final class GenerationStore {
 		Current loaded = new Current(
 				head.seq(), head.contentToken(), head.policySha1(), head.createdAt(), manifest,
 				OwnershipLedger.fromFields(fields.ownershipLedger), tree, waitingMusicSha1);
-		if (repairing && !HeadSha512.hasCompleteMap(fields)) {
+		if (!HeadSha512.hasCompleteMap(fields)) {
+			if (!repairing) throw new IOException("Projection is missing its sha512 map");
 			// Upgrade an older projection in place with the same sequence number; no new generation is published.
 			writeProjection(loaded);
 		}
@@ -312,11 +313,10 @@ public final class GenerationStore {
 		if (current != null && current.contentToken().equals(token) && current.policySha1().equals(policySha1)) {
 			// The track's only head record is the projection, so a track-only republish still rewrites it; the journal
 			// stays untouched, exactly as a no-change publish demands.
-			if (waitingMusicSource != null) {
-				current = current.withWaitingMusic(publishWaitingMusicObject(fileCache));
-				writeProjection(current);
-				this.current = current;
-			}
+			// It also heals a head whose SHA-512 list was left out while an object was missing.
+			if (waitingMusicSource != null) current = current.withWaitingMusic(publishWaitingMusicObject(fileCache));
+			writeProjection(current);
+			this.current = current;
 			return new Publication(journal.head(), manifest, ledger, hosting(current));
 		}
 
@@ -771,6 +771,11 @@ public final class GenerationStore {
 		head.policy = current.manifest().toFields();
 		try (Sha512Cache sha512 = new Sha512Cache(dataLocation.layout().sha512CacheFile())) {
 			head.sha512 = HeadSha512.fromStore(HeadSha512.requiredObjects(head), objectsDirectory, sha512);
+		} catch (IOException unreadable) {
+			// Failing here would also block the publish that restores the object, so the head goes out as rc.12 wrote it.
+			LOGGER.error(
+					"Serving the modpack without its SHA-512 list, because a stored file cannot be read. Run /automodpack generate to restore it",
+					unreadable);
 		}
 		rebuildableProjection.writeUnlocked(head);
 		projectionStamp = stampOf(projectionFile);

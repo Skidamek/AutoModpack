@@ -20,6 +20,7 @@ import com.google.gson.JsonObject;
 
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 public record ModrinthAPI(
 		String modrinthID,
@@ -28,12 +29,18 @@ public record ModrinthAPI(
 		String fileName,
 		long fileSize,
 		String SHA1Hash,
-		String environment) {
+		String environment,
+		String sha512) {
 	private static final Logger LOGGER = LogManager.getLogger(ModrinthAPI.class);
 
 	public ModrinthAPI(String modrinthID, String downloadUrl, String fileVersion, String fileName, long fileSize,
 			String SHA1Hash) {
-		this(modrinthID, downloadUrl, fileVersion, fileName, fileSize, SHA1Hash, null);
+		this(modrinthID, downloadUrl, fileVersion, fileName, fileSize, SHA1Hash, null, null);
+	}
+
+	public ModrinthAPI(String modrinthID, String downloadUrl, String fileVersion, String fileName, long fileSize,
+			String SHA1Hash, String environment) {
+		this(modrinthID, downloadUrl, fileVersion, fileName, fileSize, SHA1Hash, environment, null);
 	}
 
 	public static JsonArray fromUrlAsArray(String url) {
@@ -112,11 +119,12 @@ public record ModrinthAPI(
 					continue;
 				}
 				JsonObject file = files.get(0).getAsJsonObject();
+				JsonObject hashes = file.get("hashes").getAsJsonObject();
 				result.add(
 						new ModrinthAPI(
 								modrinthID, file.get("url").getAsString(), version.get("version_number").getAsString(),
 								file.get("filename").getAsString(), file.get("size").getAsLong(),
-								file.get("hashes").getAsJsonObject().get("sha1").getAsString()));
+								hashes.get("sha1").getAsString(), versionEnvironment(version), sha512Of(hashes)));
 			}
 		} catch (Exception e) {
 			LOGGER.error("Failed to fetch data from Modrinth API", e);
@@ -158,13 +166,20 @@ public record ModrinthAPI(
 		// some projects can have more than one file under the same version
 		for (JsonElement fileElement : version.getAsJsonArray("files")) {
 			JsonObject file = fileElement.getAsJsonObject();
-			String sha1 = file.getAsJsonObject("hashes").get("sha1").getAsString();
+			JsonObject hashes = file.getAsJsonObject("hashes");
+			String sha1 = hashes.get("sha1").getAsString();
 			if (requestedSha1 == null || !sha1.equalsIgnoreCase(requestedSha1)) continue;
 			return new ModrinthAPI(
 					modrinthID, file.get("url").getAsString(), fileVersion, file.get("filename").getAsString(),
-					file.get("size").getAsLong(), sha1, versionEnvironment(version));
+					file.get("size").getAsLong(), sha1, versionEnvironment(version), sha512Of(hashes));
 		}
 		return null;
+	}
+
+	private static String sha512Of(JsonObject hashes) {
+		if (hashes == null || !hashes.has("sha512") || !hashes.get("sha512").isJsonPrimitive()) return null;
+		String value = hashes.get("sha512").getAsString();
+		return HashUtils.isSha512(value) ? HashUtils.normalizeSha512(value) : null;
 	}
 
 	private static String versionEnvironment(JsonObject version) {

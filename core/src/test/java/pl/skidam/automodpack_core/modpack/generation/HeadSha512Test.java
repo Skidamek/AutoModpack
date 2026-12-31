@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.Sha1CollisionFixture;
+import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -119,7 +122,8 @@ class HeadSha512Test {
 		Files.writeString(projection, ConfigTools.COMPACT.toJson(written), StandardCharsets.UTF_8);
 
 		GenerationStore reopened = new GenerationStore(serverRoot, objects, location, null);
-		GenerationStore.Current loaded = reopened.loadPinned().orElseThrow();
+		// A read-only load (not just loadPinned) must escalate and upgrade the rc.12 projection so serving includes the map.
+		GenerationStore.Current loaded = reopened.loadCurrent().orElseThrow();
 		assertEquals(1L, loaded.seq(), "upgrade must keep the same sequence number");
 		assertEquals(policySha1, loaded.policySha1(), "policy hash must stay untouched");
 		assertEquals(1, reopened.history(10).size(), "no new journal entry may be appended");
@@ -132,6 +136,86 @@ class HeadSha512Test {
 		assertEquals(
 				policySha1, HashUtils.sha1(ConfigTools.GSON.toJson(upgraded.policy).getBytes(StandardCharsets.UTF_8)),
 				"rc.12 policySha1 check still passes when sha512 is outside policy");
+		GenerationJsons.HeadDocumentFields served = ConfigTools.read(
+				reopened.hosting().get(GenerationHosting.HEAD_DOCUMENT_KEY), GenerationJsons.HeadDocumentFields.class)
+				.orElseThrow();
+		assertEquals(expectedSha512, served.sha512.get(fileSha1));
+	}
+
+	@Test
+	void anUpgradedServerMissingAnObjectStillLoadsAndTheNextPublishHealsIt() throws Exception {
+		Path serverRoot = tempDir.resolve("healing-server");
+		Path dataRoot = tempDir.resolve("healing-data");
+		Path objects = dataRoot.resolve("objects");
+		DataRootResolver.Location location = new DataRootResolver.Location(
+				dataRoot, HashUtils.sha1("healing-test"), dataRoot);
+		byte[] alpha = "alpha".getBytes(StandardCharsets.UTF_8);
+		String sha1 = HashUtils.sha1(alpha);
+		GroupManifest manifest = TestPacks.manifest("healing", "config/a.txt", "alpha");
+		new GenerationStore(serverRoot, objects, location, null)
+				.publish(staged(serverRoot, manifest, alpha), "initial", Identity.of(dataRoot).files);
+		Path projection = serverRoot.resolve(StoragePaths.SERVER_PROJECTION_FILE.getFileName());
+		GenerationJsons.HeadDocumentFields rc12 = ConfigTools.read(projection, GenerationJsons.HeadDocumentFields.class)
+				.orElseThrow();
+		rc12.sha512 = null;
+		Files.writeString(projection, ConfigTools.COMPACT.toJson(rc12), StandardCharsets.UTF_8);
+		ImmutableFiles.deleteIfExists(DataRootResolver.objectFile(objects, sha1));
+
+		GenerationStore reopened = new GenerationStore(serverRoot, objects, location, null);
+		assertEquals(1L, reopened.loadCurrent().orElseThrow().seq());
+		assertNull(
+				ConfigTools.read(projection, GenerationJsons.HeadDocumentFields.class).orElseThrow().sha512,
+				"a map that cannot cover every object is left out whole");
+
+		reopened.publish(staged(serverRoot, manifest, alpha), "again", Identity.of(dataRoot).files);
+		GenerationJsons.HeadDocumentFields healed = ConfigTools
+				.read(projection, GenerationJsons.HeadDocumentFields.class)
+				.orElseThrow();
+		assertEquals(1L, healed.journalHead, "the same files are no new version");
+		assertEquals(Map.of(sha1, HashUtils.sha512(alpha)), healed.sha512);
+	}
+
+	private static ModpackCandidate staged(Path serverRoot, GroupManifest manifest, byte[] bytes) throws IOException {
+		String sha1 = HashUtils.sha1(bytes);
+		Path staged = Files.write(Files.createDirectories(serverRoot.resolve("staging")).resolve("file.staged"), bytes);
+		return new ModpackCandidate(
+				manifest, new TreeMap<>(Map.of(sha1, new StagedObject(sha1, bytes.length, staged))), List.of());
+	}
+
+	@Test
+	void snapshotterRehashesWhenMutableFileChangesWithSameSizeAndMtime() throws Exception {
+		Path dataRoot = tempDir.resolve("mutable-data");
+		Path objects = dataRoot.resolve("objects");
+		Path staging = Files.createDirectories(dataRoot.resolve("staging"));
+		Identity identity = Identity.of(dataRoot);
+		Path sourceFile = tempDir.resolve("config/edited.txt");
+		Files.createDirectories(sourceFile.getParent());
+		FileTime fixedTime = FileTime.fromMillis(1_600_000_000_000L);
+		Files.writeString(sourceFile, "aaaa", StandardCharsets.UTF_8);
+		Files.setLastModifiedTime(sourceFile, fixedTime);
+
+		// First cold read records both SHA-1 and SHA-512 in one pass.
+		StableSourceSnapshotter snapshotter = new StableSourceSnapshotter();
+		CandidateSource source = new CandidateSource(
+				"main", "config/edited.txt", CandidateSource.SourceKind.GROUP_DIRECTORY, sourceFile, null);
+		FileCache.resetComputedHashCount();
+		StableSourceSnapshotter.Snapshot first = snapshotter
+				.snapshot(source, false, staging, identity.files, null, objects, true);
+		assertEquals(1L, FileCache.computedHashCount());
+		String sha1A = first.file().sha1();
+		assertEquals(HashUtils.sha512("aaaa".getBytes(StandardCharsets.UTF_8)), first.object().sha512());
+		new ServerObjectStore(objects, staging, () -> identity.sha512)
+				.promoteAll(new TreeMap<>(Map.of(sha1A, first.object())), identity.files);
+
+		// Overwrite with different bytes of the exact same size and mtime (ctime advances on Unix).
+		Files.writeString(sourceFile, "bbbb", StandardCharsets.UTF_8);
+		Files.setLastModifiedTime(sourceFile, fixedTime);
+
+		StableSourceSnapshotter.Snapshot second = snapshotter
+				.snapshot(source, false, staging, identity.files, null, objects, true);
+		String sha1B = second.file().sha1();
+		assertNotEquals(sha1A, sha1B);
+		assertEquals(HashUtils.sha512("bbbb".getBytes(StandardCharsets.UTF_8)), second.object().sha512());
 	}
 
 	@Test

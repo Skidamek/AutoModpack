@@ -17,11 +17,26 @@ import pl.skidam.automodpack_core.platforms.PlatformSourceLookup.Availability;
 public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	private static final int FORMAT_VERSION = 5;
 
+	private final ModrinthSha512Cache modrinthSha512Cache;
+
 	public PlatformCache(Path cacheFile) throws IOException {
+		this(cacheFile, null);
+	}
+
+	public PlatformCache(Path cacheFile, ModrinthSha512Cache modrinthSha512Cache) throws IOException {
 		super(cacheFile, "platform");
+		this.modrinthSha512Cache = modrinthSha512Cache;
 		Path parent = this.cacheFile.getParent();
 		if (parent != null) Files.createDirectories(parent);
 		syncFromDisk();
+	}
+
+	public String modrinthSha512(String sha1) {
+		return modrinthSha512Cache == null ? null : modrinthSha512Cache.get(sha1);
+	}
+
+	public void putModrinthSha512(String sha1, String sha512) {
+		if (modrinthSha512Cache != null) modrinthSha512Cache.put(sha1, sha512);
 	}
 
 	/** The cached records for the given sha1 digests, keyed by the normalized digest they were requested under, omitting the missing ones. */
@@ -101,6 +116,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		synchronized (lock(normalizedHash)) {
 			removeRecord(normalizedHash);
 		}
+		if (modrinthSha512Cache != null) modrinthSha512Cache.remove(normalizedHash);
 	}
 
 	private Record readOrCreateRecord(String normalizedHash) {

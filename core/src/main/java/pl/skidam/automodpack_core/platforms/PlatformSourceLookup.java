@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.net.DownloadSource;
 
 /** What Modrinth and CurseForge serve themselves, for exports that leave those bytes to them. */
@@ -84,25 +85,33 @@ public interface PlatformSourceLookup {
 
 	/** Resolves through Modrinth and CurseForge on every export and records their answers in the shared platform cache. */
 	static PlatformSourceLookup resolving(PlatformCache cache) {
-		return resolving(cache, FetchManager.Lookups.production());
+		return resolving(cache, null, FetchManager.Lookups.production());
+	}
+
+	static PlatformSourceLookup resolving(PlatformCache cache, Sha512Cache sha512Cache) {
+		return resolving(cache, sha512Cache, FetchManager.Lookups.production());
 	}
 
 	/** Resolves through injected lookups, sharing FetchManager's downloadable-project and opt-out rules. */
 	static PlatformSourceLookup resolving(PlatformCache cache, FetchManager.Lookups lookups) {
+		return resolving(cache, null, lookups);
+	}
+
+	static PlatformSourceLookup resolving(PlatformCache cache, Sha512Cache sha512Cache, FetchManager.Lookups lookups) {
 		return new PlatformSourceLookup() {
 			@Override
 			public Map<String, Long> platformSizes(Collection<Query> queries) {
-				return FetchManager.resolvePlatformSizes(queries, cache, lookups);
+				return FetchManager.resolvePlatformSizes(queries, cache, sha512Cache, lookups);
 			}
 
 			@Override
 			public Availabilities availability(Collection<Query> queries) {
-				return FetchManager.resolveAvailability(queries, cache, lookups);
+				return FetchManager.resolveAvailability(queries, cache, sha512Cache, lookups);
 			}
 
 			@Override
 			public Map<String, PublicFile> publicFiles(Collection<Query> queries) {
-				return FetchManager.resolvePublicFiles(queries, cache, lookups);
+				return FetchManager.resolvePublicFiles(queries, cache, sha512Cache, lookups);
 			}
 		};
 	}

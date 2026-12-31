@@ -99,11 +99,6 @@ public final class HashUtils {
 		return isHex(value, SHA512_HEX_LENGTH, true);
 	}
 
-	/** Returns whether {@code value} is a lowercase 128-character hexadecimal SHA-512 digest. */
-	public static boolean isCanonicalSha512(String value) {
-		return isHex(value, SHA512_HEX_LENGTH, false);
-	}
-
 	private static boolean isHex(String value, int length, boolean uppercaseAllowed) {
 		if (value == null || value.length() != length) return false;
 		for (int index = 0; index < value.length(); index++) {

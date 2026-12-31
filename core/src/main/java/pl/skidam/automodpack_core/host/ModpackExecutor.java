@@ -107,10 +107,13 @@ public class ModpackExecutor {
 	public ModpackExecutor(Path gameDirectory, OwnedFiles ownedElsewhere, SigningKeyStore signingKeys) {
 		this(gameDirectory, gameDirectory.resolve(HOST_MODPACK_DIR), gameDirectory.resolve(SERVER_DIR),
 				productionDeps(
-						gameDirectory, gameDirectory.resolve(SERVER_DIR),
-						PlatformSourceLookup.resolving(
-								Identity.of(DataRootResolver.resolve(gameDirectory).layout().root()).platforms),
-						ownedElsewhere, signingKeys));
+						gameDirectory, gameDirectory.resolve(SERVER_DIR), platformLookup(gameDirectory), ownedElsewhere,
+						signingKeys));
+	}
+
+	private static PlatformSourceLookup platformLookup(Path gameDirectory) {
+		Identity identity = Identity.of(DataRootResolver.resolve(gameDirectory).layout().root());
+		return PlatformSourceLookup.resolving(identity.platforms, identity.sha512);
 	}
 
 	static Deps productionDeps(

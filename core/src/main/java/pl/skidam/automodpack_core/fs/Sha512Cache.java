@@ -118,13 +118,17 @@ public class Sha512Cache extends BinaryRecordCache<Sha512Cache.CachedSha512> {
 
 	/** Snapshot-carrying variant of {@link #recordImmutable(Path, String, String)}. */
 	public void recordImmutable(Path file, FileCache.StatSnapshot snapshot, String sha1, String sha512) {
-		if (!HashUtils.isSha1(sha1) || !HashUtils.isSha512(sha512)) return;
 		if (snapshot == null || !snapshot.isTrackedRegularFile()) return;
+		recordImmutable(file, snapshot.fingerprint(), sha1, sha512);
+	}
+
+	/** Fingerprint-carrying variant of {@link #recordImmutable(Path, String, String)}. */
+	public void recordImmutable(Path file, FileCache.FileFingerprint fingerprint, String sha1, String sha512) {
+		if (!HashUtils.isSha1(sha1) || !HashUtils.isSha512(sha512) || fingerprint == null) return;
 		Path absPath = file.toAbsolutePath().normalize();
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
-			recordLocked(
-					pathKey, HashUtils.normalizeSha1(sha1), HashUtils.normalizeSha512(sha512), snapshot.fingerprint());
+			recordLocked(pathKey, HashUtils.normalizeSha1(sha1), HashUtils.normalizeSha512(sha512), fingerprint);
 		}
 	}
 

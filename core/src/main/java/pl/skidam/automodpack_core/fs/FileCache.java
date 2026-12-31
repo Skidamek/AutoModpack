@@ -222,8 +222,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 			if (cached != null) return cached.contentHash();
 			ComputedHash computed = computeStableHash(absPath, fingerprint);
 			if (computed == null) return null;
-			if (policy == Policy.IMMUTABLE && sha512Cache != null && computed.sha512() != null) {
-				sha512Cache.recordImmutable(absPath, snapshot, computed.hash(), computed.sha512());
+			if (sha512Cache != null && computed.sha512() != null) {
+				sha512Cache.recordImmutable(absPath, computed.fingerprint(), computed.hash(), computed.sha512());
 			}
 			return publishComputed(pathKey, computed, policy);
 		}

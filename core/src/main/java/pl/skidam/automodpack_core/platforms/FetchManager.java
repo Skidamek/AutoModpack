@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.Sha512Cache;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -43,7 +44,11 @@ public class FetchManager {
 		}
 	}
 
-	public record FetchData(String file, String sha1, String murmur, String fileType) {}
+	public record FetchData(String file, String sha1, String murmur, String fileType, String expectedSha512) {
+		public FetchData(String file, String sha1, String murmur, String fileType) {
+			this(file, sha1, murmur, fileType, null);
+		}
+	}
 	private record DeadLink(String murmur, String fileType) {}
 
 	/** One queued object's platform answers: the listing always, a source only when the platform serves the bytes itself. */
@@ -94,6 +99,7 @@ public class FetchManager {
 	private final Lookups lookups;
 	private final boolean readCache;
 	private final Set<DownloadSource.Provider> unreachableProviders = ConcurrentHashMap.newKeySet();
+	private final Map<String, String> modrinthSha512 = new ConcurrentHashMap<>();
 
 	private final Object metadataRefetchLock = new Object();
 	private final Map<String, CompletableFuture<Void>> inFlightBySha1 = new HashMap<>();
@@ -129,10 +135,11 @@ public class FetchManager {
 	static Map<String, Long> resolvePlatformSizes(
 			Collection<PlatformSourceLookup.Query> queries,
 			PlatformCache cache,
+			Sha512Cache sha512Cache,
 			Lookups lookups) {
 		Map<String, PlatformSourceLookup.Query> wanted = bySha1(queries);
 		if (wanted.isEmpty()) return Map.of();
-		FetchManager manager = askLive(wanted, cache, lookups);
+		FetchManager manager = askLive(wanted, cache, sha512Cache, lookups);
 		Map<String, Long> served = new HashMap<>();
 		wanted.forEach((sha1, query) -> {
 			List<Long> sizes = Entry.snapshot(manager.entryFor(sha1).servedSizes);
@@ -148,10 +155,11 @@ public class FetchManager {
 	static PlatformSourceLookup.Availabilities resolveAvailability(
 			Collection<PlatformSourceLookup.Query> queries,
 			PlatformCache cache,
+			Sha512Cache sha512Cache,
 			Lookups lookups) {
 		Map<String, PlatformSourceLookup.Query> wanted = bySha1(queries);
 		if (wanted.isEmpty()) return new PlatformSourceLookup.Availabilities(Map.of(), Set.of());
-		FetchManager manager = askLive(wanted, cache, lookups);
+		FetchManager manager = askLive(wanted, cache, sha512Cache, lookups);
 		Map<String, PlatformSourceLookup.Availability> known = new HashMap<>();
 		List<String> unanswered = new ArrayList<>();
 		for (String sha1 : wanted.keySet()) {
@@ -188,10 +196,11 @@ public class FetchManager {
 	static Map<String, PlatformSourceLookup.PublicFile> resolvePublicFiles(
 			Collection<PlatformSourceLookup.Query> queries,
 			PlatformCache cache,
+			Sha512Cache sha512Cache,
 			Lookups lookups) {
 		Map<String, PlatformSourceLookup.Query> wanted = bySha1(queries);
 		if (wanted.isEmpty()) return Map.of();
-		FetchManager manager = askLive(wanted, cache, lookups);
+		FetchManager manager = askLive(wanted, cache, sha512Cache, lookups);
 		Set<DownloadSource.Provider> unreachable = manager.unreachableProviders();
 		Map<String, PlatformCache.Record> cached = cache == null || unreachable.isEmpty() ? Map.of()
 				: cache.getAll(wanted.keySet());
@@ -260,6 +269,7 @@ public class FetchManager {
 	private static FetchManager askLive(
 			Map<String, PlatformSourceLookup.Query> wanted,
 			PlatformCache cache,
+			Sha512Cache sha512Cache,
 			Lookups lookups) {
 		List<FetchData> fetchDatas = new ArrayList<>(wanted.size());
 		for (Map.Entry<String, PlatformSourceLookup.Query> item : wanted.entrySet()) {
@@ -273,7 +283,14 @@ public class FetchManager {
 					murmur = null;
 				}
 			}
-			fetchDatas.add(new FetchData(query.objectPath().toString(), item.getKey(), murmur, null));
+			String expectedSha512 = null;
+			try {
+				expectedSha512 = sha512Cache != null ? sha512Cache.getOrComputeSha512Immutable(query.objectPath())
+						: HashUtils.sha512File(query.objectPath());
+			} catch (IOException e) {
+				LOGGER.debug("Could not compute SHA-512 of {} for platform check", query.objectPath(), e);
+			}
+			fetchDatas.add(new FetchData(query.objectPath().toString(), item.getKey(), murmur, null, expectedSha512));
 		}
 		FetchManager manager = new FetchManager(fetchDatas, cache, lookups, false);
 		try {
@@ -369,19 +386,48 @@ public class FetchManager {
 	private void fetchBySha1(List<String> sha1s) {
 		Map<String, PlatformCache.Record> cached = cachedRecords(sha1s);
 		List<String> missing = new ArrayList<>();
+		Map<String, PlatformCache.ModrinthEntry> unverifiedHits = new HashMap<>();
 		for (String sha1 : sha1s) {
 			String normalized = sha1.toLowerCase(Locale.ROOT);
-			if (entryFor(normalized) == null) continue; // untracked, nothing to apply an answer to
+			Entry entry = entryFor(normalized);
+			if (entry == null) continue; // untracked, nothing to apply an answer to
 			PlatformCache.Record record = cached.get(normalized);
 			PlatformCache.ModrinthEntry hit = record == null ? null : record.modrinth();
 			if (hit == null) {
 				missing.add(normalized);
-			} else {
-				entryFor(normalized)
-						.apply(hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH, hit.fileSize());
+				continue;
 			}
+			String expected = entry.data.expectedSha512;
+			if (expected == null) {
+				entry.apply(hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH, hit.fileSize());
+				continue;
+			}
+			String savedSha512 = modrinthSha512.get(normalized);
+			if (savedSha512 == null && platformCache != null) savedSha512 = platformCache.modrinthSha512(normalized);
+			if (savedSha512 != null) {
+				if (expected.equalsIgnoreCase(savedSha512)) {
+					modrinthSha512.put(normalized, savedSha512);
+					entry.apply(hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH, hit.fileSize());
+				} else {
+					LOGGER.error(
+							"Cached Modrinth listing for {} matches SHA-1 {} but has a different SHA-512; treating it as unlisted",
+							entry.data.file, normalized);
+				}
+				continue;
+			}
+			// No SHA-512 saved yet (for example after upgrading from rc.12): ask Modrinth, keeping the saved source if unreachable.
+			unverifiedHits.put(normalized, hit);
+			missing.add(normalized);
 		}
 		if (!missing.isEmpty()) modrinthMatches(missing);
+		if (!unverifiedHits.isEmpty() && unreachableProviders.contains(DownloadSource.Provider.MODRINTH)) {
+			unverifiedHits.forEach((normalized, hit) -> {
+				Entry entry = entryFor(normalized);
+				if (entry != null) {
+					entry.apply(hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH, hit.fileSize());
+				}
+			});
+		}
 	}
 
 	private Map<String, PlatformCache.Record> cachedRecords(Collection<String> sha1s) {
@@ -441,6 +487,19 @@ public class FetchManager {
 			String slug = slugs.get(info.modrinthID());
 			Entry entry = entryFor(info.SHA1Hash());
 			if (slug == null || slug.isBlank() || entry == null) continue;
+			if (info.sha512() != null && platformCache != null) {
+				platformCache.putModrinthSha512(info.SHA1Hash(), info.sha512());
+			}
+			if (entry.data.expectedSha512 != null && info.sha512() != null
+					&& !entry.data.expectedSha512.equalsIgnoreCase(info.sha512())) {
+				LOGGER.error(
+						"Modrinth listing for {} matches SHA-1 {} but has a different SHA-512; treating it as unlisted",
+						entry.data.file, info.SHA1Hash());
+				continue;
+			}
+			if (info.sha512() != null) {
+				modrinthSha512.put(info.SHA1Hash().toLowerCase(Locale.ROOT), info.sha512());
+			}
 			String fileType = entry.data.fileType;
 			String mainPageUrl = fileType == null ? null : ModrinthAPI.getMainPageUrl(fileType, slug);
 			if (platformCache != null) platformCache.putModrinth(info.SHA1Hash(), info, mainPageUrl);
@@ -599,6 +658,15 @@ public class FetchManager {
 	public String manualDownloadUrlFor(String sha1) {
 		Entry entry = entryFor(sha1);
 		return entry == null || !Entry.snapshot(entry.sources).isEmpty() ? null : entry.browserDownloadUrl;
+	}
+
+	/** Modrinth's SHA-512 for {@code sha1} from this lookup or its cache, or null when Modrinth did not report one. */
+	public String modrinthSha512For(String sha1) {
+		if (sha1 == null) return null;
+		String normalized = sha1.toLowerCase(Locale.ROOT);
+		String inMemory = modrinthSha512.get(normalized);
+		if (inMemory != null) return inMemory;
+		return platformCache == null ? null : platformCache.modrinthSha512(normalized);
 	}
 
 	/** Original CurseForge filename when known, or null. */
