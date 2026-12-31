@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.protocol;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -41,6 +42,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 
+import javax.net.ssl.SSLParameters;
 import javax.security.auth.x500.X500Principal;
 
 import org.apache.logging.log4j.LogManager;
@@ -60,6 +62,29 @@ public class NetUtils {
 	public static final String TLS_PROTOCOL = "TLSv1.3";
 	public static final List<String> TLS_CIPHERS = List
 			.of("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256");
+
+	// Post-quantum hybrid first, then P-384 ahead of the 256-bit curve NIST disallows after 2027. A JDK without the
+	// hybrid skips its name; x25519 stays last for peers that offer nothing else.
+	public static final List<String> TLS_GROUPS = List.of("X25519MLKEM768", "secp384r1", "x25519");
+	private static final Method SET_NAMED_GROUPS = setNamedGroupsMethod();
+
+	/** Prefers {@link #TLS_GROUPS}. Java 17 to 19 have no per-connection setting, so they keep the JDK's own order. */
+	public static void preferTlsGroups(SSLParameters parameters) {
+		if (SET_NAMED_GROUPS == null) return;
+		try {
+			SET_NAMED_GROUPS.invoke(parameters, (Object) TLS_GROUPS.toArray(String[]::new));
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException("Failed to set the TLS key exchange groups", e);
+		}
+	}
+
+	private static Method setNamedGroupsMethod() {
+		try {
+			return SSLParameters.class.getMethod("setNamedGroups", String[].class);
+		} catch (NoSuchMethodException javaBefore20) {
+			return null;
+		}
+	}
 
 	/** Resolved on demand: a detached helper makes requests before any environment exists. */
 	public static String userAgent() {

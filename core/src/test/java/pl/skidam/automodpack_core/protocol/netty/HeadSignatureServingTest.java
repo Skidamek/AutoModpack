@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -15,6 +17,7 @@ import java.nio.file.Files;
 import java.security.cert.X509Certificate;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -109,6 +112,29 @@ class HeadSignatureServingTest extends HttpContractFixtures {
 			socket.connect(new InetSocketAddress("127.0.0.1", port()), 5000);
 			byte[] body = exchangeOver(socket);
 			assertEquals("", HeadSignature.parse(body).tlsLeafSha256());
+		}
+	}
+
+	@Test
+	void theHostKeepsX25519ForOlderPeersAndRefusesOtherSmallCurves() throws Exception {
+		fixture();
+		listenOnLoopback();
+		assertTrue(server.start().isPresent());
+		handshake("secp384r1");
+		handshake("x25519");
+		assertThrows(IOException.class, () -> handshake("secp256r1"));
+	}
+
+	private void handshake(String group) throws Exception {
+		SSLContext context = SSLContext.getInstance("TLSv1.3");
+		context.init(null, new TrustManager[]{new AcceptAny()}, null);
+		try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket("127.0.0.1", port())) {
+			SSLParameters parameters = socket.getSSLParameters();
+			// Java 20 API: the tests run on 25 but compile against 17.
+			SSLParameters.class.getMethod("setNamedGroups", String[].class)
+					.invoke(parameters, (Object) new String[]{group});
+			socket.setSSLParameters(parameters);
+			socket.startHandshake();
 		}
 	}
 

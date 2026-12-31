@@ -80,6 +80,7 @@ public final class CandidateTrustValidation {
 
 		SSLParameters parameters = new SSLParameters();
 		parameters.setEndpointIdentificationAlgorithm("HTTPS");
+		NetUtils.preferTlsGroups(parameters);
 		sslSocket.setSSLParameters(parameters);
 
 		try {

@@ -21,6 +21,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
+import javax.net.ssl.SSLParameters;
+
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -40,6 +42,7 @@ import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
+import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.ssl.SslProvider;
 import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.handler.traffic.GlobalTrafficShapingHandler;
@@ -503,8 +506,13 @@ public class NettyServer {
 				.config()
 				.setWriteBufferWaterMark(
 						new WriteBufferWaterMark(NetUtils.WRITE_BUFFER_LOW_WATER, NetUtils.WRITE_BUFFER_HIGH_WATER));
-		if (sslCtx != null) pipeline.addLast("tls", sslCtx.newHandler(pipeline.channel().alloc()));
-		else LOGGER.debug("TLS termination handled externally: {}", pipeline.channel().remoteAddress());
+		if (sslCtx != null) {
+			SslHandler tls = sslCtx.newHandler(pipeline.channel().alloc());
+			SSLParameters parameters = tls.engine().getSSLParameters();
+			NetUtils.preferTlsGroups(parameters);
+			tls.engine().setSSLParameters(parameters);
+			pipeline.addLast("tls", tls);
+		} else LOGGER.debug("TLS termination handled externally: {}", pipeline.channel().remoteAddress());
 		pipeline.addLast(Environment.MOD_ID, new HttpContractHandler(this, diskReads, advertiseOnly));
 	}
 
