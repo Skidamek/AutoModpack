@@ -689,6 +689,8 @@
   "automodpack.management.trustConfirm": "Potwierdź",
   "automodpack.management.untrustPack": "Cofnij zaufanie",
   "automodpack.management.untrustPackTooltip": "Ponownie pytaj o potwierdzenie przed zastosowaniem aktualizacji z modami spoza Modrinth i CurseForge.",
+  "automodpack.management.askOlder": "Pytaj o starsze wersje",
+  "automodpack.management.askOlderTooltip": "Starsze wersje tej paczki instalują się bez pytania. Kliknij, aby znów pytać.",
   "automodpack.stateHistory.badgeFilesGone": "Brak plików",
   "automodpack.stateHistory.noPack": "Brak modpacka",
   "automodpack.stateHistory.event.INSTALL": "%s zainstalowany",
@@ -815,5 +817,7 @@
   "automodpack.backwards.explain": "Może się to zdarzyć po przywróceniu kopii zapasowej serwera albo gdy ktoś odtwarza starszą wersję. Zaakceptuj tylko, jeśli się tego spodziewasz.",
   "automodpack.backwards.keepCurrent": "Zachowaj obecną",
   "automodpack.backwards.accept": "Zaakceptuj starszą",
+  "automodpack.backwards.always": "Zawsze akceptuj starsze wersje tej paczki",
+  "automodpack.backwards.followed": "%s: serwer wrócił do wersji #%s, a twoja paczka razem z nim.",
   "automodpack.liveSync.backwards": "Pominięto aktualizację paczki, bo serwer oferuje starszą wersję. Dołącz ponownie, aby potwierdzić."
 }

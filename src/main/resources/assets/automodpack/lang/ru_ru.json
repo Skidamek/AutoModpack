@@ -689,6 +689,8 @@
   "automodpack.management.trustConfirm": "Подтвердить",
   "automodpack.management.untrustPack": "Отозвать доверие",
   "automodpack.management.untrustPackTooltip": "Снова запрашивать подтверждение перед установкой обновлений с модами не из Modrinth или CurseForge.",
+  "automodpack.management.askOlder": "Спрашивать о старых",
+  "automodpack.management.askOlderTooltip": "Старые версии этого пака ставятся без вопроса. Нажмите, чтобы снова спрашивать.",
   "automodpack.stateHistory.badgeFilesGone": "Файлы утеряны",
   "automodpack.stateHistory.noPack": "Без модпака",
   "automodpack.stateHistory.event.INSTALL": "%s установлен",
@@ -815,5 +817,7 @@
   "automodpack.backwards.explain": "Это может случиться после восстановления резервной копии сервера или при повторе старой версии. Принимайте только если ожидали этого.",
   "automodpack.backwards.keepCurrent": "Оставить текущую",
   "automodpack.backwards.accept": "Принять старый пак",
+  "automodpack.backwards.always": "Всегда принимать старые версии этого пака",
+  "automodpack.backwards.followed": "%s: сервер вернулся к версии #%s, и ваш пак вместе с ним.",
   "automodpack.liveSync.backwards": "Обновление пропущено: сервер предложил более старую версию. Перезайдите для подтверждения."
 }

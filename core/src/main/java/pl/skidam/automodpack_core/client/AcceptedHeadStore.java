@@ -28,6 +28,8 @@ public final class AcceptedHeadStore {
 	public static class Entry {
 		public long journalHead;
 		public boolean hadSha512;
+		/** The player's answer that this signer's older versions of this pack install without asking. */
+		public boolean followOlder;
 
 		public Entry() {}
 
@@ -47,21 +49,31 @@ public final class AcceptedHeadStore {
 		return "origin:" + host + "|" + id;
 	}
 
-	/** Throws {@link HeadMovedBackwardsException} when {@code head} moves backwards or drops {@code sha512}. */
-	public static void check(ClientStorage storage, String key, GenerationJsons.HeadDocumentFields head)
-			throws IOException {
-		if (head == null) return;
+	/**
+	 * Throws {@link HeadMovedBackwardsException} when {@code head} moves backwards or drops {@code sha512}. Returns true
+	 * when it is an older version the player chose to follow. Only a head whose signature {@code vouched} for its exact
+	 * bytes can be followed: the key names the signer, and without that proof anyone could claim it.
+	 */
+	public static boolean check(
+			ClientStorage storage,
+			String key,
+			GenerationJsons.HeadDocumentFields head,
+			boolean vouched) throws IOException {
+		if (head == null) return false;
 		Fields fields = store(storage).read().orElseGet(Fields::new);
 		Entry entry = fields.entries.get(key);
-		if (entry == null) return;
+		if (entry == null) return false;
 		boolean hasSha512 = head.sha512 != null;
 		boolean lowerHead = head.journalHead < entry.journalHead;
 		boolean droppedSha512 = entry.hadSha512 && !hasSha512;
-		if (!lowerHead && !droppedSha512) return;
+		if (!lowerHead && !droppedSha512) return false;
+		// An older version may predate the SHA-512 list; one that is not older has no honest reason to drop it.
+		if (lowerHead && vouched && entry.followOlder) return true;
 		String modpackId = head.policy == null ? "" : head.policy.modpackId;
 		String modpackName = head.policy == null ? "" : head.policy.modpackName;
 		throw new HeadMovedBackwardsException(
-				modpackId, modpackName, key, entry.journalHead, head.journalHead, entry.hadSha512, hasSha512);
+				modpackId, modpackName, key, entry.journalHead, head.journalHead, entry.hadSha512, hasSha512,
+				lowerHead && vouched);
 	}
 
 	/** Advances the high-water mark when a newer (or newly SHA-512-protected) head is accepted. */
@@ -84,22 +96,46 @@ public final class AcceptedHeadStore {
 		});
 	}
 
-	/** Stores the player-accepted head as the new high-water mark, so later publishes on that line stay quiet and future regressions re-arm. */
+	/**
+	 * Stores the accepted head as the new high-water mark, so later publishes on that line stay quiet and future
+	 * regressions re-arm. {@code always} also stops asking about them; false leaves an earlier answer as it is.
+	 */
 	public static void recordAcceptedBackwards(
 			ClientStorage storage,
 			String key,
 			long acceptedJournalHead,
-			boolean hasSha512) throws IOException {
+			boolean hasSha512,
+			boolean always) throws IOException {
 		store(storage).updateIf(Fields::new, fields -> {
 			Entry entry = fields.entries.get(key);
 			if (entry == null) {
-				fields.entries.put(key, new Entry(acceptedJournalHead, hasSha512));
-				return true;
+				entry = new Entry();
+				fields.entries.put(key, entry);
 			}
-			if (entry.journalHead == acceptedJournalHead && entry.hadSha512 == hasSha512) return false;
 			entry.journalHead = acceptedJournalHead;
 			entry.hadSha512 = hasSha512;
+			entry.followOlder |= always;
 			return true;
+		});
+	}
+
+	/** Whether any signer's older versions of this pack install without asking. */
+	public static boolean followsOlder(ClientStorage storage, String modpackId) throws IOException {
+		return store(storage).read().orElseGet(Fields::new).entries.entrySet()
+				.stream()
+				.anyMatch(entry -> entry.getValue().followOlder && entry.getKey().endsWith("|" + modpackId));
+	}
+
+	/** The way back from {@code always}: older versions of this pack ask again. */
+	public static void askAboutOlder(ClientStorage storage, String modpackId) throws IOException {
+		store(storage).updateIf(Fields::new, fields -> {
+			boolean changed = false;
+			for (Map.Entry<String, Entry> entry : fields.entries.entrySet()) {
+				if (!entry.getValue().followOlder || !entry.getKey().endsWith("|" + modpackId)) continue;
+				entry.getValue().followOlder = false;
+				changed = true;
+			}
+			return changed;
 		});
 	}
 

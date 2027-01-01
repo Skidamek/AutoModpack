@@ -52,6 +52,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private VersionedIconButton musicButton;
 	private final WaitingMusicPlayer music;
 	private boolean launchWrites;
+	private boolean followsOlder;
 	private final ConfirmClick trustClick = new ConfirmClick(
 			TRUST_KEY, "automodpack.management.trustConfirm", this::updateActions);
 
@@ -64,6 +65,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		this.facts = facts;
 		this.music = controller.waitingMusicPlayer();
 		this.launchWrites = facts.launchWritesUnverified();
+		this.followsOlder = facts.followsOlder();
 	}
 
 	@Override
@@ -85,11 +87,18 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		Action remove = explained("automodpack.management.remove", this::remove, true);
 		// The active pack and an installed one share a grid. What only the active pack can do fills the last row, disabled
 		// for the other. A pack that is not installed yet gets just what it can do.
-		List<List<Action>> rows = pack.pending() ? List.of(List.of(primary, files, remove))
-				: List.of(
-						List.of(primary, trustAction(), explained(GROUPS_KEY, this::openGroups, true)),
-						List.of(files, explained("automodpack.management.history", this::openHistory, true), remove),
-						activeOnlyActions(active));
+		List<List<Action>> rows = new ArrayList<>();
+		if (pack.pending()) {
+			rows.add(List.of(primary, files, remove));
+		} else {
+			rows.add(List.of(primary, trustAction(), explained(GROUPS_KEY, this::openGroups, true)));
+			rows.add(List.of(files, explained("automodpack.management.history", this::openHistory, true), remove));
+			rows.add(activeOnlyActions(active));
+			// Turned on by the prompt an older version brings, so here it only ever needs the way back.
+			if (followsOlder) {
+				rows.add(List.of(explained("automodpack.management.askOlder", this::askAboutOlder, true)));
+			}
+		}
 
 		ActionRow[] grid = rows.stream().map(row -> intentRow(row)).toArray(ActionRow[]::new);
 		ActionRow footer = row(action("automodpack.back", () -> ScreenImpl.setScreen(parent)));
@@ -150,9 +159,16 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		if (!launchWrites && !trustClick.click()) return;
 		launchWrites = !launchWrites;
 		facts = new PackWorkspace.PackFacts(
-				launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin(), facts.newGroups(),
-				facts.activePackName());
+				launchWrites, followsOlder, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin(),
+				facts.newGroups(), facts.activePackName());
 		controller.workspace().setLaunchWritesUnverified(pack, launchWrites);
+		rebuild();
+	}
+
+	private void askAboutOlder() {
+		if (isBusy()) return;
+		followsOlder = false;
+		controller.workspace().askAboutOlder(pack);
 		rebuild();
 	}
 

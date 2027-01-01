@@ -107,6 +107,7 @@ public final class PackWorkspace {
 	/** The settings facts one pack screen needs, read together off the render thread. */
 	public record PackFacts(
 			boolean launchWritesUnverified,
+			boolean followsOlder,
 			boolean pendingGroupChanges,
 			SelectionIntent savedSelection,
 			String origin,
@@ -209,9 +210,29 @@ public final class PackWorkspace {
 		writes.execute(() -> LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage(), pack.modpackId(), allowed));
 	}
 
+	/** An unreadable record reads as asking, like every other answer the player has to give. */
+	private boolean followsOlder(InstalledPacks.Pack pack) {
+		try {
+			return AcceptedHeadStore.followsOlder(storage(), pack.modpackId());
+		} catch (IOException e) {
+			recordDiscoveryFailure(e);
+			return false;
+		}
+	}
+
+	public void askAboutOlder(InstalledPacks.Pack pack) {
+		writes.execute(() -> {
+			try {
+				AcceptedHeadStore.askAboutOlder(storage(), pack.modpackId());
+			} catch (IOException e) {
+				LOGGER.warn("Could not turn asking about older versions of {} back on", pack.modpackId(), e);
+			}
+		});
+	}
+
 	public PackFacts packFacts(InstalledPacks.Pack pack) {
 		return new PackFacts(
-				launchWritesUnverified(pack), pack.active() && pendingGroupChanges(pack),
+				launchWritesUnverified(pack), followsOlder(pack), pack.active() && pendingGroupChanges(pack),
 				savedSelection(pack.modpackId()), originFor(pack.modpackId()), unseenGroups(pack),
 				pack.active() ? "" : activePackName());
 	}

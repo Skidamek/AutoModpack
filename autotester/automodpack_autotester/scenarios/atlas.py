@@ -636,6 +636,19 @@ def atlas_manage(case: TestCase) -> None:
             _shoot(bridge, "update-preview-trusted-unverified")
             _back_to(bridge, "ModpackSettingsScreen")
 
+        with case.step("capture the settings of a pack whose older versions are followed, then ask about them again"):
+            heads = next(client.game_dir.parent.rglob("accepted-heads.json"))
+            fields = json.loads(heads.read_text(encoding="utf-8"))
+            for entry in fields["entries"].values():
+                entry["followOlder"] = True
+            heads.write_text(json.dumps(fields), encoding="utf-8")
+            _open_settings(bridge)
+            _shoot(bridge, "modpack-settings-follows-older")
+            ask_older = Selector(role="button", key="automodpack.management.askOlder", enabled=True)
+            bridge.click(ask_older, timeout=15.0)
+            bridge.wait_until(lambda g: not select_elements(g, ask_older), timeout=10.0, desc="the button goes once older versions ask again")
+            bridge.wait_until(lambda _: not any(e["followOlder"] for e in json.loads(heads.read_text(encoding="utf-8"))["entries"].values()), timeout=10.0, use_gui=False, desc="the answer is taken back on disk")
+
         with case.step("capture offline repair with editable changes, findings, and an unowned mod"):
             client.remove_game_file("config/main.txt")
             client.write_game_file("config/main.txt", b"edited locally\n")

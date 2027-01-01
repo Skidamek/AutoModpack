@@ -621,6 +621,8 @@
   "automodpack.management.trustConfirm": "click 2 b sure",
   "automodpack.management.untrustPack": "Untrust modpak",
   "automodpack.management.untrustPackTooltip": "Ask again befor applyin updats wif modz not on Modrinth or CurseForge.",
+  "automodpack.management.askOlder": "Ask about older versions",
+  "automodpack.management.askOlderTooltip": "Older versions of dis pack install without asking. Click to be asked again.",
   "automodpack.stateHistory.badgeFilesGone": "files gone",
   "automodpack.stateHistory.noPack": "no modpak",
   "automodpack.stateHistory.event.INSTALL": "%s installt",
@@ -745,5 +747,7 @@
   "automodpack.backwards.explain": "Dis happen after a server backup restore, or if sumone replayz an older version. Only accept if u expected dis.",
   "automodpack.backwards.keepCurrent": "Keep current",
   "automodpack.backwards.accept": "Accept older pack",
+  "automodpack.backwards.always": "Always follow dis pack's older versions",
+  "automodpack.backwards.followed": "%s: da server went back to version #%s, and ur pack followed.",
   "automodpack.liveSync.backwards": "Modpack updaet skipped cuz server offered an older version. Rejoin to confirm."
 }

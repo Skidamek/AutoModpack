@@ -621,6 +621,8 @@
   "automodpack.management.trustConfirm": "點擊確認",
   "automodpack.management.untrustPack": "取消信任",
   "automodpack.management.untrustPackTooltip": "在套用包含未在 Modrinth 或 CurseForge 上找到的模組的更新前再次要求確認。",
+  "automodpack.management.askOlder": "舊版本需詢問",
+  "automodpack.management.askOlderTooltip": "此模組包的舊版本會直接安裝而不詢問。點擊以恢復詢問。",
   "automodpack.stateHistory.badgeFilesGone": "檔案已遺失",
   "automodpack.stateHistory.noPack": "無整合包",
   "automodpack.stateHistory.event.INSTALL": "%s 已安裝",
@@ -745,5 +747,7 @@
   "automodpack.backwards.explain": "這可能發生在還原伺服器備份之後，或有人重播了舊版本。僅在你預期此情況時才接受。",
   "automodpack.backwards.keepCurrent": "保留目前版本",
   "automodpack.backwards.accept": "接受舊版本",
+  "automodpack.backwards.always": "一律跟隨此模組包的舊版本",
+  "automodpack.backwards.followed": "%s：伺服器已回退到版本 #%s，你的模組包已跟隨。",
   "automodpack.liveSync.backwards": "伺服器提供了較舊版本，已略過更新。重新加入以確認。"
 }

@@ -621,6 +621,8 @@
   "automodpack.management.trustConfirm": "انقر للتأكيد",
   "automodpack.management.untrustPack": "إلغاء الثقة بحزمة التعديلات",
   "automodpack.management.untrustPackTooltip": "طلب التأكيد مرة أخرى قبل تطبيق تحديثات تحتوي على تعديلات غير موجودة في Modrinth أو CurseForge.",
+  "automodpack.management.askOlder": "السؤال عن الإصدارات الأقدم",
+  "automodpack.management.askOlderTooltip": "تُثبَّت الإصدارات الأقدم من هذه الحزمة دون سؤال. انقر ليُطلب تأكيدك مجدداً.",
   "automodpack.stateHistory.badgeFilesGone": "الملفات مفقودة",
   "automodpack.stateHistory.noPack": "لا توجد حزمة تعديلات",
   "automodpack.stateHistory.event.INSTALL": "ثُبّتت %s",
@@ -745,5 +747,7 @@
   "automodpack.backwards.explain": "قد يحدث هذا بعد استعادة نسخة احتياطية للخادم أو إذا كان شخص ما يعيد بث إصدار أقدم. لا تقبل إلا إذا كنت تتوقع ذلك.",
   "automodpack.backwards.keepCurrent": "إبقاء الحالي",
   "automodpack.backwards.accept": "قبول الحزمة الأقدم",
+  "automodpack.backwards.always": "اتباع الإصدارات الأقدم لهذه الحزمة دائماً",
+  "automodpack.backwards.followed": "%s: عاد الخادم إلى الإصدار #%s وتبعته حزمتك.",
   "automodpack.liveSync.backwards": "تم تخطي تحديث الحزمة لأن الخادم عرض إصداراً أقدم. أعد الانضمام للتأكيد."
 }

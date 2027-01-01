@@ -120,7 +120,7 @@ class HeadFailureRoutingTest {
 			AcceptedHeadStore.recordNormal(storage, key, v10);
 
 			HeadMovedBackwardsException backwards = new HeadMovedBackwardsException(
-					storage.activeModpackId(), "Back Pack", key, 10, 4, true, true);
+					storage.activeModpackId(), "Back Pack", key, 10, 4, true, true, true);
 			AtomicInteger loads = new AtomicInteger();
 			AtomicInteger fetchCount = new AtomicInteger();
 			CountDownLatch retried = new CountDownLatch(1);
@@ -130,7 +130,7 @@ class HeadFailureRoutingTest {
 						retried.countDown();
 						throw fetchFailure(
 								new HeadMovedBackwardsException(
-										storage.activeModpackId(), "Back Pack", key, 4, 4, true, true));
+										storage.activeModpackId(), "Back Pack", key, 4, 4, true, true, false));
 					});
 
 			sync.launch(false, false);
@@ -143,14 +143,16 @@ class HeadFailureRoutingTest {
 			assertEquals("automodpack.backwards.title", ((Prompt.Text) pending.prompt().title()).key());
 			assertTrue(hasAnswer(pending.prompt(), Prompts.ALLOW));
 
-			pending.onAnswer().accept(Prompts.ALLOW);
+			assertEquals(Prompts.ALLOW_ALWAYS, pending.prompt().box().tickedAnswer());
+			pending.onAnswer().accept(Prompts.ALLOW_ALWAYS);
 			assertTrue(retried.await(10, TimeUnit.SECONDS), "Accept must retry the failed sync");
 			GenerationJsons.HeadDocumentFields v4 = TestPacks
 					.head(TestPacks.manifest("Back Pack", "config/a.txt", "hello"));
 			v4.journalHead = 4;
 			v4.sha512 = Map.of("0".repeat(40), "1".repeat(128));
+			assertTrue(AcceptedHeadStore.followsOlder(storage, storage.activeModpackId()));
 			// Check passes without throwing -> accepted #4 became the new high-water mark.
-			AcceptedHeadStore.check(storage, key, v4);
+			AcceptedHeadStore.check(storage, key, v4, true);
 		} finally {
 			Environment.restore(previous);
 		}
@@ -171,7 +173,7 @@ class HeadFailureRoutingTest {
 
 			HeadRequirementsException requires = new HeadRequirementsException(List.of("x"), "99.0.0", "Pack");
 			HeadMovedBackwardsException backwards = new HeadMovedBackwardsException(
-					"id", "Pack", "k", 5, 3, true, true);
+					"id", "Pack", "k", 5, 3, true, true, true);
 
 			// Without installed actions, neither Update nor Accept may appear.
 			assertFalse(hasAnswer(Prompts.failure(request(requires, null)), Prompts.UPDATE));
@@ -198,7 +200,7 @@ class HeadFailureRoutingTest {
 				}
 
 				@Override
-				public void acceptBackwards(HeadMovedBackwardsException ex, Runnable onAccepted) {
+				public void acceptBackwards(HeadMovedBackwardsException ex, boolean always, Runnable onAccepted) {
 					accepted.set(true);
 					if (onAccepted != null) onAccepted.run();
 				}

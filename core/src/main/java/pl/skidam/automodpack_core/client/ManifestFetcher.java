@@ -448,14 +448,14 @@ public final class ManifestFetcher {
 		private CompletableFuture<GenerationJsons.HeadDocumentFields> vouch(
 				DocumentFetch fetch,
 				CompletableFuture<DocumentFetch> pipelined) {
-			if (signature == null) return apply(fetch, pipelined);
+			if (signature == null) return apply(fetch, pipelined, false);
 			boolean required = pin != null;
 			CompletableFuture<DocumentFetch> journal = pipelined != null ? pipelined : fetchJournal();
 			return journal.handle((journalFetch, journalError) -> {
 				if (journalError != null) {
 					// Without a journal nothing can vouch; a pinless signature leaves the old tolerance in charge.
 					return required ? CompletableFuture.<GenerationJsons.HeadDocumentFields>failedFuture(journalError)
-							: apply(fetch, journal);
+							: apply(fetch, journal, false);
 				}
 				boolean vouched;
 				try {
@@ -480,7 +480,7 @@ public final class ManifestFetcher {
 							"The signed head from {} still disagrees with the served head or journal; not pinning its key",
 							connectionInfo.endpoint.getHostString());
 				}
-				return apply(fetch, journal);
+				return apply(fetch, journal, vouched);
 			}).thenCompose(next -> next);
 		}
 
@@ -492,7 +492,8 @@ public final class ManifestFetcher {
 		/** Applies one head fetch answer: parses the served or mirrored document, writes a fresh fetch through to the mirror, then syncs the journal vouch. */
 		private CompletableFuture<GenerationJsons.HeadDocumentFields> apply(
 				DocumentFetch fetch,
-				CompletableFuture<DocumentFetch> pipelined) {
+				CompletableFuture<DocumentFetch> pipelined,
+				boolean vouched) {
 			GenerationJsons.HeadDocumentFields content;
 			String fetchedId;
 			ClientGenerationCatalog.FetchedHeadPin pinned = null;
@@ -515,7 +516,7 @@ public final class ManifestFetcher {
 				String signerFingerprint = signature != null ? signature.fingerprint() : pin;
 				String acceptedKey = AcceptedHeadStore
 						.keyOf(signerFingerprint, connectionInfo.origin, content.policy.modpackId);
-				AcceptedHeadStore.check(storage, acceptedKey, content);
+				boolean followsOlder = AcceptedHeadStore.check(storage, acceptedKey, content, vouched);
 				// Pin the fetched policy and waiting track before the policy bytes reach the CAS or the mirror swaps.
 				pinned = new ClientGenerationCatalog(storage).pinFetchedHead(fetched);
 				fetchedId = ModpackId.requireValid(content.policy.modpackId);
@@ -528,7 +529,16 @@ public final class ManifestFetcher {
 							GenerationHosting.HEAD_DOCUMENT_KEY, HashUtils.getHash(storage.historyHeadFile(fetchedId)),
 							fetch.etag());
 				}
-				AcceptedHeadStore.recordNormal(storage, acceptedKey, content);
+				if (followsOlder) {
+					AcceptedHeadStore.recordAcceptedBackwards(
+							storage, acceptedKey, content.journalHead, content.sha512 != null, false);
+					String name = content.policy.modpackName;
+					SessionNotices.postKey(
+							"automodpack.backwards.title", "automodpack.backwards.followed",
+							name.isBlank() ? "Modpack" : name, Long.toString(content.journalHead));
+				} else {
+					AcceptedHeadStore.recordNormal(storage, acceptedKey, content);
+				}
 			} catch (IOException | RuntimeException e) {
 				closePin(pinned);
 				discard(pipelined);

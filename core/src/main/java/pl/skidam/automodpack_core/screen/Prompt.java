@@ -27,6 +27,7 @@ public record Prompt(
 		List<Paragraph> fieldHint,
 		List<List<Action>> rows,
 		Field field,
+		Box box,
 		boolean holdsLogin,
 		int enabledAfterSeconds,
 		String closeAnswer,
@@ -51,6 +52,7 @@ public record Prompt(
 		if (enabledAfterSeconds < 0) throw new IllegalArgumentException("Prompt countdown is negative");
 		parentAnswers = Set.copyOf(Objects.requireNonNull(parentAnswers, "parent answers"));
 		Objects.requireNonNull(returnTarget, "return target");
+		if (field != null && box != null) throw new IllegalArgumentException("A prompt has a field or a box, not both");
 		Set<String> answerIds = rows.stream()
 				.flatMap(List::stream)
 				.filter(action -> action.effect() == Effect.ANSWER)
@@ -187,6 +189,14 @@ public record Prompt(
 		}
 	}
 
+	/** A checkbox over the buttons; while it is ticked, the primary action answers {@code tickedAnswer} instead of its own. */
+	public record Box(Text label, String tickedAnswer) {
+		public Box {
+			Objects.requireNonNull(label, "label");
+			Objects.requireNonNull(tickedAnswer, "ticked answer");
+		}
+	}
+
 	/** Every translated key this prompt renders, including keys embedded as arguments. */
 	public List<Text> texts() {
 		List<Text> texts = new ArrayList<>();
@@ -195,6 +205,7 @@ public record Prompt(
 		Stream.of(body, stack, fieldHint).flatMap(List::stream).forEach(paragraph -> collect(paragraph.line(), texts));
 		rows.stream().flatMap(List::stream).forEach(action -> collect(action.label(), texts));
 		if (copyText != null) collect(copyText, texts);
+		if (box != null) collect(box.label(), texts);
 		if (field != null) {
 			collect(field.label(), texts);
 			collect(field.placeholder(), texts);

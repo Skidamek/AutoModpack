@@ -38,11 +38,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
+import pl.skidam.automodpack_core.client.AcceptedHeadStore;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.BootstrapConfig;
 import pl.skidam.automodpack_core.client.BootstrapInstaller;
 import pl.skidam.automodpack_core.client.ManifestFetcher;
 import pl.skidam.automodpack_core.client.OriginTrustStore;
+import pl.skidam.automodpack_core.client.SessionNotices;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
@@ -273,6 +275,42 @@ class HeadSigningClientTest {
 		var persistent = fetch(storage(), info, null, false);
 		assertInstanceOf(PackUpdatingException.class, persistent.failure());
 		assertFalse(persistent.failure() instanceof CertificatePinMismatchException);
+	}
+
+	@Test
+	void aSignedRollbackAsksOnceAndIsFollowedAfterThePlayerChoseAlways() throws Exception {
+		peer = new TlsPeer();
+		ClientStorage storage = storage();
+		ConnectionJsons.ConnectionInfo info = pinned(peer, signer.fingerprint());
+		Secrets.Secret secret = secret(peer);
+		serveVersion(5);
+		sync(storage, info);
+
+		serveVersion(4);
+		var refused = fetch(storage, info, secret, false);
+		HeadMovedBackwardsException asked = Throwables.findCause(refused.failure(), HeadMovedBackwardsException.class);
+		assertNotNull(asked, () -> "an older signed version must ask first: " + refused.failure());
+		assertTrue(asked.followable());
+
+		AcceptedHeadStore.recordAcceptedBackwards(storage, asked.key(), 4, asked.newHasSha512(), true);
+		SessionNotices.take();
+		sync(storage, info);
+		assertEquals(List.of(), SessionNotices.take(), "the version the player just accepted is no news");
+
+		serveVersion(3);
+		sync(storage, info);
+		assertEquals(
+				List.of("Modpack", "3"), SessionNotices.take().get(0).args(), "a followed rollback tells the player");
+		sync(storage, info);
+		assertEquals(List.of(), SessionNotices.take(), "and tells them once");
+	}
+
+	private void serveVersion(long number) throws Exception {
+		Pack built = pack("rollback", "version " + number);
+		built.fields.journalHead = number;
+		Pack numbered = new Pack(
+				built.fields, ConfigTools.GSON.toJson(built.fields).getBytes(StandardCharsets.UTF_8), built.journal);
+		serve(peer, numbered, signed(signer, numbered, ""));
 	}
 
 	@Test

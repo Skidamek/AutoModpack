@@ -621,6 +621,8 @@
   "automodpack.management.trustConfirm": "ɯɹᴉɟuoɔ oʇ ʞɔᴉןƆ",
   "automodpack.management.untrustPack": "ʞɔɐdpoɯ ʇsnɹʇu∩",
   "automodpack.management.untrustPackTooltip": "˙ǝƃɹoℲǝsɹnƆ ɹo ɥʇuᴉɹpoW uo ʇou spoɯ ɥʇᴉʍ sǝʇɐpdn ƃuᴉʎןddɐ ǝɹoɟǝq uᴉɐƃɐ uoᴉʇɐɯɹᴉɟuoɔ ɹoɟ ʞs∀",
+  "automodpack.management.askOlder": "suoısɹǝʌ ɹǝpןo ʇnoqɐ ʞs∀",
+  "automodpack.management.askOlderTooltip": "˙uıɐƃɐ pǝʞsɐ ǝq oʇ ʞɔıןƆ ˙ƃuıʞsɐ ʇnoɥʇıʍ ןןɐʇsuı ʞɔɐd sıɥʇ ɟo suoısɹǝʌ ɹǝpןO",
   "automodpack.stateHistory.badgeFilesGone": "ǝuoƃ sǝןᴉℲ",
   "automodpack.stateHistory.noPack": "ʞɔɐdpoɯ oN",
   "automodpack.stateHistory.event.INSTALL": "pǝןןɐʇsuᴉ %s",
@@ -745,5 +747,7 @@
   "automodpack.backwards.explain": "˙sıɥʇ pǝʇɔǝdxǝ noʎ ɟı ʇdǝɔɔɐ ʎןuO ˙uoısɹǝʌ ɹǝpןo uɐ ƃuıʎɐןdǝɹ sı ǝuoǝɯos ɟı ɹo 'ǝɹoʇsǝɹ dnʞɔɐq ɹǝʌɹǝs ɐ ɹǝʇɟɐ uǝddɐɥ uɐɔ sıɥ┴",
   "automodpack.backwards.keepCurrent": "ʇuǝɹɹnɔ dǝǝʞ",
   "automodpack.backwards.accept": "ʞɔɐd ɹǝpןo ʇdǝɔɔ∀",
+  "automodpack.backwards.always": "suoısɹǝʌ ɹǝpןo s,ʞɔɐd sıɥʇ ʍoןןoɟ sʎɐʍן∀",
+  "automodpack.backwards.followed": "˙pǝʍoןןoɟ ʞɔɐd ɹnoʎ puɐ '%2$s# uoısɹǝʌ oʇ ʞɔɐq ʇuǝʍ ɹǝʌɹǝs ǝɥʇ :%1$s",
   "automodpack.liveSync.backwards": "˙ɯɹıɟuoɔ oʇ uıoɾǝᴚ ˙uoısɹǝʌ ɹǝpןo uɐ pǝɹǝɟɟo ɹǝʌɹǝs ǝɥʇ ǝsnɐɔǝq pǝddıʞs ǝʇɐpdn ʞɔɐdpoW"
 }

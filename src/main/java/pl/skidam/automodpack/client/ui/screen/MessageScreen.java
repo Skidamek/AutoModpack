@@ -24,6 +24,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
+import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.Countdown;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.net.UriOpener;
@@ -65,6 +66,7 @@ public class MessageScreen extends VersionedScreen {
 	private List<Component> headerComponents = List.of();
 	private int titleTop;
 	private EditBox field;
+	private boolean boxTicked;
 	private String fieldValue = "";
 	private Component fingerprintFeedback;
 	private ActionDefinition primary;
@@ -120,12 +122,19 @@ public class MessageScreen extends VersionedScreen {
 			stackHeight = stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM + ActionAreaLayout.BUTTON_HEIGHT
 					+ ActionAreaLayout.SEAM + hintHeight;
 		}
+		List<CheckboxWidget> boxes = prompt.box() == null ? List.of()
+				: List.of(
+						new CheckboxWidget(
+								this.font, 0, 0, checkboxWidth(), VersionedText.literal(resolve(prompt.box().label())),
+								boxTicked, ticked -> boxTicked = ticked));
+		if (!boxes.isEmpty()) stackHeight = checkboxStackHeight(boxes);
 		ActionRow[] actionRows = rows().toArray(ActionRow[]::new);
 		int bodyWidth = prompt.fullWidth() ? panelWidth(Math.max(1, this.width - 30)) : dialogWidth();
 		DialogLayout dialog = addDialogWithNotes(
 				card() ? cardHeaderHeight(!prompt.headers().isEmpty()) : (1 + headerComponents.size()) * LINE_HEIGHT,
 				bodyWidth, bodyLines, notesLines, stackHeight, actionRows);
 		this.titleTop = dialog.titleTop();
+		addCheckboxStack(boxes, dialog.stackTop());
 		addActionAreaAt(dialog.actionsTop(), actionRows);
 		if (countdown != null && countdown.running()) showCountdown();
 		if (prompt.field() != null) {
@@ -175,7 +184,7 @@ public class MessageScreen extends VersionedScreen {
 			case OPEN_URI -> () -> UriOpener.openUri(action.value());
 			case ANSWER -> () -> {
 				if (action == prompt.primary() && !acceptField()) return;
-				answer(action.answer());
+				answer(action == prompt.primary() && boxTicked ? prompt.box().tickedAnswer() : action.answer());
 			};
 		};
 		primary = action(styled(action.label(), Tone.NORMAL, action.bold()), press);

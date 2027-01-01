@@ -308,7 +308,7 @@ public final class JoinSession {
 								failure, "automodpack.error.connection", FailureCategory.SECURITY,
 								FailureDestination.MULTIPLAYER, retry))
 						.thenAccept(answer -> {
-							if (!Prompts.ALLOW.equals(answer)) {
+							if (!Prompts.accepts(answer)) {
 								attempt.prompts.multiplayer();
 								answered.complete(JoinOutcome.JOIN_CANCELLED);
 							}

@@ -40,7 +40,7 @@ public final class ScreenManager {
 			return false;
 		}
 
-		default void acceptBackwards(HeadMovedBackwardsException backwards, Runnable onAccepted) {}
+		default void acceptBackwards(HeadMovedBackwardsException backwards, boolean always, Runnable onAccepted) {}
 	}
 
 	private static volatile ScreenService instance = new ScreenService() {
@@ -141,10 +141,10 @@ public final class ScreenManager {
 			}
 			return;
 		}
-		if (Prompts.ALLOW.equals(answer)) {
+		if (Prompts.accepts(answer)) {
 			HeadMovedBackwardsException backwards = Throwables.findCause(cause, HeadMovedBackwardsException.class);
 			if (backwards != null && failureActions.canAcceptBackwards()) {
-				failureActions.acceptBackwards(backwards, retryAction);
+				failureActions.acceptBackwards(backwards, Prompts.ALLOW_ALWAYS.equals(answer), retryAction);
 			}
 		}
 	}

@@ -11,9 +11,10 @@ public final class HeadMovedBackwardsException extends IOException {
 	private final long newJournalHead;
 	private final boolean previousHadSha512;
 	private final boolean newHasSha512;
+	private final boolean followable;
 
 	public HeadMovedBackwardsException(String modpackId, String modpackName, String key, long previousJournalHead,
-			long newJournalHead, boolean previousHadSha512, boolean newHasSha512) {
+			long newJournalHead, boolean previousHadSha512, boolean newHasSha512, boolean followable) {
 		super(message(modpackName, previousJournalHead, newJournalHead, previousHadSha512 && !newHasSha512));
 		this.modpackId = modpackId == null ? "" : modpackId;
 		this.modpackName = modpackName == null ? "" : modpackName;
@@ -22,6 +23,7 @@ public final class HeadMovedBackwardsException extends IOException {
 		this.newJournalHead = newJournalHead;
 		this.previousHadSha512 = previousHadSha512;
 		this.newHasSha512 = newHasSha512;
+		this.followable = followable;
 	}
 
 	private static String message(String name, long previous, long next, boolean lostSha512) {
@@ -59,6 +61,11 @@ public final class HeadMovedBackwardsException extends IOException {
 
 	public boolean newHasSha512() {
 		return newHasSha512;
+	}
+
+	/** Whether the player may choose to always follow such a move: an older version that its signer vouched for. */
+	public boolean followable() {
+		return followable;
 	}
 
 	public boolean lostSha512() {

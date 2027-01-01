@@ -15,6 +15,7 @@ import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackUpdatingException;
 import pl.skidam.automodpack_core.protocol.SigningPinMismatchException;
 import pl.skidam.automodpack_core.screen.Prompt.Action;
+import pl.skidam.automodpack_core.screen.Prompt.Box;
 import pl.skidam.automodpack_core.screen.Prompt.Field;
 import pl.skidam.automodpack_core.screen.Prompt.Kind;
 import pl.skidam.automodpack_core.screen.Prompt.Line;
@@ -40,6 +41,8 @@ public final class Prompts {
 	public static final String BACK = "back";
 	public static final String RETRY = "retry";
 	public static final String ALLOW = "allow";
+	/** {@link #ALLOW} with the prompt's box ticked. */
+	public static final String ALLOW_ALWAYS = "allowAlways";
 	public static final String REFUSE = "refuse";
 	public static final String CONTINUE = "continue";
 	public static final String SYNC_NOW = "syncNow";
@@ -64,6 +67,11 @@ public final class Prompts {
 			"automodpack.error.proxySwallowedQueries", "automodpack.requires.body", "automodpack.collision.body");
 
 	private Prompts() {}
+
+	/** Whether {@code answer} allows what the prompt asked about, this once or always. */
+	public static boolean accepts(String answer) {
+		return ALLOW.equals(answer) || ALLOW_ALWAYS.equals(answer);
+	}
 
 	public static Prompt offer(String origin) {
 		Draft draft = new Draft(Kind.OFFER, Text.of("automodpack.offer.title"), CANCEL);
@@ -130,7 +138,7 @@ public final class Prompts {
 			long newHead,
 			boolean lostSha512,
 			FailureDestination destination) {
-		return packBackwards(modpackName, previousHead, newHead, lostSha512, true, destination);
+		return packBackwards(modpackName, previousHead, newHead, lostSha512, true, newHead < previousHead, destination);
 	}
 
 	public static Prompt packBackwards(
@@ -139,6 +147,7 @@ public final class Prompts {
 			long newHead,
 			boolean lostSha512,
 			boolean offerAccept,
+			boolean offerAlways,
 			FailureDestination destination) {
 		String name = modpackName == null || modpackName.isBlank() ? "Modpack" : modpackName;
 		Draft draft = new Draft(Kind.OFFER, Text.of("automodpack.backwards.title"), BACK);
@@ -153,6 +162,7 @@ public final class Prompts {
 		draft.body(block(Tone.MUTED, "automodpack.backwards.explain"));
 		draft.row(answer("automodpack.backwards.keepCurrent", BACK));
 		if (offerAccept) draft.add(answer("automodpack.backwards.accept", ALLOW));
+		if (offerAccept && offerAlways) draft.box = new Box(Text.of("automodpack.backwards.always"), ALLOW_ALWAYS);
 		draft.returnTarget = returnTarget(destination);
 		return draft.build();
 	}
@@ -209,7 +219,7 @@ public final class Prompts {
 			boolean offerAccept = ScreenManager.canAcceptBackwards() && request.retryAction() != null;
 			return packBackwards(
 					backwards.modpackName(), backwards.previousJournalHead(), backwards.newJournalHead(),
-					backwards.lostSha512(), offerAccept, request.returnDestination());
+					backwards.lostSha512(), offerAccept, backwards.followable(), request.returnDestination());
 		}
 		CertificatePinMismatchException mismatch = Throwables.findCause(cause, CertificatePinMismatchException.class);
 		if (mismatch != null) {
@@ -536,6 +546,7 @@ public final class Prompts {
 		private List<Paragraph> stack = List.of();
 		private List<Paragraph> fieldHint = List.of();
 		private Field field;
+		private Box box;
 		private boolean holdsLogin;
 		private int enabledAfterSeconds;
 		private Line copyText;
@@ -588,7 +599,7 @@ public final class Prompts {
 
 		private Prompt build() {
 			return new Prompt(
-					kind, title, titleTone, headers, body, stack, fieldHint, rows, field, holdsLogin,
+					kind, title, titleTone, headers, body, stack, fieldHint, rows, field, box, holdsLogin,
 					enabledAfterSeconds, closeAnswer, copyText, fullWidth, parentAnswers, returnTarget);
 		}
 	}

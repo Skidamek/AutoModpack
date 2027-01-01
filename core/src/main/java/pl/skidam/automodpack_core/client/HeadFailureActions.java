@@ -50,11 +50,12 @@ public final class HeadFailureActions {
 			}
 
 			@Override
-			public void acceptBackwards(HeadMovedBackwardsException backwards, Runnable onAccepted) {
+			public void acceptBackwards(HeadMovedBackwardsException backwards, boolean always, Runnable onAccepted) {
 				PackSession.executor().execute(() -> {
 					try {
 						AcceptedHeadStore.recordAcceptedBackwards(
-								storage.get(), backwards.key(), backwards.newJournalHead(), backwards.newHasSha512());
+								storage.get(), backwards.key(), backwards.newJournalHead(), backwards.newHasSha512(),
+								always && backwards.followable());
 					} catch (IOException ex) {
 						LOGGER.warn("Could not record accepted backwards head", ex);
 						return;

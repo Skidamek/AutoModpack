@@ -134,14 +134,20 @@ final class AutoTestScreens {
 								"mods/example-mod-1.0.0.jar", List.of("instance-alpha", "instance-beta"),
 								FailureDestination.CURRENT_SCREEN)));
 		f.put(
-				"prompt.backwards.lowerHead", () -> ScreenManager.show(
-						Prompts.packBackwards("All The Chaos", 12, 4, false, true, FailureDestination.CURRENT_SCREEN)));
+				"prompt.backwards.lowerHead",
+				() -> ScreenManager.show(
+						Prompts.packBackwards(
+								"All The Chaos", 12, 4, false, true, true, FailureDestination.CURRENT_SCREEN)));
 		f.put(
-				"prompt.backwards.lostSha512", () -> ScreenManager.show(
-						Prompts.packBackwards("All The Chaos", 12, 12, true, true, FailureDestination.CURRENT_SCREEN)));
+				"prompt.backwards.lostSha512",
+				() -> ScreenManager.show(
+						Prompts.packBackwards(
+								"All The Chaos", 12, 12, true, true, false, FailureDestination.CURRENT_SCREEN)));
 		f.put(
-				"prompt.backwards.both", () -> ScreenManager.show(
-						Prompts.packBackwards("All The Chaos", 12, 4, true, true, FailureDestination.CURRENT_SCREEN)));
+				"prompt.backwards.both",
+				() -> ScreenManager.show(
+						Prompts.packBackwards(
+								"All The Chaos", 12, 4, true, true, true, FailureDestination.CURRENT_SCREEN)));
 		f.put(
 				"prompt.originChange", () -> ScreenManager.show(
 						Prompts.originChange("All The Chaos", "play.example.com:25565", "backup.example.org:25565")));

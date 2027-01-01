@@ -621,6 +621,8 @@
   "automodpack.management.trustConfirm": "Kattints újra",
   "automodpack.management.untrustPack": "Bizalom visszavonása",
   "automodpack.management.untrustPackTooltip": "Kérjen újra megerősítést a Modrinthon vagy CurseForge-on nem szereplő modokat tartalmazó frissítések előtt.",
+  "automodpack.management.askOlder": "Kérdezzen régebbinél",
+  "automodpack.management.askOlderTooltip": "A pack régebbi verziói kérdés nélkül települnek. Kattints, hogy újra megkérdezzen.",
   "automodpack.stateHistory.badgeFilesGone": "Fájlok hiányoznak",
   "automodpack.stateHistory.noPack": "Nincs modpack",
   "automodpack.stateHistory.event.INSTALL": "%s telepítve",
@@ -745,5 +747,7 @@
   "automodpack.backwards.explain": "Ez szervermentés visszaállítása után történhet, vagy ha valaki egy régebbi verziót játszik vissza. Csak akkor fogadd el, ha erre számítottál.",
   "automodpack.backwards.keepCurrent": "Jelenlegi megtartása",
   "automodpack.backwards.accept": "Régebbi pack elfogadása",
+  "automodpack.backwards.always": "Mindig kövesse a pack régebbi verzióit",
+  "automodpack.backwards.followed": "%s: a szerver visszaállt a(z) #%s verzióra, és a packod követte.",
   "automodpack.liveSync.backwards": "Frissítés kihagyva, mert a szerver régebbi verziót kínált. Csatlakozz újra a megerősítéshez."
 }

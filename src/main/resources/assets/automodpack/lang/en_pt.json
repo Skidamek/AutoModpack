@@ -621,6 +621,8 @@
   "automodpack.management.trustConfirm": "Click to swear it",
   "automodpack.management.untrustPack": "Distrust modpack",
   "automodpack.management.untrustPackTooltip": "Ask fer yer nod again afore hoistin' updates with cargo not on Modrinth or CurseForge.",
+  "automodpack.management.askOlder": "Ask about older versions",
+  "automodpack.management.askOlderTooltip": "Older versions of this pack install without askin'. Click to be asked again.",
   "automodpack.stateHistory.badgeFilesGone": "Files gone",
   "automodpack.stateHistory.noPack": "No modpack",
   "automodpack.stateHistory.event.INSTALL": "%s installed",
@@ -745,5 +747,7 @@
   "automodpack.backwards.explain": "This can happen after a server backup restore, or if a scallywag replays an older version. Only accept if ye expected it.",
   "automodpack.backwards.keepCurrent": "Keep current",
   "automodpack.backwards.accept": "Accept older pack",
+  "automodpack.backwards.always": "Always follow this pack's older versions",
+  "automodpack.backwards.followed": "%s: the server sailed back to version #%s, and yer pack followed.",
   "automodpack.liveSync.backwards": "Modpack update skipped 'cause the server offered an older version. Rejoin to confirm."
 }

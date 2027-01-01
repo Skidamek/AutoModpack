@@ -85,9 +85,9 @@ class PromptCatalogTest {
 				IllegalArgumentException.class,
 				() -> new Prompt(
 						valid.kind(), valid.title(), valid.titleTone(), valid.headers(), valid.body(), valid.stack(),
-						valid.fieldHint(), valid.rows(), valid.field(), valid.holdsLogin(), valid.enabledAfterSeconds(),
-						"notAnAnswer", valid.copyText(), valid.fullWidth(), valid.parentAnswers(),
-						valid.returnTarget()));
+						valid.fieldHint(), valid.rows(), valid.field(), valid.box(), valid.holdsLogin(),
+						valid.enabledAfterSeconds(), "notAnAnswer", valid.copyText(), valid.fullWidth(),
+						valid.parentAnswers(), valid.returnTarget()));
 	}
 
 	/** A failure cause the player can act on picks its own screen, or its own words on the error screen. */
@@ -173,7 +173,8 @@ class PromptCatalogTest {
 				new PackUpdatingException("origin.example:25565"), HttpStatusException.secretWithheld(),
 				HttpStatusException.of(401, false, -1),
 				new HeadRequirementsException(List.of("future-feature"), "9.0.0", "Example Pack"),
-				new HeadMovedBackwardsException("abc1234", "Example Pack", "origin:x|abc1234", 5, 3, true, true));
+				new HeadMovedBackwardsException(
+						"abc1234", "Example Pack", "origin:x|abc1234", 5, 3, true, true, false));
 	}
 
 	/** Every standard prompt with sample arguments, including every restart branch and title variant. */
