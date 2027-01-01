@@ -85,13 +85,46 @@ final class LanePool {
 		return future;
 	}
 
+	/** Hands the waiter to a lane, and queues it again when that lane ended without answering it: every caller's request outlives the lane. */
+	private <T> void dispatch(SlotWaiter<T> waiter, Connection connection) {
+		CompletableFuture<T> result;
+		try {
+			result = waiter.operation().apply(connection);
+		} catch (Throwable e) {
+			result = CompletableFuture.failedFuture(e);
+		}
+		result.whenComplete((value, error) -> {
+			if (error == null) {
+				waiter.future().complete(value);
+			} else if (Throwables.unwrap(error) instanceof UnansweredException) {
+				requeue(waiter);
+			} else {
+				waiter.future().completeExceptionally(error);
+			}
+		});
+	}
+
+	private void requeue(SlotWaiter<?> waiter) {
+		IOException dead = null;
+		synchronized (lock) {
+			if (closed || waiter.epoch() != transferEpoch) {
+				dead = deadClientError();
+			} else {
+				slotWaiters.add(waiter);
+				pump();
+			}
+		}
+		if (dead != null) waiter.future().completeExceptionally(dead);
+		closeReapedLanes();
+	}
+
 	private void pump() {
 		reapLanes();
 		while (!slotWaiters.isEmpty()) {
 			SlotWaiter<?> waiter = slotWaiters.peek();
 			Connection connection = pick(waiter.lane(), waiter.debit());
 			if (connection == null) break;
-			slotWaiters.remove().dispatch(connection);
+			dispatch(slotWaiters.remove(), connection);
 		}
 		while (!closed && !slotWaiters.isEmpty() && lanes.size() + openingConnections < LANES) {
 			if (trustRejection != null) {
@@ -120,7 +153,7 @@ final class LanePool {
 						failedLaneOpens = 0;
 						cooldownArmed = false;
 						addLane(connection);
-						waiter.dispatch(connection);
+						dispatch(waiter, connection);
 					}
 					pump();
 				}
@@ -289,18 +322,5 @@ final class LanePool {
 			long debit,
 			Function<Connection, CompletableFuture<T>> operation,
 			CompletableFuture<T> future,
-			int epoch) {
-		void dispatch(Connection connection) {
-			CompletableFuture<T> result;
-			try {
-				result = operation.apply(connection);
-			} catch (Throwable e) {
-				result = CompletableFuture.failedFuture(e);
-			}
-			result.whenComplete((value, error) -> {
-				if (error != null) future.completeExceptionally(error);
-				else future.complete(value);
-			});
-		}
-	}
+			int epoch) {}
 }

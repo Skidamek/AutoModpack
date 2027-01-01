@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -38,14 +39,20 @@ import pl.skidam.automodpack_core.net.EndpointPaths;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** One pooled HTTP/1.1 lane: a bounded unsettled-byte window, one writer, one in-order reader, and any failure fails all. */
+/**
+ * One pooled HTTP/1.1 lane: a bounded unsettled-byte window, one writer and one in-order reader. A lane ends once, and
+ * its end is the fault of at most the one request being answered: whatever is pipelined behind an answer is handed back
+ * {@link UnansweredException unanswered}. Only a lane that never answered, ran into our own timeout or was closed by us
+ * fails everything on it, so each hand-back follows a real answer and a dead host still runs out of attempts.
+ */
 class Connection implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(Connection.class);
 
 	private static final byte[] CRLF = {'\r', '\n'};
 	// RFC 9110 §10.1.4: every request offers TE, because a transfer coding is undone by the next hop and so compresses
-	// ranges too. TE is a connection option the sender must name in Connection.
-	private static final String TE_OFFER = "TE: " + WireCodec.offeredEncodings() + "\r\nConnection: TE\r\n";
+	// ranges too. TE is a connection option the sender must name in Connection. keep-alive is HTTP/1.1's default, but
+	// GitHub's front reads a Connection header without it as close.
+	private static final String TE_OFFER = "TE: " + WireCodec.offeredEncodings() + "\r\nConnection: keep-alive, TE\r\n";
 	// A whole body may also be coded in content, which is all a static host or a front that drops TE can do.
 	private static final String WHOLE_OFFER = TE_OFFER + "Accept-Encoding: " + WireCodec.acceptEncoding(false) + "\r\n";
 	private static final String RANGE_OFFER = TE_OFFER + "Accept-Encoding: " + WireCodec.acceptEncoding(true) + "\r\n";
@@ -99,8 +106,12 @@ class Connection implements AutoCloseable {
 	private boolean readerRunning;
 	private boolean writerRunning;
 	private volatile boolean unhealthy;
-	// A close-framed body is being read: no new request may join this lane, but it is not dead until the body ends, so the pool must not reap it mid-read.
+	// The last answer of this lane is being read: no new request may join, but the lane is not dead until the body ends, so the pool must not reap it mid-read.
 	private volatile boolean retiring;
+	/** Settled answers; only the reader touches it. */
+	private int answers;
+	/** The answer being read is this lane's last; only the reader touches it. */
+	private boolean lastAnswer;
 	private final String traceId = Integer.toHexString(System.identityHashCode(this));
 
 	String traceId() {
@@ -161,14 +172,18 @@ class Connection implements AutoCloseable {
 		return laneTrust.get();
 	}
 
+	/** False once the pool may reap this lane: a closed socket still has a reader that owes its requests their verdict. */
 	boolean isActive() {
-		return !unhealthy && !socket.isClosed() && (transport == null || !transport.isClosed());
+		if (unhealthy) return false;
+		synchronized (gate) {
+			return readerRunning || !socket.isClosed() && (transport == null || !transport.isClosed());
+		}
 	}
 
 	boolean hasRoom(long debit) {
 		synchronized (gate) {
 			return !unhealthy && !retiring && unsettledBytes + debit <= PIPELINE_WINDOW_BYTES
-					&& pending.size() < PIPELINE_MAX_REQUESTS;
+					&& pending.size() < (host.answersOncePerLane() ? 1 : PIPELINE_MAX_REQUESTS);
 		}
 	}
 
@@ -249,14 +264,17 @@ class Connection implements AutoCloseable {
 	private <T> CompletableFuture<T> submit(Pending<T> request) {
 		boolean startWriter = false;
 		boolean startReader = false;
-		String rejection = null;
+		IOException rejection = null;
 		synchronized (gate) {
 			if (unhealthy || retiring) {
-				rejection = "Server connection is closed";
+				// The lane ended between the pool's choice and this submit.
+				rejection = new UnansweredException("The lane ended before the request was sent", null);
 			} else if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES) {
-				rejection = "Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget";
+				rejection = new IOException(
+						"Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget");
 			} else if (pending.size() >= PIPELINE_MAX_REQUESTS) {
-				rejection = "Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound";
+				rejection = new IOException(
+						"Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound");
 			} else {
 				pending.addLast(request);
 				writeQueue.addLast(request);
@@ -268,7 +286,7 @@ class Connection implements AutoCloseable {
 			}
 		}
 		if (rejection != null) {
-			request.future.completeExceptionally(new IOException(rejection));
+			request.future.completeExceptionally(rejection);
 			return request.future;
 		}
 		// Both loops start outside the gate: a rejected execute fails every pending request, and completing a future
@@ -326,6 +344,14 @@ class Connection implements AutoCloseable {
 			}
 			try {
 				writeRequest(request, flushAfter);
+			} catch (IOException ended) {
+				// The peer stopped reading. The reader, which knows what was answered, finds the same end and judges it.
+				retiring = true;
+				synchronized (gate) {
+					writerRunning = false;
+				}
+				closeQuietly(socket);
+				return;
 			} catch (Throwable failure) {
 				synchronized (gate) {
 					writerRunning = false;
@@ -374,7 +400,7 @@ class Connection implements AutoCloseable {
 						"The modpack wire lane died: conn={} pending={} request={} failure={}", traceId, waiting,
 						request.originPath, failure.toString());
 				// Dead before any failure is announced, so an inline re-issue lands on a fresh lane.
-				failRequestAndPending(request, failure);
+				laneEnded(request, failure);
 				return;
 			}
 			if (settled) {
@@ -383,6 +409,9 @@ class Connection implements AutoCloseable {
 					if (completed == null) return;
 					unsettledBytes -= completed.debit;
 				}
+				host.laneAnswered(++answers);
+				// Only now, so the pool never reaps the lane under an answer it has not handed over yet.
+				if (lastAnswer) unhealthy = true;
 				// The debit releases before the pool callback, so the waiter it admits sees the freed room in this same stack.
 				try {
 					onSlotFreed.run();
@@ -397,11 +426,15 @@ class Connection implements AutoCloseable {
 
 	private boolean respond(Pending<?> request) throws IOException {
 		ResponseHead head = parseResponseHead();
+		request.responding = true;
+		if (head.connectionClose()) {
+			if (answers == 0 && head.status() < 400) host.laneAnsweredOnce();
+			releaseUnanswered(request);
+		}
 		if (isRedirect(head)) {
 			discardBody(head);
-			if (unhealthy || head.connectionClose()) {
+			if (head.connectionClose()) {
 				// The re-issued GET would land on a socket the response just spent.
-				unhealthy = true;
 				throw new IOException("Redirect ended the connection for " + request.originPath);
 			}
 			if (request.redirects >= MAX_REDIRECTS) {
@@ -412,7 +445,6 @@ class Connection implements AutoCloseable {
 			return false;
 		}
 		request.deliver(head);
-		if (head.connectionClose() && (head.status() == 204 || head.status() == 304)) unhealthy = true;
 		return true;
 	}
 
@@ -437,12 +469,32 @@ class Connection implements AutoCloseable {
 		failLane(null, cause, cause);
 	}
 
+	/** The head being read is the lane's last (RFC 9112 §9.6), so what waits behind it goes back to the pool before the body is read. */
+	private void releaseUnanswered(Pending<?> last) {
+		List<Pending<?>> unanswered;
+		synchronized (gate) {
+			retiring = true;
+			lastAnswer = true;
+			unanswered = new ArrayList<>(pending);
+			unanswered.remove(last);
+			pending.removeAll(unanswered);
+			writeQueue.clear();
+			unsettledBytes = last.debit;
+		}
+		IOException verdict = new UnansweredException("The host ended the lane after an earlier answer", null);
+		for (Pending<?> request : unanswered) request.future.completeExceptionally(verdict);
+	}
+
 	/**
-	 * A failed head keeps its own verdict, while its pipelined siblings only learn that the lane is lost: a stale-range
-	 * or unusable-range verdict must never delete their unrelated partials.
+	 * The reader's verdict on a lane that broke at {@code head}. A request whose response began keeps its own failure,
+	 * and the siblings never inherit it: a stale-range or unusable-range verdict must not delete their unrelated partials.
 	 */
-	private void failRequestAndPending(Pending<?> failed, Throwable cause) {
-		failLane(failed, cause, new IOException("Lane lost while sibling request failed", cause));
+	private void laneEnded(Pending<?> head, Throwable cause) {
+		boolean handBack = answers > 0 && cause instanceof IOException && !(cause instanceof SocketTimeoutException);
+		if (handBack && answers == 1 && !head.responding) host.laneAnsweredOnce();
+		IOException siblings = handBack ? new UnansweredException("The lane ended after an earlier answer", cause)
+				: new IOException("Lane lost while sibling request failed", cause);
+		failLane(head, handBack && !head.responding ? siblings : cause, siblings);
 	}
 
 	private void failLane(Pending<?> culprit, Throwable verdict, Throwable siblingVerdict) {
@@ -477,6 +529,8 @@ class Connection implements AutoCloseable {
 		private final Deliver<T> deliver;
 		String path;
 		int redirects;
+		/** The reader has this request's response head. */
+		boolean responding;
 		// Set by the writer: this head went out without the session's secret because the lane was UNBOUND.
 		volatile boolean secretWithheld;
 
@@ -655,11 +709,14 @@ class Connection implements AutoCloseable {
 		Framing framing = framing(head.listValue("transfer-encoding"), http10);
 		// RFC 9112 §6.3: a Transfer-Encoding overrides any Content-Length.
 		String lengths = framing.chunked() ? null : head.listValue("content-length");
+		// §6.3: a body framed by neither ends with the connection, which makes it the last answer like an announced close.
+		boolean bodiless = head.status() == 204 || head.status() == 304;
+		boolean closeDelimited = !framing.chunked() && lengths == null && !bodiless;
 		return new ResponseHead(
 				head.status(), lengths == null ? null : parseContentLength(lengths), head.headerValue("content-range"),
 				head.listValue("content-encoding"), head.headerValue("location"), head.headerValue("etag"),
-				retryAfterMillis, http10 || hasConnectionToken(connection, "close"), framing.chunked(),
-				framing.coding());
+				retryAfterMillis, http10 || closeDelimited || hasConnectionToken(connection, "close"),
+				framing.chunked(), framing.coding());
 	}
 
 	/** True only when the exact comma-separated token is present; a substring match would read a proxy's own "close"-containing tokens as a close. */
@@ -738,24 +795,16 @@ class Connection implements AutoCloseable {
 			long limitBytes,
 			long failPastBytes,
 			String failPastWhat) throws IOException {
-		if (head.status() == 204 || head.status() == 304) {
-			if (head.connectionClose()) unhealthy = true;
-			return false;
-		}
+		if (head.status() == 204 || head.status() == 304) return false;
 		InputStream framed;
-		boolean closeFramed = false;
 		if (head.chunked()) {
 			framed = new ChunkedBody();
 		} else if (head.contentLength() != null) {
 			framed = new BoundedBody(head.contentLength());
 		} else {
-			if (head.status() != 200) {
-				// A close-delimited non-200 has no framing to trust: nothing behind it can be read.
-				unhealthy = true;
-				return false;
-			}
+			// A close-delimited non-200 has no framing to trust: nothing of it is read.
+			if (head.status() != 200) return false;
 			framed = in;
-			closeFramed = true;
 		}
 		WireCodec codec = WireCodec.responseCoding(head.contentEncoding());
 		if (head.transferCoding() != null) {
@@ -776,9 +825,7 @@ class Connection implements AutoCloseable {
 			} else if (failPastBytes >= 0) {
 				source = new LimitedBody(source, failPastBytes, true, failPastWhat);
 			}
-			if (closeFramed) retiring = true;
 			transfer(source, destination, writeOffset, chunkCallback, hash, head.contentLength(), tap, truncate);
-			if (closeFramed) unhealthy = true;
 			if (framed instanceof ChunkedBody chunked) chunked.drainToFrameEnd();
 			if (framed instanceof BoundedBody bounded && bounded.remaining() > 0) {
 				if (limited != null && limited.exceeded()) {
@@ -788,7 +835,6 @@ class Connection implements AutoCloseable {
 					throw new IOException("Response body ended before the promised Content-Length");
 				}
 			}
-			if (head.connectionClose()) unhealthy = true;
 			return limited != null && limited.exceeded();
 		} finally {
 			// Closing the decoded stream returns pooled zstd decoders and frees gzip inflaters; the framed stream's close is a no-op.
@@ -871,7 +917,6 @@ class Connection implements AutoCloseable {
 			if (remaining <= 0) {
 				exceeded = source.read() >= 0;
 				if (exceeded && failFast) {
-					unhealthy = true;
 					throw new IOException("Body ran past the " + limit + " byte " + failPastWhat);
 				}
 				return -1;

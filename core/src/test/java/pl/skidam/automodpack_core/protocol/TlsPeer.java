@@ -99,7 +99,8 @@ final class TlsPeer implements AutoCloseable {
 			String ifNoneMatch,
 			String range,
 			String acceptEncoding,
-			String te) {
+			String te,
+			String connection) {
 		boolean object() {
 			return path.startsWith("/objects/");
 		}
@@ -130,6 +131,12 @@ final class TlsPeer implements AutoCloseable {
 
 		Response asChunked() {
 			return new Response(status, body, true, closeFramed, delayMillis, headers);
+		}
+
+		Response closing() {
+			String[] closing = Arrays.copyOf(headers, headers.length + 1);
+			closing[headers.length] = "Connection: close";
+			return new Response(status, body, chunked, closeFramed, delayMillis, closing);
 		}
 
 		Response delayed(long millis) {
@@ -196,6 +203,12 @@ final class TlsPeer implements AutoCloseable {
 	volatile boolean foreignEtags;
 	volatile boolean answerEmpty;
 	volatile String extraTransferEncoding;
+	/** How many answers a connection gives before this host ends it cleanly, whatever is still pipelined behind them. */
+	volatile int answersPerConnection = Integer.MAX_VALUE;
+	/** Whether the last of them says {@code Connection: close}; a host may also just end the connection. */
+	volatile boolean announcesClose;
+	/** The GitHub Pages front: a request whose Connection header does not name keep-alive gets its answer and a close. */
+	volatile boolean closesWithoutKeepAlive;
 
 	TlsPeer() throws Exception {
 		this(null, DEFAULT_KEY_PAIR, null);
@@ -409,6 +422,7 @@ final class TlsPeer implements AutoCloseable {
 			BufferedOutputStream out = new BufferedOutputStream(socket.getOutputStream());
 			// The latch this connection already held for: an answer given before expectPipeline (a trust prompt's /head.sig) must not spend the next hold.
 			AtomicReference<CountDownLatch> held = new AtomicReference<>();
+			AtomicInteger answers = new AtomicInteger();
 			while (!closed && !socket.isClosed()) {
 				Request request;
 				try {
@@ -430,13 +444,25 @@ final class TlsPeer implements AutoCloseable {
 				// requeue hangs waiting for EOF.
 				boolean closeFramed = handler == null && (request.object() ? closeFramedObjects : closeFramedDocuments);
 				if (closeFramed) {
-					answer(socket, out, request, pipeline, held);
+					answer(socket, out, request, pipeline, held, false);
 					// A pipelined follow-up may already be in the receive buffer. Closing with unread inbound
 					// bytes is a Windows RST, which aborts the close-framed body the client is still reading.
 					drainPipelinedRequests(socket, in);
 					return;
 				}
-				responder.execute(() -> answer(socket, out, request, pipeline, held));
+				// After its last answer this host only reads on, so its close is a FIN and never a reset that eats the answer.
+				responder.execute(() -> {
+					int answer = answers.incrementAndGet();
+					boolean refusesReuse = closesWithoutKeepAlive && request.connection != null
+							&& !request.connection.toLowerCase(Locale.ROOT).contains("keep-alive");
+					int last = refusesReuse ? 1 : answersPerConnection;
+					if (answer <= last) {
+						answer(
+								socket, out, request, pipeline, held,
+								answer == last && (announcesClose || refusesReuse));
+					}
+					if (answer >= last) endAnswers(socket);
+				});
 			}
 		} catch (Exception ignored) {
 			// The client hung up, which ends this connection.
@@ -483,7 +509,8 @@ final class TlsPeer implements AutoCloseable {
 			BufferedOutputStream out,
 			Request request,
 			CountDownLatch pipeline,
-			AtomicReference<CountDownLatch> held) {
+			AtomicReference<CountDownLatch> held,
+			boolean closing) {
 		try {
 			if (pipeline != null && held.getAndSet(pipeline) != pipeline) {
 				pipeline.await(10, TimeUnit.SECONDS);
@@ -505,9 +532,17 @@ final class TlsPeer implements AutoCloseable {
 			}
 			Response response = handler == null ? contract(request) : handler.handle(request);
 			if (response == null) response = Response.status("404 Not Found");
-			write(out, response);
+			write(out, closing ? response.closing() : response);
 		} catch (Exception ignored) {
 			// The client hung up, which ends this exchange.
+		}
+	}
+
+	private static void endAnswers(SSLSocket socket) {
+		try {
+			if (!socket.isOutputShutdown()) socket.shutdownOutput();
+		} catch (IOException ignored) {
+			// The client hung up first.
 		}
 	}
 
@@ -731,6 +766,7 @@ final class TlsPeer implements AutoCloseable {
 		String range = null;
 		String acceptEncoding = null;
 		String te = null;
+		String connection = null;
 		for (int i = 1; i < lines.length - 1; i++) {
 			int colon = lines[i].indexOf(':');
 			if (colon <= 0) continue;
@@ -746,9 +782,11 @@ final class TlsPeer implements AutoCloseable {
 				acceptEncoding = value;
 			} else if (name.equals("te")) {
 				te = value;
+			} else if (name.equals("connection")) {
+				connection = value;
 			}
 		}
-		return new Request(requestLine[1], authorization, ifNoneMatch, range, acceptEncoding, te);
+		return new Request(requestLine[1], authorization, ifNoneMatch, range, acceptEncoding, te, connection);
 	}
 
 	static String readHead(InputStream in) throws IOException {

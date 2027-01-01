@@ -15,6 +15,7 @@ final class HostTraits {
 	private final String host;
 	private final AtomicBoolean codesOnlyWhole = new AtomicBoolean();
 	private final AtomicBoolean rangesUnusable = new AtomicBoolean();
+	private final AtomicBoolean answersOncePerLane = new AtomicBoolean();
 
 	HostTraits(String host) {
 		this.host = host;
@@ -36,6 +37,22 @@ final class HostTraits {
 		if (rangesUnusable.compareAndSet(false, true)) {
 			LOGGER.info("Host {} does not serve usable ranges; every object downloads whole", host);
 		}
+	}
+
+	/** A lane ended after its first answer, so requests pipelined behind one are only sent to be sent again. */
+	void laneAnsweredOnce() {
+		if (answersOncePerLane.compareAndSet(false, true)) {
+			LOGGER.info("Host {} ends a connection after one answer; asking for one thing per connection", host);
+		}
+	}
+
+	/** A lane that answers twice disproves {@link #laneAnsweredOnce}, which one broken connection can suggest too. */
+	void laneAnswered(int answers) {
+		if (answers == 2) answersOncePerLane.set(false);
+	}
+
+	boolean answersOncePerLane() {
+		return answersOncePerLane.get();
 	}
 
 	boolean rangesUnusable() {
