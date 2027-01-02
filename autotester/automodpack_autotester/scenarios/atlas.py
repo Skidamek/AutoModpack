@@ -145,11 +145,12 @@ def _unverified_jar(path: Path, marker: str) -> None:
         zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Atlas: {marker}\n")
 
 
-def _named_mod(path: Path, mod_id: str, name: str) -> None:
+def _named_mod(path: Path, mod_id: str, name: str, version: str = "1") -> None:
     """An empty mod every loader can name."""
-    toml = f'modLoader = "lowcodefml"\nloaderVersion = "[1,)"\nlicense = "MIT"\n[[mods]]\nmodId = "{mod_id}"\nversion = "1"\ndisplayName = "{name}"\n'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    toml = f'modLoader = "lowcodefml"\nloaderVersion = "[1,)"\nlicense = "MIT"\n[[mods]]\nmodId = "{mod_id}"\nversion = "{version}"\ndisplayName = "{name}"\n'
     with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": mod_id, "version": "1", "name": name}))
+        zf.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": mod_id, "version": version, "name": name}))
         zf.writestr("META-INF/mods.toml", toml)
         zf.writestr("META-INF/neoforge.mods.toml", toml)
 
@@ -1274,3 +1275,58 @@ def atlas_share_installed(case: TestCase) -> None:
 
 def _has_pack_file(game_dir: Path, content: str) -> bool:
     return any(p.is_file() and p.stat().st_size < 4096 and content in p.read_text(errors="ignore") for p in (game_dir / "config").rglob("*"))
+
+
+@scenario("atlas-local-conflict", description="Atlas: preload local-conflict toast and update preview naming conflicting local mods", groups=("atlas",))
+def atlas_local_conflict(case: TestCase) -> None:
+    client = None
+    try:
+        with case.step("install a pack with a pack mod"):
+            overrides = _overrides()
+            overrides["categories"] = {}
+            overrides["groups"] = {"main": overrides["groups"]["main"]}
+            case.configure_server(connection_mode="HOLEPUNCH", overrides=overrides)
+            _stage_group_file(case.server.server_dir, "main", "main-content\n")
+            _named_mod(case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "pack-conflict-2.0.jar", "conflict_demo", "Conflict Demo", "2.0.0")
+            client, bridge, fp = _boot_with_server(case)
+            _install(case, bridge, fp)
+            client.stop(force=False)
+
+        with case.step("add a colliding local mod and boot offline to capture the preload toast"):
+            _named_mod(client.game_dir / "mods" / "local-conflict-1.0.jar", "conflict_demo", "Conflict Demo", "1.0.0")
+            client_toml = client.game_dir / "automodpack" / "client.toml"
+            text = client_toml.read_text(encoding="utf-8") if client_toml.exists() else ""
+            if "update-selected-modpack-on-launch" in text:
+                text = "\n".join(
+                    "update-selected-modpack-on-launch = false" if line.strip().startswith("update-selected-modpack-on-launch") else line
+                    for line in text.splitlines()
+                ) + "\n"
+            else:
+                text = text + ("\n" if text and not text.endswith("\n") else "") + "update-selected-modpack-on-launch = false\n"
+            client_toml.write_text(text, encoding="utf-8")
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            bridge.wait_until(lambda g: any("Local mod shadowed pack mod" in t["title"] for t in g["toasts"]), timeout=15.0, desc="local conflict toast shown")
+            time.sleep(1.0)
+            atlas.resize(bridge, *atlas.DEFAULT_SIZE)
+            bridge.screenshot("title-local-conflict-toast__640x360")
+
+        with case.step("publish v2 and open the update preview naming the conflicting local mod"):
+            _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
+            rcon_generate(case)
+            _open_settings(bridge)
+            bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
+            _after_fingerprint(bridge, fp, ("UpdatePreviewScreen",))
+            # Clicking Update downloads v2 and runs post-acquisition mod inspection, which discovers the local-mod conflict
+            # and re-opens UpdatePreviewScreen naming the conflicting local jar.
+            bridge.click(Selector(role="button", key="automodpack.update.apply", enabled=True), timeout=15.0)
+            bridge.wait_until(
+                lambda g: g.get("screenName") == "UpdatePreviewScreen" and "local-conflict-1.0.jar" in json.dumps(g),
+                timeout=60.0,
+                desc="post-acquisition preview names the conflicting local mod",
+            )
+            _shoot(bridge, "update-preview-local-conflict")
+    finally:
+        if client is not None:
+            atlas.collect(client.game_dir, case.target.id)
+            client.stop(force=True)
