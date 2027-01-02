@@ -1073,6 +1073,81 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		}
 	}
 
+	@Test
+	void aFailingPlatformDomainRoutesLaterFilesDirectlyToHost() throws Exception {
+		AtomicInteger platformHits = new AtomicInteger();
+		HttpServer broken = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		broken.createContext("/fail/", exchange -> {
+			platformHits.incrementAndGet();
+			exchange.sendResponseHeaders(500, -1);
+			exchange.close();
+		});
+		broken.start();
+		DataRootResolver.Layout layout = layout();
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
+		try {
+			int total = 24;
+			byte[][] payloads = new byte[total][];
+			String[] hashes = new String[total];
+			long totalBytes = 0;
+			for (int i = 0; i < total; i++) {
+				payloads[i] = ("payload-" + i + "-" + "x".repeat(64)).getBytes(StandardCharsets.UTF_8);
+				hashes[i] = HashUtils.sha1(payloads[i]);
+				totalBytes += payloads[i].length;
+			}
+			DownloadManager manager = new DownloadManager(
+					totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+			FakeTransport transport = new FakeTransport(null) {
+				@Override
+				public CompletableFuture<Path> downloadObject(
+						byte[] key,
+						Path destination,
+						long fileSize,
+						IntConsumer progress) {
+					String sha1 = new String(key, StandardCharsets.UTF_8);
+					fetches.add(sha1);
+					for (int i = 0; i < total; i++) {
+						if (hashes[i].equals(sha1)) {
+							try {
+								Files.write(PartialResume.dataFile(destination), payloads[i]);
+								progress.accept(payloads[i].length);
+								return CompletableFuture.completedFuture(destination);
+							} catch (IOException e) {
+								return CompletableFuture.failedFuture(e);
+							}
+						}
+					}
+					return CompletableFuture.failedFuture(new IOException("unknown " + sha1));
+				}
+			};
+			manager.attachTransport(transport);
+			for (int i = 0; i < total; i++) {
+				List<DownloadSource> sources = List.of(
+						new DownloadSource(
+								"http://127.0.0.1:" + broken.getAddress().getPort() + "/fail/" + i,
+								DownloadSource.Provider.MODRINTH));
+				manager.enqueueOnly(
+						"mod-" + i + ".jar", hashes[i], null, "mods", sources, payloads[i].length, () -> {},
+						category -> {});
+			}
+			manager.startQueued();
+			assertTimeoutPreemptively(Duration.ofSeconds(15), manager::joinAll);
+			manager.finish();
+			assertEquals(total, manager.acquired(), "every file must land via the host");
+			assertEquals(0L, manager.failed(), "no file should fail once the host takes over");
+			assertTrue(
+					platformHits.get() < total * DownloadManager.MAX_DOWNLOAD_ATTEMPTS,
+					"once the domain trips consecutive failures, remaining files must skip it instead of burning "
+							+ (total * DownloadManager.MAX_DOWNLOAD_ATTEMPTS) + " attempts (saw " + platformHits.get()
+							+ ")");
+		} finally {
+			broken.stop(0);
+			cache.close();
+			fileCache.close();
+		}
+	}
+
 	private static void awaitRun(DownloadManager manager, String what, HostTransport host) throws Exception {
 		CompletableFuture<Void> settled = CompletableFuture.runAsync(() -> {
 			try {

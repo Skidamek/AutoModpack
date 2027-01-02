@@ -173,4 +173,64 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 					c.name() + " " + expectation.getKey());
 		}
 	}
+
+	@Test
+	void aTricklingWindowLandsAfterTheFullSampleDurationWithoutWaitingForFortyKiB() {
+		RoutePolicy policy = policy();
+		assertFalse(
+				policy.report("trickle.example.com", 4 * 1024, TimeUnit.MILLISECONDS.toNanos(10), 1),
+				"a short micro-burst under 40 KiB stays buffered");
+		assertNull(policy.measuredSpeed("trickle.example.com"));
+
+		assertTrue(
+				policy.report("trickle.example.com", 4 * 1024, RoutePolicy.MIN_SAMPLE_WINDOW_NANOS, 1),
+				"a full 10-second trickle window lands immediately even below 40 KiB");
+		Double speed = policy.measuredSpeed("trickle.example.com");
+		assertTrue(speed != null && speed > 0 && speed < 1024, "measured rate should reflect the ~800 B/s trickle");
+		assertTrue(policy.worthProbing(List.of("trickle.example.com")));
+	}
+
+	@Test
+	void consecutiveTransportFailuresRouteToHostImmediatelyAndExpireAfterStaleWindow() {
+		AtomicLong clock = new AtomicLong(1_000_000_000L);
+		RoutePolicy policy = new RoutePolicy(clock::get);
+
+		assertFalse(policy.reportFailure("dead.example.com"));
+		assertFalse(policy.reportFailure("dead.example.com"));
+		assertNull(policy.measuredSpeed("dead.example.com"), "two failures stay under the tripwire");
+		assertEquals(List.of("dead.example.com"), policy.offer(List.of("dead.example.com")));
+
+		assertTrue(policy.reportFailure("dead.example.com"), "the third consecutive failure marks the domain failed");
+		assertEquals(0.0, policy.measuredSpeed("dead.example.com"));
+		assertEquals(
+				List.of(RoutePolicy.HOST_DOMAIN, "dead.example.com"), policy.offer(List.of("dead.example.com")),
+				"when every platform candidate has failed, the host is offered immediately without a separate probe");
+		assertEquals(
+				"dead.example.com",
+				policy.chooseDomain(new RoutePolicy.QueuedFile(MiB, List.of("dead.example.com")), Map.of()),
+				"chooseDomain never returns null even when every candidate has failed");
+		assertEquals(
+				"other.example.com",
+				policy.chooseDomain(
+						new RoutePolicy.QueuedFile(MiB, List.of("dead.example.com", "other.example.com")), Map.of()),
+				"a working or unmeasured candidate beats a failed domain");
+
+		measure(policy, RoutePolicy.HOST_DOMAIN, 20 * MiB);
+		assertTrue(policy.hostFarFaster("dead.example.com"));
+		assertTrue(policy.engaged("dead.example.com"));
+
+		clock.addAndGet(RoutePolicy.SAMPLE_STALE_NANOS + 1);
+		assertNull(policy.measuredSpeed("dead.example.com"), "a failed verdict expires with the freshness window");
+	}
+
+	@Test
+	void deliveredBytesResetTheConsecutiveFailureStreak() {
+		RoutePolicy policy = policy();
+		assertFalse(policy.reportFailure("flaky.example.com"));
+		assertFalse(policy.reportFailure("flaky.example.com"));
+		policy.report("flaky.example.com", 1024, SECOND, 1);
+		assertFalse(policy.reportFailure("flaky.example.com"));
+		assertFalse(policy.reportFailure("flaky.example.com"));
+		assertNull(policy.measuredSpeed("flaky.example.com"), "bytes delivered in between reset the streak");
+	}
 }

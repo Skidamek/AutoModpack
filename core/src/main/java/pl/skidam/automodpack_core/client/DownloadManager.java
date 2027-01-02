@@ -492,7 +492,14 @@ public class DownloadManager implements DownloadView {
 	private void finishTask(QueuedDownload task, AttemptOutcome outcome) {
 		queue.finish(task.sha1);
 		// A failed attempt counts against the domain that served it; a reroute and a cancellation charge nobody.
-		if (outcome == AttemptOutcome.FAILED) task.domainFailures.merge(task.bookedDomain(), 1, Integer::sum);
+		if (outcome == AttemptOutcome.FAILED) {
+			String domain = task.bookedDomain();
+			task.domainFailures.merge(domain, 1, Integer::sum);
+			if (task.route == Route.PLATFORM && task.lastFailureCategory == FailureCategory.REMOTE_SOURCE
+					&& !task.needsMetadataRefetch) {
+				route.reportFailure(domain);
+			}
+		}
 		boolean goesOutAgain = false;
 		try {
 			if (outcome == AttemptOutcome.COMPLETED) {
