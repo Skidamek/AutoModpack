@@ -582,6 +582,8 @@
   "automodpack.preload.errors": "AutoModpack encontró estos errores. El registro del juego tiene los detalles:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack no cargado",
   "automodpack.preload.versionMismatch.toast.description": "%s necesita %s. Cambia esta instancia en tu lanzador.",
+  "automodpack.preload.localConflict.toast.title": "Un mod local ocultó uno del paquete",
+  "automodpack.preload.localConflict.toast.description": "Se omitió %s porque tu carpeta mods ya proporciona el mismo ID de mod.",
   "automodpack.preload.manualDownload.toast.title": "Modpack esperando archivos",
   "automodpack.preload.manualDownload.toast.description": "%s necesita archivos de tu navegador. Entra en su servidor para obtenerlos.",
   "automodpack.preload.updated.toast.title": "Modpack actualizado",

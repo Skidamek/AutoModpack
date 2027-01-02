@@ -582,6 +582,8 @@
   "automodpack.preload.errors": "Az AutoModpack ezekbe a hibákba ütközött. A játéknapló tartalmazza a részleteket:",
   "automodpack.preload.versionMismatch.toast.title": "A modpack nincs betöltve",
   "automodpack.preload.versionMismatch.toast.description": "%s ezt igényli: %s. Állítsd át ezt a példányt a launcherben.",
+  "automodpack.preload.localConflict.toast.title": "Helyi mod felülírta a csomag modját",
+  "automodpack.preload.localConflict.toast.description": "A(z) %s ki lett hagyva, mert a mods mappád már tartalmazza ugyanezt a mod azonosítót.",
   "automodpack.preload.manualDownload.toast.title": "A modcsomag fájlokra vár",
   "automodpack.preload.manualDownload.toast.description": "A(z) %s csomaghoz a böngésződből kell fájlokat letölteni. Csatlakozz a szerveréhez, hogy megkapd őket.",
   "automodpack.preload.updated.toast.title": "Modcsomag frissítve",

@@ -44,6 +44,8 @@ final class ProjectionLoader {
 	private static final String UPDATED_TITLE = "automodpack.preload.updated.toast.title";
 	private static final String UPDATED_DESCRIPTION = "automodpack.preload.updated.toast.description";
 	private static final String UPDATED_GROUPS_DESCRIPTION = "automodpack.preload.updated.toast.newGroups";
+	private static final String LOCAL_CONFLICT_TITLE = "automodpack.preload.localConflict.toast.title";
+	private static final String LOCAL_CONFLICT_DESCRIPTION = "automodpack.preload.localConflict.toast.description";
 
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
@@ -211,11 +213,23 @@ final class ProjectionLoader {
 		if (editableMods > 0) {
 			LOGGER.info("{} editable mod(s) of this modpack load from the standard mods folder", editableMods);
 		}
+		List<String> localConflicts = new ArrayList<>();
 		for (ModpackLoadSelection.Excluded excluded : selection.excluded()) {
-			if (excluded.reason() != ModpackLoadSelection.Reason.PINNED) continue;
-			LOGGER.warn(
-					"Skipping load of projection mod {} ({}) because a pinned mod in the instance's mods folder already provides one of its ids",
-					excluded.jar().path().getFileName(), excluded.jar().ids());
+			if (excluded.reason() == ModpackLoadSelection.Reason.PINNED) {
+				LOGGER.warn(
+						"Skipping load of projection mod {} ({}) because a pinned mod in the instance's mods folder already provides one of its ids",
+						excluded.jar().path().getFileName(), excluded.jar().ids());
+			} else if (excluded.reason() == ModpackLoadSelection.Reason.LIVE_ID) {
+				String fileName = excluded.jar().path().getFileName().toString();
+				localConflicts.add(fileName);
+				LOGGER.warn(
+						"Skipping load of projection mod {} ({}) because a local mod in the mods folder already provides one of its ids",
+						fileName, excluded.jar().ids());
+			}
+		}
+		if (!localConflicts.isEmpty()) {
+			String names = localConflicts.stream().sorted().collect(Collectors.joining(", "));
+			SessionNotices.postKey(LOCAL_CONFLICT_TITLE, LOCAL_CONFLICT_DESCRIPTION, names);
 		}
 
 		Set<Path> loading = new HashSet<>(selection.paths());

@@ -646,6 +646,8 @@
   "automodpack.preload.errors": "AutoModpack napotkał te błędy. Szczegóły są w logu gry:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack nie został załadowany",
   "automodpack.preload.versionMismatch.toast.description": "%s wymaga %s. Przełącz tę instancję w launcherze.",
+  "automodpack.preload.localConflict.toast.title": "Lokalny mod przesłonił mod z paczki",
+  "automodpack.preload.localConflict.toast.description": "Pominięto %s, ponieważ Twój folder mods zawiera już to samo ID moda.",
   "automodpack.preload.manualDownload.toast.title": "Modpack czeka na pliki",
   "automodpack.preload.manualDownload.toast.description": "%s wymaga plików pobranych w przeglądarce. Dołącz do serwera, aby je pobrać.",
   "automodpack.preload.updated.toast.title": "Modpack zaktualizowany",

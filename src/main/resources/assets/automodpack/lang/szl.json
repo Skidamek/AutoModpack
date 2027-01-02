@@ -646,6 +646,8 @@
   "automodpack.preload.errors": "AutoModpack trefiōł na te felyry. Szczegóły sōm w logu gry:",
   "automodpack.preload.versionMismatch.toast.title": "Modpak niy ma załadowany",
   "automodpack.preload.versionMismatch.toast.description": "%s potrzebuje %s. Przełōncz ta instancyjŏ we launcherze.",
+  "automodpack.preload.localConflict.toast.title": "Lokalny mod przisłōniōł mod z paczki",
+  "automodpack.preload.localConflict.toast.description": "Pōminiynto %s, bo twōj folder mods mŏ już to samo ID moda.",
   "automodpack.preload.manualDownload.toast.title": "Modpak czako na zbiory",
   "automodpack.preload.manualDownload.toast.description": "%s potrzebuje zbiorōw z twojij przeglōndarki. Dołōncz do serwera, coby je pobrać.",
   "automodpack.preload.updated.toast.title": "Modpak zaktualizowany",

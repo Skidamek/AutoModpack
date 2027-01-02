@@ -585,6 +585,8 @@
   "automodpack.preload.errors": "AutoModpack hit these errors. The game log has the details:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack not loaded",
   "automodpack.preload.versionMismatch.toast.description": "%s needs %s. Switch this instance in your launcher.",
+  "automodpack.preload.localConflict.toast.title": "Local mod shadowed pack mod",
+  "automodpack.preload.localConflict.toast.description": "Skipped %s because your mods folder already provides the same mod ID.",
   "automodpack.preload.manualDownload.toast.title": "Modpack waiting for files",
   "automodpack.preload.manualDownload.toast.description": "%s needs files from your browser. Join its server to get them.",
   "automodpack.preload.updated.toast.title": "Modpack updated",

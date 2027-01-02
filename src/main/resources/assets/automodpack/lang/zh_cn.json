@@ -582,6 +582,8 @@
   "automodpack.preload.errors": "AutoModpack 遇到了这些错误。游戏日志中有详细信息：",
   "automodpack.preload.versionMismatch.toast.title": "整合包未加载",
   "automodpack.preload.versionMismatch.toast.description": "%s 需要 %s。请在启动器中切换此实例。",
+  "automodpack.preload.localConflict.toast.title": "本地模组覆盖了整合包模组",
+  "automodpack.preload.localConflict.toast.description": "已跳过 %s，因为你的 mods 文件夹中已有相同 ID 的模组。",
   "automodpack.preload.manualDownload.toast.title": "整合包正在等待文件",
   "automodpack.preload.manualDownload.toast.description": "%s 需要通过浏览器下载文件。加入其服务器即可获取。",
   "automodpack.preload.updated.toast.title": "整合包已更新",

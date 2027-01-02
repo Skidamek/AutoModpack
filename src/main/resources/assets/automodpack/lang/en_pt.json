@@ -582,6 +582,8 @@
   "automodpack.preload.errors": "AutoModpack hit these errors. Th' game log has th' details:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack left in port",
   "automodpack.preload.versionMismatch.toast.description": "%s needs %s. Switch this instance in yer launcher.",
+  "automodpack.preload.localConflict.toast.title": "Local mod outranked pack mod",
+  "automodpack.preload.localConflict.toast.description": "Left %s ashore since yer mods hold already carries the same mod ID.",
   "automodpack.preload.manualDownload.toast.title": "Modpack be waitin' fer scrolls",
   "automodpack.preload.manualDownload.toast.description": "%s needs scrolls from yer browser. Board its server to fetch 'em.",
   "automodpack.preload.updated.toast.title": "Loot freshened",

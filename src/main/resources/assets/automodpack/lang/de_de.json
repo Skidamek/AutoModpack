@@ -582,6 +582,8 @@
   "automodpack.preload.errors": "AutoModpack ist auf diese Fehler gestoßen. Das Spielprotokoll enthält die Details:",
   "automodpack.preload.versionMismatch.toast.title": "Modpack nicht geladen",
   "automodpack.preload.versionMismatch.toast.description": "%s braucht %s. Stelle diese Instanz in deinem Launcher um.",
+  "automodpack.preload.localConflict.toast.title": "Lokaler Mod verdeckt Pack-Mod",
+  "automodpack.preload.localConflict.toast.description": "%s wurde übersprungen, da dein mods-Ordner bereits dieselbe Mod-ID bereitstellt.",
   "automodpack.preload.manualDownload.toast.title": "Modpack wartet auf Dateien",
   "automodpack.preload.manualDownload.toast.description": "%s braucht Dateien aus deinem Browser. Tritt dem Server bei, um sie zu holen.",
   "automodpack.preload.updated.toast.title": "Modpack aktualisiert",

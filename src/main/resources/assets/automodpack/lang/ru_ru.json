@@ -646,6 +646,8 @@
   "automodpack.preload.errors": "AutoModpack столкнулся с этими ошибками. Подробности есть в журнале игры:",
   "automodpack.preload.versionMismatch.toast.title": "Модпак не загружен",
   "automodpack.preload.versionMismatch.toast.description": "%s требует %s. Переключите этот экземпляр в лаунчере.",
+  "automodpack.preload.localConflict.toast.title": "Локальный мод перекрыл мод сборки",
+  "automodpack.preload.localConflict.toast.description": "Пропущен %s, так как в папке mods уже есть мод с тем же ID.",
   "automodpack.preload.manualDownload.toast.title": "Модпак ждёт файлы",
   "automodpack.preload.manualDownload.toast.description": "Для %s нужны файлы из браузера. Зайдите на сервер модпака, чтобы получить их.",
   "automodpack.preload.updated.toast.title": "Модпак обновлён",

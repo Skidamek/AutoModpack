@@ -65,7 +65,14 @@ class ProjectionLoadSelectionTest {
 				new SelectCase(
 						"skips projection jars with a live jar at the same path",
 						List.of(jar(sodium, "mods/sodium.jar", PACK_HASH, "sodium")), Set.of("mods/sodium.jar"),
-						Set.of(LIVE_HASH), List.of(), List.of(), List.of()));
+						Set.of(LIVE_HASH), List.of(), List.of(), List.of()),
+				new SelectCase(
+						"skips projection jars whose mod id collides with an unpinned live jar",
+						List.of(
+								jar(sodium, "mods/sodium-0.6.jar", PACK_HASH, "sodium"),
+								jar(controlify, "mods/controlify.jar", PACK_HASH, "controlify")),
+						Set.of("mods/sodium-0.5.jar"), Set.of(LIVE_HASH), List.of(Set.of("sodium")), List.of(),
+						List.of(controlify.toAbsolutePath().normalize())));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -87,14 +94,16 @@ class ProjectionLoadSelectionTest {
 								root.resolve("editable.jar"), "mods/editable.jar", PACK_HASH, true, Set.of("editable")),
 						jar(root.resolve("same-path.jar"), "mods/same-path.jar", PACK_HASH, "same-path"),
 						jar(root.resolve("same-bytes.jar"), "mods/same-bytes.jar", LIVE_HASH, "same-bytes"),
-						jar(root.resolve("pinned.jar"), "mods/pinned.jar", PACK_HASH, "pinned")),
-				Set.of("mods/same-path.jar"), Set.of(LIVE_HASH), List.of(Set.of("pinned")), List.of("pinned"));
+						jar(root.resolve("pinned.jar"), "mods/pinned.jar", PACK_HASH, "pinned"),
+						jar(root.resolve("conflict.jar"), "mods/conflict.jar", PACK_HASH, "conflict")),
+				Set.of("mods/same-path.jar"), Set.of(LIVE_HASH), List.of(Set.of("pinned"), Set.of("conflict")),
+				List.of("pinned"));
 
 		assertEquals(List.of(), selection.paths());
 		assertEquals(
 				List.of(
 						ModpackLoadSelection.Reason.LIVE_PATH, ModpackLoadSelection.Reason.LIVE_HASH,
-						ModpackLoadSelection.Reason.PINNED),
+						ModpackLoadSelection.Reason.PINNED, ModpackLoadSelection.Reason.LIVE_ID),
 				selection.excluded()
 						.stream()
 						.filter(excluded -> excluded.reason() != ModpackLoadSelection.Reason.EDITABLE)

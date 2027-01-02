@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.screen.DialogLayout;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
+import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
 /** A concise confirmation screen. Detailed file changes open in the shared browser. */
@@ -127,9 +128,14 @@ public final class UpdatePreviewScreen extends ReviewScreen {
 							wrapWidth, ChatFormatting.WHITE));
 		}
 		if (!preview.conflicts().isEmpty()) {
-			lines.add(
-					UiFormat.plural(preview.conflicts().size(), "automodpack.browser.conflicts")
-							.withStyle(ChatFormatting.RED));
+			lines.addAll(
+					UiText.wrapParagraph(
+							this.font,
+							UiFormat.plural(preview.conflicts().size(), "automodpack.browser.conflicts").getString(),
+							wrapWidth, ChatFormatting.RED));
+			lines.addAll(
+					UiText.wrapParagraph(
+							this.font, conflictNames(preview.conflicts()), wrapWidth, ChatFormatting.GRAY));
 		}
 		if (unverifiedPlanJarCount > 0) {
 			lines.addAll(
@@ -170,6 +176,15 @@ public final class UpdatePreviewScreen extends ReviewScreen {
 			lines.add(VersionedText.text("automodpack.patchNotes.latest").withStyle(ChatFormatting.GRAY));
 		}
 		return lines;
+	}
+
+	private static String conflictNames(List<UpdatePlan.Conflict> conflicts) {
+		int shown = Math.min(conflicts.size(), 3);
+		String joined = conflicts.subList(0, shown).stream().map(UpdatePlan.Conflict::sourcePath).map(path -> {
+			int slash = path.lastIndexOf('/');
+			return slash >= 0 ? path.substring(slash + 1) : path;
+		}).collect(Collectors.joining(", "));
+		return conflicts.size() > shown ? joined + " (+" + (conflicts.size() - shown) + ")" : joined;
 	}
 
 	private static boolean mayLoadLive(UpdatePreview preview) {

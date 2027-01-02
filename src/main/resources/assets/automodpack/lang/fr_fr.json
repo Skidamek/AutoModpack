@@ -582,6 +582,8 @@
   "automodpack.preload.errors": "AutoModpack a rencontré ces erreurs. Le journal du jeu contient les détails :",
   "automodpack.preload.versionMismatch.toast.title": "Modpack non chargé",
   "automodpack.preload.versionMismatch.toast.description": "%s demande %s. Changez cette instance dans votre lanceur.",
+  "automodpack.preload.localConflict.toast.title": "Un mod local masque un mod du pack",
+  "automodpack.preload.localConflict.toast.description": "%s a été ignoré car votre dossier mods fournit déjà le même ID de mod.",
   "automodpack.preload.manualDownload.toast.title": "Modpack en attente de fichiers",
   "automodpack.preload.manualDownload.toast.description": "%s a besoin de fichiers à télécharger dans votre navigateur. Rejoignez son serveur pour les obtenir.",
   "automodpack.preload.updated.toast.title": "Modpack mis à jour",

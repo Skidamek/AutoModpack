@@ -47,13 +47,16 @@ public final class ModpackLoadSelection {
 		/** The standard mods folder holds a jar with the same bytes. */
 		LIVE_HASH,
 		/** A pinned instance mod already provides this jar's ids. */
-		PINNED
+		PINNED,
+		/** An unpinned jar in the standard mods folder already provides one of this jar's ids. */
+		LIVE_ID
 	}
 
 	/**
 	 * An editable active mod never loads from the projection: its standard-folder copy is authoritative, and a
 	 * player-deleted one stays deleted. Any other projection jar whose path holds a live jar is shadowed by it.
-	 * The remaining jars are deduplicated against the live mods by hash and by pinned mod ids.
+	 * The remaining jars are deduplicated against the live mods by hash, by pinned mod ids, and by unpinned live
+	 * mod ids so a locally added jar never causes a duplicate-mod crash on startup.
 	 */
 	public static Selection select(
 			List<Jar> projectionJars,
@@ -64,10 +67,11 @@ public final class ModpackLoadSelection {
 		Set<String> livePaths = logicalPaths(liveModPaths);
 		Set<String> hashes = normalizeHashes(liveHashes);
 		Set<String> protectedIds = PinnedMods.protectedIds(pinnedModIds, liveJarIds);
+		Set<String> liveIds = allLiveIds(liveJarIds);
 		List<Path> selected = new ArrayList<>();
 		List<Excluded> excluded = new ArrayList<>();
 		for (Jar jar : projectionJars == null ? List.<Jar>of() : projectionJars) {
-			Reason reason = exclusion(jar, livePaths, hashes, protectedIds);
+			Reason reason = exclusion(jar, livePaths, hashes, protectedIds, liveIds);
 			if (reason == null) {
 				selected.add(jar.path());
 				continue;
@@ -77,12 +81,25 @@ public final class ModpackLoadSelection {
 		return new Selection(selected, excluded);
 	}
 
-	private static Reason exclusion(Jar jar, Set<String> livePaths, Set<String> liveHashes, Set<String> protectedIds) {
+	private static Reason exclusion(
+			Jar jar,
+			Set<String> livePaths,
+			Set<String> liveHashes,
+			Set<String> protectedIds,
+			Set<String> liveIds) {
 		if (jar.editable()) return Reason.EDITABLE;
 		if (livePaths.contains(jar.logicalPath())) return Reason.LIVE_PATH;
 		if (jar.sha1() != null && liveHashes.contains(jar.sha1())) return Reason.LIVE_HASH;
 		if (PinnedMods.protects(protectedIds, jar.ids())) return Reason.PINNED;
+		if (PinnedMods.protects(liveIds, jar.ids())) return Reason.LIVE_ID;
 		return null;
+	}
+
+	private static Set<String> allLiveIds(Collection<? extends Collection<String>> liveJarIds) {
+		if (liveJarIds == null || liveJarIds.isEmpty()) return Set.of();
+		Set<String> ids = new HashSet<>();
+		for (Collection<String> jarIds : liveJarIds) ids.addAll(PinnedMods.ids(jarIds));
+		return ids;
 	}
 
 	private static Set<String> logicalPaths(Set<String> paths) {

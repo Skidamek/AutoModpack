@@ -582,6 +582,8 @@
   "automodpack.preload.errors": "AutoModpack hit dese errorz. teh game log has teh detailz:",
   "automodpack.preload.versionMismatch.toast.title": "modpak not loadd",
   "automodpack.preload.versionMismatch.toast.description": "%s needz %s. switch dis instans in ur launchr.",
+  "automodpack.preload.localConflict.toast.title": "local mod took pack modz spot",
+  "automodpack.preload.localConflict.toast.description": "skipd %s cuz ur mods foldr alredy haz dat mod ID.",
   "automodpack.preload.manualDownload.toast.title": "modpak iz waitin 4 filez",
   "automodpack.preload.manualDownload.toast.description": "%s needz filez from ur browzr. join itz servr 2 get dem.",
   "automodpack.preload.updated.toast.title": "modpak updayted",
